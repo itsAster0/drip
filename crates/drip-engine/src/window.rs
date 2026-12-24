@@ -236,10 +236,39 @@ impl Window {
         });
         // A button says to a screen reader what it shows.
         found.dedup_by(|a, b| a.1 == b.1 && self.hears(a.0) == self.hears(b.0));
+        if !types {
+            let mut others = vec![];
+            self.reading(|id| {
+                others.extend(self.others(id).into_iter().map(|it| (id, it.0)));
+                None
+            });
+            found.append(&mut others);
+        }
         found
     }
 
-    fn reading(&self, says: impl Fn(Id) -> Option<String>) -> Vec<(Id, String)> {
+    /// The links in a text, and what else can be done with a part: how each is called, and its event.
+    fn others(&self, id: Id) -> Vec<(String, Vec<u8>)> {
+        let node = &self.screen.nodes[&id];
+        let event = |kind: u8, number: &[u8]| {
+            let mut bytes = vec![kind];
+            bytes.extend(id.to_le_bytes());
+            bytes.extend(number);
+            bytes
+        };
+        let mut found: Vec<(String, Vec<u8>)> = vec![];
+        if let Some(Content::Text(paragraph)) = &node.content {
+            for piece in paragraph.pieces.iter().filter(|it| it.link > 0) {
+                found.push((piece.text.clone(), event(12, &piece.link.to_le_bytes())));
+            }
+        }
+        for (which, name) in (0u8..).zip(&node.offers) {
+            found.push((name.clone(), event(13, &[which])));
+        }
+        found
+    }
+
+    fn reading(&self, mut says: impl FnMut(Id) -> Option<String>) -> Vec<(Id, String)> {
         let (mut found, mut left) = (vec![], vec![WINDOW]);
         while let Some(id) = left.pop() {
             found.extend(says(id).filter(|it| !it.is_empty()).map(|it| (id, it)));
@@ -254,7 +283,7 @@ impl Window {
         nodes.any(|node| text(node).is_some_and(|text| text.contains(what)))
     }
 
-    /// The event of a tap on what shows this text, or says it to a screen reader. With `by`, on the one that is closest to that text: the one
+    /// The event of a tap on what shows this text, or says it to a screen reader, or of what is called so besides a tap. With `by`, on the one that is closest to that text: the one
     /// that has the smallest part of the screen in common with it. Only the engine knows all of these parts, and `parent` asks it.
     pub fn press(
         &self,
@@ -265,7 +294,17 @@ impl Window {
         let mut found = self.showing(what);
         found = found.into_iter().filter_map(|id| self.hears(id)).collect();
         found.dedup();
+        let other = |id: &Id| {
+            let mut others = self.others(*id).into_iter();
+            Some(others.find(|it| it.0 == what)?.1)
+        };
+        let others = self.in_order(|id| other(id).is_some());
+        let taps = found.len();
+        found.extend(others);
         let node = self.closest(&found, by, parent)?;
+        if !found[..taps].contains(&node) {
+            return other(&node);
+        }
         let mut bytes = vec![1];
         bytes.extend(node.to_le_bytes());
         Some(bytes)
@@ -478,7 +517,15 @@ fn part(node: &Shown) -> Option<(String, Vec<String>)> {
         role => format!("{role:?}").to_lowercase(),
     };
     match &node.content {
-        Some(Content::Text(_)) => {}
+        Some(Content::Text(paragraph)) => {
+            let links = paragraph.pieces.iter().filter(|it| it.link > 0);
+            let links: Vec<&str> = links.map(|it| &*it.text).collect();
+            if !links.is_empty() && links.len() == paragraph.pieces.len() {
+                kind = "link".into();
+            } else {
+                states.extend(links.iter().map(|it| format!("link {it:?}")));
+            }
+        }
         Some(Content::Input(input)) => {
             kind = "field".into();
             match input.kind {
@@ -518,7 +565,7 @@ fn part(node: &Shown) -> Option<(String, Vec<String>)> {
             } else if kind.is_empty() && !says.label.is_empty() {
                 kind = "box".into();
             }
-            if kind.is_empty() && node.hears & !hears::SCROLLING == 0 {
+            if kind.is_empty() && node.hears & !hears::SCROLLING == 0 && node.offers.is_empty() {
                 return None;
             }
         }
@@ -537,6 +584,7 @@ fn part(node: &Shown) -> Option<(String, Vec<String>)> {
     ] {
         states.extend((node.hears & bit != 0).then(|| name.into()));
     }
+    states.extend(node.offers.iter().map(|it| format!("offers {it:?}")));
     if kind.is_empty() && node.content.is_none() {
         kind = "box".into();
     }

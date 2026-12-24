@@ -37,7 +37,9 @@ impl Tree {
             | Event::Typed { node, .. }
             | Event::Focus { node, .. }
             | Event::Pictured { node, .. }
-            | Event::Rests { node, .. } => node,
+            | Event::Rests { node, .. }
+            | Event::Link { node, .. }
+            | Event::Offer { node, .. } => node,
         };
         let Ok(n) = self.known(id) else {
             return Ok(None);
@@ -58,6 +60,8 @@ impl Tree {
         let fits = match event {
             Event::Scrolled { .. } => scrolls,
             Event::Rests { .. } => kind.is_some(),
+            Event::Offer { .. } => kind.is_some() && !scrolls,
+            Event::Link { .. } => matches!(paint.content.now, Some(Content::Text(_))),
             Event::Pictured { .. } => matches!(paint.content.now, Some(Content::Image { .. })),
             _ if bits != 0 => kind.is_some() && !scrolls,
             _ => matches!(paint.content.now, Some(Content::Input(_))),

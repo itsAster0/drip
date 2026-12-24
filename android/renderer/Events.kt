@@ -55,6 +55,9 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
 
     fun rests(node: Node, place: Int) = start(11).putInt(node.id).putShort(place.toShort()).send()
 
+    fun link(node: Node, link: Int) = start(12).putInt(node.id).putShort(link.toShort()).send()
+    fun offer(node: Node, which: Int) = start(13).putInt(node.id).put(which.toByte()).send()
+
     fun pictured(node: Node, width: Int, height: Int) = start(10).putInt(node.id).putInt(width).putInt(height).send()
 }
 

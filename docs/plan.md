@@ -216,9 +216,11 @@ real script is taken out again.
       [a page for errors](../android/README.md#when-the-engine-cant-go-on) in place of closing the app
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
 - [x] Every part of the kit on the emulator, light and dark, with large letters and from right to left, and what a screen reader finds there
+- [x] [The phone's language](screen.md#the-phones-language) and its time zone
+- [x] [Links in a text](screen.md#links-in-a-text), a colour behind a piece, and [another way than a swipe](screen.md#another-way-than-a-swipe)
 - [ ] Bytes for where a tap was, for the end of a motion, and for a screen that follows the back gesture
 - [x] [What moves without the engine](screen.md#what-moves-without-the-engine): tracks, moving and turning, places to rest, `pager`, a sheet that a finger pulls, and a drag that a script names
-- [ ] The [list of what is missing](screen.md#still-missing-for-version-1): links, zoom, the table of the phone's language, and the rest
+- [ ] The [list of what is missing](screen.md#still-missing-for-version-1): zoom, and the rest
 - [x] Late events for a node whose number was used again are dropped
 - [ ] Flings on a real graphics chip. On the emulator most frames were late, but that one draws with the processor
 - [ ] An edit shows on the emulator with its state kept

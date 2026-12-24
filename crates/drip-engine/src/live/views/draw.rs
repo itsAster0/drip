@@ -181,6 +181,9 @@ impl<I: Interpreter> Live<I> {
         let view = self.views.all[v as usize].take();
         let view = view.expect("a view goes once");
         self.views.free.push(v);
+        // The part around a behaviour can stay, and the renderer has to hear that it does less now.
+        let heard = self.views.hears.iter().filter(|it| it.1 == v);
+        self.views.was.extend(heard.map(|it| it.0));
         self.views.hears.retain(|it| it.1 != v);
         self.views.says.retain(|it| it.1 != v);
         let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
@@ -299,6 +302,14 @@ impl<I: Interpreter + Draws> Live<I> {
                 node, state, by, ..
             }) => self.dragged(out, node, state, by),
             Some(Event::Rests { node, place }) => self.rested(out, node, place),
+            Some(Event::Link { node, link }) => {
+                let line = self.views.link(node, link);
+                self.call_only(out, node, line);
+            }
+            Some(Event::Offer { node, which }) => {
+                let line = self.views.actions(node).nth(usize::from(which));
+                self.call_only(out, node, line);
+            }
             Some(Event::Typed { node, value, .. }) => self.typed(out, node, value),
             Some(Event::Submit(node)) => self.submit(out, node),
             Some(Event::Focus { node, on }) => self.focus(node, on),
@@ -343,11 +354,26 @@ impl<I: Interpreter + Draws> Live<I> {
         self.call_part(out, node, 0);
     }
 
-    /// Calls a function without inputs that a part was told, the `which`th one. It takes no second one while that runs.
-    fn call_part(&mut self, out: &mut impl Outside, node: Id, which: usize) {
+    /// Whether something that began with this node still runs.
+    fn is_busy(&mut self, node: Id) -> bool {
         let waits = |task: u64| self.tasks.iter().any(|it| it.number == task);
         self.views.busy.retain(|it| waits(it.1));
-        if self.views.busy.iter().any(|it| it.0 == node) {
+        self.views.busy.iter().any(|it| it.0 == node)
+    }
+
+    /// Calls the function of one line, for a link or an action. It takes no second one while that runs.
+    fn call_only(&mut self, out: &mut impl Outside, node: Id, line: Option<(u32, u32)>) {
+        if self.is_busy(node) {
+            return;
+        }
+        let task = line.and_then(|line| self.call_at(out, line, 0, CALL, Vec::new(), false));
+        self.views.busy.extend(task.map(|task| (node, task)));
+        self.settle(out);
+    }
+
+    /// Calls a function without inputs that a part was told, the `which`th one. It takes no second one while that runs.
+    fn call_part(&mut self, out: &mut impl Outside, node: Id, which: usize) {
+        if self.is_busy(node) {
             return;
         }
         // A behaviour can hear the taps of a part that hears them itself.
@@ -789,7 +815,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let mut inside = 0;
             let parts = &self.views.view(part.of).parts;
             while let Some(one) = parts.get(inside) {
-                if matches!(one.means, Means::Tap | Means::Drag) {
+                if matches!(one.means, Means::Tap | Means::Drag | Means::Action) {
                     self.hear_parts(tree, part.of);
                     break;
                 }
@@ -814,7 +840,20 @@ impl<I: Interpreter + Draws> Live<I> {
             let part = views.view(v).parts[at];
             let node = match part.means {
                 Means::Button | Means::Input | Means::Above => part.node,
-                Means::Tap | Means::Drag | Means::Swipe | Means::Says => views.tapped(v, at),
+                Means::Tap | Means::Drag | Means::Swipe | Means::Says | Means::Action => {
+                    views.tapped(v, at)
+                }
+                Means::Link => {
+                    let node = if part.node == NONE {
+                        views.tapped(v, at)
+                    } else {
+                        part.node
+                    };
+                    if !views.is_off(v, at) {
+                        views.hears.push((node, v, part.line));
+                    }
+                    continue;
+                }
                 Means::Pages => {
                     // It hears nothing while it moves, only where it comes to rest.
                     views.hears.push((part.node, v, part.line));
@@ -829,7 +868,10 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
                 continue;
             }
-            if matches!(part.means, Means::Button | Means::Tap | Means::Drag) && views.is_off(v, at)
+            if matches!(
+                part.means,
+                Means::Button | Means::Tap | Means::Drag | Means::Action
+            ) && views.is_off(v, at)
             {
                 continue;
             }
@@ -880,9 +922,17 @@ impl<I: Interpreter + Draws> Live<I> {
             }
         }
         views.sort_hears(v);
+        let mut at = 0;
+        while let Some(&(node, of, line)) = views.hears.get(at) {
+            if of == v && views.means_of(v, line) == Means::Action {
+                let _ = tree.set_offers(node, views.offers(node));
+            }
+            at += 1;
+        }
         for node in was.drain(..) {
             // Another view can still listen to the same part.
             let _ = tree.set_hears(node, views.bits(node));
+            let _ = tree.set_offers(node, views.offers(node));
         }
         for node in said.drain(..) {
             if !views.says.iter().any(|it| it.0 == node) {
@@ -992,7 +1042,12 @@ impl<I: Interpreter + Draws> Live<I> {
                 node: before.map_or(NONE, |it| it.node),
                 of: before.map_or(NONE, |it| it.of),
             };
-            if part.node == NONE {
+            // The pieces of a paragraph are one text.
+            let holder = open.last().map_or(NONE, |it| it.0);
+            let is_piece = matches!(means, Means::Text | Means::Link)
+                && holder != NONE
+                && fresh[holder as usize].means == Means::Paragraph;
+            if part.node == NONE && !is_piece {
                 part.node = self.views.node(tree, means);
                 if self.views.coming {
                     let _ = tree.comes(part.node);

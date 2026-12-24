@@ -197,6 +197,7 @@ impl Content {
                     pieces: vec![Piece {
                         text: text.clone(),
                         style: input.style.clone(),
+                        link: 0,
                     }],
                 })
             }
@@ -313,6 +314,8 @@ struct Paint {
     look: Field<Option<Box<Look>>>,
     hears: Field<u8>,
     says: Field<Option<Box<Says>>>,
+    /// What else can be done with it, by name. Few have any.
+    offers: Field<Vec<String>>,
     motion: u16,
     ways: Ways,
     /// What it follows, and where it rests. Few have any.
@@ -412,6 +415,7 @@ pub struct Plain<'a> {
     pub size: f32,
     pub weight: u16,
     pub color: Color,
+    pub behind: Color,
     pub align: TextAlign,
     pub lines: u16,
 }
@@ -420,8 +424,13 @@ impl Plain<'_> {
     fn is(&self, old: &Paragraph) -> bool {
         let same = |style: &Style| {
             let rest = Style::default();
-            (&*style.font, style.size, style.weight, style.color)
-                == (self.font, self.size, self.weight, self.color)
+            (
+                &*style.font,
+                style.size,
+                style.weight,
+                style.color,
+                style.behind,
+            ) == (self.font, self.size, self.weight, self.color, self.behind)
                 && (style.slanted, style.line_height, style.spacing, style.lines)
                     == (rest.slanted, rest.line_height, rest.spacing, rest.lines)
         };
@@ -429,6 +438,7 @@ impl Plain<'_> {
         (old.align, old.lines, &*piece.text) == (self.align, self.lines, self.text)
             && same(&old.style)
             && same(&piece.style)
+            && piece.link == 0
     }
 
     fn write(&self, now: &mut Paragraph) {
@@ -440,6 +450,7 @@ impl Plain<'_> {
                 size: self.size,
                 weight: self.weight,
                 color: self.color,
+                behind: self.behind,
                 ..Style::default()
             };
         };
@@ -447,6 +458,7 @@ impl Plain<'_> {
         dress(&mut now.style);
         now.pieces.resize_with(1, Piece::default);
         put_text(&mut now.pieces[0].text, self.text);
+        now.pieces[0].link = 0;
         dress(&mut now.pieces[0].style);
     }
 }
@@ -540,6 +552,7 @@ impl Tree {
             look: Field::new(None),
             hears: Field::new(0),
             says: Field::new(None),
+            offers: Field::new(Vec::new()),
             motion: 0,
             ways: Ways::default(),
             moves: None,
@@ -795,6 +808,7 @@ impl Tree {
             || paint.look.now.is_some()
             || paint.hears.now != 0
             || paint.says.now.is_some()
+            || !paint.offers.now.is_empty()
             || paint.ways.any()
             || paint.moves.is_some()
     }
@@ -980,6 +994,19 @@ impl Tree {
 
     pub fn hears(&self, id: Id) -> u8 {
         self.known(id).map_or(0, |n| self.paint[n].hears.now)
+    }
+
+    /// What someone can do with a box besides a tap, by name. Not more than 255, and the renderer shows them in this order.
+    pub fn set_offers(&mut self, id: Id, mut names: Vec<String>) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        names.truncate(usize::from(u8::MAX));
+        if self.paint[n].offers.set(names) {
+            self.shown_or_not(id);
+        }
+        Ok(())
     }
 
     pub fn says(&self, id: Id) -> Option<&Says> {

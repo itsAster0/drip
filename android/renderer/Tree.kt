@@ -61,6 +61,7 @@ internal const val SCROLL_BY = 18
 internal const val FOLLOW = 19
 internal const val REST = 20
 internal const val LIGHT = 21
+internal const val OFFERS = 22
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -213,6 +214,11 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 changes += Change(kind, node, PhoneData(name, raw()))
             }
             LIGHT -> changes += Change(kind, null, flag = bool())
+            OFFERS -> {
+                val node = child()
+                if (node.part != BOX) fail("a part ${node.part} offers nothing", start + 1)
+                changes += Change(kind, node, List(u8()) { text() })
+            }
             FOLLOW -> {
                 val node = child()
                 if (node.part != BOX) fail("a part ${node.part} can't follow anything", start + 1)

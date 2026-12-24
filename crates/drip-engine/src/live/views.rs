@@ -65,6 +65,12 @@ enum Means {
     Above,
     End,
     Text,
+    /// Holds texts and links, which are pieces of one text.
+    Paragraph,
+    /// A text that does something when it's tapped, alone or in a paragraph.
+    Link,
+    /// Something else that can be done with the part around it, by name.
+    Action,
     Space,
     Button,
     Input,
@@ -102,12 +108,15 @@ enum Means {
 impl Means {
     fn holds(self) -> bool {
         use Means::*;
-        matches!(self, Holder(_) | Card | Dressed | Themed | Above | Pages)
+        matches!(
+            self,
+            Holder(_) | Card | Dressed | Themed | Above | Pages | Paragraph
+        )
     }
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 44] = {
+const MEANS: [(&str, Means); 47] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -121,6 +130,9 @@ const MEANS: [(&str, Means); 44] = {
         ("draw.dressed", Means::Dressed),
         ("draw.above", Means::Above),
         ("draw.text", Means::Text),
+        ("draw.paragraph", Means::Paragraph),
+        ("draw.link", Means::Link),
+        ("draw.action", Means::Action),
         ("draw.space", Means::Space),
         ("draw.button", Means::Button),
         ("draw.input", Means::Input),

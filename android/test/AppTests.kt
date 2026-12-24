@@ -422,6 +422,84 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         turn(false)
     },
 
+    "links: a finger, the keyboard and a screen reader follow a link in a text" to {
+        val words = "I agree to the terms of use and to the rules."
+        fun text() = showing(words) as TextPart
+        /** The middle of these letters in the window. */
+        fun at(part: String) = main {
+            val place = IntArray(2).also(text()::getLocationInWindow)
+            val layout = text().lines!!.layout
+            val from = words.indexOf(part)
+            val line = layout.getLineForOffset(from + 1)
+            val across = (layout.getPrimaryHorizontal(from + 1) + layout.getPrimaryHorizontal(from + 2)) / 2
+            place[0] + across.roundToInt() to place[1] + (layout.getLineTop(line) + layout.getLineBottom(line)) / 2
+        }
+        shows(words)
+        shot("links")
+        at("agree").let { (x, y) -> tap(x, y) }
+        same(false, "terms" in texts(), "a tap on the words before it")
+        at("rules").let { (x, y) -> tap(x, y) }
+        until("the rules") { showing("rules") != null }
+        at("terms").let { (x, y) -> tap(x, y) }
+        until("the terms") { showing("terms") != null }
+        // A finger that moves on wants something else.
+        at("rules").let { (x, y) -> drag(x, y, x, y + 300) }
+        same(true, "terms" in texts(), "still the last one")
+        press("Help")
+        until("the link alone") { showing("help") != null }
+        // What was found has a colour behind it.
+        val found = main { showing("Bread and seaweed")!!.run { IntArray(2).also(::getLocationInWindow).let { Rect(it[0], it[1], it[0] + width, it[1] + height) } } }
+        val pixels = pixels()
+        check((found.left until found.right).any { pixels.getPixel(it, found.top + 4) == 0xFFFFE066.toInt() }) { "no colour behind" }
+
+        // TalkBack reads the spans of a node, and calls them through this.
+        val node = spoken().single { it.text?.toString() == words }
+        val spans = (node.text as android.text.Spanned).let { it.getSpans(0, it.length, android.text.style.ClickableSpan::class.java) }
+        same(2, spans.size, "links for a screen reader")
+        spans[1].onClick(renderer.view)
+        until("the rules") { showing("rules") != null }
+
+        // The first key after a finger goes to the first stop, which is the first link.
+        key(KeyEvent.KEYCODE_TAB)
+        until("the focus") { text().isFocused }
+        key(KeyEvent.KEYCODE_ENTER)
+        until("the terms") { showing("terms") != null }
+        key(KeyEvent.KEYCODE_TAB)
+        key(KeyEvent.KEYCODE_ENTER)
+        until("the rules") { showing("rules") != null }
+        key(KeyEvent.KEYCODE_TAB)
+        until("the next text") { showing("Help")!!.isFocused }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "links: what a swipe does has a name for a long press and a screen reader" to {
+        fun card(text: String): BoxPart {
+            var step = showing(text)!!
+            while ((step as? BoxPart)?.offers.isNullOrEmpty()) step = step.parent as View
+            return step as BoxPart
+        }
+        val milk = spoken().single { node -> node.actionList.any { it.label == "Remove Milk" } }
+        same(false, milk.isLongClickable, "a second way to the same")
+        check(milk.performAction(milk.actionList.single { it.label == "Remove Milk" }.id)) { "Android refuses the action" }
+        until("the end of the milk") { showing("Milk") == null }
+        val (x, y) = main { card("Bread").run { IntArray(2).also(::getLocationInWindow).let { it[0] + width - 40 to it[1] + height / 2 } } }
+        down(x, y)
+        SystemClock.sleep(800)
+        up(x, y)
+        // Android's own menu is a window of its own.
+        val end = SystemClock.uptimeMillis() + 5000
+        fun entry() = runner.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Remove Bread")?.firstOrNull { it.text != null }
+        while (entry() == null) {
+            check(SystemClock.uptimeMillis() < end) { "no menu" }
+            SystemClock.sleep(50)
+        }
+        shot("links-menu")
+        val place = Rect().also { entry()!!.getBoundsInScreen(it) }
+        tap(place.centerX(), place.centerY())
+        until("the end of the bread") { showing("Bread") == null }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "spoken: the language of the app changes, turns the page, and is there at the next start" to {
         fun World.x(text: String) = IntArray(2).also(showing(text)!!::getLocationInWindow)[0]
         shows("Good morning")

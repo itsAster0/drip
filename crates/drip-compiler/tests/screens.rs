@@ -6,7 +6,7 @@ use drip_compiler::improve::{Improvement, without};
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, build_to_run, check};
 use drip_engine::layout::{
-    Along, Changes, Content, Enter, InputKind, Purpose, Shown, WINDOW, hears,
+    Along, Changes, Color, Content, Enter, InputKind, Purpose, Shown, WINDOW, hears,
 };
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
@@ -1574,7 +1574,10 @@ fn a_toast_stands_above_a_bar() {
 /// The node with this text.
 fn node_of(phone: &Phone, what: &str) -> u32 {
     let mut nodes = phone.window.screen.nodes.iter();
-    let is = |node: &Shown| matches!(&node.content, Some(Content::Text(it)) if it.pieces[0].text == what);
+    let is = |node: &Shown| match &node.content {
+        Some(Content::Text(it)) => it.pieces.iter().map(|it| &*it.text).collect::<String>() == what,
+        _ => false,
+    };
     *nodes.find(|it| is(it.1)).expect("a text").0
 }
 
@@ -2305,4 +2308,96 @@ fn main() { go(Home()) }
     assert!(press("Add").is_empty());
     assert_eq!(press("Last"), ["Read 21", "Given 21"]);
     assert_eq!(press("Add"), ["Read 24", "Given 24"]);
+}
+
+const LINKS: &str = r#"
+state said = "nothing"
+state items = ["Milk", "Bread"]
+state off = false
+behavior Swipe(name: text, away: () -> nil) {
+  let drag = drag(.Sideways)
+  action(name) { away() }
+  on drag.end { far => if abs(far) > 120 { away() } }
+}
+screen Home() {
+  paragraph(font: .title, lines: 3) {
+    text("Read the ")
+    link("terms") { said = "terms" }
+    text(" and ")
+    link("rules") { said = "rules" }
+    for part in ["!", "?"] { text(part, bold: true, fill: .line) }
+  }
+  text(said)
+  link("Help") { said = "help" }
+  box {
+    says(.None, disabled: off)
+    link("Off") { said = "off" }
+  }
+  button("Turn off") { off = true }
+  for item in items {
+    card {
+      if item != said { Swipe("Remove {item}") { items = items.filter(it => it != item) } }
+      text(item)
+      button("Keep {item}") { said = item }
+    }
+  }
+}
+fn main() { go(Home()) }
+"#;
+
+#[test]
+fn a_paragraph_is_one_text_with_links() {
+    let mut phone = Phone::new(LINKS);
+    let line = line(&phone, "Read the terms and rules!?");
+    let links = " link=\"terms\" link=\"rules\"";
+    assert!(line.contains(" size=20") && line.ends_with(links), "{line}");
+    let id = node_of(&phone, "Read the terms and rules!?");
+    let Some(Content::Text(text)) = &phone.window.screen.nodes[&id].content else {
+        panic!("it's a text");
+    };
+    let numbers: Vec<u16> = text.pieces.iter().map(|it| it.link).collect();
+    assert_eq!((numbers, text.lines), (vec![0, 1, 0, 2, 0, 0], 3));
+    let (link, last) = (&text.pieces[1].style, &text.pieces[5].style);
+    assert!(link.lines == 1 && link.color != text.style.color);
+    assert!(last.weight == 700 && last.behind != Color::None);
+    assert!(phone.window.shows("the terms and"));
+    // Only what shows the answer is another text.
+    phone.press("rules", "");
+    assert!(phone.has("rules"));
+    phone.press("terms", "");
+    assert!(phone.has("terms"));
+    phone.press("Help", "");
+    assert!(phone.has("help"));
+    // A number that no link has does nothing.
+    let mut event = vec![12];
+    event.extend(id.to_le_bytes());
+    for number in [0u16, 3, u16::MAX] {
+        event.truncate(5);
+        event.extend(number.to_le_bytes());
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+    }
+    phone.press("Off", "");
+    assert!(phone.has("off"));
+    phone.press("Help", "");
+    phone.press("Turn off", "");
+    phone.press("Off", "");
+    assert!(phone.has("help"));
+}
+
+#[test]
+fn an_action_is_another_way_than_a_swipe() {
+    let mut phone = Phone::new(LINKS);
+    let offers = |phone: &Phone| -> Vec<String> {
+        let nodes = phone.window.screen.nodes.values();
+        nodes.flat_map(|it| it.offers.clone()).collect()
+    };
+    assert_eq!(offers(&phone).len(), 2);
+    // The behaviour is gone, and with it what it offers.
+    phone.press("Keep Bread", "");
+    assert_eq!(offers(&phone), ["Remove Milk"]);
+    phone.press("Remove Milk", "");
+    assert!(!phone.has("Milk") && phone.has("Bread"));
+    assert!(offers(&phone).is_empty());
+    phone.press("Help", "");
+    assert_eq!(offers(&phone), ["Remove Bread"]);
 }

@@ -27,6 +27,7 @@ pub(super) mod change {
     pub const FOLLOW: u8 = 19;
     pub const REST: u8 = 20;
     pub const LIGHT: u8 = 21;
+    pub const OFFERS: u8 = 22;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -263,6 +264,11 @@ impl Tree {
                 Some(says) => says.put(out),
                 None => Says::default().put(out),
             }
+        }
+        if paint.offers.take_changed() && !fresh || fresh && !paint.offers.now.is_empty() {
+            start(out, change::OFFERS, id);
+            (paint.offers.now.len() as u8).put(out);
+            paint.offers.now.iter().for_each(|it| it.put(out));
         }
         let node = &self.nodes[n];
         if let Some(Kind::Scroll { across }) = node.kind {

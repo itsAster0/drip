@@ -1056,6 +1056,7 @@ pub look text.title { font: .title }
 pub look text.small { font: .small }
 pub look text.good { ink: .good }
 pub look text.bad { ink: .bad }
+pub look link { ink: .accent }
 // Large enough for a finger.
 pub look button { pad: .medium  corners: .button  disabled { opacity: 0.5 } }
 pub look button.main { fill: .accent  ink: .on_accent  corners: .button }
@@ -1116,6 +1117,11 @@ pub look menu.panel { width: .fill  gap: 0  enter: .Slide  exit: .Slide }
 
 pub view box(body: view) { }
 pub view text(value: private text, bold: bool = false) { }
+/// Texts and links that are one text together, such as `paragraph { text("I agree to the ")  link("terms") { go(Terms()) } }`. A `fill`
+/// on one of them is a colour behind its letters.
+pub view paragraph(body: view) { }
+/// A text that does something when it's tapped, alone or in a `paragraph`.
+pub view link(label: text, run: () -> nil) { }
 /// A picture in its own shape. When its look sets both sides, what doesn't fit is cut off. `about` is for screen readers.
 pub view image(from: Image, about: text = "") { }
 pub view canvas() { }
@@ -1378,6 +1384,9 @@ view toast_shown(message: text) {
 
 /// Makes the part around it react to a tap.
 pub view tap(run: () -> nil) { }
+/// Another way to what a finger does to the part around it, such as `action("Remove") { away() }` next to a swipe. A screen reader and a
+/// long press offer all of them by their names.
+pub view action(name: text, run: () -> nil) { }
 pub enum Way { Sideways, Upright }
 /// How far the finger went since it began, and how large the part is that it moves.
 pub type Drag { x: num, y: num, width: num, height: num }

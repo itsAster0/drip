@@ -165,6 +165,10 @@ internal class Screen(
                 recolour(root)
             }
             LIGHT -> light(change.flag)
+            OFFERS -> {
+                @Suppress("UNCHECKED_CAST")
+                (view as BoxPart).offers = change.value as List<String>
+            }
             FOCUS -> {
                 focus = node
                 focusAsked = true

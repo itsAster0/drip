@@ -80,7 +80,7 @@ fn words(text: &str) -> Content {
     Content::Text(Paragraph {
         pieces: vec![Piece {
             text: text.into(),
-            style: Style::default(),
+            ..Piece::default()
         }],
         ..Paragraph::default()
     })
@@ -1124,8 +1124,10 @@ fn numbers_that_make_no_sense_do_no_harm() {
                     style: Style {
                         weight: number * 400,
                         lines: number as u8,
+                        behind: Color::Named(place),
                         ..style
                     },
+                    link: number,
                 }],
                 ..Paragraph::default()
             };
@@ -1188,7 +1190,20 @@ fn random_text(rng: &mut Rng) -> Content {
     let text: Vec<&str> = (0..count)
         .map(|_| rng.pick(&["a", "word", "lengthy", "an", "extraordinary"]))
         .collect();
-    words(&text.join(" "))
+    let mut content = words(&text.join(" "));
+    if let Content::Text(paragraph) = &mut content
+        && rng.percent(20)
+    {
+        paragraph.pieces.push(Piece {
+            text: " more".into(),
+            style: Style {
+                behind: Color::Named(rng.below(3) as u32),
+                ..Style::default()
+            },
+            link: rng.below(3) as u16,
+        });
+    }
+    content
 }
 
 fn random_content(rng: &mut Rng) -> Content {
@@ -1291,6 +1306,8 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
                 ..Says::default()
             };
             let _ = tree.set_says(id, rng.percent(50).then_some(says));
+            let offers = (0..rng.below(3)).map(|it| format!("offer {it}"));
+            let _ = tree.set_offers(id, offers.collect());
         }
         17 => {
             let _ = tree.set_kind(id, random_kind(rng));
@@ -1374,6 +1391,7 @@ fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
             }
             if node.kind.is_some() {
                 let _ = new.set_look(id, paint.look.now.as_deref().cloned());
+                let _ = new.set_offers(id, paint.offers.now.clone());
             }
             new.set_hears(id, paint.hears.now).unwrap();
             new.set_says(id, paint.says.now.as_deref().cloned())
@@ -1395,7 +1413,7 @@ fn noticed(screen: &Screen) -> String {
             node.place[1] += from[1];
             let at = [node.place[0], node.place[1]];
             let plain = Look::default() == node.look && Says::default() == node.says;
-            if node.part == 1 && plain && node.hears == 0 {
+            if node.part == 1 && plain && node.hears == 0 && node.offers.is_empty() {
                 add(screen, kid, at, depth, out);
                 continue;
             }
@@ -2030,7 +2048,7 @@ fn the_bytes_of_present_are_those_of_the_docs() {
     add(&[&[12, 1, 0, 0, 0, 3]]);
     // make 2 as a text, put it into 1, place, text: a style, align, lines, one piece
     let size = 16f32.to_le_bytes();
-    let style = [&[0; 4][..], &size, &[0x90, 1], &[0; 1 + 4 + 4 + 5 + 1]].concat();
+    let style = [&[0; 4][..], &size, &[0x90, 1], &[0; 1 + 4 + 4 + 5 + 5 + 1]].concat();
     add(&[
         &[1, 2, 0, 0, 0, 2],
         &[2, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0],
@@ -2052,6 +2070,7 @@ fn the_bytes_of_present_are_those_of_the_docs() {
         &[3, 0, 0, 0],
         "Hé".as_bytes(),
         &style,
+        &[0, 0],
     ]);
     add(&[&[16, 2, 0, 0, 0]]);
     assert_eq!(
@@ -2112,6 +2131,14 @@ fn events() -> Vec<(Vec<u8>, Event)> {
         (
             [&[11][..], &five, &[2, 0]].concat(),
             Event::Rests { node: 5, place: 2 },
+        ),
+        (
+            [&[12][..], &five, &[2, 0]].concat(),
+            Event::Link { node: 5, link: 2 },
+        ),
+        (
+            [&[13][..], &five, &[1]].concat(),
+            Event::Offer { node: 5, which: 1 },
         ),
         (
             [

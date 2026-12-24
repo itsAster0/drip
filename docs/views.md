@@ -133,11 +133,45 @@ more letters out before they are shown, which a block can only do afterwards.
 - `select` opens a screen with all options, because that works for 3 and for 300. `choice` shows them next to each other.
 - `dialog(open, close) { .. }` is there while `open` is true. The script says when, so nothing closes by itself and keeps a `true`.
 
+## Links in a text
+
+```
+screen Terms() { text("Be kind") }
+
+view Agree() {
+  paragraph {
+    text("I agree to the ")
+    link("terms") { go(Terms()) }
+    text(".")
+  }
+}
+```
+
+- **A paragraph is one text**, so its lines break as if it was written in one go. Its pieces are the parts that are there already, with their looks: `font`, `ink`, and
+  `fill` for a colour behind the letters. A part of its own for pieces would be a second way to say the same.
+- Only `text` and `link` go into it, also in an `if` or a `for`. Anything else doesn't build, because it has no place among letters. `text_align` and `lines`
+  belong to the paragraph.
+- **`link` works alone too.** It's a text and no button, so it takes no more room than its letters. A link is underlined always, because not everyone sees a colour.
+- In a test, `press("terms")` follows the link.
+- What was found in a search is a loop:
+
+```
+view Found(name: text, query: text) {
+  paragraph {
+    for part, at in name.split(query) {
+      if at > 0 { text(query, fill: .line) }
+      text(part)
+    }
+  }
+}
+```
+
 ## Behaviours
 
 ```
 pub behavior Swipe(away: () -> nil) {
   let drag = drag(.Sideways)
+  action("Remove") { away() }
   state far = false
   look { fill: if far { .accent } else { .card } }
   on drag.moved { far = abs(drag.x) > 120 }
@@ -153,9 +187,12 @@ state, updates and closing work as for any view, and there is little that is new
 | `tap { }` | The part around it takes taps, as with a `tap` in the view itself |
 | `look { }` | One line for each value. It counts after what the view writes at the part, and before the look of the part. The behaviour written last comes first |
 | `drag(.Sideways)` | The part around it hears a finger that goes this way |
+| `action("Remove") { }` | [Another way](screen.md#another-way-than-a-swipe) to do the same, by name: in the menu of a long press, and in that of a screen reader. It works in any view |
 | `on ..` | Its block as a function, and when to call it. Any view can have one |
 
 - **All behaviours of a part hear a tap**, in the order in which they are written. When the part is disabled, none does.
+- **The check asks for an `action`** where something can be dragged, as W07. It's a warning and no mistake, because a drag that only moves
+  something to look at needs none. A slider needs none either: `says(.Slider)` can be moved without a finger. In a test, `press("Remove", by: "Milk")` does it.
 - A part that goes both ways listens to the way in which the finger went first.
 - **Something that draws in a behaviour doesn't build**, because it would lie anywhere in the part. `says` is fine.
 - `drag` gives how far the finger went and how large the part is. When something else takes the finger, such as a scroll, it's back at 0. With `rest` it's
@@ -346,6 +383,7 @@ screen Stops(names: [text]) {
 
 pub behavior Sheet(closed: () -> nil) {
   let drag = drag(.Upright, rest: [0, 320, 640])
+  action("Close") { closed() }
   look { move_down: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
   on drag.end { place => if place == 640 { closed() } }
 }

@@ -29,6 +29,9 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
     8 -> "back"
     9 -> "window " + (listOf(event.getInt(), event.getInt(), event.getFloat(), event.getFloat()) + List(5) { event.getInt() } + List(3) { event.get() }).joinToString(" ")
     10 -> "pictured ${event.getInt()} ${event.getInt()} ${event.getInt()}"
+    11 -> "rests ${event.getInt()} ${event.getShort()}"
+    12 -> "link ${event.getInt()} ${event.getShort()}"
+    13 -> "offer ${event.getInt()} ${event.get()}"
     else -> "unknown $kind"
 }.also { check(!event.hasRemaining()) { "$it has ${event.remaining()} bytes too many" } }
 

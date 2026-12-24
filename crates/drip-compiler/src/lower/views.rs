@@ -6,9 +6,31 @@ use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 21] = [
-    "themed", "box", "text", "column", "row", "stack", "card", "space", "button", "input", "list",
-    "tap", "scroll", "grid", "icon", "says", "above", "phone", "swipe", "pages", "image",
+const PARTS: [&str; 24] = [
+    "paragraph",
+    "link",
+    "action",
+    "themed",
+    "box",
+    "text",
+    "column",
+    "row",
+    "stack",
+    "card",
+    "space",
+    "button",
+    "input",
+    "list",
+    "tap",
+    "scroll",
+    "grid",
+    "icon",
+    "says",
+    "above",
+    "phone",
+    "swipe",
+    "pages",
+    "image",
 ];
 
 /// What a `state` of a view keeps.
@@ -153,17 +175,26 @@ impl<'t> Lower<'t> {
                     // Only the parts next to it matter, so it can be a short number, which the module has room for in the code.
                     let site = number_of(&format!("{path} {name} {count}")) & 0x7fff_ffff;
                     sites.insert(value.span, site);
-                    let private = |it: &Expr| {
+                    let is_private = |it: &Expr| {
                         let plain = self.app.plain.contains(&(file, it.span));
                         matches!(it.ty, Type::Private(_)) && !plain
                     };
+                    let mut private = call.inputs.iter().flatten().any(is_private);
+                    if matches!(call.to, Target::Decl(id) if self.is_language(id, "paragraph")) {
+                        // Its pieces are one text.
+                        each_expr(Part::Expr(value), &mut |it| {
+                            if let ExprKind::Call(piece) = &it.kind {
+                                private |= piece.inputs.iter().flatten().any(is_private);
+                            }
+                        });
+                    }
                     let drawn = Drawn {
                         place: Place {
                             file,
                             span: value.span,
                             site: 0,
                         },
-                        private: call.inputs.iter().flatten().any(private),
+                        private,
                     };
                     parts.push((site, drawn));
                 });

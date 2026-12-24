@@ -15,6 +15,7 @@ import android.view.SoundEffectConstants
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.PopupMenu
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -304,7 +305,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     fun hears(bits: Int) {
         isClickable = bits and TAP != 0
-        isLongClickable = bits and LONG != 0
+        hearsLong = bits and LONG != 0
+        isLongClickable = hearsLong || offers.isNotEmpty()
         // The other button of a mouse.
         isContextClickable = isLongClickable
         // Without this, a box that stops hearing under a finger would never let go.
@@ -320,9 +322,33 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         stopTab()
     }
 
+    /** What else can be done with it, by name. A long press shows them, and a screen reader has a menu of its own for them. */
+    var offers = emptyList<String>()
+        set(value) {
+            field = value
+            stopTab()
+            isLongClickable = hearsLong || value.isNotEmpty()
+            isContextClickable = isLongClickable
+        }
+    private var hearsLong = false
+
     /** The Tab key stops at what the keyboard can use, and not at a card that only a finger moves. */
     fun stopTab() {
-        isFocusable = isClickable || access.slides
+        isFocusable = isClickable || access.slides || offers.isNotEmpty()
+    }
+
+    private fun showOffers(): Boolean {
+        val node = node
+        if (offers.isEmpty() || node == null) return false
+        val menu = PopupMenu(context, this)
+        for ((which, name) in offers.withIndex()) menu.menu.add(0, which, which, name)
+        menu.setOnMenuItemClickListener {
+            // The part can be another one by now.
+            if (this.node === node) screen.events.offer(node, it.itemId)
+            true
+        }
+        menu.show()
+        return true
     }
 
     override fun performContextClick() = performLongClick()
@@ -330,6 +356,9 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     /** A slider under the keyboard. Enter and the space bar are Android's own, as is going from part to part. */
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        val menu = code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_F10 && event.isShiftPressed ||
+            !isClickable && (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_SPACE)
+        if (menu && showOffers()) return true
         val way = when (code) {
             KeyEvent.KEYCODE_DPAD_RIGHT -> 1
             KeyEvent.KEYCODE_DPAD_LEFT -> -1
@@ -381,7 +410,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     override fun performLongClick(): Boolean {
         sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_LONG_CLICKED)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        node?.let(screen.events::long)
+        if (hearsLong) node?.let(screen.events::long) else showOffers()
         return true
     }
 
@@ -418,6 +447,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         follow(emptyList())
         followers.clear()
         resting = null
+        offers = emptyList()
         hears(0)
         shift(0f, 0f)
         show(Look.PLAIN, null)

@@ -334,6 +334,8 @@ records! {
         line_height: f32 = 0.0 to 100_000.0,
         spacing: f32 = -10_000.0 to 10_000.0,
         color: Color,
+        /// Behind the letters.
+        behind: Color,
         /// 1 underline, 2 strike through.
         lines: u8 = 0 to 3,
     }
@@ -342,6 +344,8 @@ records! {
     Piece {
         text: String,
         style: Style,
+        /// What `link` says when it's tapped. 0 is no link, and pieces with the same number are one.
+        link: u16,
     }
 
     /// While a finger is on it.
@@ -440,9 +444,14 @@ impl Default for Style {
             line_height: 0.0,
             spacing: 0.0,
             color: Color::None,
+            behind: Color::None,
             lines: 0,
         }
     }
+}
+
+impl Style {
+    pub const UNDERLINE: u8 = 1;
 }
 
 impl Input {
@@ -661,6 +670,16 @@ pub enum Event {
         node: u32,
         place: u16,
     },
+    /// A tap on a link in a text.
+    Link {
+        node: u32,
+        link: u16,
+    },
+    /// One of the names of `offers` was picked, counted from 0.
+    Offer {
+        node: u32,
+        which: u8,
+    },
 }
 
 impl Event {
@@ -715,6 +734,14 @@ impl Event {
             11 => Event::Rests {
                 node: Wire::get(r)?,
                 place: Wire::get(r)?,
+            },
+            12 => Event::Link {
+                node: Wire::get(r)?,
+                link: Wire::get(r)?,
+            },
+            13 => Event::Offer {
+                node: Wire::get(r)?,
+                which: Wire::get(r)?,
             },
             _ => return r.wrong(0, "an unknown event"),
         };

@@ -21,6 +21,8 @@ pub struct Shown {
     pub look: Look,
     pub hears: u8,
     pub says: Says,
+    /// What else can be done with it, by name.
+    pub offers: Vec<String>,
     /// Across or down, and the size of what is inside.
     pub scroll: Option<(bool, [i32; 2])>,
     pub scrolled: [i32; 2],
@@ -302,6 +304,14 @@ impl Screen {
                 let node = self.child(r)?;
                 node.says = Wire::get(r)?;
             }
+            change::OFFERS => {
+                if self.window_is_next(r) {
+                    return r.wrong(r.at, "the window offers nothing");
+                }
+                let node = self.node(r, &[1])?;
+                let count = u8::get(r)?;
+                node.offers = (0..count).map(|_| Wire::get(r)).collect::<Result<_, _>>()?;
+            }
             change::COLORS => self.colors = get_short(r)?,
             change::LIGHT => self.light = Some(bool::get(r)?),
             change::MOTIONS => self.motions = get_short(r)?,
@@ -352,6 +362,7 @@ fn new_node(part: u8) -> Shown {
         look: Look::default(),
         hears: 0,
         says: Says::default(),
+        offers: Vec::new(),
         scroll: None,
         scrolled: [0; 2],
         follows: Vec::new(),

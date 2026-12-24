@@ -668,6 +668,8 @@ What a `look` can set:
 - Anything else is a `view` made from these, with its own looks.
 - A part made of smaller ones names them, so a theme can reach each: `look toggle.track` and `look toggle.knob`.
 - Every part says what it is to a screen reader. `says(.Switch, on: value)` tells it for a `box` of one's own. A theme can't change that.
+- What a swipe does has a name too, for whoever can't swipe: `action("Remove") { away() }`. The check asks for it.
+- `paragraph { text("I agree to the ")  link("terms") { } }` is one text with links in it.
 - A plugin's part has a size and a place like any other. The phone draws what's inside it, so looks can only
   set its space and edge.
 
@@ -907,6 +909,7 @@ A behaviour adds something to the part around it, as `tap { }` does. It draws no
 ```
 pub behavior Swipe(away: () -> nil) {
   let drag = drag(.sideways)
+  action("Remove") { away() }
   look { move: drag.x }
   on drag.end { if abs(drag.x) > 120 { away() } }
 }

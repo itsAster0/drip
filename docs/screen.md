@@ -50,6 +50,7 @@ the end, each a `u8` and its values:
 | 19 | `follow` | node, count `u8`, that many follows | Values of a `box` that change by themselves or with a finger. All of them, so 0 ends it. See [what moves without the engine](#what-moves-without-the-engine) |
 | 20 | `rest` | node, count `u16`, that many places `f32`, place `u16` | Where a `box` that hears a drag, or a `scroll`, comes to rest, and the number of the place where it is |
 | 21 | `light` | light `bool` | Whether the page is light. The letters in the phone's own bars are dark then. It has nothing to do with one node |
+| 22 | `offers` | node, count `u8`, that many names | What else can be done with a `box`, for whoever can't swipe. See [another way](#another-way-than-a-swipe) |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`. Children are drawn in order, the last on top.
 A box doesn't cut off its children unless its look says so. A scroll always does.
@@ -62,10 +63,11 @@ off `bool`. Then `pressed` `bool`: when 1, the opacity, scale and fill while a f
 without asking the engine.
 
 **Paragraph**: a style, align `u8` (0 start, 1 centre, 2 end), lines `u16` (0 is no limit, and a cut-off end shows `…`), and a
-count `u16` of pieces. A piece is a text and a style. The first style is for an empty text.
+count `u16` of pieces. A piece is a text, a style and a link `u16`: 0 is none, and a tap on another one sends its number. Pieces next to each other
+with the same number are one link. The first style is for an empty text.
 
 **Style**: font text (empty is the phone's own), size `f32`, weight `u16`, slanted `bool`, line height `f32` (0 is the font's
-own), space between letters `f32`, colour, bits `u8` (1 underline, 2 strike through).
+own), space between letters `f32`, colour, colour behind the letters, bits `u8` (1 underline, 2 strike through).
 
 **Shape**: 1 line (4 × `f32`), 2 rectangle (4 × `f32`, corner `f32`), 3 circle (3 × `f32`), 4 path (a count `u32` of steps: 0 move
 2 × `f32`, 1 line 2, 2 curve 6, 3 close). Each starts with its kind `u8` and ends with fill colour, line colour, line width `f32`
@@ -121,6 +123,8 @@ One block for each event. It starts with a `u8`:
 | 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool`. What lies on the window goes on behind the free edges and the keyboard, and the engine keeps what is inside clear of them |
 | 10 | `pictured` | node, width, height `i32`. An image is ready. 0 and 0 is a failure |
 | 11 | `rests` | node, place `u16`. A finger has let go, and the part goes to this place |
+| 12 | `link` | node, link `u16`. A tap on a link in a text |
+| 13 | `offer` | node, which `u8`. One of the names of `offers`, where the first is 0 |
 
 ## Lists
 
@@ -165,6 +169,27 @@ finger can't pull it past the first or the last one.
   isn't all the way open goes there first.
 
 A box with places says in `drag` where it is, and one without says how far the finger went. Only the first can begin somewhere else than at 0.
+
+## Links in a text
+
+- A tap up to 12 units next to a link counts, because letters are smaller than a finger. A tap further away goes to the part around the text.
+- While a finger is on a link, and when the keyboard is at it, its colour lies behind it.
+- The Tab key stops at each link, and Enter follows it.
+- A screen reader reads the text as a whole and lists its links, as in a page of the web. A box that speaks for what is in it leaves a text with links
+  out, because that has a stop of its own.
+
+## Another way than a swipe
+
+Some people can't swipe, and a screen reader takes the finger for itself. `offers` gives a box names for what a swipe does.
+
+| Who | Finds them |
+|---|---|
+| A finger or a mouse | In a menu, after a long press or with the other button |
+| The keyboard | In the same menu, with the menu key or shift and F10. Enter opens it too when the box takes no tap. The Tab key stops there |
+| A screen reader | In its own menu of actions |
+
+- **The menu is Android's own**, so that it looks as in other apps and works with everything above.
+- They are a change of their own and not in `says`, because few boxes have any, and one can have them without any role.
 
 ## A mouse and a keyboard
 
@@ -264,9 +289,6 @@ Decided on 23 December 2026, from a list of the owner's and from [what Mate need
 | What | Bytes | Why this way |
 |---|---|---|
 | Zoom | `scroll`: the largest scale. Event: node and scale | Two fingers, or two quick taps. The renderer does it alone, and draws sharply again when it rests |
-| Links in a text | Piece: a number, 0 is none. Event: node and number | A screen reader lists them too |
-| A colour behind a piece | Style: one more colour | What was found in a search |
-| Another way than a swipe | `says`: a count and that many names. Event: node and number | A behaviour names what it does, and the build asks for it |
 
 **Needs nothing new here**
 
