@@ -6,6 +6,7 @@ mod behaviors;
 mod blocks;
 mod calls;
 mod changes;
+mod kept;
 mod made;
 pub(crate) mod shapes;
 mod sources;
@@ -142,6 +143,8 @@ pub(crate) enum Hidden {
     View(Id, LocalId, views::Keeps),
     /// Of an `on change` in a view: the last value, which has this type, or else how often it was another one.
     Watched(Id, usize, Option<Type>),
+    /// Of an answer that a view keeps, by its place there.
+    Kept(Id, usize, kept::Holds),
 }
 
 /// Something that a test can answer.
@@ -279,6 +282,8 @@ struct Frame<'t> {
     single: bool,
     /// It is the body of a screen or a view.
     view: bool,
+    /// Of a view that may keep answers.
+    keeping: Option<kept::Keeping<'t>>,
     /// How many lines of `look`, `on` and `drag` it has told so far.
     told: usize,
     /// It gives a state its first value.
@@ -411,6 +416,8 @@ pub(crate) struct Lower<'t> {
     smalls: HashMap<Id, usize>,
     /// Functions that a test answers or counts.
     answered: HashSet<Id>,
+    /// What each function does that a view could keep the answer of.
+    works: HashMap<Id, kept::Work>,
     /// The numbers of what each view draws.
     sites: HashMap<Id, HashMap<Span, i64>>,
     drawn: HashMap<i64, Drawn>,
@@ -561,6 +568,7 @@ impl<'t> Lower<'t> {
             has,
             smalls: HashMap::new(),
             answered: HashSet::new(),
+            works: HashMap::new(),
             sites: HashMap::new(),
             drawn: HashMap::new(),
             others: vec![],
@@ -1119,6 +1127,7 @@ impl<'t> Frame<'t> {
             test: None,
             single: false,
             view: false,
+            keeping: None,
             told: 0,
             first: false,
             taken: HashSet::new(),

@@ -28,11 +28,16 @@ impl Hears for Drawing<'_> {
     }
 
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
-        self.0.tells(effect, inputs);
+        if !self.0.views.told_kept(effect, inputs) {
+            self.0.tells(effect, inputs);
+        }
     }
 
     fn differs(&mut self, cell: Cell) {
-        self.0.differs(cell);
+        // What it keeps of an answer is no news to anybody.
+        if !self.0.views.works.are_open() {
+            self.0.differs(cell);
+        }
     }
 
     fn held(&self, each: &mut dyn FnMut(Held)) {
@@ -525,7 +530,7 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.place_toast(tree, toast);
         }
         for _ in 0..ROUNDS {
-            self.views.mark();
+            self.mark();
             for v in [Some(top), toast].into_iter().flatten() {
                 self.redraw(out, tree, v, false);
             }
@@ -651,6 +656,7 @@ impl<I: Interpreter + Draws> Live<I> {
     ) -> bool {
         self.views.told.clear();
         self.views.reads.begin();
+        self.views.works.begin();
         let number = self.next;
         if !(self.vm).begin_held(number, version, start, scope, inputs, Vec::new()) {
             return false;
@@ -883,6 +889,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let version = self.versions[0].number;
         let view = self.views.view_mut(v);
         let (start, new) = (view.start, view.version == u64::MAX);
+        let other = !new && view.version != version;
         (view.stale, view.version) = (false, version);
         if let Some(watch) = &mut self.views.watch {
             // The first reason is enough, and none of them is one for the next time.
@@ -895,6 +902,9 @@ impl<I: Interpreter + Draws> Live<I> {
             };
             watch.drawn.push((start, why));
         }
+        if other {
+            self.lose_kept(v);
+        }
         self.views.drawing = v;
         let scope = self.scope_of(out, v);
         // The view keeps its own, because the task forgets those that it doesn't need any more.
@@ -905,7 +915,9 @@ impl<I: Interpreter + Draws> Live<I> {
         let good = scope.is_some_and(|scope| self.run_told(out, version, start, scope, &inputs));
         self.views.passed = inputs;
         self.views.drawing = NONE;
-        if !good {
+        if good {
+            self.keep_answers(v);
+        } else {
             self.views.told.clear();
         }
         let mut reads = std::mem::take(&mut self.views.view_mut(v).reads);
@@ -1047,6 +1059,10 @@ impl<I: Interpreter + Draws> Live<I> {
             child.inputs.clear();
             child.inputs.extend(views.told.passed(line));
             child.stale = true;
+            for kept in child.kept.iter_mut().filter(|it| it.inputs && it.good) {
+                kept.good = false;
+                self.vm.set(kept.cell, 0);
+            }
             if let Some(watch) = &mut views.watch {
                 watch.marked.push((part.of, Why::Inputs));
             }

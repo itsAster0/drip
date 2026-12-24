@@ -21,7 +21,10 @@ impl<'t> Lower<'t> {
             return slots.clone();
         }
         let outer = std::mem::replace(&mut self.f.place.span, value.span);
-        let slots = self.value(value);
+        let slots = match self.kept(value) {
+            Some(slots) => slots,
+            None => self.value(value),
+        };
         self.f.place.span = outer;
         slots
     }
@@ -154,7 +157,7 @@ impl<'t> Lower<'t> {
         slots
     }
 
-    fn value(&mut self, value: &'t Expr) -> Vec<Slot> {
+    pub(super) fn value(&mut self, value: &'t Expr) -> Vec<Slot> {
         let ty = self.ty(&value.ty);
         match &value.kind {
             ExprKind::Wrong => {

@@ -1,6 +1,7 @@
 //! Screens: which views there are, what each one told and read, and what to draw again. `docs/views.md` says how it works.
 
 mod draw;
+mod kept;
 mod list;
 mod ons;
 mod reads;
@@ -12,6 +13,7 @@ use super::told::Tale;
 use crate::layout::{self, Follow, Id, Places, Rest, Tree, WINDOW};
 use drip_code::border::{Cell, Interpreter, Value};
 use drip_code::views::Held;
+use kept::{Kept, Works};
 use list::Rows;
 use ons::{On, When};
 use reads::Reads;
@@ -171,6 +173,7 @@ pub fn own_effects() -> impl Iterator<Item = &'static str> {
         "word.done",
         "word.failed",
     ];
+    let others = others.into_iter().chain(kept::EFFECTS);
     MEANS.iter().map(|it| it.0).chain(others)
 }
 
@@ -239,6 +242,8 @@ struct View {
     parts: Vec<Part>,
     /// Sorted, each once. Row 0 stands for the whole column.
     reads: Vec<Cell>,
+    /// The answers that it keeps.
+    kept: Vec<Kept>,
     worn: Worn,
     /// The version that drew it last.
     version: u64,
@@ -315,6 +320,8 @@ pub struct Views {
     pub(super) to_plugins: Vec<(u32, Vec<Value>)>,
     /// What it read, while it draws.
     pub(super) reads: Reads,
+    /// The answers that the view works out now.
+    works: Works,
     /// What changed since the last drawing, and which view did it.
     changed: Vec<(Cell, u32)>,
     /// The view that draws now.
@@ -363,7 +370,7 @@ pub struct Views {
 }
 
 impl Views {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(vm: &mut impl Interpreter) -> Self {
         Views {
             watch: None,
             all: Vec::new(),
@@ -381,6 +388,7 @@ impl Views {
             told: Tale::default(),
             to_plugins: Vec::new(),
             reads: Reads::default(),
+            works: Works::new(vm),
             changed: Vec::new(),
             drawing: NONE,
             looks: Looks::default(),
@@ -580,6 +588,7 @@ impl Views {
             tale: Tale::default(),
             parts: Vec::new(),
             reads: Vec::new(),
+            kept: Vec::new(),
             worn: Worn::of(0),
             version: u64::MAX,
             stale: true,
@@ -587,16 +596,14 @@ impl Views {
         Some(put(&mut self.all, &mut self.free, view))
     }
 
-    /// Marks the views that read something that changed.
-    fn mark(&mut self) {
+    /// Marks the views that read something that changed. `lost` gets the answers that they can't keep.
+    fn mark(&mut self, lost: &mut Vec<Cell>) {
         let mut changed = std::mem::take(&mut self.changed);
         changed.sort_unstable_by_key(|it| (order(it.0), it.1));
         changed.dedup();
-        for (v, view) in self.all.iter_mut().enumerate() {
-            let Some(view) = view.as_mut().filter(|view| !view.stale) else {
-                continue;
-            };
-            let read = view.reads.iter().find(|&&cell| {
+        // The first values of its own state are no news to a view.
+        let news = |v: usize, reads: &[Cell]| {
+            let new = |&cell: &Cell| {
                 let from = order(cell);
                 let at = changed.partition_point(|it| order(it.0) < from);
                 let mut found = changed[at..].iter().take_while(|it| match (cell, it.0) {
@@ -605,11 +612,29 @@ impl Views {
                     }
                     (cell, other) => cell == other,
                 });
-                // The first values of its own state are no news to a view.
                 found.any(|it| it.1 != v as u32)
-            });
-            view.stale = read.is_some();
-            if let (Some(watch), Some(&cell)) = (&mut self.watch, read) {
+            };
+            reads.iter().copied().find(new)
+        };
+        for (v, view) in self.all.iter_mut().enumerate() {
+            let Some(view) = view else { continue };
+            // What an answer read is among what its view read.
+            let read = match view.stale && view.kept.is_empty() {
+                true => None,
+                false => news(v, &view.reads),
+            };
+            let Some(cell) = read else { continue };
+            for kept in &mut view.kept {
+                if kept.good && news(v, &kept.reads).is_some() {
+                    kept.good = false;
+                    lost.push(kept.cell);
+                }
+            }
+            if view.stale {
+                continue;
+            }
+            view.stale = true;
+            if let Some(watch) = &mut self.watch {
                 watch.marked.push((v as u32, Why::Read(cell)));
             }
         }
