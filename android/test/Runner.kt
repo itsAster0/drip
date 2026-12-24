@@ -55,7 +55,6 @@ class Runner : Instrumentation() {
     override fun onStart() {
         super.onStart()
         Web.begin()
-        Web.answer = { Reply(200, targetContext.assets.open("hills.png").use { it.readBytes() }) }
         var failed = 0
         val report = StringBuilder()
         val some = (tests + libraryTests + appTests + pluginTests + updateTests).filter { only in it.first }.filterIndexed { at, _ -> at % part[1] == part[0] - 1 }
@@ -64,6 +63,8 @@ class Runner : Instrumentation() {
             var world: World? = null
             val began = SystemClock.uptimeMillis()
             Vtop.reset()
+            // An app asks as soon as it's open, and would keep for a day what the test before it had set.
+            Web.answer = { Reply(200, targetContext.assets.open("hills.png").use { it.readBytes() }) }
             val result = try {
                 // Each one begins as a phone that never had the app.
                 for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
