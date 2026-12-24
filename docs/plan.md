@@ -226,7 +226,8 @@ real script is taken out again.
 - [ ] An edit shows on the emulator with its state kept
 
 **Done when** the attendance screen works on the emulator with TalkBack, an edit shows in less than a second, and the
-library for ARM phones is at most 1.5 MB. The size is measured from the first build on.
+library for ARM phones is about 1.5 MB. That is a guide and no limit (the owner, 24 December 2026): it's 1.53 MB with the whole screen. The size
+is measured from the first build on, so that a jump is seen.
 
 ## 10. Plugins and updates
 
