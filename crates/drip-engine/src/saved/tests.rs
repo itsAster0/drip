@@ -120,6 +120,10 @@ impl App {
             let key = format!("{account}{}", rng.below(5));
             if rng.percent(25) {
                 changes.insert(key.as_bytes().into(), None);
+            } else if let Some((value, is_fetched)) = self.values.find(key.as_bytes())
+                && rng.percent(20)
+            {
+                changes.extend([set(&key, value, is_fetched)]);
             } else {
                 self.count += 1;
                 let long = "-".repeat(rng.below(60));
@@ -812,6 +816,68 @@ fn measure() {
         "forget 10,000 values: {given:?}, then flush {:?}",
         start.elapsed()
     );
+}
+
+/// How many bytes `saved` has after everything is written.
+fn length(saved: &mut Saved, disk: &Pretend) -> usize {
+    saved.flush().unwrap();
+    disk.world().bytes("saved").len()
+}
+
+#[test]
+fn what_the_files_have_is_not_written_again() {
+    let disk = Pretend::new(0);
+    let mut saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
+    let mut all = private("login", "secret");
+    all.extend(kept("dark", "1"));
+    all.extend(fetched("news", "2"));
+    saved.write(all.clone(), false).unwrap();
+    let before = length(&mut saved, &disk);
+    saved.write(all.clone(), false).unwrap();
+    saved.write(kept("dark", "2"), false).unwrap();
+    // Removes nothing.
+    let none = [(b"other"[..].into(), None)].into();
+    saved.write(none, false).unwrap();
+    assert!(length(&mut saved, &disk) > before);
+    drop(saved);
+
+    // Also after a restart, and with something else in the same event.
+    let mut saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
+    let before = length(&mut saved, &disk);
+    saved.write(private("login", "secret"), false).unwrap();
+    assert_eq!(length(&mut saved, &disk), before);
+    all.extend(kept("dark", "3"));
+    saved.write(all, false).unwrap();
+    let one = 12 + 16 + size_of(b"dark", b"3");
+    assert_eq!(length(&mut saved, &disk), before + one);
+
+    // The same bytes, but in another file or sealed, are a change.
+    let before = length(&mut saved, &disk);
+    saved.write(private("dark", "3"), false).unwrap();
+    assert!(length(&mut saved, &disk) > before);
+    saved.write(kept("news", "2"), false).unwrap();
+    saved.flush().unwrap();
+    drop(saved);
+    let saved = Saved::open_on(disk, ToyVault::default()).unwrap();
+    assert!(saved.is_private(b"dark") && !saved.is_fetched(b"news"));
+    assert_eq!(saved.get(b"login"), Some(&b"secret"[..]));
+}
+
+#[test]
+fn a_like_that_is_undone_in_time_writes_nothing() {
+    let disk = Pretend::new(0);
+    let (mut files, _) = Files::open(disk.clone(), PIECE).unwrap();
+    let batch = |likes: &str| Batch {
+        changes: kept("likes", likes),
+        ..Batch::default()
+    };
+    files.write(&batch("7")).unwrap();
+    files.settle().unwrap();
+    let before = disk.world().steps;
+    let mut both = batch("8");
+    both.add(batch("7"));
+    files.write(&both).unwrap();
+    assert_eq!(disk.world().steps, before);
 }
 
 fn private(key: &str, value: &str) -> Changes {

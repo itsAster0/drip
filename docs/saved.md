@@ -4,7 +4,15 @@ How [saved values](spec.md#saved-values) are kept on the phone. The code is in
 [saved.rs](../crates/drip-engine/src/saved.rs). Keys and values are bytes here.
 
 The engine has every value in memory. After each event it hands over what changed and goes on, and a thread of its own
-writes that. Events that come while the disk is busy are joined and written together, never a part of one.
+writes that. Events that come while the disk is busy are joined and written together, never a part of one. So a key that changes
+ten times in that time is written once.
+
+**A change that is the same as what the file holds is left out.** So a like and its `else undo` write nothing when both come in one
+batch. For a private value the thread also keeps what it sealed last, because the same value sealed again has other bytes.
+
+There are no records for "event 42 is dropped" or "confirmed". They would save the few bytes of writing the old value again. For that, the
+files would have to know events, and a new file could only be made when none waits, or with the old values in it.
+[`unsure`](#not-sure-after-a-crash) gives the useful part without them.
 
 ## The two files
 
@@ -199,10 +207,3 @@ like any other value until `fresh for` is over. **In version 1, and not built ye
   always for fields that a fetch gives. A field that belongs to the app stays.
 - A plain `saved` has no server to ask, so nothing changes for it.
 - For something that must not be sent twice, this isn't enough: see [number 7](later.md#plugins-after-the-language).
-
-## Writing less
-
-- A key that changes ten times while the disk is busy is written once. That is so today.
-- **A change that is the same as what the file holds is left out.** So a like and its `else undo` write nothing when both come in one batch. In version 1, a few lines in the writer.
-- **No records for "event 42 is dropped" or "confirmed".** They would save the few bytes of writing the old value again. For that, the files would have to know events, and a new file
-  could only be made when none waits, or with the old values in it. The entry above gives the useful part without them.

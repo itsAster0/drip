@@ -98,6 +98,13 @@ impl Values {
         self.kept.private.contains(key) || self.fetched.private.contains(key)
     }
 
+    /// Whether this change would leave everything as it is.
+    pub fn has(&self, key: &[u8], change: Option<&Value>) -> bool {
+        let there = self.find(key);
+        there.map(|(bytes, fetched)| (bytes, fetched, self.is_private(key)))
+            == change.map(|it| (&it.bytes, it.fetched, it.private))
+    }
+
     /// Opens every private value. One that the store can't open counts as never saved.
     pub fn open_private(&mut self, vault: &mut impl Vault) {
         for side in [&mut self.kept, &mut self.fetched] {
@@ -148,13 +155,46 @@ impl Values {
     }
 }
 
-/// The changes as they go into the files. `None` when the phone's secure store can't seal them now.
-pub fn sealed(changes: &Changes, vault: &mut impl Vault) -> Option<Changes> {
-    let mut sealed = changes.clone();
-    for value in sealed.values_mut().flatten().filter(|it| it.private) {
-        value.bytes = vault.seal(&value.bytes)?.into();
+/// Seals the changes before they go into the files.
+pub struct Seal<V> {
+    vault: V,
+    /// Each private value as it is and as it was sealed last. The same value sealed again would have other bytes, and look like a change.
+    last: BTreeMap<Bytes, (Bytes, Bytes)>,
+}
+
+impl<V: Vault> Seal<V> {
+    /// `files` has the values as they are in the files, and `values` as they are.
+    pub fn new(vault: V, files: &Values, values: &Values) -> Self {
+        let private = [&values.kept, &values.fetched].into_iter();
+        let private = private.flat_map(|side| &side.private);
+        let last = private.filter_map(|key| {
+            let both = (values.get(key)?.clone(), files.get(key)?.clone());
+            Some((key.clone(), both))
+        });
+        Seal {
+            last: last.collect(),
+            vault,
+        }
     }
-    Some(sealed)
+
+    /// `None` when the phone's secure store can't seal them now.
+    pub fn sealed(&mut self, changes: &Changes) -> Option<Changes> {
+        let mut sealed = changes.clone();
+        for (key, change) in &mut sealed {
+            let Some(value) = change.as_mut().filter(|it| it.private) else {
+                self.last.remove(key);
+                continue;
+            };
+            let last = self.last.get(key).filter(|it| it.0 == value.bytes);
+            let bytes = match last {
+                Some((_, bytes)) => bytes.clone(),
+                None => self.vault.seal(&value.bytes)?.into(),
+            };
+            let plain = std::mem::replace(&mut value.bytes, bytes.clone());
+            self.last.insert(key.clone(), (plain, bytes));
+        }
+        Some(sealed)
+    }
 }
 
 /// Everything that waits to be written: one or more whole events. A value that a later event replaced isn't in it any more,

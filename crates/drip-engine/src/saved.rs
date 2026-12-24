@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use disk::{Disk, Folder};
 use files::Files;
 use format::size_of;
-use values::{Batch, Values, sealed};
+use values::{Batch, Seal, Values};
 pub use values::{Bytes, Changes, Value};
 pub use vault::{ToyVault, Vault};
 
@@ -140,8 +140,9 @@ impl Saved {
         values.open_private(&mut vault);
         let shared = Arc::new(Shared::default());
         let theirs = shared.clone();
+        let seal = Seal::new(vault, files.values(), &values);
         let writer = thread::Builder::new().name("saved".into());
-        let writer = writer.spawn(move || run(&theirs, files, vault))?;
+        let writer = writer.spawn(move || run(&theirs, files, seal))?;
         Ok(Saved {
             values,
             most: MAX_STORE,
@@ -344,7 +345,7 @@ impl Drop for Saved {
 }
 
 /// The writer's thread.
-fn run(shared: &Shared, mut files: Files<impl Disk>, mut vault: impl Vault) {
+fn run(shared: &Shared, mut files: Files<impl Disk>, mut seal: Seal<impl Vault>) {
     if let Err(error) = files.settle() {
         shared.inbox().trouble = Some(error.into());
     }
@@ -373,7 +374,7 @@ fn run(shared: &Shared, mut files: Files<impl Disk>, mut vault: impl Vault) {
         let write = flush || close || !waits.is_empty();
         let mut result = Ok(());
         if write {
-            result = match sealed(&waits.changes, &mut vault) {
+            result = match seal.sealed(&waits.changes) {
                 Some(changes) => {
                     let batch = Batch {
                         changes,

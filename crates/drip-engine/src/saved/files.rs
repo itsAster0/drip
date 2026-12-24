@@ -174,10 +174,13 @@ impl<D: Disk> Files<D> {
         Ok(())
     }
 
-    /// The changes as bytes, for each of the two files.
+    /// The changes as bytes, for each of the two files. One that the files have like this already is left out.
     fn split(&self, changes: &Changes) -> (Vec<u8>, Vec<u8>) {
         let (mut kept, mut fetched) = (Vec::new(), Vec::new());
         for (key, change) in changes {
+            if self.values.has(key, change.as_ref()) {
+                continue;
+            }
             let to_fetched = change.as_ref().map(|value| value.fetched);
             if to_fetched != Some(false) && self.values.kept.map.contains_key(key) {
                 put_change(&mut kept, key, None);
