@@ -261,6 +261,34 @@ pub fn slice(self: text, from: int, to: int) -> text { }
 pub fn codes(self: text) -> [int] { }
 /// The character with this number, such as `character(2325)` for `क`. A number that no character has is a bug.
 pub fn character(code: int) -> text { }
+/// The number in a text such as `12.5` or `-3e8`: the closest one that a `num` can hold. A text with a space, a `,` or a word in it is none.
+pub fn num(self: text) -> num! {
+  let it = read_num(self)
+  if it - it == 0 { return it }
+  if it == it { fail(too_large) }
+  fail("This isn't a number such as `12.5`")
+}
+/// The whole number in a text such as `-12`.
+pub fn int(self: text) -> int! {
+  let signs = self.codes()
+  let from = if has_sign(signs) { 1 } else { 0 }
+  if signs.len == from { fail(no_int) }
+  // Counted below zero, which has room for one more number.
+  var all = 0
+  for i in from..signs.len {
+    let digit = signs[i] - 48
+    if digit < 0 || digit > 9 { fail(no_int) }
+    if all < -922337203685477580 || all == -922337203685477580 && digit > 8 { fail(too_large) }
+    all = all * 10 - digit
+  }
+  if signs[0] == 45 { return all }
+  if all == -9223372036854775807 - 1 { fail(too_large) }
+  return -all
+}
+let no_int = "This isn't a whole number such as `12`"
+let too_large = "This number is too large"
+// Not a usual number when the text is none, and infinite when it's too large.
+fn read_num(from: text) -> num { }
 
 // Languages.
 

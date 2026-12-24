@@ -124,6 +124,8 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - An `int` that gets too large, or `div` by zero, is a bug.
 - `min` `max` `abs` `round` `floor` `ceil` `div` and `n.is_whole` are built in.
 - `num` follows the usual rules of IEEE 754, so `1.0 / 0` is infinity.
+- `"12.5".num()` is a `num!` and `"12".int()` an `int!`, so a text that is none, or too large a number, is an error and no bug. The `num` is the
+  closest one there is. `-3e8`, `+7`, `.5` and `5.` are numbers, and nothing with a space, a `,` or a word in it is one.
 
 ### Text
 

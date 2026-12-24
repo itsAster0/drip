@@ -79,6 +79,8 @@ Reading 1,000 records of 8 fields, 141 KB, on a cloud machine. The middle one of
 | By hand, cut at each `"`, knowing the order of the fields and checking nothing | 2 ms |
 | `json.encode` | 1 ms |
 
+In a list of 1,000, a whole number takes 0.4 µs, a `num` 0.5 and one with 17 digits 2, and a `time` 1.3.
+
 Half of a pair such as `\ud83d\ude42` without the other one becomes `�`. No text can hold it, and some servers cut a text there: losing half an emoji is
 better than losing the page.
 
@@ -92,11 +94,15 @@ Another name for a field, such as `firstName` or `class`, is written at the fiel
 | It's in the `Shape`, as `outside` | So each plugin gets it, such as one for a table or a database. JSON is nothing special in the language |
 | A `saved` keeps the first name | Nobody outside reads it, and `was` is there to rename |
 
-What the language misses, in the order of what it would bring:
+A `num` and an `int` [from a text](spec.md#numbers):
 
-| What | What it costs now |
+| Decision | Reason |
 |---|---|
-| A `num` from a text | 60 lines of the plugin, and the last digit can be wrong below 1e-290 |
+| `"..".num()` and `"..".int()` can fail | People and servers write these texts. A bug would stop the app for a letter in a field |
+| An instruction, `ReadN`, for the `num` | The last digit is right only when it's worked out with whole numbers of up to a thousand digits. Rust has that already |
+| `int` is a few lines of Drip | It needs nothing new, and is fast enough for what people type |
+| `1,5` is an error | In another language it's 15 tenths, or 1500 when three digits follow. Only the app knows what its field asks for |
+| `.5`, `5.` and `+5` are fine, and `inf` is an error | People type the first ones. Nobody means the last one, and it would go on through every sum |
 
 A `date` and a `time` [from a text or a number, and back](spec.md#types-of-your-own-from-others):
 

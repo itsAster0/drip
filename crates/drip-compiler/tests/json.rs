@@ -199,10 +199,9 @@ impl Writer {
             0 => self.random.below(100) as f64 / 4.0,
             1 => -(self.random.below(100_000) as f64) / 100.0,
             2 => 0.1 + 0.2,
-            // Any that isn't too close to the smallest ones, where a `num` has fewer digits.
             3 => loop {
                 let it = f64::from_bits(self.random.next());
-                if it.is_finite() && it.abs() > 1e-290 {
+                if it.is_finite() {
                     break it;
                 }
             },

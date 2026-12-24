@@ -9,6 +9,7 @@ use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
 use live::Outcome;
+use std::num::IntErrorKind;
 
 #[path = "../../drip/src/live.rs"]
 mod live;
@@ -970,6 +971,111 @@ fn a_time_is_shown_in_its_zone() {
         run(source, &[]),
         "[\"00:00\", \"01:00\", \"23:59\", \"02:00\", \"23:59\", \"31 December 1969\", \"2 Jan 1970\", \"1 Jan 1900\"]"
     );
+}
+
+/// Each text as a `num` and as an `int`, written again. `!` stands before a mistake.
+#[test]
+fn a_number_from_a_text() {
+    let mut seed = 0x1234_5678_9abc_def1u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut texts: Vec<String> = [
+        "",
+        "-",
+        "+",
+        " 1",
+        "1 ",
+        "1,5",
+        "1.5.",
+        "e",
+        "1e",
+        "0x1",
+        "inf",
+        "nan",
+        "Infinity",
+        "-NaN",
+        "one",
+        "१",
+        "--1",
+        "+-1",
+        "1_0",
+        "+1",
+        "-0",
+        "007",
+        ".5",
+        "5.",
+        "1E3",
+        "1e999",
+        "-1e999",
+        "1e-999",
+        "9223372036854775807",
+        "9223372036854775808",
+        "-9223372036854775808",
+        "-9223372036854775809",
+        "+9223372036854775807",
+        "99999999999999999999",
+        "92233720368547758070",
+        "0000000000000000000000000000012",
+        "4.9e-324",
+        "2.4e-324",
+        "1.7976931348623159e308",
+    ]
+    .map(String::from)
+    .to_vec();
+    for at in 0..1500 {
+        let any = f64::from_bits(next());
+        texts.push(match at % 5 {
+            0 if any.is_finite() => any.to_string(),
+            1 if any.is_finite() => format!("{any:e}"),
+            2 => format!("{}{}.{}", next() as i64, next(), next()),
+            // In the middle between two of them, or just next to it.
+            3 => format!(
+                "{}{}",
+                (1u64 << 53) + (next() >> 40) * 2 + 1,
+                [".", ".0000000000000000001", "e0"][at % 3]
+            ),
+            _ => (next() as i64 >> (next() % 64)).to_string(),
+        });
+    }
+    let all: Vec<String> = texts.iter().map(|it| format!("{it:?}")).collect();
+    let source = format!(
+        "fn main() -> text {{ [{}].map(it => \"{{a_num(it)}}~{{an_int(it)}}\").join(\"|\") }}
+fn a_num(from: text) -> text {{
+  let n = from.num() else err {{ return \"!{{err.message}}\" }}
+  return \"{{n}}\"
+}}
+fn an_int(from: text) -> text {{
+  let n = from.int() else err {{ return \"!{{err.message}}\" }}
+  return \"{{n}}\"
+}}",
+        all.join(", ")
+    );
+    let gave = run(&source, &[]);
+    let gave: Vec<&str> = gave.trim_matches('"').split('|').collect();
+    assert_eq!(gave.len(), texts.len());
+    let large = "!This number is too large";
+    for (text, gave) in texts.iter().zip(gave) {
+        let named = text.contains(|c: char| c.is_ascii_alphabetic() && c != 'e' && c != 'E');
+        let num = match text.parse::<f64>() {
+            Ok(num) if num.is_finite() => num.to_string(),
+            Ok(_) if !named => large.into(),
+            _ => "!This isn't a number such as `12.5`".into(),
+        };
+        let int = match text.parse::<i64>().map_err(|it| *it.kind()) {
+            Ok(int) => int.to_string(),
+            Err(IntErrorKind::PosOverflow | IntErrorKind::NegOverflow) => large.into(),
+            Err(_) => "!This isn't a whole number such as `12`".into(),
+        };
+        // Which of two mistakes a long one has depends on where the reading ends.
+        let (got_num, got_int) = gave.split_once('~').unwrap();
+        assert_eq!(got_num, num, "{text}");
+        let same = got_int == int || got_int.starts_with('!') && int.starts_with('!');
+        assert!(same, "{text}: {got_int}, not {int}");
+    }
 }
 
 /// Each text as a `time` and as a `date`, written again. `!` stands before a mistake.
