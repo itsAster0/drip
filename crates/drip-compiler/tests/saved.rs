@@ -33,6 +33,15 @@ impl Disk {
         Disk(folder)
     }
 
+    fn copy(&self) -> Self {
+        let new = Disk::new();
+        for file in std::fs::read_dir(&self.0).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), new.0.join(file.file_name())).unwrap();
+        }
+        new
+    }
+
     fn bytes(&self) -> Vec<u8> {
         std::fs::read(self.0.join("saved")).unwrap()
     }
@@ -376,6 +385,270 @@ fn an_update_adds_and_removes_fields() {
     }
 }
 
+/// The value is under its new name after one start, though nobody set it. So a later release needs the old name no more.
+#[test]
+fn a_new_name_takes_the_value_along() {
+    let old = "\
+saved weekly = false
+saved names: [text] = []
+saved size = 1
+fn set() { weekly = true  names = [\"a\", \"b\"] }
+fn small() { size = 1 }
+";
+    let both = "\
+enum View { Day, Week }
+type Row { name: text }
+state shown = if weekly { View.Week } else { View.Day }
+saved view = shown
+saved again = view
+saved weekly = false
+saved names: [text] = []
+saved size = 1
+saved width = size
+scope Account(key id: int) { saved rows: [Row] = names.map(it => Row { name: it }) }
+fn it() -> text { \"{match view { .Day => 1, .Week => 7 }} {match again { .Day => 1, .Week => 7 }} {width}\" }
+fn day() { view = .Day }
+fn rows() -> text { Account.open(1).rows.map(it => it.name).join(\",\") }
+";
+    let new = "\
+enum View { Day, Week }
+type Row { name: text }
+saved view = View.Day
+saved again = View.Day
+saved width = 5
+scope Account(key id: int) { saved rows: [Row] = [] }
+fn it() -> text { \"{match view { .Day => 1, .Week => 7 }} {match again { .Day => 1, .Week => 7 }} {width}\" }
+fn rows() -> text { Account.open(1).rows.map(it => it.name).join(\",\") }
+fn others() -> text { Account.open(2).rows.map(it => it.name).join(\",\") }
+";
+    for running in [false, true] {
+        let disk = Disk::new();
+        let mut app = App::start(old, &disk);
+        app.does("set");
+        if running {
+            app.update(both);
+        } else {
+            app.stop();
+            app = App::start(both, &disk);
+        }
+        app.does("rows");
+        app.stop();
+        let mut app = App::start(new, &disk);
+        // Nobody ever set `size`, so `width` isn't bound to what that began with.
+        assert_eq!(app.does("it"), "\"7 7 5\"");
+        assert_eq!(app.does("rows"), "\"a,b\"");
+        // This one wasn't open while the old name was there.
+        assert_eq!(app.does("others"), "\"\"");
+        app.stop();
+    }
+
+    // What was set under the new name stays, whatever the old one holds.
+    let disk = Disk::new();
+    let mut app = App::start(old, &disk);
+    app.does("set");
+    app.stop();
+    let mut app = App::start(both, &disk);
+    app.does("day");
+    app.stop();
+    let mut app = App::start(both, &disk);
+    assert_eq!(app.does("it"), "\"1 7 1\"");
+    app.stop();
+    // One that doesn't fit any more is left for the older release.
+    let other = "saved view = weekly\nsaved weekly = false\nfn it() -> bool { view }\n";
+    let app = App::start(other, &disk);
+    assert_eq!(app.lost, ["main.view"]);
+    app.stop();
+    let mut app = App::start(both, &disk);
+    assert_eq!(app.does("it"), "\"1 7 1\"");
+}
+
+const FIRST: &str = "\
+type Row { name: text }
+saved weekly = 1
+saved names: [Row] = []
+scope User(key id: int) {
+  saved rows: [Row] = []
+}
+scope Part(key at: int) in User { saved size = 0 }
+fn set() {
+  weekly = 2
+  names = [Row { name: \"a\" }, Row { name: \"b\" }]
+  let user = User.open(1)
+  user.rows = [Row { name: \"mine\" }]
+  Part.open(7).size = 5
+  User.open(2).rows = [Row { name: \"second\" }]
+}
+fn number() -> int { weekly }
+fn three() { weekly = 3 }
+";
+
+const RENAMED: &str = "\
+type Row { name: text }
+saved per_week = 0 was weekly
+saved all: [Row] = [] was names
+scope Account(key id: int) was User {
+  saved lines: [Row] = [] was rows
+}
+scope Term(key at: int) in Account was Part { saved width = 9 was size }
+fn number() -> int { per_week }
+fn four() { per_week = 4 }
+fn shown() -> text { all.map(it => it.name).join(\",\") }
+fn add() { all.push(Row { name: \"c\" }) }
+fn first() -> text { Account.open(1).lines.map(it => it.name).join(\",\") }
+fn second() -> text { Account.open(2).lines.map(it => it.name).join(\",\") }
+fn width() -> int {
+  let account = Account.open(1)
+  return Term.open(7).width
+}
+fn forget() { Account.forget(1) }
+";
+
+/// Every kind of name, over a start and while the app runs. The older release finds its own values as they were.
+#[test]
+fn what_was_under_an_old_name_goes_on_under_the_new_one() {
+    let old = FIRST;
+    for running in [false, true] {
+        let disk = Disk::new();
+        let mut app = App::start(old, &disk);
+        app.does("set");
+        if running {
+            app.update(RENAMED);
+        } else {
+            app.stop();
+            app = App::start(RENAMED, &disk);
+        }
+        assert_eq!(app.does("number"), "2");
+        assert_eq!(app.does("shown"), "\"a,b\"");
+        assert_eq!(app.does("first"), "\"mine\"");
+        assert_eq!(app.does("width"), "5");
+        app.does("add");
+        app.does("four");
+        app.stop();
+        // Without the `was`, only what was open has moved.
+        let without = RENAMED.replace(" was weekly", "").replace(" was names", "");
+        let without = without.replace(" was User", "").replace(" was rows", "");
+        let without = without.replace(" was Part", "").replace(" was size", "");
+        let later = disk.copy();
+        let mut app = App::start(&without, &later);
+        assert_eq!(app.does("number"), "4");
+        assert_eq!(app.does("shown"), "\"a,b,c\"");
+        assert_eq!(app.does("first"), "\"mine\"");
+        assert_eq!(app.does("width"), "5");
+        assert_eq!(app.does("second"), "\"\"");
+        app.stop();
+
+        // The release before comes back, and then the new one again. What it has under its own name wins.
+        let mut app = App::start(old, &disk);
+        assert_eq!(app.does("number"), "2");
+        app.does("three");
+        app.stop();
+        let mut app = App::start(RENAMED, &disk);
+        assert_eq!(app.does("number"), "4");
+        // Opened for the first time long after.
+        assert_eq!(app.does("second"), "\"second\"");
+        app.does("first");
+        app.does("forget");
+        assert_eq!(app.does("first"), "\"\"");
+        assert_eq!(app.does("width"), "9");
+        app.stop();
+        assert!(!disk.has("mine") && disk.has("second"));
+    }
+}
+
+/// Nothing is written for a value that nobody set, and one of another type stays where it is.
+#[test]
+fn an_old_name_with_nothing_that_fits_changes_nothing() {
+    let disk = Disk::new();
+    App::start(
+        "saved weekly = 1\nfn it() -> int { weekly }\nfn set() { weekly = 2 }\n",
+        &disk,
+    )
+    .stop();
+    let mut app = App::start(
+        "saved per_week = 5 was weekly\nfn it() -> int { per_week }\n",
+        &disk,
+    );
+    assert_eq!(app.does("it"), "5");
+    app.stop();
+    let mut app = App::start(
+        "saved per_week = 6 was weekly\nfn it() -> int { per_week }\n",
+        &disk,
+    );
+    assert_eq!(app.does("it"), "6");
+    app.stop();
+    let old = "saved weekly = 1\nfn it() -> int { weekly }\nfn set() { weekly = 2 }\n";
+    let mut app = App::start(old, &disk);
+    app.does("set");
+    app.stop();
+    let app = App::start(
+        "saved per_week = true was weekly\nfn it() -> bool { per_week }\n",
+        &disk,
+    );
+    assert_eq!(app.lost, ["main.per_week"]);
+    app.stop();
+    let mut app = App::start(old, &disk);
+    assert_eq!(app.does("it"), "2");
+}
+
+/// From a phone with the first name, and from one with the second.
+#[test]
+fn a_name_can_change_twice() {
+    let text = |name: &str, was: &str| {
+        format!("saved {name} = 0{was}\nfn it() -> int {{ {name} }}\nfn add() {{ {name} += 1 }}\n")
+    };
+    let (a, b, c) = (text("a", ""), text("b", " was a"), text("c", " was b, a"));
+    for between in [false, true] {
+        let disk = Disk::new();
+        let mut app = App::start(&a, &disk);
+        app.does("add");
+        app.stop();
+        if between {
+            let mut app = App::start(&b, &disk);
+            app.does("add");
+            app.stop();
+        }
+        let mut app = App::start(&c, &disk);
+        assert_eq!(app.does("it"), if between { "2" } else { "1" });
+        app.stop();
+    }
+    // One that is worked out from a value with a new name.
+    let disk = Disk::new();
+    let mut app = App::start(&a, &disk);
+    app.does("add");
+    app.stop();
+    App::start(
+        "saved b = 0 was a\nsaved is_some = b > 0\nfn it() -> bool { is_some }\n",
+        &disk,
+    )
+    .stop();
+    let mut app = App::start(
+        "saved is_some = false\nfn it() -> bool { is_some }\n",
+        &disk,
+    );
+    assert_eq!(app.does("it"), "true");
+}
+
+/// It's sealed under the new name, and what wasn't private under the old one is sealed there too.
+#[test]
+fn a_private_value_with_a_new_name_stays_sealed() {
+    for before in ["private text", "text"] {
+        let disk = Disk::new();
+        let old = format!("saved token: {before} = \"\"\nfn set() {{ token = \"abc-secret\" }}\n");
+        let mut app = App::start(&old, &disk);
+        app.does("set");
+        app.stop();
+        assert_eq!(disk.has("abc-secret"), before == "text");
+        let new = "saved pass: private text = \"\" was token\nfn is_it() -> bool { if pass == \"abc-secret\" { true } else { false } }\n";
+        let mut app = App::start(new, &disk);
+        assert_eq!(app.does("is_it"), "true");
+        app.stop();
+        assert!(!disk.has("abc-secret"));
+        let last = new.replace(" was token", "");
+        let mut app = App::start(&last, &disk);
+        assert_eq!(app.does("is_it"), "true");
+    }
+}
+
 /// Such a release doesn't build: see `docs/release.md`. If one comes anyway, the value starts anew, and nothing else does.
 #[test]
 fn another_type_is_never_read() {
@@ -581,6 +854,7 @@ fn counted() -> int { count }
 /// types, with what is gone left out, and the defaults where nothing is written.
 mod random {
     use super::{App, Disk};
+    use std::cell::Cell;
 
     struct Rng(u64);
 
@@ -930,8 +1204,16 @@ mod random {
         }
     }
 
-    /// Whether the new types fit, and whether they differ.
-    fn update(seed: u64) -> (bool, bool) {
+    fn with_new_name(text: &str, place: &str) -> String {
+        let (before, rest) = text.split_once("saved kept:").unwrap();
+        let (line, rest) = rest.split_once('\n').unwrap();
+        let rest = rest.replace("{ kept }", "{ keeps }");
+        let rest = rest.replace("{ kept = ", "{ keeps = ");
+        format!("{before}saved{place} keeps:{line} was kept\n{rest}")
+    }
+
+    /// Whether the new types fit, and whether they differ. `cuts` counts how often a file was cut.
+    fn update(seed: u64, cuts: &Cell<u32>) -> (bool, bool) {
         let mut rng = Rng((seed + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let old = Program::random(&mut rng);
         let new = old.changed(&mut rng);
@@ -958,15 +1240,36 @@ mod random {
         let mut app = App::start(&old_text, &disk);
         assert_eq!(app.does("shown"), shown, "{told}");
         app.stop();
+        // Every other one has a new name too, and then the value is there twice. Half of those have another place as well.
+        let renamed = |text: String| match seed % 8 {
+            1 | 5 => with_new_name(&text, ""),
+            3 => with_new_name(&text, "(in: .cache)"),
+            7 => with_new_name(&text, "(in: .device)"),
+            _ => text,
+        };
+        let new_text = renamed(new_text);
+        let before = disk.bytes();
         let mut app = App::start(&new_text, &disk);
         assert_eq!(app.lost.is_empty(), fits, "{told}");
         assert_eq!(app.does("shown"), app.does("want"), "{told}");
         app.stop();
+        let after = disk.bytes();
+        if after.len() > before.len() && after.starts_with(&before) {
+            // The phone lost power in the middle of that. All of it goes along at the next start, or it's there already.
+            let end = before.len() + rng.below(after.len() - before.len());
+            let cut = disk.copy();
+            std::fs::write(cut.0.join("saved"), &after[..end]).unwrap();
+            let mut app = App::start(&new_text, &cut);
+            assert_eq!(app.lost.is_empty(), fits, "{told}");
+            assert_eq!(app.does("shown"), app.does("want"), "{told}");
+            app.stop();
+            cuts.set(cuts.get() + 1);
+        }
         // Nobody set it, so the old release finds it as it was.
         let mut app = App::start(&old_text, &disk);
         assert_eq!(app.does("shown"), shown, "{told}");
         app.stop();
-        let text = new.text(&first, &new.write(&own, &new.root, &new));
+        let text = renamed(new.text(&first, &new.write(&own, &new.root, &new)));
         let mut app = App::start(&text, &disk);
         app.does("set");
         app.stop();
@@ -979,11 +1282,12 @@ mod random {
     #[test]
     fn updates() {
         let part = |from: u64| {
-            let mut counts = [0; 2];
+            let (mut counts, cuts) = ([0; 3], Cell::new(0));
             for seed in (from..400).step_by(4) {
-                let (fits, differ) = update(seed);
+                let (fits, differ) = update(seed, &cuts);
                 counts[usize::from(fits)] += u32::from(differ);
             }
+            counts[2] = cuts.get();
             counts
         };
         let counts = std::thread::scope(|scope| {
@@ -991,8 +1295,11 @@ mod random {
             let parts = parts.map(|part| part.join().expect("its message is above"));
             parts
                 .iter()
-                .fold([0; 2], |all, it| [all[0] + it[0], all[1] + it[1]])
+                .fold([0; 3], |all, it| [0, 1, 2].map(|at| all[at] + it[at]))
         });
-        assert!(counts[0] > 40 && counts[1] > 100, "{counts:?}");
+        assert!(
+            counts[0] > 40 && counts[1] > 100 && counts[2] > 40,
+            "{counts:?}"
+        );
     }
 }

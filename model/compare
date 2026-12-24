@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs the same random modules in Rust and in the model, and stops at the first round with a different line. Each round also
-# has random apps with tasks, states, scopes and two versions, where the model does the same calls as the engine.
+# has random apps with tasks, states, scopes and two versions, where the model does the same calls as the engine, and 20,000
+# values that one release saved and another one reads, some of them damaged.
 # model/compare [rounds of 100,000 modules and 4,000 apps] [first seed]
 set -eu
 cd "$(dirname "$0")"
@@ -17,6 +18,13 @@ apps=../target/release/examples/apps
 replay() {
   $apps 1000 "$2" $out/calls$1 > $out/apps$1
   .lake/build/bin/drip-model apps < $out/calls$1 | cmp $out/apps$1 -
+}
+
+# saved <first seed>
+saved() {
+  SAVED="$PWD/$out" COUNT=20000 SEED="$1" cargo test --quiet --release --manifest-path ../Cargo.toml -p drip-engine --lib \
+    saved_for_the_model -- --ignored > $out/saved.log 2>&1 || { cat $out/saved.log; return 1; }
+  .lake/build/bin/drip-model saved < $out/saved.cases | cmp $out/saved.rust -
 }
 
 # The modules made by hand
@@ -50,6 +58,8 @@ while [ $round -lt "$rounds" ]; do
   for job in $jobs; do
     wait $job || { echo "An app differs in the round that starts at seed $((seed + round * 100000))"; exit 1; }
   done
+  saved $((seed + round * 20000)) || { echo "A saved value differs in the round that starts at seed $((seed + round * 100000))"; exit 1; }
+  cat $out/saved.rust >> $out/kept
   cat $out/rust >> $out/all
   cat $out/apps? >> $out/said
   round=$((round + 1))
@@ -58,4 +68,5 @@ echo "The same in all $((rounds * 100000)) modules:"
 sed -E 's/^(bug [A-Za-z]+).*/\1/; t; s/^(refused|none|asks)$/\1/; t; s/.*/a value/' $out/all | sort | uniq -c | sort -rn
 echo "The same in all $(grep -c '^app$' $out/said) apps, which told $(grep -c '^tells ' $out/said) times. What the tasks in them did:"
 grep -oE '^[0-9]+ (ask|single|together|open|close|forget|undo|done|stopped|bug)' $out/said | cut -d ' ' -f 2 | sort | uniq -c | sort -rn
+echo "The same in all $(wc -l < $out/kept | tr -d ' ') saved values, of which $(grep -vc '^no$' $out/kept) fit"
 rm -r $out

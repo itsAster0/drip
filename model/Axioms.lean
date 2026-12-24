@@ -15,6 +15,10 @@ import Drip
 #print axioms Drip.answer_good
 #print axioms Drip.move_good
 #print axioms Drip.never_wrong_tasks
+#print axioms Drip.Saved.compare_closed
+#print axioms Drip.Saved.value_good
+#print axioms Drip.Saved.saved_good
+#print axioms Drip.Saved.state_good
 #print axioms Drip.Share.step_same
 #print axioms Drip.Share.unseen
 #print axioms Drip.Share.one_owner
@@ -51,6 +55,14 @@ import Drip
 #print axioms Drip.Live.input_stays_apart
 #print axioms Drip.Live.forget_stops_nobody
 #print axioms Drip.Live.forget_keeps
+#print axioms Drip.Live.sets_one
+#print axioms Drip.Live.Timed.alive_reached
+#print axioms Drip.Live.Timed.one_on
+#print axioms Drip.Live.Timed.look_begins
+#print axioms Drip.Live.Staged.lives_reached
+#print axioms Drip.Live.Staged.asker_has_page
+#print axioms Drip.Live.Staged.question_has_asker
+#print axioms Drip.Live.Staged.back_late
 #print axioms Drip.Live.Cases.all_loses
 #print axioms Drip.Live.Cases.mine_leaves
 #print axioms Drip.Live.Cases.same_forgets
@@ -104,3 +116,7 @@ import Drip
 #print axioms Drip.Live.Cases.after_undo
 #print axioms Drip.Live.Cases.after_undo_part
 #print axioms Drip.Live.Cases.after_once
+#print axioms Drip.Live.Cases.forget_one
+#print axioms Drip.Live.Cases.every_rests
+#print axioms Drip.Live.Cases.set_stays
+#print axioms Drip.Live.Cases.get_waits

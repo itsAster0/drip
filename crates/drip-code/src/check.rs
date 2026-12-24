@@ -1,5 +1,5 @@
 use crate::states::{Flow, State, give_away};
-use crate::{Effect, Func, Ins, Is, Module, Op, Scope, ScopeState, Shape, Source, Start, Type};
+use crate::{Effect, Func, Ins, Is, Module, Of, Op, Scope, ScopeState, Shape, Source, Start, Type};
 use std::collections::HashSet;
 
 /// A module that `check` accepted. Only `check` makes one, so the interpreter can rely on it. Nobody can change it:
@@ -77,6 +77,24 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
         first(&module, state).map_err(refused(0, at))?;
         let new = names.insert((state.scope, &*state.name));
         need(new, TWICE).map_err(refused(0, at))?;
+    }
+    let scopes = module.scopes.iter().map(|it| (it.parent, &*it.name));
+    let mut kinds: HashSet<_> = scopes.collect();
+    for (at, was) in module.was.iter().enumerate() {
+        let new = match was.of {
+            Of::Scope(kind) => {
+                let scope = module.scope(kind);
+                scope.map(|scope| kinds.insert((scope.parent, &*was.name)))
+            }
+            Of::State(of) => {
+                let state = module.states.get(of as usize);
+                let state = state.filter(|state| state.saved.is_some());
+                state.map(|state| names.insert((state.scope, &*was.name)))
+            }
+        };
+        let new = new.ok_or("a name from before is of nothing that is saved");
+        new.and_then(|new| need(new, TWICE))
+            .map_err(refused(0, at))?;
     }
     for (at, shape) in module.shapes.iter().enumerate() {
         saved(&module, shape).map_err(refused(0, at))?;
@@ -818,7 +836,7 @@ impl Place<'_> {
 mod tests {
     use super::*;
     use crate::Place;
-    use crate::{Case, Field, OPS, Part, Record, Row};
+    use crate::{Case, Field, OPS, Part, Record, Row, Was};
 
     fn ins(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
         Ins { op, a, b, c, k }
@@ -955,6 +973,7 @@ mod tests {
             }],
             sources: vec![],
             groups: vec![vec![3, 3]],
+            was: vec![],
             ints: vec![1 << 40],
             nums: vec![0.5],
             texts: vec!["a".into()],
@@ -1600,6 +1619,33 @@ mod tests {
         };
         assert_eq!(wrong(|m| m.starts.push(start("login"))), None);
         assert_eq!(wrong(|m| m.starts.push(start("sign_in"))), Some(TWICE));
+        // And no old name is one of them, or that of two.
+        let was = |all: &[(Of, &str)]| {
+            let all = all.iter().map(|&(of, name)| Was {
+                of,
+                name: name.into(),
+            });
+            let mut m = shaped();
+            m.scopes.push(one(0));
+            m.was = all.collect();
+            check(m).err().map(|refused| refused.why)
+        };
+        let (scope, state) = (Of::Scope(1), Of::State(0));
+        assert_eq!(was(&[(scope, "a"), (scope, "b"), (state, "a")]), None);
+        assert_eq!(was(&[(state, "a"), (state, "a")]), Some(TWICE));
+        assert_eq!(was(&[(scope, "a"), (scope, "a")]), Some(TWICE));
+        assert_eq!(was(&[(scope, "Account")]), Some(TWICE));
+        assert_eq!(was(&[(state, "card")]), Some(TWICE));
+        let nothing = Some("a name from before is of nothing that is saved");
+        assert_eq!(was(&[(Of::Scope(9), "a")]), nothing);
+        assert_eq!(was(&[(Of::State(99), "a")]), nothing);
+        let mut m = shaped();
+        m.states[0].saved = None;
+        m.was = vec![Was {
+            of: state,
+            name: "a".into(),
+        }];
+        assert_eq!(check(m).err().map(|it| it.why), nothing);
     }
 
     #[test]

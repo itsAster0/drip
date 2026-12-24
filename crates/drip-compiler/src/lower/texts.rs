@@ -2,7 +2,7 @@
 //! So an app without translations pays nothing, and one with them only for the languages that it has.
 
 use super::*;
-use crate::texts::ORIGINAL_RULE;
+use crate::texts::{ORIGINAL_FORMS, ORIGINAL_RULE, filled_key};
 
 /// What a text says in one language.
 struct Says<'a> {
@@ -56,6 +56,32 @@ impl<'t> Lower<'t> {
     }
 
     fn translated(&mut self, of: &'t Words, values: &[Slot], count: Option<Slot>) -> Slot {
+        // Every form is for a number without its sign.
+        let count = count.filter(|_| of.count.is_some());
+        let count = count.map(|n| self.call_language("abs", &[Type::Int], vec![n], &Type::Int)[0]);
+        if !self.app.fills {
+            return self.built(of, values, count);
+        }
+        let key = self.text_of(&filled_key(&of.words, &of.about));
+        let n = count.unwrap_or_else(|| self.int(-1));
+        let list = self.list_of(values);
+        let maybe = Type::Maybe(Type::Text.into());
+        let filled = self.call_language("language_said", &[], vec![key, n, list], &maybe);
+        self.joined(&Type::Text, |lower, out, done| {
+            let (there, missing) = (lower.block(), lower.block());
+            let text = lower.is_there(&filled, &maybe, there, missing);
+            lower.begin(there);
+            lower.copy(text[0], out[0]);
+            lower.jump(done);
+            lower.begin(missing);
+            let text = lower.built(of, values, count);
+            lower.copy(text, out[0]);
+            lower.jump(done);
+        })[0]
+    }
+
+    /// What the build knows.
+    fn built(&mut self, of: &'t Words, values: &[Slot], count: Option<Slot>) -> Slot {
         let app = self.app;
         let key = of.key();
         let languages = app.languages.iter().zip(1..);
@@ -70,9 +96,6 @@ impl<'t> Lower<'t> {
             rule: ORIGINAL_RULE,
             forms: &of.own,
         };
-        // Every form is for a number without its sign.
-        let count = count.filter(|_| of.count.is_some());
-        let count = count.map(|n| self.call_language("abs", &[Type::Int], vec![n], &Type::Int)[0]);
         if all.is_empty() {
             return self.one_form(&own, values, count);
         }
@@ -162,16 +185,49 @@ impl<'t> Lower<'t> {
 
     /// The codes of all languages, the original first.
     pub(super) fn languages(&mut self) -> Slot {
-        let app = self.app;
-        let types = self.slots(&Type::List(Type::Text.into()));
-        let list = self.fresh(What::Do(Op::NewL), types[0], vec![]);
         let own = [crate::texts::ORIGINAL];
+        let app = self.app;
         let names = own
             .into_iter()
             .chain(app.languages.iter().map(|it| &*it.name));
-        for name in names {
-            let name = self.text_of(name);
-            self.step(What::Change(Op::Push), Some(list), vec![list, name]);
+        let names: Vec<Slot> = names.map(|name| self.text_of(name)).collect();
+        self.list_of(&names)
+    }
+
+    /// The names of the forms of each language, in the same order.
+    pub(super) fn forms(&mut self) -> Slot {
+        let app = self.app;
+        let all = std::iter::once(ORIGINAL_FORMS).chain(app.languages.iter().map(|it| it.forms));
+        let all: Vec<Slot> = all.map(|it| self.text_of(&it.join(" "))).collect();
+        self.list_of(&all)
+    }
+
+    /// The place of the form for a number, in the language that the app is in. One with a single form has it at 0.
+    pub(super) fn form_of(&mut self, n: Slot) -> Slot {
+        let app = self.app;
+        let spoken = Hidden::Own(self.names["spoken"][0]);
+        let now = self.read_state(&spoken, None)[0];
+        let rules = std::iter::once(ORIGINAL_RULE).chain(app.languages.iter().map(|it| it.rule));
+        self.joined(&Type::Int, |lower, out, done| {
+            for (rule, at) in rules.zip(0..).filter(|it| !it.0.is_empty()) {
+                let at = lower.int(at);
+                lower.when_same(now, at, |lower| {
+                    let form = lower.call_language(rule, &[], vec![n], &Type::Int);
+                    lower.copy(form[0], out[0]);
+                    lower.jump(done);
+                });
+            }
+            let first = lower.int(0);
+            lower.copy(first, out[0]);
+            lower.jump(done);
+        })[0]
+    }
+
+    fn list_of(&mut self, texts: &[Slot]) -> Slot {
+        let types = self.slots(&Type::List(Type::Text.into()));
+        let list = self.fresh(What::Do(Op::NewL), types[0], vec![]);
+        for &text in texts {
+            self.step(What::Change(Op::Push), Some(list), vec![list, text]);
         }
         list
     }

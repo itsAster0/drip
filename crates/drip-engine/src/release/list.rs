@@ -29,7 +29,8 @@ pub struct List {
     pub features: BTreeMap<Feature, Look>,
     /// Saved values by their whole name, with their types.
     pub saved: BTreeMap<String, Type>,
-    /// Those that are gone from the source, and that the developer said may be lost. The phone removes them.
+    /// Those that may leave the phone. The developer said that one may be lost, or it's a name from before and in `saved` too: then this
+    /// release still reads it, and it goes once its value is there under the new name.
     pub gone: BTreeSet<String>,
     /// Web addresses that the scripts may ask.
     pub hosts: BTreeSet<String>,
@@ -265,9 +266,6 @@ impl List {
         };
         if !r.0.is_empty() {
             return Err("something follows it");
-        }
-        if list.gone.iter().any(|name| list.saved.contains_key(name)) {
-            return Err("a saved value is used and gone");
         }
         let mut types = list.types_of_features();
         types.extend(list.saved.values());

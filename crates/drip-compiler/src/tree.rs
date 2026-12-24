@@ -84,6 +84,7 @@ pub struct State {
     pub value: Expr,
     /// `for query`: starts again when this changes.
     pub restart: Option<Expr>,
+    pub was: Vec<Path>,
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +96,7 @@ pub struct Source {
     pub value: Expr,
     pub fresh_for: Option<Expr>,
     pub keep_for: Option<Expr>,
+    pub was: Vec<Path>,
 }
 
 #[derive(Clone, Debug)]
@@ -102,6 +104,8 @@ pub struct Scope {
     pub name: Name,
     pub inputs: Vec<Field>,
     pub within: Option<Path>,
+    /// `was User, app.Login`: names from before, for what is `saved` in it. The last one comes first.
+    pub was: Vec<Path>,
     /// `State`, `Source`, `On` and `Word`.
     pub items: Vec<Item>,
 }

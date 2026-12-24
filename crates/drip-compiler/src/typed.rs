@@ -75,8 +75,10 @@ pub struct App {
     pub decls: Vec<Decl>,
     /// All that can be translated.
     pub words: Vec<Words>,
-    /// Each literal language in a `Language.use("hi")`.
+    /// Each literal language in a `Language.use("hi")` or a `Language.fill("hi", ..)`.
     pub(crate) picks: Vec<(usize, Span, String)>,
+    /// Whether a file uses `Language.fill`. Without it, a `tr` knows only what the build gave it.
+    pub(crate) fills: bool,
     /// Filled in by [`crate::translate`].
     pub(crate) languages: Vec<Language>,
 }
@@ -109,6 +111,8 @@ pub(crate) struct Language {
     pub name: String,
     /// The function that picks a form, or an empty text when there is only one.
     pub rule: &'static str,
+    /// The names of its forms, in the order of what `rule` gives.
+    pub forms: &'static [&'static str],
     /// By the text and what it's `about`: each form.
     pub texts: std::collections::HashMap<(String, String), Vec<Vec<Part>>>,
 }
@@ -176,6 +180,8 @@ pub struct Decl {
     pub scope: Option<Id>,
     /// It is written inside `scope`, so there is one for each time the scope is open.
     pub member: bool,
+    /// Of something `saved`, or a scope: the names that the phone may still have it under, as [`App::path`] gives them.
+    pub was: Vec<String>,
     pub kind: DeclKind,
 }
 

@@ -95,6 +95,7 @@ pub(crate) struct Known {
     pub map: Id,
     pub tr: Id,
     pub use_language: Id,
+    pub fill_language: Id,
 }
 
 /// What is known inside the body that is being checked.
@@ -121,6 +122,8 @@ pub(crate) struct Ctx {
     pub filling: bool,
     /// Right in `answer(..)` or `calls(..)`, where a function is only named.
     pub asked: bool,
+    /// The `err` of the `else err { }` that this is in.
+    pub caught: Option<LocalId>,
 }
 
 pub(crate) struct Checker<'a> {
@@ -167,6 +170,7 @@ pub(crate) struct Checker<'a> {
     pub rows: Vec<(Id, usize, Span)>,
     pub words: Vec<Words>,
     pub picks: Vec<(usize, Span, String)>,
+    pub fills: bool,
     pub acts: does::Acts,
     pub probe: Option<crate::at::Probe>,
 }
@@ -208,6 +212,7 @@ pub fn check(sources: &[Source]) -> Checked {
         decls: checker.decls,
         words: checker.words,
         picks: checker.picks,
+        fills: checker.fills,
         languages: vec![],
     };
     if good {
@@ -309,6 +314,7 @@ impl<'a> Checker<'a> {
             rows: vec![],
             words: vec![],
             picks: vec![],
+            fills: false,
             acts: does::Acts::default(),
             probe: None,
         }
@@ -317,6 +323,7 @@ impl<'a> Checker<'a> {
     pub fn run(&mut self) {
         self.declare();
         self.signatures();
+        self.old_names();
         self.find_looks();
         self.note_needs();
         // Values first, so that their types are known in every body. This also finds those that need themselves.

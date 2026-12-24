@@ -345,7 +345,7 @@ theorem tables_good (hm : m.check = true) : Tables m := by
     simp only [Bool.and_eq_true] at this
     exact Array.all_eq_true_iff_forall_mem.mp this.2 t ht
   · obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp h
-    have := all_true h3.1.1.1.1.1.1.1 _ hlt
+    have := all_true h3.1.1.1.1.1.1 _ hlt
     simp only [Bool.and_eq_true, decide_eq_true_eq] at this
     exact e ▸ this.1
 

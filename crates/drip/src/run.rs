@@ -51,6 +51,10 @@ impl Time for Real {
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
         now.map_or(0, |now| now.as_millis() as i64)
     }
+
+    fn made_up(&self, _: Duration) -> Duration {
+        Duration::ZERO
+    }
 }
 
 fn show_bug(app: &App, built: &Built, failure: &Failure) {

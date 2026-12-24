@@ -459,7 +459,17 @@ impl<'t> Lower<'t> {
             _ => self.types.means(&self.state_type(state), &mut vec![]),
         };
         let private = saved.is_some() && self.types.holds_private(&self.state_type(state));
+        let was = match state {
+            Hidden::Own(id) => self.app.decls[*id].was.clone(),
+            Hidden::Source(id, _) if saved.is_some() => {
+                let part = &name[self.types.path(*id).len()..];
+                let was = self.app.decls[*id].was.iter();
+                was.map(|old| format!("{old}{part}")).collect()
+            }
+            _ => vec![],
+        };
         self.tables.states.push(State {
+            was,
             name,
             means,
             scope,

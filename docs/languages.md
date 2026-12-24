@@ -50,6 +50,25 @@ Leave
   their own for exactly a million, "1 million de fichiers". Nobody is asked for that one, and it gets `other`.
 - **Translations come over the air**, because they are part of the release. A change of one is a change of code, signed and undone in the same way.
 
+### Without a release
+
+`Language.fill("hi", words)` changes texts while the app runs, for one language that the app has, also for the original `en`.
+
+- **`words` is a map from the original to the translation, both written as in the files.** An `about` goes on a line of its own after the
+  original, and each form on a line of the translation. So the server sends this:
+
+```
+{ "Hello {name}": "नमस्ते {name}",
+  "Leave\nabout a day off": "छुट्टी",
+  "{left} classes left": "one = {left} कक्षा बाकी\nother = {left} कक्षाएँ बाकी" }
+```
+
+- Each call takes the place of all that came before for this language. A text that isn't in it shows what the release has.
+- An entry with other values, a brace left open or a form missing is left out, and the `log` names it. One plain text for a `one:` text
+  counts for every number. Nobody hears of an original that this release doesn't have, because the same answer is for others too.
+- It lives until the app closes, so keep the answer in a `saved source` and call `fill` in an event before the first screen.
+- What shows a text is drawn again, so call it only when there is something new.
+
 ### In the module
 
 `tr` becomes plain code: a comparison with the language for each one that has this text, then the original. The rules for forms are
@@ -67,6 +86,10 @@ Measured on 24 December 2026, in bytes of a module:
 | `t.show()`, then also a date in all three ways | 4,837, 5,281 |
 
 The phone's library stays the same.
+
+**Only an app that uses `Language.fill` pays for it.** The build sees whether any file does. Then each `tr` asks a map first, with its original as
+the key, and goes on as before when there is nothing. Without it a module has neither the map nor the question: 100 `tr` with one value each
+take 4,022 bytes, and 21,733 in an app with `fill`. With one translation these are 13,480 and 34,739.
 
 ## Numbers, dates and times
 

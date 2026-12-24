@@ -9,16 +9,6 @@ namespace Drip.Live
 
 /-! ## What is true -/
 
-/-- What a job has to be the only one of -/
-def Job.key : Job → Option (Nat × Nat)
-  | .event => none
-  | .source name => some (0, name)
-  | .single name _ => some (1, name)
-  | .on name => some (2, name)
-  | .part _ => none
-
-def Control.all (k : Control) : List Task := k.running.toList ++ k.tasks
-
 /-- Two tasks never share a number, a call or a run. -/
 def Apart (a b : Task) : Prop :=
   a.id ≠ b.id ∧ (∀ c, a.wait = .call c → b.wait ≠ .call c) ∧
@@ -616,8 +606,8 @@ theorem entry_good (h : Good k) (scope kind key : Nat) (shown : Bool) :
 
 theorem leave_good (h : Good k) (scope name : Nat) :
     Good (k.leave scope name).control ∧ After k (k.leave scope name).control := by
-  have hs := stop_good h (·.fetches scope name)
-  unfold Control.leave
+  have hs := stop_good h fun t => t.fetches scope name && !k.waited t
+  unfold Control.leave Control.cancel
   simp only
   split
   · have hm := mark_good hs.1 scope (.left k.next)
@@ -696,10 +686,10 @@ theorem split_good (h : Good (k.with t)) (parts : List (Nat × Val)) (place : Na
 theorem yes {b : Bool} (h : ¬(!b) = true) : b = true := by cases b <;> simp at h ⊢
 
 /-- The new run of a `single fn` that nobody runs -/
-theorem single_adds (h : Good (k.with t)) {v : Val} (hf : (t :: k.tasks).find? (·.runs name (t.scopes.drop up)) = none)
+theorem single_adds (h : Good (k.with t)) {v : Val} {job : Job} (hf : (t :: k.tasks).find? (·.runs job (t.scopes.drop up)) = none)
     (hc : ¬((t.scopes.drop up).isEmpty || !(t.scopes.drop up).all k.isLive ||
       !(k.code.any fun c => c.1 = t.ver && c.2.funs.any (·.1 = name))) = true) :
-    let new : Task := { id := k.next, job := .single name v, scopes := t.scopes.drop up, ver := t.ver, fn := name
+    let new : Task := { id := k.next, job, scopes := t.scopes.drop up, ver := t.ver, fn := name
                         regs := newRegs v, wait := .got (.ok v) }
     let k' : Control := { k with next := k.next + 1, tasks := k.tasks ++ [new] }
     Good (k'.with t) ∧ After (k.with t) (k'.with t) := by
@@ -710,7 +700,7 @@ theorem single_adds (h : Good (k.with t)) {v : Val} (hf : (t :: k.tasks).find? (
   refine add_good h rfl (by simp) ⟨m, by rw [← hv.1]; exact hc, hv.2⟩ hl ?_
   intro x hx _ hk hs
   have := List.find?_eq_none.mp hf x hx
-  cases hj : x.job <;> simp [hj, Job.key, Task.runs] at hk this
+  simp only [Task.runs, Bool.and_eq_true, decide_eq_true_eq, not_and] at this
   exact this hk.symm hs.symm
 
 /-- The parts of the running task -/
@@ -755,7 +745,7 @@ theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
       split
       · exact over _ _ _
       · next hc =>
-        have ha := single_adds (v := t.regs.getD a (.num 0)) h hf hc
+        have ha := single_adds (v := (k.called name (t.scopes.drop up) (t.regs.getD a (.num 0))).2) h hf hc
         have hw := wait_good (t' := { t with place := t.place + 1, wait := .run k.next, into := r, undo := undo }) ha.1 .rfl
           (by simp) [.began k.next t.ver]
         exact ⟨hw.1, ha.2.trans hw.2⟩
@@ -789,7 +779,16 @@ theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
     have h2 := same_good (t := t) (t' := { t with place := t.place + 1 })
       (k := (k.shut (·.isIn (t.scopes.drop up) kind)).control) h1.1 ⟨.rfl, fun _ h => h⟩
     exact ⟨h2.1, h1.2.trans h2.2⟩
+  | forget up kind key =>
+    simp only [exec]
+    split
+    · exact stopped_good h
+    · have h1 := shut_good h fun s => s.isIn (t.scopes.drop up) kind && s.key = key
+      have h2 := same_good (t := t) (t' := { t with place := t.place + 1 })
+        (k := (k.shut fun s => s.isIn (t.scopes.drop up) kind && s.key = key).control) h1.1 ⟨.rfl, fun _ h => h⟩
+      exact ⟨h2.1, h1.2.trans h2.2⟩
   | undo => exact go .rfl rfl
+  | tell what a => exact go .rfl rfl
   | quit =>
     simp only [exec]
     split
@@ -920,27 +919,25 @@ theorem stop_code (k : Control) (which : Task → Bool) : (k.stop which).control
 
 theorem load_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (new : Module) (now : Bool) :
     (Good (k.load new now).tidy.control ∧ After k (k.load new now).tidy.control) ∧ Tidy (k.load new now).tidy.control := by
-  unfold Control.load
+  unfold Control.load Control.inWay Control.full
   simp only
   split
   · exact plan_tidy h .rfl ht.two
   · generalize hfits : k.code.all (·.2.fits new) = fits
-    generalize hfull : (decide (k.code.length ≥ 2) && k.code.all fun c => k.tasks.any (·.ver = c.1)) = full
+    generalize hfull : (decide (k.code.length ≥ 2) && k.code.all fun c => k.tasks.any fun t => t.ver = c.1 && !k.rests t) = full
     generalize hlast : (k.code.getLast?.map (·.1)).getD 0 = last
-    let which : Task → Bool := fun t => !fits || (full && t.ver = last)
+    let which : Task → Bool := fun t => !fits || (full && t.ver = last) || k.rests t
     have hs := stop_good h which
     have hsr : (k.stop which).control.running = none := hr
     have hnum : (k.stop which).control.next = k.next := rfl
     have hcode : (k.stop which).control.code = k.code := rfl
-    have stays : ∀ t ∈ (k.stop which).control.tasks, which t = false := by
+    have stays : ∀ t ∈ (k.stop which).control.tasks, ∃ x ∈ k.tasks, x.ver = t.ver ∧ which x = false := by
       obtain ⟨f, q, hf, hq, he⟩ := stop_tasks k which
       rw [he]
       intro t ht
       obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
-      have hx := hq x (List.mem_filter.mp hx).1 (List.mem_filter.mp hx).2
-      have hv := (hf x).1.2.2.2.1
-      simp only [which, ← hv]
-      exact hx
+      have hx := List.mem_filter.mp hx
+      exact ⟨x, hx.1, (hf x).1.2.2.2.1, hq x hx.1 hx.2⟩
     have hn := next_good (n := k.next + 1) hs.1 (hnum ▸ Nat.le_succ _)
     let k2 (k1 : Control) (ops outs) : Plan :=
       ⟨{ k1 with next := k.next + 1, code := (k.next, new) :: k.code }, ops, outs⟩
@@ -955,9 +952,9 @@ theorem load_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (new : Modu
     have hused : ∀ c ∈ k.code, k1.tasks.any (·.ver = c.1) = true → fits = true := by
       intro c _ hc
       obtain ⟨t, ht, _⟩ := List.any_eq_true.mp hc
-      have := stays t ht
+      obtain ⟨x, _, _, this⟩ := stays t ht
       simp only [which, Bool.or_eq_false_iff, Bool.not_eq_false'] at this
-      exact this.1
+      exact this.1.1
     generalize hk2 : ({ k1 with next := k.next + 1, code := (k.next, new) :: k.code, running := none } : Control) = k2
     have hcode2 : k2.tidy.code = (k.next, new) :: k.code.filter fun c => k1.tasks.any (·.ver = c.1) := by
       subst hk2; simp [Control.tidy]
@@ -1042,23 +1039,22 @@ theorem load_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (new : Modu
           subst this
           have two : k1.tasks.any (·.ver = a.1) = true → k1.tasks.any (·.ver = b.1) = true → False := by
             intro h1 h2
-            have sub (v : Nat) (hv : k1.tasks.any (·.ver = v) = true) : k.tasks.any (·.ver = v) = true := by
+            have sub (v : Nat) (hv : k1.tasks.any (·.ver = v) = true) :
+                (k.tasks.any fun t => t.ver = v && !k.rests t) = true := by
               obtain ⟨t, ht, hv⟩ := List.any_eq_true.mp hv
-              rcases hs.2.tasks t (hall1 ▸ ht) with ⟨x, hx, hs⟩ | hx
-              · refine List.any_eq_true.mpr ⟨x, by simpa [Control.all, hr] using hx, ?_⟩
-                rw [hs.2.2.2.1]; exact hv
-              · have := (hs.1.tasks.known t (hall1 ▸ ht)).1
-                rw [hnum] at this
-                exact absurd hx (Nat.not_le_of_lt this)
+              obtain ⟨x, hx, hxv, hw⟩ := stays t ht
+              simp only [which, Bool.or_eq_false_iff] at hw
+              refine List.any_eq_true.mpr ⟨x, hx, ?_⟩
+              rw [hxv, hw.2]; simpa using hv
             have full : full = true := by
               rw [← hfull, hk]
               simp only [List.length_cons, List.length_nil, List.all_cons, List.all_nil, sub _ h1, sub _ h2]
               rfl
             have last : last = b.1 := by rw [← hlast, hk]; rfl
             obtain ⟨t, ht, hv⟩ := List.any_eq_true.mp h2
-            have := stays t ht
-            simp only [which, full, last, Bool.or_eq_false_iff, Bool.true_and] at this
-            exact absurd hv (by simpa using this.2)
+            obtain ⟨x, _, hxv, this⟩ := stays t ht
+            simp only [which, full, last, hxv, Bool.or_eq_false_iff, Bool.true_and] at this
+            exact absurd hv (by simpa using this.1.2)
           rw [List.filter_cons, List.filter_cons]
           split
           · next h1 => split
@@ -1209,13 +1205,39 @@ theorem outside_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (s : Ste
     exact ⟨hs, by show (k.entry ..).control.code.length ≤ 2; rw [he.2.2.1]; exact ht.two, fun hn => by
       show ∀ c ∈ (k.entry ..).control.code.drop 1, (k.entry ..).control.tasks.any _ = true
       rw [he.1, he.2.2.1]; exact ht.used (he.2.1 ▸ hn)⟩
-  | forget kept =>
-    have hs := shut_good h fun s => k.isIdle s && kept ≤ (k.scopes.filter fun o => k.isIdle o && s.since < o.since).length
+  | on scope fn =>
+    simp only [Control.outside]
+    split
+    · next hf => exact ⟨start_good h hr scope fn (.on fn) (.num 0) (after_free h hf), start_tidy ht ..⟩
+    · exact same
+  | forget kept held =>
+    have hs := shut_good h (k.goes kept held)
     exact plan_tidy hs.1 hs.2 ht.two
   | load new now => exact load_good h ht hr new now
   | go => exact same
   | move i j => exact same
   | cut n => exact same
+  | cancel => exact same
+  | put => exact same
+  | fetch => exact same
+
+theorem own_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (s : Step) (hs : k.own s = some p) :
+    (Good p.control ∧ After k p.control) ∧ Tidy p.control := by
+  have same : (Good k ∧ After k k) ∧ Tidy k := ⟨⟨h, .rfl⟩, ht⟩
+  cases s with
+  | cancel scope name =>
+    cases hs
+    have hs := stop_good h fun t => t.fetches scope name && !k.waited t
+    exact plan_tidy hs.1 hs.2 ht.two
+  | put => cases hs; exact same
+  | fetch scope name loading =>
+    cases hs
+    split
+    · exact same
+    · next hf =>
+      exact ⟨start_good h hr scope name (.source name) (.num (k.keyOf scope)) (source_free h fun x hx => by
+        simp only [List.any_eq_true, not_exists, not_and, Bool.not_eq_true] at hf; exact hf x hx), start_tidy ht ..⟩
+  | _ => cases hs
 
 theorem act_good (h : Good k) (ht : Tidy k) (m : Mem) (s : Step) :
     (Good (act k m s).control ∧ After k (act k m s).control) ∧ Tidy (act k m s).control := by
@@ -1233,6 +1255,8 @@ theorem act_good (h : Good k) (ht : Tidy k) (m : Mem) (s : Step) :
       · exact same
     · exact same
   · next hr =>
+    split
+    · next ho => exact own_good h ht hr s ho
     split
     · next scope fn hn =>
       split

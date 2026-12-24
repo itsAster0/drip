@@ -75,7 +75,54 @@ After that comes the value. The entry of a record has its fields, one after anot
 
 A record that nothing in the value leads to any more loses its entry in the same write.
 
+**Whatever the bytes are, reading them never gives a value of a wrong type.** It's proved for [the model](../model/README.md#proved-about-saved-values), and
+`model/compare` reads random values of random releases with both. The interpreter looks at the types once more before it takes the value.
+
 Each `saved` has entries of its own. So a record that is in two of them is one record until the app closes, and two after that.
+
+## A new name
+
+`saved per_week = false was weekly` gives `weekly` a new name, and the old line goes at once. When the phone has nothing under the new name,
+the engine takes what is there under the old one and writes it under the new one, in the same start or when the scope opens. It's a copy.
+
+- It works for each `saved` and `saved source`, in a scope too. `scope Account(key id: text) was User { }` is for all that is saved in it. From another
+  file it's `was app.weekly`. With a source go the time when its answer came and what the user set in it.
+- **A value under the new name wins.** Of `was b, a`, the first one that the phone has counts, so the last name comes first.
+- The type fits by the same rules as in an update. One that doesn't fit stays where it is, and the new name begins with its first value.
+- When nobody ever set the old one, nothing is written. So a release can still change what a value begins with.
+- One in a scope is written when that scope opens, also long after. `Account.forget` removes what is there under the old names too.
+- What is private is sealed under the new name too. If it wasn't private under the old one, that one is sealed as well.
+- **The old value stays for as long as another release on the phone reads it**, because a release can go back by itself. Then
+  [`Live::clean`](release.md#what-is-gone-leaves-the-phone) removes it, but only where the value has its new name.
+- **What the user changed in the new release isn't in the old one after going back**, and the other way round: from then on each has a value of its own.
+  When the new release comes again, it has the one that it had.
+- **It can get another [place](#where-a-value-is-kept) in the same release:** `saved(in: .cache) recent: [Search] = [] was searches`. The copy goes to
+  the new place, and the old one stays in its own, so nothing that the older release needs is in a folder that the phone clears. When the
+  phone clears the copy, the old one counts again for as long as it's there.
+- A source that [isn't sure](#not-sure-after-a-crash) under its old name isn't under the new one either, so it's fetched again.
+- Until the old one goes, the value takes its space twice, and both count for the [limit](#limits). Going over it is refused, as for any other
+  event, and the next start tries again.
+
+The module has the old names in a list of its own, so an app without `was` has 4 bytes for it and looks for no other name.
+
+Not there: a value that moves into a scope or out of it, or whose scope gets another key. Only the app knows which account it belongs to.
+`was` for a `saved` in a view waits until views can keep one at all.
+
+**A value that is worked out from the old one** starts with it instead, and the old line stays: `saved view = if weekly { View.Week } else { View.Day }`.
+When the phone has a value under the old name and none under the new one, the first start writes it there. So the old line can go in a later
+release, and `drip release` says [when](release.md#on-the-computer).
+
+- It counts for each `saved` whose first values come from another `saved`, also through functions or another `state`.
+  `Module::starts_with` finds that in the instructions.
+- An account that wasn't open meanwhile still has only the old name. `was` has no such gap.
+
+| Decision | Reason |
+|---|---|
+| `was` stands at the end, after the value | The rest of the line is already what it will be without it, and taking it out later changes nothing else. A [rule for another type](later.md) can go there too |
+| It's a word only there | `was` stays free as a name |
+| Copied, not moved | The release before finds its value |
+| Copied at once, not with the next change | A later release can do without the old name after one start |
+| `was` on the scope, not on each value in it | One word is enough for all of them, and none is forgotten |
 
 ## What is private
 
@@ -200,7 +247,7 @@ saved(in: .device) last_sync: time? = nil        // never cleared, and in no bac
 
 **Changing the place loses nothing and asks nothing.** The place isn't part of the key, and the engine reads all files. It finds the value
 where the older release left it, and moves it with the next write, as the bytes it has. An older release that comes back does the same. So this is no
-new name, and `drip release` lets it pass. Only what the phone cleared in between is gone.
+new name, and `drip release` lets it pass. Only what the phone cleared in between is gone. With [a new name](#a-new-name) as well, the old one stays where it is.
 
 | Decision | Reason |
 |---|---|
@@ -213,7 +260,7 @@ new name, and `drip release` lets it pass. Only what the phone cleared in betwee
 | After a backup comes back, `saved` counts without its two other files | The backup has only `filesDir`. Refusing it would lose what it's for |
 
 [places.rs](../crates/drip-compiler/tests/places.rs) moves values in both directions, with an older release that comes back, and clears the cache between
-two starts.
+two starts. It also does that with new names at the same time.
 
 ## Not sure after a crash
 

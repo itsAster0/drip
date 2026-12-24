@@ -214,6 +214,33 @@ fn an_answer_from_the_future_is_old() {
     assert_eq!(app.count, 2);
 }
 
+/// The wait after a failure goes on from the time that it is now.
+#[test]
+fn a_clock_that_was_set_back_does_not_make_the_wait_longer() {
+    let mut app = new();
+    app.show("news");
+    app.answers("news", "");
+    app.now -= HOUR;
+    app.moves(SECOND);
+    assert_eq!(app.asked.len(), 0);
+    app.moves(2 * SECOND);
+    assert_eq!(app.asked.len(), 1);
+}
+
+/// Or it would be fetched again and again as fast as the network can.
+#[test]
+fn every_answer_is_kept_for_a_second() {
+    let mut app = new();
+    app.show("brief");
+    app.answers("brief", "one");
+    assert_eq!((app.see("brief").as_str(), app.count), ("one", 1));
+    app.moves(SECOND);
+    assert_eq!(
+        (app.see("brief").as_str(), app.count),
+        ("nothing, loading", 2)
+    );
+}
+
 /// Each set of inputs has its own age, and a late answer never gets into another one.
 #[test]
 fn a_late_answer_stays_with_its_inputs() {
@@ -279,6 +306,25 @@ fn expire_fetches_what_is_shown() {
     assert_eq!(app.see("news"), "two, old, loading");
     app.answers("news", "three");
     assert_eq!((app.see("news").as_str(), app.count), ("three", 3));
+}
+
+/// What was expired during a fetch that failed or was cancelled says nothing about the answer of the next one.
+#[test]
+fn expire_during_a_lost_fetch_is_over_with_it() {
+    for fails in [true, false] {
+        let mut app = new();
+        app.show("news");
+        app.answers("news", "one");
+        app.call("expire_news");
+        app.call("expire_news");
+        if fails {
+            app.answers("news", "");
+        }
+        app.hide("news");
+        app.call("get_news");
+        app.answers("news", "two");
+        assert_eq!((app.see("news").as_str(), app.count), ("two", 3));
+    }
 }
 
 /// Leaving cancels the fetch, unless code waits for it.

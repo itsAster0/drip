@@ -1,5 +1,6 @@
 //! Saved values on the real interpreter and a pretend disk: random types that change with a release, and stopping at every write.
 
+mod model;
 mod types;
 
 use super::{APP, End, Live, Out, Outside};

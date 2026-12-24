@@ -140,6 +140,7 @@ impl<'a> Checker<'a> {
             doc: None,
             scope,
             member: scope.is_some(),
+            was: Vec::new(),
             // Until its types are known.
             kind: DeclKind::Test(Body::default()),
         });
@@ -198,9 +199,25 @@ impl<'a> Checker<'a> {
             }
             ItemKind::Use(_) | ItemKind::Statement(_) => return,
         };
+        let was: &[tree::Path] = match node {
+            Node::State(it) => &it.was,
+            Node::Source(it) => &it.was,
+            Node::Scope(it) => &it.was,
+            _ => &[],
+        };
+        let own = &self.files[file].name;
+        let was = was.iter().map(|path| match path.names.as_slice() {
+            [name] => format!("{own}.{}", name.text),
+            names => {
+                let names = names.iter().map(|name| &*name.text);
+                names.collect::<Vec<_>>().join(".")
+            }
+        });
+        let was = was.collect();
         let id = self.add_decl(file, name, span, scope, node);
         self.decls[id].public = item.public;
         self.decls[id].doc.clone_from(&item.doc);
+        self.decls[id].was = was;
         if let Node::Scope(it) = node {
             for inner in &it.items {
                 self.declare_item(file, inner, Some(id));
@@ -248,6 +265,63 @@ impl<'a> Checker<'a> {
             "give one of them another name",
         )
         .note(file, first, "the first one is here");
+    }
+
+    /// As [`App::path`] gives it once all is checked.
+    fn whole_name(&self, id: Id) -> String {
+        format!(
+            "{}.{}",
+            self.files[self.decls[id].file].name, self.decls[id].name
+        )
+    }
+
+    /// A name from before belongs to one value, and nothing else has it now: the phone finds a value only by its name.
+    pub(super) fn old_names(&mut self) {
+        for id in 0..self.nodes.len() {
+            let was = match self.nodes[id] {
+                Node::State(it) => &it.was,
+                Node::Source(it) => &it.was,
+                Node::Scope(it) => &it.was,
+                _ => continue,
+            };
+            for (at, tree) in was.iter().enumerate() {
+                let name = self.decls[id].was[at].clone();
+                let file = self.decls[id].file;
+                let kept = |c: &Self, other: Id| {
+                    let kept = matches!(
+                        c.nodes[other],
+                        Node::State(_) | Node::Source(_) | Node::Scope(_)
+                    );
+                    kept && c.decls[other].scope == c.decls[id].scope
+                };
+                let there = (0..self.nodes.len())
+                    .find(|&other| kept(self, other) && self.whole_name(other) == name);
+                if let Some(there) = there {
+                    let (of, span) = (self.decls[there].file, self.decls[there].span);
+                    self.error_in(
+                        file,
+                        "E078",
+                        tree.span,
+                        format!("`{name}` is still there, so nothing can take its place"),
+                        "take the old line out, or leave it there and start the new value with it, without `was`",
+                    )
+                    .note(of, span, "here it is");
+                    continue;
+                }
+                let twice = self.decls[id].was[..at].contains(&name)
+                    || (0..id)
+                        .any(|other| kept(self, other) && self.decls[other].was.contains(&name));
+                if twice {
+                    self.error_in(
+                        file,
+                        "E078",
+                        tree.span,
+                        format!("`{name}` is the old name of something else already"),
+                        "leave out one of the two",
+                    );
+                }
+            }
+        }
     }
 
     fn use_file(&mut self, file: usize, name: &'a tree::Name) {
@@ -359,6 +433,7 @@ impl<'a> Checker<'a> {
             map: id("Map"),
             tr: id("tr"),
             use_language: id("language_use"),
+            fill_language: id("language_fill"),
         }
     }
 

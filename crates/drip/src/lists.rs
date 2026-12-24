@@ -2,6 +2,7 @@
 
 use drip_compiler::typed::{self, App, DeclKind, EffectKind, Id, Input, opens};
 use drip_engine::release::{Feature, Field, Kind, List, Look, Shape, Type};
+use std::iter;
 
 /// Adds a part of an effect with what it looks like.
 pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
@@ -51,11 +52,13 @@ pub fn add_own(list: &mut List, kind: Kind, name: String) {
     list.features.insert(Feature { kind, name }, look);
 }
 
-/// Adds these `saved` with their types. Their names have all that the phone finds a value by.
+/// Adds these `saved` with their types. Their names have all that the phone finds a value by. A name from before is there with the type
+/// that it has now, because this release reads that too.
 pub fn add_saved(list: &mut List, app: &App, all: &[(Id, typed::Type)]) {
     for (id, of) in all {
         let ty = ty(list, app, of);
-        list.saved.insert(saved_name(app, *id), ty);
+        let names = saved_names(app, *id).into_iter();
+        list.saved.extend(names.map(|name| (name, ty.clone())));
     }
 }
 
@@ -63,30 +66,52 @@ pub fn add_saved(list: &mut List, app: &App, all: &[(Id, typed::Type)]) {
 pub fn all_sources(app: &App) -> impl Iterator<Item = String> {
     let all = (0..app.decls.len())
         .filter(|&id| matches!(app.decls[id].kind, DeclKind::Source { saved: true, .. }));
-    all.map(|id| saved_name(app, id))
+    all.flat_map(|id| saved_names(app, id))
 }
 
-/// `main.pins in main.Account(text)`. The inputs of a source are a scope too: `main.seats in main.seats(int)`.
-fn saved_name(app: &App, id: Id) -> String {
-    let mut name = app.path(id);
-    let mut inside = |scope, inputs: &[Input]| {
+/// `main.pins in main.Account(text)`, and after it those from before. The inputs of a source are a scope too:
+/// `main.seats in main.seats(int)`.
+pub fn saved_names(app: &App, id: Id) -> Vec<String> {
+    let keys = |inputs: &[Input]| {
         let keys: Vec<&str> = inputs.iter().map(|it| key_of(app, &it.ty)).collect();
-        name += &format!(" in {}({})", app.path(scope), keys.join(", "));
+        keys.join(", ")
     };
+    let mut scopes = vec![];
     if let DeclKind::Source { inputs, .. } = &app.decls[id].kind
         && !inputs.is_empty()
     {
-        inside(id, inputs);
+        scopes.push((id, keys(inputs)));
     }
     let mut around = app.decls[id].scope;
     while let Some(scope) = around {
         let DeclKind::Scope { inputs, within } = &app.decls[scope].kind else {
             break;
         };
-        inside(scope, inputs);
+        scopes.push((scope, keys(inputs)));
         around = *within;
     }
-    name
+    let names = |id: Id| iter::once(app.path(id)).chain(app.decls[id].was.clone());
+    let scopes = scopes.into_iter();
+    all_names(names(id), scopes.map(|(id, keys)| (names(id), keys)))
+}
+
+/// Every name that a value has with one of its own names and one of each scope around it, from the innermost. The first is that with
+/// the first of each.
+pub fn all_names<N: Iterator<Item = String>>(
+    own: N,
+    scopes: impl Iterator<Item = (N, String)>,
+) -> Vec<String> {
+    let mut all: Vec<String> = own.collect();
+    for (names, keys) in scopes {
+        let names: Vec<String> = names.collect();
+        let with = |before: &String| {
+            let all = names.iter();
+            let all = all.map(|name| format!("{before} in {name}({keys})"));
+            all.collect::<Vec<_>>()
+        };
+        all = all.iter().flat_map(with).collect();
+    }
+    all
 }
 
 /// What the key of a scope is in the files. Another `new text` is the same there.

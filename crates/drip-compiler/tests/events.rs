@@ -35,7 +35,7 @@ fn app(text: &str) -> App {
     let checked = check(&sources[..count]);
     let files = [("main", text), ("http", sources[1].text)];
     let shown: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
-    checked.app.unwrap_or_else(|| panic!("{text}\n{shown}"))
+    checked.app.unwrap_or_else(|| panic!("{shown}"))
 }
 
 /// What the test or function ends with, as text.

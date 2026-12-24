@@ -78,13 +78,15 @@ the slots of a `bool?`, which the engine keeps for a moment and gives on as it i
 - Leaving without an answer gives the record that reads as `nil`. So does a new version in which the screen or the type of its answer is another one,
   and `ask` when no screen is open.
 - When nobody waits any more, because the account closed or the other part of a `together` failed, the question closes too.
+- After a bug or `else undo` in the same event, none of `go`, `ask`, `back` and `toast` since its last pause happened.
 - **`back` closes the screen whose button was tapped**, also when it comes late. When that one is gone already, nothing closes and the answer is
   dropped. Without this, a slow answer would close whatever is there by then, such as the page below.
 
-**`toast("Saved")`** is a view of the language, `toast_shown`, over the page for 4 seconds. A new one takes the place of the last, because a row of them
-would tell about things that are long over. Its look is `row.toast`. It stands above the keyboard and above a bar at the bottom of the screen, so a
-tap meant for a tab reaches it. **What a bar is** needs no name: all that comes after the part of a `column` that takes the rest of the height, as
-under a `list`. So a button of one's own that stays at the bottom counts as well as a `tab_bar`.
+**`toast("Saved")`** is a view of the language, `toast_shown`, over the page for 4 seconds, also when the clock is set back. A new one
+takes the place of the last, because a row of them would tell about things that are long over. Its look is `row.toast`. It stands above
+the keyboard and above a bar at the bottom of the screen, so a tap meant for a tab reaches it. **What a bar is** needs no name: all that
+comes after the part of a `column` that takes the rest of the height, as under a `list`. So a button of one's own that stays at the
+bottom counts as well as a `tab_bar`.
 
 `back` on the last screen leaves the app, as people know it from the phone. The engine tells the app around it, which decides.
 

@@ -778,6 +778,92 @@ app:2:9: E077: `count` can't be saved, because the key of `A` is private
   2 |   saved count = 0
     |         ^^^^^
   Fix: the key says in the file which value it is, so it can't be sealed. Use `state`, or a key that isn't private
+=== Saved: `was` takes along what the phone has under an old name
+--- good
+use http
+needs Http("a.com")
+saved per_week = false was weekly, main.week
+fn fetch() -> [text]! { [] }
+saved source courses: [text] = fetch() fresh for 6h keep for 7d was subjects
+scope Account(key id: text) was User, main.Login {
+  saved pins: [int] = [] was marks
+}
+scope Term(key id: text) in Account was Semester {
+  saved marks: [int] = []
+}
+state was = 1
+fn weekly(was: int) -> int { was }
+fn next() -> int {
+  let was = was + weekly(1)
+  return was
+}
+--- bad
+state per_week = false was weekly
+--- says
+app:1:24: E001: Only a `saved` value has a name from before
+  1 | state per_week = false was weekly
+    |                        ^^^
+  Fix: write `saved`, or leave out the `was`
+=== Saved: an old name has its file at most
+--- good
+saved per_week = false was app.weekly
+--- bad
+saved per_week = false was a.b.weekly
+--- says
+app:1:28: E001: The name from before has one dot at most
+  1 | saved per_week = false was a.b.weekly
+    |                            ^^^^^^^^^^
+  Fix: write it with its file, as in `was app.weekly`
+=== Saved: an old name stands after `was`
+--- good
+saved per_week = false was weekly
+--- bad
+saved per_week = false was
+--- says
+app:1:27: E001: Expected the name that it had before, but found the end of the file
+  1 | saved per_week = false was
+    |                           ^
+=== Saved: nothing has the old name any more
+--- good
+saved a = 1 was b
+scope Account(key id: text) { saved c = 1 was b }
+--- bad
+saved weekly = false
+saved per_week = false was weekly
+--- says
+app:2:28: E078: `app.weekly` is still there, so nothing can take its place
+  2 | saved per_week = false was weekly
+    |                            ^^^^^^
+  app:1:7: here it is
+  1 | saved weekly = false
+    |       ^^^^^^
+  Fix: take the old line out, or leave it there and start the new value with it, without `was`
+=== Saved: an old name belongs to one value
+--- good
+saved a = 1 was old
+saved b = 1 was older
+--- bad
+saved a = 1 was old
+saved b = 1 was app.old
+--- says
+app:2:17: E078: `app.old` is the old name of something else already
+  2 | saved b = 1 was app.old
+    |                 ^^^^^^^
+  Fix: leave out one of the two
+=== Saved: a scope has an old name that is free too
+--- good
+scope Account(key id: text) was User { saved a = 1 }
+--- bad
+scope User(key id: text) { saved a = 1 }
+scope Account(key id: text) was User { saved a = 1 }
+--- says
+app:2:33: E078: `app.User` is still there, so nothing can take its place
+  2 | scope Account(key id: text) was User { saved a = 1 }
+    |                                 ^^^^
+  app:1:7: here it is
+  1 | scope User(key id: text) { saved a = 1 }
+    |       ^^^^
+  Fix: take the old line out, or leave it there and start the new value with it, without `was`
 === Saved: a view in a `list` needs a `key` to keep a value
 --- good
 type Item { key id: int }
@@ -910,14 +996,13 @@ fn f(note: text?) -> int {
   return found.len
 }
 --- bad
-fn log(why: text) { }
 fn f(note: text?) -> int {
   let found = note else { log("none") }
   return found.len
 }
 --- says
-app:3:39: E016: The block after `else` has to leave, because there is no value to go on with
-  3 |   let found = note else { log("none") }
+app:2:39: E016: The block after `else` has to leave, because there is no value to go on with
+  2 |   let found = note else { log("none") }
     |                                       ^
   Fix: end it with `return`
 === Nothing: `??` only where something can be missing
@@ -1086,6 +1171,48 @@ app:3:47: warning W02: Only the text of `err` goes on from here. Whoever calls t
   3 |   let all = bus.fetch_stops() else err { fail(err.message) }
     |                                               ^^^^^^^^^^^
   Fix: write `fail(err)`
+=== Errors: a new text after `else err` loses the kind too
+--- good
+use bus
+enum LoadError {
+  Empty "There are none"
+  Other(Error)
+}
+fn load() -> int! {
+  let all = bus.fetch_stops() else err { fail(err, "Couldn't load the stops") }
+  if all.len == 0 { fail("There are none") }
+  return all.len
+}
+fn named() -> int!LoadError {
+  let all = bus.fetch_stops() else err {
+    if err == .Offline { fail(.Empty) }
+    fail(.Other(.Failed("Couldn't load the stops")))
+  }
+  let first = all.get(0) else { fail("There is no first one") }
+  return all.len
+}
+fn other(old: int?) -> int! {
+  let all = bus.fetch_stops() else err {
+    let one = old else { fail("There is no old one") }
+    return one
+  }
+  return all.len
+}
+--- bad
+use bus
+enum LoadError { Other(Error) }
+fn load() -> int!LoadError {
+  let all = bus.fetch_stops() else why {
+    if why == .Offline { fail("Couldn't load the stops") }
+    fail(why)
+  }
+  return all.len
+}
+--- says
+app:5:31: warning W02: Nothing of `why` goes on from here. Whoever calls this can no longer tell its kind, such as `.Offline`
+  5 |     if why == .Offline { fail("Couldn't load the stops") }
+    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: write `fail(why, "Couldn't load the stops")`
 === Errors: `else undo` only where an effect can fail
 --- good
 use http
@@ -2495,12 +2622,43 @@ app:3:3: E071: `text` draws something, and a behaviour draws nothing
 fn send(password: private text) { }
 fn f(password: private text) { send(password) }
 --- bad
-fn log(what: text) { }
-fn f(password: private text) { log(password) }
+fn show(what: text) { }
+fn f(password: private text) { show(password) }
 --- says
-app:2:36: E090: `password` is private, but the input `what` of `log` takes a plain `text`
-  2 | fn f(password: private text) { log(password) }
-    |                                    ^^^^^^^^
+app:2:37: E090: `password` is private, but the input `what` of `show` takes a plain `text`
+  2 | fn f(password: private text) { show(password) }
+    |                                     ^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: it gets into no name of a `span`
+--- good
+fn f(password: private text) { span("sending") { send(password) } }
+fn send(password: private text) { }
+--- bad
+fn f(password: private text) { span("sending {password}") { send(password) } }
+fn send(password: private text) { }
+--- says
+app:1:37: E090: `"sending {password}"` is private, but the input `name` of `span` takes a plain `text`
+  1 | fn f(password: private text) { span("sending {password}") { send(password) } }
+    |                                     ^^^^^^^^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: it gets into no `log`
+--- good
+let seats = counted()
+fn counted() -> int { log("counted")  return 3 }
+state first = counted()
+view Row(n: int) {
+  log("row {n}")
+  let shown = span("row") { "{n + seats + first}" }
+  text(shown)
+}
+--- bad
+fn f(password: private text) {
+  log("got {password}")
+}
+--- says
+app:2:7: E090: `"got {password}"` is private, but the input `message` of `log` takes a plain `text`
+  2 |   log("got {password}")
+    |       ^^^^^^^^^^^^^^^^
   Fix: use something that isn't private, or make what takes it a `private text`
 === Private: what is made from it is private too
 --- good

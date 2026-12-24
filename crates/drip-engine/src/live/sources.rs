@@ -10,8 +10,8 @@ const KEPT: usize = 32;
 /// How long it waits after the first failure. Each one after it waits twice as long, up to `LONGEST`.
 const FIRST: i64 = 2_000;
 const LONGEST: i64 = 5 * 60_000;
-/// `fresh for` less than this would fetch without an end.
-const FRESHEST: i64 = 1_000;
+/// `fresh for` or `keep for` less than this would fetch without an end.
+const SHORTEST: i64 = 1_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Seen {
@@ -209,11 +209,17 @@ impl<I: Interpreter> Live<I> {
     /// What time it is, in milliseconds since 1970. The app says so before everything else that comes from outside, and at
     /// [`next_tick`](Self::next_tick).
     pub fn tick(&mut self, out: &mut impl Outside, now: i64) {
-        let sources = &mut self.sources;
-        let back = now < sources.now;
-        sources.now = now;
-        if back || now >= sources.due {
-            sources.due = i64::MAX;
+        let back = now < self.sources.now;
+        self.sources.now = now;
+        if back {
+            // Nothing waits longer than from now on.
+            for place in &mut self.sources.places {
+                place.again = place.again.min(now.saturating_add(wait(place.tries)));
+            }
+            self.views.shorten_toast(now);
+        }
+        if back || now >= self.sources.due {
+            self.sources.due = i64::MAX;
             self.touch_sources();
             self.settle(out);
         }
@@ -338,7 +344,8 @@ impl<I: Interpreter> Live<I> {
     pub(super) fn touch_fetch(&mut self, scope: u64, fetch: u32) {
         if let Some(source) = self.sources.with(fetch) {
             let is = |it: &Touch| (it.scope, it.source) == (scope, source);
-            // What expired before it began doesn't make its answer old.
+            // What expired before it began doesn't make its answer old. An earlier fetch that was lost can have left that too.
+            self.sources.place(scope, fetch).expired = false;
             self.sources.touched.retain(|it| !is(it));
             self.sources.look_at(Touch {
                 scope,
@@ -425,8 +432,8 @@ impl<I: Interpreter> Live<I> {
             },
             old: bool(source.old)?,
             loading: bool(source.loading)?,
-            fresh: int(source.fresh),
-            keep: int(source.keep),
+            fresh: int(source.fresh).map(|it| it.max(SHORTEST)),
+            keep: int(source.keep).map(|it| it.max(SHORTEST)),
         })
     }
 
@@ -475,7 +482,7 @@ impl<I: Interpreter> Live<I> {
             None | Some(None) => false,
             Some(Some(at)) => {
                 let late = match held.fresh {
-                    Some(fresh) => now >= at.saturating_add(fresh.max(FRESHEST)),
+                    Some(fresh) => now >= at.saturating_add(fresh),
                     None => !self.sources.place(scope, source.fetch).fetched,
                 };
                 held.old || late || unsure || at > now
@@ -550,8 +557,7 @@ impl<I: Interpreter> Live<I> {
         }
         if let Some(Some(at)) = held.updated {
             let fresh = held.fresh.filter(|_| !held.old);
-            let times = [fresh.map(|it| it.max(FRESHEST)), held.keep];
-            for time in times.into_iter().flatten() {
+            for time in [fresh, held.keep].into_iter().flatten() {
                 self.sources.due = self.sources.due.min(at.saturating_add(time));
             }
         }
