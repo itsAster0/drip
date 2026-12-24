@@ -32,9 +32,9 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
     else -> "unknown $kind"
 }.also { check(!event.hasRemaining()) { "$it has ${event.remaining()} bytes too many" } }
 
-/** A renderer in an activity, with a thread in place of the engine's. With [library] it is the demo with its engine in Rust. */
-class World(val runner: Runner, private val library: Boolean) {
-    private val activity = runner.open(library)
+/** A renderer in an activity, with a thread in place of the engine's. With [app] it is that app in Drip, with the engine in Rust. */
+class World(val runner: Runner, private val app: String?) {
+    val activity = runner.open(app) as drip.demo.DemoActivity
     private val thread = HandlerThread("engine").apply { start() }
     private val engine = Handler(thread.looper)
     val events = CopyOnWriteArrayList<String>()
@@ -44,7 +44,7 @@ class World(val runner: Runner, private val library: Boolean) {
     @Volatile
     var answer: (String) -> Unit = {}
 
-    val renderer: Renderer = if (library) (activity as drip.demo.DemoActivity).renderer else main {
+    val renderer: Renderer = if (app != null) activity.renderer else main {
         Renderer(activity, mapOf("words" to { context ->
             object : PhoneView {
                 override val view = android.widget.TextView(context)
@@ -59,7 +59,7 @@ class World(val runner: Runner, private val library: Boolean) {
             events += event
             answer(event)
         }.also {
-            (activity as drip.demo.DemoActivity).renderer = it
+            activity.renderer = it
             it.open()
         }
     }
@@ -67,7 +67,7 @@ class World(val runner: Runner, private val library: Boolean) {
     init {
         until("the window") {
             renderer.view.hasWindowFocus() &&
-                if (library) (renderer.view as ViewGroup).childCount > 0 else events.any { it.startsWith("window") }
+                if (app != null) (renderer.view as ViewGroup).childCount > 0 else events.any { it.startsWith("window") }
         }
         // Until it has come in, a finger would miss it.
         SystemClock.sleep(400)
@@ -248,5 +248,7 @@ class World(val runner: Runner, private val library: Boolean) {
         main { activity.finish() }
         runner.waitForIdleSync()
         thread.quitSafely()
+        // The next test removes its files.
+        if (app != null) check(activity.over.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "the engine didn't end" }
     }
 }

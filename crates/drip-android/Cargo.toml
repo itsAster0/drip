@@ -13,4 +13,9 @@ crate-type = ["cdylib"]
 workspace = true
 
 [dependencies]
+drip-code = { path = "../drip-code" }
 drip-engine = { path = "../drip-engine" }
+drip-vm = { path = "../drip-vm" }
+
+[dev-dependencies]
+drip-compiler = { path = "../drip-compiler" }
