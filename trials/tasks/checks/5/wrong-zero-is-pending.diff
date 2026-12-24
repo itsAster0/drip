@@ -1,0 +1,18 @@
+--- a/grade.drip
++++ b/grade.drip
+@@ -9,5 +9,7 @@
+ /// The grade to show for the id of a registration.
+ pub fn grade_text(all: [Registration], id: text) -> text {
+-  let grade = grade_of(all, id) else { return "Pending" }
++  if all.find(id) == nil { return "Not enrolled" }
++  let grade = grade_of(all, id) ?? 0
++  if grade == 0 { return "Pending" }
+   return "{grade}"
+ }
+@@ -17,2 +19,6 @@
+   check(grade_text(all, "a") == "9")
+ }
++
++test "without a registration" {
++  check(grade_text([Registration { id: "a", grade: 9 }], "b") == "Not enrolled")
++}

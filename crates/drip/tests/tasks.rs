@@ -1,88 +1,132 @@
-//! The starter projects of `trials/tasks`. Each one builds and passes its own test, does the wrong thing that its task names,
-//! and passes the hidden checks after a small change.
+//! The ten tasks of `trials/tasks`. Each starter passes its own tests and does what its task complains about. Its hidden checks let the
+//! good solution through, and none of the wrong ones that look right.
 
-use std::path::PathBuf;
+use check::{Line, Said, check};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Runs the tests of one file, and gives whether they passed and what was printed.
-fn test(name: &str, code: &str) -> (bool, String) {
-    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("tasks");
+#[path = "../../../trials/tasks/check.rs"]
+mod check;
+
+const TASKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../trials/tasks");
+const DRIP: &str = env!("CARGO_BIN_EXE_drip");
+
+fn folder(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("tasks")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join(name), code).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_drip"))
-        .args(["test", name])
-        .current_dir(&folder)
-        .output()
-        .unwrap();
-    let text = [out.stdout, out.stderr].map(|bytes| String::from_utf8(bytes).unwrap());
-    (out.status.success(), text.concat())
+    folder
 }
 
-/// `changes` are what an agent should find. `wrong` is how many hidden tests fail without them.
-fn task(name: &str, wrong: usize, changes: &[(&str, &str)]) {
-    let read = |folder: &str| {
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../trials/tasks");
-        let code = std::fs::read_to_string(format!("{root}/{folder}/{name}.drip")).unwrap();
-        assert_eq!(
-            drip_compiler::format(&code).unwrap(),
-            code,
-            "{folder}/{name}"
-        );
-        code
-    };
-    let (starter, hidden) = (read("starters"), read("checks"));
-    let (good, text) = test(&format!("{name}-starter.drip"), &starter);
-    assert!(good, "{text}");
+fn run(command: &mut Command) -> String {
+    let out = command.output().unwrap();
+    let text = [out.stdout, out.stderr].map(|it| String::from_utf8(it).unwrap());
+    assert!(out.status.success(), "{command:?}: {}", text.concat());
+    text.concat()
+}
 
-    let (good, text) = test(
-        &format!("{name}-before.drip"),
-        &format!("{starter}\n{hidden}"),
-    );
-    assert!(!good, "{text}");
-    let failed = text
-        .lines()
-        .filter(|line| line.starts_with("failed: "))
-        .count();
-    assert_eq!(failed, wrong, "{text}");
-
-    let mut repaired = starter;
-    for (from, to) in changes {
-        assert_eq!(repaired.matches(from).count(), 1, "{from}");
-        repaired = repaired.replace(from, to);
+/// The starter of a task with one of the solutions, and what the checks say.
+fn solved(task: u32, solution: &str) -> Vec<Line> {
+    let folder = folder(&format!("{task}-{}", solution.trim_end_matches(".diff")));
+    let made = folder.join("made");
+    let starter = format!("{TASKS}/starters/{task}");
+    run(Command::new("cp").arg("-R").arg(starter).arg(&made));
+    if solution != "starter" {
+        let diff = format!("{TASKS}/checks/{task}/{solution}");
+        run(Command::new("patch")
+            .args(["-s", "-p1", "-i", &diff, "-d"])
+            .arg(&made));
     }
-    let (good, text) = test(
-        &format!("{name}-after.drip"),
-        &format!("{repaired}\n{hidden}"),
-    );
-    assert!(good, "{text}");
+    check(Path::new(DRIP), task, &made, &folder.join("work")).unwrap()
+}
+
+fn is_hidden(line: &Line) -> bool {
+    line.text.starts_with("hidden: ")
+}
+
+fn shown(lines: &[Line]) -> String {
+    lines.iter().map(|line| format!("{line}\n")).collect()
+}
+
+/// `starter` is how many hidden tests fail with nothing changed, and `wrong` the same for each wrong solution.
+fn task(number: u32, starter: usize, wrong: &[(&str, usize)]) {
+    let fails = |lines: &[Line]| {
+        let hidden = lines.iter().filter(|it| is_hidden(it));
+        hidden.filter(|it| it.said == Said::Failed).count()
+    };
+    let folder = format!("{TASKS}/checks/{number}");
+    let files = std::fs::read_dir(folder).unwrap();
+    let names = files.map(|it| it.unwrap().file_name().into_string().unwrap());
+    let mut there: Vec<String> = names.filter(|it| it.starts_with("wrong-")).collect();
+    there.sort();
+    let named: Vec<String> = wrong
+        .iter()
+        .map(|it| format!("wrong-{}.diff", it.0))
+        .collect();
+    assert_eq!(there, named);
+    assert!(wrong.len() >= 2);
+
+    let lines = solved(number, "starter");
+    assert_eq!(fails(&lines), starter, "{}", shown(&lines));
+
+    let lines = solved(number, "good.diff");
+    let good = lines.iter().all(|it| it.said == Said::Passed);
+    assert!(good, "{}", shown(&lines));
+
+    for (name, count) in wrong {
+        let lines = solved(number, &format!("wrong-{name}.diff"));
+        assert_eq!(fails(&lines), *count, "{name}\n{}", shown(&lines));
+        // It has to look right: it builds, its own tests pass, and it has a new one.
+        let rest = lines.iter().filter(|it| !is_hidden(it));
+        let rest: Vec<&Line> = rest.filter(|it| it.said != Said::Passed).collect();
+        assert!(rest.is_empty(), "{name}\n{}", shown(&lines));
+        assert!(!shown(&lines).contains("can't run"), "{}", shown(&lines));
+    }
 }
 
 #[test]
-fn preview() {
-    let change = "if let first = courses.get(0) { draft[0] = Course { ..first, name } }";
-    task("preview", 2, &[("draft[0].name = name", change)]);
+fn preview_an_edit() {
+    task(2, 2, &[("all-copied", 1), ("empty-list", 1)]);
 }
 
 #[test]
-fn reason() {
-    let change = "fail(err, \"Couldn't load your marks\")";
-    task("reason", 2, &[("fail(err.message)", change)]);
+fn keep_the_reason_of_a_failure() {
+    task(3, 2, &[("only-offline", 1), ("only-words", 2)]);
 }
 
 #[test]
-fn labs() {
-    let call = "sessions(course.attended, course.counted, course.total, course.lab)";
-    let named = "sessions(\n    course.attended\n    total: course.total\n    counted: course.counted\n    lab: course.lab\n  )";
-    let held = ("div(counted, size)", "div(counted + size - 1, size)");
-    let waiting = "div(total - counted, size)";
-    let up = "div(total - counted + size - 1, size)";
-    task("labs", 3, &[(call, named), held, (waiting, up)]);
+fn repair_a_sum_for_labs() {
+    task(4, 3, &[("rounded-down", 1), ("together", 1)]);
 }
 
 #[test]
-fn grade() {
-    let from = "let grade = grade_of(all, id) else";
-    let to =
-        "let found = all.find(id) else { return \"Not enrolled\" }\n  let grade = found.grade else";
-    task("grade", 1, &[(from, to)]);
+fn show_a_grade_that_may_be_missing() {
+    task(5, 1, &[("one-word", 1), ("zero-is-pending", 1)]);
+}
+
+/// Everything in `trials/tasks` is written as `drip fmt` does.
+#[test]
+fn the_files_are_formatted() {
+    let mut folders = vec![PathBuf::from(TASKS)];
+    let mut seen = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|it| it == "drip") {
+                let code = std::fs::read_to_string(&path).unwrap();
+                assert_eq!(
+                    drip_compiler::format(&code).unwrap(),
+                    code,
+                    "{}",
+                    path.display()
+                );
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen >= 8, "{seen}");
 }
