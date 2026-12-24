@@ -4,17 +4,46 @@
 #![allow(dead_code, reason = "the example and the tests each use a part of it")]
 
 use drip_code::border::{
-    Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
+    Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Source, Start, State, Value,
 };
-use drip_code::views::Held;
+use drip_code::views::{Draws, Held, Told};
 use drip_code::{
     Checked, Field, Func, Is, Op, Place, Record, Scope, ScopeState, Shape, Type, check,
 };
 use drip_engine::live::{APP, End, Live, Out, Outside};
 use drip_engine::saved::Saved;
+use drip_engine::window::{Letters, Window};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::LazyLock;
+
+/// What a function says about the screens. The number in the register is the view, or the answer of `Back`.
+#[derive(Clone, Copy, Debug)]
+pub enum Tells {
+    Go,
+    Open,
+    /// Right before a [`Call`](Ins::Call) of [`ANSWERS`]
+    Ask,
+    Back,
+}
+
+impl Tells {
+    /// The name of the effect
+    fn name(self) -> &'static str {
+        match self {
+            Tells::Go => "screen.go",
+            Tells::Open => "screen.open",
+            Tells::Ask => "screen.ask",
+            Tells::Back => "screen.back",
+        }
+    }
+}
+
+/// The event of the button of the phone, as bytes
+const BACK: u8 = 8;
+
+/// The effect that waits until a screen gives its answer
+pub const ANSWERS: u32 = 100;
 
 /// `r` and `a` are registers. `up` counts outwards: 0 is the scope of the task, 1 the one around it.
 #[derive(Clone, Debug)]
@@ -46,6 +75,8 @@ pub enum Ins {
     Enter(usize, u32, u64),
     /// up, kind
     Exit(usize, u32),
+    /// up, kind, key: forgets what is saved for it, and closes it
+    Forget(usize, u32, u64),
     Done(usize),
     Fail,
     Bug,
@@ -57,19 +88,23 @@ pub enum Ins {
     Undo,
     /// Ends the whole event. What it changed stays.
     Quit,
+    /// What, a
+    Tell(Tells, usize),
 }
 
-/// A slot is a number times two, or a row times two and one.
+/// The mark of a slot with a row. All others are numbers, as the engine writes them too.
+const ROW: u64 = 1 << 63;
+
 pub fn number(n: i64) -> u64 {
-    (n as u64) << 1
+    n as u64 & !ROW
 }
 
 fn as_row(value: u64) -> Option<u32> {
-    (value & 1 == 1).then_some((value >> 1) as u32)
+    (value & ROW != 0).then_some(value as u32)
 }
 
 fn as_number(value: u64) -> Option<i64> {
-    (value & 1 == 0).then_some(value as i64 >> 1)
+    (value & ROW == 0).then_some((value << 1) as i64 >> 1)
 }
 
 fn shown(value: u64) -> String {
@@ -78,6 +113,37 @@ fn shown(value: u64) -> String {
 
 /// A record with fields 20 and 21, which are numbers
 pub const CARD: u64 = 2;
+
+/// A source that the engine looks after, with the names of its states. The first one is the value, and the function that fetches it.
+/// `updated` is one number here: 0 when it was never fetched, less when it was given by hand, and else the time.
+#[derive(Clone, Debug)]
+pub struct Managed {
+    pub kind: u32,
+    pub name: u32,
+    pub updated: u32,
+    pub old: u32,
+    pub loading: u32,
+    pub fresh: Option<u32>,
+    pub keep: Option<u32>,
+}
+
+/// What a screen shows: sources of the app, and buttons, each with the function of the app that it starts.
+#[derive(Clone, Debug)]
+pub struct View {
+    pub name: u32,
+    pub shows: Vec<u32>,
+    pub buttons: Vec<u32>,
+}
+
+/// Added to the number of a view, it stands for the function that `go` gets. All smaller ones are functions of buttons.
+const SHOWS: u64 = 1 << 20;
+
+/// What a run does that only tells
+enum Draw {
+    /// Which view a screen shows
+    Names(u32),
+    View(u64, u32),
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Module {
@@ -98,6 +164,10 @@ pub struct Module {
     pub bad: Option<u64>,
     /// The names of states that are `saved`
     pub saved: Vec<u32>,
+    pub sources: Vec<Managed>,
+    /// Kinds of scopes of which many are open at once
+    pub many: Vec<u32>,
+    pub views: Vec<View>,
 }
 
 enum Next {
@@ -159,6 +229,10 @@ pub struct Toy {
     names: Vec<String>,
     /// Kind, name and shape of each state. Its place is its number.
     cells: Vec<(u32, u32, u64)>,
+    /// The first of each state that is a Bool
+    flags: BTreeSet<u32>,
+    /// The first of each `updated`, which has two values for the engine. The one number is in the first.
+    times: BTreeSet<u32>,
     state: BTreeMap<(u64, u32), u64>,
     rows: Vec<Option<BTreeMap<u32, u64>>>,
     /// Parent, kind and key of each scope that isn't closed yet
@@ -170,6 +244,9 @@ pub struct Toy {
     results: BTreeMap<u64, Result>,
     /// How many notes there were at the last cleanup
     notes: usize,
+    drawing: BTreeMap<u64, Draw>,
+    /// The numbers that drawing took. The model has none for it.
+    drawn: BTreeSet<u64>,
 }
 
 impl Toy {
@@ -202,7 +279,7 @@ impl Toy {
         let slot = |value: &Value| match value {
             Value::Nil => 0,
             Value::Int(n) => number(*n),
-            Value::Kept(at) => (first + u64::from(*at)) << 1 | 1,
+            Value::Kept(at) => (first + u64::from(*at)) | ROW,
             _ => panic!("no such value here"),
         };
         for fields in &kept.rows {
@@ -294,7 +371,7 @@ impl Toy {
                     self.write(engine, cell.expect("the state is there"), frame.regs[a]);
                 }
                 Ins::Make(r) => {
-                    frame.regs[r] = (self.rows.len() as u64) << 1 | 1;
+                    frame.regs[r] = self.rows.len() as u64 | ROW;
                     self.rows.push(Some(BTreeMap::new()));
                 }
                 Ins::Get(r, a, column) => match as_row(frame.regs[a]) {
@@ -332,6 +409,10 @@ impl Toy {
                         return Rest::Close { scope };
                     }
                 }
+                Ins::Forget(up, kind, key) => {
+                    let (parent, key) = (self.up(frame, up), number(key as i64));
+                    return Rest::Forget { parent, kind, key };
+                }
                 Ins::Done(a) => {
                     let value = frame.regs[a];
                     // A source is fetched by the function with its name, which sets it at the end.
@@ -357,8 +438,54 @@ impl Toy {
                     frame.inside.pop();
                 }
                 Ins::Undo => return Rest::Undo,
+                Ins::Tell(what, a) => {
+                    let view = if matches!(what, Tells::Back) {
+                        0
+                    } else {
+                        SHOWS
+                    };
+                    let input = as_number(frame.regs[a]).map_or(Told::Nil, |n| {
+                        Told::Held(Held {
+                            ty: 0,
+                            value: view + number(n),
+                        })
+                    });
+                    let effect = self.name(what.name());
+                    engine.tells(effect, &mut std::iter::once(input));
+                }
                 Ins::Quit => return Rest::Stopped,
             }
+        }
+    }
+
+    /// Runs what only tells.
+    fn draw(&mut self, draw: &Draw, engine: &mut impl Engine) {
+        let (version, view) = match *draw {
+            Draw::Names(view) => {
+                let effect = self.name(&format!("view {view}"));
+                return engine.tells(effect, &mut std::iter::once(Told::Int(0)));
+            }
+            Draw::View(version, view) => (version, view),
+        };
+        let module = self.modules[&version].clone();
+        let view = module.views.iter().find(|it| it.name == view);
+        let view = view.expect("only what is there is drawn");
+        for &source in &view.shows {
+            if module.sources.iter().any(|it| it.name == source) {
+                engine.reads(self.cell(version, APP, source).expect("its value"));
+            }
+        }
+        let name = format!("page {}", view.name);
+        let text = [Told::Int(-1), Told::Nil, Told::Text(&name)];
+        engine.tells(self.name("draw.text"), &mut text.into_iter());
+        for &func in &view.buttons {
+            let held = Told::Held(Held {
+                ty: 0,
+                value: func.into(),
+            });
+            let name = format!("button {func}");
+            let button = [Told::Int(func.into()), held, Told::Text(&name)];
+            engine.tells(self.name("draw.button"), &mut button.into_iter());
         }
     }
 
@@ -399,6 +526,18 @@ impl Toy {
         self.frames.get_mut(&task).unwrap()
     }
 
+    /// The engine looks after a source with this name.
+    fn manages(&self, name: u32) -> bool {
+        let newest = self.modules.values().next_back();
+        newest.is_some_and(|it| it.sources.iter().any(|s| s.name == name))
+    }
+
+    /// What the function of a source gets
+    fn inputs_of(&self, scope: u64) -> u64 {
+        let (_, kind, key) = self.scopes[&scope];
+        if self.sources.contains(&kind) { key } else { 0 }
+    }
+
     fn result(&self, task: u64) -> Result {
         self.frames[&task].result.expect("it's done")
     }
@@ -435,23 +574,47 @@ impl Interpreter for Toy {
             kind,
             name: self.name(&format!("kind {kind}")),
             parent: 0,
-            many: false,
+            many: module.many.contains(&kind),
         });
         let kinds = kinds.collect();
         let state = |state: &(u32, u32, u64)| {
+            let all = &module.sources;
+            let is_time = all.iter().any(|s| s.updated == state.1);
             let known = self.cells.iter().position(|c| c == state);
             let first = known.unwrap_or_else(|| {
                 self.cells.push(*state);
-                self.cells.len() - 1
+                let first = self.cells.len() - 1;
+                if is_time {
+                    self.cells.push((u32::MAX, state.1, state.2));
+                    self.times.insert(first as u32);
+                }
+                if all.iter().any(|s| [s.old, s.loading].contains(&state.1)) {
+                    self.flags.insert(first as u32);
+                }
+                first
             });
             State {
                 kind: state.0,
                 name: state.1,
                 first: first as u32,
-                count: 1,
+                count: 1 + u32::from(is_time),
             }
         };
-        let states = module.states.iter().map(state).collect();
+        let states: Vec<State> = module.states.iter().map(state).collect();
+        let first = |name| states.iter().find(|s| s.name == name).unwrap().first;
+        let source = |s: &Managed| Source {
+            kind: s.kind,
+            fetch: s.name,
+            value: first(s.name),
+            updated: first(s.updated),
+            old: first(s.old),
+            loading: first(s.loading),
+            error: first(s.name),
+            fresh: s.fresh.map(first),
+            keep: s.keep.map(first),
+            changed: vec![],
+        };
+        let sources = module.sources.iter().map(source).collect();
         let of = |all: &[(u32, u32)], name| all.iter().find(|a| a.1 == name).map(|a| a.0);
         let start = |&(name, _): &(u32, _)| Start {
             name,
@@ -460,11 +623,19 @@ impl Interpreter for Toy {
             after: of(&module.after, name).is_some(),
             every: of(&module.every, name).is_some(),
         };
+        let mut starts: Vec<Start> = module.funcs.iter().map(start).collect();
+        starts.extend(module.views.iter().map(|view| Start {
+            name: self.name(&format!("view {}", view.name)),
+            kind: 0,
+            inputs: 0,
+            after: false,
+            every: false,
+        }));
         let code = Code {
             kinds,
             states,
-            starts: module.funcs.iter().map(start).collect(),
-            sources: vec![],
+            starts,
+            sources,
         };
         self.modules.insert(version, module);
         code
@@ -507,7 +678,9 @@ impl Interpreter for Toy {
         match cell {
             Cell::State { scope, value: at } => {
                 assert!(self.scopes.contains_key(&scope), "the scope is there");
-                self.state.insert((scope, at), value);
+                // The engine sets whether it was fetched, and then when.
+                let second = at > 0 && self.times.contains(&(at - 1));
+                self.state.insert((scope, at - u32::from(second)), value);
             }
             Cell::Field { column, row } => {
                 let row = self.rows[row as usize].as_mut();
@@ -524,9 +697,19 @@ impl Interpreter for Toy {
         vec![Value::Int(key as i64)]
     }
 
-    fn state_values(&self, scope: u64, value: u32) -> Option<Vec<Value>> {
-        let shape = self.cells[value as usize].2;
-        let value = self.get(Cell::State { scope, value });
+    fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>> {
+        let shape = self.cells[first as usize].2;
+        let value = self.get(Cell::State {
+            scope,
+            value: first,
+        });
+        if self.flags.contains(&first) {
+            return Some(vec![Value::Bool(as_number(value) != Some(0))]);
+        }
+        if self.times.contains(&first) {
+            let time = as_number(value).expect("a time");
+            return Some(vec![Value::Bool(time > 0), Value::Int(time.abs())]);
+        }
         // Without a value, a record is the one that nobody may write.
         Some(vec![match value {
             0 if shape == CARD => Value::Nil,
@@ -560,20 +743,25 @@ impl Interpreter for Toy {
         scope: u64,
         inputs: Vec<Value>,
     ) -> bool {
-        let (_, kind, key) = self.scopes[&scope];
         let input = match inputs[..] {
-            [] if self.sources.contains(&kind) => key,
-            [] => 0,
+            [] => self.inputs_of(scope),
             [Value::Int(n)] => number(n),
             _ => return false,
         };
-        self.add(task, version, start, scope, input);
+        // A `get()` can wait for it, so it always ends with a result.
+        let managed = self.manages(start).then_some(input);
+        self.add(task, version, start, scope, input).input = managed;
         true
     }
 
     fn begin_single(&mut self, task: u64, caller: u64) {
         let caller = &self.frames[&caller];
         let (version, scope, (func, input)) = (caller.version, caller.single, caller.wanted[0]);
+        let input = if self.manages(func) {
+            self.inputs_of(scope)
+        } else {
+            input
+        };
         self.add(task, version, func, scope, input).input = Some(input);
     }
 
@@ -587,6 +775,10 @@ impl Interpreter for Toy {
     }
 
     fn run(&mut self, task: u64, _: &mut u64, engine: &mut impl Engine) -> Rest {
+        if let Some(draw) = self.drawing.remove(&task) {
+            self.draw(&draw, engine);
+            return Rest::Done;
+        }
         let mut frame = self.frames.remove(&task).expect("it's there");
         assert!(frame.wanted.is_empty(), "it got what it waited for");
         assert!(frame.result.is_none() || matches!(frame.next, Next::Over(_)));
@@ -606,7 +798,9 @@ impl Interpreter for Toy {
     }
 
     fn free(&mut self, task: u64) {
-        self.frames.remove(&task).expect("it's freed once");
+        if !self.drawn.contains(&task) {
+            self.frames.remove(&task).expect("it's freed once");
+        }
     }
 
     fn asked(&self, task: u64) -> Vec<Value> {
@@ -615,7 +809,9 @@ impl Interpreter for Toy {
     }
 
     fn answer(&mut self, task: u64, results: Vec<Value>) -> bool {
+        let is_screen = self.frames[&task].wanted[0].0 == ANSWERS;
         let value = match results[..] {
+            [Value::Nil] if is_screen => None,
             [Value::Bool(true), _] => None,
             [Value::Bool(false), Value::Int(n)] => Some(number(n)),
             _ => return false,
@@ -624,8 +820,9 @@ impl Interpreter for Toy {
         true
     }
 
-    fn answer_held(&mut self, _: u64, _: Held) -> bool {
-        unreachable!("it has no screens")
+    fn answer_held(&mut self, task: u64, answer: Held) -> bool {
+        self.frame(task).got(Some(answer.value));
+        true
     }
 
     fn opened(&mut self, _: u64, scope: u64) {
@@ -634,7 +831,8 @@ impl Interpreter for Toy {
 
     /// Two records are compared too, because the model does it.
     fn same(&self, run: u64, caller: u64) -> bool {
-        self.frames[&run].input == Some(self.frames[&caller].wanted[0].1)
+        let run = &self.frames[&run];
+        self.manages(run.func) || run.input == Some(self.frames[&caller].wanted[0].1)
     }
 
     fn pass(&mut self, run: u64, caller: u64) {
@@ -708,6 +906,44 @@ impl Interpreter for Toy {
             }
         }
         false
+    }
+}
+
+impl Draws for Toy {
+    fn begin_held(
+        &mut self,
+        task: u64,
+        version: u64,
+        start: u32,
+        scope: u64,
+        held: &[Held],
+        _: Vec<Value>,
+    ) -> bool {
+        let view = self.text(start).strip_prefix("view ");
+        let draw = match (view, held) {
+            (Some(view), _) => Draw::View(version, view.parse().expect("its number")),
+            // The function of a button. It can be gone by now.
+            (None, &[Held { value, .. }]) if value < SHOWS => {
+                let func = value as u32;
+                let there = self.modules[&version].funcs.iter().any(|f| f.0 == func);
+                if there {
+                    self.add(task, version, func, scope, 0);
+                }
+                return there;
+            }
+            (None, &[Held { value, .. }]) => Draw::Names((value - SHOWS) as u32),
+            _ => return false,
+        };
+        self.drawing.insert(task, draw);
+        self.drawn.insert(task)
+    }
+
+    fn alike(&self, one: Held, other: Held) -> bool {
+        one == other
+    }
+
+    fn items(&self, _: Held, _: &mut dyn FnMut(Held, u64)) {
+        unreachable!("it has no lists")
     }
 }
 
@@ -795,6 +1031,7 @@ fn module_of(toy: &Module) -> Checked {
 pub struct App {
     pub live: Live<Toy>,
     pub phone: Phone,
+    window: Window,
 }
 
 impl App {
@@ -810,7 +1047,62 @@ impl App {
         };
         let mut phone = Phone::default();
         let live = Live::new(vm, saves, saved, &mut phone);
-        App { live, phone }
+        let window = Window::default();
+        App {
+            live,
+            phone,
+            window,
+        }
+    }
+
+    /// Draws until nothing more happens because of it, and says whether that came. It never does for an `after` that asks something again
+    /// each time that its question closes.
+    pub fn draw(&mut self) -> bool {
+        for _ in 0..100 {
+            let said = self.phone.said.len();
+            let bytes = self.live.present(&mut self.phone, &mut Letters);
+            let shown = bytes.and_then(|bytes| self.window.apply(&bytes));
+            shown.expect("a window can show it");
+            if self.phone.said.len() == said {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The window that this app is in. Without it, nothing can be drawn.
+    pub fn opens(&mut self) {
+        let window = Window::begins();
+        let good = self.live.deliver(&mut self.phone, &window);
+        good.expect("a good event");
+    }
+
+    /// Taps the button for this function, if the window shows it.
+    pub fn tap(&mut self, func: u32) {
+        let views = &self.live.views;
+        let tap = self
+            .window
+            .press(&format!("button {func}"), "", |it| views.parent(it));
+        if let Some(tap) = tap {
+            let good = self.live.deliver(&mut self.phone, &tap);
+            good.expect("a good event");
+        }
+    }
+
+    pub fn back(&mut self) {
+        let good = self.live.deliver(&mut self.phone, &[BACK]);
+        good.expect("a good event");
+    }
+
+    /// Which view the window shows
+    pub fn page(&self) -> String {
+        let page = (0..10).find(|view| self.window.shows(&format!("page {view}")));
+        page.map_or("-".into(), |view| view.to_string())
+    }
+
+    /// The number that the model has for a scope, a task, a call or a version.
+    pub fn number(&self, number: u64) -> u64 {
+        number - self.live.vm.drawn.range(..number).count() as u64
     }
 
     pub fn event(&mut self, scope: u64, func: u32, input: i64) {
@@ -847,6 +1139,19 @@ impl App {
 
     pub fn forget(&mut self, kept: usize) {
         self.live.forget(&mut self.phone, kept);
+    }
+
+    /// Whether a screen shows this source
+    pub fn look(&mut self, scope: u64, source: u32, shown: bool) {
+        self.live.look(&mut self.phone, scope, source, shown);
+    }
+
+    pub fn tick(&mut self, now: i64) {
+        self.live.tick(&mut self.phone, now);
+    }
+
+    pub fn online(&mut self) {
+        self.live.online(&mut self.phone);
     }
 
     pub fn load(&mut self, module: Module, now: bool) {
@@ -900,8 +1205,10 @@ impl App {
 
     /// Loaded versions, waiting tasks, and all state that a loaded version knows.
     pub fn text(&self, deep: usize) -> String {
-        let code: Vec<_> = self.live.versions().map(|v| v.to_string()).collect();
-        let tasks: Vec<_> = self.live.tasks().map(|(t, v)| format!("{t}@{v}")).collect();
+        let n = |number| self.number(number);
+        let code: Vec<_> = self.live.versions().map(|v| n(v).to_string()).collect();
+        let tasks = self.live.tasks();
+        let tasks: Vec<_> = tasks.map(|(t, v)| format!("{}@{}", n(t), n(v))).collect();
         let mut state = Vec::new();
         for (scope, kind) in self.live.scopes() {
             let mut names = Vec::new();
@@ -914,7 +1221,7 @@ impl App {
             }
             for name in names {
                 let value = self.value(self.state(scope, name), deep);
-                state.push(format!("{scope}.{name}={value}"));
+                state.push(format!("{}.{name}={value}", n(scope)));
             }
         }
         format!(
@@ -925,40 +1232,74 @@ impl App {
         )
     }
 
+    /// A number that was used already, close to the last one
+    pub fn last(&self) -> usize {
+        let tasks = self.live.tasks().map(|it| it.0);
+        let all = tasks.chain(self.live.scopes().map(|it| it.0));
+        all.max().unwrap_or(APP) as usize
+    }
+
+    /// This number, or the next one that isn't one of drawing
+    pub fn other_than_drawing(&self, number: u64) -> u64 {
+        let drawn = &self.live.vm.drawn;
+        (number..).find(|it| !drawn.contains(it)).expect("it ends")
+    }
+
+    /// What was said, and everything that stands after it
+    pub fn after(&mut self, said: &[Out]) -> String {
+        let notes = self.notes();
+        let (said, text, rows) = (self.said_text(said), self.text(3), self.rows());
+        let next = self.live.next_tick();
+        let next = next.map_or("never".into(), |next| next.max(0).to_string());
+        format!("{said} | {text} | {rows} rows, {notes} notes | next {next}")
+    }
+
+    /// The same, and which view the window shows
+    pub fn after_drawing(&mut self, said: &[Out]) -> String {
+        format!("{} | page {}", self.after(said), self.page())
+    }
+
     /// In the form of docs/live.md. The results of a task are in the interpreter.
     pub fn said_text(&self, said: &[Out]) -> String {
+        let n = |number: &u64| self.number(*number);
         let text = |out: &Out| match out {
-            Out::Began { task, version } => format!("began {task} {version}"),
+            Out::Began { task, version } => format!("began {} {}", n(task), n(version)),
             Out::Start {
                 call,
                 effect,
                 inputs,
             } => match inputs[..] {
-                [Value::Int(n)] => format!("start {call} {effect} {n}"),
-                _ => format!("start {call} {effect} record"),
+                [Value::Int(input)] => format!("start {} {effect} {input}", n(call)),
+                _ => format!("start {} {effect} record", n(call)),
             },
-            Out::Cancel { call } => format!("cancel {call}"),
-            Out::Dropped { call } => format!("dropped {call}"),
-            Out::Ended { task, end } => match end {
-                End::Done => match self.live.vm.results[task] {
-                    Result::Good(value) => format!("ended {task} done {}", shown(value)),
-                    Result::Failed => format!("ended {task} failed"),
-                    Result::Undone => format!("ended {task} undone"),
-                },
-                End::Undone => format!("ended {task} undone"),
-                End::Bug => format!("ended {task} bug"),
-                End::Stopped => format!("ended {task} stopped"),
-            },
-            Out::Opened { scope } => format!("opened {scope}"),
-            Out::Closed { scope } => format!("closed {scope}"),
-            Out::Loaded { version } => format!("loaded {version}"),
+            Out::Cancel { call } => format!("cancel {}", n(call)),
+            Out::Dropped { call } => format!("dropped {}", n(call)),
+            Out::Ended { task, end } => {
+                let how = match end {
+                    End::Done => match self.live.vm.results[task] {
+                        Result::Good(value) => format!("done {}", shown(value)),
+                        Result::Failed => "failed".into(),
+                        Result::Undone => "undone".into(),
+                    },
+                    End::Undone => "undone".into(),
+                    End::Bug => "bug".into(),
+                    End::Stopped => "stopped".into(),
+                };
+                format!("ended {} {how}", n(task))
+            }
+            Out::Opened { scope } => format!("opened {}", n(scope)),
+            Out::Closed { scope } => format!("closed {}", n(scope)),
+            Out::Loaded { version } => format!("loaded {}", n(version)),
             Out::Later => "later".into(),
-            Out::Joined { task } => format!("joined {task}"),
+            Out::Joined { task } => format!("joined {}", n(task)),
             Out::Refused => "refused".into(),
             Out::BadFirst => "bad first".into(),
             Out::NotSaved(error) => format!("not saved: {error}"),
             Out::NoFit { scope, state } => format!("no fit {scope} {state}"),
             Out::Leave => "leave".into(),
+            Out::Log { .. } | Out::SpanBegan { .. } | Out::SpanEnded { .. } => {
+                unreachable!("no toy app says anything")
+            }
         };
         or_dash(said.iter().map(text).collect(), ", ")
     }

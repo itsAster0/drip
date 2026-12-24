@@ -1,5 +1,6 @@
 import Drip.Read
 import Drip.Run
+import Drip.Saved
 
 /-! One line for each module, as `docs/module.md` says under "Comparing". -/
 
@@ -81,5 +82,56 @@ def line (bytes : ByteArray) : String :=
           | some .stopped => "stopped"
           | some (.rest _ _) => "waits"
           | none => "no end"
+
+/-! ## What a release reads of what another one saved -/
+
+namespace Saved
+
+/-- `rows` are the records with a number of their own. The others are the ones that nobody sees. -/
+partial def putValue (w : World) (rows : List Nat) (out : String) : Value → String
+  | .int n => out ++ toString n.toInt
+  | .num x => putHex (out ++ "0x") 16 x.toBits
+  | .bool b => out ++ toString b
+  | .text x => putText out x
+  | .nil | .record 0 => out ++ "nil"
+  | .some v => putValue w rows out v
+  | .list xs => all w rows out xs.toList "[" "]"
+  | .map xs => all w rows out (xs.toList.flatMap fun x => [x.1.value, x.2]) "{" "}"
+  | .record (n + 1) => match rows.findIdx? (· = n) with
+    | some at_ => out ++ s!"#{at_}"
+    | none => all w rows out ((w.rows[n]?.map (·.fields.toList)).getD []) "(" ")"
+  | .unset | .scope _ => out ++ "wrong"
+where
+  all (w : World) (rows : List Nat) (out : String) (values : List Value) (first last : String) : String :=
+    (values.foldl (fun (out, one) v => (putValue w rows (if one then out else out ++ " ") v, false)) (out ++ first, true)).1 ++ last
+
+/-- What the function of a missing field gives. The test in Rust has the same rule. -/
+def given (m : Module) (k : Nat) : Option (Array Value) :=
+  if k % 5 = 4 then none
+  else m.funcs[k]?.map fun f => f.results.map fun t => match m.ty t with
+    | some .int => .int (Int64.ofNat k)
+    | some .num => .num 0.5
+    | some .bool => .bool true
+    | some .text => .text "new"
+    | _ => m.zero t
+
+/-- A module, the shape of its state, and the entries that the file has for it -/
+def line (bytes : ByteArray) : String :=
+  let input : Read (ByteArray × UInt16 × Array (Nat × Bytes)) :=
+    return (⟨← Read.list Read.u8⟩, ← Read.u16, ← Read.list (return ((← Read.u32).toNat, (← Read.list Read.u8).toList)))
+  match input.run bytes 0 with
+  | none => "no case"
+  | some ((module, root, entries), _) => match readModule module with
+    | none => "refused"
+    | some m =>
+      if !m.check then "refused"
+      else match read m root entries.toList (given m) {} 100000 with
+        | none => "no"
+        | some (values, s) =>
+          let rows := s.found.map (·.row)
+          rows.foldl (fun out row => putValue.all s.world rows out ((s.world.rows[row]?.map (·.fields.toList)).getD []) " " " ")
+            (putValue.all s.world rows "" values.toList "(" ")")
+
+end Saved
 
 end Drip

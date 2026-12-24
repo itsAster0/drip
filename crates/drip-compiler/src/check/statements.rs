@@ -984,7 +984,7 @@ impl<'a> Checker<'a> {
         };
         if let Tree::If { .. } | Tree::Match { .. } = &tree.kind {
             let value = self.infer(tree, Some(&result));
-            return if value.ty == result || value.ty.is_wrong() {
+            return if value.ty == self.known(&result) || value.ty.is_wrong() {
                 value
             } else {
                 self.fit(value, of, Role::Result)
@@ -1014,6 +1014,9 @@ impl<'a> Checker<'a> {
             }
             return wrong(value.span);
         }
+        // As for `timeout(5s) { load() }`, which gives what `load` does.
+        self.learn(&result, &value.ty);
+        let of = &Rc::new(self.known(of));
         if got != of {
             let got = Expr {
                 kind: ExprKind::Wrong,
@@ -1589,7 +1592,11 @@ impl<'a> Checker<'a> {
                     };
                     local = self.add_local(name, ty, LocalKind::Let);
                 }
+                // After a value that is only `nil`, a new error is about that.
+                let caught = local.filter(|_| error.is_some());
+                let caught = std::mem::replace(&mut self.ctx.caught, caught);
                 let block = self.block(body);
+                self.ctx.caught = caught;
                 self.ctx.visible.truncate(visible);
                 if !leaves(&block) && !any_wrong(&block) {
                     let end = Span {

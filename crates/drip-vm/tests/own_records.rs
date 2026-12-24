@@ -89,6 +89,7 @@ fn a_record_stays_its_own_when_a_scope_opens() {
         }],
         sources: vec![],
         groups: vec![],
+        was: vec![],
         ints: vec![],
         nums: vec![],
         texts: vec![],

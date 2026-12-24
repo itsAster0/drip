@@ -3,7 +3,7 @@
 Steps are done in order. The two riskiest ideas come first, before the language exists. Each step ends with a check. **If
 it fails, stop and think again**, don't go on.
 
-Status: steps 1 and 3 are done. Of steps 2, 4, 5, 7, 9 and 10 the parts are done that need no state and events. Those come next.
+Status: steps 1 to 4 are done, and most of steps 5, 6, 7 and 9. Step 10 is being built, and step 8 hasn't started.
 
 | Step | What | Risk it removes |
 |---|---|---|
@@ -129,8 +129,8 @@ what to write.
 - [x] `drip check`, `drip run` and `drip test`
 - [x] The checker refuses `1 + fail("x")`, and `v == nil` works for every `T?`, also without `Equal`
 - [x] Every example in the docs is checked by the tests, and run when it uses no screens. `drip docs`
-- [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
-  Starters, hidden tests and [the scripts for a try](../trials/tasks/checks.md) are made. Nobody has tried them yet
+- [x] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
+  Tried on 24 December 2026, each by an agent of its own, on a machine without this repository: all ten passed, each at its first run after the change
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [x] A bug such as a place outside a list shows its line, and the lines of the functions on the way there. For a release,
       [`drip bug`](release.md#the-line-of-a-bug) reads them from a file that stays with the developer
@@ -174,7 +174,7 @@ saving leaves either all of an event's changes or none.
       and how it's written, is in [views.md](views.md#motion)
 - [ ] Texts of different sizes in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
-- [ ] `drip show`, a screen as text. The ten tasks again, now with screens
+- [ ] `drip show`, a screen as text. The ten tasks had screens already when they were [tried](#5-from-source-to-running)
 - [ ] A failed test of a screen shows the line and branch behind a text, the order of the effects, and why a late answer was
       used or dropped. Only while developing
 - [x] The kit in Drip: switch, sheet, tabs and the others
@@ -223,7 +223,8 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] The interface for native halves, and `app.drip` that picks who answers an effect
 - [ ] Words, behaviours and design systems from plugins
 - [ ] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
-- [ ] `log` and `span`, and the effects `Log` and `Bugs`. `timeout` in the library. `Language.fill`
+- [x] `log` and `span` on the console of `drip`. `timeout` in the library. `Language.fill`
+- [ ] The effects `Log` and `Bugs`
 - [ ] The engine without a screen, for a job
 - [x] [Functions made from a type](spec.md#functions-made-from-a-type), and `drip expand`
 - [ ] `json`, the first plugin that uses them
@@ -300,7 +301,7 @@ while the app goes on.
 | One [change of the instructions](#the-change-of-the-instructions), with everything that the interpreter and the compiler miss | 6 | Together in one go, once both are merged. Each change needs a measured gain or makes something simpler |
 | The oldest Android | 9 | Android 8 (API 26). Shadows need Android 9 and blur Android 12. Older ones leave these out |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
-| Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | `drip release` stops, and a line in `release/gone` says that it can go. `was weekly`, to take the old value along, is still open. Never a guess |
+| Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | `drip release` stops, and a line in `release/gone` says that it can go. [A new `saved` that starts with the old one](saved.md#a-new-name) takes its value along. Never a guess |
 | A map or list can't hold `T?`, because `T??` doesn't exist | 4 | Yes. An `enum` or a record says what is missing |
 | `?` for a part that isn't written yet, as in `go(CourseDetail(?))` | 4 | No new sign. Ask the tool for that place instead, and see if that is enough |
 | How a fetched record says that a field was left out | 6 | It doesn't. A field with a default that [no `Course { .. }` of the fetch gives](sources.md#fields-that-the-answer-leaves-out) belongs to the app |

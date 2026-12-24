@@ -19,6 +19,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `starts` | A list. Each is its `name`, `func` as `u32`, and `after` and `every` as `u8`. **The first one is the `main` of the app**, so the phone has to know no name |
 | `sources` | A list. Each is `fetch`, `value`, `updated`, `old`, `loading` and `error` as `u32`, then `fresh` and `keep` as `u32`, where 0 is none and n is place n - 1, and `changed` as a list of `u32` |
 | `groups` | A list of lists of `u32` |
+| `was` | A list of the names from before of [`saved` values](saved.md#a-new-name). Each is 0 and the number of a kind of scope, or 1 and the place of a state, both as `u32`, then the old `name` |
 | `ints` | A list of `i64` |
 | `nums` | A list of the 64 bits of each |
 | `texts` | A list of texts |

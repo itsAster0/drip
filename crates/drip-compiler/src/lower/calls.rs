@@ -4,9 +4,9 @@ use super::*;
 use crate::check::walk::Part;
 use crate::tree::{Binary, FnKind};
 
-/// Whether this function of the language does all it says in its body, also when it changes something.
+/// Whether this function of the language does all it says in its body, also when it changes something or pauses.
 fn is_whole(name: &str) -> bool {
-    name.starts_with("language_")
+    name.starts_with("language_") || ["timeout", "ends", "is_late"].contains(&name)
 }
 
 impl<'t> Lower<'t> {
@@ -306,9 +306,15 @@ impl<'t> Lower<'t> {
         let name = &*self.app.decls[decl].name;
         match (name, types.first()) {
             ("raw" | "day_at", _) => slots,
+            ("log" | "span_begins" | "span_ends", _) => {
+                self.tell(name.replace('_', "."), slots, vec![]);
+                vec![]
+            }
             ("date", _) => self.call_language("date_in", &[], slots, result),
             ("show", _) => self.call_language("time_text", &[], slots, result),
             ("language_all", _) => vec![self.languages()],
+            ("language_forms", _) => vec![self.forms()],
+            ("language_form", _) => vec![self.form_of(slots[0])],
             ("floor", _) => vec![self.act(Op::Floor, Raw::Int, &slots)],
             ("div", _) => vec![self.act(Op::DivI, Raw::Int, &slots)],
             ("get", Some(Type::List(of))) => self.found(Op::TryL, slots[0], slots[1], of, result),
@@ -349,6 +355,13 @@ impl<'t> Lower<'t> {
                 let (ty, fields) = &row.fields[at];
                 let types = self.slots(ty);
                 self.fields(slots[0], fields, &types)
+            }
+            ("put_in", _) => {
+                let row = self.types.row(self.names["Kept"][0], &types.into());
+                for (&slot, &place) in slots[1..].iter().zip(&row.fields[0].1) {
+                    self.step(What::Set(place), None, vec![slots[0], slot]);
+                }
+                vec![]
             }
             ("copy_of", Some(Type::Named(id, of))) => {
                 let row = self.types.row(*id, of);

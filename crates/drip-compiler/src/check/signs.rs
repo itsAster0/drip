@@ -1200,19 +1200,38 @@ impl<'a> Checker<'a> {
     /// Points at the line where an error becomes only a text, because its kind can't be found out after that.
     fn kind_is_lost(&mut self, value: &Expr, tree: &'a tree::Expr) {
         let found = match &value.kind {
-            ExprKind::Message(of) => Some((of, true)),
+            ExprKind::Message(of) => Some((&**of, true)),
             ExprKind::Text(pieces) => pieces.iter().find_map(|piece| match piece {
                 Piece::Value(Expr {
                     kind: ExprKind::Message(of),
                     ..
-                }) => Some((of, false)),
+                }) => Some((&**of, false)),
                 _ => None,
             }),
             _ => None,
         };
-        let Some((of, whole)) = found else { return };
-        let ExprKind::Local(_) = of.kind else { return };
-        let Type::Named(from, _) = of.ty else { return };
+        let text = self.source(tree.span).to_string();
+        let (from, err, right, why) = if let Some((of, whole)) = found {
+            let ExprKind::Local(_) = of.kind else { return };
+            let Type::Named(from, _) = of.ty else { return };
+            let err = self.source(of.span).to_string();
+            let right = if whole {
+                err.clone()
+            } else {
+                format!("{err}, {text}")
+            };
+            (from, err, right, "Only the text of")
+        } else {
+            let Some(caught) = self.ctx.caught else {
+                return;
+            };
+            let caught = &self.ctx.locals[caught];
+            let Type::Named(from, _) = caught.ty else {
+                return;
+            };
+            let err = caught.name.clone();
+            (from, err.clone(), format!("{err}, {text}"), "Nothing of")
+        };
         let kind = match &self.ctx.result {
             Some(Type::OrError(_, kind)) => *kind,
             _ => return,
@@ -1220,21 +1239,14 @@ impl<'a> Checker<'a> {
         if self.pass(from, kind).is_none() {
             return;
         }
-        let err = self.source(of.span).to_string();
-        let text = self.source(tree.span).to_string();
         let first = self
             .cases(from)
             .first()
             .map_or(String::new(), |case| case.name.clone());
-        let right = if whole {
-            err.clone()
-        } else {
-            format!("{err}, {text}")
-        };
         self.error(
             "W02",
             tree.span,
-            format!("Only the text of `{err}` goes on from here. Whoever calls this can no longer tell its kind, such as `.{first}`"),
+            format!("{why} `{err}` goes on from here. Whoever calls this can no longer tell its kind, such as `.{first}`"),
             format!("write `fail({right})`"),
         )
         .edit(tree.span, right);

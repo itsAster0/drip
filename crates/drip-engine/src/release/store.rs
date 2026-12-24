@@ -275,10 +275,16 @@ impl Releases {
         if gone.is_empty() || self.is_new {
             return BTreeSet::new();
         }
-        gone.retain(|name| !self.inside.saved.contains_key(name));
+        let mut keep = |other: &List| {
+            // What runs now may read them itself, by their names from before.
+            if *other != self.running {
+                gone.retain(|name| !other.saved.contains_key(name));
+            }
+        };
+        keep(&self.inside);
         for id in self.state.kept() {
             match self.read_list(id) {
-                Ok(Some((_, list))) => gone.retain(|name| !list.saved.contains_key(name)),
+                Ok(Some((_, list))) => keep(&list),
                 // It's damaged, so it never runs again.
                 Ok(None) => {}
                 Err(_) => return BTreeSet::new(),

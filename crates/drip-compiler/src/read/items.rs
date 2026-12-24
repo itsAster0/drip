@@ -241,12 +241,14 @@ impl Reader<'_> {
         } else {
             None
         };
+        let was = self.was(saved.is_some())?;
         Ok(ItemKind::State(State {
             saved,
             name,
             ty,
             value,
             restart,
+            was,
         }))
     }
 
@@ -310,6 +312,7 @@ impl Reader<'_> {
             };
             return Err(self.error(message, ""));
         }
+        let was = self.was(saved)?;
         // The longest declaration there is, often with nothing in it that can break.
         self.part(PartKind::Dots, start, vec![point]);
         Ok(Source {
@@ -320,7 +323,37 @@ impl Reader<'_> {
             value,
             fresh_for,
             keep_for,
+            was,
         })
+    }
+
+    /// `was weekly, app.week`
+    fn was(&mut self, saved: bool) -> Res<Vec<Path>> {
+        let mut all = vec![];
+        if !self.is("was") {
+            return Ok(all);
+        }
+        if !saved {
+            return Err(self.error(
+                "Only a `saved` value has a name from before",
+                "write `saved`, or leave out the `was`",
+            ));
+        }
+        self.bump();
+        loop {
+            let path = self.path("the name that it had before")?;
+            if path.names.len() > 2 {
+                self.error_at(
+                    path.span,
+                    "The name from before has one dot at most",
+                    "write it with its file, as in `was app.weekly`",
+                );
+            }
+            all.push(path);
+            if !self.eat(Kind::Comma) {
+                return Ok(all);
+            }
+        }
     }
 
     /// `fresh for 6h`
@@ -351,7 +384,14 @@ impl Reader<'_> {
 
     fn scope(&mut self) -> Res<ItemKind> {
         self.bump();
-        let head = self.attempt(|r| Ok((r.capital("a scope")?, r.inputs(true)?, r.within()?)))?;
+        let head = self.attempt(|r| {
+            Ok((
+                r.capital("a scope")?,
+                r.inputs(true)?,
+                r.within()?,
+                r.was(true)?,
+            ))
+        })?;
         let items = self.braces(|r| {
             let at = r.at;
             let item = r.item()?;
@@ -368,11 +408,12 @@ impl Reader<'_> {
             }
             Ok(item)
         })?;
-        let (name, inputs, within) = head.ok_or(Stop)?;
+        let (name, inputs, within, was) = head.ok_or(Stop)?;
         Ok(ItemKind::Scope(Scope {
             name,
             inputs,
             within,
+            was,
             items,
         }))
     }

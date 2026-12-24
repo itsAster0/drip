@@ -22,13 +22,13 @@ use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
 };
 use drip_code::views::{Hears, Held, Told, open_in};
-use drip_code::{Checked, ScopeState};
+use drip_code::{Checked, Of};
 use notes::{Last, Notes};
 use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
 use sources::Sources;
 use std::collections::BTreeSet;
-use store::{Keeps, Store};
+use store::{AllKeeps, Keeps, Store};
 use views::Views;
 
 /// What the engine tells the app.
@@ -100,6 +100,37 @@ pub enum Out {
         scope: u64,
         state: u32,
     },
+    /// `log`. It comes in the middle of a run, so it's there also when that ends as a bug.
+    Log {
+        text: String,
+    },
+    /// `span` begins and ends, in the order of the calls. The first value of a state is in no task, which is 0 here. A task that ended
+    /// has no span any more, also when nothing else says so.
+    SpanBegan {
+        task: u64,
+        name: String,
+    },
+    SpanEnded {
+        task: u64,
+    },
+}
+
+/// The effects whose lines go to the outside at once. All others that tell are for the screen.
+#[derive(Clone, Copy)]
+struct Lines {
+    log: u32,
+    begins: u32,
+    ends: u32,
+}
+
+impl Lines {
+    fn new(vm: &mut impl Interpreter) -> Self {
+        Lines {
+            log: vm.name("log"),
+            begins: vm.name("span.begins"),
+            ends: vm.name("span.ends"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -252,11 +283,31 @@ struct Here<'a> {
     sources: Option<&'a mut Sources>,
     /// The one that runs. First values and cleanup belong to none, and change nothing.
     task: Option<&'a mut Task>,
+    lines: Lines,
+    /// Nothing for cleanup, in which nothing of the app runs.
+    out: Option<&'a mut dyn Outside>,
 }
 
 impl Hears for Here<'_> {
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
-        self.views.told.add(effect, inputs);
+        let Lines { log, begins, ends } = self.lines;
+        if ![log, begins, ends].contains(&effect) {
+            return self.views.told.add(effect, inputs);
+        }
+        let text = match inputs.next() {
+            Some(Told::Text(text)) => text.to_owned(),
+            _ => String::new(),
+        };
+        let task = self.task.as_ref().map_or(0, |task| task.number);
+        if let Some(out) = &mut self.out {
+            out.say(if effect == log {
+                Out::Log { text }
+            } else if effect == begins {
+                Out::SpanBegan { task, name: text }
+            } else {
+                Out::SpanEnded { task }
+            });
+        }
     }
 
     fn differs(&mut self, cell: Cell) {
@@ -324,13 +375,19 @@ pub struct Live<I> {
     /// What is on the screen.
     pub views: Views,
     sources: Sources,
+    lines: Lines,
 }
 
 /// What happens from outside.
 impl<I: Interpreter> Live<I> {
     /// The app starts. Its first version is 0. Without `saved`, nothing outlives it.
-    pub fn new(vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
+    pub fn new(mut vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
+        let shapes = Shapes::new(&module);
+        let keeps = all_keeps(&module);
+        let code = vm.load(0, module);
         let mut live = Live {
+            // After the load, so the names of a module have the same numbers as without these.
+            lines: Lines::new(&mut vm),
             vm,
             next: APP + 1,
             versions: Vec::new(),
@@ -344,10 +401,7 @@ impl<I: Interpreter> Live<I> {
             views: Views::new(),
             sources: Sources::new(),
         };
-        let shapes = Shapes::new(&module);
-        let saved = saved_states(&module);
-        let code = live.vm.load(0, module);
-        live.learn(0, &code, &saved, shapes);
+        live.learn(0, &code, &keeps, shapes);
         live.sources.learn(&code);
         live.versions.push(Version::new(0, code));
         if !live.open_states(out, APP, 0, 0, 0) {
@@ -475,7 +529,7 @@ impl<I: Interpreter> Live<I> {
         // The number is only taken when the version stays.
         let number = self.next;
         let shapes = Shapes::new(&module);
-        let saved = saved_states(&module);
+        let keeps = all_keeps(&module);
         let code = self.vm.load(number, module);
         let new = Version::new(number, code.clone());
         let fits = self.versions.iter().all(|v| v.fits(&new));
@@ -503,7 +557,7 @@ impl<I: Interpreter> Live<I> {
         self.versions.insert(0, new);
         out.say(Out::Loaded { version: number });
         self.tidy(out);
-        self.learn(number, &code, &saved, shapes);
+        self.learn(number, &code, &keeps, shapes);
         self.sources.learn(&code);
         let scopes: Vec<u64> = self.scopes.0.iter().map(|s| s.number).collect();
         for &scope in &scopes {
@@ -514,6 +568,8 @@ impl<I: Interpreter> Live<I> {
             &mut self.notes,
             &mut self.store,
             &mut self.views,
+            self.lines,
+            Some(out),
         );
         if self.vm.fill(engine) > 0 {
             out.say(Out::BadFirst);
@@ -578,6 +634,8 @@ impl<I: Interpreter> Live<I> {
             &mut self.notes,
             &mut self.store,
             &mut self.views,
+            self.lines,
+            None,
         );
         let more = self.vm.clean(work, engine);
         let Some(store) = &mut self.store else {
@@ -605,7 +663,7 @@ impl<I: Interpreter> Live<I> {
         self.store.as_mut().map(|store| &mut store.saved)
     }
 
-    fn learn(&mut self, version: u64, code: &Code, saved: &[Option<Keeps>], shapes: Shapes) {
+    fn learn(&mut self, version: u64, code: &Code, saved: &AllKeeps, shapes: Shapes) {
         if let Some(store) = &mut self.store {
             store.learn(version, code, saved, shapes, &self.vm);
         }
@@ -624,6 +682,8 @@ impl<I: Interpreter> Live<I> {
                         &mut self.notes,
                         &mut self.store,
                         &mut self.views,
+                        self.lines,
+                        Some(out),
                     );
                     defaults.insert(func, self.vm.default_value(version, func, engine));
                 }
@@ -637,16 +697,27 @@ impl<I: Interpreter> Live<I> {
     }
 }
 
-/// For each state that is a `saved`.
-fn saved_states(module: &Checked) -> Vec<Option<Keeps>> {
-    let keeps = |state: &ScopeState| {
+/// What the module says of all that is saved.
+fn all_keeps(module: &Checked) -> AllKeeps {
+    let states = module.states.iter().enumerate().map(|(at, state)| {
         Some(Keeps {
             shape: state.saved?,
             private: state.private,
             place: state.place,
+            from: module.starts_with(at).into_iter().collect(),
+            was: was(module, Of::State(at as u32)),
         })
-    };
-    module.states.iter().map(keeps).collect()
+    });
+    let kinds = (1..).take(module.scopes.len());
+    AllKeeps {
+        states: states.collect(),
+        scopes: kinds.map(|kind| was(module, Of::Scope(kind))).collect(),
+    }
+}
+
+fn was(module: &Checked, of: Of) -> Vec<String> {
+    let all = module.was.iter().filter(|it| it.of == of);
+    all.map(|it| it.name.clone()).collect()
 }
 
 /// For what runs in no task.
@@ -655,6 +726,8 @@ fn here<'a>(
     notes: &'a mut Notes,
     store: &'a mut Option<Store>,
     views: &'a mut Views,
+    lines: Lines,
+    out: Option<&'a mut dyn Outside>,
 ) -> Here<'a> {
     Here {
         scopes,
@@ -663,6 +736,8 @@ fn here<'a>(
         views,
         sources: None,
         task: None,
+        lines,
+        out,
     }
 }
 
@@ -780,7 +855,13 @@ impl<I: Interpreter> Live<I> {
     /// Runs a task until it waits or ends.
     fn go(&mut self, out: &mut impl Outside, mut task: Task) {
         let quiet = task.quiet;
-        let (rest, undone) = self.run(out, &mut task);
+        let (mut rest, undone) = self.run(out, &mut task);
+        // Before anything counts that it told.
+        if let Rest::Single { start, scope } = rest
+            && self.cannot_run(&task, scope, start)
+        {
+            rest = Rest::Bug;
+        }
         if self.views.has_told() {
             // After a bug or an `Undo` it never happened.
             if rest == Rest::Bug || undone {
@@ -835,6 +916,8 @@ impl<I: Interpreter> Live<I> {
                 views: &mut self.views,
                 sources: Some(&mut self.sources),
                 task: Some(task),
+                lines: self.lines,
+                out: Some(out),
             };
             let rest = self.vm.run(number, &mut used, &mut here);
             *first.map_or(&mut task.used, |at| &mut self.tasks[at].used) = used;
@@ -993,11 +1076,24 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
+    fn job_of(&self, start: u32) -> Job {
+        if self.sources.has(start) {
+            Job::Source
+        } else {
+            Job::Single
+        }
+    }
+
+    /// The `single fn` is in a scope that is closed, and doesn't run any more. Only `task` itself can still be that run.
+    fn cannot_run(&self, task: &Task, scope: u64, start: u32) -> bool {
+        !self.scopes.is_live(scope) && !task.is(self.job_of(start), scope, start)
+    }
+
     /// Calls a `single fn`. Only a run of the same version with the same inputs can be joined.
     fn single(&mut self, out: &mut impl Outside, task: Task, scope: u64, start: u32) {
         // `get()` of a source is a fetch like any other.
-        let fetches = self.sources.has(start);
-        let job = if fetches { Job::Source } else { Job::Single };
+        let job = self.job_of(start);
+        let fetches = job == Job::Source;
         let mut tasks = std::iter::once(&task).chain(&self.tasks);
         let run = tasks.find(|t| t.is(job, scope, start)).map(|t| {
             let same = t.version == task.version && self.vm.same(t.number, task.number);
@@ -1012,6 +1108,7 @@ impl<I: Interpreter> Live<I> {
             Some((run, false)) => {
                 self.pause(out, task, Wait::Turn { run, scope, start });
             }
+            // It asked before, and waited for its turn.
             None if !self.scopes.is_live(scope) => self.end(out, task, End::Bug),
             None => {
                 let version = task.version;
@@ -1222,6 +1319,8 @@ impl<I: Interpreter> Live<I> {
             &mut self.notes,
             &mut self.store,
             &mut self.views,
+            self.lines,
+            Some(out),
         );
         let good = self.vm.open(scope, parent, kind, key, engine);
         if let Some(store) = &mut self.store {

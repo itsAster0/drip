@@ -5,14 +5,16 @@ import Drip.Live.Whole
 namespace Drip.Live
 
 /-- **While an `after` has to run and can, every other step changes nothing.** So no event and no answer comes between a change
-and those that watch for it. `s` isn't cleanup here, which can come at any time and isn't seen. -/
+and those that watch for it. `s` isn't cleanup here, which can come at any time and isn't seen, nor what the engine does by itself. -/
 theorem after_is_first (h : Reached e) (idle : e.control.running = none) (hn : e.control.nextAfter = some a) (hs : s ≠ .go)
+    (ho : e.control.own s = none)
     (moves : ∀ i j, s ≠ .move i j) (cuts : ∀ n, s ≠ .cut n) : e.step s = (e, [.refused]) := by
   have acts : e.control.acts s = none := by
     unfold Control.acts
     split
     · next x hx => cases idle.symm.trans hx
     · rw [hn]; rfl
+  have sets : s.sets = false := by cases s <;> first | rfl | cases ho
   have hd := h.dues
   have due : e.control.due.filter e.control.afters.contains = e.control.due :=
     List.filter_eq_self.mpr fun a ha => by simpa using hd.1 a ha
@@ -21,7 +23,7 @@ theorem after_is_first (h : Reached e) (idle : e.control.running = none) (hn : e
     obtain ⟨k, m⟩ := e
     simp only at *
     have hc := hd.2 idle
-    simp only [plan, act_waits idle hn m hs, Plan.notice, acts, List.foldl_nil, Nat.sub_self, List.range_zero, List.map_nil,
+    simp only [plan, act_waits idle hn m hs ho, Plan.notice, acts, sets, Bool.and_false, Bool.or_false, List.foldl_nil, Nat.sub_self, List.range_zero, List.map_nil,
       List.append_nil, ite_self, due, hc, Bool.false_and, Bool.false_eq_true, ite_false]
     cases k
     simp_all
@@ -142,7 +144,7 @@ theorem after_is_quiet {e : Engine} (hr : e.control.running = none) (hn : e.cont
   have hacts : e.control.acts .go = none := by simp [Control.acts, hr, hn]
   have ht : (act e.control e.mem .go).control.running = some t := ht
   show t.id ∈ ((act e.control e.mem .go).notice e.control e.mem .go).control.quiet ∧ _
-  simp only [Plan.notice, hacts, hr, hn, Option.isNone_none, Option.isSome_some, Bool.and_self, ite_true]
+  simp only [Plan.notice, hacts, hr, hn, Option.isNone_none, Option.isSome_some, Bool.and_self]
   rw [act_after hr hn] at ht ⊢
   have h := start_running (k := { e.control with due := e.control.due.erase a }) hr ht
   rw [h.2.2.2, h.2.2.1, h.1]

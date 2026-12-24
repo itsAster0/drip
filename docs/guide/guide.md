@@ -159,7 +159,7 @@ fn show_first(stops: [Stop]) {
 - Other ways into a `T?`: `item.note ?? "None"` and `if let note = item.note { text(note) }`.
 - A plain `T!` has the kinds `.Offline` `.TimedOut` `.Denied` `.Full` and `.Failed(message)`, which `fail("why")` makes.
 - `Http.post(url) else undo` takes back what this event changed in state when the call fails, and ends the event.
-- A bug, such as `xs[99]`, stops the event and undoes its changes since the last pause.
+- A bug, such as `xs[99]`, stops the event and undoes its changes since the last pause. What it said with `log("text")` stays.
 
 ## What may pause where
 

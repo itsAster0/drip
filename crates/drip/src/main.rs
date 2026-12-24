@@ -12,7 +12,7 @@ mod run;
 mod texts;
 
 use app::{App, load};
-use drip_compiler::{Error, format};
+use drip_compiler::{Error, NOT_YET, format};
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -165,16 +165,21 @@ fn read_apps(files: &[&String]) -> (Vec<App>, bool) {
 fn check(files: &[&String], as_json: bool, texts: bool) -> bool {
     let (apps, mut good) = read_apps(files);
     let mut messages = vec![];
-    let mut warnings = 0;
+    let (mut warnings, mut not_yet) = (0, 0);
     for app in &apps {
         let (typed, mut errors) = app.check();
-        if let Some(typed) = typed.filter(|_| texts) {
-            errors.extend(drip_compiler::untranslated(&typed));
+        if let Some(typed) = typed {
+            if texts {
+                errors.extend(drip_compiler::untranslated(&typed));
+            }
+            errors.extend(drip_compiler::cannot_run(&typed, app.given));
         }
         for error in &errors {
             let shown = app.shown_for(error);
-            good &= error.warning;
+            let later = error.code == NOT_YET;
+            good &= error.warning || later;
             warnings += usize::from(error.warning);
+            not_yet += usize::from(later);
             messages.push(if as_json {
                 json::message(error, &shown)
             } else {
@@ -197,6 +202,12 @@ fn check(files: &[&String], as_json: bool, texts: bool) -> bool {
         match warnings {
             0 => println!("{files} checked, no mistakes"),
             _ => println!("{files} checked, {}", count(warnings, "warning")),
+        }
+        if not_yet > 0 {
+            println!(
+                "{} can't run yet. That is no mistake in the script: Drip doesn't have it yet",
+                count(not_yet, "place")
+            );
         }
     }
     good

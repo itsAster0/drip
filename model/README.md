@@ -21,12 +21,14 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 | [Proof](Drip/Proof.lean) | The proof for one task |
 | [Tasks](Drip/Tasks.lean) | The proof for many tasks of many versions |
 | [Wrong](Drip/Wrong.lean) | What goes wrong without two of the rules for versions |
+| [Saved](Drip/Saved.lean) | Reading what another release saved, from its bytes |
+| [SavedGood](Drip/SavedGood.lean) | The proof that this never gives a value of a wrong type |
 | [Replay](Drip/Replay.lean) | Does the calls of an engine again |
 | [Share](Drip/Share.lean) | Who owns a list: a second interpreter with memory and marks, and the proof that nobody sees a change in place |
 | [Others](Drip/Others.lean) | The same for what states, notes and other tasks hold |
 | [Live](Drip/Live.lean) and [Live/](Drip/Live) | The engine while requests run and code changes, in [docs/live.md](../docs/live.md) |
 
-`./compare` runs random modules and random apps in Rust and here. `./compare-live` runs the same apps in the Rust engine and in `drip-live`: all 20,160 orders, and 100,000 random apps that
+`./compare` runs random modules and random apps in Rust and here, and reads random saved values with both. `./compare-live` runs the same apps in the Rust engine and in `drip-live`: all 40,320 orders, and 100,000 random apps that
 `drip-live run` reads from standard input.
 
 ## Proved, for every instruction
@@ -52,6 +54,21 @@ a whole event changes nothing here.
 Two rules can't be weaker, and `Wrong` has the smallest app for each: the types in the key of a scope belong to what a state means, and a
 `single fn` only gives its results to a caller of its own version.
 
+## Proved about saved values
+
+[Saved](Drip/Saved.lean) reads the bytes of [docs/saved.md](../docs/saved.md) as `live/shape.rs` in the engine does: it compares the shapes in the file
+with those of the module, then reads the value and each record that it leads to.
+
+- **Reading a saved value never gives one of a wrong type** (`saved_good`). It holds for every module that passes the check and for any bytes, also damaged
+  ones and those that no release wrote. Either nothing is read, or every slot, item, key and field has its type. That includes fields that are new, fields
+  that are gone or at another place, an enum in a record that nobody sees, and records that lead to themselves.
+- So the state can hold it, and every version that shares that state can read it (`state_good`).
+- Two parts of the check are needed for it: the names of the fields of a record are apart (`target_own`), and the slots of a shape are what its parts make
+  of them.
+
+Assumed is only that the function of a new field gives what it promises, which `results_good` proves. `./compare` reads the same values with the engine and
+here. In 4 of 10 cases a few bytes are damaged.
+
 ## Proved about who owns a list
 
 For `Move`, `Take`, `Lend`, `Call`, `Ret`, `Push`, `SetL`, `GetL`, `NewL`, `Int`, `AddIK`, `Jump`, `Back`, `JumpLtI` and
@@ -74,11 +91,11 @@ At the end of `Share`, one small module for each of five rules shows what goes w
 
 ## Not proved
 
-- What the engine does by `every`, `Forget` and the times of a source. `Live` would need a clock and a phone that keeps values, and each
-  proof about state would have to know them. [Live swap](../docs/live.md) lists all that it lacks.
-- What an engine with screens does: which cells a run reads, which values it keeps, and which of them are alike. A value that it keeps
+- What the engine does with values on the phone. [Live swap](../docs/live.md) lists all that `Live` lacks.
+- What an engine with screens does, but for the order of `go`, `ask` and `back`: which cells a run reads, which values it keeps, and which of them are alike. A value that it keeps
   and gives to a new task is any input of the right type for the proof, so `never_wrong_tasks` holds for it.
-- Anything about shapes: the check has them, but not what the engine reads and writes by them.
+- That a value is still the same after it was saved and read again, or what an update makes of it. Random updates in the tests of the engine say that.
+  How the engine writes a value isn't here.
 - That each run ends. The steps make sure of it, but there is no theorem.
 - That reading the bytes, or writing the line, follows `docs/module.md`.
 - Who owns a list for the other instructions, such as `Append`, `Each` and `Some`, and for maps and records. For `GetS`, `SetS`,

@@ -174,6 +174,19 @@ impl Phone {
         self.draw()
     }
 
+    /// Answers each `wait`.
+    fn goes_on(&mut self) {
+        let waits = |out: &Out| match out {
+            Out::Start { call, .. } => Some(*call),
+            _ => None,
+        };
+        let calls: Vec<u64> = self.said.0.iter().filter_map(waits).collect();
+        for call in calls {
+            self.live.answer(&mut self.said, call, vec![]);
+        }
+        self.draw();
+    }
+
     fn scroll(&mut self, to: i32) -> usize {
         let mut nodes = self.window.screen.nodes.iter_mut();
         let (id, node) = nodes.find(|it| it.1.scroll.is_some()).unwrap();
@@ -311,6 +324,25 @@ fn back_comes_to_the_same_place() {
     phone.press("Close", "");
     assert_eq!(phone.window.screen.to_string(), before);
     assert_eq!(scrolled(&phone), 10_000);
+}
+
+/// It counts on from the time that it is now.
+#[test]
+fn a_clock_that_was_set_back_does_not_keep_a_toast() {
+    let mut phone = Phone::new(
+        r#"
+screen Home() { button("Say") { toast("Saved") } }
+fn main() { go(Home()) }
+"#,
+    );
+    phone.live.tick(&mut phone.said, 3_600_000);
+    phone.press("Say", "");
+    phone.live.tick(&mut phone.said, 2_000);
+    phone.draw();
+    assert!(phone.has("Saved"));
+    phone.live.tick(&mut phone.said, 6_000);
+    phone.draw();
+    assert!(!phone.has("Saved"));
 }
 
 #[test]
@@ -790,6 +822,113 @@ fn main() { go(Home()) }
     phone.press("Ask", "");
     phone.press("Yes", "");
     assert!(phone.has("answer 1"));
+}
+
+/// What the app said to the one who builds it, in order. Spans are shown with the number of their task.
+fn log(phone: &Phone) -> Vec<String> {
+    let mut all = vec![];
+    for out in &phone.said.0 {
+        match out {
+            Out::Log { text } => all.push(text.clone()),
+            Out::SpanBegan { task, name } => all.push(format!("{name} begins in {task}")),
+            Out::SpanEnded { task } => all.push(format!("one ends in {task}")),
+            Out::Ended { task, end } if *end != End::Done => all.push(format!("{task} {end:?}")),
+            _ => {}
+        }
+    }
+    all
+}
+
+#[test]
+fn a_log_stays_when_its_event_does_not() {
+    let text = r#"
+state count = first()
+state shown = 0
+fn first() -> int { log("first value")  return 1 }
+fn load() -> int! { wait(1s)  fail("no") }
+fn work(n: int) -> int! { log("part {n}")  wait(1s)  log("part {n} is done")  return n }
+screen Home() {
+  log("drawn with {shown}")
+  let sum = span("adding") { count + shown }
+  text("sum {sum}")
+  button("Show") { shown += 1  log("tapped") }
+  button("Undo") {
+    span("undone") { shown += 1  log("before undo")  load() else undo }
+  }
+  button("Both") {
+    span("both") { let a, b = together(work(1), work(2)) else { return } }
+    log("both are done")
+  }
+  button("Bug") {
+    shown += 1
+    log("before the bug")
+    let none: [int] = []
+    shown = none[3]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    let said = log(&phone);
+    assert_eq!(said[..2], ["first value", "drawn with 0"]);
+    let number = |line: &str| line.rsplit(' ').next().unwrap().to_owned();
+    let task = number(&said[2]);
+    assert_eq!(
+        said[2..],
+        [
+            format!("adding begins in {task}"),
+            format!("one ends in {task}")
+        ]
+    );
+
+    phone.said.0.clear();
+    phone.press("Show", "");
+    let said = log(&phone);
+    assert_eq!(said[..2], ["tapped", "drawn with 1"]);
+
+    // What it changed went back, and what it said didn't. The span ends with its task.
+    phone.said.0.clear();
+    phone.press("Undo", "");
+    phone.goes_on();
+    let said = log(&phone);
+    let task = number(&said[0]);
+    assert_eq!(
+        [&said[..3], &said[5..7]].concat(),
+        [
+            format!("undone begins in {task}"),
+            "before undo".into(),
+            "drawn with 2".into(),
+            format!("{task} Undone"),
+            "drawn with 1".into(),
+        ]
+    );
+    assert!(phone.has("sum 2"));
+
+    // Both parts run inside the span of the task that waits for them.
+    phone.said.0.clear();
+    phone.press("Both", "");
+    phone.goes_on();
+    let said = log(&phone);
+    let task = number(&said[0]);
+    let want = [
+        &format!("both begins in {task}"),
+        "part 1",
+        "part 2",
+        "part 1 is done",
+        "part 2 is done",
+        &format!("one ends in {task}"),
+        "both are done",
+    ];
+    assert_eq!(said, want);
+
+    phone.said.0.clear();
+    let tap = phone
+        .window
+        .press("Bug", "", |node| phone.live.views.parent(node));
+    phone.live.deliver(&mut phone.said, &tap.unwrap()).unwrap();
+    let said = log(&phone);
+    assert_eq!(said[0], "before the bug");
+    assert!(said[1].ends_with(" Bug"), "{said:?}");
 }
 
 /// Each row shows a source of its own, and there are more of them than are kept without a screen.
