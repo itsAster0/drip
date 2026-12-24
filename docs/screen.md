@@ -164,6 +164,8 @@ finger can't pull it past the first or the last one.
 - **With 32 in `hears`** a list in a sheet goes first: pulled down, it scrolls to its start, and what is left moves the sheet. Pulled up, a sheet that
   isn't all the way open goes there first.
 
+A box with places says in `drag` where it is, and one without says how far the finger went. Only the first can begin somewhere else than at 0.
+
 ## A mouse and a keyboard
 
 The renderer does all of this alone, without bytes of its own. Some people can't use a finger, and a tablet can have both.

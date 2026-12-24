@@ -34,11 +34,19 @@ pub enum Got {
     Track(u32),
 }
 
+/// What a track runs along, with the numbers that the compiler gave.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Trail {
+    Time,
+    List(u32),
+    /// A drag, and which way of it: 0 is its own, 1 across, 2 down.
+    Finger(u32, u8),
+}
+
 /// Points that a value goes along.
 #[derive(PartialEq, Debug)]
 pub struct Track {
-    /// The number of a list that it follows, or 0 for the time.
-    pub along: u32,
+    pub along: Trail,
     /// Another number begins it again.
     pub run: u32,
     pub again: bool,
@@ -57,7 +65,14 @@ impl Track {
             points.push([at.parse().ok()?, words.next()?.parse().ok()?]);
         }
         Some(Track {
-            along: along as u32,
+            along: match along {
+                0 => Trail::Time,
+                1.. => Trail::List(along as u32),
+                _ => {
+                    let along = along.unsigned_abs();
+                    Trail::Finger((along / 4) as u32, (along % 4) as u8)
+                }
+            },
             run: run as u32,
             again: again != 0,
             points,

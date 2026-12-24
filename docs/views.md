@@ -157,9 +157,11 @@ state, updates and closing work as for any view, and there is little that is new
 - **All behaviours of a part hear a tap**, in the order in which they are written. When the part is disabled, none does.
 - A part that goes both ways listens to the way in which the finger went first.
 - **Something that draws in a behaviour doesn't build**, because it would lie anywhere in the part. `says` is fine.
-- `drag` gives how far the finger went and how large the part is. When something else takes the finger, such as a scroll, it's back at 0. `on drag.moved`
+- `drag` gives how far the finger went and how large the part is. When something else takes the finger, such as a scroll, it's back at 0. With `rest` it's
+  where the part is, and `on drag.end` hears the place where it comes to rest, also after a scroll took the finger. `on drag.moved`
   runs in the frame of the finger. When its block still waits, only the newest place is kept for it.
-- **What follows a finger needs a script for each frame until [tracks](#tracks) are there.** `move: drag.x` says so when it's built.
+- **`move: drag.x` follows the finger [without a script](#tracks).** Anything worked out from it, such as `drag.x * 2`, doesn't build, because nobody knows the
+  value while drawing: `drag.follow([0: 0, 100: 200])` says the same as data.
 - At the top of a row or a screen, a behaviour hears the finger, but its look has no part to go to. Put a `box` there.
 
 ### `on` in a view
@@ -308,6 +310,12 @@ screen Stops(names: [text]) {
   box(opacity: scroll.follow([0: 1, 120: 0])) { text("Stops", .title) }
   list(names, scroll: scroll) { name => text(name) }
 }
+
+pub behavior Sheet(closed: () -> nil) {
+  let drag = drag(.Upright, rest: [0, 320, 640])
+  look { move_down: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
+  on drag.end { place => if place == 640 { closed() } }
+}
 ```
 
 | | What it becomes |
@@ -317,6 +325,8 @@ screen Stops(names: [text]) {
 | `repeat: true` | For both: it begins again at its end. `loading` and `skeleton` use it |
 | `again: count` | For both: it runs once more when this number is another one. Without it, it runs when the part comes |
 | `scrolled()`, `scroll.follow(points)` | A track over how far a `list` or a `scroll` with `scroll: scroll` is scrolled |
+| `drag.follow(points)`, `move: drag.x`, `move_down: drag.y` | A track over how far the finger went, and the way of the finger itself |
+| `rest: [0, 320, 640]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which |
 | `pager(items, at) { at => .. } { item => .. }` | Pages next to each other. The block hears where a finger brought it, and another `at` goes there |
 
 - **[The renderer does the rest](screen.md#what-moves-without-the-engine)**, so nothing runs in a frame, and a test on the emulator counts that. `less_motion` leaves out
@@ -330,8 +340,12 @@ screen Stops(names: [text]) {
   is for a few and not for a thousand.
 - **A finger pulls a `sheet` down and away**, which calls its `close`. A list in it goes first. When `close` doesn't close it, it comes back.
 
-Not built yet: a drag that a script names, as `let drag = drag(.Upright, rest: [0, 320, 640])`, with `drag.follow` and `move_down: drag.y`. The bytes and the
-renderer have it. Shaders and parts that two screens share come [later](later.md#motion).
+- **A drag has a number like `scrolled()`.** What follows it takes the closest part around it that hears this drag, or itself. So one behaviour on ten cards
+  moves each card alone.
+- **A part with `rest` begins at the first place in the list, and a list in it goes first**, as in a `sheet`. A drag without `rest` goes back to 0 and takes
+  the finger at once, as a slider has to. Drawn again, it stays where the finger brought it.
+
+Shaders and parts that two screens share come [later](later.md#motion).
 
 ## Tests
 
@@ -379,5 +393,4 @@ the last one, the app is left.
 - **Views:** `state` in a view with a type to fill in, and `saved` in a view.
 - **Screens:** the one below while a finger drags back. An `answer(..)` for a screen in a test, which has to press its buttons.
 - **Looks:** `gradient` and `glass`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
-- **[Motion](#tracks):** `steps`, `over` and `follow`, `move`, `move_down` and `rotate`, and `list(scroll:)`. They need new bytes, and the renderer on
-  the phone has to follow them. A row that goes to another place in its list is made again there, so it doesn't move yet.
+- **[Motion](#tracks):** a row that goes to another place in its list is made again there, so it doesn't move yet.

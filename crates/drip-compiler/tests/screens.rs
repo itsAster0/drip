@@ -525,8 +525,9 @@ fn another_theme_runs_no_script() {
     let nodes = phone.window.screen.to_string();
     let changes = phone.window.screen.changes;
     assert_eq!(phone.press("Night", ""), 0);
-    // Only the table of colours, because these are all that this theme changes.
-    assert_eq!(phone.window.screen.changes, changes + 1);
+    // Only the table of colours, because these are all that this theme changes, and that the page is dark now.
+    assert_eq!(phone.window.screen.changes, changes + 2);
+    assert_eq!(phone.window.screen.light, Some(false));
     assert_eq!(phone.window.screen.to_string(), nodes);
     assert_eq!(
         lines(&phone, "Plain").0,
@@ -548,7 +549,9 @@ fn dark_only_sends_colors() {
         .deliver(&mut phone.said, &Window::event(true, false))
         .unwrap();
     assert_eq!(phone.draw(), 0);
-    assert_eq!(phone.window.screen.changes, changes + 1);
+    // The colours, and which letters the phone's own bars need.
+    assert_eq!(phone.window.screen.changes, changes + 2);
+    assert_eq!(phone.window.screen.light, Some(false));
     assert_eq!(
         lines(&phone, "Plain").0,
         "\"Plain\" size=16 color=#fff2f3f5"
@@ -1298,6 +1301,9 @@ fn rests(phone: &mut Phone, what: &str, place: u16) {
     while screen.nodes[&at].rest.is_none() {
         at = screen.nodes[&at].parent.expect("something that rests");
     }
+    // The renderer is there already, and is told nothing about it.
+    let node = phone.window.screen.nodes.get_mut(&at).unwrap();
+    node.rest.as_mut().unwrap().1 = place;
     let mut event = vec![11];
     event.extend(at.to_le_bytes());
     event.extend(place.to_le_bytes());
@@ -1345,6 +1351,92 @@ fn a_finger_pulls_a_sheet_away() {
     rests(&mut phone, "A sheet", 1);
     assert!(phone.has("1"));
     assert_eq!(around(&phone, "A sheet").rest.unwrap().1, 0);
+}
+
+const PULLS: &str = r#"
+state said = ""
+behavior Pull(name: text) {
+  let drag = drag(.Upright, rest: [0, 320, 640])
+  look { move_down: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
+  on drag.end { place => said = "{name} at {place} and {drag.y}" }
+}
+behavior Swipe() {
+  let drag = drag(.Sideways)
+  look { move: drag.x  rotate: drag.x }
+  on drag.end { by => said = "went {by}" }
+}
+screen Home() {
+  card {
+    Pull("first")
+    text("One")
+  }
+  card {
+    Pull("second")
+    text("Two")
+  }
+  card {
+    Swipe()
+    text("Three")
+  }
+  button("More") { said = "more" }
+  text("said {said}")
+}
+fn main() { open(Home()) }
+"#;
+
+#[test]
+fn a_part_follows_its_finger_without_a_script() {
+    let mut phone = Phone::new(PULLS);
+    let of = |phone: &Phone, what: &str| {
+        let mut at = node_of(phone, what);
+        while phone.window.screen.nodes[&at].follows.is_empty() {
+            at = phone.window.screen.nodes[&at].parent.unwrap();
+        }
+        at
+    };
+    let (one, two, three) = (of(&phone, "One"), of(&phone, "Two"), of(&phone, "Three"));
+    // Each card follows its own finger, though both have the same behaviour.
+    for card in [one, two] {
+        let shown = &phone.window.screen.nodes[&card];
+        assert!(
+            shown
+                .follows
+                .iter()
+                .all(|it| it.along == Along::FingerDown(card))
+        );
+        let faded = shown.follows.iter().find(|it| it.what == Changes::Opacity);
+        assert_eq!(faded.unwrap().points, [[0.0, 1.0], [640.0, 0.6]]);
+        assert_eq!(shown.rest, Some((vec![0.0, 320.0, 640.0], 0)));
+        assert_eq!(shown.hears, hears::DRAG_DOWN | hears::AFTER_SCROLLS);
+    }
+    assert!(
+        phone.window.screen.nodes[&three]
+            .follows
+            .iter()
+            .all(|it| it.along == Along::FingerAcross(three))
+    );
+    assert_eq!(phone.window.screen.nodes[&three].hears, hears::DRAG_ACROSS);
+
+    // The finger moves, and nothing is drawn.
+    let drawn = phone.live.views.drawn;
+    phone.drag(two, 0, [0.0, 0.0]);
+    phone.drag(two, 1, [0.0, 200.0]);
+    phone.drag(two, 2, [0.0, 300.0]);
+    assert_eq!(phone.live.views.drawn, drawn);
+    assert!(phone.has("said "));
+    rests(&mut phone, "Two", 1);
+    assert!(
+        phone.has("said second at 320 and 320"),
+        "{}",
+        phone.window.screen
+    );
+    // Drawing something else leaves it there.
+    phone.press("More", "");
+    assert_eq!(phone.window.screen.nodes[&two].rest.as_ref().unwrap().1, 1);
+    // Without places the end is where the finger was.
+    phone.drag(three, 0, [0.0, 0.0]);
+    phone.drag(three, 2, [50.0, 0.0]);
+    assert!(phone.has("said went 50"), "{}", phone.window.screen);
 }
 
 /// Otherwise a tap that is meant for a tab would hit the toast.

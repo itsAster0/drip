@@ -75,6 +75,6 @@ pub behavior Swipe(away: () -> nil) {
   ends, and nothing can keep it: `Camera.open() { camera => Camera.scan(camera) }`. A test says `answer(Camera.open, nil)`.
 - A word works at the top of a file or in a scope. It can't use effects or state. Its name stands for what it made:
   `CheckForChanges.name`.
-- A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. Until parts can
-  [follow a finger](../views.md#tracks), `move: drag.x` doesn't build yet. Set a `state` in `on drag.moved` instead.
+- A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. With
+  `look { move: drag.x }` the part [follows the finger](../views.md#tracks), and no script runs for that.
 - A `private` value fits only where a `private T` is asked for. What is made from it is private too.

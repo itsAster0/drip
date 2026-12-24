@@ -174,6 +174,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     private fun tell(state: Int, event: MotionEvent) {
         val node = box.node ?: return
         speed?.computeCurrentVelocity(1000, screen.fastest)
+        if (places.isNotEmpty()) return screen.events.drag(node, state, x, y, speedX(), speedY())
         screen.events.drag(node, state, event.screenX(finger) - startX, event.screenY(finger) - startY, speedX(), speedY())
     }
 
@@ -195,9 +196,10 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
             nested = true
             backX.stop()
             backY.stop()
-            box.node?.let { screen.events.drag(it, 0, 0f, 0f, 0f, 0f) }
+            box.node?.let { screen.events.drag(it, 0, x, y, 0f, 0f) }
         }
         if (across) put(new, 0f) else put(0f, new)
+        box.node?.let { screen.events.drag(it, 1, x, y, 0f, 0f) }
         return Math.round(old - new)
     }
 
@@ -223,7 +225,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     fun left() {
         if (!nested) return
         nested = false
-        box.node?.let { screen.events.drag(it, 2, 0f, 0f, flingX, flingY) }
+        box.node?.let { screen.events.drag(it, 2, x, y, flingX, flingY) }
         settle(flingX, flingY)
         flingX = 0f
         flingY = 0f

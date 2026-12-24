@@ -1310,14 +1310,23 @@ pub view tap(run: () -> nil) { }
 pub enum Way { Sideways, Upright }
 /// How far the finger went since it began, and how large the part is that it moves.
 pub type Drag { x: num, y: num, width: num, height: num }
-/// A finger that moves the part around it. When it lets go, the part comes to rest at one of the places in `rest`.
+/// A finger on the part around it, which moves with `look { move: drag.x }`. When it lets go, the part comes to rest at one of the places in
+/// `rest`, or goes back. It begins at the first one, and what scrolls inside goes first.
 pub fn drag(way: Way, rest: [num] = []) -> Drag { }
 pub fn began(self: Drag) -> Event<nil> { }
 /// Each time the finger moved. Something else can take it away, and then it's back where it began.
 pub fn moved(self: Drag) -> Event<nil> { }
 /// Where it came to rest, or how far it was when there are no such places.
 pub fn end(self: Drag) -> Event<num> { }
+/// A value for each of these places of the finger. Between two of them it's mixed, and outside it stays.
 pub fn follow(self: Drag, points: [int: num]) -> Moving { }
+// The compiler calls this one, with the number that the engine finds the drag by.
+fn finger(drag: int, points: [int: num]) -> Moving { track(drag, 0, false, points, 1) }
+fn rest_words(rest: [num]) -> text {
+  var words = ""
+  for place in rest { words = if words == "" { "{place}" } else { "{words} {place}" } }
+  return words
+}
 /// How far a list is scrolled.
 pub enum Scrolled { At(at: int) }
 /// For the `scroll` of a `list` or a `scroll`.

@@ -452,7 +452,10 @@ impl<'t> Lower<'t> {
         };
         let ty = self.types.stored(&fields[field].ty);
         let mut slots = vec![self.int(field as i64)];
-        let own = self.expr_as(value, &ty);
+        let own = match self.with_finger(value, &ty) {
+            Some(own) => own,
+            None => self.expr_as(value, &ty),
+        };
         match LOOK[field] {
             // Without this they would build and do nothing.
             name @ ("gradient" | "glass") => {

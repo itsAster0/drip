@@ -5,7 +5,7 @@ mod list;
 mod ons;
 mod tree;
 
-use super::looks::{Kind as LookKind, Looks};
+use super::looks::{Kind as LookKind, Looks, Trail};
 use super::sources::Seen;
 use super::told::Tale;
 use crate::layout::{self, Follow, Id, Places, Rest, Tree, WINDOW};
@@ -300,8 +300,8 @@ pub struct Views {
     says: Vec<(Id, u32)>,
     /// What a finger moves now.
     slid: Option<Slid>,
-    /// What follows a track, and the view that it's in.
-    trails: Vec<(Id, u32, Vec<Follow>)>,
+    /// What follows a track, and the view that it's in. What it runs along is looked up when everything is there.
+    trails: Vec<(Id, u32, Vec<(Trail, Follow)>)>,
     /// The page that each pager was told last. A finger can have gone on to another one since then.
     paged: Vec<(Id, i64)>,
     /// Fields that someone typed into, and the task that hears of it.

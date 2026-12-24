@@ -782,8 +782,16 @@ impl Views {
         let of_node = self.hears.iter().filter(|it| it.0 == node);
         of_node.fold(0, |bits, &(_, v, line)| {
             bits | match self.means_of(v, line) {
-                Means::Drag if self.way(v, line) == 1 => hears::DRAG_DOWN,
-                Means::Drag => hears::DRAG_ACROSS,
+                Means::Drag => {
+                    let way =
+                        [hears::DRAG_ACROSS, hears::DRAG_DOWN][usize::from(self.way(v, line) == 1)];
+                    // What rests somewhere is a sheet or a drawer, and a list in it goes first.
+                    way | if self.rests(v, line).is_empty() {
+                        0
+                    } else {
+                        hears::AFTER_SCROLLS
+                    }
+                }
                 Means::Swipe => hears::DRAG_DOWN | hears::AFTER_SCROLLS,
                 // It says where it came to rest without being asked.
                 Means::Pages => 0,
@@ -867,15 +875,26 @@ impl Views {
             if tree.parent(*node).is_none() {
                 return false;
             }
-            let found = follows.iter().filter_map(|it| match it.along {
-                Along::Scroll(number) => {
-                    let along = Along::Scroll(self.scroll(*v, number)?);
-                    Some(Follow {
-                        along,
-                        ..it.clone()
-                    })
+            let found = follows.iter().filter_map(|(trail, it)| {
+                let mut follow = it.clone();
+                let mut way = tree.unit();
+                match *trail {
+                    Trail::Time => return Some(follow),
+                    Trail::List(number) => follow.along = Along::Scroll(self.scroll(*v, number)?),
+                    Trail::Finger(number, axis) => {
+                        let (of, upright) = self.finger(tree, *node, number)?;
+                        if axis == 2 || axis == 0 && upright {
+                            follow.along = Along::FingerDown(of);
+                        } else {
+                            follow.along = Along::FingerAcross(of);
+                            way *= if tree.right_to_left() { -1.0 } else { 1.0 };
+                        }
+                    }
                 }
-                _ => Some(it.clone()),
+                for point in &mut follow.points {
+                    point[0] *= way;
+                }
+                Some(follow)
             });
             tree.set_follows(*node, found.collect())
                 .expect("only a box has a look");
@@ -893,6 +912,18 @@ impl Views {
                 return Some(found);
             }
             v = Some(self.view(v).parent).filter(|&it| it != NONE)?;
+        }
+    }
+
+    /// The closest box around a part, or the part itself, that hears the drag with this number, and whether it goes up and down.
+    fn finger(&self, tree: &Tree, mut node: Id, number: u32) -> Option<(Id, bool)> {
+        loop {
+            let of_node = self.hears.iter().filter(|it| it.0 == node);
+            let mut drags = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Drag);
+            if let Some(&(_, v, line)) = drags.find(|it| self.is_drag(it.1, it.2, number)) {
+                return Some((node, self.way(v, line) == 1));
+            }
+            node = tree.parent(node)?;
         }
     }
 
@@ -992,8 +1023,8 @@ fn look(looks: &mut Looks, unit: f32, theme: i64, set: &Set, pressed: &Set) -> L
     look
 }
 
-/// What moves in this look. A track along a list has its number for now, because the list may only come later.
-fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<Follow> {
+/// What moves in this look, and along what. The list or the drag may only come later, so its number isn't looked up yet.
+fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<(Trail, Follow)> {
     let all = [
         ("opacity", Changes::Opacity, 1.0),
         ("scale", Changes::Scale, 1.0),
@@ -1006,18 +1037,19 @@ fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<Follow> {
             return None;
         };
         let track = looks.track(place);
-        let (along, way) = if track.along == 0 {
-            (Along::Time(track.run), 1.0)
+        let points = if track.points.is_empty() {
+            // As far as the finger went, in units. No screen is larger than this.
+            &[[-10_000.0; 2], [10_000.0; 2]]
         } else {
-            (Along::Scroll(track.along), unit)
+            &track.points[..]
         };
-        let points = track.points.iter();
-        Some(Follow {
+        let follow = Follow {
             what,
-            along,
+            along: Along::Time(track.run),
             again: track.again,
-            points: points.map(|it| [it[0] * way, it[1] * value]).collect(),
-        })
+            points: points.iter().map(|it| [it[0], it[1] * value]).collect(),
+        };
+        Some((track.along, follow))
     };
     all.into_iter().filter_map(one).collect()
 }

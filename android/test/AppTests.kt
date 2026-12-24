@@ -2,6 +2,7 @@ package drip.test
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
@@ -78,7 +79,7 @@ private fun World.box(text: String): View {
 }
 
 private fun World.turning() = renderer.view.parts().first { it is BoxPart && it.rotation != 0f }
-private fun World.unit() = renderer.view.resources.displayMetrics.density.roundToInt()
+private fun World.unit() = renderer.view.resources.displayMetrics.density
 
 /** Whatever a tap does something to has a name. */
 private fun named(lines: List<String>) = check(lines.none { "\"\" clickable" in it }) { "no name:\n${lines.joinToString("\n")}" }
@@ -249,7 +250,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         // Android guesses a little ahead of a finger, and here only what the renderer does alone counts.
         val blocks = AtomicInteger()
         DemoActivity.watch = { _, _ -> blocks.incrementAndGet() }
-        main { list.scrollTo(0, 100 * unit()) }
+        main { list.scrollTo(0, (100 * unit()).roundToInt()) }
         same(true, title.alpha in 0.49f..0.51f, "half of the way, at ${title.alpha}")
         down(500, 1700)
         move(500, 1700, 500, 1000)
@@ -328,6 +329,29 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "moves: a card follows its finger, and rests where the script says" to {
+        val card = main { box("Pull me") }
+        val at = main { IntArray(2).also(card::getLocationInWindow).let { it[0] + card.width / 2 to it[1] + card.height / 2 } }
+        val blocks = AtomicInteger()
+        DemoActivity.watch = { what, _ -> if (what == "block") blocks.incrementAndGet() }
+        val far = (80 * unit()).roundToInt()
+        down(at.first, at.second)
+        move(at.first, at.second, at.first + far, at.second)
+        settle()
+        same(true, main { card.translationX } in 40 * unit()..90 * unit(), "with the finger")
+        same(true, main { card.alpha } < 0.9f, "it fades")
+        // No script ran for any of these frames.
+        same(0, blocks.get(), "blocks")
+        up(at.first + far, at.second)
+        until("its place") { kotlin.math.abs(card.translationX - 100 * unit()) < 1.5f }
+        shows("rests at 100")
+        // Nothing holds it there but the renderer, also when the screen is drawn again.
+        press("Again")
+        settle()
+        same(true, main { box("Pull me").translationX } > 98 * unit(), "still there")
+        shot("moves-drag")
+    },
+
     "kit: the Tab key goes to each control, and Enter presses it" to {
         shows("The kit")
         val seen = ArrayList<String>()
@@ -344,7 +368,9 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
             seen += main { part.contentDescription ?: part.words().joinToString(" ") }.toString()
             if (seen.last() == "Loud alarms") {
                 key(KeyEvent.KEYCODE_ENTER)
-                until("the switch") { said("kit-keys").any { it.startsWith("Switch \"Loud alarms\"") && it.endsWith(" on") } }
+                val until = SystemClock.uptimeMillis() + 5000
+                fun on() = said("kit-keys").any { it.startsWith("Switch \"Loud alarms\"") && it.endsWith(" on") }
+                while (!on()) check(SystemClock.uptimeMillis() < until) { "Enter doesn't press the switch: ${said("kit-keys")}" }
                 shot("kit-keys")
             }
         }

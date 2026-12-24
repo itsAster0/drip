@@ -361,7 +361,8 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
             field(2, 500, purpose = 2, bits = 1, most = 8)
             field(3, 700, kind = 1, purpose = 4, enter = 3)
         }
-        fun edit(node: Int) = view(node) as EditText
+        val fields = (1..3).map { view(it) as EditText }
+        fun edit(node: Int) = fields[node - 1]
         fun hint(node: Int) = main { edit(node).autofillHints?.toList() }
         same(listOf(listOf("username"), listOf("password"), listOf("smsOTPCode")), listOf(hint(1), hint(2), hint(3)))
         // The enter key leads from one to the next, and says what it does.

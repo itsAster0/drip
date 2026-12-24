@@ -378,7 +378,7 @@ impl<I: Interpreter + Draws> Live<I> {
             (of == node && matches!(means, Means::Pages | Means::Swipe)).then_some((v, line, means))
         });
         let Some((v, line, means)) = found else {
-            return;
+            return self.drag_rested(out, node, place);
         };
         if means == Means::Pages {
             let page = vec![Value::Int(i64::from(place))];
@@ -817,6 +817,30 @@ impl<I: Interpreter + Draws> Live<I> {
             if matches!(part.means, Means::Button | Means::Tap | Means::Drag) && views.is_off(v, at)
             {
                 continue;
+            }
+            if part.means == Means::Drag && node != NONE {
+                let places: Vec<f32> = views
+                    .rests(v, part.line)
+                    .iter()
+                    .map(|it| *it as f32 * tree.unit())
+                    .collect();
+                let old = tree.rest(node);
+                let same =
+                    matches!(old, Some(Rest { places: Places::At(old), .. }) if *old == places);
+                // Drawn again, it stays where the finger has brought it.
+                let at = old
+                    .map_or(0, |it| it.at)
+                    .min(places.len().saturating_sub(1));
+                if !same && !(places.is_empty() && old.is_none()) {
+                    let rest = Rest {
+                        places: Places::At(places),
+                        at,
+                    };
+                    let _ = tree.set_places(
+                        node,
+                        Some(rest).filter(|it| it.places != Places::At(Vec::new())),
+                    );
+                }
             }
             if part.means == Means::Swipe && node != NONE {
                 let follow = Follow {

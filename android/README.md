@@ -8,7 +8,7 @@ own library, and needs Android 8 (API 26) or newer.
 | `renderer` | The renderer. [Renderer.kt](renderer/Renderer.kt) is its whole border: `present`, `measure` and a callback for `deliver` |
 | `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust, and [Vault.kt](engine/Vault.kt) for [saved values](../docs/saved.md) |
 | `plugin` | What a plugin in Kotlin is called through, as [native.md](../docs/native.md) says. Every plugin has this and nothing more |
-| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, and two more are the [examples](../docs/examples) |
+| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, [moves.drip](demo/moves.drip) has what moves by itself or with a finger, and two more are the [examples](../docs/examples) |
 | `test` | Tests for the emulator, with Android's own `Instrumentation`. A name that begins with an app, such as `signin: ..`, runs that app. With `, dark`, `, large` or `, mirrored` after it, the app has those settings. The others write blocks by hand or look at the library |
 
 - **On the engine's thread:** `Tree` reads a block, checks all of it and lays out the texts. So a mistake is found with its

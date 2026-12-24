@@ -6,6 +6,14 @@ state runs = 0
 
 fn lean(t: num) -> num { 60 * t * (1 - t) }
 
+state rests = 0
+
+behavior Pull() {
+  let drag = drag(.Sideways, rest: [0, 100])
+  look { move: drag.x  opacity: drag.follow([0: 1, 100: 0.5]) }
+  on drag.end { place => rests = round(place) }
+}
+
 screen Moves() {
   let where = scrolled()
   column(height: .fill, width: .fill, pad: .medium, gap: .medium) {
@@ -20,6 +28,11 @@ screen Moves() {
       card { text("Page {name}") }
     }
     row(gap: .small) {
+      card(width: 140) {
+        Pull()
+        text("Pull me")
+      }
+      text("rests at {rests}")
       text("page {page}")
       button("Last") { page = 2 }
     }

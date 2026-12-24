@@ -42,6 +42,8 @@ view Notice(title: text, late: bool) {
   can only slide, so put it into a `box` to fade it.
 - `move` `move_down` `rotate` `scale` and `opacity` also take something that moves: `scale: steps(400ms, [0: 0, 60: 1.2, 100: 1])` in percent of
   the time, or `rotate: over(600ms, lean)` with a function that gets 0 to 1. `repeat: true` never ends, and `again: count` runs it once more.
+- For what follows scrolling: `let where = scrolled()`, then `list(names, scroll: where) { .. }` and `box(opacity: where.follow([0: 1, 120: 0])) { .. }`.
+- For what follows a finger: `let drag = drag(.Upright, rest: [0, 320])` in a behaviour, then `move_down: drag.y` or `opacity: drag.follow([0: 1, 320: 0])`.
 - The theme without `from` decides which names exist. An unknown name doesn't build.
 
 | Group | What a look can set |
