@@ -420,6 +420,15 @@ impl Looks {
         self.places.iter().map(color)
     }
 
+    /// Whether the page of the app is light, as an eye sees it.
+    pub fn is_light(&self) -> bool {
+        let of = |group| self.value(0, named("page"), group);
+        let dark = (self.now & DARK != 0).then(|| of(Group::Dark)).flatten();
+        let color = dark.or_else(|| of(Group::Color)).unwrap_or(0.0) as u32;
+        let [_, red, green, blue] = color.to_be_bytes().map(u32::from);
+        red * 299 + green * 587 + blue * 114 > 128_000
+    }
+
     /// The name, the size and whether it's bold.
     pub fn font_of(&self, theme: i64, font: Option<Got>) -> (&str, f32, bool) {
         let mut font = font.unwrap_or(Got::Font(0, named("body") as f64, false));

@@ -215,6 +215,24 @@ class World(val runner: Runner, private val app: String?) {
         settle()
     }
 
+    /** Turns the wheel of a mouse. */
+    fun wheel(x: Int, y: Int, down: Float = 0f, sideways: Float = 0f) {
+        val time = SystemClock.uptimeMillis()
+        val mouse = MotionEvent.PointerProperties().also { it.toolType = MotionEvent.TOOL_TYPE_MOUSE }
+        val at = MotionEvent.PointerCoords().also {
+            it.x = x.toFloat()
+            it.y = y.toFloat()
+            it.setAxisValue(MotionEvent.AXIS_VSCROLL, -down)
+            it.setAxisValue(MotionEvent.AXIS_HSCROLL, sideways)
+        }
+        val event = MotionEvent.obtain(
+            time, time, MotionEvent.ACTION_SCROLL, 1, arrayOf(mouse), arrayOf(at), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
+        )
+        runner.uiAutomation.injectInputEvent(event, true)
+        event.recycle()
+        settle()
+    }
+
     val finishing get() = activity.isFinishing
 
     /** Turns the phone on its side, or back. */

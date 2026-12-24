@@ -5,8 +5,8 @@ use super::super::looks::{
 };
 use super::*;
 use crate::layout::{
-    Align, Along, Changes, Color, Columns, Content, Fit, Input, InputKind, Justify, Kind, Look, Measure, Mistake,
-    Motion, Paragraph, Places, Plain, Pressed, Rest, Role, Saying, Size, Style, TextAlign, Values, Way, Ways,
+    Align, Along, Changes, Color, Columns, Content, Enter, Fit, Input, InputKind, Justify, Kind, Look, Measure, Mistake,
+    Motion, Paragraph, Places, Plain, Pressed, Purpose, Rest, Role, Saying, Size, Style, TextAlign, Values, Way, Ways,
     hears,
 };
 use drip_code::views::{Told, named, number_of};
@@ -17,9 +17,14 @@ const KEYBOARD: usize = 3;
 const HINT: usize = 4;
 const SECRET: usize = 5;
 /// Whether the app gave it a `submit`, which is true or not after all other inputs.
-pub(super) const SUBMITS: usize = 10;
-const IS_DISABLED: usize = 6;
-pub(super) const AUTOFOCUS: usize = 7;
+pub(super) const SUBMITS: usize = 15;
+const PURPOSE: usize = 6;
+const MOST: usize = 7;
+const CORRECTS: usize = 8;
+const CAPITALS: usize = 9;
+const ENTER: usize = 10;
+const IS_DISABLED: usize = 11;
+pub(super) const AUTOFOCUS: usize = 12;
 
 /// Where a scroll and a list have the number that something follows them by.
 const SCROLL_NUMBER: usize = 3;
@@ -34,6 +39,7 @@ const LABEL: usize = 3;
 const SAID: usize = 4;
 const ON: usize = 5;
 const OFF: usize = 6;
+const LIVE: usize = 7;
 
 /// Those of docs/screen.md, in the order of the cases of `Role`.
 const ROLES: [Role; 11] = [
@@ -58,6 +64,7 @@ mod state {
     pub const DISABLED: u8 = 8;
     pub const HIDDEN: u8 = 16;
     pub const OVER: u8 = 32;
+    pub const LIVE: u8 = 64;
 }
 
 /// How much larger than its letters an icon next to a text is.
@@ -82,6 +89,23 @@ const KEYBOARDS: [InputKind; 5] = [
     InputKind::Web,
 ];
 
+/// In the order of the cases of `Purpose` and `Enter`.
+const PURPOSES: [Purpose; 5] = [
+    Purpose::Any,
+    Purpose::UserName,
+    Purpose::Password,
+    Purpose::NewPassword,
+    Purpose::Code,
+];
+const ENTERS: [Enter; 6] = [
+    Enter::Auto,
+    Enter::Next,
+    Enter::Done,
+    Enter::Go,
+    Enter::Search,
+    Enter::Send,
+];
+
 /// How many inputs a part has before what is written of its look. The first two are the site and the look.
 fn inputs(means: Means) -> usize {
     match means {
@@ -92,7 +116,7 @@ fn inputs(means: Means) -> usize {
         Means::Pages => 4,
         Means::Button => 5,
         Means::List => LIST_NUMBER + 1,
-        Means::Input => 11,
+        Means::Input => SUBMITS + 1,
         _ => 2,
     }
 }
@@ -435,19 +459,33 @@ impl Views {
                 tale.text(line, VALUE)
             };
             let kind = usize::try_from(tale.int(line, KEYBOARD)).unwrap_or(0);
-            let secret = tale.is_true(line, SECRET);
+            let purpose = usize::try_from(tale.int(line, PURPOSE)).unwrap_or(0);
+            let purpose = PURPOSES.get(purpose).copied().unwrap_or_default();
+            // The keyboard would learn a name or a code, and offer it somewhere else.
+            let plain = purpose != Purpose::Any || !tale.is_true(line, CORRECTS);
+            let bit = |is: bool, bit| if is { bit } else { 0 };
+            let bits = bit(tale.is_true(line, SECRET), Input::HIDDEN)
+                | bit(plain, Input::PLAIN)
+                | bit(tale.is_true(line, CAPITALS), Input::CAPITALS);
+            let enter = usize::try_from(tale.int(line, ENTER)).unwrap_or(0);
+            let enter = match ENTERS.get(enter).copied().unwrap_or_default() {
+                // Only a field that does nothing with it leads to the next one.
+                Enter::Auto if tale.is_true(line, SUBMITS) => Enter::Done,
+                enter => enter,
+            };
             let input = Input {
                 run: old.run,
                 value: value.to_owned(),
                 hint: tale.text(line, HINT).to_owned(),
                 style: style(looks, tree.unit() * font_scale, inside),
                 hint_color: looks.color_of(worn.theme, named("hint")),
-                kind: match KEYBOARDS.get(kind) {
-                    Some(&kind) if !secret => kind,
-                    _ => InputKind::Password,
-                },
+                kind: KEYBOARDS.get(kind).copied().unwrap_or_default(),
                 lines: set.int("lines").unwrap_or(1).clamp(0, 1000) as u16,
                 on: !tale.is_true(line, IS_DISABLED),
+                purpose,
+                bits,
+                most: tale.int(line, MOST).clamp(0, 65_535) as u16,
+                enter,
             };
             let good = tree.set_content(field, Content::Input(input));
             good.expect("it's a field");
@@ -599,8 +637,9 @@ impl Views {
         let role = role.and_then(|at| ROLES.get(at).copied());
         let role = role.unwrap_or(Role::None);
         let is = |at, bit| if tale.is_true(line, at) { bit } else { 0 };
-        let mut state = is(OFF, state::DISABLED);
+        let mut state = is(OFF, state::DISABLED) | is(LIVE, state::LIVE);
         match role {
+            Role::None if state & state::LIVE != 0 => {}
             Role::None => state |= state::HIDDEN,
             Role::Switch | Role::Checkbox | Role::Radio => {
                 state |= state::CAN_BE_ON | is(ON, state::ON);

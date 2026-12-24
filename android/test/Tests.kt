@@ -23,9 +23,9 @@ private fun Writer.box(parent: Int, node: Int, index: Int, x: Int, y: Int, width
 private fun Writer.text(parent: Int, node: Int, index: Int, words: Words, x: Int, y: Int, width: Int, height: Int) =
     make(node, Writer.TEXT).put(parent, node, index).show(node, words).place(node, x, y, width, height)
 
-private fun Writer.field(node: Int, y: Int, value: String = "", kind: Int = 0, lines: Int = 1) =
+private fun Writer.field(node: Int, y: Int, value: String = "", kind: Int = 0, lines: Int = 1, purpose: Int = 0, bits: Int = 0, most: Int = 0, enter: Int = 0) =
     make(node, Writer.INPUT).put(0, node, 0).place(node, 100, y, 800, 120)
-        .input(node, 0, value, "hint", black, Ink.of(0xFF888888), kind, lines)
+        .input(node, 0, value, "hint", black, Ink.of(0xFF888888), kind, lines, true, purpose, bits, most, enter)
 
 /** A scroll box with ten boxes of 400 in it, numbered from 100 and all hearing taps. */
 private fun Writer.list(node: Int = 1, across: Boolean = false, y: Int = 400) {
@@ -345,7 +345,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
     },
 
     "a password isn't spoken" to {
-        show { field(1, 500, kind = 3).says(1, 0, 0, "Password").focus(1) }
+        show { field(1, 500, purpose = 2, bits = 1).says(1, 0, 0, "Password").focus(1) }
         heard("focus 1 1")
         type("s3cret")
         heard("typed 1 6 s3cret")
@@ -353,6 +353,36 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(true, field.isPassword)
         same("Password", field.hintText.toString())
         check(spoken().none { "s3cret" in "${it.text} ${it.contentDescription}" }) { "it is" }
+    },
+
+    "a field tells the phone what it is for" to {
+        show {
+            field(1, 300, purpose = 1)
+            field(2, 500, purpose = 2, bits = 1, most = 8)
+            field(3, 700, kind = 1, purpose = 4, enter = 3)
+        }
+        fun edit(node: Int) = view(node) as EditText
+        fun hint(node: Int) = main { edit(node).autofillHints?.toList() }
+        same(listOf(listOf("username"), listOf("password"), listOf("smsOTPCode")), listOf(hint(1), hint(2), hint(3)))
+        // The enter key leads from one to the next, and says what it does.
+        fun action(node: Int) = main { android.view.inputmethod.EditorInfo().also { edit(node).onCreateInputConnection(it) }.run { imeOptions and 0xFF } }
+        same(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT, action(1))
+        same(android.view.inputmethod.EditorInfo.IME_ACTION_GO, action(3))
+        show { focus(1) }
+        heard("focus 1 1")
+        main { edit(1).onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT) }
+        heard("focus 2 1")
+        check(events.none { it.startsWith("submit") }) { "$events" }
+        // No more letters than fit, and what is hidden can be shown without losing any.
+        type("s3cret789")
+        heard("typed 2 8 s3cret78")
+        same("s3cret78", main { edit(2).text.toString() })
+        main { edit(2).setSelection(3) }
+        show { input(2, 8, "s3cret78", "hint", black, Ink.of(0xFF888888), 0, 1, true, 2, 0, 8) }
+        same(listOf("s3cret78", 3, null), main { edit(2).run { listOf(text.toString(), selectionStart, transformationMethod as? android.text.method.PasswordTransformationMethod) } })
+        // A password manager puts it in as if it was typed.
+        main { edit(1).autofill(android.view.autofill.AutofillValue.forText("ada")) }
+        heard("typed 1 1 ada")
     },
 
     "new colours are drawn without a layout" to {

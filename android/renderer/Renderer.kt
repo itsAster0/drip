@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Color
 import android.os.Build
 import android.view.View
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -30,7 +31,7 @@ class Renderer(
     private val texts = Texts(activity, colours)
     private val measuring = Measuring(texts)
     private val tree = Tree(texts, phones.keys)
-    private val screen = Screen(activity, tree.window, texts, colours, phones, fetched, deliver)
+    private val screen = Screen(activity, tree.window, texts, colours, phones, fetched, deliver, ::bars)
 
     /** The window, which is node 0. */
     val view: View get() = screen.root
@@ -58,6 +59,21 @@ class Renderer(
             val back = OnBackInvokedCallback(::back)
             activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
             forget = { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back) }
+        }
+    }
+
+    /** Dark letters in Android's bars on a light page. */
+    private fun bars(light: Boolean) {
+        val window = activity.window
+        if (Build.VERSION.SDK_INT >= 30) {
+            val both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (light) both else 0, both)
+            return
+        }
+        @Suppress("DEPRECATION")
+        window.decorView.run {
+            val both = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            systemUiVisibility = if (light) systemUiVisibility or both else systemUiVisibility and both.inv()
         }
     }
 

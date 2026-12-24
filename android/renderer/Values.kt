@@ -215,7 +215,20 @@ internal data class Form(
     val kind: Int,
     val lines: Int,
     val on: Boolean,
-)
+    val purpose: Int,
+    val bits: Int,
+    val most: Int,
+    val enter: Int,
+) {
+    val hidden get() = bits and 1 != 0
+    /** The keyboard corrects nothing and learns nothing. */
+    val exact get() = bits and 3 != 0
+    val capitals get() = bits and 4 != 0
+
+    /** What makes a difference for the keyboard. */
+    fun typesLike(other: Form) = kind == other.kind && (lines == 1) == (other.lines == 1) && bits == other.bits &&
+        enter == other.enter && purpose == other.purpose
+}
 
 internal class Picture(val source: String, val fit: Int, val tint: Long)
 
@@ -230,6 +243,8 @@ internal class Says(val role: Int, val state: Int, val label: String, val value:
         const val HIDDEN = 16
         /** It lies over the screen, so nothing behind it can be reached. */
         const val OVER = 32
+        /** A screen reader says it when it changes. */
+        const val LIVE = 64
     }
 }
 

@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
+import android.view.autofill.AutofillManager
 import android.view.inputmethod.InputMethodManager
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -28,6 +29,7 @@ internal class Screen(
     val phones: Map<String, PhoneMaker>,
     fetched: (String) -> InputStream?,
     deliver: (ByteBuffer) -> Unit,
+    private val light: (Boolean) -> Unit,
 ) {
     val events = Events(deliver)
 
@@ -61,6 +63,7 @@ internal class Screen(
     private val unsettled = LinkedHashSet<View>()
     private var focus: Node? = null
     private var focusAsked = false
+    private var signedIn = false
 
     /** To where reading goes. */
     var direction = context.resources.configuration.layoutDirection
@@ -98,6 +101,11 @@ internal class Screen(
         for (i in changes.indices) show(changes[i])
         for (view in unsettled) if (view is ScrollPart) view.settle() else (view as ImagePart).settle()
         unsettled.clear()
+        if (signedIn) {
+            // The page with the password is gone, so a password manager can ask whether to keep it.
+            signedIn = false
+            context.getSystemService(AutofillManager::class.java)?.commit()
+        }
         if (focusAsked) {
             focusAsked = false
             giveFocus()
@@ -157,6 +165,7 @@ internal class Screen(
                 colours.swap(change.value as IntArray)
                 recolour(root)
             }
+            LIGHT -> light(change.flag)
             FOCUS -> {
                 focus = node
                 focusAsked = true
@@ -193,6 +202,7 @@ internal class Screen(
             scrolled -= view
             flying -= view
         }
+        if (view is InputPart && view.signsIn) signedIn = true
         // Fields, pictures and scroll boxes keep too much of their own to be worth it, and there are few of them.
         if (view is BoxPart && boxes.size < SPARE) boxes += view
         if (view is TextPart && words.size < SPARE) words += view
@@ -384,11 +394,23 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         super.addChildrenForAccessibility(children)
         val over = over ?: return
         val first = indexOfChild(over)
-        children.removeAll { part ->
-            var step = part
-            while (step.parent !== this) step = step.parent as? View ?: return@removeAll false
-            indexOfChild(step) < first
-        }
+        children.removeAll { behind(it, first) }
+    }
+
+    /** Neither does the Tab key. */
+    override fun addFocusables(views: ArrayList<View>, direction: Int, mode: Int) {
+        super.addFocusables(views, direction, mode)
+        // This one only has the focus when nothing else does. Others only keep a tap from what is behind them, or give it to a field.
+        views.removeAll { it === this || Access.eats(it) || Access.holdsField(it) }
+        val over = over ?: return
+        val first = indexOfChild(over)
+        views.removeAll { behind(it, first) }
+    }
+
+    private fun behind(part: View, first: Int): Boolean {
+        var step = part
+        while (step.parent !== this) step = step.parent as? View ?: return false
+        return indexOfChild(step) < first
     }
 
     override fun onMeasure(width: Int, height: Int) =

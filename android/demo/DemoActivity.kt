@@ -3,11 +3,9 @@ package drip.demo
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
-import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.Window
-import android.view.WindowInsetsController
 import android.view.WindowManager
 import drip.app.Plugins
 import drip.engine.Engine
@@ -68,7 +66,6 @@ class DemoActivity : Activity(), Phone {
         val app = intent.getStringExtra("app") ?: "demo"
         if (old == null) engine.start(assets.open(app).use { it.readBytes() }, this) else engine.attach(this)
         renderer.open()
-        bars(resources.configuration)
         if (started) engine.active()
     }
 
@@ -123,19 +120,6 @@ class DemoActivity : Activity(), Phone {
         started = false
         if (!left && !isChangingConfigurations) engine.background()
         super.onStop()
-    }
-
-    override fun onConfigurationChanged(configuration: Configuration) {
-        super.onConfigurationChanged(configuration)
-        if (!left) bars(configuration)
-    }
-
-    /** Dark letters in Android's bars on a light page. */
-    private fun bars(configuration: Configuration) {
-        if (Build.VERSION.SDK_INT < 30) return
-        val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        val dark = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
     }
 
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION", "GestureBackNavigation")

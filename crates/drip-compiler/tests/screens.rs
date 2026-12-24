@@ -4,7 +4,9 @@ use drip_code::Bug;
 use drip_code::border::{APP, Interpreter, Value};
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, build_to_run, check};
-use drip_engine::layout::{Along, Changes, Content, Shown, WINDOW, hears};
+use drip_engine::layout::{
+    Along, Changes, Content, Enter, InputKind, Purpose, Shown, WINDOW, hears,
+};
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
@@ -1185,6 +1187,45 @@ fn a_dialog_lies_over_the_screen() {
     assert!(!phone.has("Really?"));
 }
 
+#[test]
+fn a_field_says_what_it_is_for() {
+    let phone = Phone::new(
+        r#"
+        state name = ""
+        fn go_in() { name = "in" }
+        screen Home() {
+          input(value: name, hint: "Name", purpose: .UserName) { new => name = new }
+          input(value: name, hint: "Password", secret: true, purpose: .Password, submit: go_in) { new => name = new }
+          input(value: name, hint: "Pin", keyboard: .Number, secret: true, most: 4, enter: .Go, submit: go_in) { new => name = new }
+          input(value: name, hint: "Message", capitals: true, corrects: false) { new => name = new }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let fields = phone.window.screen.nodes.values();
+    let mut fields: Vec<_> = fields
+        .filter_map(|it| match &it.content {
+            Some(Content::Input(input)) => Some((it.place[1], input.clone())),
+            _ => None,
+        })
+        .collect();
+    fields.sort_by_key(|it| it.0);
+    let of: Vec<_> = fields
+        .iter()
+        .map(|(_, it)| (it.kind, it.purpose, it.bits, it.most, it.enter))
+        .collect();
+    // The keyboard learns no name and no password. A field with a `submit` doesn't lead to the next one.
+    assert_eq!(
+        of,
+        [
+            (InputKind::Text, Purpose::UserName, 2, 0, Enter::Auto),
+            (InputKind::Text, Purpose::Password, 3, 0, Enter::Done),
+            (InputKind::Number, Purpose::Any, 1, 4, Enter::Go),
+            (InputKind::Text, Purpose::Any, 6, 0, Enter::Auto),
+        ]
+    );
+}
+
 const MOVES: &str = r#"
 state count = 0
 state at = 0
@@ -1271,7 +1312,8 @@ fn a_pager_says_where_it_is() {
     let drawn = phone.live.views.drawn;
     rests(&mut phone, "Page 10", 2);
     assert!(phone.has("at 2"));
-    assert_eq!(phone.live.views.drawn, drawn + 1);
+    // The screen that has the number, and the pager that gets it.
+    assert_eq!(phone.live.views.drawn, drawn + 2);
     // Drawing something else leaves it there.
     phone.press("More", "");
     assert!(phone.has("at 2"));

@@ -243,6 +243,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         let tree = self.views.tree.as_mut().expect("drawing gave it back");
         tree.set_colors(self.views.looks.colors());
+        tree.set_light(self.views.looks.is_light());
         tree.set_now(self.sources.now);
         let bytes = good.and_then(|()| tree.present(measure));
         if std::mem::take(&mut self.views.left) {

@@ -1164,6 +1164,10 @@ fn random_content(rng: &mut Rng) -> Content {
             value: "typed words".into(),
             hint: "hint".into(),
             lines: rng.below(3) as u16,
+            purpose: rng.pick(&[Purpose::Any, Purpose::Code]),
+            bits: rng.below(8) as u8,
+            most: rng.below(9) as u16,
+            enter: rng.pick(&[Enter::Auto, Enter::Send]),
             ..Input::default()
         }),
         2 => Content::Phone {
@@ -2384,9 +2388,11 @@ fn the_screen_as_text() {
     };
     tree.set_says(card, Some(says)).unwrap();
     put_text(&mut tree, card, "Save \"it\"");
-    let field = |kind, value: &str| {
+    let field = |kind, purpose, bits, value: &str| {
         Content::Input(Input {
             kind,
+            purpose,
+            bits,
             value: value.into(),
             hint: "Hint".into(),
             lines: 1,
@@ -2397,13 +2403,13 @@ fn the_screen_as_text() {
     let first = put_leaf(
         &mut tree,
         list,
-        field(InputKind::Email, "a@b"),
+        field(InputKind::Email, Purpose::UserName, 0, "a@b"),
         Values::default(),
     );
     put_leaf(
         &mut tree,
         list,
-        field(InputKind::Password, "secret"),
+        field(InputKind::Text, Purpose::Password, Input::HIDDEN, "secret"),
         Values::default(),
     );
     tree.set_focus(first).unwrap();
@@ -2416,8 +2422,8 @@ fn the_screen_as_text() {
   scroll 0,0 300x400 down inside=300x400 at=0,0 hears=scrolling
     box 0,0 300x40 fill=#ff00ff00 corners=8 opacity=0.5 hears=tap,long role=button disabled says=\"Save it\"
       text 10,10 280x20 \"Save \\\"it\\\"\" size=16
-    input 0,40 300x20 \"a@b\" hint=\"Hint\" kind=email focus
-    input 0,60 300x20 (a password) hint=\"Hint\" kind=password
+    input 0,40 300x20 \"a@b\" hint=\"Hint\" kind=email for=username focus
+    input 0,60 300x20 (a password) hint=\"Hint\" for=password
 "
     );
 }

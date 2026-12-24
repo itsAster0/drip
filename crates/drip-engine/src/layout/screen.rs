@@ -35,6 +35,8 @@ pub struct Screen {
     pub colors: Vec<u32>,
     pub motions: Vec<Motion>,
     pub focus: Id,
+    /// Whether the page is light.
+    pub light: Option<bool>,
     /// The names of the views that plugins bring. `None` allows all.
     pub phones: Option<Vec<String>>,
     /// How many changes were read, over all blocks.
@@ -56,6 +58,7 @@ impl Screen {
             colors: Vec::new(),
             motions: Vec::new(),
             focus: WINDOW,
+            light: None,
             phones: None,
             changes: 0,
         }
@@ -300,6 +303,7 @@ impl Screen {
                 node.says = Wire::get(r)?;
             }
             change::COLORS => self.colors = get_short(r)?,
+            change::LIGHT => self.light = Some(bool::get(r)?),
             change::MOTIONS => self.motions = get_short(r)?,
             change::FOCUS => {
                 self.node(r, &[])?;

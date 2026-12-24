@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -15,6 +16,7 @@ import android.widget.EdgeEffect
 import android.widget.OverScroller
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.sign
 
 /**
  * Scrolls one way, with the physics and the edges of Android's own `ScrollView`. Scroll boxes inside each other, and views
@@ -320,6 +322,29 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         }
         return true
     }
+
+    /** A mouse wheel, or two fingers on a touchpad. What this box can't use goes to the one around it. */
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked != MotionEvent.ACTION_SCROLL) return super.onGenericMotionEvent(event)
+        // With the shift key a wheel goes sideways, as everywhere.
+        val shift = event.metaState and KeyEvent.META_SHIFT_ON != 0
+        val sideways = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+        val turned = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+        val by = if (!across) (if (shift) 0f else -turned) else if (sideways != 0f) sideways else if (shift) -turned else 0f
+        if (by == 0f) return super.onGenericMotionEvent(event)
+        if (places.isNotEmpty()) {
+            val before = at
+            // One page for each turn, and none while it's on its way.
+            return snap.on || rests(by.sign * (slowest + 1f)) && at != before
+        }
+        val was = offset
+        snap.stop()
+        scroller.abortAnimation()
+        move(was + Math.round(by * wheel))
+        return offset != was
+    }
+
+    private val wheel = ViewConfiguration.get(context).run { if (across) scaledHorizontalScrollFactor else scaledVerticalScrollFactor }
 
     private fun otherFinger(event: MotionEvent) {
         if (event.getPointerId(event.actionIndex) != finger) return

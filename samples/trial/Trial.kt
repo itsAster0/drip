@@ -2,12 +2,9 @@ package drip.trial
 
 import android.app.Activity
 import android.content.Intent
-import android.content.res.Configuration
-import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.Window
-import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -102,7 +99,6 @@ class AppActivity : Activity(), Phone {
         renderer = Renderer(this, plugins.phones()) { event -> engine.deliver(event) }
         engine.start(assets.open(app).use { it.readBytes() }, this)
         renderer.open()
-        bars(resources.configuration)
     }
 
     override fun present(changes: ByteBuffer) = renderer.present(changes)
@@ -133,18 +129,6 @@ class AppActivity : Activity(), Phone {
     override fun onStop() {
         engine.background()
         super.onStop()
-    }
-
-    override fun onConfigurationChanged(configuration: Configuration) {
-        super.onConfigurationChanged(configuration)
-        bars(configuration)
-    }
-
-    private fun bars(configuration: Configuration) {
-        if (Build.VERSION.SDK_INT < 30) return
-        val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        val dark = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
     }
 
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION", "GestureBackNavigation")

@@ -44,6 +44,7 @@ internal class Access(private val view: View, private val screen: Screen) {
             before = null
             if (Build.VERSION.SDK_INT >= 28 && old!!.has(Says.OVER)) view.accessibilityPaneTitle = null
         }
+        view.accessibilityLiveRegion = if (new?.has(Says.LIVE) == true) View.ACCESSIBILITY_LIVE_REGION_POLITE else View.ACCESSIBILITY_LIVE_REGION_NONE
         // These two tell the screen reader by themselves when they change.
         view.contentDescription = new?.label?.ifEmpty { null }
         if (Build.VERSION.SDK_INT >= 30) view.stateDescription = new?.value?.ifEmpty { null }
@@ -171,7 +172,7 @@ internal class Access(private val view: View, private val screen: Screen) {
         return null
     }
 
-    private companion object {
+    companion object {
         /** As much of its width as Android's own slider moves. */
         const val STEP = 0.05f
 

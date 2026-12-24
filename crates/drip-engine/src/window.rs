@@ -1,7 +1,7 @@
 //! The window of a test: it shows what a phone would, with letters of a fixed size, and taps what a person would find there.
 
 use crate::layout::{
-    Content, Id, InputKind, Measure, Mistake, Paragraph, Screen, Shown, WINDOW, hears,
+    Content, Id, Measure, Mistake, Paragraph, Screen, Shown, WINDOW, hears,
     read_questions, write_answers,
 };
 
@@ -293,7 +293,7 @@ fn text(node: &Shown) -> Option<String> {
     match node.content.as_ref()? {
         Content::Text(paragraph) => Some(paragraph.pieces.iter().map(|it| &*it.text).collect()),
         Content::Input(input) if input.value.is_empty() => Some(input.hint.clone()),
-        Content::Input(input) if input.kind == InputKind::Password => None,
+        Content::Input(input) if input.is_hidden() => None,
         Content::Input(input) => Some(input.value.clone()),
         _ => None,
     }

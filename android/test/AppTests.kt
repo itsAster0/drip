@@ -109,6 +109,12 @@ private fun World.kit(name: String) {
     whole()
     press("Save")
     shows("Saved")
+    same(1, spoken().count { it.contentDescription == "Saved" && it.liveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE }, "a toast that is said")
+    if (android.os.Build.VERSION.SDK_INT >= 30) {
+        val dark = name.contains("dark")
+        val letters = main { activity.window.insetsController!!.systemBarsAppearance and android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS }
+        same(!dark, letters != 0, "dark letters in the phone's bar")
+    }
     shot("$name-2")
     press("Shapes")
     shows("Good news")
@@ -320,6 +326,58 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         up(500, title + 500)
         until("the end of the sheet") { renderer.view.words().none { it == "A sheet" } }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "kit: the Tab key goes to each control, and Enter presses it" to {
+        shows("The kit")
+        val seen = ArrayList<String>()
+        fun focused() = main { renderer.view.findFocus() as? BoxPart }
+        while (seen.size < 12 && seen.lastOrNull() != "How loud") {
+            key(KeyEvent.KEYCODE_TAB)
+            settle()
+            val part = focused()
+            if (part == null) {
+                check(main { renderer.view.findFocus() is EditText }) { "nothing has the focus after $seen" }
+                seen += "a field"
+                continue
+            }
+            seen += main { part.contentDescription ?: part.words().joinToString(" ") }.toString()
+            if (seen.last() == "Loud alarms") {
+                key(KeyEvent.KEYCODE_ENTER)
+                until("the switch") { said("kit-keys").any { it.startsWith("Switch \"Loud alarms\"") && it.endsWith(" on") } }
+                shot("kit-keys")
+            }
+        }
+        // The one that is off is left out.
+        same(listOf("Loud alarms", "I agree to the terms of the library", "Only small ones", "Small", "Medium", "Large", "How loud"), seen, "the stops")
+        repeat(3) { key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        until("the slider") { focused()?.stateDescription != "50%" }
+        press("People")
+        press("Dialog")
+        shows("Delete it?")
+        repeat(5) {
+            key(KeyEvent.KEYCODE_TAB)
+            settle()
+            check(main { focused()?.words() } in listOf(listOf("Keep"), listOf("Delete"))) { "${main { focused()?.words() }} is behind the dialog" }
+        }
+    },
+
+    "moves: a mouse wheel scrolls, and turns a page" to {
+        val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { !it.sideways } }
+        val pager = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { it.sideways } }
+        fun middle(view: View) = main { IntArray(2).also(view::getLocationInWindow).let { it[0] + view.width / 2 to it[1] + view.height / 2 } }
+        val (x, y) = middle(list)
+        wheel(x, y, down = 2f)
+        until("the lines") { list.scrollY > 50 }
+        wheel(x, y, down = -5f)
+        until("the first line") { list.scrollY == 0 }
+        val (across, at) = middle(pager)
+        wheel(across, at, sideways = 1f)
+        until("the second page") { pager.scrollX == pager.width }
+        shows("page 1")
+        // A wheel that goes down isn't for a pager.
+        wheel(across, at, down = 1f)
+        same(pager.width, main { pager.scrollX })
     },
 
     "attendance: courses come, a card opens, and back returns" to {

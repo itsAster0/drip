@@ -26,6 +26,7 @@ pub(super) mod change {
     pub const SCROLL_BY: u8 = 18;
     pub const FOLLOW: u8 = 19;
     pub const REST: u8 = 20;
+    pub const LIGHT: u8 = 21;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -54,6 +55,12 @@ impl Tree {
         if self.motions.take_changed() || bare && !self.motions.now.is_empty() {
             change::MOTIONS.put(&mut out);
             put_short(&self.motions.now, &mut out);
+        }
+        if let Some(light) = self.light.now
+            && (self.light.take_changed() || bare)
+        {
+            change::LIGHT.put(&mut out);
+            light.put(&mut out);
         }
         // Everything that stays is in its new place before the old ones go. So nothing goes that is still needed.
         let mut left_over = std::mem::take(&mut self.room.left_over);

@@ -18,8 +18,8 @@ pub use moves::{Along, Changes, Follow, Places, Rest};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
-    Color, DragState, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph, Piece,
-    Pressed, Role, Says, Shape, Step, Style, TextAlign, Window,
+    Color, DragState, Enter, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph, Piece,
+    Pressed, Purpose, Role, Says, Shape, Step, Style, TextAlign, Window,
 };
 
 use solve::{Span, X, Y};
@@ -184,7 +184,7 @@ impl Content {
         match self {
             Content::Text(paragraph) => Some(paragraph.clone()),
             Content::Input(input) => {
-                let one_line = input.lines == 1 || input.kind == InputKind::Password;
+                let one_line = input.lines == 1 || input.is_hidden();
                 let text = if one_line || input.value.is_empty() {
                     &input.hint
                 } else {
@@ -361,6 +361,8 @@ pub struct Tree {
     colors_used: usize,
     colors_sent: usize,
     motions: Field<Vec<Motion>>,
+    /// Whether the page is light, for the letters of the phone's own bars. Not known before the first theme.
+    light: Field<Option<bool>>,
     /// The renderer has begun again and has no tables.
     bare: bool,
     focus: Option<Id>,
@@ -489,6 +491,7 @@ impl Tree {
             colors_used: 0,
             colors_sent: 0,
             motions: Field::new(Vec::new()),
+            light: Field::new(None),
             bare: false,
             focus: None,
             typing: None,
@@ -1064,6 +1067,10 @@ impl Tree {
                 now.extend(colors);
             });
         }
+    }
+
+    pub fn set_light(&mut self, light: bool) {
+        self.light.set(Some(light));
     }
 
     /// The next block that `present` gives can have the room of this one.

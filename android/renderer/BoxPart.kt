@@ -9,10 +9,12 @@ import android.graphics.Path
 import android.graphics.Shader
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -303,6 +305,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     fun hears(bits: Int) {
         isClickable = bits and TAP != 0
         isLongClickable = bits and LONG != 0
+        // The other button of a mouse.
+        isContextClickable = isLongClickable
         // Without this, a box that stops hearing under a finger would never let go.
         if (!isClickable && !isLongClickable) isPressed = false
         val axes = bits and (DRAG_ACROSS or DRAG_DOWN)
@@ -313,6 +317,22 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             resting?.let { drag?.rest(it) }
         }
         drag?.afterScrolls = bits and AFTER_SCROLLS != 0
+        // The Tab key stops here.
+        isFocusable = isClickable || slides
+    }
+
+    override fun performContextClick() = performLongClick()
+    override fun performContextClick(x: Float, y: Float) = performLongClick()
+
+    /** A slider under the keyboard. Enter and the space bar are Android's own, as is going from part to part. */
+    override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        val way = when (code) {
+            KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+            KeyEvent.KEYCODE_DPAD_LEFT -> -1
+            else -> 0
+        } * if (layoutDirection == LAYOUT_DIRECTION_RTL) -1 else 1
+        val action = if (way > 0) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        return way != 0 && access.act(action) || super.onKeyDown(code, event)
     }
 
     private var resting: Rest? = null

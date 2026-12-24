@@ -1051,14 +1051,24 @@ pub view canvas() { }
 /// A native view of a plugin, only for that plugin. `name` is its class, and the view decides what `data` means.
 pub view phone(name: text, data: text = "") { }
 pub enum Keyboard { Text, Number, Email, Phone, Web }
+/// What a field is for. A password manager fills in the first three, and the phone a code from a message.
+pub enum Purpose { Any, UserName, Password, NewPassword, Code }
+/// What the enter key says. `.Auto` and `.Next` go to the next field when there is one, unless the field has a `submit`.
+pub enum Enter { Auto, Next, Done, Go, Search, Send }
 fn nothing() { return }
 /// A field to type into. `submit` runs when the enter key is pressed, and without it that key closes the keyboard. With `autofocus` the
-/// keyboard is there right away. When the block of the field is over, it shows `value` again.
+/// keyboard is there right away. When the block of the field is over, it shows `value` again. `secret` hides what is typed, and can change while
+/// someone types. No more letters than `most` fit.
 pub view input(
   value: private text
   keyboard: Keyboard = .Text
   hint: text = ""
   secret: bool = false
+  purpose: Purpose = .Any
+  most: int = 0
+  corrects: bool = true
+  capitals: bool = false
+  enter: Enter = .Auto
   disabled: bool = false
   autofocus: bool = false
   submit: () -> nil = nothing
@@ -1082,8 +1092,9 @@ pub view icon(name: text, about: text = "") { }
 /// What something is to a screen reader.
 pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Slider, Tab, Progress }
 /// Says what the part around it is. When that is `on` or `disabled`, the looks for `selected` and `disabled` count for it and for all
-/// that is inside. A disabled one takes no taps. A screen reader leaves out what is `.None`.
-pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false) { }
+/// that is inside. A disabled one takes no taps. A screen reader leaves out what is `.None`. One that is `live` is said when it comes and each time
+/// it changes, wherever the reader is.
+pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false, live: bool = false) { }
 // Its body lies over the whole screen. A tap next to it and the phone's back call `close`.
 view above(close: () -> nil, body: view) { }
 // A finger that moves across the part around it changes the value. How far it went counts and not where it began, so a touch alone
@@ -1287,7 +1298,12 @@ pub view sheet(open: bool, close: () -> nil, body: view) {
 }
 pub view tooltip(about: text, body: view) { }
 
-view toast_shown(message: text) { row(.toast) { text(message) } }
+view toast_shown(message: text) {
+  row(.toast) {
+    says(.None, message, live: true)
+    text(message)
+  }
+}
 
 /// Makes the part around it react to a tap.
 pub view tap(run: () -> nil) { }
