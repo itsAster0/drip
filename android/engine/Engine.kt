@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.util.Log
 import android.view.Choreographer
 import drip.plugin.Outlet
 import drip.plugin.Plugins
@@ -134,6 +135,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         for (part in folders + made.encodeToByteArray() + (updates?.parts() ?: emptyList())) parts.part(part)
         plugins?.app?.outlet = this
         try {
+            plugins?.begins()
             run(number, direct(module), parts.take().slice(), updates)
         } finally {
             plugins?.ended()
@@ -230,7 +232,13 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             return answer(call, listOf(it))
         }
         if (plugins?.asked(call, effect, Slots(inputs.toMutableList())) == true) return
-        if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
+        when (effect) {
+            // Told also when no plugin wants them. A bug came to `trouble` already.
+            "Log.said" -> Log.i("drip", inputs[0] as String)
+            "Log.took" -> Log.i("drip", "${inputs[0]} took ${inputs[1]} ms")
+            "Bugs.found" -> {}
+            else -> if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
+        }
     }
 
     @Suppress("unused")

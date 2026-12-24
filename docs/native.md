@@ -158,10 +158,41 @@ class Map(app: App) : PhoneView {
   The view itself has to do without until the user has [allowed it](design.md#asking-the-user).
 - `data` is one text, and the plugin decides what is in it. What the user does in the view comes back through an `on` event of an effect.
 
+## The log and bugs
+
+```
+answer Bugs {
+  found(bug: text, release: text) { reports.push(Report { bug, release }) }
+}
+```
+
+The language has two effects that no script calls. An app says who answers them, as for any other effect:
+
+| Effect | When it's told | Who can answer |
+|---|---|---|
+| `Log.said(message)`, `Log.took(name, time)` | At each `log`, and at the end of each `span` | Native code |
+| `Bugs.found(bug, release)` | At a bug of a script | Native code, or Drip |
+
+- **`bug` is what it was and where**, such as `Range 3:7 0:2`. `release` is `3-1f0c`, the name of the file for `drip bug release/sent/3-1f0c.lines`, and
+  empty in an app without releases.
+- **Nothing in it is private.** The text has only the kind of the bug and [numbers of places](release.md#the-line-of-a-bug): no value at all, so
+  nothing that is `private` and nothing that somebody typed into a form. The build refuses private values in `log` and `span`, also when a text is made from one.
+  Other values in a `log` are up to whoever wrote it, so a plugin that sends the log away should say so.
+- **Each different bug is told once** until the app starts again. So a bug in the answer can't call the answer for ever, and one in every frame
+  doesn't fill a server. How often it came isn't told. `Phone.trouble` still hears of each, for the log of the developer.
+- **An answer in Drip is an event of its own**, one after the other. It can change state, pause and fail like the answer of any effect without `->`.
+- **After a bug that leaves no screen the engine ends**, and with it an answer in Drip that waits. So it should put the report in a `saved` first,
+  and send it at the next start. A native answer goes on in threads of its own.
+- **A native answer to one of the two is made before the first event**, and not when it's first needed. So it can send what the last start
+  left behind, although no script runs.
+- Without an answer `log` and `span` go to Android's log with the tag `drip`, and bugs only to `Phone.trouble`.
+- More than 1,000 lines of `log` and `span` in one go are left out, and `trouble` says how many.
+- An exception in a plugin and an engine that fails are no bugs of a script. They go to `Phone.trouble` and `Phone.failed`, because the answer might be
+  what failed.
+- `drip run` and `drip test` don't call the answers. A test calls the function that the answer uses.
+
 ## What comes later fits in here
 
-- **`log`, and reports of bugs:** both are only told. Their plugins in Kotlin are made before the first event, so a report can be sent
-  when no script runs. That is the one thing they need that isn't here yet.
 - **`timeout`** ends a call like any other cancel, so plugins have nothing to do for it.
 - **`Language.fill`** gives a list of texts for a list of texts, which is an ordinary function with `T!`.
 - **An engine without a screen**, for jobs: `app.activity` is `null` there. A plugin that needs a screen fails with `.Denied`.
@@ -179,4 +210,7 @@ class Map(app: App) : PhoneView {
 | How values lie next to each other belongs to the version of the code | An app with older native code refuses a newer module. So a change of the layout needs a new version |
 | `on` for an event that nobody sends stops the build | It would never come, and nobody would hear why |
 | Failures only with `Error` | Every plugin for an effect then fails for the same reasons |
+| `Log` can't be answered in Drip | Lines come in the middle of drawing and in first values, where nothing else may run. Each would be an event, and an answer that shows its state in a view with a `log` would never end |
+| Each bug is told once in a start | It ends every circle without a rule about what an answer may call, and a report twice says nothing new |
+| `Bugs` gives a text and no list of callers | It's what `drip bug` reads. The lines of the source aren't on the phone, and shouldn't be |
 | `drip native` is a command of its own | A build of an app without native plugins doesn't need it |

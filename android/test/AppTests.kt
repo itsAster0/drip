@@ -15,6 +15,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import plugin.hears.Heard
 import plugin.stand_in.Vtop
 
 /** The folder that `tools/android-test` copies from. */
@@ -25,7 +26,10 @@ internal fun World.shot(name: String) {
     settle()
     // With the bars and the keyboard, as a person sees it. They come in with a motion.
     Thread.sleep(400)
-    File(shots(), "$name.png").outputStream().use { runner.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    // Android gives none when it is too busy.
+    val picture = (1..5).firstNotNullOfOrNull { if (it > 1) Thread.sleep(500); runner.uiAutomation.takeScreenshot() }
+    check(picture != null) { "Android gave no picture for $name" }
+    File(shots(), "$name.png").outputStream().use { picture!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
 }
 
 /** What a screen reader stops at, one line for each, next to the pictures. */
@@ -243,6 +247,10 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shot("failed")
         check(spoken().any { it.className == "android.widget.Button" && it.text?.toString()?.lowercase() == "try again" }) { "no button" }
         check(DemoActivity.troubles.any { "the app has no screen after a bug Range" in it }) { "${DemoActivity.troubles}" }
+        // The plugin was there before the first event, and heard of all in its order.
+        val heard = Heard.all.toList().run { drop(lastIndexOf("ready")) }
+        same(listOf("ready", "said start 1", "the wait took true"), heard.dropLast(1), "$heard")
+        check(Regex("bug Range( \\d+:\\d+)+ in \"\"").matches(heard.last())) { heard.last() }
         // In an app of a developer it says more.
         same(null, main { page().firstOrNull { it is TextView && "Range" in it.text } })
         main { part("Try again")!!.performClick() }
@@ -747,6 +755,8 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         // On the main thread, as `until` calls it.
         fun note() = renderer.view.parts().filterIsInstance<TextView>().firstOrNull { it.text.startsWith("note ") }
         until("the note") { note()?.text == "note 1" }
+        // It can still move, when the bars of the phone come in.
+        settle()
         val place = IntArray(2)
         val note = main { note()!! }
         main { note.getLocationInWindow(place) }

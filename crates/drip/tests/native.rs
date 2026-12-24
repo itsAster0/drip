@@ -303,4 +303,12 @@ fn an_app_runs_with_its_plugin_in_rust() {
     assert!(ran.status.success() && said.contains("1 passed"), "{said}");
     // The developer hears of the plugin's bug, and the script only that something went wrong.
     assert!(said.contains("All.breaks"), "{said}");
+    let log = "the log is ready\nsaid in the log\nthe wait took true\n";
+    let heard = |line: &&str| log.lines().any(|it| it == *line);
+    let heard: String = said
+        .lines()
+        .filter(heard)
+        .map(|it| format!("{it}\n"))
+        .collect();
+    assert_eq!(heard, log, "{said}");
 }

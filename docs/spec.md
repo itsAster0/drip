@@ -373,7 +373,7 @@ if let note = item.note { text(note) }        // in a view
   `fail("Couldn't load your marks")`, builds with a warning there, because it loses the kind.
 - **An error is expected**, such as no network, and has to be handled.
 - **A bug is a mistake in the code**, such as `xs[99]`. It stops that event, undoes the state it changed
-  since its last pause and reports the line.
+  since its last pause and reports the line. An app can [hear of it](native.md#the-log-and-bugs) with `answer Bugs`.
 
 ### Kinds of errors
 
@@ -819,7 +819,8 @@ account.balance = left                   // warning: worked out before the pause
 - `if has Camera.scan { } else { }` checks for it. Without one of these two, the build fails when a
   supported engine lacks the feature. `if has maps.map { }` does the same for a view of a plugin that shows a
   [native one](native.md#native-views).
-- The language brings only `App`, `Clock` and `Random`, and `Permission` and `Reason` for [what the user has to allow](design.md#asking-the-user). `Http`, `Camera` and the rest come from [plugins](#plugins).
+- The language brings only `App`, `Clock` and `Random`, `Permission` and `Reason` for [what the user has to allow](design.md#asking-the-user), and
+  `Log` and `Bugs` for [what the developer wants to hear](native.md#the-log-and-bugs). `Http`, `Camera` and the rest come from [plugins](#plugins).
 
 ## Plugins
 
@@ -1004,7 +1005,8 @@ span("read page") { parse(page) }
 - `log("text")` says something to whoever builds the app, and `span("name") { }` how long its block took, with the time it waited.
 - Both work everywhere, also while drawing and in the first value of a state. They are no pause and change nothing.
 - **What was said stays**, also when the event ends with a bug or `else undo`. A `span` ends with its task.
-- Neither takes a private value. For now both go to the console of `drip`.
+- Neither takes a private value. `drip` shows both on its console, and a phone in Android's log, unless a plugin
+  [answers `Log`](native.md#the-log-and-bugs).
 
 ```
 test "old courses are fetched again" {

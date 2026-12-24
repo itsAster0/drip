@@ -324,6 +324,13 @@ fn groups<'n>(typed: &App, native: &'n Native) -> BTreeMap<usize, Group<'n>> {
     all
 }
 
+/// Whether its code is there before the first event. It may have to send what an earlier start of the app left behind, and that can't
+/// wait for the next bug.
+fn is_early(typed: &App, effect: &Effect) -> bool {
+    let decl = &typed.decls[effect.id];
+    typed.files[decl.file].from == From::Language && ["Bugs", "Log"].contains(&&*decl.name)
+}
+
 /// The names of the values of a case. One without a name gets one.
 fn names_of(case: &Case) -> Vec<String> {
     let many = case.1.len() > 1;

@@ -11,6 +11,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
+import plugin.hears.Heard
 
 /** What a server has after so many releases. `tools/apk` made them, and `android/demo/updates` has their sources. */
 private fun World.server(number: Int, change: (Want, ByteArray) -> ByteArray = { _, bytes -> bytes }) = { want: Want, piece: (Long, ByteArray, Int) -> Unit ->
@@ -131,6 +132,8 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         good("Two 1", 2)
         val bugs = DemoActivity.troubles.filter { "the app has no screen after a bug Range" in it }
         same(2, bugs.size, "tries of the broken release in ${DemoActivity.troubles}")
+        // `drip bug` finds the lines in the file with the name of the release.
+        same(2, Heard.all.count { Regex("bug Range( \\d+:\\d+)+ in \"3-\\w+\"").matches(it) }, "bugs of release 3 in ${Heard.all}")
         refuses("didn't work", server(3))
 
         // It shows nothing, so the user leaves.

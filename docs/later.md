@@ -203,7 +203,7 @@ plugin is one.** The engine only gets what a plugin can't do, and that is open t
 
 | Nr | Idea | Decision | What the public interface still needs |
 |---|---|---|---|
-| 1 | Logs and bugs | `log` and `span` belong to the language, because the build refuses private values there. Where they go is a plugin: `answer Log with ..`, `answer Bugs with ..` | `log` and `span` work, and go to the console of `drip`. Both effects follow in version 1 |
+| 1 | Logs and bugs | `log` and `span` belong to the language, because the build refuses private values there. Where they go is a plugin: `answer Log with ..`, `answer Bugs with ..` | Done, see [native.md](native.md#the-log-and-bugs) |
 | 2 | Translations over the air | A plugin, all in Drip | Nothing. `Language.fill` works. See below |
 | 3 | Policies for sources | **Works today**, as a function | Nothing |
 | 4 | A place for a whole scope | After version 1 | It can't be a plugin. An app has few `saved`, so writing it at each is clear enough until one shows otherwise |

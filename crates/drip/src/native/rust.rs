@@ -114,11 +114,31 @@ pub fn plugins(typed: &App, native: &Native, code: &Code) -> Result<String, Stri
     for (at, effect) in native.effects.iter().enumerate() {
         out += &format!("    answer{at}: Option<{}>,\n", class(effect));
     }
-    out += "}\n\nimpl Plugins {\n    pub fn new(app: ::drip_plugin::App) -> Self {\n        Plugins {\n            app,\n";
+    out += "}\n\nimpl Plugins {\n    pub fn new(app: ::drip_plugin::App) -> Self {\n        ";
+    let early = |it: &(usize, &_)| is_early(typed, it.1);
+    let early: Vec<_> = native.effects.iter().enumerate().filter(early).collect();
+    out += if early.is_empty() {
+        ""
+    } else {
+        "let mut all = "
+    };
+    out += "Plugins {\n            app,\n";
     for at in 0..native.effects.len() {
         out += &format!("            answer{at}: None,\n");
     }
-    out += "        }\n    }\n}\n\nimpl ::drip_plugin::Plugins for Plugins {\n    \
+    out += "        }";
+    for (at, effect) in &early {
+        let (name, class) = (&typed.decls[effect.id].name, class(effect));
+        out += &format!(
+            ";\n        let app = all.app.clone();\n        app.told({name:?}, || all.answer{at} = Some({class}::new(app.clone())))"
+        );
+    }
+    out += if early.is_empty() {
+        ""
+    } else {
+        ";\n        all"
+    };
+    out += "\n    }\n}\n\nimpl ::drip_plugin::Plugins for Plugins {\n    \
             #[allow(unused_variables, unused_mut, unreachable_code, clippy::match_single_binding)]\n    \
             fn asked(&mut self, call: u64, effect: &str, inputs: &[::drip_plugin::Value]) -> bool {\n        \
             let (app, mut from) = (self.app.clone(), ::drip_plugin::Slots(inputs));\n        match effect {\n";
