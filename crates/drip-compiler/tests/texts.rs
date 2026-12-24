@@ -386,6 +386,28 @@ fn the_message_of_an_error_is_translated_too() {
     assert_eq!(run(text, &[("de", german)]), "\"Es ist kein Geld mehr da\"");
 }
 
+/// The text of a rule is for people too, also one with a number in it, and when the field is private.
+#[test]
+fn the_text_of_a_rule_is_translated_too() {
+    let text = "let most = 4\n\
+        type Trip {\n  leave: int\n  back: int\n  people: int\n  pin: private text\n  \
+        rule back > leave, \"Come back after you leave\"\n  \
+        rule people <= most, tr(\"At most {most} people\", one: \"One at most\")\n  \
+        rule pin.len == 4, \"4 digits\"\n}\n\
+        fn trip(back: int, people: int, pin: private text) -> text {\n  \
+        let trip = Trip { leave: 1, back, people, pin } else err { return err.message }\n  \
+        return \"{trip.people}\"\n}\n\
+        fn main() -> [text] {\n  Language.use(\"de\")\n  \
+        return [trip(1, 1, \"1234\"), trip(2, 5, \"1234\"), trip(2, 1, \"1\"), trip(2, 1, \"1234\")]\n}";
+    let german = "Come back after you leave\n  = Komm nach der Abfahrt zurück\n\n\
+        At most {most} people\n  one = Höchstens einer\n  other = Höchstens {most} Leute\n\n\
+        4 digits\n  = 4 Ziffern\n";
+    assert_eq!(
+        run(text, &[("de", german)]),
+        "[\"Komm nach der Abfahrt zurück\", \"Höchstens 4 Leute\", \"4 Ziffern\", \"1\"]"
+    );
+}
+
 #[test]
 fn an_app_knows_its_languages() {
     let text = "fn main() -> [text] {\n  let first = Language.now()\n  Language.use(first)\n  \

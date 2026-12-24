@@ -548,6 +548,122 @@ app:2:19: E033: `id` is the `key` of `Item`, so it can't change
   2 | fn f(old: Item) { old.id = 2 }
     |                   ^^^^^^
   Fix: make another record: `Item { ..old, id: .. }`
+=== Records: a rule names a field
+--- good
+type Trip { leave: int, back: int, rule back > leave, "Come back after you leave" }
+--- bad
+type Trip { leave: int, back: int, rule 3 > 2, "Come back after you leave" }
+--- says
+app:1:36: E001: This rule names no field of `Trip`
+  1 | type Trip { leave: int, back: int, rule 3 > 2, "Come back after you leave" }
+    |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: name one, because the text of a rule is shown at the first field that it names
+=== Records: a rule has a text
+--- good
+type Trip { leave: int, back: int, rule back > leave, "Come back after you leave" }
+--- bad
+type Trip { leave: int, back: int, rule back > leave }
+--- says
+app:1:54: E001: A rule needs a text for people, which says what is wrong
+  1 | type Trip { leave: int, back: int, rule back > leave }
+    |                                                      ^
+  Fix: write it after the rule, as in `rule back > leave, "Come back after you leave"`
+=== Records: the text of a rule stands there
+--- good
+type Trip { leave: int, back: int, rule back > leave, "Come back after you leave" }
+--- bad
+let LATE = "Come back after you leave"
+type Trip { leave: int, back: int, rule back > leave, LATE }
+--- says
+app:2:55: E001: The text of a rule stands right there, so that it can be translated
+  2 | type Trip { leave: int, back: int, rule back > leave, LATE }
+    |                                                       ^^^^
+  Fix: write it between `"`, as in `rule back > leave, "Come back after you leave"`
+=== Records: a rule is a `bool`
+--- good
+type Trip { people: int, rule people > 0, "Nobody goes" }
+--- bad
+type Trip { people: int, rule people, "Nobody goes" }
+--- says
+app:1:31: E010: `people` is an `int`, but a rule is a `bool`
+  1 | type Trip { people: int, rule people, "Nobody goes" }
+    |                               ^^^^^^
+=== Records: a rule looks at the fields alone
+--- good
+type Trip { people: int, rule people <= 4, "Too many" }
+--- bad
+state most = 4
+type Trip { people: int, rule people <= most, "Too many" }
+--- says
+app:2:41: E055: `most` is state, so it can't be used in a rule
+  2 | type Trip { people: int, rule people <= most, "Too many" }
+    |                                         ^^^^
+  Fix: a rule is about the fields alone. Look at anything else where the record is made
+=== Records: a rule only works something out
+--- good
+type Trip { people: int, rule people <= 4, "Too many" }
+--- bad
+state asked = 0
+fn is_free(people: int) -> bool {
+  asked += 1
+  return people < 4
+}
+type Trip { people: int, rule is_free(people), "Too many" }
+--- says
+app:6:31: E053: `is_free` changes state, so it can't be used in a rule
+  6 | type Trip { people: int, rule is_free(people), "Too many" }
+    |                               ^^^^^^^^^^^^^^^
+  app:3:3: `is_free` changes state here, at `asked`
+  3 |   asked += 1
+    |   ^^^^^
+  Fix: a rule is about the fields alone. Look at anything else where the record is made
+=== Records: a type for any `T` has no rules
+--- good
+type Span { from: int, to: int, rule to > from, "Too early" }
+--- bad
+type Span<T> { from: int, to: int, what: T, rule to > from, "Too early" }
+--- says
+app:1:45: E001: A type for any `T` can't have rules
+  1 | type Span<T> { from: int, to: int, what: T, rule to > from, "Too early" }
+    |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: write a type for the one that you need, or look at it in a function that makes the record
+=== Records: one with rules can fail
+--- good
+type Span { from: int, to: int, rule to > from, "Too early" }
+fn f(to: int) -> Span! { Span { from: 1, to } }
+--- bad
+type Span { from: int, to: int, rule to > from, "Too early" }
+fn f(to: int) -> Span { Span { from: 1, to } }
+--- says
+app:2:25: E014: `Span` can fail, and nothing handles that
+  2 | fn f(to: int) -> Span { Span { from: 1, to } }
+    |                         ^^^^^^^^^^^^^^^^^^^^
+  Fix: write `else err { }` after it, as in `let x = f() else err { return }`, and say in the block what happens then
+=== Records: one with rules can't be a first value without a `let`
+--- good
+type Span { from: int, to: int, rule to > from, "Too early" }
+let FIRST = Span { from: 1, to: 2 }
+state span = FIRST
+--- bad
+type Span { from: int, to: int, rule to > from, "Too early" }
+state span = Span { from: 1, to: 2 }
+--- says
+app:2:14: E014: `Span` can fail, and nothing handles that
+  2 | state span = Span { from: 1, to: 2 }
+    |              ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: make it in a `let` of the file, where a broken rule is a mistake of the build, and use that here
+=== Records: the fields of one with rules can't be set
+--- good
+type Span { from: int, to: int, rule to > from, "Too early" }
+fn f(old: Span) -> Span! { Span { ..old, to: 9 } }
+--- bad
+type Span { from: int, to: int, rule to > from, "Too early" }
+fn f(old: Span) { old.to = 9 }
+--- says
+app:2:19: E036: `Span` has rules, so its fields can't be set
+  2 | fn f(old: Span) { old.to = 9 }
+    |                   ^^^^^^
+  Fix: make another record, which looks at them: `Span { ..old, to: .. }`
 === Records: one `key` at most
 --- good
 type Item { key id: int, count: int }
@@ -3709,6 +3825,24 @@ doors:2:20: E094: Native code can't get an `enum` that can be an error
   2 | pub effect Doors { last() -> Why? }
     |                    ^^^^
   Fix: take out the messages of its cases, or use `Error`
+=== Native code: it makes no record with rules
+--- good
+pub fn f() { }
+>>> doors plugin
+pub type Door { key id: int, wide: int, rule wide > 0, "Too narrow" }
+pub effect Doors { open(door: Door) -> nil! }
+answer Doors
+--- bad
+pub fn f() { }
+>>> doors plugin
+pub type Door { key id: int, wide: int, rule wide > 0, "Too narrow" }
+pub effect Doors { all() -> [Door]! }
+answer Doors
+--- says
+doors:2:20: E094: Native code can't make a record with rules, because only scripts look at them
+  2 | pub effect Doors { all() -> [Door]! }
+    |                    ^^^
+  Fix: let it give a `type` without the rules, and make this one from it
 === Native code: it fails only with `Error`
 --- good
 pub fn f() { }

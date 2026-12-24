@@ -1034,3 +1034,75 @@ fn fetch(id: Id) -> text! {
   if id.raw == 0 { fail("nothing") }
   return "fetched {id.raw}"
 }
+
+// = ["3 to 9 for 1", "!Come back after you leave", "!Nobody goes", "!More than 4 can't go", "3 to 5 for 1", "!Come back after you leave"]
+type Outing {
+  leave: int
+  back: int
+  people: int = 1
+  rule back > leave, "Come back after you leave"
+  rule people > 0, "Nobody goes"
+  rule people <= MOST, "More than {MOST} can't go"
+}
+let MOST = 4
+fn shown(it: Outing) -> text { "{it.leave} to {it.back} for {it.people}" }
+fn one(leave: int, back: int, people: int) -> text {
+  let it = Outing { leave, back, people } else err { return "!{err.message}" }
+  return shown(it)
+}
+// The first rule that is broken counts, and a changed copy is looked at like any other.
+fn later(it: Outing, back: int) -> Outing! { Outing { ..it, back } }
+fn moved(back: int) -> text {
+  let it = Outing { leave: 3, back: 9 } else { return "?" }
+  let other = later(it, back) else err { return "!{err.message}" }
+  return shown(other)
+}
+fn main() -> [text] {
+  [
+    one(3, 9, 1)
+    one(3, 3, 0)
+    one(3, 9, 0)
+    one(3, 9, 5)
+    moved(5)
+    moved(3)
+  ]
+}
+
+// = ["2 of 2", "2 of 2", "no", "true", "false", "text"]
+// A `let` of a file is made by the build, so it needs no `else`. Records with rules are the same or not, like others.
+type Row { key id: int, tags: [text], note: text? = nil, rule: text = "text", rule tags.filter(it => it.len > 3).len == 0 && is_known(tags), "At most 3 letters" }
+fn is_known(tags: [text]) -> bool { !tags.has("no") }
+let ROWS = [Row { id: 1, tags: ["a"] }, Row { id: 2, tags: ["b", "abc"] }]
+let SECOND = Row { ..ROWS[1], id: 3 }
+fn some(tags: [text]) -> Row? {
+  let row = Row { id: 1, tags } else { return nil }
+  return row
+}
+fn main() -> [text] {
+  let same = ROWS.find(2) ?? ROWS[0]
+  let other = Row { ..same } else { return [] }
+  return [
+    "{SECOND.tags.len} of {ROWS.len}"
+    if let it = some(["a", "b"]) { "{it.tags.len} of 2" } else { "no" }
+    if let it = some(["long one"]) { "yes" } else { "no" }
+    "{same == ROWS[1]}"
+    "{other == ROWS[1]}"
+    same.rule
+  ]
+}
+
+// = ["!Ends too early", "!Not on the same day", "ok"]
+// The text can be a call of `tr`, and a record can be in another one with rules of its own.
+type Span { from: int, to: int, rule to >= from, "Ends too early" }
+type Trip { there: Span, back: Span, rule there.to < back.from, tr("Not on the same day", about: "a trip") }
+fn trip(a: int, b: int, c: int, d: int) -> text! {
+  let there = Span { from: a, to: b } else fail
+  let back = Span { from: c, to: d } else fail
+  let trip = Trip { there, back } else fail
+  return if trip.back == trip.there { "same" } else { "ok" }
+}
+fn said(it: [int]) -> text {
+  let said = trip(it[0], it[1], it[2], it[3]) else err { return "!{err.message}" }
+  return said
+}
+fn main() -> [text] { [[1, 0, 2, 3], [1, 2, 2, 3], [1, 2, 3, 3]].map(it => said(it)) }

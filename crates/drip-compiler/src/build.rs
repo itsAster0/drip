@@ -593,9 +593,9 @@ impl Built<'_> {
     }
 
     /// Why the code ended with [`drip_code::Bug::Stop`].
-    pub fn stop(&self, number: i32) -> Option<&'static str> {
+    pub fn stop(&self, number: i32) -> Option<&str> {
         let stop = self.made.stops.get(usize::try_from(number).ok()?)?;
-        Some(stop.why)
+        Some(&stop.why)
     }
 
     /// The line of each instruction. `files` has the path and the text of each source, in the order of the check.

@@ -685,6 +685,13 @@ impl<'t> Lower<'t> {
         message: Option<&'t Expr>,
         span: Span,
     ) {
+        if self.f.sure
+            && let ExprKind::Text(pieces) = &why.kind
+            && let [Piece::Text(text)] = &pieces[..]
+        {
+            self.f.place.span = span;
+            return self.stop(text.clone());
+        }
         let ty = self.ty(&why.ty);
         let mut values = vec![(why, &ty)];
         values.extend(message.map(|message| (message, &Type::Text)));

@@ -272,6 +272,9 @@ pub enum DeclKind {
         generics: Rc<[Generic]>,
         fields: Rc<[Input]>,
         key: Option<usize>,
+        rules: Option<Rc<Rules>>,
+        /// The functions that give the defaults, for what is made for the type.
+        defaults: Rc<[(usize, Id)]>,
     },
     /// `= new text`
     New(Type),
@@ -747,6 +750,27 @@ pub struct Call {
     pub looks: Vec<(usize, Expr)>,
     pub look: Option<Box<Expr>>,
     pub does: Does,
+}
+
+/// The rules of a type: see [`crate::tree::Rules`].
+#[derive(Clone, PartialEq, Debug)]
+pub struct Rules {
+    /// The places of the fields that each names, and the functions that take them.
+    pub each: Vec<RuleOf>,
+    pub keeps: Id,
+    pub sure: Id,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct RuleOf {
+    pub fields: Vec<usize>,
+    pub test: Id,
+    pub broken: Id,
+}
+
+/// What such a function is called in what was made.
+pub fn made_name(hidden: &str) -> String {
+    hidden.replace(' ', "_")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
