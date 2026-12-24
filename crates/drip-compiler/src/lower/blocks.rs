@@ -144,6 +144,9 @@ impl<'t> Lower<'t> {
                     None => self.expr_as(value, &ty),
                 };
                 self.bind(*local, slots);
+                if handler.is_none() {
+                    self.let_in_view(*local, value);
+                }
             }
             StmtKind::Together {
                 locals,

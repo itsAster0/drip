@@ -171,8 +171,28 @@ them. A script has no part in it, so a broken one can't stop its own repair. The
 3. A whole file counts only when its hash is right. Otherwise all of it is thrown away. Pieces aren't synced, because the hash also
    finds what a loss of power did to them.
 
-The native code stops reading at `most`, gives only the bytes of a good answer (200 or 206), and takes 404 for the list as "nothing
-new". The turn is in the name, so that a plain server still has the release with a new key for phones that don't know it yet.
+The turn is in the name, so that a plain server still has the release with a new key for phones that don't know it yet.
+
+[Server.kt](../android/engine/Server.kt) asks for the bytes. An app gives the address of the folder, and nothing more: `Updates(context, "https://..")`.
+
+| Decision | Reason |
+|---|---|
+| It looks **at the start and each time the user comes back**, but not within 30 minutes of the last look that went through | A repair arrives soon, and a user who changes between two apps doesn't ask each time. A look costs one small file |
+| **After a crash, the next start looks at once.** The time of the last look is only on the disk while the app is in the background | That is when a repair is needed most |
+| An engine that can't go on makes it look at once too | The user sees a page with "Try again", and that can already be the repaired release |
+| After a look that didn't go through, a minute passes before the next one | Being offline costs nothing, and a server that is broken gets some rest |
+| The first look waits for the first screen, for up to 3 seconds. Not after a crash | What the app itself fetches first comes first |
+| Only 200 and 206 are good. 404 for the list means that there is nothing new, and for a file it's an error | A list that names a file which isn't there was copied to the server too early |
+| Another address in an answer is never followed | The network of a hotel answers like that, and the app should only ask the server that it was built for |
+| It stops at `most` bytes, and 15 seconds without a byte end it | A bad server can't fill the phone, or keep a look open for ever by saying nothing |
+| Only `https`, except on the phone itself, for tests | The signature protects the release. This keeps others from seeing which app a phone has and which release it gets |
+| The server hears `drip` as the name of the client | Android's own name for it has the phone's model in it |
+
+[tools/android-update](../tools/android-update) does all this on the emulator, with a folder on the computer as the server: an update that the next start shows, a
+phone that stops in the middle of a file, a release that undoes itself, and one that crashes three times.
+
+A server that sends a byte every 14 seconds keeps a look open for long. It holds up nothing but that look. The app needs the permission INTERNET for all
+this, and `drip release` warns when it's missing.
 
 ## `drip release`
 
@@ -211,6 +231,26 @@ release says, and `check` runs after every edit and stays quick.
 has to come before a plugin hears of a call. It takes only `https://`, and refuses what libraries read in different ways, such as
 `https://a.com@b.com`. `/marks` belongs to the only host of the file, and is refused when there are several, so that a form never goes to
 the wrong one. A plugin that follows a redirect has to ask `allow` again.
+
+### Whether the list of an app build is true
+
+A phone believes the list inside its app. If that promises too much, a release comes that asks for something nobody there can do. So the last step of
+the build is `drip built app.drip AndroidManifest.xml <each libdrip.so> <each classes.dex>`. It stops unless all of this is true:
+
+- `release/app` belongs to the newest build in `release/builds`, and its files are whole.
+- The manifest has the same app id and the same permissions as the list. A permission that a library adds later is found here.
+- **The finished files were built from the native code that the list describes.** `drip native` makes a name out of each native half, the engine, and
+  every feature and type that the scripts can ask them for. The name goes into `Plugins.kt` and into the library, and `drip built` looks for it in the bytes.
+
+| Decision | Reason |
+|---|---|
+| It looks into the finished files | A folder with an old `libdrip.so` in it is the likely mistake, and only the file itself shows it |
+| The library isn't built when its engine is another one than `drip` knows | `drip` notes in `release/builds` which engine it was built from |
+| The engine doesn't start when Kotlin and the library have different names | That finds two halves which don't belong together at the first try, also without `drip built` |
+| `release/builds` isn't written by the build | It says what `drip release` decided. A build that wrote it could make any mistake true |
+
+It can't see Kotlin of the engine that was compiled earlier and put beside a new `Plugins.kt`. A build that compiles both together, as
+[tools/apk](../tools/apk) does, can't make that mistake.
 
 ## On the computer
 
@@ -293,6 +333,7 @@ stops.drip:12:9: There is no item at this place of a list
 - **A good release can still be thrown away**, when two starts end before its first screen: the user leaves twice, the
   battery dies, or the app is started twice only for work in the background. The engine can't tell this from a release that
   shows nothing. The same is true of three starts that the phone or a debugger ends within ten seconds.
+  Going to the home screen and closing the app there is fine once Android has told the app, which took 1.4 seconds on the emulator.
 - **A crash after ten seconds, or after the app was in the background once, counts for nothing.** So does one on a full
   disk, where the byte can't be written.
 - **What a crashing release saved stays**, also when it's wrong. And a release that fails can lead back to the one inside
@@ -313,7 +354,5 @@ stops.drip:12:9: There is no item at this place of a list
 ## Still open
 
 - How the text of a bug reaches the developer. Now that is up to the app.
-- The requests of the download in the app's native code. `Updates.look` has everything but the network.
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
-- Whether the list in an app build is true. Nothing compares it with the native code yet.
 - Taking a release into use while the app runs. Now it's always at the next start.

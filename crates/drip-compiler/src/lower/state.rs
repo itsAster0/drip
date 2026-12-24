@@ -416,6 +416,11 @@ impl<'t> Lower<'t> {
             Hidden::View(id, local, keeps) => self.kept_type(*id, *local, keeps).0,
             Hidden::Watched(id, at, last) => self.watched(*id, *at, last.as_ref()).0,
             Hidden::Answer(asked) => Type::maybe(self.asked_type(asked)),
+            Hidden::Kept(_, _, holds) => match holds {
+                kept::Holds::Good => Type::Bool,
+                kept::Holds::Turn => Type::Int,
+                kept::Holds::Answer(ty) | kept::Holds::From(_, ty) => ty.clone(),
+            },
         }
     }
 
@@ -450,6 +455,19 @@ impl<'t> Lower<'t> {
             }
             Hidden::View(id, local, keeps) => (self.kept_type(*id, *local, keeps).1, Some(*id)),
             Hidden::Watched(id, at, last) => (self.watched(*id, *at, last.as_ref()).1, Some(*id)),
+            Hidden::Kept(id, at, holds) => {
+                let name = format!("{} kept {at}", self.types.path(*id));
+                // No state may have another type in the next version, and an answer often has one.
+                let of = |ty| drip_code::views::number_of(&self.types.means(ty, &mut vec![]));
+                let name = match holds {
+                    // The engine looks for this one.
+                    kept::Holds::Good => name,
+                    kept::Holds::Turn => name + " turn",
+                    kept::Holds::Answer(ty) => format!("{name} answer {:x}", of(ty)),
+                    kept::Holds::From(at, ty) => format!("{name} from {at} {:x}", of(ty)),
+                };
+                (name, Some(*id))
+            }
         };
         let heard = self.heard(state);
         let mut saved = None;
@@ -523,7 +541,7 @@ impl<'t> Lower<'t> {
             Hidden::Own(decl) | Hidden::Last(decl) | Hidden::Changes(decl) => {
                 self.start_decl(id, *decl, &[]);
             }
-            Hidden::View(view, ..) | Hidden::Watched(view, ..) => {
+            Hidden::View(view, ..) | Hidden::Watched(view, ..) | Hidden::Kept(view, ..) => {
                 self.start_own(id);
                 self.runs_in(Some(*view));
             }
@@ -608,7 +626,9 @@ impl<'t> Lower<'t> {
         let scope = match state {
             Hidden::Own(id) | Hidden::Last(id) => self.scope_of(*id, given),
             // Only what is in the view itself can name it.
-            Hidden::View(..) | Hidden::Watched(..) => self.f.code.scope.map(|(_, slot)| slot),
+            Hidden::View(..) | Hidden::Watched(..) | Hidden::Kept(..) => {
+                self.f.code.scope.map(|(_, slot)| slot)
+            }
             _ => None,
         };
         self.gives_all(What::State(at), scope.into_iter().collect(), &ty)

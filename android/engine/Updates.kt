@@ -23,19 +23,33 @@ internal class Want(val path: String, val from: Long, val most: Long)
 /**
  * The releases of the app, as docs/release.md says: the one that is inside it, and newer ones that come over the air into [folder].
  * [module], [list] and [second] are what `drip release` wrote for the app build. The other side is `crates/drip-android/src/updates.rs`.
+ *
+ * [server] is the address of the folder with the updates, which has to begin with `https://`. Without one, none ever come. [told] hears what
+ * became of each look for one, for the developer.
  */
-class Updates(folder: File, internal val module: ByteArray, private val list: ByteArray, private val second: ByteArray) {
+class Updates(
+    folder: File,
+    internal val module: ByteArray,
+    private val list: ByteArray,
+    private val second: ByteArray,
+    server: String? = null,
+    told: (String) -> Unit = {},
+) {
     /** With what `drip release` left in `release/app`, which is in the folder [assets] of the app's assets. */
-    constructor(context: Context, assets: String = "release") : this(
+    constructor(context: Context, server: String? = null, assets: String = "release", told: (String) -> Unit = {}) : this(
         // Not in backups: another phone may have another build.
         File(context.noBackupFilesDir, "releases"),
         "$assets/files".let { files -> context.asset("$files/${context.assets.list(files)!!.single()}") },
         context.asset("$assets/release.list"),
         context.asset("$assets/second.der"),
+        server,
+        told,
     )
 
     private val path = folder.path.encodeToByteArray()
     private val place = ByteBuffer.allocateDirect(path.size).put(path)
+
+    internal val server = server?.let { Server(this, it, folder, told) }
 
     /** What `run` gets besides the folders for `saved`. */
     internal fun parts() = listOf(path, list, second)

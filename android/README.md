@@ -21,7 +21,8 @@ own library, and needs Android 8 (API 26) or newer.
 and `close` for the engine, and `look`, `piece` and `came` for [updates](../docs/release.md#the-download). It calls `present`, `measure`, `said`, `seal` and
 `unseal` of `Engine.kt`, and `wants` and `verify` of `Updates.kt`.
 
-- **An app with updates** gives `Updates(context)` to `Engine.start`: what `drip release` left in `release/app` is in the folder `release` of its assets.
+- **An app with updates** gives `Updates(context, "https://..")` to `Engine.start`: what `drip release` left in `release/app` is in the folder `release` of
+  its assets, and what is in `release/server` is at that address.
   In `Phone.failed`, ask `engine.goesBack` first. When it's true, a new release has failed before anyone saw it, and another engine begins at once.
 - **`run` takes a module and three folders.** `drip build app.drip out/app` makes the module, and next to it `out/app.lines`, which shows the line
   of a bug with `drip bug`. That file has the sources in it, so it stays off the phone. The folders hold what is [`saved`](../docs/saved.md#where-a-value-is-kept). `Engine(context)` picks those of Android.
@@ -73,6 +74,7 @@ leaves the app without a screen and without anything that runs. `Phone.failed` h
 | `tools/apk`, `tools/apk release` | Builds the library, the demo and the tests, or the small demo. Needs `kotlinc`, a JDK and the Android SDK in `ANDROID_HOME` |
 | `tools/emulator` | Starts the emulator on a cloud machine |
 | `tools/android-test`, `tools/android-test scroll` | Runs the tests, or those with that in their name. It first takes back that the demo may use the camera |
+| `tools/android-update` | Updates the demo from a folder on this machine, stops it in the middle, and sends it two bad releases. Run `tools/apk` before |
 | `tools/android-bench` | Sizes and times. They compare versions, and don't say how fast a phone is |
 
 `am instrument -w -e part 1/2 drip.test/.Runner` runs one half of the tests, so two emulators can share the work.

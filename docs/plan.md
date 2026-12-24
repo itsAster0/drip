@@ -197,7 +197,7 @@ only, and a new theme runs no script.
 
 - [ ] The improvements from the [design](design.md#from-source-to-instructions), one at a time
 - [ ] Work on columns and 256 numbers at a time
-- [ ] Keeping the answers of pure work in a view: a new name for a course doesn't add up all classes again
+- [x] [Keeping the answers](views.md#answers-that-a-view-keeps) of pure work in a view: a new name for a course doesn't add up all classes again
 - [x] [The profiler](design.md#the-profiler): time for each line of a script, and for a tap which views were drawn again, layout time and
       memory made
 - [ ] It also says why a source was fetched
@@ -251,9 +251,10 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [x] Two tries before a release counts as bad, going back after crashes, and a [second key](release.md#the-two-keys) for the day
       when the first one is lost
 - [x] The start of the engine calls `hold`, `shown`, `let_go` and `went_well` in the [right order](release.md#what-the-start-of-the-engine-calls)
-- [ ] Looking for updates from native code, so that a broken script can't stop the repair
+- [x] [Looking for updates](release.md#the-download) from native code, so that a broken script can't stop the repair
+- [x] The build compares the [list of an app build](release.md#whether-the-list-of-an-app-build-is-true) with its native code
 - [x] The [download](release.md#the-download) without the network, and `drip release` as a command
-- [ ] The requests of the download, in the app's native code
+- [x] The requests of the download, in the app's native code
 
 **Done when**
 - a plugin in another repository adds an effect, a word, a behaviour and a part, without a change to the engine

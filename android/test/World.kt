@@ -114,11 +114,12 @@ class World(val runner: Runner, private val app: String?) {
     }
 
     /** Closes the app and opens it again, in the same process. */
-    fun restart() {
+    fun restart(between: () -> Unit = {}) {
         val old = activity
         main { old.finish() }
         check(old.over.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "the engine didn't end" }
         until("the end of the activity") { old.isDestroyed }
+        between()
         activity = runner.open(app) as drip.demo.DemoActivity
         until("the window") { activity.window.decorView.hasWindowFocus() }
         SystemClock.sleep(400)

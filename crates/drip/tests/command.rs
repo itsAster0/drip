@@ -1674,6 +1674,81 @@ test "a search" {
 test "wrong" { check(1 == 2) }
 "#;
 
+/// `DRIP_OFF=1` runs the tests without the improvements.
+fn keeps_answers() -> bool {
+    std::env::var_os("DRIP_OFF").is_none()
+}
+
+#[test]
+fn a_view_works_out_again_only_what_changed() {
+    let text = r#"
+type Row { key id: int, name: text, size: int }
+state rows: [Row] = []
+state taps = 0
+state more = 1
+fn worked(rows: [Row], more: int) -> int {
+  var all = 0
+  for r in rows {
+    for i in 0..500 {
+      all += r.size * more
+    }
+  }
+  return all
+}
+fn sum(rows: [Row]) -> int {
+  var few = 0
+  for r in rows {
+    for i in 0..500 {
+      few += r.size
+    }
+  }
+  return few
+}
+view Total(rows: [Row]) {
+  let some = rows.filter(r => r.size > 2)
+  text("Few {some.len} {sum(some)}")
+}
+screen Home() {
+  let all = rows
+  text("Taps {taps}")
+  text("Sum {worked(all, more)}")
+  Total(rows)
+  button("Tap") { taps += 1 }
+  button("More") { more += 1 }
+  button("Name") { rows[0].name = "b" }
+  button("Size") { rows[0].size += 1 }
+}
+test "it" {
+  for i in 0..40 { rows.push(Row { id: i, name: "a", size: i }) }
+  open(Home())
+  STEPS
+}
+"#;
+    // How many rows each of the two loops went over.
+    let times = |steps: &str| {
+        let text = text.replace("STEPS", steps);
+        let args = ["profile", "a.drip", "it"];
+        let (_, code, shown) = drip("kept", &[("a.drip", &text)], &args);
+        assert_eq!(code, 0, "{shown}");
+        ["all += r.size * more", "few += r.size"].map(|end| {
+            let line = shown.lines().find(|it| it.ends_with(end));
+            let words: Vec<&str> = line
+                .unwrap_or_else(|| panic!("{shown}"))
+                .split_whitespace()
+                .collect();
+            let at = words.iter().position(|it| *it == "times").unwrap();
+            words[at - 1].parse::<usize>().unwrap() / 500
+        })
+    };
+    // 40 rows, and the 37 that are larger than 2.
+    assert_eq!(times(""), [40, 37]);
+    let taps = if keeps_answers() { 40 } else { 120 };
+    assert_eq!(times(r#"press("Tap")  press("Tap")"#), [taps, 37]);
+    assert_eq!(times(r#"press("More")"#), [80, 37]);
+    assert_eq!(times(r#"press("Name")"#), [40, 37]);
+    assert_eq!(times(r#"press("Size")"#), [80, 74]);
+}
+
 #[test]
 fn profile_says_what_takes_the_time() {
     let run = |more: &[&str]| {
@@ -1706,15 +1781,17 @@ fn profile_says_what_takes_the_time() {
         "Clock.move(1s)",
     ];
     assert_eq!(steps, want, "{shown}");
-    // Two drawings with 20000 turns each. The search only changes the query, so the list is filled once.
+    // Two drawings, but the search only changes the query. So the list is filled once, and the first drawing's 20000 turns count for both.
+    let times = if keeps_answers() { 20000 } else { 40000 };
     let line = shown.lines().find(|it| it.ends_with("sum += i % 7"));
     assert!(
-        line.unwrap().contains("  40000 times  a.drip:12  "),
+        line.unwrap()
+            .contains(&format!("  {times} times  a.drip:12  ")),
         "{shown}"
     );
     let (_, ops) = shown.split_once("By instruction, ").expect("a part");
     let rest = ops.lines().find(|it| it.ends_with("  RemIK")).unwrap();
-    assert!(rest.contains("  40000 times  "), "{shown}");
+    assert!(rest.contains(&format!("  {times} times  ")), "{shown}");
 
     let (code, shown) = run(&[]);
     assert_eq!(code, 0, "{shown}");

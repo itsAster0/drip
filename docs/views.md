@@ -237,6 +237,38 @@ views faster, but makes every drawing a third slower, and with 20 or 40 views on
 - An event that changes 2,000 fields sorts them once. Then each view looks up its own cells: 10 µs together.
 - `Current` counts as a read too: whether an account is open is a cell of its scope.
 
+## Answers that a view keeps
+
+A tap that changes a number next to a list draws the whole view again, and with it would come each filter, sort and sum in it. So a view keeps
+the answers of such work, and works one out again only when something in it changed. Nobody writes anything for that, and nobody can see it.
+
+| Kept is | Because |
+|---|---|
+| A call, an `if` or a `match` in a screen or a view that has a loop in it, also in a function that it calls. Not in a `for`, a row, or a view for any type | Keeping costs a test and four states. That is more than anything short |
+| Of a chain such as `all.sort(.day).filter(..)` each part | Another filter doesn't sort again |
+| Nothing that makes a record | A record is only like itself, so one could see whether it's the same one |
+| Nothing that logs, or that a test answers or counts | Each call counts there |
+
+**When it's worked out again:**
+
+- **A state or a field that it read changed.** The engine knows what was read between `kept.begin` and `kept.end`, which the view tells around the work.
+  When one of these cells changes, it sets the state back that says that the answer is good. When the view had the answer, it tells
+  `kept.used`, and all these cells count as read again. No new instruction, and nothing new in the format.
+- **A `let` or an input is another one.** The view keeps them too and compares, when that takes a few steps: numbers, texts, records and an `enum`
+  of these.
+- **A list isn't compared.** For one that is itself a kept answer, the view compares how often that was worked out. For an input of the view,
+  the engine sets the answer back when the input is another one. Any other one is read again as part of the work, so its cells count. A `var` with a list
+  can't be followed like that, so work with one isn't kept.
+- **There is a new version.** The same place can be other work now.
+
+**A drawing doesn't have to come to an answer:** an `if` goes the other way, a bug comes before it, or the one around it is still good. So the engine
+looks at each answer by what that read itself, and not by what the view read last. It doesn't let go of one only because a drawing didn't
+come to it: then two tabs in one view would work out everything again at each change between them.
+
+A bug in the middle leaves no answer. In memory there is at most one answer for each place in an open view. Its list goes when something that it read
+changes, also when nobody comes back to it. A screen with a sorted and filtered list of 10,000 rows keeps two more lists of 80 KB each.
+How much time all this saves is in [speed.md](speed.md#answers-that-a-view-keeps).
+
 ## Looks and themes
 
 A `theme` and a `look` hold no code, but they are values in the source. So the build makes a start for each, which tells its values. **The
@@ -379,7 +411,7 @@ test "a tap adds one" {
 ## Updates
 
 A new version draws every open screen again, with its start of the same name. Sites and names stay, so state does too. A part that is gone is
-gone with its state, and a state with another type begins again. When a screen itself is gone or takes something else, it closes. If it was
+gone with its state, and a state with another type begins again. A screen that gets its first state, or loses its last one, stays open. When a screen itself is gone or takes something else, it closes. If it was
 the last one, the app is left.
 
 - **The engine keeps the view of a screen, not the function that `go` got.** Functions are numbered in each version, so an old one can't be

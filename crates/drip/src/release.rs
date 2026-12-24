@@ -24,7 +24,10 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-type Result<T, E = Vec<String>> = std::result::Result<T, E>;
+/// The app's own code asks for updates, whatever its scripts do.
+const FOR_UPDATES: &str = "android.permission.INTERNET";
+
+pub type Result<T, E = Vec<String>> = std::result::Result<T, E>;
 
 pub fn keys(file: &str) -> bool {
     say(Keys::new(folder_of(file)).make_missing().map_err(one))
@@ -40,7 +43,7 @@ pub fn release(file: &str, manifest: &str, second: Option<&String>, tries: bool)
     ))
 }
 
-fn say(result: Result<String>) -> bool {
+pub fn say(result: Result<String>) -> bool {
     match &result {
         Ok(text) => println!("{}", text.trim_end()),
         Err(problems) => problems
@@ -50,11 +53,11 @@ fn say(result: Result<String>) -> bool {
     result.is_ok()
 }
 
-fn one(why: String) -> Vec<String> {
+pub fn one(why: String) -> Vec<String> {
     vec![why]
 }
 
-fn folder_of(file: &str) -> &Path {
+pub fn folder_of(file: &str) -> &Path {
     Path::new(file).parent().unwrap_or(Path::new(""))
 }
 
@@ -471,7 +474,8 @@ impl<'a> Scripts<'a> {
         }
         let used: BTreeSet<&String> = needs.iter().map(|need| &need.permission).collect();
         let idle = manifest.permissions.iter();
-        let idle = idle.filter(|it| !used.contains(it) && !manifest.own.contains(*it));
+        let idle = idle
+            .filter(|it| !used.contains(it) && !manifest.own.contains(*it) && *it != FOR_UPDATES);
         let idle = idle.map(|it| {
             format!(
                 "Warning: the app has the permission {it}, and nothing in its scripts uses it. The store will ask why\n  \
@@ -479,21 +483,42 @@ impl<'a> Scripts<'a> {
                 line_for(it)
             )
         });
-        Ok(idle.collect())
+        let mut all: String = idle.collect();
+        if !manifest.permissions.contains(FOR_UPDATES) {
+            all += &format!(
+                "Warning: the app doesn't have the permission {FOR_UPDATES}, so its phones never get an update over the air\n  \
+                 Fix: add this line to AndroidManifest.xml: {}\n",
+                line_for(FOR_UPDATES)
+            );
+        }
+        Ok(all)
     }
 }
 
+/// What `drip native` writes into the native code of this app.
+pub fn mark(app: &app::App, typed: &App) -> Result<String> {
+    // Whether a plugin runs on the app's oldest Android is for the release to say.
+    let manifest = Manifest {
+        oldest: u32::MAX,
+        ..Manifest::default()
+    };
+    let scripts = Scripts::new(app, typed, &manifest)?;
+    Ok(drip_release::mark(
+        &scripts.build(&manifest, Key::default())?,
+    ))
+}
+
 /// What earlier releases left in the folder `release`.
-struct Kept {
+pub struct Kept {
     folder: PathBuf,
-    builds: Vec<Build>,
+    pub builds: Vec<Build>,
     sent: Vec<List>,
     /// The saved values that may be lost, which the developer wrote down.
     gone: BTreeSet<String>,
 }
 
 impl Kept {
-    fn read(folder: &Path) -> Result<Self> {
+    pub fn read(folder: &Path) -> Result<Self> {
         let list = |path: &Path| {
             let list = List::decode(&read(path)?);
             list.map_err(|why| one(format!("{}: {why}", path.display())))
@@ -651,11 +676,11 @@ fn write_modules(folder: &Path, release: &Release) -> Result<()> {
     modules.try_for_each(|(name, bytes)| write(&folder.join(file_path(*name)), bytes))
 }
 
-fn at(path: &Path, error: std::io::Error) -> Vec<String> {
+pub fn at(path: &Path, error: std::io::Error) -> Vec<String> {
     one(format!("{}: {error}", path.display()))
 }
 
-fn read(path: &Path) -> Result<Vec<u8>> {
+pub fn read(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).map_err(|error| at(path, error))
 }
 
