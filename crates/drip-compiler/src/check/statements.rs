@@ -1538,7 +1538,11 @@ impl<'a> Checker<'a> {
                     };
                     local = self.add_local(name, ty, LocalKind::Let);
                 }
+                // After a value that is only `nil`, a new error is about that.
+                let caught = local.filter(|_| error.is_some());
+                let caught = std::mem::replace(&mut self.ctx.caught, caught);
                 let block = self.block(body);
+                self.ctx.caught = caught;
                 self.ctx.visible.truncate(visible);
                 if !leaves(&block) && !any_wrong(&block) {
                     let end = Span {

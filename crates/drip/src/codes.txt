@@ -755,7 +755,8 @@ fn pay(account: Account) -> nil! {
   account.balance -= 100
 }
 === W02 The kind of the error gets lost
-With only the text, nobody can tell any more whether the phone is offline or the server said no.
+With only a text, nobody can tell any more whether the phone is offline or the server said no. With another text than that of the
+error, write `fail(err, "Couldn't load the stops")`. When losing the kind is meant, name the new one: `fail(.Failed("why"))`.
 --- wrong
 use bus
 fn load() -> int! {

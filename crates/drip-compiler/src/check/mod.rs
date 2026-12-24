@@ -117,6 +117,8 @@ pub(crate) struct Ctx {
     pub on_change: bool,
     /// Inside the block of `Account.open`, where sources can be filled in.
     pub filling: bool,
+    /// The `err` of the `else err { }` that this is in.
+    pub caught: Option<LocalId>,
 }
 
 pub(crate) struct Checker<'a> {

@@ -1086,6 +1086,48 @@ app:3:47: warning W02: Only the text of `err` goes on from here. Whoever calls t
   3 |   let all = bus.fetch_stops() else err { fail(err.message) }
     |                                               ^^^^^^^^^^^
   Fix: write `fail(err)`
+=== Errors: a new text after `else err` loses the kind too
+--- good
+use bus
+enum LoadError {
+  Empty "There are none"
+  Other(Error)
+}
+fn load() -> int! {
+  let all = bus.fetch_stops() else err { fail(err, "Couldn't load the stops") }
+  if all.len == 0 { fail("There are none") }
+  return all.len
+}
+fn named() -> int!LoadError {
+  let all = bus.fetch_stops() else err {
+    if err == .Offline { fail(.Empty) }
+    fail(.Other(.Failed("Couldn't load the stops")))
+  }
+  let first = all.get(0) else { fail("There is no first one") }
+  return all.len
+}
+fn other(old: int?) -> int! {
+  let all = bus.fetch_stops() else err {
+    let one = old else { fail("There is no old one") }
+    return one
+  }
+  return all.len
+}
+--- bad
+use bus
+enum LoadError { Other(Error) }
+fn load() -> int!LoadError {
+  let all = bus.fetch_stops() else why {
+    if why == .Offline { fail("Couldn't load the stops") }
+    fail(why)
+  }
+  return all.len
+}
+--- says
+app:5:31: warning W02: Nothing of `why` goes on from here. Whoever calls this can no longer tell its kind, such as `.Offline`
+  5 |     if why == .Offline { fail("Couldn't load the stops") }
+    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: write `fail(why, "Couldn't load the stops")`
 === Errors: `else undo` only where an effect can fail
 --- good
 use http
