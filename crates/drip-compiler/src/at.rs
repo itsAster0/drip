@@ -5,7 +5,7 @@ use crate::check::marks::PLAIN;
 use crate::check::{Checker, Meaning, Node, Source, read_with};
 use crate::error::Span;
 use crate::memo::read_once;
-use crate::tree::FnKind;
+use crate::tree::{Field, FnKind, Item, ItemKind, TypeKind};
 use crate::typed::{Ability, DeclKind, Id, Type};
 use crate::words::{Comment, Kind, Word, Words, split};
 use std::collections::HashSet;
@@ -141,6 +141,8 @@ const ITEMS: [&str; 19] = [
 ];
 /// The same in a function, and those that also begin a value.
 const STATEMENTS: [&str; 6] = ["let", "var", "return", "for", "while", "fail"];
+/// Before a field of a type, or in place of one.
+const FIELDS: [&str; 2] = ["key", "rule"];
 const VALUES: [&str; 5] = ["if", "match", "nil", "true", "false"];
 
 /// What an editor offers at this byte, what fits first. Nothing in a comment, in a text and where something gets its name.
@@ -229,13 +231,39 @@ pub fn choices(sources: &[Source], file: usize, at: usize, run: crate::Runs) -> 
     let known: HashSet<String> = all.iter().map(|it| it.name.clone()).collect();
     let value = !others.is_empty();
     all.extend(others.into_iter().filter(|it| !known.contains(&it.name)));
-    let deep = before.iter().map(|it| match it.kind {
-        Kind::BraceOpen => 1,
-        Kind::BraceClose => -1,
-        _ => 0,
+    // The braces around this place.
+    let mut open: Vec<&Word> = vec![];
+    for it in &before {
+        match it.kind {
+            Kind::BraceOpen => open.push(it),
+            Kind::BraceClose => drop(open.pop()),
+            _ => {}
+        }
+    }
+    let of_type = open.iter().position(|it| {
+        let line = text[..it.start].rsplit('\n').next().unwrap_or("").trim();
+        line.trim_start_matches("pub ").starts_with("type ")
     });
-    let words: Vec<&str> = match (begins, deep.sum::<i32>() > 0) {
+    let in_type = of_type.is_some_and(|it| it + 1 == open.len());
+    if let Some(brace) = of_type.map(|it| open[it]) {
+        // A rule that isn't whole yet names some of the fields, and any of them can come next.
+        let mut line = before
+            .iter()
+            .rev()
+            .take_while(|it| it.start > brace.start && !text[it.start..start].contains('\n'));
+        if line.any(|it| word(it) == "rule") {
+            let fields = fields_at(text, brace.start);
+            let fields = fields
+                .into_iter()
+                .filter(|it| all.iter().all(|other| other.name != it.name));
+            let first = all.iter().position(|it| !it.fits).unwrap_or(all.len());
+            let fields: Vec<Choice> = fields.collect();
+            all.splice(first..first, fields);
+        }
+    }
+    let words: Vec<&str> = match (begins, !open.is_empty()) {
         (true, false) => ITEMS.to_vec(),
+        (true, true) if in_type => FIELDS.to_vec(),
         (true, true) if value => STATEMENTS.into_iter().chain(VALUES).collect(),
         (false, _) if value => VALUES.to_vec(),
         _ => vec![],
@@ -249,6 +277,27 @@ pub fn choices(sources: &[Source], file: usize, at: usize, run: crate::Runs) -> 
     };
     all.extend(words.into_iter().map(word));
     all
+}
+
+/// The fields of the type around this byte.
+fn fields_at(text: &str, at: usize) -> Vec<Choice> {
+    let read = read_once(text);
+    let around = |it: &&Item| it.span.start <= at && at <= it.span.end;
+    let item = read.file.items.iter().find(around);
+    let Some(ItemKind::Type(it)) = item.map(|it| &it.kind) else {
+        return vec![];
+    };
+    let TypeKind::Record(fields) = &it.kind else {
+        return vec![];
+    };
+    let field = |it: &Field| Choice {
+        name: it.name.text.clone(),
+        ty: text[it.ty.span.start..it.ty.span.end].into(),
+        kind: "input",
+        doc: it.doc.clone(),
+        fits: false,
+    };
+    fields.iter().map(field).collect()
 }
 
 impl Checker<'_> {

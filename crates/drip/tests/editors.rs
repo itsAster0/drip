@@ -20,13 +20,19 @@ fn the_grammars_know_every_word() {
         .split_once("A word is in the language only when")
         .unwrap();
     let is_word = |it: &&str| it.chars().all(|c| c.is_ascii_lowercase());
-    let (reserved, table) = part.split_once("35 more").unwrap();
+    let (reserved, table) = part.split_once(" more mean something").unwrap();
+    let (reserved, more) = reserved.rsplit_once('\n').unwrap();
+    let count = |it: &str| -> usize { it.split(' ').next().unwrap().parse().unwrap() };
     let rows = table.lines().filter(|it| it.starts_with("| ")).skip(1);
     let words: Vec<&str> = quoted(reserved)
         .chain(rows.flat_map(quoted))
         .filter(is_word)
         .collect();
-    assert_eq!(words.len(), 16 + 35, "{words:?}");
+    assert_eq!(
+        words.len(),
+        count(reserved.trim_start()) + count(more),
+        "{words:?}"
+    );
     for file in [
         "editors/vscode/syntaxes/drip.tmLanguage.json",
         "editors/tree-sitter-drip/grammar.js",

@@ -5,7 +5,7 @@ use super::looks::entries_of;
 use super::names::Found;
 use super::{Checker, NOT_MADE, Node};
 use crate::error::Span;
-use crate::tree::{self, EffectKind as TreeEffect};
+use crate::tree::{self, EffectKind as TreeEffect, FnKind};
 use crate::typed::*;
 use std::collections::HashMap;
 
@@ -103,7 +103,7 @@ impl<'a> Checker<'a> {
 
     pub fn mark_in(&mut self, file: usize, span: Span, means: impl FnOnce() -> Means) {
         // Nobody looks at what the compiler or the language wrote.
-        let asked = file < self.given();
+        let asked = file < self.given() && !self.is_written_at(span);
         if let Some(marks) = &mut self.marks
             && asked
             && (marks.wanted)(file, span)
@@ -125,10 +125,42 @@ impl<'a> Checker<'a> {
             Found::ScopeInput(id, at) => Means::Field(id, at),
             Found::Local(id) => {
                 let local = &self.ctx.locals[id];
-                Means::Local(self.ctx.file, local.span, local.kind, local.ty.clone())
+                self.ruled(local.span).unwrap_or(Means::Local(
+                    self.ctx.file,
+                    local.span,
+                    local.kind,
+                    local.ty.clone(),
+                ))
             }
         };
         self.mark(span, || means);
+    }
+
+    /// Whether a name at this place is one that the reader wrote for a type. In the functions for a rule the others are in the source. A
+    /// default is looked at in its field too, so nothing in the function for it counts.
+    fn is_written_at(&self, span: Span) -> bool {
+        let owner = self.ctx.owner.filter(|&id| self.is_hidden(id));
+        owner.is_some_and(|id| match self.nodes[id] {
+            Node::Fn(it) if matches!(it.kind, FnKind::Rule | FnKind::RuleText) => {
+                span == it.name.span
+            }
+            _ => true,
+        })
+    }
+
+    /// The field that an input of the function for a rule stands for.
+    fn ruled(&self, span: Span) -> Option<Means> {
+        let owner = self.ctx.owner.filter(|&id| self.is_hidden(id))?;
+        let is_its = |it: &RuleOf| it.test == owner || it.broken == owner;
+        let (&of, _) = (self.rules.iter()).find(|it| it.1.each.iter().any(is_its))?;
+        let mut fields = fields_of(self.nodes[of]).iter();
+        let at = fields.position(|it| it.name.span == span)?;
+        Some(Means::Field(of, at))
+    }
+
+    /// A function that the reader wrote for a type.
+    fn is_hidden(&self, id: Id) -> bool {
+        matches!(self.nodes[id], Node::Fn(it) if it.name.text.contains(' '))
     }
 
     pub fn mark_plain(&mut self, name: &tree::Name, ty: &Type) {
@@ -181,13 +213,14 @@ impl<'a> Checker<'a> {
         let answers = self.answered_parts();
         for id in 0..self.decls.len() {
             let file = self.decls[id].file;
-            if file >= self.given() {
+            if file >= self.given() || self.is_hidden(id) {
                 continue;
             }
             let mut add = |span: Span, means: Means| marks.push(Mark { file, span, means });
             let node = self.nodes[id];
             let declared = !self.decls[id].name.is_empty()
-                && !matches!(node, Node::Built(..) | Node::Turn(..));
+                // The place of a test is all of it.
+                && !matches!(node, Node::Built(..) | Node::Turn(..) | Node::Test(..));
             if let Some(&(effect, at)) = answers.get(&id) {
                 add(self.decls[id].span, Means::Part(effect, at));
             } else if declared {

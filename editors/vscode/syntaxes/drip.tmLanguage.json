@@ -126,7 +126,7 @@
         },
         {
           "name": "keyword.other.drip",
-          "match": "(?<!\\.)\\b(saved(?=\\s*\\(in)|undo|(?:use|as|pub|single|key|private|new|was|on|look|from|answer|with|needs|has|made|checked|by|ignore|test|word|fresh|keep)(?=\\s+[\\w\"\\[(]))\\b"
+          "match": "(?<!\\.)\\b(saved(?=\\s*\\(in)|undo|rule(?=\\s+[\\w\"\\[(!-])|(?:use|as|pub|single|key|private|new|was|on|look|from|answer|with|needs|has|made|checked|by|ignore|test|word|fresh|keep)(?=\\s+[\\w\"\\[(]))\\b"
         }
       ]
     },

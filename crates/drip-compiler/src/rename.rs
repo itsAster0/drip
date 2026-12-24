@@ -448,15 +448,16 @@ fn saved_with(app: &App, names: &HashSet<&str>, means: &Means) -> Option<String>
         let was = app.decls[id].was.iter().map(|it| &*it.name);
         names.contains(&*app.path(id)) || was.into_iter().any(|it| names.contains(it))
     };
-    // The old types count too: a phone can still have a value of one.
+    // The old types count too: a phone can still have a value of one. Only what such a record or an enum is called says nothing.
+    let is_called = matches!(means, Means::Decl(_))
+        && matches!(
+            app.decls[wanted].kind,
+            DeclKind::Record { .. } | DeclKind::Enum { .. }
+        );
     let mut all = crate::build::saved(app).into_iter();
     let found = all.find(|it| {
-        released(it.id)
-            && it
-                .was
-                .iter()
-                .chain([&it.now])
-                .any(|ty| holds(app, ty, wanted))
+        let was = it.was.iter().filter(|_| !is_called);
+        released(it.id) && was.chain([&it.now]).any(|ty| holds(app, ty, wanted))
     });
     found.map(|it| app.path(it.id))
 }

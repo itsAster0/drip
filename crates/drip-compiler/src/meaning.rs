@@ -446,10 +446,10 @@ mod tests {
     }
 
     /// They mean something only where they stand, so elsewhere they can be names.
-    const WORDS: [&str; 38] = [
+    const WORDS: [&str; 39] = [
         "_", "answer", "as", "behavior", "by", "cache", "checked", "device", "effect", "enum",
         "fresh", "has", "ignore", "keep", "key", "look", "made", "needs", "new", "on", "private",
-        "pub", "saved", "scope", "screen", "single", "source", "state", "test", "theme",
+        "pub", "rule", "saved", "scope", "screen", "single", "source", "state", "test", "theme",
         "together", "type", "undo", "use", "view", "was", "with", "word",
     ];
 
@@ -513,7 +513,15 @@ mod tests {
                     }
                 }
                 for (file, source) in sources.iter().enumerate() {
-                    for (text, span) in names_in(source.text) {
+                    let words = names_in(source.text);
+                    for it in noted.names.iter().filter(|it| it.file == file) {
+                        // The compiler writes code too, as if it stood where something else does.
+                        if !words.iter().any(|word| word.1 == it.span) {
+                            let text = &source.text[it.span.start..it.span.end];
+                            missing.push(format!("{}: `{text}` is no name", source.name));
+                        }
+                    }
+                    for (text, span) in words {
                         let there = |it: &Named| it.file == file && it.span == span;
                         if !WORDS.contains(&&*text) && !noted.names.iter().any(there) {
                             let line = source.text[..span.start].matches('\n').count();

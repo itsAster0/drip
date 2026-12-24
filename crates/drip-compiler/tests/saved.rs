@@ -763,6 +763,54 @@ fn a_value_gets_another_type_from_the_old_one() {
     assert_eq!(app.does("it"), first[2]);
 }
 
+/// The same trips in two releases, and only the second one has a rule. What was saved before stays as it is.
+#[test]
+fn what_breaks_a_new_rule_stays() {
+    let before = "\
+type Trip { leave: int, back: int }
+saved trip = Trip { leave: 1, back: 2 }
+saved trips: [Trip] = []
+fn set() {
+  trip = Trip { leave: 5, back: 3 }
+  trips = [trip, Trip { leave: 1, back: 8 }]
+}
+fn it() -> text { \"{trip.leave} {trips.map(it => \"{it.back}\").join(\" \")}\" }
+";
+    let after = "\
+type Trip { leave: int, back: int, rule back > leave, \"Come back after you leave\" }
+let FIRST = Trip { leave: 1, back: 2 }
+saved trip = FIRST
+saved trips: [Trip] = []
+fn set() { trip = FIRST }
+fn it() -> text { \"{trip.leave} {trips.map(it => \"{it.back}\").join(\" \")}\" }
+fn moved(by: int) -> text {
+  let other = Trip { ..trip, back: trip.back + by } else err { return err.message }
+  trip = other
+  return \"{trip.back}\"
+}
+fn too_little() -> text { moved(1) }
+fn enough() -> text { moved(9) }
+";
+    for running in [false, true] {
+        let disk = Disk::new();
+        let mut app = App::start(before, &disk);
+        app.does("set");
+        if running {
+            app.update(after);
+        } else {
+            app.stop();
+            app = App::start(after, &disk);
+        }
+        assert_eq!(app.does("it"), "\"5 3 8\"");
+        assert_eq!(app.does("too_little"), "\"Come back after you leave\"");
+        assert_eq!(app.does("enough"), "\"12\"");
+        app.stop();
+        let mut app = App::start(after, &disk);
+        assert_eq!(app.does("it"), "\"5 3 8\"");
+        assert_eq!(app.does("too_little"), "\"13\"");
+    }
+}
+
 const PEOPLE: &str = "\
 type Person { name: text, next: Person? = nil, tags: [text] = [] }
 saved people: [Person] = []

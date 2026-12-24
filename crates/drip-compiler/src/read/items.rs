@@ -1,6 +1,7 @@
 //! Everything that stands at the top of a file.
 
 use super::{PartKind, Place, Reader, Res, Stop};
+use crate::error::Span;
 use crate::tree::*;
 use crate::words::Kind;
 use drip_code::Place as SavedIn;
@@ -714,6 +715,8 @@ impl Reader<'_> {
                 name,
                 generics,
                 kind,
+                rules: None,
+                defaults: vec![],
             }));
         }
         self.checked_by()?;
@@ -724,12 +727,139 @@ impl Reader<'_> {
         if self.kind() != Kind::BraceOpen {
             return Err(self.expected("the fields in `{ }`, or `= new` and a type"));
         }
-        let fields = self.list(Kind::BraceClose, |r| r.field("a field", true));
+        let (mut fields, mut rules) = (vec![], vec![]);
+        self.list(Kind::BraceClose, |r| {
+            // A field can have this name too.
+            if r.is("rule") && r.ahead(1) != Kind::Colon {
+                rules.push(r.rule()?);
+            } else {
+                fields.push(r.field("a field", true)?);
+            }
+            Ok(())
+        });
+        let rules = self.rules(&name, &generics, &fields, rules);
+        let defaults = defaults(&name, &generics, &fields);
         Ok(ItemKind::Type(Type {
             name,
             generics,
             kind: TypeKind::Record(fields),
+            rules,
+            defaults,
         }))
+    }
+
+    /// `rule back > leave, "Come back after you leave"`
+    fn rule(&mut self) -> Res<ReadRule> {
+        let start = self.bump();
+        let test = self.value()?;
+        if !self.eat(Kind::Comma) {
+            return Err(self.error(
+                "A rule needs a text for people, which says what is wrong",
+                "write it after the rule, as in `rule back > leave, \"Come back after you leave\"`",
+            ));
+        }
+        self.join();
+        let text = self.value()?;
+        if !matches!(text.kind, ExprKind::Text(_) | ExprKind::Call { .. }) {
+            return Err(self.error_at(
+                text.span,
+                "The text of a rule stands right there, so that it can be translated",
+                "write it between `\"`, as in `rule back > leave, \"Come back after you leave\"`",
+            ));
+        }
+        let is_name = |at: &usize| {
+            let kind = |at: usize| self.words.get(at).map(|word| word.kind);
+            kind(*at) == Some(Kind::Name)
+                && kind(at - 1) != Some(Kind::Dot)
+                && kind(at + 1) != Some(Kind::Colon)
+        };
+        let names = (start + 1..self.at).filter(is_name);
+        let names = names.map(|at| self.text(at).to_string()).collect();
+        let span = self.span(start);
+        let first = match &text.kind {
+            ExprKind::Call { inputs, .. } => inputs.first().map_or(text.span, |it| it.value.span),
+            _ => text.span,
+        };
+        let said = self.source[first.start..first.end]
+            .trim_matches('"')
+            .to_string();
+        Ok(ReadRule {
+            span,
+            test,
+            text,
+            said,
+            names,
+        })
+    }
+
+    /// Writes the functions for the rules of a type.
+    fn rules(
+        &mut self,
+        of: &Name,
+        generics: &[Generic],
+        fields: &[Field],
+        read: Vec<ReadRule>,
+    ) -> Option<Box<Rules>> {
+        if let (Some(first), Some(generic)) = (read.first(), generics.first()) {
+            let message = format!("A type for any `{}` can't have rules", generic.name.text);
+            let fix = "write a type for the one that you need, or look at it in a function that makes the record";
+            self.error_at(first.span, message, fix);
+            return None;
+        }
+        let mut each = vec![];
+        for rule in read {
+            let mut own: Vec<usize> = vec![];
+            for name in &rule.names {
+                let at = fields.iter().position(|field| field.name.text == *name);
+                own.extend(at.filter(|at| !own.contains(at)));
+            }
+            if own.is_empty() {
+                let message = format!("This rule names no field of `{}`", of.text);
+                let fix = "name one, because the text of a rule is shown at the first field that it names";
+                self.error_at(rule.span, message, fix);
+                continue;
+            }
+            let write = Write(rule.span);
+            let text = match &rule.text.kind {
+                ExprKind::Text(_) => write.call(TRANSLATED, vec![rule.text.clone()]),
+                _ => rule.text.clone(),
+            };
+            let test = format!("test {} of {}", each.len() + 1, of.text);
+            let inputs = own.iter().map(|&at| Field {
+                doc: None,
+                key: false,
+                outside: None,
+                default: None,
+                ..fields[at].clone()
+            });
+            let inputs: Vec<_> = inputs.collect();
+            let names = inputs.iter();
+            let names = names.map(|it| write.expr(ExprKind::Name(it.name.text.clone())));
+            let is_kept = Condition::Is(write.call(&test, names.collect()));
+            let nil = write.expr(ExprKind::Nil);
+            let body = write.if_(is_kept, vec![nil], Some(text));
+            // One of the fields can be private. That the rule is broken is said anyway.
+            let bool = write.ty(TyKind::Private(write.named("bool").into()));
+            let kind = FnKind::Rule;
+            let test = write.function(test, kind, inputs.clone(), bool, vec![rule.test]);
+            let result = write.ty(TyKind::Maybe(write.named("text").into()));
+            let name = format!("rule {} of {}", each.len() + 1, of.text);
+            let kind = FnKind::RuleText;
+            let broken = write.function(name, kind, inputs, result, vec![body]);
+            each.push(Rule {
+                span: rule.span,
+                text: rule.said,
+                fields: own,
+                test,
+                broken,
+            });
+        }
+        if each.is_empty() {
+            return None;
+        }
+        let keeps = look_at_rules(of, fields, &each, FnKind::Plain);
+        let sure = look_at_rules(of, fields, &each, FnKind::Sure);
+        Some(Box::new(Rules { each, keeps, sure }))
     }
 
     fn enum_(&mut self) -> Res<ItemKind> {
@@ -1043,4 +1173,169 @@ fn ours(word: &str) -> Option<&'static str> {
         "component" => "view",
         _ => return None,
     })
+}
+
+/// A rule before the fields around it are known.
+struct ReadRule {
+    span: Span,
+    test: Expr,
+    text: Expr,
+    /// The same as it's written
+    said: String,
+    /// All names in it that could be a field.
+    names: Vec<String>,
+}
+
+/// Names that nobody can write. Another one is [`TRANSLATED`].
+const RECORD: &str = "the record";
+const WHY: &str = "why not";
+
+/// A function for each default of a type, because what is made for the type can't see all that a default can use.
+fn defaults(of: &Name, generics: &[Generic], fields: &[Field]) -> Vec<(usize, Fn)> {
+    let one = |(at, field): (usize, &Field)| {
+        let value = field.default.clone()?;
+        if matches!(value.kind, ExprKind::Nil) {
+            return None;
+        }
+        let name = format!("default {} of {}", field.name.text, of.text);
+        let ty = field.ty.clone();
+        let mut function = Write(value.span).function(name, FnKind::Plain, vec![], ty, vec![value]);
+        function.generics = generics.to_vec();
+        Some((at, function))
+    };
+    fields.iter().enumerate().filter_map(one).collect()
+}
+
+/// The function that takes a new record, and gives it when it keeps to all rules.
+fn look_at_rules(of: &Name, fields: &[Field], each: &[Rule], kind: FnKind) -> Fn {
+    let mut body: Vec<Expr> = vec![];
+    for rule in each {
+        let write = Write(rule.span);
+        let inputs = rule.fields.iter().map(|&at| {
+            write.expr(ExprKind::Member {
+                of: write.expr(ExprKind::Name(RECORD.into())).into(),
+                name: write.name(&fields[at].name.text),
+            })
+        });
+        let inputs = inputs.collect();
+        let fail = |why| write.expr(ExprKind::Fail(write.expr(why).into(), None));
+        body.push(match kind {
+            FnKind::Sure => {
+                let why = format!("A rule of `{}` is broken: {}", of.text, rule.text);
+                let fail = fail(ExprKind::Text(vec![Piece::Text(why)]));
+                let is_kept = Condition::Is(write.call(&rule.test.name.text, inputs));
+                write.if_(is_kept, vec![], Some(fail))
+            }
+            _ => {
+                let why = write.call(&rule.broken.name.text, inputs);
+                let fail = fail(ExprKind::Name(WHY.into()));
+                write.if_(Condition::Let(write.name(WHY), why), vec![fail], None)
+            }
+        });
+    }
+    let write = Write(of.span);
+    let ty = write.named(&of.text);
+    let input = Field {
+        doc: None,
+        key: false,
+        name: write.name(RECORD),
+        ty: ty.clone(),
+        outside: None,
+        default: None,
+        span: of.span,
+    };
+    let (what, result) = match kind {
+        FnKind::Sure => ("sure", ty),
+        _ => ("made", write.ty(TyKind::OrError(ty.into(), None))),
+    };
+    let name = format!("{what} {}", of.text);
+    let mut function = write.function(name, kind, vec![input], result, body);
+    let record = write.expr(ExprKind::Name(RECORD.into()));
+    function.body.statements.push(Stmt {
+        kind: StmtKind::Return(Some(record)),
+        span: of.span,
+    });
+    function
+}
+
+/// Writes code that isn't in the source, as if it stood at this place.
+struct Write(Span);
+
+impl Write {
+    fn expr(&self, kind: ExprKind) -> Expr {
+        Expr { kind, span: self.0 }
+    }
+
+    fn ty(&self, kind: TyKind) -> Ty {
+        Ty { kind, span: self.0 }
+    }
+
+    fn name(&self, text: &str) -> Name {
+        Name {
+            text: text.into(),
+            span: self.0,
+        }
+    }
+
+    fn named(&self, name: &str) -> Ty {
+        let path = Path {
+            names: vec![self.name(name)],
+            span: self.0,
+        };
+        self.ty(TyKind::Named { path, of: vec![] })
+    }
+
+    fn call(&self, name: &str, inputs: Vec<Expr>) -> Expr {
+        let inputs = inputs.into_iter().map(|value| Arg { name: None, value });
+        self.expr(ExprKind::Call {
+            of: self.expr(ExprKind::Name(name.into())).into(),
+            inputs: inputs.collect(),
+            block: None,
+        })
+    }
+
+    fn block(&self, values: Vec<Expr>) -> Block {
+        let statements = values.into_iter().map(|value| Stmt {
+            span: self.0,
+            kind: StmtKind::Expr {
+                value,
+                handler: None,
+            },
+        });
+        Block {
+            names: vec![],
+            statements: statements.collect(),
+            span: self.0,
+        }
+    }
+
+    fn if_(&self, condition: Condition, then: Vec<Expr>, otherwise: Option<Expr>) -> Expr {
+        self.expr(ExprKind::If {
+            branches: vec![Branch {
+                condition,
+                body: self.block(then),
+            }],
+            otherwise: otherwise.map(|value| self.block(vec![value])),
+        })
+    }
+
+    fn function(
+        &self,
+        name: String,
+        kind: FnKind,
+        inputs: Vec<Field>,
+        result: Ty,
+        body: Vec<Expr>,
+    ) -> Fn {
+        Fn {
+            kind,
+            name: self.name(&name),
+            generics: vec![],
+            inputs,
+            result: Some(result),
+            within: None,
+            maker: None,
+            body: self.block(body),
+        }
+    }
 }

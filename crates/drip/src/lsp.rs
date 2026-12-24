@@ -750,6 +750,7 @@ fn symbols(all: &[Outline], places: &Places) -> String {
             "enum" => 10,
             "case" => 22,
             "field" => 8,
+            "rule" => 17,
             "effect" => 11,
             "event" | "on" => 24,
             "scope" => 3,

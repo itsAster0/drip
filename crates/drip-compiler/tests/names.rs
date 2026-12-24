@@ -359,3 +359,104 @@ fn translations_follow() {
         "Hello {name}\n  = नमस्ते {name}\n\nHello {who}\n  = नमस्ते {who}\n"
     );
 }
+
+const TRIP: &str = "type Trip {
+  leave: int
+  back: int = MOST
+  rule back > leave, \"Come back after {leave}\"
+  rule back < MOST, \"At most {MOST}\"
+}
+let MOST = 9
+fn f(it: Trip) -> Trip! { Trip { ..it, leave: it.back } }";
+
+/// The app of `TRIP` with a mark in front of the nth time that this stands there.
+fn trip(what: &str, nth: usize) -> String {
+    let at = TRIP.match_indices(what).nth(nth).unwrap().0;
+    format!("{}@{}", &TRIP[..at], &TRIP[at..])
+}
+
+/// A rule takes the fields as inputs of a function that nobody sees. For whoever reads the source they are the fields.
+#[test]
+fn a_name_in_a_rule_is_the_field() {
+    let it = ask(&trip("leave", 1));
+    assert_eq!(it.text.as_deref(), Some("leave: int"));
+    assert_eq!(it.what, "a field of `Trip`");
+    let want = TRIP
+        .replace("leave", "[leave]")
+        .replacen("[leave]", "[=leave]", 1);
+    // The field, the rule, its text, and the copy.
+    for nth in 0..4 {
+        assert_eq!(used(&trip("leave", nth)), want);
+    }
+    // The type itself, which the made functions take and give.
+    let want = TRIP
+        .replace("Trip", "[Trip]")
+        .replacen("[Trip]", "[=Trip]", 1);
+    assert_eq!(used(&trip("Trip", 2)), want);
+    // A default is looked at twice, and stands there once.
+    let want = TRIP.replace("MOST", "[MOST]").replace("let [", "let [=");
+    for nth in 0..4 {
+        assert_eq!(used(&trip("MOST", nth)), want);
+    }
+}
+
+#[test]
+fn a_new_name_goes_into_the_rules() {
+    for (old, new) in [
+        ("leave", "start"),
+        ("back", "home"),
+        ("MOST", "LIMIT"),
+        ("Trip", "Tour"),
+    ] {
+        // `Come back` is no name.
+        let want = TRIP
+            .replace(old, new)
+            .replace(&format!("Come {new}"), &format!("Come {old}"));
+        for nth in 0..2 {
+            assert_eq!(new_name(&trip(old, nth), new), want);
+        }
+    }
+    let hindi = "Come back after {leave}\n  = {leave} के बाद लौटें\n";
+    let (_, hindi) = renamed(&trip("leave", 0), "start", &[], hindi).unwrap();
+    assert_eq!(hindi, "Come back after {start}\n  = {start} के बाद लौटें\n");
+}
+
+/// What `json` makes calls the rule and the default by the names of the type and of the field.
+#[test]
+fn a_new_name_goes_into_what_was_made_with_rules() {
+    let code = |ty: &str, field: &str| {
+        format!(
+            "use json\ntype {ty} {{ {field} = 3, rule {} > 0, \"No\" }}\nfn f(it: text) -> [{ty}]! {{ json.decode(it) }}",
+            field.split(':').next().unwrap().trim_start_matches('@')
+        )
+    };
+    assert_eq!(
+        new_name(&code("Mark", "@score: int"), "points"),
+        code("Mark", "points: int as \"score\"")
+    );
+    let marked = code("Mark", "score: int").replacen("Mark", "@Mark", 1);
+    assert_eq!(new_name(&marked, "Grade"), code("Grade", "score: int"));
+}
+
+#[test]
+fn the_old_type_of_a_saved_value() {
+    let code = "type Old { days: int }\nsaved most = 0 was weekly: Old => weekly.days";
+    let new = |old: &str, new: &str| {
+        let code = code.replacen(old, &format!("@{old}"), 1);
+        renamed(&code, new, &["app.weekly", "app.most"], "").map(|it| it.0)
+    };
+    // What a type is called doesn't count under an old name, but what is in it does.
+    assert_eq!(new("Old", "Before").unwrap(), code.replace("Old", "Before"));
+    assert!(new("days", "count").unwrap_err().contains("`app.most`"));
+    // The name of a release stays, and the new one gets one more.
+    assert_eq!(
+        new("most", "limit").unwrap(),
+        "type Old { days: int }\nsaved limit = 0 was most, weekly: Old => weekly.days"
+    );
+    for nth in [0, 1] {
+        let at = code.match_indices("weekly").nth(nth).unwrap().0;
+        let code = format!("{}@{}", &code[..at], &code[at..]);
+        let why = renamed(&code, "often", &[], "").unwrap_err();
+        assert!(why.contains("so it stays"), "{why}");
+    }
+}

@@ -212,6 +212,9 @@ pub(crate) struct Checker<'a> {
     pub own: Vec<HashMap<&'a str, Id>>,
     /// The scopes of each file.
     pub scopes: Vec<Vec<Id>>,
+    /// What the compiler wrote for a type. These names have a space in them, so nobody else can call it. They are here as
+    /// [`made_name`] too.
+    pub hidden: HashMap<(usize, String), Id>,
     /// The names inside scopes.
     pub members: HashMap<Id, Vec<Id>>,
     /// The functions of the language that are called with a dot.
@@ -222,6 +225,9 @@ pub(crate) struct Checker<'a> {
     pub generics: HashMap<Id, Rc<[Generic]>>,
     /// What a `new` type is made from.
     pub inside: HashMap<Id, Type>,
+    pub rules: HashMap<Id, Rc<Rules>>,
+    /// The functions that give the defaults of a type's fields.
+    pub given: HashMap<Id, Rc<[(usize, Id)]>>,
     /// The types of `let`, `state` and the like, once they are known.
     pub value_types: HashMap<Id, Type>,
     /// The inputs of sources inside views.
@@ -449,10 +455,13 @@ impl<'a> Checker<'a> {
             texts,
             decls: Vec::with_capacity(some),
             nodes: Vec::with_capacity(some),
+            hidden: HashMap::new(),
             members: HashMap::new(),
             methods: HashMap::new(),
             generics: HashMap::new(),
             inside: HashMap::new(),
+            rules: HashMap::new(),
+            given: HashMap::new(),
             value_types: HashMap::new(),
             local_inputs: HashMap::new(),
             busy: HashSet::new(),

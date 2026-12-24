@@ -19,6 +19,7 @@ pub(crate) enum Role<'r> {
     /// What stands before the `=`.
     Set(&'r str),
     Result,
+    Rule,
     Condition,
     Item,
     Key,
@@ -38,6 +39,7 @@ impl fmt::Display for Role<'_> {
             Role::Name(name) => write!(f, "`{name}` holds"),
             Role::Set(name) => write!(f, "`{name}` holds"),
             Role::Result => write!(f, "this function gives"),
+            Role::Rule => write!(f, "a rule is"),
             Role::Condition => write!(f, "a condition is"),
             Role::Item => write!(f, "this list holds"),
             Role::Key => write!(f, "the keys of this map are"),
@@ -114,8 +116,12 @@ impl<'a> Checker<'a> {
         } else {
             format!("`{call}`")
         };
+        // A record of a type with rules
+        let ruled = self.source(span).ends_with('}');
         let fails = matches!(self.ctx.result, Some(Type::OrError(..)));
-        let fix = if fails {
+        let fix = if ruled && self.ctx.result.is_none() {
+            "make it in a `let` of the file, where a broken rule is a mistake of the build, and use that here"
+        } else if fails {
             "write `else fail` after it, as in `let x = f() else fail`, or handle it with `else err { }`"
         } else {
             "write `else err { }` after it, as in `let x = f() else err { return }`, and say in the block what happens then"
@@ -260,6 +266,11 @@ impl<'a> Checker<'a> {
         }
         let span = value.span;
         let (got, shown) = (self.show(&value.ty), self.show(want));
+        // It takes a private one too, but nobody has to know that to repair it.
+        let shown = match role {
+            Role::Rule => "bool".to_string(),
+            _ => shown,
+        };
         let source = self.source(span);
         let named = if source.len() <= 30 && !source.contains('\n') {
             format!("`{source}`")
@@ -1938,15 +1949,44 @@ impl<'a> Checker<'a> {
             );
         }
         let ty = self.settled(id, &opens, &shown, span, &ty);
-        expr(
-            ExprKind::Record {
-                of: id,
-                from,
-                fields: given,
+        let record = ExprKind::Record {
+            of: id,
+            from,
+            fields: given,
+        };
+        let record = expr(record, ty, span);
+        match self.rules.get(&id).cloned() {
+            Some(rules) => self.kept_to(&rules, record, opens),
+            None => record,
+        }
+    }
+
+    /// The function that looks at the rules of a type gets each new record of it. In a `let` of a file, a broken rule is a mistake that the
+    /// build tells.
+    fn kept_to(&mut self, rules: &Rules, record: Expr, of: Vec<Type>) -> Expr {
+        let node = self.ctx.owner.map(|id| self.nodes[id]);
+        let sure = matches!(node, Some(Node::Let(_))) && self.ctx.result.is_none();
+        let (to, ty) = match sure {
+            true => (rules.sure, record.ty.clone()),
+            false => (
+                rules.keeps,
+                Type::OrError(record.ty.clone().into(), self.known.error),
+            ),
+        };
+        let span = record.span;
+        let call = Call {
+            to: Target::Decl(to),
+            inputs: vec![Some(record)],
+            of,
+            scope: None,
+            looks: vec![],
+            look: None,
+            does: Does {
+                fails: !sure,
+                ..Does::default()
             },
-            ty,
-            span,
-        )
+        };
+        expr(ExprKind::Call(call), ty, span)
     }
 
     /// `if has Camera.scan`, or a view that shows a native one. Whether it shows one is seen when its body is checked too.

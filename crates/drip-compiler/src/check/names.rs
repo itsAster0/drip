@@ -248,6 +248,9 @@ impl<'a> Checker<'a> {
             Old { name: old, turn }
         });
         let was = turns.collect();
+        if let ItemKind::Type(it) = &item.kind {
+            self.declare_hidden(file, id, it);
+        }
         self.decls[id].public = item.public;
         self.decls[id].doc.clone_from(&item.doc);
         self.checked.extend(item.checker.iter().map(|it| (id, it)));
@@ -288,6 +291,35 @@ impl<'a> Checker<'a> {
                 self.own[file].insert(name, id);
             }
         }
+    }
+
+    /// What the reader wrote for a type.
+    fn declare_hidden(&mut self, file: usize, of: Id, it: &'a tree::Type) {
+        let mut declare = |it: &'a tree::Fn| {
+            let name = &*it.name.text;
+            let id = self.add_decl(file, name, it.name.span, None, Node::Fn(it));
+            self.hidden.insert((file, name.to_string()), id);
+            self.hidden.insert((file, made_name(name)), id);
+            id
+        };
+        let defaults = it.defaults.iter().map(|(at, it)| (*at, declare(it)));
+        let defaults: Vec<_> = defaults.collect();
+        let rules = it.rules.as_ref().map(|it| {
+            let each = it.each.iter().map(|rule| RuleOf {
+                fields: rule.fields.clone(),
+                test: declare(&rule.test),
+                broken: declare(&rule.broken),
+            });
+            Rules {
+                each: each.collect(),
+                keeps: declare(&it.keeps),
+                sure: declare(&it.sure),
+            }
+        });
+        if !defaults.is_empty() {
+            self.given.insert(of, defaults.into());
+        }
+        self.rules.extend(rules.map(|rules| (of, Rc::new(rules))));
     }
 
     fn twice(&mut self, before: Id, file: usize, span: Span) {
@@ -725,7 +757,8 @@ impl<'a> Checker<'a> {
         let seen = sees
             .iter()
             .find(|it| it.module == file && it.name == name)?;
-        self.own[seen.file].get(name).copied()
+        let hidden = self.hidden.get(&(seen.file, name.to_string()));
+        hidden.or_else(|| self.own[seen.file].get(name)).copied()
     }
 
     /// The name of a language's or plugin's declaration, when this file sees it without the plugin's name before it.
@@ -799,6 +832,13 @@ impl<'a> Checker<'a> {
             .find(|&id| self.ctx.locals[id].name == name);
         if let Some(id) = local {
             return Some(Found::Local(id));
+        }
+        if name == tree::TRANSLATED {
+            return Some(Found::Decl(self.known.tr));
+        }
+        if name.contains(' ') {
+            let id = self.hidden.get(&(self.ctx.file, name.to_string())).copied();
+            return id.map(Found::Decl);
         }
         for scope in self.scopes_around(self.ctx.scope) {
             if let Some(found) = self.in_scope(scope, name) {
@@ -1613,6 +1653,8 @@ impl<'a> Checker<'a> {
                     generics: self.generics(id),
                     fields: inputs,
                     key,
+                    rules: self.rules.get(&id).cloned(),
+                    defaults: self.given.get(&id).cloned().unwrap_or_default(),
                 }
             }
             Node::New(_) => DeclKind::New(self.inside.get(&id).cloned().unwrap_or(Type::Wrong)),

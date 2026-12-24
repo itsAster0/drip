@@ -195,6 +195,11 @@ fn a_bug_is_a_mistake_of_the_build() {
             "fn again(n: int) -> [int] {\n  var all = [n]\n  while true { all[0] += 1 }\n  return all\n}\nlet none = again(0)",
             "E095: The build can't work out `none`: It ran for too long",
         ),
+        // The place is the rule, because one `let` can make many.
+        (
+            "type Span { from: int, to: int, rule to > from, \"Ends \\\"too\\\" early\" }\nlet ALL = [Span { from: 1, to: 2 }, Span { from: 2, to: 2 }]",
+            "app:1:33: E095: The build can't work out `ALL`: A rule of `Span` is broken: Ends \\\"too\\\" early",
+        ),
     ];
     for (text, want) in cases {
         let got = wrong(text);

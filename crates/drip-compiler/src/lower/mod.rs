@@ -25,6 +25,7 @@ use crate::error::{Error, Span};
 use crate::ir::{BlockId, End, Func, FuncId, Place, Slot, Step, What};
 use crate::typed::*;
 use drip_code::{Op, Type as Raw};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use types::{Shared, Types};
@@ -303,6 +304,8 @@ struct Frame<'t> {
     test: Option<Id>,
     /// It is a `single fn` itself, so its callers get the error of an `else undo`.
     single: bool,
+    /// It is [`crate::tree::Rules::sure`], where `fail` stops.
+    sure: bool,
     /// It is the body of a screen or a view.
     view: bool,
     /// Of a view that may keep answers.
@@ -355,7 +358,7 @@ pub enum Of {
 
 /// Why a function ends with [`drip_code::Bug::Stop`].
 pub struct Stop {
-    pub why: &'static str,
+    pub why: Cow<'static, str>,
 }
 
 /// What a test shows of something that it can answer.
@@ -685,6 +688,7 @@ impl<'t> Lower<'t> {
                 let locals = function.body.as_ref().map_or(&[][..], |body| &body.locals);
                 self.start(id, code(decl, of, locals), app.decls[decl].span);
                 self.f.single = function.kind == crate::tree::FnKind::Single;
+                self.f.sure = function.kind == crate::tree::FnKind::Sure;
                 self.runs_in(app.decls[decl].scope);
                 let result = self.ty(&function.result);
                 self.gives(&result);
@@ -1064,8 +1068,8 @@ impl<'t> Lower<'t> {
     }
 
     /// Ends with a bug.
-    fn stop(&mut self, why: &'static str) {
-        self.stops.push(Stop { why });
+    fn stop(&mut self, why: impl Into<Cow<'static, str>>) {
+        self.stops.push(Stop { why: why.into() });
         self.end(End::Stop(self.stops.len() as i32 - 1));
     }
 
@@ -1172,6 +1176,7 @@ impl<'t> Frame<'t> {
             loops: vec![],
             test: None,
             single: false,
+            sure: false,
             view: false,
             keeping: None,
             told: 0,

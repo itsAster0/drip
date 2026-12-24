@@ -69,6 +69,8 @@ what it meant before. When a `let` in between would catch the new name, or somet
 | `Item { id }` | It becomes `Item { number: id }` or `Item { id: number }`, whichever changed |
 | A `saved`, a `saved source` or a `scope` that a release has | It gets `was old`, so phones keep their values. Without a release nothing is on a phone, so it needs no `was` |
 | A type, a field or a case inside such a `saved` | Refused. There is no `was` for these, and phones would lose the value |
+| A record or an enum that only stands after a `was`, as in `was weekly: Old => ..` | The type gets the new name, because what it's called doesn't count there. Its fields don't. The `weekly` is a name that phones have, so it stays |
+| A field that a `rule` names | The rule and its text follow |
 | A view with a released `saved` in it | Refused, for the same reason |
 | A field or a case that a plugin makes something from, as `json.decode` does | It gets `as "old"` when the outside sees its name. The server still sends `score` |
 | Names that a plugin made from it, such as `draft.place` | They get the new one too |

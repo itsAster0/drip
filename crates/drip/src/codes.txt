@@ -326,6 +326,14 @@ One field says which record this is. When it takes two, make a field that holds 
 type Item { key id: int, key count: int }
 --- right
 type Item { key id: int, count: int }
+=== E036 The fields of a type with rules can't be set
+Its rules are looked at when a record is made. So a change makes another one, and that says what is wrong with it.
+--- wrong
+type Trip { leave: int, back: int, rule back > leave, "Come back after you leave" }
+fn later(trip: Trip) { trip.back += 1 }
+--- right
+type Trip { leave: int, back: int, rule back > leave, "Come back after you leave" }
+fn later(trip: Trip) -> Trip! { Trip { ..trip, back: trip.back + 1 } }
 === E040 The kind of the error doesn't fit
 An error goes on by itself only when it has the same kind, or when the new kind has a case that holds it.
 --- wrong

@@ -331,6 +331,13 @@ fn an_editor_gets_what_fits_first_and_then_the_rest() {
     has("fn f(it: @) { }", "int*");
     has("@", "screen");
     has("let a = 1\n@\n", "fn");
+    has("type A {\n  a: int\n  @\n}", "rule");
+    has("pub type A {\n  a: int\n  ru@\n}", "rule");
+    has("type A { a: int, b: int\n  rule a > @, \"No\" }", "b");
+    has("type A { a: int, b: int\n  rule a > @, \"No\" }", "a*");
+    has("type A {\n  a: int\n  b: int\n  rule @\n}", "b");
+    has("fn f() { @ }", "let");
+    assert!(!offered("fn f() { @ }").contains(&"rule".to_string()));
 }
 
 #[test]

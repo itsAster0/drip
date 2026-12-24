@@ -52,6 +52,9 @@ enum Place {
     First,
     /// What makes a `saved` from one that had another type.
     Turn,
+    /// A rule of a type, and its text, which is only made when the rule is broken.
+    Rule,
+    RuleText,
     Default,
     Age,
     Wait,
@@ -71,6 +74,8 @@ impl Place {
             Place::Theme => "in a theme",
             Place::First => "in the first value of a state",
             Place::Turn => "in what makes the new value from the old one",
+            Place::Rule => "in a rule",
+            Place::RuleText => "in the text of a rule",
             Place::Default => "in the default of an input or a field",
             Place::Age => "in `fresh for` or `keep for`",
             Place::Wait => "in what an `on` waits for",
@@ -85,9 +90,8 @@ impl Place {
         match (self, act) {
             (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait | Act::Undo) => false,
             (Place::OnChange, act) => act == Act::Change,
-            (Place::Let | Place::Turn | Place::Build | Place::Theme | Place::Word, Act::Read) => {
-                true
-            }
+            (Place::Let | Place::Turn | Place::Rule, Act::Read) => true,
+            (Place::Build | Place::Theme | Place::Word, Act::Read) => true,
             (_, act) => matches!(act, Act::Pause | Act::Change | Act::Tell),
         }
     }
@@ -104,6 +108,10 @@ impl Place {
             // Nothing of the app is there yet when it runs.
             (Place::Turn, _) => {
                 "work it out from the old value, with constants and functions that only do that"
+            }
+            // What is made once is never looked at again.
+            (Place::Rule | Place::RuleText, _) => {
+                "a rule is about the fields alone. Look at anything else where the record is made"
             }
             (Place::Let, _) => {
                 "use a `state` and set it in an event, or write a function that works it out"
@@ -784,6 +792,8 @@ impl<'t> Scan<'_, '_, 't> {
                     &function.body,
                     match self.c.nodes[self.id] {
                         _ if word => Place::Word,
+                        _ if function.kind == FnKind::Rule => Place::Rule,
+                        _ if function.kind == FnKind::RuleText => Place::RuleText,
                         Node::Turn(..) => Place::Turn,
                         _ => Place::Here,
                     },
