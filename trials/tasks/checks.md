@@ -42,3 +42,13 @@ way to be wrong, add it there.
 4. **A failure can be the language's fault**, not only the guide's. When several agents read a rule in the same wrong way, look at
    the rule first.
 5. Try again with changed tasks that aren't in the guide, such as another setting or another order.
+
+## Noticed while making the tasks
+
+Not repaired yet, because each is more than a word in a message:
+
+- **Task 3:** after `else err { }`, `fail("Couldn't load your marks")` loses the kind without a warning. Only `fail(err.message)` has one.
+- `drip check` says "no mistakes" for code that can't run yet. Only `drip test` and `drip run` name it (E100).
+- **Task 7:** `drip release` refuses an app with a screen, so that app has none. And a `saved` that is gone shows only there, not in
+  `drip check`.
+- **Task 7:** a value that was never set under its new name is read from the old one at each start. So the old line can't ever go.
