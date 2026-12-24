@@ -101,7 +101,7 @@ written in a file.
 2. a function of this file whose first input has that type
 3. a `pub fn` of the file where that type is written. So `page.rows("#table")` works, because `html` has both `Page` and `rows`
 
-- **Two that fit don't build.** A field counts only when it holds a function, because nothing else can be called. The rule also counts also when a later version of the language gets a function with the same name, so a call never changes its meaning in silence.
+- **Two that fit don't build.** A field counts only when it holds a function, because nothing else can be called. The rule also counts when a later version of the language gets a function with the same name, so a call never changes its meaning in silence.
 - Functions of any other file need their name in front, as now: `money.format(12.5)`. Else one more `use` could change what a call means.
 - Nothing else is new: no classes, and no functions inside a type. `drip at` lists what fits after the dot, and that is most of the use.
 
