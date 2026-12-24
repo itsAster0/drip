@@ -6,7 +6,8 @@ How `drip-compiler` makes a module from an app without mistakes. What a module i
 | Step | Where | What it does |
 |---|---|---|
 | Lower | `src/lower/` | Makes the IR: small steps in blocks. Settles the order of things, the slots of each type and errors |
-| Build in | `src/inline.rs` | Puts small functions in the place of their calls |
+| Build in | `src/inline.rs`, `src/improve/known.rs` | Puts small functions in the place of their calls, also the ones that are values |
+| Branch | `src/improve/branch.rs` | Leaves out tests whose answer is known |
 | Emit | `src/emit/` | Puts the blocks in order, chooses instructions and gives each slot a register |
 | Build | `src/build.rs` | Finds what is used, puts it into one module and lets `drip_code::check` look at it |
 | Show | `src/show.rs` | Writes a value of the module as Drip again, for `drip run` and `drip test`. Hides what is private |
@@ -49,6 +50,24 @@ A call is the slowest thing in a script, so a call of a small function is replac
 - Each step keeps its own place and the call that it came from. So a bug shows the line in the small function, and the lines of
   its callers.
 - A function that nothing calls any more isn't in the module, unless it was asked for.
+
+`all.count(e => !e.paid)` calls `count`, and that calls a value for each row. This was 9 of the 14 instructions for a row.
+
+- **A call of an input that is a function waits** when small functions are built into `count`. Whoever calls `count` makes the value, so there it's
+  known which function it is, and the call goes to that one. Then it can be built in too.
+- A function that calls such an input may have 40 instructions when the value is made at its caller. `max` has 25.
+- A value is known when one step makes it, with its number and with what it takes along, and nothing sets one of these again. A `var` that holds a function, or
+  one that an `if` picks, is still looked up.
+
+## Tests with a known answer
+
+A small function gives a `bool`, and the `if` around it asks for it. Built in, most ways to that `if` know the answer.
+
+- A block that goes on to nothing but a test asks for itself, so each way has a test of its own.
+- A test of what the same block has just set to `true` or `false` becomes a jump. One of `!a` becomes one of `a` with its ways changed over.
+- An answer that nothing reads any more goes away: a `!a`, a copy, a `true` or a `false`. A variable that this round doesn't need can be read
+  in a later round of a loop. So each round of the work looks through the whole function first, and nothing changes while it looks.
+- Other steps are never left out. So a bug stays where it was.
 
 ## State and effects
 
@@ -108,6 +127,7 @@ They stand in `src/language.drip`. Most are written in Drip there. The ones with
 
 - `tests/programs.drip`: programs with what they give.
 - `tests/events.drip`: tests that use state, scopes and effects. `tests/events.txt`: the modules of small programs with these.
-- `tests/random.rs`: random programs, compared with a second way to work them out.
+- `tests/random.rs`: random programs, compared with a second way to work them out. Each runs with all improvements, with none and with each one
+  alone. After a change to one of them, run the 200,000 programs that are left out otherwise. They take about an hour.
 - `tests/damage.rs`: damaged source never stops the build and never makes a module that is refused.
 - `tests/speed.rs`: the time for 1,000 lines.
