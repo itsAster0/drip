@@ -196,6 +196,16 @@ impl<'t> Lower<'t> {
             ExprKind::Fn(target) => match target {
                 Target::Decl(id) => vec![self.function_value(*id, &value.ty, value.span)],
                 Target::Value(value) => self.expr(value),
+                // `Permission.state(Camera.scan)`. A test shows it as it's written.
+                Target::Effect(id, at) if ty == Type::Text => {
+                    let phone = self.app.asks_user.get(&(*id, *at)).cloned();
+                    let text = if self.test {
+                        crate::native::shown_part(self.app, *id, *at)
+                    } else {
+                        phone.unwrap_or_default()
+                    };
+                    vec![self.text_of(&text)]
+                }
                 _ => {
                     self.cannot(value.span, "This can't be used as a value yet", "");
                     self.zeros(&ty)
@@ -790,6 +800,7 @@ impl<'t> Lower<'t> {
                     let (a, b) = (self.case_of(left, &cases), self.case_of(right, &cases));
                     return self.act(Op::EqI, Raw::Bool, &[a, b]);
                 }
+                _ if self.types.is_image(*id) => Op::EqT,
                 DeclKind::Scope { .. } | DeclKind::Handle(_) => Op::EqI,
                 _ => Op::EqR,
             },

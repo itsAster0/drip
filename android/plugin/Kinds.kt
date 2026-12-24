@@ -1,5 +1,7 @@
 package drip.plugin
 
+import java.io.File
+
 /** A record of a script: its fields, in the order of the source. */
 data class Record(val fields: List<Any?>)
 
@@ -80,6 +82,12 @@ abstract class CasesKind<T>(private val boxed: Boolean, private val zeros: List<
     override fun zeros(to: Slots) = if (boxed) to.add(null) else zeros.forEach(to::add)
 }
 
+/** A picture in a file that a plugin keeps, for `image` in a script. When the file is gone, nothing is shown. */
+data class Image(val path: String) {
+    /** Another picture needs a file with another name, because what is shown is kept by its name. */
+    constructor(file: File) : this(file.absolutePath)
+}
+
 /** The kinds of what the language has. */
 object Kinds {
     private class Plain<T>(private val zero: Any?, canBeEmpty: Boolean = false) : Kind<T>(1, canBeEmpty) {
@@ -93,6 +101,12 @@ object Kinds {
     val num: Kind<Double> = Plain(0.0)
     val bool: Kind<Boolean> = Plain(false)
     val text: Kind<String> = Plain("", true)
+
+    val image = object : Kind<Image>(1, true) {
+        override fun read(from: Slots) = Image(from.next() as String)
+        override fun write(value: Image, to: Slots) = to.add(value.path)
+        override fun zeros(to: Slots) = to.add("")
+    }
 
     val nil = object : Kind<Unit>(0, false) {
         override fun read(from: Slots) = Unit

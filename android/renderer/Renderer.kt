@@ -9,7 +9,6 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import java.io.InputStream
 import java.nio.ByteBuffer
 
 /**
@@ -19,20 +18,18 @@ import java.nio.ByteBuffer
  * - [present] and [measure] are called on the engine's thread, always the same one.
  * - [deliver] is called on the main thread and has to return at once. Its bytes are good until it does.
  *
- * [phones] makes the views of plugins, by name. [fetched] gives the bytes of a picture from the network, on a thread for
- * pictures.
+ * [phones] makes the views of plugins, by name.
  */
 class Renderer(
     private val activity: Activity,
     phones: Map<String, PhoneMaker> = emptyMap(),
-    fetched: (String) -> InputStream? = { null },
     deliver: (ByteBuffer) -> Unit,
 ) {
     private val colours = Colours()
     private val texts = Texts(activity, colours)
     private val measuring = Measuring(texts)
     private val tree = Tree(texts, phones.keys)
-    private val screen = Screen(activity, tree.window, texts, colours, phones, fetched, deliver, ::bars)
+    private val screen = Screen(activity, tree.window, texts, colours, phones, deliver, ::bars)
 
     /** The window, which is node 0. */
     val view: View get() = screen.root

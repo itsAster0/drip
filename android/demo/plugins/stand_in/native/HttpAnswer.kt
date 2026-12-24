@@ -31,7 +31,12 @@ object Vtop {
 /** Answers as VTOP does. */
 class HttpAnswer(@Suppress("unused") private val app: App) : Http {
     override fun get(call: Tries<Page>, url: String) = answer(call, "get", url) { path ->
-        if (path == "/attendance") Page(COURSES, 200) else Page("a picture", 401)
+        when (path) {
+            "/attendance" -> Page(COURSES, 200)
+            // For the app in `samples/phone`.
+            "https://marks.example.com/marks" -> Page(MARKS, 200)
+            else -> Page("a picture", 401)
+        }
     }
 
     override fun post(call: Tries<Page>, url: String, form: Map<String, String>) = answer(call, "post", url) { path ->
@@ -53,6 +58,7 @@ class HttpAnswer(@Suppress("unused") private val app: App) : Http {
     }
 
     private companion object {
+        const val MARKS = "<table id=marks><tr><th>Course<th>Points<tr><td>Compilers<td>9 / 10<tr><td>Physics<td>7 / 10</table>"
         val COURSES = """
             Compilers|Dr. Rao|9|10|90|theory
             Operating Systems|Dr. Sen|5|10|50|theory

@@ -31,7 +31,7 @@ impl<'a> Checker<'a> {
         let Some(found) = found else { return };
         let mut plugins = (0..self.language).filter(|&at| self.files[at].from == From::Plugin);
         let plugin = match with {
-            None if self.files[file].from == From::Plugin => Some(file),
+            None if self.files[file].from != From::App => Some(file),
             None => {
                 self.error_in(
                     file,
@@ -63,7 +63,7 @@ impl<'a> Checker<'a> {
         let Some(plugin) = plugin else { return };
         let parts = if parts.is_empty() {
             vec![]
-        } else if with.is_some() || self.files[file].from != From::Plugin {
+        } else if with.is_some() || self.files[file].from == From::App {
             let fix = "write the block in the plugin, after `answer` and the name of the effect";
             self.error_in(
                 file,

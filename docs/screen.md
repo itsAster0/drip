@@ -35,7 +35,7 @@ the end, each a `u8` and its values:
 | 4 | `place` | node, x, y, width, height `i32`, motion `u16` | Where it is in its parent |
 | 5 | `look` | node, look, motion `u16` | How a `box` is drawn |
 | 6 | `text` | node, paragraph | What a `text` shows |
-| 7 | `image` | node, source text, fit `u8`, tint colour | 0 `fit`, 1 `fill`, 2 `stretch`. The source is a file in the app, or `http` for what a plugin has fetched |
+| 7 | `image` | node, source text, fit `u8`, tint colour | 0 `fit`, 1 `fill`, 2 `stretch`. The source is a file in the app, or a path that begins with `/` for a file of a plugin |
 | 8 | `canvas` | node, shapes | What a `canvas` draws |
 | 9 | `input` | node, run `u32`, value text, hint text, style, hint colour, kind `u8`, lines `u16`, on `bool`, purpose `u8`, bits `u8`, most `u16`, enter `u8` | See [typing](#typing) |
 | 10 | `scroll` | node, across `bool`, width, height `i32` | The size of what is inside |

@@ -38,11 +38,16 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo kit signin attendance keeps views native broken moves"
+  wanted="demo kit signin attendance keeps views native broken moves phone asks"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
-  cp -r $given/http.drip $given/captcha.drip android/demo/plugins/stand_in out/apps/plugins
+  cp -r $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
   cp crates/drip/tests/native/main.drip out/apps/native.drip
+  # Its own plugin for the web fetches its picture, and `stand_in` its page, as the other apps have it.
+  cp samples/phone/main.drip out/apps/phone.drip
+  cp -r samples/phone/plugins/html.drip samples/phone/plugins/pictures.drip samples/phone/plugins/share.drip \
+    samples/phone/plugins/http_android samples/phone/plugins/share_android out/apps/plugins
+  echo 'answer Http with stand_in' > out/apps/app.drip
   cp -r crates/drip/tests/native/plugins/all.drip crates/drip/tests/native/plugins/all_kotlin out/apps/plugins
 fi
 cargo build --quiet -p drip

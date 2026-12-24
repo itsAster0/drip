@@ -4,15 +4,16 @@
 use crate::app::{self, load};
 use crate::lists::{add_own, add_part, add_saved, all_names, all_sources, saved_names};
 use crate::native;
+use crate::needs::{self, Needs, parts_of};
 use crate::run::{checked, main_of};
 use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::native::phones;
-use drip_compiler::typed::{App, DeclKind, From, Id};
+use drip_compiler::typed::{App, From, Id};
 use drip_compiler::{Spot, build_for, saved, show_place};
 use drip_engine::live::own_effects;
 use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
 use drip_release::{
-    Build, Keys, Made, Manifest, Plugin, Release, Way, gone, line_for, lost, plan, stays, swapped,
+    Build, Keys, Made, Manifest, Release, Way, gone, line_for, lost, plan, stays, swapped,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -61,7 +62,8 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, tries: bool) ->
         return Err(problems);
     };
     // It has shown the mistakes.
-    let typed = checked(app).ok_or(vec![])?;
+    let mut typed = checked(app).ok_or(vec![])?;
+    typed.asks_user = needs::asked(app, &typed)?;
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let scripts = Scripts::new(app, &typed, &manifest)?;
@@ -232,12 +234,6 @@ struct Scripts<'a> {
     lines: RefCell<BTreeMap<Name, Vec<u8>>>,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum Needs {
-    Part(Id, usize),
-    View(String),
-}
-
 /// Something in the scripts that needs a permission.
 struct Use {
     name: String,
@@ -281,35 +277,16 @@ impl<'a> Scripts<'a> {
     /// Reads what one plugin brings.
     fn plugin(&mut self, file: usize, native: &Path, manifest: &Manifest) -> Result<()> {
         let name = &self.app.files[file].name;
-        let folder = native.parent().unwrap_or(Path::new(""));
-        let about = folder.join("plugin.drip");
-        let plugin = if about.exists() {
-            let text = String::from_utf8_lossy(&read(&about)?).into_owned();
-            Plugin::read(&text).map_err(|why| one(format!("{}: {why}", about.display())))?
-        } else {
-            Plugin::default()
-        };
+        let (path, plugin) = needs::read(native).map_err(one)?;
         if let Some(oldest) = plugin.oldest.filter(|&it| it > manifest.oldest) {
             return Err(one(format!(
                 "The plugin `{name}` needs Android {oldest}, and the app also runs on {}\n  Fix: write `android:minSdkVersion=\"{oldest}\"` in AndroidManifest.xml, or take the plugin out",
                 manifest.oldest
             )));
         }
-        for permission in plugin.permissions {
-            for it in &permission.uses {
-                let parts = self.parts(file, it);
-                if parts.is_empty() {
-                    return Err(one(format!(
-                        "{}: line {}: the plugin does nothing that is called `{it}`",
-                        about.display(),
-                        permission.line
-                    )));
-                }
-                for part in parts {
-                    let all = self.permissions.entry(part).or_default();
-                    all.push(permission.name.clone());
-                }
-            }
+        for (part, permission) in needs::uses(self.typed, file, &path, &plugin).map_err(one)? {
+            let all = self.permissions.entry(part).or_default();
+            all.push(permission.name.clone());
         }
         let mut all = format!("oldest {:?}\n", plugin.oldest);
         for file in native::files_in(native).map_err(one)? {
@@ -322,28 +299,6 @@ impl<'a> Scripts<'a> {
         }
         self.native.insert(name.clone(), sha256(all.as_bytes()));
         Ok(())
-    }
-
-    /// `Camera.scan`, or `Camera` for all of it, when this plugin does it. Or its native view with this name.
-    fn parts(&self, file: usize, name: &str) -> Vec<Needs> {
-        let (effect, part) = name.split_once('.').unwrap_or((name, ""));
-        let mine = self.doers.iter().filter(|(_, doer)| **doer == file);
-        let mine = mine.filter(|(id, _)| self.typed.decls[**id].name == effect);
-        let all = mine.flat_map(|(id, _)| self.parts_of(*id));
-        let all = all
-            .filter(|&(id, at)| part.is_empty() || native::shown_part(self.typed, id, at) == name);
-        let view = format!("{}.{name}", self.app.files[file].name);
-        let view = self.views.contains_key(&view).then_some(Needs::View(view));
-        all.map(|(id, at)| Needs::Part(id, at))
-            .chain(view)
-            .collect()
-    }
-
-    fn parts_of(&self, effect: Id) -> Vec<(Id, usize)> {
-        match &self.typed.decls[effect].kind {
-            DeclKind::Effect { calls, .. } => (0..calls.len()).map(|at| (effect, at)).collect(),
-            _ => vec![],
-        }
     }
 
     /// The app as it would be built now.
@@ -364,7 +319,7 @@ impl<'a> Scripts<'a> {
         for (id, decl) in self.typed.decls.iter().enumerate() {
             let language = self.typed.files[decl.file].from == From::Language;
             if self.doers.contains_key(&id) || language {
-                for (id, part) in self.parts_of(id) {
+                for (id, part) in parts_of(self.typed, id) {
                     add_part(&mut list, self.typed, id, part);
                 }
             }

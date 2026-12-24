@@ -78,6 +78,9 @@ fn values() {
   same("marks", "{marks[.Two] ?? 0} {marks[.Three] ?? 0} {marks.len}", "2 3 2")
   let names = All.names(["a": .Round(1.5), "b": .Empty]) else { return wrong.push("names") }
   if let shape = names["a"] { same("names", show(shape), "round 1.5") } else { wrong.push("names") }
+  let logo = picture("logo.png")
+  let back = All.picture(logo, nil) else { return wrong.push("picture") }
+  if back != logo || back == picture("other.png") { wrong.push("picture") }
   let secret: private text = "secret"
   if All.secret(secret) != secret { wrong.push("secret") }
 }

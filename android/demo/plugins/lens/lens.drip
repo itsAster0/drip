@@ -1,0 +1,3 @@
+// Does nothing with the camera. It only says whether it could.
+pub effect Lens { look() -> text! }
+answer Lens

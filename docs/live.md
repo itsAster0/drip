@@ -61,6 +61,9 @@ starts in the scopes and the version of the one around it. That one waits until 
 - **A `single fn` that a part calls isn't a part.** It goes on when the part is cancelled, because others may wait for it (`part_shares`). Two
   parts that call the same one share its run (`parts_join`).
 
+**An answer in Drip to something that was told** runs like an `on` of the app: one after the other, as an event of its own. It also stops when
+the scope that told it closes, although none of its functions is inside of that one. The model doesn't have this.
+
 **Sources with inputs**, such as `seats(bus)`. **Each set of inputs has a small scope of its own**, inside the scope where the source is
 declared. Its key is the inputs. Its value, age, error and fetch belong to it, so the rules for scopes and answers do the rest:
 an answer for bus 5 never reaches bus 6 (`inputs_apart`). It differs from other scopes in three ways:
@@ -137,6 +140,7 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 - That every task ends. A call may never be answered, and a `single fn` can wait for itself.
 - That starts with `after` come to an end. One can wait for ever, or start a `single fn` that does.
 - That `loading` always says whether a source is fetched, and that what is shown is fetched in the end. The orders below test both.
+- Answers in Drip to what was told.
 - First values that a source with inputs has, and saying that a new version has a bad one. In the model each first value is a number or a bug.
 - What is on a page besides its buttons and the sources of the app that it shows: toasts, fields, lists, and views inside others.
 - That a page under another one fetches nothing. The random apps test it.

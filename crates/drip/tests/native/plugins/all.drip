@@ -27,6 +27,7 @@ pub effect All {
   wide(wide: Wide) -> Wide!
   marks(marks: [Mark: int], names: [text: Shape]) -> [Mark: int]
   names(names: [text: Shape]) -> [text: Shape]!
+  picture(image: Image, small: Image?) -> Image!
   secret(of: private text) -> private text
   fails(why: Error) -> nil!
   fails_wide(why: Error) -> Shape!

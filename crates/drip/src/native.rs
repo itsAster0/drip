@@ -6,6 +6,7 @@ mod rust;
 
 use crate::app::{self, load};
 use crate::run::{checked, main_of};
+pub use drip_compiler::native::shown_part;
 use drip_compiler::native::{Case, Effect, How, Is, Native, Ty, Zero, answered, native, phones};
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id};
 use drip_compiler::{Built, show_place};
@@ -195,15 +196,6 @@ pub fn find(app: &app::App, typed: &App) -> (Code, Vec<String>) {
     }
     missing.dedup();
     (code, missing)
-}
-
-/// `Camera.scan`
-pub fn shown_part(typed: &App, effect: Id, part: usize) -> String {
-    let decl = &typed.decls[effect];
-    match &decl.kind {
-        DeclKind::Effect { calls, .. } => format!("{}.{}", decl.name, calls[part].name),
-        _ => decl.name.clone(),
-    }
 }
 
 /// Whether somebody does the work of this effect: the engine, or a plugin.

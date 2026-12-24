@@ -1,0 +1,159 @@
+//! What the native code of a plugin needs from the phone, as its `plugin.drip` says.
+
+use crate::app;
+use crate::native::shown_part;
+use drip_compiler::native::{answered, phones};
+use drip_compiler::typed::{App, DeclKind, EffectKind, Id, Type};
+use drip_release::{Permission, Plugin, asks_user};
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Something that a permission is for.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Needs {
+    Part(Id, usize),
+    /// A native view, such as `maps.Map`.
+    View(String),
+}
+
+/// The file, which stands beside the folder `native`, and what is in it. Without one, the plugin needs nothing.
+pub fn read(native: &Path) -> Result<(PathBuf, Plugin), String> {
+    let path = native.with_file_name("plugin.drip");
+    if !path.exists() {
+        return Ok((path, Plugin::default()));
+    }
+    let wrong = |why: String| format!("{}: {why}", path.display());
+    let bytes = fs::read(&path).map_err(|error| wrong(error.to_string()))?;
+    let plugin = Plugin::read(&String::from_utf8_lossy(&bytes)).map_err(wrong)?;
+    Ok((path, plugin))
+}
+
+/// What each permission of this plugin is for.
+pub fn uses<'p>(
+    typed: &App,
+    file: usize,
+    path: &Path,
+    plugin: &'p Plugin,
+) -> Result<Vec<(Needs, &'p Permission)>, String> {
+    let mut all = vec![];
+    for permission in &plugin.permissions {
+        for name in &permission.uses {
+            let parts = parts(typed, file, name);
+            if parts.is_empty() && !could(typed, file, name) {
+                return Err(format!(
+                    "{}: line {}: the plugin does nothing that is called `{name}`",
+                    path.display(),
+                    permission.line
+                ));
+            }
+            all.extend(parts.into_iter().map(|it| (it, permission)));
+        }
+    }
+    Ok(all)
+}
+
+/// Whether this plugin would do it if the app hadn't picked another one for that effect.
+fn could(typed: &App, file: usize, name: &str) -> bool {
+    let effect = name.split('.').next().unwrap_or(name);
+    typed.decls.iter().any(|decl| match decl.kind {
+        DeclKind::Answer {
+            effect: id, with, ..
+        } if (with, decl.file) == (file, file) => {
+            let mut parts = parts_of(typed, id).into_iter();
+            typed.decls[id].name == effect
+                && typed.doer(id).is_some_and(|it| it.file != file)
+                && (name == effect || parts.any(|(id, at)| shown_part(typed, id, at) == name))
+        }
+        _ => false,
+    })
+}
+
+/// `Camera.scan`, or `Camera` for all of it, when this plugin does it. Or its native view with this name.
+fn parts(typed: &App, file: usize, name: &str) -> Vec<Needs> {
+    let (effect, part) = name.split_once('.').unwrap_or((name, ""));
+    let mine = answered(typed).into_iter();
+    let mine = mine.filter(|&(id, doer)| doer == file && typed.decls[id].name == effect);
+    let all = mine.flat_map(|(id, _)| parts_of(typed, id));
+    let all = all.filter(|&(id, at)| part.is_empty() || shown_part(typed, id, at) == name);
+    let is_view = phones(typed)
+        .0
+        .iter()
+        .any(|it| (it.file, &*it.name) == (file, name));
+    let view = is_view.then(|| Needs::View(format!("{}.{name}", typed.files[file].name)));
+    all.map(|(id, at)| Needs::Part(id, at))
+        .chain(view)
+        .collect()
+}
+
+pub fn parts_of(typed: &App, effect: Id) -> Vec<(Id, usize)> {
+    match &typed.decls[effect].kind {
+        DeclKind::Effect { calls, .. } => (0..calls.len()).map(|at| (effect, at)).collect(),
+        _ => vec![],
+    }
+}
+
+/// The functions that the user has to allow, with the permissions that Android asks about.
+pub fn asked(app: &app::App, typed: &App) -> Result<HashMap<(Id, usize), String>, Vec<String>> {
+    let files: BTreeSet<usize> = answered(typed).into_iter().map(|it| it.1).collect();
+    let mut all: HashMap<(Id, usize), Vec<&str>> = HashMap::new();
+    let mut wrong = vec![];
+    let mut plugins = vec![];
+    for file in files {
+        let (path, name) = (Path::new(&app.files[file].path), &app.files[file].name);
+        // A plugin of a single file has no place for it.
+        if !path.parent().is_some_and(|folder| folder.ends_with(name)) {
+            continue;
+        }
+        match read(&path.with_file_name("native")) {
+            Ok((path, plugin)) => plugins.push((file, path, plugin)),
+            Err(why) => wrong.push(why),
+        }
+    }
+    for (file, path, plugin) in &plugins {
+        let uses = match uses(typed, *file, path, plugin) {
+            Ok(uses) => uses,
+            Err(why) => {
+                wrong.push(why);
+                continue;
+            }
+        };
+        for (needs, permission) in uses {
+            // What a view shows without its permission is up to the view.
+            let (Needs::Part(id, at), true) = (needs, asks_user(&permission.name)) else {
+                continue;
+            };
+            let DeclKind::Effect { calls, .. } = &typed.decls[id].kind else {
+                continue;
+            };
+            match &calls[at].kind {
+                // Nobody calls an event, so there is no moment to ask.
+                EffectKind::Event(_) => {}
+                EffectKind::Call {
+                    result: Type::OrError(..),
+                    ..
+                } => {
+                    let names = all.entry((id, at)).or_default();
+                    if !names.contains(&&*permission.name) {
+                        names.push(&permission.name);
+                    }
+                }
+                EffectKind::Call { .. } => wrong.push(format!(
+                    "{}: line {}: the user can say no to {}, and `{}` has no way to fail\n  \
+                     Fix: write a `!` after its result, or `-> nil!` when it has none",
+                    path.display(),
+                    permission.line,
+                    permission.name,
+                    shown_part(typed, id, at)
+                )),
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        return Err(wrong);
+    }
+    Ok(all
+        .into_iter()
+        .map(|(part, names)| (part, names.join(" ")))
+        .collect())
+}

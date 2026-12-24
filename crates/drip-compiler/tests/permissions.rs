@@ -1,0 +1,264 @@
+//! What the user has to allow: the question comes by itself before the call, and an app can say why it asks.
+
+use drip_code::border::{APP, Interpreter, Value};
+use drip_compiler::typed::{App as Typed, DeclKind};
+use drip_compiler::{Source, build_for, check};
+use drip_engine::live::{Live, Out, Outside};
+use drip_vm::{Limits, Vm};
+
+const LIMITS: Limits = Limits {
+    steps: 1_000_000,
+    depth: 1000,
+    copies: 10_000_000,
+    bytes: 1 << 26,
+    event: 1 << 20,
+};
+
+const CAMERA: &str = "
+pub type Session { }
+pub effect Camera { scan() -> text!  open<T>(run: (Session) -> T!) -> T!  light() -> text! }
+answer Camera
+";
+
+/// Says why with an effect, where an app would open a screen.
+const WHY: &str = "
+effect Screen { open(name: text, blocked: bool) -> bool }
+answer Reason { explain(want: Want) -> bool { Screen.open(want.name, want.blocked) } }
+";
+
+#[derive(Default)]
+struct Said(Vec<Out>);
+
+impl Outside for Said {
+    fn say(&mut self, out: Out) {
+        self.0.push(out);
+    }
+}
+
+struct App {
+    live: Live<Vm>,
+    said: Said,
+    calls: Vec<u64>,
+}
+
+fn typed(main: &str, plugins: &[(&str, &str)]) -> Typed {
+    let own = [("main", main, false)].into_iter();
+    let plugins = plugins.iter().map(|&(name, text)| (name, text, true));
+    let sources: Vec<Source> = own
+        .chain(plugins)
+        .map(|(name, text, plugin)| Source { name, text, plugin })
+        .collect();
+    let checked = check(&sources);
+    checked
+        .app
+        .unwrap_or_else(|| panic!("{:?}", checked.errors))
+}
+
+impl App {
+    /// `can_ask` says whether the app build knows of permissions.
+    fn new(main: &str, plugins: &[(&str, &str)], can_ask: bool) -> App {
+        let mut app = typed(main, plugins);
+        let place = |name: &str| app.decls.iter().position(|it| it.name == name).unwrap();
+        let (camera, permission) = (place("Camera"), place("Permission"));
+        app.asks_user = [
+            ((camera, 0), "CAMERA".into()),
+            ((camera, 1), "CAMERA MIC".into()),
+        ]
+        .into();
+        let is_main = |kind: &DeclKind| matches!(kind, DeclKind::Fn(_));
+        let main = app
+            .decls
+            .iter()
+            .position(|it| it.name == "main" && is_main(&it.kind));
+        let has = |id, _| can_ask || id != permission;
+        let built = build_for(&app, &[main.unwrap()], &has).unwrap_or_else(|all| panic!("{all:?}"));
+        let mut said = Said::default();
+        let mut live = Live::new(Vm::empty(LIMITS), built.module, None, &mut said);
+        let start = live.vm.name("main.main()");
+        live.event(&mut said, APP, start, vec![]);
+        App {
+            live,
+            said,
+            calls: vec![],
+        }
+    }
+
+    fn said(&mut self) -> Vec<String> {
+        let mut lines = vec![];
+        for out in std::mem::take(&mut self.said.0) {
+            if let Out::Start {
+                call,
+                effect,
+                inputs,
+            } = out
+            {
+                self.calls.push(call);
+                let mut line = self.live.vm.text(effect).to_string();
+                for input in &inputs {
+                    match input {
+                        Value::Text(it) => line += &format!(" {it}"),
+                        other => line += &format!(" {other:?}"),
+                    }
+                }
+                lines.push(line);
+            }
+        }
+        lines
+    }
+
+    /// Answers the oldest call.
+    fn answer(&mut self, with: Value) -> Vec<String> {
+        let call = self.calls.remove(0);
+        self.live.answer(&mut self.said, call, vec![with]);
+        self.said()
+    }
+}
+
+const ALLOWED: Value = Value::Int(0);
+const NOT_YET: Value = Value::Int(1);
+const BLOCKED: Value = Value::Int(2);
+const YES: Value = Value::Bool(true);
+const NO: Value = Value::Bool(false);
+
+const MAIN: &str = r#"
+use camera
+effect Say { it(what: text) -> nil }
+fn main() {
+  let code = Camera.scan() else err {
+    Say.it("no: {err == .Denied}")
+    return
+  }
+  Say.it(code)
+}
+"#;
+
+#[test]
+fn the_question_comes_before_the_first_call() {
+    let mut app = App::new(MAIN, &[("camera", CAMERA)], true);
+    assert_eq!(app.said(), ["Permission.state CAMERA"]);
+    assert_eq!(app.answer(NOT_YET), ["Permission.state CAMERA"]);
+    assert_eq!(app.answer(NOT_YET), ["Permission.state CAMERA"]);
+    assert_eq!(app.answer(NOT_YET), ["Permission.ask CAMERA"]);
+    assert_eq!(app.answer(YES), ["camera.Camera.scan"]);
+
+    let mut app = App::new(MAIN, &[("camera", CAMERA)], true);
+    app.said();
+    assert_eq!(app.answer(ALLOWED), ["camera.Camera.scan"]);
+}
+
+#[test]
+fn a_no_is_denied_and_the_plugin_hears_nothing() {
+    let mut app = App::new(MAIN, &[("camera", CAMERA)], true);
+    app.said();
+    for _ in 0..3 {
+        app.answer(NOT_YET);
+    }
+    assert_eq!(app.answer(NO), ["main.Say.it no: true"]);
+}
+
+#[test]
+fn a_plugin_can_say_why_first() {
+    let all = [("camera", CAMERA), ("why", WHY)];
+    let mut app = App::new(MAIN, &all, true);
+    app.said();
+    app.answer(NOT_YET);
+    assert_eq!(
+        app.answer(NOT_YET),
+        ["why.Screen.open Camera.scan Bool(false)"]
+    );
+    // Android's own question isn't used up.
+    assert_eq!(app.answer(NO), ["main.Say.it no: true"]);
+
+    // The user allowed it in the settings, so nothing is left to ask.
+    let mut app = App::new(MAIN, &all, true);
+    app.said();
+    app.answer(BLOCKED);
+    assert_eq!(
+        app.answer(BLOCKED),
+        ["why.Screen.open Camera.scan Bool(true)"]
+    );
+    assert_eq!(app.answer(YES), ["Permission.state CAMERA"]);
+    assert_eq!(app.answer(ALLOWED), ["camera.Camera.scan"]);
+}
+
+#[test]
+fn two_calls_at_once_ask_once() {
+    let main = r#"
+use camera
+fn main() {
+  let a, b = together(Camera.scan(), Camera.scan()) else { return }
+}
+"#;
+    let mut app = App::new(main, &[("camera", CAMERA)], true);
+    assert_eq!(
+        app.said(),
+        ["Permission.state CAMERA", "Permission.state CAMERA"]
+    );
+    assert_eq!(app.answer(NOT_YET), ["Permission.state CAMERA"]);
+    assert_eq!(app.answer(NOT_YET), [""; 0]);
+    assert_eq!(app.answer(NOT_YET), ["Permission.state CAMERA"]);
+    assert_eq!(app.answer(NOT_YET), ["Permission.ask CAMERA"]);
+    assert_eq!(
+        app.answer(YES),
+        ["camera.Camera.scan", "camera.Camera.scan"]
+    );
+}
+
+#[test]
+fn what_opens_something_asks_too() {
+    let main = r#"
+use camera
+effect Say { it(what: text) -> nil }
+fn main() {
+  let seen = Camera.open() { session => "open" } else err { Say.it("{err == .Denied}")  return }
+}
+"#;
+    let mut app = App::new(main, &[("camera", CAMERA)], true);
+    assert_eq!(app.said(), ["Permission.state CAMERA MIC"]);
+    let opens = app.answer(ALLOWED);
+    assert!(opens[0].contains("camera.Camera.open"), "{opens:?}");
+    let mut app = App::new(main, &[("camera", CAMERA)], true);
+    app.said();
+    for _ in 0..3 {
+        app.answer(NOT_YET);
+    }
+    assert_eq!(app.answer(NO), ["main.Say.it true"]);
+}
+
+#[test]
+fn a_script_can_ask_early() {
+    let main = r#"
+use camera
+effect Say { it(what: text) -> nil }
+fn main() {
+  if Permission.state(Camera.scan) == .NotYet { Say.it("{Permission.ask(Camera.scan)}") }
+  Permission.state(Camera.light)
+}
+"#;
+    let mut app = App::new(main, &[("camera", CAMERA)], true);
+    assert_eq!(app.said(), ["Permission.state CAMERA"]);
+    assert_eq!(app.answer(NOT_YET), ["Permission.ask CAMERA"]);
+    assert_eq!(app.answer(YES), ["main.Say.it true"]);
+    // The phone has nothing to ask for the light.
+    let call = app.calls.remove(0);
+    app.live.answer(&mut app.said, call, vec![]);
+    assert_eq!(app.said(), ["Permission.state "]);
+}
+
+/// Nothing would ever answer there.
+#[test]
+fn an_app_build_that_knows_no_permissions_gets_the_plain_call() {
+    let mut app = App::new(MAIN, &[("camera", CAMERA)], false);
+    assert_eq!(app.said(), ["camera.Camera.scan"]);
+}
+
+#[test]
+fn only_the_function_of_an_effect_can_be_asked_for() {
+    for wrong in ["\"CAMERA\"", "Camera.scan()", "main", "", "of: Camera.scan"] {
+        let main = format!("use camera\nfn main() {{ Permission.ask({wrong}) }}\n");
+        let source = |name, text, plugin| Source { name, text, plugin };
+        let checked = check(&[source("main", &main, false), source("camera", CAMERA, true)]);
+        assert!(!checked.errors.is_empty(), "{wrong}");
+        assert!(checked.app.is_none(), "{wrong}");
+    }
+}

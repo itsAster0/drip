@@ -167,6 +167,7 @@ pub(crate) fn pieces(text: &str) -> Result<Vec<Raw>, &'static str> {
                 at += next.map_or(0, char::len_utf8);
                 plain.push(match next {
                     Some('n') => '\n',
+                    Some('r') => '\r',
                     Some('t') => '\t',
                     Some(c) => c,
                     None => return Err("nothing comes after the `\\` at its end"),
@@ -211,6 +212,7 @@ pub(crate) fn escaped(text: &str) -> String {
         match c {
             '\\' | '{' => out.extend(['\\', c]),
             '\n' => out += "\\n",
+            '\r' => out += "\\r",
             '\t' => out += "\\t",
             c => out.push(c),
         }

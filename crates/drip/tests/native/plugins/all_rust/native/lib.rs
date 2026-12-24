@@ -1,7 +1,7 @@
 mod log;
 
 use crate::plugin::all::{All, AllEvents, Mark, Session, Shape, Tag, Tree, Way, Wide};
-use drip_plugin::{App, Call, Error, Map, Tries};
+use drip_plugin::{App, Call, Error, Image, Map, Tries};
 use log::Log;
 
 pub struct AllAnswer {
@@ -59,6 +59,10 @@ impl All for AllAnswer {
 
     fn names(&mut self, call: Tries<Map<String, Shape>>, names: Map<String, Shape>) {
         call.done(names);
+    }
+
+    fn picture(&mut self, call: Tries<Image>, image: Image, small: Option<Image>) {
+        call.done(small.unwrap_or(image));
     }
 
     fn secret(&mut self, call: Call<String>, of: String) {

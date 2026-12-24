@@ -11,7 +11,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 | B | Plugins that add new names to a file (`derive`) | Yes, with what A builds | After version 1 |
 | C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things | After version 1 |
 | D | [Layouts](#layouts) | Yes | After version 1, first of the hooks on the phone |
-| E | [Work that nobody waits for](#work-that-nobody-waits-for) | Yes, and it needs no new hook | **Version 1** |
+| E | [Work that nobody waits for](#work-that-nobody-waits-for) | Yes, and it needs no new hook. Built | **Version 1** |
 | F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins | After version 1 |
 | G | [Kernels](#kernels): one kind of function for tracks, shaders and hard motion | Yes. Tracks come first | Tracks in **version 1**, the rest after it |
 | H | Native views and effects | Being built, see step 10 of the [plan](plan.md#10-plugins-and-updates) | **Version 1** |
@@ -113,7 +113,7 @@ event. **An effect that is only told, with an answer in Drip, does that**, and b
 ```
 // plugins/sync/sync.drip
 pub effect Sync { note(id: int) }
-answer Sync { note(id) { .. } }
+answer Sync { note(id: int) { .. } }
 ```
 
 What has to be true, with a test for each:
@@ -122,6 +122,10 @@ What has to be true, with a test for each:
 - It's an event of its own, so it can change state, and an `undo` in it undoes only that.
 - It belongs to the scope that told it, and ends when that scope closes. So nothing goes on for an account that signed out.
 - An error has to be handled in the answer, or it doesn't build. A bug goes to `Bugs`, as any other.
+
+All four are true, with tests in `crates/drip-compiler/tests/told.rs`. The scope is the one of the last function that runs inside of one, so a helper of the app
+that is called from `Account` tells for `Account`. A screen doesn't count, because a tap runs to its end too. Something that has to go out after signing out, such as
+`Track.event("signed_out")`, is told by the app, and not in `Account`. Still missing is the effect `Bugs`: until then the engine reports a bug itself.
 
 **Left out: `background { .. }` around any block.** Its errors would have no place to go, and the block would hold names of an event that is over.
 

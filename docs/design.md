@@ -254,8 +254,8 @@ In this order, and only after a measurement: better instructions, plain Rust, Ru
   sees the engine's memory. Large data goes by handle.
 - It can also hear when the app opens, goes to the background, runs low on memory or closes, and can bring a native view.
 - Native code isn't fenced in: it can do what the app can do. Drip code can only do what its `needs` allow.
-- **What we give:** the interface and small examples, such as `http_android`. It would use Android's `HttpEngine` on
-  Android 14 and newer, and `HttpURLConnection` before that. An app can bring OkHttp instead.
+- **What we give:** the interface and small examples, such as [`http_android`](native.md#examples). It uses `HttpURLConnection`, which every
+  Android has. An app can bring OkHttp or Android's `HttpEngine` instead.
 - Each plugin is built and tested outside the engine's code. If one needs a private way in, the interface is wrong.
 - Ideas for plugins once the language is done are in [later.md](later.md#plugins-after-the-language).
 
@@ -285,22 +285,30 @@ Android has merged all the libraries into it.
 
 ### Asking the user
 
-Being in the manifest isn't enough for the camera and the like: the user has to allow it. The engine asks at the first use, so
+Being in the manifest isn't enough for the camera and the like: the user has to allow it. The question comes at the first use, so
 `Camera.scan()` just works. A no is the error `.Denied`, which the code already has to handle.
 
-An app can show a screen of its own around Android's question. It's a normal screen that answers yes or no, from the app or
-from a plugin:
+An app can show a screen of its own around Android's question. It's a normal screen that answers yes or no, in a plugin that answers
+the language's effect `Reason`. That can be one of the app's own files in `plugins`, or one that several apps share:
 
 ```
-// app.drip
-permissions: WhyWeAsk
-reasons { Camera.scan: "To read the QR code on your ID card" }
+// plugins/why.drip
+answer Reason {
+  explain(want: Want) -> bool {
+    let yes = ask(WhyWeAsk(want)) else { return false }
+    return yes
+  }
+}
 
-// Any file
-pub screen WhyWeAsk(want: Permission) -> bool {
-  text(want.reason, .title)
+screen WhyWeAsk(want: Want) -> bool {
+  let reasons = ["Camera.scan": "To read the QR code on your ID card"]
+
+  text(reasons[want.name] ?? want.name, .title)
   if want.blocked {
-    button("Open settings") { Permission.open_settings() }
+    button("Open settings", .main) {
+      Permission.open_settings()
+      back(true)
+    }
   } else {
     button("Continue", .main) { back(true) }
   }
@@ -309,15 +317,30 @@ pub screen WhyWeAsk(want: Permission) -> bool {
 ```
 
 1. The script calls `Camera.scan()`. If it's allowed already, it runs at once.
-2. Otherwise `WhyWeAsk` opens. "Not now" gives `.Denied`, and Android's own question isn't used up.
+2. Otherwise `explain` runs. "Not now" gives `.Denied`, and Android's own question isn't used up.
 3. "Continue" shows Android's question. **Nobody can restyle or skip that one.**
 4. Once Android no longer asks, because the user said no before, `want.blocked` is true and only the settings help.
+   `Permission.open_settings()` waits until the user is back, and then the camera starts if it's allowed by now.
 
-- Without `permissions`, only Android's question is shown.
+- Without such a plugin, only Android's question is shown. Two of them are picked between in `app.drip`, as for any other effect.
 - `Permission.state(Camera.scan)` gives `.Allowed`, `.NotYet` or `.Blocked`, and `Permission.ask(Camera.scan)` asks early,
-  such as on a welcome screen.
-- Tests answer it: `answer(Permission.ask, false)`.
+  such as on a welcome screen. That one shows only Android's question.
+- **Two calls at once ask once.** Those for something else wait until the first question is over. So `explain` can't itself call something
+  that needs a yes: it would wait for itself.
+- **What the user can refuse has to be able to fail.** `drip build` refuses a function without `!` that `plugin.drip` names for such a
+  permission. The build knows which ones Android asks about.
+- An event or a native view asks nothing by itself, because there's no call that could wait. The script asks before, with a function of
+  an effect that needs the same permission.
+- In a test nothing is asked. `answer(Camera.scan, fail(.Denied))` stands for the no, and `answer(Permission.ask, false)` for a screen that asks early.
+- Who asked for the exact place and got the rough one has a yes. `plugin.drip` names both, because Android wants that.
 - If new web addresses ever need a yes from the user, they can use the same screen.
+
+| Decision | Reason |
+|---|---|
+| An effect `Reason` instead of a line `permissions:` in `app.drip` | It needs no new syntax, and a plugin can bring it like everything else |
+| The build puts the question before the call | The plugin for the camera needs no code for it, and can't forget it |
+| The script says what Android is asked for, not the app build | So a new release is right about it, also in an older build. The build still refuses what its manifest lacks |
+| `Permission` is an effect of the language that the engine for Android answers | A plugin can take its place with `answer Permission` |
 
 ## Updates
 

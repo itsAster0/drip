@@ -105,6 +105,35 @@ plain!(f64, Num, false, 0.0);
 plain!(bool, Bool, false, false);
 plain!(String, Text, true, String::new());
 
+/// A picture in a file that this plugin keeps, for `image` in a script. When the file is gone, nothing is shown.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Image(String);
+
+impl Image {
+    /// The whole path. Another picture needs another name, because what is shown is kept by its name.
+    pub fn file(path: &std::path::Path) -> Self {
+        Image(path.to_string_lossy().into_owned())
+    }
+
+    pub fn path(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Kind for Image {
+    const SIZE: usize = 1;
+    const EMPTY: bool = true;
+    fn read(from: &mut Slots) -> Self {
+        Image(String::read(from))
+    }
+    fn write(self, to: &mut Vec<Value>) {
+        self.0.write(to);
+    }
+    fn zeros(to: &mut Vec<Value>) {
+        String::zeros(to);
+    }
+}
+
 impl<T: Kind> Kind for Vec<T> {
     const SIZE: usize = 1;
     const EMPTY: bool = true;
