@@ -107,6 +107,12 @@ Today native code [looks for updates](release.md#the-download) by itself, and th
 It belongs into the signed list, so that a server in the middle can't change it. A release that was skipped still counts: a phone that goes from 3 to 6
 takes the highest weight of 4, 5 and 6. An urgent release that doesn't work is undone like any other.
 
+**A short note for each release**, such as "Fixes sign-in", for the app to show next to the button. It's signed like the weight. To decide: how long it may
+be, how it comes in the user's language, and whether a phone that skipped releases gets all their notes or only the newest.
+
+Whoever makes the release sets both, and a script reads them from the release that is ready. The script that reads them is the one already on the phone. So an
+app needs that code before the first release where it matters, and an older one takes the update at the next start, as today.
+
 **What has to stay:**
 
 - The look from native code goes on. A script can add looks and make them earlier. It can't stop, delay or hide one, because a broken release or one from
