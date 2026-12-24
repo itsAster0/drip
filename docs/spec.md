@@ -542,6 +542,7 @@ scope closes.
 - A screen can give an answer: `screen PickDay(from: date) -> date { }` closes with `back(day)`.
   `let day = ask(PickDay(today)) else { return }` opens it and waits. It is `nil` when the user leaves
   without an answer, or when no screen is open.
+- An app starts at its `fn main()`, which opens the first screen: `fn main() { open(Home()) }`.
 - `toast("Saved")` shows a few words over the screen for a moment.
 - A button takes no second tap while its event is still running.
 - `page(courses) { items => }` shows a source with its loading, empty, offline and error states.
