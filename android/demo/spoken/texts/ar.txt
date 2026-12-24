@@ -1,0 +1,16 @@
+Good morning
+  = صباح الخير
+
+{taps} taps
+  zero = لم تضغط
+  one = ضغطة واحدة
+  two = ضغطتان
+  few = {taps} ضغطات
+  many = {taps} ضغطة
+  other = {taps} ضغطة
+
+First
+  = الأول
+
+Second
+  = الثاني

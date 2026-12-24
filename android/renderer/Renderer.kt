@@ -34,6 +34,12 @@ class Renderer(
     /** The window, which is node 0. */
     val view: View get() = screen.root
 
+    /**
+     * Whether the language of the app goes from right to left, or null when it's the phone's own. An app can be in another language than the
+     * phone, and lines have to begin where its texts do. On the main thread.
+     */
+    var mirrored: Boolean? by screen::mirrored
+
     /** Fills the activity's window, behind the bars and the keyboard too, and takes over its back. For `onCreate`. */
     fun open() {
         val window = activity.window

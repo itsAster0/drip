@@ -1,5 +1,7 @@
 package drip.test
 
+import android.app.LocaleManager
+import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -7,6 +9,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import drip.demo.DemoActivity
 import drip.engine.Engine
+import drip.engine.Languages
 import drip.engine.Phone
 import drip.engine.Vault
 import drip.renderer.BadBytes
@@ -19,6 +22,9 @@ import drip.renderer.Tree
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
 
 internal fun View.parts(): List<View> =
     listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).parts() } else emptyList()
@@ -105,6 +111,74 @@ private fun World.scratch() = File(activity.cacheDir, "scratch").apply {
 
 /** These run `demo.drip` as an app does, with the engine in Rust, or look at the library alone. */
 val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "languages: the app gets the one that the user can read" to {
+        fun best(wants: String, vararg of: String) = Languages.best(wants.split(",").map(Locale::forLanguageTag), of.toList())
+        same("hi", best("hi-IN,en-IN", "en", "hi"))
+        same("en", best("fr-FR,en-GB", "de", "en"), "the second language of the phone")
+        same("de", best("fr-FR", "de", "en"), "none of them")
+        same("pt-BR", best("pt-PT", "en", "pt-BR"), "another region")
+        same("pt-PT", best("pt-PT", "en", "pt-BR", "pt-PT"), "the own region")
+        same("zh-Hant", best("zh-TW", "en", "zh-Hans", "zh-Hant"), "the letters")
+        same("en", best("zh-TW", "en", "zh-Hans"), "other letters")
+        same("he", best("iw-IL", "en", "he"), "an old name")
+    },
+
+    "languages: the table says how the phone writes" to {
+        fun table(language: String, phone: String, hours24: Boolean = true) = Languages.table(language, Locale.forLanguageTag(phone), hours24)
+        val en = table("en", "en-US", hours24 = false)
+        same(44, en.size)
+        same(listOf("en", "0123456789", ".", ",", "331", "-", "0%", "h:mm a", "MMM d, y", "MMMM d, y"), en.take(10).map { it.replace('\u202f', ' ') })
+        same(listOf("AM", "PM", "7", "Jan"), en.subList(10, 14))
+        same(listOf("Dec", "January"), en.subList(24, 26))
+        same(listOf("December", "Monday", "Tuesday"), en.subList(36, 39))
+        same("Sunday", en.last())
+        // The language of the app, as the region of the phone writes it.
+        val india = table("en", "hi-IN")
+        same(listOf("321", "HH:mm", "d MMM y", "7"), listOf(4, 7, 8, 12).map(india::get))
+        same(listOf(",", ".", "0\u00a0%", "1"), table("de", "de-DE").let { listOf(2, 3, 6, 12).map(it::get) })
+        same("332", table("es", "es-ES")[4], "1234, but 12.345")
+        same("٠١٢٣٤٥٦٧٨٩", table("ar", "ar-EG")[1])
+        same("3", table("en", "en-US-u-fw-wed")[12], "the setting of Android 14")
+        // Every language of the phone, with its own calendar.
+        for (locale in android.icu.util.ULocale.getAvailableLocales()) {
+            val all = table(locale.toLanguageTag(), locale.toLanguageTag())
+            check(all.size == 44 && all[1].codePointCount(0, all[1].length) == 10 && all[4].length == 3 && all[12].toInt() in 1..7 && all.drop(13).none { it.isEmpty() }) { "$all" }
+        }
+    },
+
+    "languages: the time zone has each change" to {
+        val now = Instant.parse("2026-12-24T00:00:00Z")
+        same(listOf(19_800_000L), Languages.zone(ZoneId.of("Asia/Kolkata"), now))
+        same(listOf(0L), Languages.zone(ZoneId.of("UTC"), now))
+        val berlin = Languages.zone(ZoneId.of("Europe/Berlin"), now)
+        same(3_600_000L, berlin[0])
+        same(7_200_000L, berlin[berlin.indexOf(1_774_746_000_000) + 1], "the summer of 2026")
+        same(true, berlin.size % 2 == 1 && berlin.filterIndexed { at, _ -> at % 2 == 1 }.zipWithNext().all { (a, b) -> a < b })
+        same(true, Instant.ofEpochMilli(berlin[berlin.size - 2]) in now.plusSeconds(9 * 31_536_000)..now.plusSeconds(3653 * 86_400))
+    },
+
+    "languages: before Android 13 the app keeps the pick" to {
+        val context = runner.targetContext
+        val of = listOf("en", "ar")
+        fun first(languages: Languages, pick: String) = (languages.asked("Phone.language", listOf(pick, of))!!)[0]
+        val old = Languages(context, keeps = true)
+        same(null, old.mirrored)
+        same("en", first(old, ""))
+        same("ar", first(old, "ar"))
+        same(true, old.mirrored, "the phone reads from the left")
+        // The next start knows it before anybody asks, and the one after it doesn't, because the app may not ask any more.
+        same(true, Languages(context, keeps = true).mirrored)
+        same(null, Languages(context, keeps = true).mirrored)
+        same("ar", first(Languages(context, keeps = true), ""))
+        if (Build.VERSION.SDK_INT >= 33) {
+            // The phone got a newer Android.
+            same("ar", first(Languages(context), ""))
+            same("ar", context.getSystemService(LocaleManager::class.java).applicationLocales.toLanguageTags())
+            same(false, context.getSharedPreferences("drip", 0).contains("language"))
+        }
+        same(null, old.asked("Clock.now", emptyList()))
+    },
+
     "demo: a tap changes one row" to {
         tap(row(3))
         until("the first tap") { "1 tap" in renderer.view.words() }

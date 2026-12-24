@@ -38,7 +38,7 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo kit signin attendance keeps views native broken moves phone asks"
+  wanted="demo kit signin attendance keeps views native broken moves phone asks spoken/spoken"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
   cp -r $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
@@ -48,13 +48,15 @@ if [ "$kind" != release ]; then
   cp -r samples/phone/plugins/html.drip samples/phone/plugins/pictures.drip samples/phone/plugins/share.drip \
     samples/phone/plugins/http_android samples/phone/plugins/share_android out/apps/plugins
   echo 'answer Http with stand_in' > out/apps/app.drip
+  # In a folder of its own, because it has translations next to it.
+  cp -r android/demo/spoken out/apps
   cp -r crates/drip/tests/native/plugins/all.drip crates/drip/tests/native/plugins/all_kotlin out/apps/plugins
 fi
 cargo build --quiet -p drip
 drip="${CARGO_TARGET_DIR:-target}/debug/drip"
-for app in $wanted; do "$drip" build out/apps/$app.drip out/modules/$app; done
+for app in $wanted; do "$drip" build out/apps/$app.drip out/modules/${app#*/}; done
 cp -r android/demo/assets/* "out/$kind-assets"
-for app in $wanted; do cp out/modules/$app "out/$kind-assets"; done
+for app in $wanted; do cp out/modules/${app#*/} "out/$kind-assets"; done
 # `views` is the one that uses every plugin with a native view.
 if [ "$kind" = release ]; then all=demo; else all=views; fi
 "$drip" native out/apps/$all.drip out/native
