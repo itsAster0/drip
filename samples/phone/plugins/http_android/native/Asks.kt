@@ -55,6 +55,11 @@ internal fun ask(call: Tries<*>, url: String, form: ByteArray?, most: Int): Answ
             // After the first server sent it on, something has happened there.
             throw Broken(if (reached) Error.Failed("The connection broke off") else Error.Offline)
         }
+        // A cancel that came before the connection was begun has closed nothing.
+        if (gone.get()) {
+            connection.disconnect()
+            throw Broken(Error.Offline)
+        }
         reached = true
         val answered = try {
             body?.let { bytes -> connection.outputStream.use { it.write(bytes) } }

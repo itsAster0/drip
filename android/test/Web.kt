@@ -92,14 +92,16 @@ internal object Web {
             asked += "$method $path $body".trim()
             val reply = answer(Asked(method, path, body))
             val head = listOf("HTTP/1.1 ${reply.status} It", "Connection: close", "Content-Length: ${reply.body.size}") + reply.headers
-            it.getOutputStream().run {
-                write((head.joinToString("\r\n") + "\r\n\r\n").toByteArray())
-                write(reply.body, 0, if (reply.cut) reply.body.size / 2 else reply.body.size)
-                flush()
+            val sent = runCatching {
+                it.getOutputStream().run {
+                    write((head.joinToString("\r\n") + "\r\n\r\n").toByteArray())
+                    write(reply.body, 0, if (reply.cut) reply.body.size / 2 else reply.body.size)
+                    flush()
+                }
             }
             if (path == "/slow") {
-                // Ends when the other side hangs up, in one way or another.
-                runCatching { from.read() }
+                // Ends when the other side hangs up, in one way or another. It may have done so before the answer was written.
+                if (sent.isSuccess) runCatching { from.read() }
                 left += path
             }
             Unit
