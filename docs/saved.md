@@ -198,12 +198,16 @@ saved(in: .device) last_sync: time? = nil        // never cleared, and in no bac
 
 ## Not sure after a crash
 
-A like is shown and saved at the pause, and then the app ends before the server has answered. Nobody knows whether the like arrived, but today it looks
-like any other value until `fresh for` is over. **In version 1, and not built yet:**
+A like is shown and saved at the pause, and then the app ends before the server has answered. Nobody knows whether the like arrived.
 
-- When an event has set something in a `saved source` and waits for an effect, the same write has an entry ` unsure` for that source. It's removed when the event
-  is over, whether it went well or not.
-- **At the next start such a source counts as old.** What was on the screen shows, the source is fetched as soon as it's shown, and the server's answer wins, as
-  always for fields that a fetch gives. A field that belongs to the app stays.
+- When an event has set something in the value of a `saved source` and isn't over, the same write has an entry ` unsure` for that source,
+  next to ` updated` and ` old`. It's empty. It leaves when the event is over, whether it went well or not.
+- **At the next start such a source counts as old.** What was on the screen shows, the source is fetched as soon as it's shown, and the
+  server's answer wins, as always for fields that a fetch gives. A field that belongs to the app stays. Once the scope of the source is
+  open, ` old` takes the place of the entry, in one write. So it stays old until the server has answered.
 - A plain `saved` has no server to ask, so nothing changes for it.
 - For something that must not be sent twice, this isn't enough: see [number 7](later.md#plugins-after-the-language).
+- An event that waits for something else, such as a screen, counts too. The engine can't know which effect tells the server, and one fetch
+  too many does no harm.
+
+[unsure.rs](../crates/drip-compiler/tests/unsure.rs) stops the app there, once with a server that had the like and once without.

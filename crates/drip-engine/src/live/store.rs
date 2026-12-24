@@ -3,12 +3,12 @@
 //! A state has an entry in the file for itself, and one for each record in it. So a change of one field writes one record.
 
 use super::notes::Quick;
-use super::room::Room;
+use super::room::{Room, unsure};
 pub(super) use super::shape::put;
 use super::shape::{Defaults, Entries, Fetched, Reader, Shapes, Writer, put_number};
 use crate::saved::{self, Bytes, Changes, Saved};
 use drip_code::border::{Cell, Code, Interpreter, Kept, Row, Source, State, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
 
@@ -75,6 +75,8 @@ pub struct Store {
     fetched: BTreeMap<(u64, u32), Fetched>,
     /// What changed since the last write
     touched: Vec<Touch>,
+    /// The events that set something in the answer of a source, each with the start of its key. Those that are over leave at `write`.
+    unsure: BTreeSet<(Vec<u8>, u64)>,
     pub(super) changes: Changes,
     /// The files have something private that isn't sealed, from a release where it wasn't private yet.
     unsealed: bool,
@@ -86,7 +88,8 @@ pub struct Store {
 
 struct Touch {
     cell: Cell,
-    by_app: bool,
+    /// The event that set it, but not a fetch or the engine
+    by: Option<u64>,
 }
 
 fn number_of(row: Row) -> u64 {
@@ -103,6 +106,7 @@ impl Store {
             open: BTreeMap::new(),
             fetched: BTreeMap::new(),
             touched: Vec::new(),
+            unsure: BTreeSet::new(),
             changes: Changes::new(),
             unsealed: false,
             forgotten: Vec::new(),
@@ -343,9 +347,52 @@ impl Store {
         }
     }
 
-    /// A cell changed, for the first time in this part of a task. `by_app` says that it was no fetch and not the engine.
-    pub fn touch(&mut self, cell: Cell, by_app: bool) {
-        self.touched.push(Touch { cell, by_app });
+    /// A cell changed, for the first time in this part of a task. `by` is the event, unless it was a fetch or the engine.
+    pub fn touch(&mut self, cell: Cell, by: Option<u64>) {
+        self.touched.push(Touch { cell, by });
+    }
+
+    /// The app ended while an event that had set something in this source wasn't over, so nobody knows what the server has. Says so
+    /// once.
+    pub fn is_unsure(&mut self, scope: u64, value: u32) -> bool {
+        let Some(answer) = self.answer(scope, value) else {
+            return false;
+        };
+        let key = unsure(&answer);
+        // One that still waits can finish it.
+        let waits = self.unsure.iter().any(|it| it.0 == answer);
+        if waits || self.changes.contains_key(&key) || self.saved.get(&key).is_none() {
+            return false;
+        }
+        self.changes.insert(key, None);
+        true
+    }
+
+    /// Keeps an entry for each source in which an event set something that isn't over yet.
+    fn note_unsure(&mut self, waits: impl Fn(u64) -> bool) {
+        let all = std::mem::take(&mut self.unsure);
+        let (wait, over): (BTreeSet<_>, _) = all.into_iter().partition(|it| waits(it.1));
+        self.unsure = wait;
+        let is_there = |key: &Bytes| self.saved.get(key).is_some();
+        for (answer, _) in over {
+            let key = unsure(&answer);
+            if is_there(&key) {
+                self.changes.insert(key, None);
+            }
+        }
+        for (answer, _) in &self.unsure {
+            let key = unsure(answer);
+            if is_there(&key) {
+                self.changes.remove(&key);
+            } else {
+                let value = saved::Value {
+                    bytes: [].into(),
+                    fetched: false,
+                    private: false,
+                };
+                self.changes.insert(key, Some(value));
+            }
+        }
     }
 
     /// The engine emptied the value of a source, so nothing in it belongs to the user any more.
@@ -397,21 +444,18 @@ impl Store {
 
     /// Takes what changed since the last write out of the interpreter.
     pub fn collect(&mut self, vm: &impl Interpreter) {
-        let mut own = Vec::new();
-        for &Touch { cell, by_app } in &self.touched {
+        let mut own = BTreeSet::new();
+        for &Touch { cell, by } in &self.touched {
             // Its value, and not when it came
-            let is_own = |open: &Open| {
-                by_app && open.fetched && open.known.source.as_ref().is_some_and(|it| it.1 == 0)
-            };
+            let is_value = |open: &Open| open.known.source.as_ref().is_some_and(|it| it.1 == 0);
+            let by = |open: &Open| by.filter(|_| is_value(open));
             match cell {
                 Cell::State { scope, value } => {
                     let before = self.open.range_mut((scope, 0)..=(scope, value));
                     if let Some((_, open)) = before.last()
                         && value - open.known.state.first < open.known.state.count
                     {
-                        if is_own(open) {
-                            own.push((scope, open.known.state.first));
-                        }
+                        own.extend(by(open).map(|event| (scope, open.known.state.first, event)));
                         open.changed.push(ITSELF);
                         open.set = true;
                     }
@@ -421,17 +465,17 @@ impl Store {
                     let row = number_of(Row { record, row });
                     for (&(scope, first), open) in &mut self.open {
                         if let Some(&entry) = open.rows.get(&row) {
-                            if is_own(open) {
-                                own.push((scope, first));
-                            }
+                            own.extend(by(open).map(|event| (scope, first, event)));
                             open.changed.push(entry);
                         }
                     }
                 }
             }
         }
-        for (scope, value) in own {
+        for (scope, value, event) in own {
             self.own(scope, value, false);
+            self.unsure
+                .extend(self.answer(scope, value).map(|it| (it, event)));
         }
         for (&(scope, _), open) in &mut self.open {
             if !open.changed.is_empty() {
@@ -446,20 +490,23 @@ impl Store {
     pub fn forget(&mut self, parent: u64, kind: u32, key: &[Value]) {
         let path = self.path(parent, kind, key);
         self.open.retain(|_, open| !open.key.starts_with(&path));
+        self.unsure.retain(|it| !it.0.starts_with(&path));
         self.changes.retain(|key, _| !key.starts_with(&path));
         remove(&self.saved, &path, &mut self.changes);
         self.forgotten.push(path);
     }
 
     /// Everything since the last time is saved together, or nothing but what was forgotten. `shown` gives the [`answer`](Self::answer)s
-    /// on a screen.
+    /// on a screen, and `waits` says whether an event isn't over.
     pub fn write(
         &mut self,
         vm: &impl Interpreter,
         shown: impl FnOnce(&Self) -> Vec<Vec<u8>>,
+        waits: impl Fn(u64) -> bool,
     ) -> Result<(), saved::Error> {
         self.collect(vm);
         self.touched.clear();
+        self.note_unsure(waits);
         let forgotten = std::mem::take(&mut self.forgotten);
         let mut changes = std::mem::take(&mut self.changes);
         if self.saved.over(&changes) > 0 {

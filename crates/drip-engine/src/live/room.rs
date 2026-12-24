@@ -6,13 +6,15 @@
 
 use super::sources::Sources;
 use super::store::{Store, put};
-use crate::saved::{Changes, Saved};
+use crate::saved::{Bytes, Changes, Saved};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
 
 /// When a screen last showed it. Only the engine reads this one, so it has no shape: it's milliseconds since 1970.
 const USED: &str = " used";
-const STATES: [&str; 4] = ["", " updated", " old", USED];
+/// An event set something in the answer and wasn't over when this was written. It's empty.
+const UNSURE: &str = " unsure";
+const STATES: [&str; 5] = ["", " updated", " old", USED, UNSURE];
 /// An answer that was used again so soon isn't written again for that.
 const DAY: i64 = 24 * 60 * 60 * 1000;
 /// So many keys are looked at in one step of an idle phone, which takes about a millisecond.
@@ -124,19 +126,22 @@ fn key_of(before: &[u8], name: &[u8]) -> Vec<u8> {
 }
 
 /// The starts of the keys of all that belongs to an answer.
-fn all_of(answer: &[u8]) -> impl Iterator<Item = Vec<u8>> {
+fn all_of(answer: &[u8]) -> [Bytes; 5] {
+    STATES.map(|state| state_of(answer, state))
+}
+
+fn state_of(answer: &[u8], state: &str) -> Bytes {
     let (before, name, _) = name_in(answer).expect("it was made from one");
-    STATES
-        .map(|state| key_of(&answer[..before], &[name, state.as_bytes()].concat()))
-        .into_iter()
+    key_of(&answer[..before], &[name, state.as_bytes()].concat()).into()
+}
+
+pub(super) fn unsure(answer: &[u8]) -> Bytes {
+    state_of(answer, UNSURE)
 }
 
 /// The last time that the user had something of an answer: when it came, or when a screen showed it.
 fn used(saved: &Saved, answer: &[u8]) -> i64 {
-    let [_, updated, _, used] = all_of(answer)
-        .collect::<Vec<_>>()
-        .try_into()
-        .expect("there are four");
+    let [updated, used] = [" updated", USED].map(|state| state_of(answer, state));
     let time = |bytes: &[u8]| bytes.last_chunk().map(|it| i64::from_le_bytes(*it));
     // A `time?` that is there ends with the time. Without one, the byte before that isn't 1.
     let there = |bytes: &&[u8]| bytes.iter().nth_back(8) == Some(&1);
@@ -149,10 +154,10 @@ impl Store {
     pub fn uses(&mut self, answer: &[u8], now: i64) {
         self.room.searched_at = None;
         if self.saved.is_fetched(answer) && now.saturating_sub(used(&self.saved, answer)) >= DAY {
-            let key = all_of(answer).last().expect("there are four");
+            let key = state_of(answer, USED);
             let bytes = now.to_le_bytes().as_slice().into();
             self.changes.insert(
-                key.into(),
+                key,
                 Some(crate::saved::Value {
                     bytes,
                     fetched: true,
@@ -240,8 +245,8 @@ impl Store {
             return Step::Looks;
         }
         while let Some(Reverse((time, answer))) = self.room.leaving.pop() {
-            let all: Vec<Vec<u8>> = all_of(&answer).collect();
-            let changes_now = |key: &Vec<u8>| super::store::under(changes, key).next().is_some();
+            let all = all_of(&answer);
+            let changes_now = |key: &Bytes| super::store::under(changes, key).next().is_some();
             // It was found a while ago.
             if used(&self.saved, &answer) != time
                 || shown.contains(&answer)

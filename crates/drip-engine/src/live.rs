@@ -275,7 +275,8 @@ impl Engine for Here<'_> {
             if let Some(store) = &mut self.store
                 && new
             {
-                store.touch(cell, task.job != Job::Source);
+                let event = task.event();
+                store.touch(cell, (task.job != Job::Source).then_some(event));
             }
             if let Some(sources) = &mut self.sources {
                 sources.touch(cell);
@@ -871,7 +872,7 @@ impl<I: Interpreter> Live<I> {
             vm.set(cell, old);
             views.change(cell);
             if let Some(store) = store {
-                store.touch(cell, false);
+                store.touch(cell, None);
             }
             sources.touch(cell);
         });
@@ -940,9 +941,10 @@ impl<I: Interpreter> Live<I> {
         for task in &mut self.tasks {
             task.used = 0;
         }
-        let sources = &self.sources;
+        let (sources, tasks) = (&self.sources, &self.tasks);
+        let waits = |event| tasks.iter().any(|t| t.event() == event);
         if let Some(store) = &mut self.store
-            && let Err(error) = store.write(&self.vm, |store| sources.shown(store))
+            && let Err(error) = store.write(&self.vm, |store| sources.shown(store), waits)
         {
             out.say(Out::NotSaved(error));
         }

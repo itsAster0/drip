@@ -433,7 +433,7 @@ impl<I: Interpreter> Live<I> {
             self.vm.set(cell, new);
             self.views.change(cell);
             if let Some(store) = &mut self.store {
-                store.touch(cell, false);
+                store.touch(cell, None);
             }
         }
         self.changed = true;
@@ -449,6 +449,8 @@ impl<I: Interpreter> Live<I> {
             self.keep(scope, source.updated, &[0, 0]);
             held.updated = None;
         }
+        let store = self.store.as_mut();
+        let unsure = store.is_some_and(|store| store.is_unsure(scope, source.value));
         let now = self.sources.now;
         if let (Some(Some(at)), Some(keep)) = (held.updated, held.keep)
             && now >= at.saturating_add(keep)
@@ -471,7 +473,7 @@ impl<I: Interpreter> Live<I> {
                     Some(fresh) => now >= at.saturating_add(fresh.max(FRESHEST)),
                     None => !self.sources.place(scope, source.fetch).fetched,
                 };
-                held.old || late || at > now
+                held.old || late || unsure || at > now
             }
         };
         if old != held.old {
