@@ -181,7 +181,7 @@ impl<'a> Asked<'a> {
                 let Type::Named(id, types) = &value.ty else {
                     return None;
                 };
-                (*id, &types[..], vec![("raw", Given::Written(&**inside))])
+                (*id, &types[..], vec![("raw", Given::Written(inside))])
             }
             _ => return None,
         };
