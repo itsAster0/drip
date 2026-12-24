@@ -361,7 +361,8 @@ fn first_values(
 }
 
 /// The default of a field that a `saved` from before didn't have. It runs before any state is there, also before those of a `let` of
-/// a file. So it gets copies of the functions that work such a `let` out themselves.
+/// a file. So it gets copies of the functions, which work out what such a `let` is and what a state of the app starts with. Without
+/// them the default would be a bug, and everything in the `saved` would be lost.
 fn defaults(
     made: &mut Made,
     funcs: &mut HashMap<FuncId, Func>,
@@ -380,7 +381,7 @@ fn defaults(
     for (&id, func) in &*funcs {
         called_by(func).for_each(|to| callers.entry(to).or_default().push(id));
         let mut steps = func.blocks.iter().flat_map(|block| &block.steps);
-        if steps.any(|step| matches!(step.what, What::State(at) if states[at].is_let)) {
+        if steps.any(|step| matches!(step.what, What::State(at) if states[at].scope.is_none())) {
             open.push(id);
         }
     }
@@ -397,7 +398,7 @@ fn defaults(
         let mut copy = funcs[&id].clone();
         for step in copy.blocks.iter_mut().flat_map(|block| &mut block.steps) {
             if let What::State(at) = step.what
-                && states[at].is_let
+                && states[at].scope.is_none()
             {
                 step.what = What::Call(states[at].first);
             }

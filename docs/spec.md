@@ -268,7 +268,8 @@ button("Dark") { dark = !dark }          // nothing else to do
 
 ### When an update changes them
 
-- A new field with a default needs nothing, and neither does a field that is gone.
+- A new field with a default needs nothing, and neither does a field that is gone. A default that reads a state gets what that one starts with,
+  because the values from before are read first.
 - Any other change of a saved type doesn't build. Give the new value a new name.
 - **For a new name, say the old one: `saved per_week = false was weekly`.** The value goes along, and the old line goes at once. It's the same for a
   `saved source` and for a scope: `scope Account(key id: text) was User { }`. From another file it's `was app.weekly`.

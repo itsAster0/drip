@@ -166,8 +166,6 @@ pub(crate) struct State {
     pub private: bool,
     pub place: drip_code::Place,
     pub first: FuncId,
-    /// It's a `let` of a file, so nothing sets it.
-    pub is_let: bool,
     /// What starts it again.
     pub after: Option<usize>,
     /// The source that it's a part of.

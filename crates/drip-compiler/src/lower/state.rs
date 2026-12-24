@@ -519,7 +519,6 @@ impl<'t> Lower<'t> {
             private,
             place: saved.unwrap_or_default(),
             first,
-            is_let: matches!(state, Hidden::Own(id) if matches!(self.app.decls[*id].kind, DeclKind::Let(_))),
             defaults: vec![],
             after,
             source,
