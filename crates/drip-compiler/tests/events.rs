@@ -85,6 +85,26 @@ fn everything_passes() {
     }
 }
 
+#[test]
+fn a_part_never_changes_what_a_later_effect_gets() {
+    let text = "use http
+needs Http(host: \"a.com\")
+state n = 2
+fn sets() -> int! {
+  n = 5
+  wait(1ms)
+  return 1
+}
+fn say(url: text) -> http.Page { http.Page { body: url, status: 200 } }
+test \"it\" {
+  answer(Http.get, say)
+  let a, b = together(sets(), Http.get(\"/{n}\")) else fail
+  check(b.body == \"/2\")
+}
+";
+    assert_eq!(outcome(text, "it"), "passed");
+}
+
 /// The tables, and of each function the instructions that say something about state and tasks. `Ret` with a number is how many
 /// results it gives.
 fn text(module: &Module) -> String {

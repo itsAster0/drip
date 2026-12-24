@@ -159,3 +159,50 @@ over a limit is refused as a whole, with an error that says the size. But first 
 | The engine sees who sets a value. The module doesn't say which fields belong to the app | It needs nothing new in the module. An answer in which nobody ever set anything can leave, whatever its type is |
 | A field that a fetch gives counts too, when a tap sets it before the server knows | The engine can't tell the two apart. It keeps too much then, never too little |
 | The whole answer stays, and not only that field | A record without the fields that were fetched can't be read |
+
+## Where a value is kept
+
+Decided on 24 December 2026, from the owner's fourth list. **In version 1, and not built yet.** All that is above stays the base.
+
+```
+saved dark = false                               // the app's own files
+saved(in: .cache) recent: [Search] = []          // the phone may clear it
+saved(in: .device) last_sync: time? = nil        // never cleared, and in no backup
+```
+
+| Place | On Android | Cleared by the phone | In a backup |
+|---|---|---|---|
+| None said | `filesDir` | Never | Yes |
+| `.device` | `noBackupFilesDir` | Never | No |
+| `.cache`, and the answers of every `saved source` | `cacheDir` | When it's short of space | No |
+
+- **`.cache` is today's `fetched` file, made general.** It needs no rule about a default, because every `saved` has a first value, and that one
+  counts again after clearing.
+- **One event is still whole over all three.** `saved` names the other files and how much of them counts, as it does for `fetched` now. So the rule for
+  each place alone isn't needed.
+- **All of it is in memory before the first screen**, also `.cache`. Otherwise a cached value would need a loading state, and then it's a `source`.
+- **One limit of 32 MB for all**, because it's the memory that is short. `.cache` makes room first, what wasn't set or shown for longest before
+  the rest. Pictures and documents don't belong here in any place: a script only has a handle of them, and the plugin that loads them keeps its own files.
+- **What the user set in the answer of a source still moves out of `.cache`.** For a plain `saved(in: .cache)` the app has said itself that it may go.
+- **Changing the place loses nothing and asks nothing.** The place isn't part of the key, and the engine reads all files. It finds the value where the older release left
+  it, and moves it with the next write. An older release that comes back finds it in the same way. So this is no new name, and `drip release` lets it pass.
+- **Private values** are sealed in every place.
+
+## Not sure after a crash
+
+A like is shown and saved at the pause, and then the app ends before the server has answered. Nobody knows whether the like arrived, but today it looks
+like any other value until `fresh for` is over. **In version 1, and not built yet:**
+
+- When an event has set something in a `saved source` and waits for an effect, the same write has an entry ` unsure` for that source. It's removed when the event
+  is over, whether it went well or not.
+- **At the next start such a source counts as old.** What was on the screen shows, the source is fetched as soon as it's shown, and the server's answer wins, as
+  always for fields that a fetch gives. A field that belongs to the app stays.
+- A plain `saved` has no server to ask, so nothing changes for it.
+- For something that must not be sent twice, this isn't enough: see [number 7](later.md#plugins-after-the-language).
+
+## Writing less
+
+- A key that changes ten times while the disk is busy is written once. That is so today.
+- **A change that is the same as what the file holds is left out.** So a like and its `else undo` write nothing when both come in one batch. In version 1, a few lines in the writer.
+- **No records for "event 42 is dropped" or "confirmed".** They would save the few bytes of writing the old value again. For that, the files would have to know events, and a new file
+  could only be made when none waits, or with the old values in it. The entry above gives the useful part without them.

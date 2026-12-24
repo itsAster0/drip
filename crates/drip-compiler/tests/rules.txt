@@ -1540,6 +1540,21 @@ app:7:52: E051: `seats` may pause, so it can't be used in a function that is kep
   15 |   let page = Http.get("/seats/{id}") else fail
      |              ^^^^^^^^^^^^^^^^^^^^^^^
   Fix: keep only what it needs, and call the function where that is used
+=== Events: a `single fn` can't be called where nothing can wait, also when it never waits itself
+--- good
+fn one() -> int { 3 }
+state n = one()
+--- bad
+single fn one() -> int { 3 }
+state n = one()
+--- says
+app:2:11: E051: `one` may pause, so it can't be used in the first value of a state
+  2 | state n = one()
+    |           ^^^^^
+  app:1:11: `one` is a `single fn`, so whoever calls it waits for its run
+  1 | single fn one() -> int { 3 }
+    |           ^^^
+  Fix: start with a plain value, and set it in an event such as `on open { }`
 === Any type: a `T` can be compared only with `Equal`
 --- good
 fn same<T: Equal>(a: T, b: T) -> bool { a == b }
