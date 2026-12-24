@@ -1,0 +1,49 @@
+#!/bin/sh
+# Builds samples/trial/drip-trial.apk, an app to try on a phone. Needs the same tools as tools/apk.
+set -eu
+cd "$(dirname "$0")/../.."
+sdk=${ANDROID_HOME:-$HOME/android}
+tools=$(ls -d "$sdk"/build-tools/*/ | sort -V | tail -1)
+android=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)/android.jar
+stdlib=$(dirname "$(readlink -f "$(command -v kotlinc)")")/../lib/kotlin-stdlib.jar
+min=26
+out=$PWD/out/trial
+rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" "$out/apps/plugins" .keys
+
+tools/android-library &
+library=$!
+# The examples get stand-ins for their plugins, as in tools/apk.
+apps() {
+  stand_ins=crates/drip-compiler/tests/plugins
+  cp android/demo/*.drip docs/examples/*.drip $stand_ins/vtop.drip $stand_ins/vtop_pages.drip "$out/apps"
+  cp $stand_ins/http.drip $stand_ins/captcha.drip "$out/apps/plugins"
+  cp -r android/demo/assets/* "$out/assets"
+  cargo build --quiet -p drip
+  for app in kit demo attendance signin; do
+    "${CARGO_TARGET_DIR:-target}/debug/drip" build "$out/apps/$app.drip" "$out/$app"
+    cp "$out/$app" "$out/assets"
+  done
+}
+apps &
+apps=$!
+kotlinc -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d "$out/app.jar" \
+  android/renderer/*.kt android/engine/*.kt samples/trial/Trial.kt
+"$tools/d8" --release --min-api $min --lib "$android" --output "$out/dex" "$out/app.jar" "$stdlib"
+wait $library
+wait $apps
+
+"$tools/aapt2" link -o "$out/app.base" --manifest samples/trial/AndroidManifest.xml -I "$android" --min-sdk-version $min \
+  --target-sdk-version 36 -A "$out/assets"
+(cd "$out/dex" && zip -q -X ../app.base classes*.dex)
+(cd out && zip -q -X -0 -r trial/app.base lib)
+"$tools/zipalign" -f -P 16 4 "$out/app.base" "$out/aligned"
+# A key for trying things only. It isn't in git, so an app from another computer has to be removed before this one fits.
+[ -f .keys/trial.jks ] || keytool -genkeypair -keystore .keys/trial.jks -storepass android -keypass android -alias trial \
+  -keyalg RSA -validity 10000 -dname CN=drip-trial 2> /dev/null
+"$tools/apksigner" sign --ks .keys/trial.jks --ks-pass pass:android --min-sdk-version $min --v4-signing-enabled false \
+  --out samples/trial/drip-trial.apk "$out/aligned"
+"$tools/apksigner" verify samples/trial/drip-trial.apk
+for part in classes.dex lib/arm64-v8a/libdrip.so assets/kit; do
+  unzip -l samples/trial/drip-trial.apk "$part" > /dev/null || { echo "The app has no $part"; exit 1; }
+done
+ls -l samples/trial/drip-trial.apk

@@ -18,7 +18,7 @@ fun check(good: Boolean, message: () -> String) {
 fun same(expected: Any?, found: Any?, what: String = "") = check(expected == found) { "$what: expected $expected, found $found" }
 
 /** The apps in Drip that a test can run. One belongs to such an app when its name begins with it, as in `signin: ..`. */
-val apps = listOf("demo", "kit", "signin", "attendance")
+val apps = listOf("demo", "kit", "signin", "attendance", "keeps")
 
 /** What the words after the name of an app mean, as in `kit, dark, large: ..`. */
 private fun settingsOf(name: String): Configuration.() -> Unit {

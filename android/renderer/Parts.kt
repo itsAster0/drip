@@ -35,6 +35,8 @@ internal abstract class Group(protected val screen: Screen, style: Int = 0) :
         // A child may draw outside its parent, such as its shadow.
         clipChildren = false
         clipToPadding = false
+        // Android takes this over from the parent only when it measures, which it never does here. A screen reader goes by it.
+        layoutDirection = screen.direction
     }
 
     override fun requestLayout() = Unit

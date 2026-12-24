@@ -536,7 +536,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 break;
             }
         }
-        Ok(())
+        self.views.lift_toast(tree, measure)
     }
 
     /// Finds the view of each screen that was asked for. In a new version, everything is drawn again, and a screen that isn't there any

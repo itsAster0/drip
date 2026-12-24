@@ -60,6 +60,10 @@ internal class Screen(
     private var focus: Node? = null
     private var focusAsked = false
 
+    /** To where reading goes. */
+    var direction = context.resources.configuration.layoutDirection
+        private set
+
     val root = WindowPart(this)
 
     init {
@@ -232,8 +236,16 @@ internal class Screen(
     fun windowChanged(configuration: Configuration) {
         texts.mirrored = configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
         texts.larger = configuration.fontScale
+        if (direction == configuration.layoutDirection) return
+        direction = configuration.layoutDirection
         // Screen readers go through the parts in this direction, and fields lean to its start.
-        root.layoutDirection = configuration.layoutDirection
+        fun turn(view: View) {
+            if (view !is Group) return
+            view.layoutDirection = direction
+            for (i in 0 until view.childCount) turn(view.getChildAt(i))
+        }
+        turn(root)
+        boxes.forEach(::turn)
     }
 
     private companion object {
