@@ -1,0 +1,496 @@
+Programs with functions that are made from a type. Each has its name after `===`, then the files, and after `--- gives` what `main`
+gives or what is wrong with it. DRIP_WRITE=1 writes these again.
+=== Values of the language
+use shown
+fn main() -> text {
+  let parts = [shown.show(1), shown.show(1.5), shown.show(true), shown.show("a"), shown.show([1, 2]), shown.show(["a": 3s])]
+  return parts.join(" | ")
+}
+--- gives
+"1 | 1.5 | yes | 'a' | 1 2 | a: 3s"
+
+=== Records, enums and new types, also of files that say nothing about it
+use shown
+use school
+type Id = new text
+type Mark { key id: Id, grade: int?, state: school.State }
+fn main() -> text {
+  let one = Mark { id: Id("a"), grade: 3, state: .AtRisk(2, "b") }
+  return shown.show([one, Mark { id: Id("b"), grade: nil, state: .Fine }])
+}
+>>> school
+pub enum State { Fine, AtRisk(days: int, why: text) }
+--- gives
+"app.Mark(id='a' grade=3 state=AtRisk(2 'b')) app.Mark(id='b' grade=nothing state=Fine)"
+
+=== A type that isn't `pub`, and one that contains itself
+use shown
+type Folder { name: text, inside: [Folder] }
+fn main() -> text {
+  let last = Folder { name: "c", inside: [] }
+  return shown.show(Folder { name: "a", inside: [Folder { name: "b", inside: [last] }, last] })
+}
+--- gives
+"app.Folder(name='a' inside=app.Folder(name='b' inside=app.Folder(name='c' inside=)) app.Folder(name='c' inside=))"
+
+=== What a shape says
+use shown
+use school
+type Id = new int
+type Page<T> { items: [T], next: text? }
+type Mark { key id: Id, name: text = "no \{name}", page: Page<Id>, run: () -> nil }
+fn main() -> text {
+  let mark: Mark? = nil
+  let school: school.School? = nil
+  return "{shown.made_of(mark)} / {shown.made_of(school)}"
+}
+>>> school
+pub enum Day { Monday, Free(why: text, int) }
+pub type School { days: [Day], open: [text: School], best: School?, size: num = 1.5, since: time, week: duration = 7d }
+--- gives
+"app.Mark?: maybe app.Mark; app.Mark: record key id app.Id, name text = 'no {name}', page app.Page<app.Id>, run () -> nil; app.Id: new int; text: plain; app.Page<app.Id>: record items [app.Id], next text?; () -> nil: other; int: plain; [app.Id]: list of app.Id; text?: maybe text / school.School?: maybe school.School; school.School: record days [school.Day], open [text: school.School], best school.School?, size num = 1.5, since time, week duration = 7d; [school.Day]: list of school.Day; [text: school.School]: map of text and school.School; num: plain; time: plain; duration: plain; school.Day: enum Monday(), Free(why text,  int); text: plain; int: plain"
+
+=== A `T` of the function around it keeps what it was
+use some
+type Id = new int
+fn twice<T>() -> [T] { [some.some(), more()] }
+fn more<T>() -> T { some.some() }
+fn main() -> text {
+  let ints: [int] = twice()
+  let times: [duration] = twice()
+  let ids: [Id] = twice()
+  return "{ints[0]} {ints[1]} {times[0] / 1s} {times[1] / 1s} {ids[0].raw} {ids[1].raw}"
+}
+>>> some plugin
+pub fn some<T>() -> T made by maker
+fn maker(shape: Shape) -> text {
+  return match shape.kind {
+    .Int => "4"
+    .Duration => "5s"
+    .New(of) => "{shape.name}(6)"
+    _ => "true"
+  }
+}
+--- gives
+"4 4 5 5 6 6"
+
+=== Private: the text is private when a field is
+use shown
+type Login { user: text, password: private text }
+fn main() -> text { shown.show(Login { user: "a", password: "b" }) }
+--- gives
+app:3:21: E090: This is private, but this function gives a plain `text`
+  3 | fn main() -> text { shown.show(Login { user: "a", password: "b" }) }
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+
+=== Private: it can be used where a private text fits
+use shown
+type Login { user: text, password: private text }
+fn main() -> private text { shown.show([Login { user: "a", password: "b" }]) }
+--- gives
+private
+
+=== Private: in a function for any type nobody knows it
+use shown
+fn all<T>(x: T) -> text { shown.show(x) }
+fn main() -> text { all(1) }
+--- gives
+app:2:27: E090: `shown.show(x)` is private, but this function gives a plain `text`
+  2 | fn all<T>(x: T) -> text { shown.show(x) }
+    |                           ^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+
+=== A name in the way changes nothing
+use shown
+use value
+use item
+fn main() -> text { shown.show(value.Value { item: [item.Item { all: 1 }] }) }
+>>> value
+use item
+pub type Value { item: [item.Item] }
+>>> item
+pub type Item { all: int }
+--- gives
+"value.Value(item=item.Item(all=1))"
+
+=== The result says the type
+use zero
+type Point { x: int, y: num, name: text }
+fn main() -> text {
+  let point: Point = zero.zero()
+  let points: [Point] = zero.zero()
+  return "{point.x} {point.y} '{point.name}' {points.len}"
+}
+>>> zero plugin
+pub fn zero<T>() -> T made by zeros
+fn zeros(shape: Shape) -> text {
+  return match shape.kind {
+    .Int => "0"
+    .Num => "0.0"
+    .Text => "\"\""
+    .List(of) => "[]"
+    .Record(fields) => "{shape.name} \{ {fields.map(field => "{field.name}: zero()").join(", ")} }"
+    _ => "nil"
+  }
+}
+--- gives
+"0 0 '' 0"
+
+=== Two types at once
+use change
+type A { name: text, n: int }
+type B { n: int, name: text, more: bool = true }
+fn main() -> text {
+  let b: B = change.into(A { name: "a", n: 2 })
+  return "{b.name} {b.n} {b.more}"
+}
+>>> change plugin
+pub fn into<A, B>(from: A) -> B made by copier
+fn copier(from: Shape, to: Shape) -> text {
+  var parts: [text] = []
+  if let .Record(fields) = from.kind {
+    for field in fields { parts.push("{field.name}: from.{field.name}") }
+  }
+  return "{to.name} \{ {parts.join(", ")} }"
+}
+--- gives
+"a 2 true"
+
+=== An error can come out of it, and the function that makes it can refuse
+use pick
+fn main() -> int! {
+  let good: int = pick.first([3]) else fail
+  let none: int = pick.first([]) else err { return good }
+  return none
+}
+>>> pick plugin
+pub fn first<T>(all: [T]) -> T! made by firsts
+fn firsts(shape: Shape) -> text! {
+  if let .Text = shape.kind { fail("a text has no first one") }
+  return "for item in all \{ return item }\nfail(\"There is none\")"
+}
+--- gives
+3
+
+=== It refuses a type
+use pick
+fn main() -> text! { pick.first(["a"]) }
+>>> pick plugin
+pub fn first<T>(all: [T]) -> T! made by firsts
+fn firsts(shape: Shape) -> text! {
+  if let .Text = shape.kind { fail("a text has no first one") }
+  return "for item in all \{ return item }\nfail(\"There is none\")"
+}
+--- gives
+app:2:22: E058: `pick.first<text>` can't be made: a text has no first one
+  2 | fn main() -> text! { pick.first(["a"]) }
+    |                      ^^^^^^^^^^^^^^^^^
+  pick:1:8: this function is made for each type
+  1 | pub fn first<T>(all: [T]) -> T! made by firsts
+    |        ^^^^^
+
+=== It refuses a type that is inside another one
+use pick
+type A { name: text }
+type B { a: A }
+fn main() -> text { pick.names(B { a: A { name: "" } }) }
+>>> pick plugin
+pub fn names<T>(of: T) -> text made by namer
+fn namer(shape: Shape) -> text! {
+  if let .Record(fields) = shape.kind {
+    return "\"{fields.map(field => "\{names(of.{field.name})}").join("")}\""
+  }
+  fail("a `{shape.name}` has no names")
+}
+--- gives
+app:4:21: E058: `pick.names<text>` can't be made: a `text` has no names
+  4 | fn main() -> text { pick.names(B { a: A { name: "" } }) }
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  pick:1:8: this function is made for each type
+  1 | pub fn names<T>(of: T) -> text made by namer
+    |        ^^^^^
+
+=== A mistake in what was made is shown with it
+use bad
+type A { n: int }
+fn main() -> int { bad.sum(A { n: 1 }) }
+>>> bad plugin
+pub fn sum<T>(of: T) -> int made by summer
+fn summer(shape: Shape) -> text { "let n = of.n\nreturn \"\{n}\"" }
+--- gives
+bad.sum<app.A>:3:10: E010: `"{n}"` is a `text`, but this function gives an `int`
+  3 |   return "{n}"
+    |          ^^^^^
+  app:3:20: `bad` made `bad.sum<app.A>` for this. `drip expand` shows it
+  3 | fn main() -> int { bad.sum(A { n: 1 }) }
+    |                    ^^^^^^^^^^^^^^^^^^^
+  Fix: `n` and `of.n` fit here
+
+=== It can't be read
+use bad
+fn main() -> int { bad.sum(1) }
+>>> bad plugin
+pub fn sum<T>(of: T) -> int made by summer
+fn summer(shape: Shape) -> text { "return (of" }
+--- gives
+bad.sum<int>:2:8: E001: This `(` is never closed
+  2 | return (of
+    |        ^
+  app:2:20: `bad` made `bad.sum<int>` for this. `drip expand` shows it
+  2 | fn main() -> int { bad.sum(1) }
+    |                    ^^^^^^^^^^
+  Fix: add a `)`
+
+=== More than a body
+use bad
+fn main() -> int { bad.sum(1) }
+>>> bad plugin
+pub fn sum<T>(of: T) -> int made by summer
+fn summer(shape: Shape) -> text { "return of\n}\nfn main() -> int \{\n  return 2" }
+--- gives
+bad.sum<int>:4:1: E058: `bad.summer` wrote more than the body of a function
+  4 | fn main() -> int {
+    | ^^^^^^^^^^^^^^^^^^
+  app:2:20: `bad` made `bad.sum<int>` for this. `drip expand` shows it
+  2 | fn main() -> int { bad.sum(1) }
+    |                    ^^^^^^^^^^
+  Fix: write only what stands between its `{ }`
+
+=== It sees what its file sees, and of the app only the type
+use bad
+use school
+type A { n: int }
+fn main() -> int { bad.sum(A { n: 1 }) }
+>>> school
+pub fn secret() -> int { 1 }
+>>> bad plugin
+pub fn sum<T>(of: T) -> int made by summer
+fn helper(n: int) -> int { n }
+fn summer(shape: Shape) -> text { "return helper(of.n) + school.secret()" }
+--- gives
+bad.sum<app.A>:2:25: E006: There is no name called `school`
+  2 |   return helper(of.n) + school.secret()
+    |                         ^^^^^^
+  app:4:20: `bad` made `bad.sum<app.A>` for this. `drip expand` shows it
+  4 | fn main() -> int { bad.sum(A { n: 1 }) }
+    |                    ^^^^^^^^^^^^^^^^^^^
+  Fix: add `use school` at the top of the file
+
+=== One that never ends
+use bad
+fn main() -> int { bad.sum(1) }
+>>> bad plugin
+pub fn sum<T>(of: T) -> int made by summer
+fn summer(shape: Shape) -> text {
+  var n = 1
+  while n > 0 { n = 3 - n }
+  return "1"
+}
+--- gives
+app:2:20: E058: `bad.sum<int>` can't be made: It ran for too long
+  2 | fn main() -> int { bad.sum(1) }
+    |                    ^^^^^^^^^^
+  bad:1:8: this function is made for each type
+  1 | pub fn sum<T>(of: T) -> int made by summer
+    |        ^^^
+  bad:4:17: `summer` stopped here
+  4 |   while n > 0 { n = 3 - n }
+    |                 ^^^^^^^^^
+
+=== One with a bug
+use bad
+fn main() -> int { bad.sum(1) }
+>>> bad plugin
+pub fn sum<T>(of: T) -> int made by summer
+fn summer(shape: Shape) -> text { shape.name.split(",")[7] }
+--- gives
+app:2:20: E058: `bad.sum<int>` can't be made: There is no item at this place of a list
+  2 | fn main() -> int { bad.sum(1) }
+    |                    ^^^^^^^^^^
+  bad:1:8: this function is made for each type
+  1 | pub fn sum<T>(of: T) -> int made by summer
+    |        ^^^
+  bad:2:35: `summer` stopped here
+  2 | fn summer(shape: Shape) -> text { shape.name.split(",")[7] }
+    |                                   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+=== One that asks for a new type each time
+use bad
+fn main() -> int { bad.sum(1) }
+>>> bad plugin
+pub fn sum<T>(of: T) -> int made by summer
+fn summer(shape: Shape) -> text { "return sum([of])" }
+--- gives
+app:2:20: E058: What is made for `bad.sum` needs it for a new type each time, which never ends
+  2 | fn main() -> int { bad.sum(1) }
+    |                    ^^^^^^^^^^
+  bad:1:8: this function is made for each type
+  1 | pub fn sum<T>(of: T) -> int made by summer
+    |        ^^^
+
+=== No effects in the build
+use bad
+fn main() -> int { bad.sum(1) }
+>>> bad plugin
+pub fn sum<T>(of: T) -> int made by summer
+fn summer(shape: Shape) -> text { "return {Random.int(1, 6)}" }
+--- gives
+bad:1:37: E051: `summer` may pause, so it can't be used here, because the build works this out
+  1 | pub fn sum<T>(of: T) -> int made by summer
+    |                                     ^^^^^^
+  bad:2:44: `summer` pauses here, at `Random.int`
+  2 | fn summer(shape: Shape) -> text { "return {Random.int(1, 6)}" }
+    |                                            ^^^^^^^^^^^^^^^^
+  Fix: use only constants and functions that work something out
+
+=== No state in the build
+use bad
+fn main() -> int { bad.sum(1) }
+>>> bad plugin
+state count = 0
+pub fn sum<T>(of: T) -> int made by summer
+fn summer(shape: Shape) -> text {
+  count += 1
+  return "return 1"
+}
+--- gives
+bad:2:37: E053: `summer` changes state, so it can't be used here, because the build works this out
+  2 | pub fn sum<T>(of: T) -> int made by summer
+    |                                     ^^^^^^
+  bad:4:3: `summer` changes state here, at `count`
+  4 |   count += 1
+    |   ^^^^^
+  Fix: use only constants and functions that work something out
+
+=== Pausing: what was made may pause where any function may
+use slow
+fn main() -> int { slow.wait_for(1) }
+>>> slow plugin
+pub fn wait_for<T>(of: T) -> int made by waiter
+fn waiter(shape: Shape) -> text { "wait(1s)\nreturn 2" }
+--- gives
+2
+
+=== Pausing: not while drawing
+use slow
+screen Home() { text("{slow.wait_for(1)}") }
+fn main() { go(Home()) }
+>>> slow plugin
+pub fn wait_for<T>(of: T) -> int made by waiter
+fn waiter(shape: Shape) -> text { "wait(1s)\nreturn 2" }
+--- gives
+app:2:24: E050: `slow.wait_for` may pause, so it can't be used while drawing
+  2 | screen Home() { text("{slow.wait_for(1)}") }
+    |                        ^^^^^^^^^^^^^^^^
+  slow:1:8: `slow.wait_for<int>` was made for it
+  1 | pub fn wait_for<T>(of: T) -> int made by waiter
+    |        ^^^^^^^^
+  slow.wait_for<int>:2:3: `wait_for` pauses here, at `wait`
+  2 |   wait(1s)
+    |   ^^^^^^^^
+  Fix: keep the answer in a `source` or a `state`, and show that
+
+=== Needs: only what the plugin's file says
+use bad
+use net
+fn main() -> text! { bad.page("a") }
+>>> net plugin
+pub effect Net(host: text) { get(url: text) -> text! }
+>>> bad plugin
+use net
+pub fn page<T>(of: T) -> text! made by pager
+fn pager(shape: Shape) -> text { "return Net.get(\"https://a.com\")" }
+--- gives
+bad.page<text>:2:10: E080: This file doesn't say that it needs `Net`
+  2 |   return Net.get("https://a.com")
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^
+  app:3:22: `bad` made `bad.page<text>` for this. `drip expand` shows it
+  3 | fn main() -> text! { bad.page("a") }
+    |                      ^^^^^^^^^^^^^
+  Fix: write `needs Net(host: ..)` at the top of the file
+
+=== The type of a plugin that this one doesn't use, with a case for each day
+use shown
+use days
+fn main() -> text { shown.show([days.Day.Monday, days.Day.Free("a")]) }
+>>> days plugin
+pub enum Day { Monday, Free(text) }
+--- gives
+"Monday Free('a')"
+
+=== What makes it has to be right
+pub fn a<T>(of: T) -> int made by none
+pub fn b<T>(of: T) -> int made by no_shape
+pub fn c(of: int) -> int made by good
+pub fn d<A, B>(of: A) -> B made by good
+fn no_shape(n: int) -> text { "" }
+fn good(shape: Shape) -> text { "" }
+fn main() { }
+--- gives
+app:1:35: E057: There is no function called `none` in this file
+  1 | pub fn a<T>(of: T) -> int made by none
+    |                                   ^^^^
+  Fix: write one such as `fn decoder(shape: Shape) -> text { }`
+app:2:35: E057: `no_shape` can't make a function. It takes 1 `Shape` and gives a `text`
+  2 | pub fn b<T>(of: T) -> int made by no_shape
+    |                                   ^^^^^^^^
+  app:5:4: it's declared here
+  5 | fn no_shape(n: int) -> text { "" }
+    |    ^^^^^^^^
+  Fix: write one such as `fn decoder(shape: Shape) -> text { }`
+app:3:34: E057: `c` is for one type, so there is nothing to make it from
+  3 | pub fn c(of: int) -> int made by good
+    |                                  ^^^^
+  Fix: write its body, or a `<T>` after its name
+app:4:36: E057: `good` can't make a function. It takes 2 `Shape` and gives a `text`
+  4 | pub fn d<A, B>(of: A) -> B made by good
+    |                                    ^^^^
+  app:6:4: it's declared here
+  6 | fn good(shape: Shape) -> text { "" }
+    |    ^^^^
+  Fix: write one such as `fn decoder(shape: Shape) -> text { }`
+
+=== It isn't written too
+pub fn a<T>(of: T) -> int made by good { 1 }
+fn main() { }
+--- gives
+app:1:40: E001: This function is made by another one, so it has no block
+  1 | pub fn a<T>(of: T) -> int made by good { 1 }
+    |                                        ^
+  Fix: leave out `made by`, or the block
+
+=== `made` needs `by`
+pub fn a<T>(of: T) -> int made good
+fn main() { }
+--- gives
+app:1:32: E001: Expected `by`, but found `good`
+  1 | pub fn a<T>(of: T) -> int made good
+    |                                ^^^^
+  Fix: write `made by` and the function that writes the body
+
+=== It has no value of its own yet
+use shown
+fn use_it(by: (int) -> text) -> text { by(1) }
+fn main() -> text { use_it(shown.show) }
+--- gives
+app:3:28: E100: `show` can't be used as a value here yet
+  3 | fn main() -> text { use_it(shown.show) }
+    |                            ^^^^^^^^^^
+  Fix: write a small function that calls it
+
+=== The file has a name that can't stand in code
+// my-app.drip
+use shown
+type Mark { grade: int, next: Mark? }
+fn main() -> text { shown.show([Mark { grade: 1, next: Mark { grade: 2, next: nil } }]) }
+--- gives
+"my_app.Mark(grade=1 next=my_app.Mark(grade=2 next=nothing))"
+
+=== The file is called like a word of the language
+// match.drip
+use shown
+type Mark { grade: int }
+fn main() -> text { shown.show([Mark { grade: 1 }]) }
+--- gives
+"match_.Mark(grade=1)"

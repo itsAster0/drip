@@ -281,6 +281,22 @@ while waiting { }
 
 A condition has to be a `bool`. A `match` has to cover every case.
 
+```
+let advice = match standing {
+  .AtRisk(n) if n > 10 => "Attend all of them"
+  .AtRisk(n) => "Attend {n}"
+  .Safe(0) => "Just enough"
+  .Safe(n) => "Can skip {n}"
+}
+
+if let .AtRisk(n) = standing { warn(n) }
+```
+
+- The first case that fits counts. With an `if`, it fits only when that is true.
+- `.Safe(0)` fits only this value. A number, a text, `true`, `false`, `nil`, a length of time or a case can stand there.
+- **A case with an `if` or such a value doesn't count as covered,** because it may not fit. So `.Safe(n)` or `_` has to follow.
+- `if let .AtRisk(n) = standing` asks for one case. `else` takes all others.
+
 After `if`, `while`, `for` or `match`, the first `{` always starts the branch. A call there that takes a block needs
 brackets: `if (ready { load() }) { }`.
 
@@ -529,6 +545,32 @@ let liked = cards.filter(c => c.likes > 0)
 - A body with one expression gives its value. A longer body uses `return`.
 - Inputs can be given by name.
 - A small function can read the names around it but can't set them. It can change state.
+
+### Calls with a dot
+
+`course.percent()` is the same as `percent(course)`, and both are fine:
+
+```
+use html
+
+fn low(courses: [Course]) -> [Course] { courses.filter(c => c.percent() < 75) }
+fn percent(c: Course) -> int { div(c.attended * 100, c.total) }
+
+fn read(page: html.Page) -> [text] {
+  return page.rows("#table").map(row => row.join(" "))   // `html.rows(page, "#table")`
+}
+```
+
+After the dot it finds:
+
+1. a field, or a function that the language has for this type
+2. a function of this file whose first input takes such a value
+3. a `pub fn` of the file where the type is written, such as `rows` beside `Page` in `html`. That needs no `use`
+
+- **Two that fit don't build**, and the message shows both. So a call never changes what it means in silence, also when the
+  language gets a new function. A field that holds no function can't be called, so it doesn't count.
+- The functions of any other file keep their name in front: `money.format(12.5)`.
+- There is nothing else to it: no classes, and no functions inside a type. `drip at` lists what fits after a dot.
 
 ### Functions as values
 
@@ -825,6 +867,39 @@ let check_for_changes = background.job("CheckForChanges", every: 2h) { sync() }
   says which. A plugin can't take a word that the language has.
 - When the language gets a word that a plugin already had, files that use the plugin keep the plugin's.
 
+### Functions made from a type
+
+A function for any type can only pass a `T` on. One that has to look into it, as for JSON or a table, is `made by` another function:
+
+```
+// In the plugin `table`
+pub fn row<T>(of: T) -> [text] made by cells
+
+fn cells(shape: Shape) -> text! {
+  if let .Record(fields) = shape.kind {
+    let parts = fields.map(field => "\"\{of.{field.name}}\"")
+    return "return [{parts.join(", ")}]"
+  }
+  fail("only a record has cells")
+}
+
+// In the app
+fn line(mark: Mark) -> text { table.row(mark).join(" | ") }
+```
+
+- **`cells` runs while the app is built, once for each type that `row` is used with, and writes its body.** For a `Mark` with a `name` and a `grade` that is
+  `return ["{of.name}", "{of.grade}"]`. The phone gets only the finished function.
+- The name, the inputs and the result stand in the file, so everybody sees each function that exists.
+- A `Shape` has the `name` of the type, its `kind`, and `types` with the kind of every type inside, by its name. A `kind` is `.Record` with fields, `.Enum`
+  with cases, `.New`, `.List`, `.Map`, `.Maybe`, `.Private`, one such as `.Int`, or `.Other` for what nobody can look into. A field
+  has its `name`, its `type`, its `default` as it's written, and whether it's the `key`. The engine can get new kinds, so a `match` needs a `_`.
+- With `<A, B>` the function gets two shapes.
+- **What was made is checked like code by hand:** its types, private values, what it `needs` and whether it may pause. It sees what the plugin's file sees, and the type,
+  also one without `pub`. It can call `row` for the types inside, also for its own.
+- The result is private when something in an input can be, such as a field. In a function for any type, that is always so.
+- `cells` has no effects and no state, and a limit on steps and memory. So the same source always gives the same app. `fail` says at the call why a type doesn't fit.
+- `drip expand app.drip 'table.row<Mark>'` shows what was made, and a mistake in it shows it too.
+
 ### Behaviours
 
 A behaviour adds something to the part around it, as `tap { }` does. It draws nothing itself.
@@ -858,6 +933,7 @@ type Login { user: text, password: private text }
 - **What is made from a private value is private too:** a text, a list, a map or the answer of a comparison. So a form with
   a password in it is private as a whole.
 - A record isn't private because one field is. Only that field is.
+- `-> private text!` gives a private text or an error. The error isn't private, so its message may not say the text.
 - It can go to the screen and to an effect that asks for a private value, such as the form of `Http.post`. It can't go
   to `log`, a `span` name or a plain `T`.
 - An `if` may ask about a private value. What its branches then do isn't followed.
@@ -986,7 +1062,7 @@ Simple means that it reads fields, constants and names from outside, and uses nu
 | Way | When |
 |---|---|
 | Interpreter | Everything that comes over the air, and everything while developing |
-| Compiled to Rust | Scripts that ship inside the app, on Android and iPhone. An update of a module replaces it with the interpreted one until the next app release |
+| Compiled to Rust | Scripts that ship inside the app, on Android and iPhone. An update of a module replaces it with the interpreted one until the next app release. [In the backlog](later.md#compiled-modules) |
 | JIT | Later, on Android only |
 
 All of them give the same answers, stop at the same bugs and have the same limits. Tests run in the

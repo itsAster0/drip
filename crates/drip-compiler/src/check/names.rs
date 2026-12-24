@@ -435,11 +435,33 @@ impl<'a> Checker<'a> {
             map: id("Map"),
             tr: id("tr"),
             use_language: id("language_use"),
+            shape: id("Shape"),
             fill_language: id("language_fill"),
         }
     }
 
     // Finding names.
+
+    /// The file whose names count here. What was made for a type sees what the file of its function sees.
+    pub fn home(&self) -> usize {
+        let written = self.written_at(self.ctx.file);
+        written.and_then(|it| it.home).unwrap_or(self.ctx.file)
+    }
+
+    pub fn written_at(&self, file: usize) -> Option<&'a super::Written> {
+        let before = self.language - self.written.len();
+        self.written.get(file.checked_sub(before)?)
+    }
+
+    /// `trial.Mark` in what was made for that type. It works for these alone, without `use` and `pub`, and also when a local one
+    /// is called `trial`.
+    pub fn seen_type(&self, file: &str, name: &str) -> Option<Id> {
+        let sees = &self.written_at(self.ctx.file)?.sees;
+        let seen = sees
+            .iter()
+            .find(|it| it.module == file && it.name == name)?;
+        self.own[seen.file].get(name).copied()
+    }
 
     /// The name of a language's or plugin's declaration, when this file sees it without the plugin's name before it.
     pub fn sees_directly(&self, id: Id) -> bool {
@@ -485,7 +507,7 @@ impl<'a> Checker<'a> {
         {
             return Some(Found::ScopeInput(scope, at));
         }
-        let other = self.decls[scope].file != self.ctx.file;
+        let other = self.decls[scope].file != self.home();
         self.members
             .get(&scope)?
             .iter()
@@ -512,7 +534,7 @@ impl<'a> Checker<'a> {
                 return Some(found);
             }
         }
-        let file = self.ctx.file;
+        let file = self.home();
         if let Some(&id) = self.own[file].get(name) {
             return Some(Found::Decl(id));
         }
@@ -651,18 +673,18 @@ impl<'a> Checker<'a> {
                 }
             }
             for &id in self.members.get(&scope).into_iter().flatten() {
-                if self.decls[id].file == self.ctx.file || self.decls[id].public {
+                if self.decls[id].file == self.home() || self.decls[id].public {
                     names.push((self.decls[id].name.clone(), Found::Decl(id)));
                 }
             }
         }
-        let mut ids: Vec<Id> = self.own[self.ctx.file].values().copied().collect();
+        let mut ids: Vec<Id> = self.own[self.home()].values().copied().collect();
         ids.sort_unstable();
         names.extend(
             ids.iter()
                 .map(|&id| (self.decls[id].name.clone(), Found::Decl(id))),
         );
-        for &file in &self.uses[self.ctx.file] {
+        for &file in &self.uses[self.home()] {
             names.push((self.files[file].name.clone(), Found::File(file)));
             let mut ids: Vec<Id> = self.own[file].values().copied().collect();
             ids.sort_unstable();
@@ -720,16 +742,16 @@ impl<'a> Checker<'a> {
             .map(str::to_string);
         // A file that is there and isn't used, or a name in one that is.
         let file = (0..self.language)
-            .find(|&at| self.files[at].name == name && at != self.ctx.file)
+            .find(|&at| self.files[at].name == name && at != self.home())
             .map(|at| self.files[at].name.clone());
-        let elsewhere = self.uses[self.ctx.file].iter().find_map(|&at| {
+        let elsewhere = self.uses[self.home()].iter().find_map(|&at| {
             let id = *self.own[at].get(name)?;
             self.decls[id].public.then(|| self.path_of(id))
         });
         // Something of a plugin that isn't used.
         let unused = (0..self.language).find(|&at| {
             self.files[at].from == From::Plugin
-                && !self.uses[self.ctx.file].contains(&at)
+                && !self.uses[self.home()].contains(&at)
                 && self.own[at]
                     .get(name)
                     .is_some_and(|&id| self.sees_directly(id))
@@ -859,7 +881,7 @@ impl<'a> Checker<'a> {
                 // What people write for a list or a map.
                 if let ([name], [first, ..]) = (path.names.as_slice(), of.as_slice())
                     && matches!(&*name.text, "List" | "Array" | "Map" | "Dict")
-                    && !self.own[self.ctx.file].contains_key(&*name.text)
+                    && !self.own[self.home()].contains_key(&*name.text)
                 {
                     let first = self.source(first.span);
                     let right = match of.get(1) {
@@ -956,6 +978,11 @@ impl<'a> Checker<'a> {
     /// `Course` or `vtop.Course`. The error is noted.
     pub fn path(&mut self, path: &'a tree::Path, what: &str) -> Option<Id> {
         let first = &path.names[0];
+        if let [file, name] = &path.names[..]
+            && let Some(id) = self.seen_type(&file.text, &name.text)
+        {
+            return Some(id);
+        }
         // In a type, only declarations count, so a local name in the way is no mistake.
         let locals = std::mem::take(&mut self.ctx.visible);
         let found = self.find(&first.text, first.span);
@@ -1306,6 +1333,7 @@ impl<'a> Checker<'a> {
         Function {
             kind,
             generics: self.generics(id),
+            maker: None,
             inputs: self.inputs(inputs),
             result,
             body: None,

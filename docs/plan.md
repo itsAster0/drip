@@ -236,8 +236,9 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [x] `log` and `span` on the console of `drip`. `timeout` in the library. `Language.fill`
 - [ ] The effects `Log` and `Bugs`
 - [ ] The engine without a screen, for a job
-- [ ] [Functions made from a type](open.md#functions-made-from-a-type), with `json` as the first plugin that uses them, and `drip expand`
-- [ ] [Calls with a dot](open.md#calls-with-a-dot), and `if` in a case of a `match`
+- [x] [Functions made from a type](spec.md#functions-made-from-a-type), and `drip expand`
+- [x] [`json`](open.md#the-plugin-json), the first plugin that uses them
+- [x] [Calls with a dot](spec.md#calls-with-a-dot), and `if` in a case of a `match`
 - [x] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
 - [x] [Things that have to be closed](events.md#what-is-open): `Camera.open() { camera => }` closes once, also after a failure, a `return`
       or cancelling, and `camera` can't leave the block
@@ -297,7 +298,7 @@ while the app goes on.
 | `if course != nil { course.name }`: after a test, the compiler knows that it's there | 4 | Yes for a `let` and an input. Not for a field or a state, because something else may change it. `if let` is there for those |
 | When does a second call of a `single fn` join the first? Records are the same only when they are the same record, and one can change during a pause | 4 | Only without inputs, or when all of them are plain values such as `int`, `text` and ids. With anything else it waits its turn and then runs. Never across a scope |
 | The order in which things happen | 4 | Written down in the spec: from left to right, each input once, `&&` `\|\|` `??` stop early, `sort` keeps the order of equal ones, a `for` goes over the list as it was at the start. Every improvement has to keep it |
-| More for `match`: `.Safe(n) if n >= 5`, `.Page(0)` and `if let .AtRisk(n) = standing` | 5 | Yes to all three. A case with an `if` doesn't count as covered |
+| More for `match`: `.Safe(n) if n >= 5`, `.Page(0)` and `if let .AtRisk(n) = standing` | 5 | Yes to all three, and all three are built. A case with an `if` doesn't count as covered |
 | Inputs that have to be named, for ones that are easily swapped | 4 | Try it: two neighbours of the same type get a warning when they aren't named |
 | What the guide couldn't say, because the spec doesn't: the inputs of `toggle` and `select`, how an app picks its first theme | 7 | |
 | Reading JSON, and splitting a text | 5 | Splitting is built in. JSON is a plugin that fills a record type that the script names |

@@ -35,6 +35,33 @@ fn show(why: text) { }
 fn example(a: bool, b: bool, c: bool, load: Load, items: [int], waiting: bool) {
 HERE
 }
+=== spec.md: use html
+type Course { name: text, attended: int, total: int }
+HERE
+test "a dot is a call" {
+  let sure = Course { name: "A", attended: 9, total: 10 }
+  let risky = Course { name: "B", attended: 1, total: 10 }
+  check([sure, risky].low() == [risky] && low([sure, risky]) == [risky])
+  check(read(html.sample()) == ["#table 1", "#table 2"])
+}
+>>> html plugin
+pub type Page { rows_of: [int] }
+pub fn sample() -> Page { Page { rows_of: [1, 2] } }
+pub fn rows(page: Page, of: text) -> [[text]] { page.rows_of.map(row => [of, "{row}"]) }
+=== spec.md: let advice = match standing {
+enum Standing { AtRisk(n: int), Safe(n: int) }
+state warned = 0
+fn warn(n: int) { warned = n }
+fn advise(standing: Standing) -> text {
+HERE
+HERE
+  return advice
+}
+test "each case" {
+  check(advise(.AtRisk(11)) == "Attend all of them" && warned == 11)
+  check(advise(.AtRisk(2)) == "Attend 2" && warned == 2)
+  check(advise(.Safe(0)) == "Just enough" && advise(.Safe(3)) == "Can skip 3" && warned == 2)
+}
 === spec.md: let advice = if must > 0 { "Attend {must}" } else { "Can skip {spare}" }
 fn advise(must: int, spare: int) -> text {
 HERE
@@ -234,6 +261,15 @@ HERE
 HERE
 fn sync() -> nil! { fail("Not yet") }
 HERE
+=== spec.md: // In the plugin `table`
+>>> table plugin
+HERE
+HERE
+>>> app
+use table
+type Mark { name: text, grade: int }
+HERE
+test "a line of a table" { check(line(Mark { name: "Ada", grade: 9 }) == "Ada | 9") }
 === spec.md: pub behavior Swipe(away: () -> nil) {
 type Course { name: text }
 HERE

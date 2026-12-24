@@ -23,6 +23,7 @@ later breaks no code.
 | Taking a record apart | `let { attended, total } = course` | The same |
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
 | JIT on Android | | Measurements on a phone that show the interpreter is too slow |
+| Compiled modules | [Updates replace single ones](#compiled-modules) | The owner, see the [backlog](#backlog) |
 | iPhone | A renderer for UIKit, with the same three calls | The owner, see the [backlog](#backlog) |
 | The web, build targets, desktop | [Other screens](#other-screens) | The same |
 | More for tablets, foldables and a mouse | [Other screens](#other-screens) | An app that needs it |
@@ -51,6 +52,38 @@ them stays as it is, and nothing in version 1 or in step 12 of the plan waits fo
 - **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
 - **Build targets** and [`--target`](#targets), since they only matter with a second renderer.
 - **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
+- **[Compiled modules](#compiled-modules)** in the app from the store, with updates that replace single ones. The owner's idea. To be discussed first.
+
+### Compiled modules
+
+The [spec](spec.md#three-ways-to-run) says that scripts inside the app are compiled to Rust. Until then the interpreter runs everything.
+
+**The idea:** the app from the store holds every module as compiled Rust. Calls between modules go through a table. An update over the air replaces
+only the modules that changed with instructions, and all others stay compiled:
+
+| The called module | The table points to |
+|---|---|
+| Is as it was in the store | Its compiled function, so the call costs one look into the table |
+| Came with an update | The interpreter, with the new instructions |
+
+Both sides use the same memory: the heap, the columns of records, the event's memory and the registers of a task. So nothing is copied or translated
+between them. The rule that [updates hold only instructions](design.md#updates) stays as it is.
+
+**What it has to get right:**
+
+- **Pauses.** A compiled function that calls something that pauses can't keep its values on Rust's own stack. It has to become steps, as an `async`
+  function in Rust does, and keep them in the registers of the task.
+- **Cleanup and `else undo`** look at the registers of a task. So compiled code keeps its records there, and writes the same notes for each change.
+- **Limits.** Compiled code has to count its steps and memory too, or a loop without an end would stop the app.
+- **What crosses a border.** Nothing that an update may replace can be built into another module. A `pub` function with other inputs, or a record with
+  another field, also sends every module that uses it to the interpreter. One change to a record that all screens use could mean most of the app.
+- **The proofs.** The model describes the instructions. Compiled code needs its own comparison: each app runs in both ways, also half and half, with the
+  same result.
+- **The size of the app**, and what a developer has to install to build one.
+
+**Measure first,** in a trial with a few functions compiled by hand: what the look into the table and the registers of a task cost, how much of a real tap is
+script at all ([the profiler](design.md#the-profiler) says that), and how many modules a usual update changes. The steps of [step 8](plan.md#8-speed) come before it, because they
+also help the modules that came with an update.
 
 ## Rules for these
 

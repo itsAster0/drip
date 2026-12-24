@@ -165,7 +165,7 @@ impl<'t> Lower<'t> {
         let slots = if by_key {
             let of = [of[0].clone(), types[1].clone()];
             self.call_language("find_key", &of, inputs.concat(), &result)
-        } else if function.body.is_none() {
+        } else if function.body.is_none() && function.maker.is_none() {
             self.built_in(id, &types, inputs, &result)
         } else {
             let mut from = vec![];
@@ -174,9 +174,15 @@ impl<'t> Lower<'t> {
             }
             from.extend(inputs.concat());
             if function.kind == FnKind::Single {
+                let of = if self.app.exact.contains(&id) {
+                    call.of.iter().map(|ty| self.filled(ty)).collect()
+                } else {
+                    of
+                };
                 self.single(id, &of, from, &result)
             } else {
-                let function = self.function(Key::Decl(id, of));
+                let key = self.called(id, &call.of, of, span);
+                let function = self.function(key);
                 self.call_function(function, from, &result)
             }
         };
@@ -226,7 +232,8 @@ impl<'t> Lower<'t> {
             return None;
         };
         let answered = self.is_answered(id);
-        let plain = function.kind == FnKind::Plain && function.body.is_some();
+        let there = function.body.is_some() || function.maker.is_some();
+        let plain = function.kind == FnKind::Plain && there;
         let language = decl.file == self.language;
         // The language's own functions that do something, and the ones that are more than a call.
         let special = language
@@ -246,12 +253,37 @@ impl<'t> Lower<'t> {
             self.given(id, &function.inputs, &call.inputs, &types, &of)
                 .concat(),
         );
+        if answered && (function.maker.is_some() || self.app.exact.contains(&id)) {
+            let what = "A test can't answer for a function that is made from a type yet";
+            self.cannot(self.f.place.span, what, "answer an effect that it uses");
+        }
         let key = if answered {
             Key::Asked(Asked::Decl(id, of))
         } else {
-            Key::Decl(id, of)
+            self.called(id, &call.of, of, self.f.place.span)
         };
         Some((self.function(key), from, result))
+    }
+
+    /// The function that a call runs. `of` are the types of the call, and `stored` what is left of them while running.
+    fn called(&mut self, id: Id, of: &[Type], stored: Rc<[Type]>, span: Span) -> Key {
+        let DeclKind::Fn(function) = &self.app.decls[id].kind else {
+            return Key::Decl(id, stored);
+        };
+        if function.maker.is_none() && !self.app.exact.contains(&id) {
+            return Key::Decl(id, stored);
+        }
+        let of: Vec<Type> = of.iter().map(|ty| self.filled(ty)).collect();
+        if function.maker.is_none() {
+            return Key::Decl(id, of.into());
+        }
+        let made = (id, of);
+        if let Some(&made) = self.app.made.get(&made) {
+            return Key::Decl(made, [].into());
+        }
+        let name = &self.app.decls[id].name;
+        self.cannot(span, format!("Nothing made `{name}` for this type"), "");
+        Key::Decl(id, stored)
     }
 
     /// The field that `by` in `all.sum(by)` gives, when that is all it does.
@@ -477,6 +509,7 @@ impl<'t> Lower<'t> {
         let special = ["check", "event"]
             .iter()
             .any(|name| self.is_language(id, name));
+        let special = special || function.maker.is_some() || self.app.exact.contains(&id);
         let plain = function.kind == FnKind::Plain && !special && !self.is_change(id);
         let of = self.types_of(id, &want).filter(|_| plain);
         let Some(of) = of else {

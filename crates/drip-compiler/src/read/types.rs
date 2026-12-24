@@ -75,7 +75,22 @@ impl Reader<'_> {
             }
             Kind::Name if self.is("private") && self.starts_type(self.ahead(1)) => {
                 self.bump();
-                Ok(TyKind::Private(Box::new(self.ty()?)))
+                let ty = self.ty()?;
+                // A `private text!` is a private text or an error, which isn't private.
+                Ok(match ty.kind {
+                    TyKind::OrError(of, kind) => {
+                        let span = of.span;
+                        let kind_of = TyKind::Private(of);
+                        TyKind::OrError(
+                            Box::new(Ty {
+                                kind: kind_of,
+                                span,
+                            }),
+                            kind,
+                        )
+                    }
+                    _ => TyKind::Private(Box::new(ty)),
+                })
             }
             Kind::Name if self.is("new") && self.starts_type(self.ahead(1)) => Err(self.error(
                 "`new` is only for a type with a name",

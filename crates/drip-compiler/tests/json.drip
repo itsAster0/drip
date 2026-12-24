@@ -1,0 +1,28 @@
+use json
+
+// The types that the tests of the plugin `json` read and write.
+
+type Id = new text
+type Room = new int
+enum Day { Monday, Sunday }
+enum Standing { Fine, AtRisk(days: int, why: text), In(Mark) }
+
+let most = 3
+
+type Mark {
+  key id: Id
+  grade: num
+  count: int = most
+  note: text? = "none"
+  other: text?
+  days: [Day: [bool]]
+  rooms: [Room: text]
+  week: duration
+  standing: Standing
+  inside: [Mark]
+}
+
+fn back(from: text) -> text {
+  let marks: [Mark] = json.decode(from) else err { return "!{err.message}" }
+  return json.encode(marks)
+}

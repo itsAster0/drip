@@ -70,6 +70,8 @@ struct Limits {
     brace: bool,
     /// A line that starts with a dot is the next case of a `match`.
     dot_line: bool,
+    /// The next `=>` starts what a case does.
+    arrow: bool,
 }
 
 struct Reader<'a> {

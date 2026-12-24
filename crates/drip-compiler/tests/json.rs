@@ -1,0 +1,564 @@
+//! The plugin `json`: random values there and back, texts that are written another way, damaged ones, and what a mistake says.
+
+use drip_code::border::Value;
+use drip_compiler::{Built, Source, build_to_run, check_and_make, typed::DeclKind};
+use drip_vm::Limits;
+use live::{MadeUp, Outcome};
+use std::fmt::Write;
+use std::time::Instant;
+
+#[path = "../../drip/src/live.rs"]
+mod live;
+#[path = "../../drip/src/maker.rs"]
+mod maker;
+
+const JSON: &str = include_str!("../../../plugins/json.drip");
+const TYPES: &str = include_str!("json.drip");
+
+const LIMITS: Limits = Limits {
+    steps: 1_000_000_000,
+    depth: 10_000,
+    copies: 1_000_000_000,
+    bytes: 1 << 28,
+    event: 1 << 20,
+};
+
+/// Builds an app with this file, and does something with it.
+fn with<R>(text: &str, then: impl FnOnce(&Built) -> R) -> R {
+    let app = Source {
+        name: "app",
+        text,
+        plugin: false,
+    };
+    let json = Source {
+        name: "json",
+        text: JSON,
+        plugin: true,
+    };
+    let checked = check_and_make(&[app, json], &maker::run);
+    let mut files = vec![("app", text), ("json", JSON)];
+    files.extend(checked.made.iter().map(|it| (&*it.name, &*it.text)));
+    let shown: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
+    assert!(checked.errors.is_empty(), "{shown}");
+    let app = checked.app.unwrap();
+    let main =
+        |it: &drip_compiler::typed::Decl| it.name == "main" && matches!(it.kind, DeclKind::Fn(_));
+    let main = app.decls.iter().position(main).unwrap();
+    then(&build_to_run(&app, &[main]).unwrap_or_else(|errors| panic!("{errors:?}")))
+}
+
+fn gave(built: &Built) -> String {
+    let start = &built.runs[0].start;
+    let outcome = live::run(built.module.clone(), start, LIMITS, &mut MadeUp { left: 1 });
+    match outcome {
+        Outcome::Gave(values) => match values.as_slice() {
+            [Value::Text(text)] => text.clone(),
+            _ => panic!("no text"),
+        },
+        Outcome::Bug(failure) => {
+            let places: Vec<_> = failure.places.iter().map(|it| (it.func, it.at)).collect();
+            let lines = built.lines(&[("app", ""), ("json", JSON)]);
+            panic!("{}", lines.show(failure.bug, &places))
+        }
+        _ => panic!("it didn't come to its end"),
+    }
+}
+
+/// A text in Drip that is this one.
+fn literal(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' | '{' => out.extend(['\\', c]),
+            '\n' => out += "\\n",
+            '\t' => out += "\\t",
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+
+/// What `back` in `json.drip` gives for each text: the value written again, or `!` and the mistake.
+fn back(texts: &[String]) -> Vec<String> {
+    let all: Vec<String> = texts.iter().map(|it| literal(it)).collect();
+    let main = format!(
+        "{TYPES}\nfn main() -> text {{ [\n{}\n].map(it => back(it)).join(\"\\n~\\n\") }}\n",
+        all.join(",\n")
+    );
+    let gave = with(&main, gave);
+    let gave: Vec<String> = gave.split("\n~\n").map(str::to_string).collect();
+    assert_eq!(gave.len(), texts.len());
+    gave
+}
+
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, count: usize) -> usize {
+        ((self.next() >> 11) % count as u64) as usize
+    }
+
+    fn one<'t>(&mut self, all: &[&'t str]) -> &'t str {
+        all[self.below(all.len())]
+    }
+}
+
+/// Writes the same values twice: as `encode` does, and in another way that means the same.
+struct Writer {
+    random: Random,
+    plain: String,
+    other: String,
+}
+
+impl Writer {
+    fn both(&mut self, text: &str) {
+        self.plain += text;
+        self.other += text;
+    }
+
+    fn space(&mut self) {
+        while self.random.below(4) == 0 {
+            self.other += self.random.one(&[" ", "\n", "\t", "  "]);
+        }
+    }
+
+    /// A sign with space around it.
+    fn sign(&mut self, sign: &str) {
+        self.space();
+        self.both(sign);
+        self.space();
+    }
+
+    fn text(&mut self) {
+        let count = self.random.below(7);
+        self.both("\"");
+        for _ in 0..count {
+            let all = [
+                ("a", "\\u0061"),
+                ("Ab c", "Ab c"),
+                ("é", "\\u00e9"),
+                ("ÿ", "\\u00FF"),
+                ("जय", "जय"),
+                ("🙂", "🙂"),
+                ("/", "\\/"),
+                ("\\\"", "\\u0022"),
+                ("\\\\", "\\\\"),
+                ("\\\\", "\\u005c"),
+                ("\\n", "\\u000A"),
+                ("\\r", "\\r"),
+                ("\\t", "\\t"),
+                ("\\u0008", "\\b"),
+                ("\\u000c", "\\f"),
+                ("\\u001f", "\\u001f"),
+                ("{,:}[]", "{,:}[]"),
+                ("u0041", "u0041"),
+            ];
+            let (plain, other) = all[self.random.below(all.len())];
+            self.plain += plain;
+            let as_plain = self.random.below(2) == 0;
+            self.other += if as_plain { plain } else { other };
+        }
+        self.both("\"");
+    }
+
+    fn int(&mut self) {
+        let number = match self.random.below(8) {
+            0 => i64::MIN,
+            1 => i64::MAX,
+            2 => 0,
+            3 => self.random.next() as i64,
+            _ => self.random.below(2001) as i64 - 1000,
+        };
+        self.both(&number.to_string());
+    }
+
+    fn num(&mut self) {
+        let number = match self.random.below(6) {
+            0 => self.random.below(100) as f64 / 4.0,
+            1 => -(self.random.below(100_000) as f64) / 100.0,
+            2 => 0.1 + 0.2,
+            // Any that isn't too close to the smallest ones, where a `num` has fewer digits.
+            3 => loop {
+                let it = f64::from_bits(self.random.next());
+                if it.is_finite() && it.abs() > 1e-290 {
+                    break it;
+                }
+            },
+            4 => self.random.next() as f64 / 1e9,
+            _ => self.random.next() as f64 / u64::MAX as f64,
+        };
+        self.plain += &number.to_string();
+        self.other += &match self.random.below(3) {
+            0 => format!("{number:e}"),
+            1 => format!("{number:e}").replace('e', "E+").replace("+-", "-"),
+            _ => number.to_string(),
+        };
+    }
+
+    /// Goes through the parts of a list or a record.
+    fn parts(&mut self, count: usize, mut part: impl FnMut(&mut Self, usize)) {
+        for at in 0..count {
+            if at > 0 {
+                self.sign(",");
+            }
+            part(self, at);
+        }
+    }
+
+    fn field(&mut self, name: &str) {
+        self.both(&format!("\"{name}\""));
+        self.sign(":");
+    }
+
+    /// Something that no type has a field for
+    fn unknown(&mut self) {
+        let all = [
+            "\"new\": \"\\u0915 \\\" \\\\\", ",
+            "\"new\": [1, {\"a\": [], \"b\": {}}, null], ",
+            "\"new\": -1.5e-3, ",
+            "\"new\": true, ",
+            "\"new\": false , ",
+        ];
+        if self.random.below(4) == 0 {
+            self.other += self.random.one(&all);
+        }
+    }
+
+    fn standing(&mut self) {
+        match self.random.below(3) {
+            0 => self.both("\"Fine\""),
+            1 => {
+                self.sign("{");
+                self.field("AtRisk");
+                self.sign("[");
+                self.int();
+                self.sign(",");
+                self.text();
+                self.sign("]");
+                self.sign("}");
+            }
+            _ => {
+                self.sign("{");
+                self.field("In");
+                self.sign("[");
+                self.mark(9);
+                self.sign("]");
+                self.sign("}");
+            }
+        }
+    }
+
+    fn mark(&mut self, deep: usize) {
+        self.sign("{");
+        self.unknown();
+        self.field("id");
+        self.text();
+        self.sign(",");
+        self.field("grade");
+        self.num();
+        self.sign(",");
+        // Without it the default counts.
+        if self.random.below(3) == 0 {
+            self.plain += "\"count\":3,";
+        } else {
+            self.field("count");
+            self.int();
+            self.sign(",");
+        }
+        if self.random.below(3) == 0 {
+            self.plain += "\"note\":\"none\",";
+        } else {
+            self.field("note");
+            match self.random.below(2) {
+                0 => self.both("null"),
+                _ => self.text(),
+            }
+            self.sign(",");
+        }
+        if self.random.below(3) == 0 {
+            self.plain += "\"other\":null,";
+        } else {
+            self.field("other");
+            self.text();
+            self.sign(",");
+        }
+        self.unknown();
+        self.field("days");
+        self.sign("{");
+        let days = ["Monday", "Sunday"];
+        let count = self.random.below(3);
+        self.parts(count, |it, at| {
+            it.field(days[at]);
+            it.sign("[");
+            let count = it.random.below(4);
+            it.parts(count, |it, _| it.both("true"));
+            it.sign("]");
+        });
+        self.sign("}");
+        self.sign(",");
+        self.field("rooms");
+        self.sign("{");
+        let count = self.random.below(3);
+        self.parts(count, |it, at| {
+            it.field(&(at * 7).to_string());
+            it.text();
+        });
+        self.sign("}");
+        self.sign(",");
+        self.field("week");
+        self.int_within();
+        self.sign(",");
+        self.field("standing");
+        if deep > 3 {
+            self.both("\"Fine\"");
+        } else {
+            self.standing();
+        }
+        self.sign(",");
+        self.field("inside");
+        self.sign("[");
+        let count = if deep > 2 { 0 } else { self.random.below(3) };
+        self.parts(count, |it, _| it.mark(deep + 1));
+        self.sign("]");
+        self.sign("}");
+    }
+
+    /// A `duration` goes through a `num`, which holds each whole number up to here.
+    fn int_within(&mut self) {
+        let number = self.random.next() as i64 >> 11;
+        self.both(&number.to_string());
+    }
+}
+
+/// The text of `encode` for some marks, and another one that means the same.
+fn made(seed: u64) -> (String, String) {
+    let random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut writer = Writer {
+        random,
+        plain: String::new(),
+        other: String::new(),
+    };
+    writer.sign("[");
+    let count = writer.random.below(3);
+    writer.parts(count, |it, _| it.mark(0));
+    writer.sign("]");
+    (writer.plain, writer.other)
+}
+
+#[test]
+fn values_come_back_the_same() {
+    let (plain, other): (Vec<String>, Vec<String>) = (1..=300).map(made).unzip();
+    for texts in [&plain, &other] {
+        for ((gave, want), text) in back(texts).iter().zip(&plain).zip(texts) {
+            assert_eq!(gave, want, "from\n{text}");
+        }
+    }
+}
+
+/// The names that a type has, and the numbers of the rooms.
+fn is_known(name: &[u8]) -> bool {
+    let all = "id grade count note other days rooms week standing inside Monday Sunday AtRisk In";
+    all.split(' ').any(|it| it.as_bytes() == name) || name.iter().all(u8::is_ascii_digit)
+}
+
+/// The rest after one value, when what is before it is right. What stands after a `\\` counts
+/// only where a type has a place for it.
+fn value(text: &[u8], known: bool) -> Option<&[u8]> {
+    let text = text.trim_ascii_start();
+    let (&first, rest) = text.split_first()?;
+    match first {
+        b'"' => string(rest, known),
+        b'[' | b'{' => {
+            let end = if first == b'[' { b']' } else { b'}' };
+            let mut rest = rest.trim_ascii_start();
+            if rest.first() == Some(&end) {
+                return Some(&rest[1..]);
+            }
+            loop {
+                let mut known = known;
+                if first == b'{' {
+                    let name = rest.trim_ascii_start().strip_prefix(b"\"")?;
+                    rest = string(name, true)?;
+                    known &= is_known(&name[..name.len() - rest.len() - 1]);
+                    rest = rest.trim_ascii_start().strip_prefix(b":")?;
+                }
+                rest = value(rest, known)?.trim_ascii_start();
+                match rest.split_first()? {
+                    (b',', more) => rest = more,
+                    (it, more) if *it == end => return Some(more),
+                    _ => return None,
+                }
+            }
+        }
+        b't' => text.strip_prefix(b"true"),
+        b'f' => text.strip_prefix(b"false"),
+        b'n' => text.strip_prefix(b"null"),
+        _ => {
+            let digits = |text: &[u8]| text.iter().take_while(|it| it.is_ascii_digit()).count();
+            let mut rest = text.strip_prefix(b"-").unwrap_or(text);
+            let count = digits(rest);
+            if count == 0 || count > 1 && rest[0] == b'0' {
+                return None;
+            }
+            rest = &rest[count..];
+            if let Some(more) = rest.strip_prefix(b".") {
+                let count = Some(digits(more)).filter(|&it| it > 0)?;
+                rest = &more[count..];
+            }
+            if let Some(more) = rest.strip_prefix(b"e").or(rest.strip_prefix(b"E")) {
+                let signed = more.strip_prefix(b"-").or(more.strip_prefix(b"+"));
+                let more = signed.unwrap_or(more);
+                let count = Some(digits(more)).filter(|&it| it > 0)?;
+                rest = &more[count..];
+            }
+            Some(rest)
+        }
+    }
+}
+
+fn string(mut text: &[u8], known: bool) -> Option<&[u8]> {
+    loop {
+        match text {
+            [b'"', rest @ ..] => return Some(rest),
+            [b'\\', _, rest @ ..] if !known => text = rest,
+            [b'\\', b'u', a, b, c, d, rest @ ..] => {
+                if ![a, b, c, d].iter().all(|it| it.is_ascii_hexdigit()) {
+                    return None;
+                }
+                text = rest;
+            }
+            [
+                b'\\',
+                b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't',
+                rest @ ..,
+            ] => {
+                text = rest;
+            }
+            [b'\\', ..] | [] => return None,
+            [_, rest @ ..] => text = rest,
+        }
+    }
+}
+
+/// A damaged text never stops the app. It's refused when it's no JSON any more, and otherwise what it gives can be read again.
+#[test]
+fn damaged_texts_are_refused() {
+    let mut random = Random(0x1234_5678_9abc_def1);
+    let mut texts = vec![];
+    for seed in 1..=1500 {
+        let (plain, other) = made(1000 + seed % 40);
+        let mut text: Vec<char> = if seed % 2 == 0 { plain } else { other }.chars().collect();
+        for _ in 0..1 + random.below(3) {
+            // One that is empty already stays so.
+            let at = random.below(text.len().max(1));
+            match random.below(4) {
+                _ if text.is_empty() => {}
+                0 => drop(text.remove(at)),
+                1 => {
+                    let signs = "\"\\{}[]:,0-.eutn ";
+                    let sign = signs.chars().nth(random.below(signs.len())).unwrap();
+                    text.insert(at, sign);
+                }
+                2 => {
+                    let other = random.below(text.len());
+                    text.swap(at, other);
+                }
+                _ if random.below(4) == 0 => text.truncate(at + 1),
+                _ => text.insert(at, text[at]),
+            }
+        }
+        texts.push(text.into_iter().collect::<String>());
+    }
+    let (mut again, mut refused) = (vec![], 0);
+    for (gave, text) in back(&texts).into_iter().zip(&texts) {
+        let good = value(text.as_bytes(), true).is_some_and(|rest| rest.trim_ascii().is_empty());
+        if let Some(why) = gave.strip_prefix('!') {
+            refused += 1;
+            assert!(!why.starts_with([' ', '.']) && why.len() > 5, "{why}");
+        } else {
+            assert!(good, "this is no JSON, but gave {gave}\n{text}");
+            again.push(gave);
+        }
+    }
+    // Both happen often enough to say something.
+    assert!(refused > 500 && again.len() > 100, "{refused}");
+    assert_eq!(back(&again), again);
+}
+
+/// Each line of `json.txt` has a text, ` => ` and what comes out.
+#[test]
+fn a_mistake_says_where_it_is() {
+    let cases = include_str!("json.txt").lines().skip(1);
+    let cases: Vec<(&str, &str)> = cases.map(|it| it.split_once(" => ").unwrap()).collect();
+    let mark = "{\"id\":\"a\",\"grade\":1,\"days\":{},\"rooms\":{},\"week\":0,\"standing\":\"Fine\",\"inside\":[]}";
+    let texts: Vec<String> = cases.iter().map(|it| it.0.replace("MARK", mark)).collect();
+    let gave = back(&texts);
+    let mut wrong = String::new();
+    for ((text, want), gave) in cases.iter().zip(&gave) {
+        let gave = gave.trim_start_matches('!');
+        if gave != *want {
+            writeln!(wrong, "{text} => {gave}").unwrap();
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// What is wrong in a private value isn't quoted.
+#[test]
+fn a_mistake_keeps_private_values_private() {
+    let text = r#"use json
+enum Kind { One }
+type Login { user: text, password: private text, kinds: private [text: Kind] }
+fn read(from: text) -> text {
+  let it: Login = json.decode(from) else err { return err.message }
+  return it.user
+}
+fn main() -> text {
+  return [
+    read("\{\"user\":\"a\",\"password\":\"b\",\"kinds\":\{\"c\":\"One\"}}"),
+    read("\{\"user\":\"a\",\"password\":\"b\\q\",\"kinds\":\{}}"),
+    read("\{\"user\":\"a\",\"password\":\"b\",\"kinds\":\{\"secret\":\"hidden\"}}"),
+  ].join(", ")
+}
+"#;
+    let want = "a, password can't be read, kinds can't be read";
+    assert_eq!(with(text, gave), want);
+}
+
+/// `cargo test --release -p drip-compiler --test json -- --ignored --nocapture`
+#[test]
+#[ignore = "it measures"]
+fn speed() {
+    let app = include_str!("json_speed.drip");
+    let time = |what: &str| {
+        let text = format!("{app}\nfn main() -> text {{ {what} }}\n");
+        with(&text, |built| {
+            let mut times: Vec<f64> = (0..41)
+                .map(|_| {
+                    let start = Instant::now();
+                    std::hint::black_box(gave(built));
+                    start.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            (times[20], gave(built))
+        })
+    };
+    let (made, _) = time("told(made())");
+    let (written, text) = time("json.encode(made())");
+    println!("{} bytes", text.len());
+    println!("encode      {:6.2} ms", written - made);
+    let (_, want) = time("told(made())");
+    for how in ["read", "by_hand", "by_character"] {
+        let (all, gave) = time(&format!("told({how}(json.encode(made())))"));
+        assert_eq!(gave, want, "{how}");
+        println!("{how:12}{:6.2} ms", all - written);
+    }
+}

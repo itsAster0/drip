@@ -698,6 +698,30 @@ fn a_field_that_leaves_takes_the_keyboard_along() {
     assert!(tree.present(ruler).unwrap().is_empty());
 }
 
+/// A page with a field can come just before Android makes the activity anew. Then the old renderer never says that the field has the keyboard.
+#[test]
+fn a_field_keeps_the_keyboard_that_no_renderer_has_confirmed() {
+    let mut tree = window(300, 400);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let input = Content::Input(Input::default());
+    let field = put_leaf(&mut tree, WINDOW, input, Values::default());
+    tree.set_focus(field).unwrap();
+    tree.present(ruler).unwrap();
+
+    tree.begin_again();
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.focus, field);
+
+    // Taken away again, it stays away.
+    tree.set_focus(WINDOW).unwrap();
+    tree.present(ruler).unwrap();
+    tree.begin_again();
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.focus, WINDOW);
+}
+
 #[test]
 fn texts_are_asked_for_together_and_remembered() {
     let mut tree = window(200, 2000);

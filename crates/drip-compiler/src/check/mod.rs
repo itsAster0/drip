@@ -36,11 +36,34 @@ pub struct Source<'a> {
     pub plugin: bool,
 }
 
+/// `trial.Mark`, and the number of its file. The name before the dot is made up when the file's own can't stand in code.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Seen {
+    pub module: String,
+    pub name: String,
+    pub file: usize,
+}
+
+/// A file that the compiler wrote itself, for a function that is made.
+pub(crate) struct Written {
+    /// Such as `json.decode<trial.Mark>`
+    pub name: String,
+    pub text: String,
+    /// The file whose names it sees.
+    pub home: Option<usize>,
+    /// The types that it sees besides.
+    pub sees: Vec<Seen>,
+    /// The function in `home` that this is, for one of the types that it was asked for.
+    pub of: String,
+}
+
 pub struct Checked {
     /// In the order of the files and their lines. Some may be warnings.
     pub errors: Vec<Error>,
     /// Nothing when there is an error.
     pub app: Option<App>,
+    /// What was made for this app. Its places come after those of the sources.
+    pub made: Vec<crate::MadeCode>,
 }
 
 /// The language's own file.
@@ -97,6 +120,7 @@ pub(crate) struct Known {
     pub map: Id,
     pub tr: Id,
     pub use_language: Id,
+    pub shape: Id,
     pub fill_language: Id,
 }
 
@@ -130,6 +154,8 @@ pub(crate) struct Ctx {
 
 pub(crate) struct Checker<'a> {
     pub trees: &'a [tree::File],
+    /// The files right before the one of the language, which the compiler wrote.
+    pub written: &'a [Written],
     pub files: Vec<File>,
     pub texts: Vec<&'a str>,
     /// The file of the language. It's the last one.
@@ -179,11 +205,17 @@ pub(crate) struct Checker<'a> {
     pub probe: Option<crate::at::Probe>,
 }
 
-/// Checks a whole app. A file that isn't among them can't be used.
+/// Checks a whole app. A file that isn't among them can't be used. Functions that are made from a type stay without a body, so they
+/// can't run. For that there is [`crate::check_and_make`].
 pub fn check(sources: &[Source]) -> Checked {
-    let (trees, mut errors) = read_all(sources);
+    check_with(sources, &[])
+}
+
+/// The same, with what the compiler wrote.
+pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
+    let (trees, mut errors) = read_with(sources, written);
     let broken: HashSet<usize> = errors.iter().map(|error| error.file).collect();
-    let mut checker = Checker::new(sources, &trees);
+    let mut checker = Checker::new(sources, written, &trees);
     checker.run();
     // What uses a file with a mistake in how it's written can look wrong only because of that.
     let mut hidden = broken;
@@ -199,10 +231,12 @@ pub fn check(sources: &[Source]) -> Checked {
         hidden.extend(more);
     }
     let found = std::mem::take(&mut checker.errors);
+    // Nobody can do something about a warning in what was made.
+    let made = |error: &Error| (sources.len()..checker.language).contains(&error.file);
     errors.extend(
         found
             .into_iter()
-            .filter(|error| !hidden.contains(&error.file)),
+            .filter(|error| !hidden.contains(&error.file) && !(error.warning && made(error))),
     );
     errors.sort_by_key(|error| (error.file, error.span.start, error.span.end));
     errors.dedup_by(|a, b| {
@@ -220,6 +254,8 @@ pub fn check(sources: &[Source]) -> Checked {
         plain: checker.plain,
         asks_user: Default::default(),
         languages: vec![],
+        made: HashMap::new(),
+        exact: HashSet::new(),
     };
     if good {
         let native = crate::native::mistakes(&app, &checker.views_asked);
@@ -229,11 +265,12 @@ pub fn check(sources: &[Source]) -> Checked {
     Checked {
         errors,
         app: good.then_some(app),
+        made: vec![],
     }
 }
 
 pub(crate) fn checker_for<'a>(sources: &[Source<'a>], trees: &'a [tree::File]) -> Checker<'a> {
-    Checker::new(sources, trees)
+    Checker::new(sources, &[], trees)
 }
 
 /// What is wrong with the language's own file, as text. There should be nothing.
@@ -245,7 +282,7 @@ pub(crate) fn check_language() -> String {
         .iter()
         .map(|error| error.show("language", LANGUAGE) + "\n")
         .collect();
-    let mut checker = Checker::new(&[], &trees);
+    let mut checker = Checker::new(&[], &[], &trees);
     checker.run();
     let files = [("language", LANGUAGE)];
     read + &checker
@@ -256,9 +293,15 @@ pub(crate) fn check_language() -> String {
 }
 
 pub(crate) fn read_all(sources: &[Source]) -> (Vec<tree::File>, Vec<Error>) {
+    read_with(sources, &[])
+}
+
+fn read_with(sources: &[Source], written: &[Written]) -> (Vec<tree::File>, Vec<Error>) {
     let (mut trees, mut errors) = (vec![], vec![]);
-    for (at, source) in sources.iter().enumerate() {
-        let read = crate::read(source.text);
+    let texts = sources.iter().map(|it| it.text);
+    let texts = texts.chain(written.iter().map(|it| &*it.text));
+    for (at, text) in texts.enumerate() {
+        let read = crate::read(text);
         trees.push(read.file);
         errors.extend(read.errors.into_iter().map(|mut error| {
             error.file = at;
@@ -271,7 +314,7 @@ pub(crate) fn read_all(sources: &[Source]) -> (Vec<tree::File>, Vec<Error>) {
 }
 
 impl<'a> Checker<'a> {
-    pub fn new(sources: &[Source<'a>], trees: &'a [tree::File]) -> Self {
+    pub fn new(sources: &[Source<'a>], written: &'a [Written], trees: &'a [tree::File]) -> Self {
         let mut files: Vec<File> = sources
             .iter()
             .map(|source| File {
@@ -283,14 +326,20 @@ impl<'a> Checker<'a> {
                 },
             })
             .collect();
+        files.extend(written.iter().map(|it| File {
+            name: it.name.clone(),
+            from: From::Plugin,
+        }));
         files.push(File {
             name: "language".into(),
             from: From::Language,
         });
         let mut texts: Vec<&str> = sources.iter().map(|source| source.text).collect();
+        texts.extend(written.iter().map(|it| &*it.text));
         texts.push(LANGUAGE);
         Checker {
             trees,
+            written,
             language: files.len() - 1,
             own: files.iter().map(|_| HashMap::new()).collect(),
             uses: files.iter().map(|_| vec![]).collect(),

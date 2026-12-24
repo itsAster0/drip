@@ -73,6 +73,9 @@ internal fun World.write(text: String, into: String) {
     type(text)
 }
 
+/** Waits for the keyboard's focus on an empty field. A page can be seen a moment before that, and keys that come sooner are lost. */
+internal fun World.ready() = until("the focus on an empty field") { renderer.view.parts().any { it is EditText && it.hasFocus() && it.hasWindowFocus() && it.text.isEmpty() } }
+
 /** The closest box around a text that something moves. */
 private fun World.box(text: String): View {
     var step = showing(text) ?: throw Wrong("no \"$text\"")
@@ -162,7 +165,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shot("signin-typed")
         press("Sign in")
         shows("Enter the code from your email")
-        until("the focus on the code") { renderer.view.parts().any { it is EditText && it.hasFocus() } }
+        ready()
         type("111111")
         press("Sign in")
         shows("That code is wrong")
@@ -184,6 +187,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         write("hunter2hunter2", "Password")
         press("Sign in")
         shows("Enter the code from your email")
+        ready()
         type("123456")
         press("Sign in")
         shows("Signed in as 23BCE0001")
@@ -224,6 +228,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Sign in")
         recreate()
         shows("Enter the code from your email")
+        ready()
         type("123456")
         press("Sign in")
         shows("Signed in as 23BCE0001")
