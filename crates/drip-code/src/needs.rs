@@ -30,6 +30,13 @@ pub const TELL: &str = "tell ";
 /// Before the name of an effect that nobody waits for, when its work is done in Drip. A start has the same name.
 pub const ANSWER: &str = "answer ";
 
+/// The event of an effect that a start hears, as in `main.on 1 camera.Camera.code(text)` for an `on Camera.code`.
+pub fn heard(start: &str) -> Option<&str> {
+    let mut words = start.splitn(3, ' ');
+    words.next().filter(|first| first.ends_with(".on"))?;
+    words.nth(1)?.split('(').next()
+}
+
 pub fn is_for_a_plugin(name: &str) -> bool {
     name.starts_with(TELL) || name.starts_with(ANSWER)
 }

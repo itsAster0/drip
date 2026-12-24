@@ -2078,6 +2078,78 @@ pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { nam
 }
 
 #[test]
+fn a_test_makes_the_event_of_an_effect_happen() {
+    const BELL: &str = "pub type Ring { who: text, times: int }
+pub effect Bell { on rung: Ring  on quiet: nil  mute() }
+test answer Bell { mute() { } }
+/// Only for tests.
+pub fn ring(who: text) { happen(Bell.rung, Ring { who, times: 2 }) }
+";
+    const APP: &str = r#"
+use bell
+effect Door { open() -> nil! }
+state log = ""
+on Bell.rung { ring =>
+  Door.open() else { return }
+  log = "{log}{ring.who} {ring.times} "
+}
+on Bell.quiet { log = "{log}quiet " }
+view Seen() {
+  state last = "nobody"
+  on Bell.rung { ring => last = ring.who }
+  text("last {last}")
+}
+screen Home() { Seen() }
+
+test "all who wrote an `on` hear it, and the test waits for them" {
+  answer(Door.open, nil)
+  open(Home())
+  happen(Bell.rung, bell.Ring { who: "ada", times: 1 })
+  check(log == "ada 1 " && shows("last ada"))
+  happen(Bell.quiet)
+  check(log == "ada 1 quiet ")
+}
+test "one after the other, when an answer takes time" {
+  answer(Door.open, nil, after: 1s)
+  bell.ring("ada")
+  bell.ring("bob")
+  check(log == "")
+  Clock.move(1s)
+  check(log == "ada 2 ")
+  Clock.move(1s)
+  check(log == "ada 2 bob 2 ")
+}
+"#;
+    let files = [("a.drip", APP), ("plugins/bell.drip", BELL)];
+    let (_, code, shown) = drip("happen", &files, &["test", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    let wrong = |call: &str, want: &str| {
+        let app = format!("{APP}\ntest \"wrong\" {{\n  {call}\n}}\n");
+        let files = [("a.drip", &*app), ("plugins/bell.drip", BELL)];
+        let (_, code, shown) = drip("happen_wrong", &files, &["check", "a.drip"]);
+        assert_eq!(code, 1, "{call}: {shown}");
+        assert!(shown.contains(want), "{call}: {shown}");
+    };
+    wrong("happen(Bell.rung)", "`Bell.rung` comes with one value");
+    wrong("happen(Bell.quiet, 1)", "`Bell.quiet` comes with nothing");
+    wrong("happen(Bell.rung, 1)", "`Bell.rung` gives");
+    wrong(
+        "happen(Bell.mute)",
+        "`Bell.mute` is a function, not an event",
+    );
+    wrong(
+        "happen(1)",
+        "`1` isn't an event",
+    );
+    // On a phone, only the phone makes it happen.
+    let app = "use bell\nfn main() { bell.ring(\"ada\") }\n";
+    let files = [("a.drip", app), ("plugins/bell.drip", BELL)];
+    let (_, code, shown) = drip("happen_build", &files, &["build", "a.drip", "a"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("`happen` works only in a test"), "{shown}");
+}
+
+#[test]
 fn a_plugin_brings_what_tests_see_instead_of_the_phone() {
     const WAKES: &str = "pub type Job { name: text, every: duration?, at: duration?, run: () -> nil! }
 pub word fn job(name: text, every: duration? = nil, at: duration? = nil, run: () -> nil!) -> Job { Job { name, every, at, run } }

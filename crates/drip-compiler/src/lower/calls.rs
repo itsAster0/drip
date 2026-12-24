@@ -76,6 +76,10 @@ impl<'t> Lower<'t> {
                 return (vec![], Type::Nil);
             }
             Target::Calls => return (self.calls(call, span), Type::Int),
+            Target::Happen(id, at) => {
+                self.happen(*id, *at, call, span);
+                return (vec![], Type::Nil);
+            }
             Target::Back => {
                 self.back(call);
                 return (vec![], Type::Nil);

@@ -311,7 +311,12 @@ fn each_build_gets_the_release_that_fits() {
     // Its other branch isn't there, and so it reaches no address either. The user has to allow the camera first.
     let mut names = asks[1].clone();
     names.0.sort();
-    let wanted = ["Permission.ask", "Permission.state", "camera.Camera.scan"];
+    let wanted = [
+        "Permission.ask",
+        "Permission.state",
+        "Phone.has_screen",
+        "camera.Camera.scan",
+    ];
     assert_eq!(names, (wanted.map(String::from).to_vec(), 1));
 
     // The one for the new build is refused by a phone with the old one.

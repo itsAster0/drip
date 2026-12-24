@@ -38,11 +38,17 @@ class AppEngine(private val make: () -> Engine, private val trouble: (String) ->
 
     /** As [Engine.job], in the engine that is there, or in one without a screen. */
     @Synchronized
-    override fun job(name: String, most: Long, done: (why: String?) -> Unit) {
-        if (newest?.job(name, most, done) == true) return
+    override fun job(name: String, most: Long, done: (why: String?) -> Unit) = wake { it.job(name, most, done) }
+
+    /** As [Engine.wakes]. */
+    @Synchronized
+    override fun happened(event: String, inputs: List<Any?>, most: Long, done: (why: String?) -> Unit) = wake { it.wakes(event, inputs, most, done) }
+
+    private fun wake(work: (Engine) -> Boolean) {
+        if (newest?.let(work) == true) return
         // It waits until the one before has written everything.
         begin().let {
-            it.job(name, most, done)
+            work(it)
             start(it, it.nobody)
         }
     }

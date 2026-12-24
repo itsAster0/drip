@@ -4,10 +4,15 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.Instrumentation.ActivityResult
+import android.app.Notification
+import android.app.Notification.EXTRA_TEXT as TEXT
+import android.app.Notification.EXTRA_TITLE as TITLE
+import android.app.NotificationManager
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import drip.demo.DemoActivity
 import drip.plugin.App
@@ -72,12 +77,28 @@ private val World.scheduler get() = activity.getSystemService(JobScheduler::clas
 /** What Android has planned for this job. */
 private fun World.planned(name: String) = scheduler.allPendingJobs.filter { it.extras.getString("job") == "wakes.$name" }
 
+/** The bytes of all that the app has saved, for a look without it. */
+private fun World.saved() = File(activity.filesDir, "saved").walk().filter { it.isFile }.joinToString { it.readBytes().decodeToString() }
+
 /** Lets Android begin a job now, without waiting for its time or for the network. */
 private fun World.begins(job: JobInfo) {
     val said = runner.uiAutomation.executeShellCommand("cmd jobscheduler run -f drip.demo ${job.id}")
     val words = android.os.ParcelFileDescriptor.AutoCloseInputStream(said).use { it.readBytes().decodeToString() }
     check("Running job" in words) { words }
 }
+
+private const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+
+private val World.notices get() = activity.getSystemService(NotificationManager::class.java)
+
+/** What Android has for this name now, once it's there. */
+private fun World.notice(name: String, title: String = ""): Notification {
+    fun found() = notices.activeNotifications.firstOrNull { it.tag == name && title in it.notification.extras.getString("drip.title", "") }
+    until("the notice $name") { found() != null }
+    return found()!!.notification
+}
+
+private fun Notification.says(what: String) = extras.getCharSequence(what).toString()
 
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
 val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
@@ -311,7 +332,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("done later")
         restart {
             begins(often)
-            until("the job without the app") { "often" in java.io.File(activity.filesDir, "saved").walk().filter { it.isFile }.joinToString { it.readBytes().decodeToString() } }
+            until("the job without the app") { "often" in saved() }
         }
         shows("done later often")
         // Opening the app again doesn't begin its time anew.
@@ -335,6 +356,74 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         android.os.SystemClock.sleep(4000)
         same(true, main { renderer.view.words() }.contains("done stubborn slow"), "it ran once")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: a notice needs the user's yes, and comes once for the same news" to {
+        if (Build.VERSION.SDK_INT >= 33) {
+            check(activity.checkSelfPermission(NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) { "tools/android-test takes the permission back first" }
+            press("Lesson")
+            // The demo has a screen of its own before Android's question.
+            press("Continue")
+            system("permission_deny_button")
+            until("the reason") { renderer.view.words().any { it.startsWith("problem ") && it.length > 10 } }
+            runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        }
+        press("Lesson")
+        val first = notice("lesson")
+        same(listOf("Compilers", "In ten minutes", "I'm coming, Not today"), first.run { listOf(says(TITLE), says(TEXT), actions.joinToString { it.title }) })
+        val channel = notices.getNotificationChannel("lessons")
+        same("Lessons ${NotificationManager.IMPORTANCE_DEFAULT}", "${channel.name} ${channel.importance}")
+        press("Moved")
+        until("the change") { notice("lesson").says(TEXT) == "In room 12" }
+        check(notice("lesson").flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) { "it would make a sound again" }
+        // The user takes it away, and the app begins anew.
+        notices.cancel("lesson", 1)
+        until("the end") { notices.activeNotifications.isEmpty() }
+        restart()
+        press("Lesson")
+        press("What")
+        shows("there ")
+        same(0, notices.activeNotifications.size, "it isn't told again")
+        press("Next")
+        same("Physics", notice("lesson").says(TITLE))
+        check(notice("lesson").flags and Notification.FLAG_ONLY_ALERT_ONCE == 0) { "other news makes a sound" }
+        press("What")
+        shows("there lesson: Physics, ")
+        press("Take")
+        until("the end") { notices.activeNotifications.isEmpty() }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: a button works while the app is closed" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Next")
+        press("Lesson")
+        val buttons = notice("lesson", "Compilers").actions
+        restart {
+            buttons[0].actionIntent.send()
+            until("the press") { saved().contains("lesson/come") }
+            same(0, notices.activeNotifications.size, "it goes when it's pressed")
+        }
+        shows("pressed lesson/come")
+        // Next to an open app too, and any name works.
+        buttons[1].actionIntent.send()
+        shows("pressed lesson/come lesson/a/b?c")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: nothing private on the lock screen unless the app says so" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Secret")
+        val secret = notice("secret")
+        same(listOf("from Zoë", Notification.VISIBILITY_SECRET), listOf(secret.says(TEXT), secret.visibility))
+        press("Public")
+        val public = notice("public")
+        same(listOf("from Zoë", Notification.VISIBILITY_PRIVATE), listOf(public.says(TEXT), public.visibility))
+        same(listOf("A message", ""), public.publicVersion.run { listOf(says(TITLE), says(TEXT)) })
+        same(NotificationManager.IMPORTANCE_LOW, notices.getNotificationChannel("messages").importance)
+        // The plugin that a test asks has no secret in it either.
+        press("What")
+        shows("there secret: A message, ; public: A message, ")
     },
 
     "wakes: to the minute only when the user allows it" to {

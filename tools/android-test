@@ -11,9 +11,11 @@ $adb shell cmd package compile -m speed -f drip.demo > /dev/null
 old=$($adb shell getprop debug.checkjni)
 trap '$adb shell "setprop debug.checkjni \"$old\""' EXIT
 $adb shell setprop debug.checkjni 1
-# One test answers Android's own questions, so the app begins without what it got the last time.
-$adb shell pm revoke drip.demo android.permission.CAMERA
-$adb shell pm clear-permission-flags drip.demo android.permission.CAMERA user-set user-fixed
+# Two tests answer Android's own questions, so the app begins without what it got the last time.
+for name in CAMERA POST_NOTIFICATIONS; do
+  $adb shell pm revoke drip.demo android.permission.$name
+  $adb shell pm clear-permission-flags drip.demo android.permission.$name user-set user-fixed
+done
 $adb shell am instrument -w ${1:+-e only "'$1'"} drip.test/.Runner | tee out/tests.txt
 # What the app looked like, and what a screen reader found. Not every test leaves something.
 rm -rf out/shots

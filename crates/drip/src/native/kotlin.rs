@@ -297,6 +297,7 @@ fn interface(out: &mut String, names: &Names, effect: &Effect) {
     }
     let path = names.typed.path(effect.id);
     let app = names.own("App", "drip.plugin");
+    let mut woken = String::new();
     *out += &format!(
         "\n/** What an `on {name}` in a script waits for. */\nclass {name}Events(private val app: {app}) {{\n"
     );
@@ -312,7 +313,19 @@ fn interface(out: &mut String, names: &Names, effect: &Effect) {
                 names.kind(ty)
             ),
         };
+        let (wakes, text) = (names.own("Wakes", "drip.plugin"), names.own("String", "kotlin"));
+        let (input, kind, value) = match ty {
+            Ty::Nil => (String::new(), "drip.plugin.Kinds.nil".into(), "Unit"),
+            _ => (format!("value: {}, ", names.ty(ty)), names.kind(ty), "value"),
+        };
+        woken += &format!(
+            "        fun {called}(wakes: {wakes}, {input}done: (why: {text}?) -> Unit) = \
+             wakes.happened(\"{path}.{event}\", {kind}, {value}, done)\n"
+        );
     }
+    *out += &format!(
+        "\n    /** For what Android woke the app for. `done` hears when all that the app does about it is over. */\n    companion object {{\n{woken}    }}\n"
+    );
     *out += "}\n";
 }
 

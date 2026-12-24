@@ -624,6 +624,11 @@ impl<'t> Scan<'_, '_, 't> {
                 }
             }
             Target::Calls => {}
+            // The test waits until all that comes of it is done.
+            Target::Happen(..) => {
+                self.values(call, place);
+                self.step(Some(Act::Pause), None, span, place);
+            }
             Target::Back => {
                 self.values(call, place);
                 self.step(Some(Act::Change), None, span, place);

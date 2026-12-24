@@ -1119,6 +1119,8 @@ test "a like without network goes back" {
 
 - **`event { }` runs its block as an event of its own**, as a tap does. So `else undo` ends that event and not the test. It's a normal
   function: tests get no syntax of their own.
+- **`happen(Push.opened, note)` stands for a plugin that sends something.** Every `on Push.opened` of the app runs, at the top of a file and in what is open, and the test waits as after a tap.
+  A plugin uses it in functions for the tests of its apps, such as one that presses a button on a notification. `drip build` refuses it: on a phone only native code sends an event.
 - The test goes on when nothing in the app moves any more without time going by. `event` then gives `true` if the block came to its end.
 - **`earlier { }` is an earlier start of the app.** It runs its block, then the app closes, and the test begins with what is saved. It comes
   first in a test, and two of them are two starts. In it, `older("weekly", true)` is what an older release saved under a name that is gone now, so a

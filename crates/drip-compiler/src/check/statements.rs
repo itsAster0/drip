@@ -2127,7 +2127,7 @@ impl<'a> Checker<'a> {
         (event, names, body)
     }
 
-    fn event(&mut self, tree: &'a tree::Expr) -> (Event, Type) {
+    pub(super) fn event(&mut self, tree: &'a tree::Expr) -> (Event, Type) {
         let nothing = |c: &Self| (Event::Value(wrong(tree.span)), c.known(&Type::Wrong));
         if let Tree::Name(name) = &tree.kind
             && name == "open"

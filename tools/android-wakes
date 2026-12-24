@@ -86,6 +86,8 @@ if [ "$part" != update ] && [ "$part" != clock ]; then
   starts; taps "In 30 seconds"; closes
   $adb reboot; sleep 5; $adb wait-for-device; ready
   root
+  # The emulator takes the zone of its computer at each start.
+  $adb shell cmd alarm set-timezone Asia/Kolkata
   so_far=" later"; runs 90
 fi
 

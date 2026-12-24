@@ -29,6 +29,14 @@ pub enum News {
     Edit(Vec<u8>),
     /// The phone has time for something that the app made with a word. [`Say::Worked`] is the answer.
     Job(Job),
+    /// As [`News::Happened`], from something that Android woke the app for, such as a button on a notification. So it waits until `main` is over,
+    /// and [`Say::Worked`] says when each `on` for it is.
+    Wakes {
+        number: u64,
+        most: Duration,
+        event: String,
+        inputs: Vec<Value>,
+    },
     /// The user has left for good. The engine only goes on while it has a job.
     Leaves,
 }
@@ -73,7 +81,7 @@ pub enum Say<'a> {
     },
     /// The renderer has the first screen. The answer is [`News::Drawn`], once the user can see it.
     First,
-    /// A job is over, and what it saved is on the disk. `why` it didn't work can be a text of the app, so it's for no log.
+    /// A job or a [`News::Wakes`] is over, and what it saved is on the disk. `why` it didn't work can be a text of the app, so it's for no log.
     Worked { number: u64, why: Option<&'a str> },
     /// What the app made with words, for the plugins that brought them. First when `main` is over, and again when others are there. One in
     /// several scopes is there once.
@@ -271,6 +279,12 @@ pub fn read(bytes: &[u8]) -> Result<News, usize> {
             name: left.text()?,
         }),
         11 => News::Leaves,
+        12 => News::Wakes {
+            number: u64::from_le_bytes(left.take()?),
+            most: Duration::from_millis(u64::from_le_bytes(left.take()?)),
+            event: left.text()?,
+            inputs: left.all(0)?,
+        },
         _ => return Err(0),
     };
     if left.at == bytes.len() {
@@ -401,7 +415,19 @@ pub mod tests {
         });
         assert_eq!(read(&job(3, "main.Sync", 60_000)), Ok(news));
         assert_eq!(read(&[11]), Ok(News::Leaves));
-        assert_eq!(read(&[12]), Err(0));
+        let mut bytes = vec![12];
+        bytes.extend(4u64.to_le_bytes());
+        bytes.extend(9u64.to_le_bytes());
+        put_text(&mut bytes, "a.A.b");
+        put_all(&mut bytes, &[Value::Int(1)]);
+        let news = News::Wakes {
+            number: 4,
+            most: Duration::from_millis(9),
+            event: "a.A.b".into(),
+            inputs: vec![Value::Int(1)],
+        };
+        assert_eq!(read(&bytes), Ok(news));
+        assert_eq!(read(&[13]), Err(0));
         assert_eq!(read(&[]), Err(0));
     }
 

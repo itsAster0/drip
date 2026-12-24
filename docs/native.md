@@ -64,7 +64,7 @@ class HttpAnswer(private val app: App) : Http {
 | `name() -> text`, `flush() -> nil` | `fun name(call: Call<String>)`, `Call<Unit>` | `Call<String>`, `Call<()>` |
 | `event(name: text)`, which is only told | `fun event(name: String)` | `fn event(&mut self, name: String)` |
 | `open<T>(run: (Session) -> T!) -> T!` | `fun open(call: Tries<Unit>)` | `Tries<()>` |
-| `on code: text` | `CameraEvents(app).code("..")` | `CameraEvents(app).code(..)` |
+| `on code: text` | `CameraEvents(app).code("..")`, or [`CameraEvents.code(wakes, "..") { why -> }`](#a-plugin-that-wakes-the-app) | `CameraEvents(app).code(..)` |
 
 | Type | In Kotlin | In Rust |
 |---|---|---|
@@ -138,7 +138,7 @@ The app in [samples/phone](../samples/phone/main.drip) has plugins that use noth
 | [html](../samples/phone/plugins/html.drip) | Needs no native code: a reader for web pages in Drip, so it changes over the air |
 | [share_android](../samples/phone/plugins/share_android) | Work on Android's main thread with the app's screen, and `.Denied` without one |
 
-The four of [phone.md](phone.md) are larger ones: `background_android` has a service, a receiver and words.
+The four of [phone.md](phone.md) are larger ones: `background_android` has a service, a receiver and words, and `notices_android` sends an event to an app that is closed.
 
 ### Cookies
 
@@ -218,7 +218,12 @@ class JobsAnswer(private val app: App) : Jobs {
 
 ### A plugin that wakes the app
 
-`context.applicationContext as? Home` is the app itself. Its `wakes.job(name) { why -> }` runs the block of a word, with or without a screen, and says how it ended:
+`context.applicationContext as? Home` is the app itself. Its `wakes` works with and without a screen, and says how it ended:
+
+| Call | Does |
+|---|---|
+| `wakes.job(name) { why -> }` | Runs the block of a word |
+| `NoticesEvents.pressed(wakes, press) { why -> }` | Every `on Notices.pressed` of the app hears it, also those in views |
 
 ```kotlin
 class MyApp : Application(), Home {
@@ -228,6 +233,8 @@ class MyApp : Application(), Home {
 
 - **An app that uses such a plugin has an `Application` with `Home`**, because Android makes that before anything else, also when it only starts a service. `AppEngine` is a `Wakes`.
 - The call comes from the main thread, and the answer from any.
+- **An event waits until `main` is over, and for no job**, because a user stands behind it. When `main` still waits for something after five seconds, such as a server, it comes anyway.
+- `why` is there when one of them ended with a bug, or took longer than nine minutes. Nobody runs it again then, because an event is no job.
 
 ## The log and bugs
 
@@ -292,7 +299,7 @@ app.job("main.Sync") { why -> jobFinished(params, why != null) }
   its last pause stays.
 - **`done` hears how it ended when all that was saved is on the disk**, because Android may end the app right after that. The reason can be a text of
   the app, so it belongs in no log. A bug also goes to `Bugs`.
-- `app.activity` is `null` there, and `Permission.ask` says no at once. A plugin that needs a screen fails with `.Denied`.
+- `app.activity` is `null` there. **What needs a yes from the user that isn't there fails with `.Denied`**, and `explain` doesn't run: nobody would see its screen. A plugin that needs a screen does the same.
 - **A job says nothing about a release**, good or bad: see [release.md](release.md#a-job-without-a-screen). It looks for no update either.
 - [`background_android`](phone.md#jobs-at-a-moment) wakes the app for them. In a test, `Clock.move(2h)` runs [the jobs that are due](spec.md#tests-and-tracing).
 

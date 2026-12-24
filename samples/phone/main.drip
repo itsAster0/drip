@@ -1,8 +1,9 @@
-// An app that uses the plugins of this folder: it reads a table out of a web page, also while it's closed, shows a picture from the web, and
-// shares a line.
+// An app that uses the plugins of this folder: it reads a table out of a web page, also while it's closed, and then tells of new marks. It
+// shows a picture from the web, and shares a line.
 use background
 use html
 use http
+use notices
 use pictures
 use share
 needs Http("marks.example.com")
@@ -13,6 +14,7 @@ type Mark { key course: text, points: text }
 source marks: [Mark] = fetch_marks() fresh for 1h
 source photo: Image? = fetch_photo() fresh for 1d
 state problem = ""
+saved quiet_until: time? = nil
 
 fn fetch_marks() -> [Mark]! {
   let answer = Http.get("/marks") else fail
@@ -20,8 +22,28 @@ fn fetch_marks() -> [Mark]! {
   return marks_in(answer.body)
 }
 
+let new_marks = notices.Channel { id: "marks", title: "New marks" }
+
 // So the marks are there when somebody opens the app without a network.
-job Refresh(every: 6h, network: true) { marks.get() else fail }
+job Refresh(every: 6h, network: true) {
+  let all = marks.get() else fail
+  if let time = quiet_until { if Clock.now() < time { return } }
+  let lines = all.map(it => "{it.course}: {it.points}").join("\n")
+  if lines == "" { return }
+  // The same marks are the same news, so it's told once. A user who wants no notices still has the marks in the app.
+  Notices.show(notices.Notice {
+    name: "marks"
+    news: lines
+    channel: new_marks
+    title: "New marks"
+    secret: lines
+    buttons: [notices.Button { id: "later", title: "Not today" }]
+  }) else { return }
+}
+
+on Notices.pressed { it =>
+  if it.button == "later" { quiet_until = Clock.now() + 1d }
+}
 
 fn marks_in(body: text) -> [Mark] {
   let rows = html.rows(html.read(body), "#marks").filter(row => row.len == 2 && row[0] != "Course")
@@ -73,10 +95,25 @@ test "the marks of a page, one shared, and its picture" {
   check(calls(Share.send) == 1 && problem == "")
 }
 
-test "the marks come while the app is closed" {
+test "the marks come while the app is closed, and are told once" {
   answer(Http.get, http.Page { body: sample, status: 200 })
   Clock.move(6h)
   check(calls(Http.get) == 1 && marks.value.len == 2)
+  check(Notices.there().map(.title) == ["New marks"])
+  Notices.take("marks")
+  Clock.move(6h)
+  check(calls(Http.get) == 2 && Notices.there().len == 0)
+}
+
+test "a day without notices" {
+  answer(Http.get, http.Page { body: sample, status: 200 })
+  Clock.move(6h)
+  check(notices.press("marks", "Not today") && Notices.there().len == 0)
+  answer(Http.get, http.Page { body: sample.split("9 / 10").join("10 / 10"), status: 200 })
+  Clock.move(18h)
+  check(Notices.there().len == 0)
+  Clock.move(12h)
+  check(Notices.there().len == 1)
 }
 
 test "without a screen to share from, it says so" {

@@ -328,6 +328,7 @@ screen WhyWeAsk(want: Want) -> bool {
 4. Once Android no longer asks, because the user said no before, `want.blocked` is true and only the settings help.
    `Permission.open_settings()` waits until the user is back, and then the camera starts if it's allowed by now.
 
+- **Without a screen nobody is asked:** in a job, or when a button on a notification was pressed, the call fails with `.Denied`, and `explain` doesn't run.
 - Without such a plugin, only Android's question is shown. Two of them are picked between in `app.drip`, as for any other effect.
 - `Permission.state(Camera.scan)` gives `.Allowed`, `.NotYet` or `.Blocked`, and `Permission.ask(Camera.scan)` asks early,
   such as on a welcome screen. That one shows only Android's question.

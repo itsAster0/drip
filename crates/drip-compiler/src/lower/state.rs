@@ -93,22 +93,26 @@ impl<'t> Lower<'t> {
         (1..=all).map(start).collect()
     }
 
-    /// Every `on change`, `on every` and word of the app, which nothing in it starts.
+    /// Every `on change`, `on every` and word of the app, which nothing in it starts. In a test also each `on` for an effect.
     pub(super) fn by_itself(&mut self) -> Vec<FuncId> {
         let app = self.app;
         let mut funcs = vec![];
         for (id, decl) in app.decls.iter().enumerate() {
-            let DeclKind::On(On {
-                event: Event::Value(value),
-                ..
-            }) = &decl.kind
-            else {
+            let DeclKind::On(On { event, .. }) = &decl.kind else {
                 continue;
             };
-            if self.changing(value).is_some() {
-                funcs.push(self.after_start(id).1);
-            } else if self.repeating(value).is_some() {
-                funcs.push(self.every_start(id));
+            match event {
+                Event::Value(value) if self.changing(value).is_some() => {
+                    funcs.push(self.after_start(id).1);
+                }
+                Event::Value(value) if self.repeating(value).is_some() => {
+                    funcs.push(self.every_start(id));
+                }
+                // On a phone, `build` asks for those that the phone can send. A test makes them `happen`.
+                Event::Effect(..) if self.test && decl.file != self.language => {
+                    funcs.push(self.root(id).0);
+                }
+                _ => {}
             }
         }
         funcs.extend(self.words());
@@ -1368,6 +1372,17 @@ impl<'t> Lower<'t> {
             _ => vec![self.int(0)],
         };
         self.write_state(&Hidden::Late(asked), None, time);
+    }
+
+    /// Whoever runs the test gives it to each `on`.
+    pub(super) fn happen(&mut self, id: Id, at: usize, call: &'t Call, span: Span) {
+        if !self.test {
+            return self.cannot(span, "`happen` works only in a test", "");
+        }
+        let given = call.inputs.iter().flatten();
+        let given = given.flat_map(|value| self.expr(value)).collect();
+        let name = crate::HAPPEN.to_string() + &self.effect_name(id, at);
+        self.ask(name, given, &Type::Nil);
     }
 
     pub(super) fn start_own(&mut self, id: FuncId) {

@@ -6,7 +6,7 @@ use self::jobs::Jobs;
 use crate::engine::Phone;
 use crate::values::{News, Say};
 use drip_code::border::{APP, Interpreter, Value};
-use drip_code::needs::{ANSWER, allow, without_hosts};
+use drip_code::needs::{ANSWER, allow, heard, without_hosts};
 use drip_code::{Checked, Refused, Type};
 use drip_engine::layout::Mistake;
 use drip_engine::live::{End, Live, Out, Outside};
@@ -146,11 +146,7 @@ impl Hears<String> {
         };
         let mut events: HashMap<String, Vec<String>> = HashMap::new();
         for start in &module.starts {
-            // An `on Camera.code` starts by `main.on 1 camera.Camera.code(text)`.
-            let mut words = start.name.splitn(3, ' ');
-            if words.next().is_some_and(|first| first.ends_with(".on"))
-                && let Some(event) = words.nth(1).and_then(|it| it.split('(').next())
-            {
+            if let Some(event) = heard(&start.name) {
                 let all = events.entry(event.into()).or_default();
                 all.push(start.name.clone());
             }
@@ -319,17 +315,7 @@ impl App {
             News::Active => self.begin(&self.hears.active.clone()),
             News::Background => self.begin(&self.hears.background.clone()),
             News::Online => self.live.online(&mut self.said),
-            News::Happened { event, mut inputs } => {
-                for start in self.hears.events.get(&event).cloned().unwrap_or_default() {
-                    self.live.on(&mut self.said, APP, start, inputs.clone());
-                }
-                // A view gets it as one value, as from a list.
-                let value = match inputs.len() {
-                    0 | 1 => inputs.pop(),
-                    _ => Some(Value::Record(inputs)),
-                };
-                self.live.sent(&mut self.said, &event, value);
-            }
+            News::Happened { event, inputs } => self.happened(&event, inputs),
             News::Trouble(why) => phone.say(&Say::Trouble(&why)),
             News::Renderer => {
                 phone.say(&Say::Renderer);
@@ -337,6 +323,12 @@ impl App {
                 self.has_window = false;
             }
             News::Job(job) => self.jobs.add(job),
+            News::Wakes {
+                number,
+                most,
+                event,
+                inputs,
+            } => (self.jobs).wake((number, event, inputs), self.now.run, most),
             News::Leaves => self.leaves(phone),
             // Only for the release.
             News::Drawn => {}
@@ -361,6 +353,12 @@ impl App {
         // They were in code that is gone.
         self.bug = None;
         self.told.clear();
+    }
+
+    /// Everyone who wrote an `on` for it hears of it.
+    fn happened(&mut self, event: &str, inputs: Vec<Value>) {
+        let starts = self.hears.events.get(event).map_or(&[][..], |it| it);
+        self.live.happened(&mut self.said, event, starts, inputs);
     }
 
     fn begin(&mut self, starts: &[u32]) {

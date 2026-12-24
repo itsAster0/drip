@@ -44,6 +44,12 @@ interface Wakes {
      */
     fun job(name: String, most: Long = LONGEST, done: (why: String?) -> Unit)
 
+    /**
+     * Something that each `on` of the app for this [event] hears, such as a button on a notification. The interfaces that `drip native` writes
+     * call this with the right type. [done] hears of it once, as in [job], when all of them are over.
+     */
+    fun happened(event: String, inputs: List<Any?>, most: Long = LONGEST, done: (why: String?) -> Unit)
+
     companion object {
         /** Android gives a job ten minutes, and the engine needs some time to write everything. */
         const val LONGEST = 9 * 60_000L
@@ -54,6 +60,10 @@ interface Wakes {
 interface Home {
     val wakes: Wakes
 }
+
+/** With the types of an effect. */
+fun <T> Wakes.happened(event: String, kind: Kind<T>, value: T, done: (why: String?) -> Unit) =
+    happened(event, Slots().also { kind.write(value, it) }.toList(), done = done)
 
 /** The app that a plugin is in. There is one for each engine. */
 class App(val context: Context) {

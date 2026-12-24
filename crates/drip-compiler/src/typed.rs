@@ -765,6 +765,8 @@ pub enum Target {
     Answer,
     /// `calls(what)`
     Calls,
+    /// `happen(Push.opened, note)`: an effect, one of its events, and what comes with it.
+    Happen(Id, usize),
     /// `back()` or `back(answer)`
     Back,
 }

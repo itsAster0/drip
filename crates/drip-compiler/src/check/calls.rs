@@ -83,6 +83,7 @@ impl<'a> Checker<'a> {
                 None if name == "back" => self.back(args, span),
                 None if name == "answer" => self.answer(args, span),
                 None if name == "calls" => self.calls(args, span),
+                None if name == "happen" => self.happen(args, span),
                 None if name == "together" => {
                     self.error(
                         "E015",
@@ -1958,6 +1959,57 @@ impl<'a> Checker<'a> {
             ),
             None => wrong(span),
         }
+    }
+
+    fn happen(&mut self, args: &'a [tree::Arg], span: Span) -> Expr {
+        let [what, with @ ..] = args else {
+            self.error(
+                "E020",
+                span,
+                "`happen` takes an event of an effect, and what comes with it",
+                "write `happen(Push.opened, note)`",
+            );
+            return wrong(span);
+        };
+        let (event, gives) = self.event(&what.value);
+        let source = self.source(what.value.span).to_string();
+        let Event::Effect(id, at) = event else {
+            if !gives.is_wrong() {
+                self.error(
+                    "E081",
+                    what.value.span,
+                    format!("`{source}` isn't the event of an effect"),
+                    "a test does the rest itself, such as `press(\"Add\")` or `Clock.move(1s)`",
+                );
+            }
+            return wrong(span);
+        };
+        let inputs = match (with, &gives) {
+            ([], Type::Nil) => vec![],
+            ([with], gives) if *gives != Type::Nil => {
+                let role = format!("`{source}` gives");
+                vec![Some(self.value(&with.value, gives, Role::Other(&role)))]
+            }
+            _ => {
+                let (what, write) = match gives {
+                    Type::Nil => ("nothing", format!("happen({source})")),
+                    _ => ("one value", format!("happen({source}, value)")),
+                };
+                self.error(
+                    "E020",
+                    span,
+                    format!("`{source}` comes with {what}"),
+                    format!("write `{write}`"),
+                );
+                return wrong(span);
+            }
+        };
+        call(
+            Target::Happen(id, at),
+            simple(Type::Nil, inputs),
+            None,
+            span,
+        )
     }
 
     /// `Swipe { away }`, which was read as a record: a view or a behaviour with a block of names.

@@ -2,9 +2,8 @@
 
 use drip_code::Checked;
 use drip_code::border::{APP, Cell, Interpreter, Value};
-use drip_code::needs::TELL;
-use drip_code::needs::without_hosts;
-use drip_compiler::{ANSWERED, EVENT, GAVE, OLDER, duration, quoted};
+use drip_code::needs::{TELL, heard, without_hosts};
+use drip_compiler::{ANSWERED, EVENT, GAVE, HAPPEN, OLDER, duration, quoted};
 use drip_engine::live::{End, Live, Out, Outside, Watch, Why, WhyFetched, Word, take_older};
 use drip_engine::saved::{Pretend, Saved, ToyVault};
 use drip_engine::timers::{Spans, Timers};
@@ -468,6 +467,9 @@ fn once(
         ..Said::default()
     };
     let kinds = module.scopes.clone();
+    let hears: Vec<String> = (module.starts.iter().map(|it| it.name.clone()))
+        .filter(|name| heard(name).is_some())
+        .collect();
     let mut live = Live::new(Vm::empty(limits), module, saved, &mut said);
     let start = live.vm.name(start);
     let mut meter = Meter {
@@ -696,6 +698,14 @@ fn once(
                         if let Some(task) = event(&mut live, &mut said, APP, start) {
                             events.insert(call, (task, false));
                         }
+                        timers.quiet(call, *now);
+                    }
+                    (name, _) if name.starts_with(HAPPEN) => {
+                        let event = name[HAPPEN.len()..].to_string();
+                        meter.begin(&live, call, format!("happen({})", in_file(&event)));
+                        let starts = hears.iter().filter(|it| heard(it) == Some(&event));
+                        let starts: Vec<u32> = starts.map(|it| live.vm.name(it)).collect();
+                        live.happened(&mut said, &event, &starts, inputs);
                         timers.quiet(call, *now);
                     }
                     (name, _) if seen.want == Want::Start => {

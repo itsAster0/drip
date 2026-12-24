@@ -10,7 +10,7 @@ Jobs at a moment, notifications, links to a place in the app and downloads that 
 | Plugin | Status |
 |---|---|
 | [`background`](#jobs-at-a-moment) | Works |
-| Notifications | Not yet |
+| [`notices`](#notifications) | Works |
 | Links | Not yet |
 | Downloads | Not yet |
 
@@ -85,3 +85,74 @@ What it can't count on:
 | A stopped job isn't cut off in the middle | A script that ends between two changes leaves something half done. It goes on for as long as the phone lets it, nine minutes at most |
 
 An alarm clock or a calendar can put `USE_EXACT_ALARM` into its own manifest. Then the user isn't asked, and the store looks at the app before it's let in.
+
+## Notifications
+
+```
+use background
+use notices
+
+let lessons = notices.Channel { id: "lessons", title: "Lessons" }
+
+job Remind() {
+  let lesson = next_lesson() else { return }
+  Notices.show(notices.Notice {
+    name: "lesson"
+    news: "{lesson.id}"
+    channel: lessons
+    title: lesson.course
+    body: "In room {lesson.room}"
+    buttons: [notices.Button { id: "come", title: "I'm coming" }]
+  }) else { return }
+}
+
+on Notices.pressed { it => if it.button == "come" { say_that_i_come() } }
+
+test "a reminder, and the button on it" {
+  Clock.move(1h)
+  check(Notices.there().map(.title) == ["Compilers"])
+  check(notices.press("lesson", "I'm coming"))
+}
+```
+
+| Call | Does |
+|---|---|
+| `Notices.show(notice) else ..` | Shows it, or changes the one with the same `name`. `.Denied` when the user wants none from this app or of this channel |
+| `Notices.take("lesson")` | Takes it away |
+| `Notices.there()` | The `name`, `title` and `body` of those that are there |
+| `on Notices.pressed { it => }` | The user pressed a button. The app doesn't open for that, and may be closed |
+| `notices.press("lesson", "I'm coming")` | Only in tests: presses the button with this title, and says whether it was there |
+
+- **One at a moment is a [job](#jobs-at-a-moment) that shows it.** So what it says is worked out when it comes: a lesson that was moved or dropped meanwhile needs no other plan.
+- **`news` says what is new about it**, such as the id of a message, the day, or all that it lists. The same news under the same name makes a sound once. After that it only changes what is
+  still there, and stays away when the user has taken it away.
+- **So a job may show it each time**, without a note of its own about what it has told. It also holds when the phone stops the app right after it was shown: then the same one
+  takes its place without a sound.
+- **The question for Android's permission comes before the first `show`**, with the app's [own screen](design.md#asking-the-user) if it has one. `Permission.ask(Notices.show)` asks early. A job asks
+  nobody, and gets `.Denied` until the user has said yes in the app.
+- **A job that shows something ends well without it:** `else { return }`. With `else fail` Android would try the whole job again.
+- A pressed button takes the notice away at once. Then the app has nine minutes for each `on Notices.pressed`, such as to send something.
+
+### What the lock screen shows
+
+- `title` and `body` are ordinary texts, so **the build refuses a private value in them**.
+- `secret` takes one. It stands under the `body`, and **a notice with a `secret` isn't on the lock screen at all**.
+- With `on_lock_screen: true` the app says that it may be there. Then the user's own setting decides: with the `secret`, or only the `title` and the `body`.
+- Notices without a `secret` follow the user's setting too.
+
+### Decisions
+
+| Decision | Reason |
+|---|---|
+| `news` has no default | Whoever leaves it out would find out from annoyed users: either each run of a job makes a sound, or the second reminder never comes. Only the app knows what is new |
+| Which news was told is kept by the plugin, and not by the script | What a script saves and what the phone shows are two steps, and the phone can stop the app between them |
+| It's noted after it was shown | The other way round a notice could be lost. Shown twice, the second takes the place of the first in silence |
+| Channels are in the `Notice`, and made at the first one | Nothing has to be set up in `main`, and one that is never used isn't in Android's settings |
+| `.Denied` also when the user turned off only this channel | For the app it's the same: nobody will see it |
+| The buttons have an `id` and a `title` | The title is translated, and Android keeps the notice while the user changes the language |
+| A press waits for no job | The user does |
+| A press can come twice, when the phone stops the app in the middle | The other way round it could be lost. `single fn` and `saved` help, as for [every job](#jobs-at-a-moment) |
+| No text field, picture, progress bar or group in it | No app has asked for one. Each is one more field, and changes nothing here |
+| The small icon is the first letter of the app, unless the manifest has `drip.notice_icon` | Android wants a shape in one colour there. Of the app's own icon it would show a white square |
+
+The icon is a line in the app's manifest: `<meta-data android:name="drip.notice_icon" android:resource="@drawable/notice" />`.

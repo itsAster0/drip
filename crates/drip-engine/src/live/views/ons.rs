@@ -255,7 +255,26 @@ impl<I: Interpreter + Draws> Live<I> {
         any
     }
 
-    /// An effect sent something. Everyone who wrote an `on` for it hears of it, each in the order in which it came.
+    /// An effect sent something, which all `starts` at the top of a file and all views that wrote an `on` for it hear.
+    pub fn happened(
+        &mut self,
+        out: &mut impl Outside,
+        event: &str,
+        starts: &[u32],
+        mut inputs: Vec<Value>,
+    ) {
+        for &start in starts {
+            self.on(out, super::super::APP, start, inputs.clone());
+        }
+        // A view gets it as one value, as from a list.
+        let value = match inputs.len() {
+            0 | 1 => inputs.pop(),
+            _ => Some(Value::Record(inputs)),
+        };
+        self.sent(out, event, value);
+    }
+
+    /// The same for views alone, each in the order in which it came.
     pub fn sent(&mut self, out: &mut impl Outside, effect: &str, value: Option<Value>) {
         let value: Vec<Value> = value.into_iter().collect();
         let hears = |views: &Views, on: &On| {

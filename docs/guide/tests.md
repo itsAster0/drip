@@ -44,6 +44,7 @@ test "a failure keeps its kind" {
 | `answer(f, value)` | What `f` gives back in this test. Only in the `test` itself, not in a function it calls. For effects, and for any function that may pause. With `fail("why")` it fails. A function with the same inputs works it out each time: `answer(Http.get, server)`. `answer(Confirm, true)` does the same for a screen in an `ask`, which doesn't open then |
 | `answer(f, value, after: 2s)` | Answers later. Calls that wait already keep the answer they had |
 | `event { like(card) }` | Runs the block as a tap does, as an event of its own. Gives `true` when it came to its end |
+| `happen(Push.opened, note)` | What a plugin sends: each `on Push.opened` runs, and the test waits for that. `happen(Lens.closed)` when nothing comes with it |
 | `open(Stops())` | Opens a screen, 400 units wide. `resize(600)` makes the window `wide` |
 | `press("Add")` | Taps what shows this text, also a `toggle` by its label. Of several, the first from the top. `press("Pin", by: "Harbour")` takes the closest to another text: the one that shares the smallest part of the screen with it, and then the nearest |
 | `write("Ada", by: "Your name")` | Types into the field that shows this text or is closest to it. Without `by`, into the first one |
@@ -75,6 +76,5 @@ test "without network a like goes back" {
 
 - `event { }` gives `false` when the block still waits, or when `else undo` or a closed scope ended it. A bug inside fails the test.
 - Answers come in the order of their times, and at the same time in the order of the calls. So two events at once can be tested.
-- A test's name has no values in it. A test can end with an error, so `let a = f() else fail` works in it. In `event { }` not.
-- `Account.open("a")` opens a scope. Its functions are then called as `account.page(path)`.
+- A test's name has no values in it. A test can end with an error, so `let a = f() else fail` works in it. In `event { }` not. `Account.open("a")` opens a scope. Its functions are then called as `account.page(path)`.
 - Each test begins with nothing saved. What it saves then stays, also when it opens another screen. `drip guide release` shows how one begins with what an older release saved.
