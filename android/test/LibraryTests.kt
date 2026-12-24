@@ -76,7 +76,7 @@ private class Notes : Phone by Nothing {
     val ends = java.util.concurrent.LinkedBlockingQueue<String>()
     override fun ended() = ends.put("ended")
     override fun failed(why: Throwable) = ends.put("${why.message}")
-    fun next() = ends.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+    fun next(ms: Long = 5000) = ends.poll(ms, java.util.concurrent.TimeUnit.MILLISECONDS)
 }
 
 /** The last things that went to the engine and came from it, for the message of a test. */
@@ -411,8 +411,10 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
             val folder = scratch()
             val engine = Engine(folder, folder, folder, plugins)
             engine.start(module("demo"), notes)
+            // One that is refused ends by itself. After `close` nobody would look at it.
+            val refused = notes.next(500)
             engine.close()
-            return notes.next()
+            return refused ?: notes.next()
         }
         same("ended", ends(real))
         same(true, "two runs of `drip native`" in ends(real.dropLast(1) + "x")!!, "what the developer reads")
