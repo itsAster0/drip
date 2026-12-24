@@ -105,7 +105,7 @@ pub struct State {
     pub value: Expr,
     /// `for query`: starts again when this changes.
     pub restart: Option<Expr>,
-    pub was: Vec<Path>,
+    pub was: Vec<Was>,
 }
 
 #[derive(Clone, Debug)]
@@ -117,7 +117,21 @@ pub struct Source {
     pub value: Expr,
     pub fresh_for: Option<Expr>,
     pub keep_for: Option<Expr>,
-    pub was: Vec<Path>,
+    pub was: Vec<Was>,
+}
+
+/// `was app.dark: bool => if dark { .Dark } else { .Light }`: a name from before, and what makes the value of now when it had another type.
+#[derive(Clone, Debug)]
+pub struct Was {
+    pub path: Path,
+    pub turn: Option<Turn>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Turn {
+    /// The old value. There is always one, with the last part of the old name.
+    pub inputs: Vec<Field>,
+    pub body: Block,
 }
 
 #[derive(Clone, Debug)]
@@ -126,7 +140,7 @@ pub struct Scope {
     pub inputs: Vec<Field>,
     pub within: Option<Path>,
     /// `was User, app.Login`: names from before, for what is `saved` in it. The last one comes first.
-    pub was: Vec<Path>,
+    pub was: Vec<Was>,
     /// `State`, `Source`, `On` and `Word`.
     pub items: Vec<Item>,
 }

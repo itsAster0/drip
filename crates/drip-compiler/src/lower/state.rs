@@ -542,16 +542,16 @@ impl<'t> Lower<'t> {
         };
         let private = saved.is_some() && self.types.holds_private(&self.state_type(state));
         let was = match state {
-            Hidden::Own(id) => self.app.decls[*id].was.clone(),
+            Hidden::Own(id) => self.app.decls[*id].names_before(""),
             Hidden::Source(id, _) if saved.is_some() => {
                 let part = &name[self.types.path(*id).len()..];
-                let was = self.app.decls[*id].was.iter();
-                was.map(|old| format!("{old}{part}")).collect()
+                self.app.decls[*id].names_before(part)
             }
             _ => vec![],
         };
+        let was = was.into_iter().map(|name| Old { name, turn: None });
         self.tables.states.push(State {
-            was,
+            was: was.collect(),
             name,
             means,
             scope,
@@ -591,6 +591,7 @@ impl<'t> Lower<'t> {
                 DeclKind::State { value, saved, .. } => {
                     if saved.is_some() {
                         self.keep(self.state_at[state], &value.ty);
+                        self.keep_older(self.state_at[state], *decl, false);
                     }
                     self.default(&value.body, *decl, &[].into(), &ty)
                 }

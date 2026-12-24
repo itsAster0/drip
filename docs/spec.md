@@ -295,11 +295,13 @@ view Section(key title: text, body: view) {
 
 - A new field with a default needs nothing, and neither does a field that is gone. A default that reads a state gets what that one starts with,
   because the values from before are read first.
-- Any other change of a saved type doesn't build. Give the new value a new name.
+- Any other change of a saved type doesn't pass `drip release`. Give the new value a new name, and make it from the old one.
 - **For a new name, say the old one: `saved per_week = false was weekly`.** The value goes along, and the old line goes at once. It's the same for a
   `saved source` and for a scope: `scope Account(key id: text) was User { }`. From another file it's `was app.weekly`.
-- For another type, the new one starts with the old one: `saved view = if weekly { View.Week } else { View.Day }`. It's worked out at the first
-  start, and the old line can go later.
+- **For another type, say the old one too, and how the new value comes from it:**
+  `saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }`. It sees only the old value, and may do nothing but
+  work something out. Several names can be there, each with its type or without: `was look, dark: bool => ..`. When it has a bug, the new
+  one has its first value and the old one stays for the [next try](saved.md#a-new-type).
 - A `saved` that is gone, or has another name, file or scope, stops the release until you say that it may be lost. Then it also
   leaves the phone, once no release there can still read it.
 - Each release lists what it saves, and the build compares that with every release ever sent, because a phone can still
@@ -1097,7 +1099,7 @@ test "a like without network goes back" {
 - The test goes on when nothing in the app moves any more without time going by. `event` then gives `true` if the block came to its end.
 - **`earlier { }` is an earlier start of the app.** It runs its block, then the app closes, and the test begins with what is saved. It comes
   first in a test, and two of them are two starts. In it, `older("weekly", true)` is what an older release saved under a name that is gone now, so a
-  [`was`](saved.md#a-new-name) can be tested. The test begins with new state and none of the answers. What still waited is lost, as on a phone, but the time goes on.
+  [`was`](saved.md#a-new-name) can be tested. It has to be of the type that the `was` says, when that says one. The test begins with new state and none of the answers. What still waited is lost, as on a phone, but the time goes on.
 - `Clock.move` also runs each `job` that is due, one at a time: whatever a [word](#words-that-make-a-name) made with a function in it and a field
   `every`. One that fails is tried again when it's due the next time.
 - `after:` says how long an answer takes. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.

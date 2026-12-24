@@ -321,6 +321,8 @@ pub struct Reader<'a> {
     plans: Vec<((u16, u16), Plan)>,
     /// What comes after the shapes in the first entry
     values: &'a [u8],
+    /// Whether the types of the app have to have the same names.
+    names: bool,
 }
 
 /// The records that were found, in the order in which something first led to them.
@@ -340,8 +342,9 @@ pub struct Fetched {
 }
 
 impl<'a> Reader<'a> {
-    /// Nothing when the shapes don't fit.
-    pub fn new(shapes: &'a Shapes, root: u16, first: &'a [u8]) -> Option<Self> {
+    /// Nothing when the shapes don't fit. Without `names` only what is in the types of the app counts, and not what it calls them. A
+    /// value under a name from before is read like that: its type can have another name now, or be there next to one that took it.
+    pub fn new(shapes: &'a Shapes, root: u16, first: &'a [u8], names: bool) -> Option<Self> {
         let mut values = first;
         let mut from = take(&mut values)?;
         let mut old = Vec::new();
@@ -358,6 +361,7 @@ impl<'a> Reader<'a> {
             old,
             plans: Vec::new(),
             values,
+            names,
         };
         reader.compare()?;
         Some(reader)
@@ -381,7 +385,8 @@ impl<'a> Reader<'a> {
                         _ => Type::Text,
                     };
                     let same = self.shapes.types[usize::from(shape.slots[0])] == ty;
-                    (same && *name == new.as_bytes()).then_some(())?;
+                    same.then_some(())?;
+                    self.is_named(name, new)?;
                 }
                 (Old::List(old), Is::List(new)) | (Old::Maybe(old), Is::Maybe(new)) => {
                     left.push((*old, *new));
@@ -390,7 +395,7 @@ impl<'a> Reader<'a> {
                     left.extend([(*key, *new_key), (*old, *new)]);
                 }
                 (Old::Record(name, fields), Is::Record { name: now, .. }) => {
-                    (*name == now.as_bytes()).then_some(())?;
+                    self.is_named(name, now)?;
                     let mut plan = Plan {
                         to: vec![None; fields.len()],
                         new: Vec::new(),
@@ -416,7 +421,8 @@ impl<'a> Reader<'a> {
                         ..
                     },
                 ) => {
-                    (*name == now.as_bytes() && cases.len() == new.len()).then_some(())?;
+                    self.is_named(name, now)?;
+                    (cases.len() == new.len()).then_some(())?;
                     for ((name, values), new) in cases.iter().zip(new) {
                         let same = *name == new.name.as_bytes() && values.len() == new.values.len();
                         same.then_some(())?;
@@ -428,6 +434,12 @@ impl<'a> Reader<'a> {
             }
         }
         Some(())
+    }
+
+    fn is_named(&self, old: &[u8], new: &str) -> Option<()> {
+        // Those of the language have no dot, and stay what they are.
+        let own = !self.names && old.contains(&b'.') && new.contains('.');
+        (own || old == new.as_bytes()).then_some(())
     }
 
     /// The functions for fields that the file may not have.

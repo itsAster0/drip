@@ -1,6 +1,6 @@
 //! What the bookkeeping costs by itself. Nothing is interpreted here.
 
-use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Rest, Row, Start, Value};
+use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Kept, Rest, Row, Start, Value};
 use drip_code::views::Held;
 use drip_code::{Checked, Module, check};
 use drip_engine::live::{Live, Out, Outside};
@@ -132,6 +132,9 @@ impl Interpreter for Fields {
         unreachable!()
     }
     fn default_value(&mut self, _: u64, _: u32, _: &mut impl Engine) -> Option<Vec<Value>> {
+        unreachable!()
+    }
+    fn turn(&mut self, _: u64, _: u32, _: &Kept, _: &mut impl Engine) -> Option<Kept> {
         unreachable!()
     }
     fn state_values(&self, _: u64, _: u32) -> Option<Vec<Value>> {

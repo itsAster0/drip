@@ -120,7 +120,9 @@ impl App {
                     self.cancelled += 1;
                 }
                 Out::NotSaved(_) => self.not_saved += 1,
-                Out::BadFirst | Out::Refused | Out::Later => panic!("{out:?}"),
+                Out::BadFirst | Out::BadTurn { .. } | Out::Refused | Out::Later => {
+                    panic!("{out:?}")
+                }
                 _ => {}
             }
         }

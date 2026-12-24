@@ -103,6 +103,8 @@ struct App<'a> {
     live: Live<Vm>,
     /// The states that got their first value, because what the phone kept doesn't fit.
     lost: Vec<String>,
+    /// Those where what makes the value from the old one has a bug.
+    bugs: Vec<String>,
 }
 
 impl App<'static> {
@@ -160,6 +162,7 @@ impl<'a> App<'a> {
             app,
             live,
             lost: vec![],
+            bugs: vec![],
         };
         new.hear(&said);
         new
@@ -169,6 +172,9 @@ impl<'a> App<'a> {
         for out in &said.0 {
             match out {
                 Out::NoFit { state, .. } => self.lost.push(self.live.vm.text(*state).into()),
+                Out::BadTurn { state, .. } => {
+                    self.bugs.push(self.live.vm.text(*state).into());
+                }
                 Out::NotSaved(why) => panic!("{why:?}"),
                 _ => {}
             }
@@ -673,6 +679,245 @@ fn a_private_value_with_a_new_name_stays_sealed() {
         let mut app = App::start(&last, &disk);
         assert_eq!(app.does("is_it"), "true");
     }
+}
+
+/// The same setting in three releases, each with another type.
+const SHAPES: [&str; 3] = [
+    "\
+saved dark = false
+fn set() { dark = true }
+fn it() -> text { \"{dark}\" }
+",
+    "\
+enum Theme { Light, Dark, Black }
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+fn set() { theme = .Black }
+fn it() -> Theme { theme }
+",
+    "\
+enum Theme { Light, Dark, Black }
+type Look { theme: Theme, size: int }
+saved look = Look { theme: .Light, size: 1 }
+    was theme: Theme => Look { theme: theme, size: 2 }, dark: bool => { let size = 3  return Look { theme: from(dark), size: size } }
+fn from(dark: bool) -> Theme { if dark { .Dark } else { .Light } }
+fn set() { look.size = 9 }
+fn it() -> text { \"{match look.theme { .Light => \"light\", .Dark => \"dark\", .Black => \"black\" }} {look.size}\" }
+",
+];
+
+/// From each release to each later one, over a start and while the app runs. Every older one finds its own value after that.
+#[test]
+fn a_value_gets_another_type_from_the_old_one() {
+    let first = ["\"false\"", ".Light", "\"light 1\""];
+    let set = ["\"true\"", ".Black", "\"black 9\""];
+    for running in [false, true] {
+        for (from, to, made) in [(0, 1, ".Dark"), (0, 2, "\"dark 3\""), (1, 2, "\"black 2\"")] {
+            let disk = Disk::new();
+            let mut app = App::start(SHAPES[from], &disk);
+            assert_eq!(app.does("it"), first[from]);
+            app.does("set");
+            if running {
+                app.update(SHAPES[to]);
+            } else {
+                app.stop();
+                app = App::start(SHAPES[to], &disk);
+            }
+            assert_eq!(app.does("it"), made);
+            app.stop();
+            // It's made once, and stays without the `was`.
+            let later = disk.copy();
+            let without: String = SHAPES[to]
+                .lines()
+                .map(|line| {
+                    let line = line.split(" was ").next().unwrap();
+                    format!("{line}\n")
+                })
+                .collect();
+            let mut app = App::start(&without, &later);
+            assert_eq!(app.does("it"), made);
+            app.stop();
+
+            let mut app = App::start(SHAPES[from], &disk);
+            assert_eq!(app.does("it"), set[from], "it finds its own value");
+            app.stop();
+            let mut app = App::start(SHAPES[to], &disk);
+            app.does("set");
+            app.stop();
+            let mut app = App::start(SHAPES[from], &disk);
+            app.does("set");
+            assert_eq!(app.does("it"), set[from]);
+            app.stop();
+            let mut app = App::start(SHAPES[to], &disk);
+            let own = app.does("it");
+            assert!(
+                own == ".Black" || own.ends_with("9\""),
+                "each has its own: {own}"
+            );
+            app.stop();
+        }
+    }
+    // Nobody ever set it, so nothing is made.
+    let disk = Disk::new();
+    App::start(SHAPES[0], &disk).stop();
+    let mut app = App::start(SHAPES[2], &disk);
+    assert_eq!(app.does("it"), first[2]);
+}
+
+const PEOPLE: &str = "\
+type Person { name: text, next: Person? = nil, tags: [text] = [] }
+saved people: [Person] = []
+scope Account(key id: int) {
+  saved pass: private text = \"\"
+  saved sizes: [int] = []
+}
+fn set() {
+  let a = Person { name: \"Ada L\", tags: [\"x\", \"y\"] }
+  let b = Person { name: \"Bob M\", next: a }
+  a.next = b
+  people = [a, b, a]
+  let account = Account.open(1)
+  account.pass = \"abc-secret\"
+  account.sizes = [1, 2, 3]
+  Account.open(2).sizes = [4]
+}
+fn it() -> text { people.map(it => it.name).join(\",\") }
+fn first() -> int { Account.open(1).sizes.len }
+";
+
+/// The good name goes to the new type, and the old one stands next to it under another name.
+const PERSONS: &str = "\
+type OldPerson { name: text, next: OldPerson? = nil, tags: [text] = [], more: int = 4 }
+type Person { first: text, last: text, old: OldPerson }
+type Login { pass: private text, more: int }
+let SPACE = \" \"
+saved persons: [Person] = [] was people: [OldPerson] => people.map(it => to_person(it))
+scope User(key id: int) was Account {
+  saved login: Login? = nil was pass: private text => Login { pass: pass, more: 1 }
+  saved(in: .cache) total = 0.5 was sizes: [int] => { var all = 0  for n in sizes { all += n }  return all * 1.0 }
+}
+fn to_person(old: OldPerson) -> Person {
+  let parts = old.name.split(SPACE)
+  return Person { first: parts[0], last: parts[1], old: old }
+}
+fn it() -> text { persons.map(it => \"{it.last} {it.first} {it.old.more} {it.old.tags.len}\").join(\",\") }
+fn same() -> bool {
+  let a = persons[0].old
+  let b = persons[1].old
+  return a == persons[2].old && a.next == b && b.next == a && persons[0] != persons[2]
+}
+fn first() -> num { User.open(1).total }
+fn second() -> num { User.open(2).total }
+fn is_it() -> bool {
+  if let login = User.open(1).login { if login.pass == \"abc-secret\" { return login.more == 1 } }
+  return false
+}
+";
+
+/// Records that several lead to, a type with a new name, scopes with one too, a private value and another place.
+#[test]
+fn everything_can_go_through_a_function_to_another_type() {
+    let disk = Disk::new();
+    let mut app = App::start(PEOPLE, &disk);
+    app.does("set");
+    app.stop();
+    let mut app = App::start(PERSONS, &disk);
+    let people = "\"L Ada 4 2,M Bob 4 0,L Ada 4 2\"";
+    assert_eq!(app.does("it"), people);
+    assert_eq!(app.does("same"), "true");
+    assert_eq!(app.does("first"), "6");
+    assert_eq!(app.does("is_it"), "true");
+    assert!(app.lost.is_empty() && app.bugs.is_empty());
+    app.stop();
+    assert!(!disk.has("abc-secret"));
+    let mut app = App::start(PERSONS, &disk);
+    assert_eq!(app.does("it"), people);
+    assert_eq!(app.does("same"), "true");
+    // Opened for the first time long after.
+    assert_eq!(app.does("second"), "4");
+    app.stop();
+    let mut app = App::start(PEOPLE, &disk);
+    assert_eq!(app.does("it"), "\"Ada L,Bob M,Ada L\"");
+    assert_eq!(app.does("first"), "3");
+}
+
+/// The app starts, nothing that was there is lost, and the next start or the next release tries again.
+#[test]
+fn a_bug_in_what_makes_the_new_value_loses_nothing() {
+    let old = "saved count = 0\nfn set() { count = 7 }\nfn it() -> int { count }\n";
+    let rest = "saved other = 1 was count\nfn it() -> text { share }\nfn others() -> int { other }\nfn set() { share = \"set\" }\n";
+    let with = |turn: &str| {
+        format!(
+            "saved share = \"none\" was count: int => {turn}\n{}",
+            rest.replace(" was count", "")
+        )
+    };
+    let bad = [
+        with("\"{div(1, count - 7)}\""),
+        with("\"{[1, 2][count]}\""),
+        with("\"{for_ever(count)}\"") + "fn for_ever(n: int) -> int { for_ever(n + 1) }\n",
+        with("{ var n = count  while n > 0 { n = 8 - n }  return \"{n}\" }"),
+    ];
+    for bad in &bad {
+        let disk = Disk::new();
+        let mut app = App::start(old, &disk);
+        app.does("set");
+        app.stop();
+        for _ in 0..2 {
+            let mut app = App::start(bad, &disk);
+            assert_eq!(app.bugs, ["main.share"], "{bad}");
+            assert!(app.live.vm.failure().is_some(), "it says where");
+            assert_eq!(app.does("it"), "\"none\"");
+            assert_eq!(app.does("others"), "1");
+            app.stop();
+        }
+        let back = disk.copy();
+        let mut app = App::start(old, &back);
+        assert_eq!(app.does("it"), "7");
+        app.stop();
+        let good = with("\"{count}\"");
+        let mended = disk.copy();
+        let mut app = App::start(&good, &mended);
+        assert_eq!(app.does("it"), "\"7\"");
+        app.stop();
+        // What the user sets meanwhile counts.
+        let mut app = App::start(bad, &disk);
+        app.does("set");
+        app.stop();
+        for text in [bad, &good] {
+            let mut app = App::start(text, &disk);
+            assert!(app.bugs.is_empty());
+            assert_eq!(app.does("it"), "\"set\"");
+            app.stop();
+        }
+    }
+}
+
+/// `drip release` refuses such a source. If one comes anyway, the old value stays, and the function never sees it.
+#[test]
+fn an_old_value_of_another_type_than_the_source_says_is_not_read() {
+    let disk = Disk::new();
+    let mut app = App::start(PEOPLE, &disk);
+    app.does("set");
+    app.stop();
+    for (from, to) in [
+        ("name: text, next", "name: int, next"),
+        ("more: int = 4", "more: int"),
+        ("tags: [text] = []", "tags: [Person] = []"),
+    ] {
+        let new = "type OldPerson { name: text, next: OldPerson? = nil, tags: [text] = [], more: int = 4 }
+type Person { n: int }
+saved count = 5 was people: [OldPerson] => people.len
+fn it() -> int { count }\n";
+        let mut app = App::start(new, &disk.copy());
+        assert_eq!(app.does("it"), "3");
+        assert!(new.contains(from));
+        let mut app = App::start(&new.replace(from, to), &disk);
+        assert_eq!(app.lost, ["main.count"], "{to}");
+        assert_eq!(app.does("it"), "5");
+        app.stop();
+    }
+    let mut app = App::start(PEOPLE, &disk);
+    assert_eq!(app.does("it"), "\"Ada L,Bob M,Ada L\"");
 }
 
 /// Such a release doesn't build: see `docs/release.md`. If one comes anyway, the value starts anew, and nothing else does.

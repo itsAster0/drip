@@ -111,7 +111,7 @@ def module : Read Module := do
   -- `DRIP`
   if (← u32) ≠ 0x50495244 then failure
   -- The version
-  if (← u32) ≠ 7 then failure
+  if (← u32) ≠ 8 then failure
   let m : Module := {
     types := ← list ty
     records := ← list (return { name := ← text, fields := ← list u16 })
@@ -126,7 +126,7 @@ def module : Read Module := do
       fetch := ← u32, value := ← u32, updated := ← u32, old := ← u32, loading := ← u32, error := ← u32
       fresh := ← u32, keep := ← u32, changed := ← list u32 })
     groups := ← list (list u32)
-    was := ← list (return { of := ← of, name := ← text })
+    was := ← list (return { of := ← of, name := ← text, turn := ← maybe (return { shape := ← u16, func := ← u32 }) })
     ints := ← list (return (← u64).toInt64)
     nums := ← list (return Float.ofBits (← u64))
     texts := ← list text

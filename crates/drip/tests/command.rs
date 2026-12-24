@@ -1395,6 +1395,59 @@ screen Secret() { text(secret) }
 }
 
 #[test]
+fn a_test_tries_what_makes_a_value_from_one_of_another_type() {
+    let source = r#"
+type OldNote { name: text, tags: [text] }
+type Note { name: text, tags: [text], length: int }
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+saved notes: [Note] = [] was lines: [text] => lines.map(it => Note { name: it, tags: [], length: it.len }),
+    first_notes: [OldNote] => first_notes.map(it => Note { name: it.name, tags: it.tags, length: 0 })
+saved each = 0 was count: int => div(12, count)
+scope Account(key id: int) { saved name = "" was number: int => "{number}" }
+fn main() {}
+
+test "a plain one" {
+  earlier { older("dark", true) }
+  check(theme == .Dark)
+}
+test "a record that has a new type next to it" {
+  earlier { older("first_notes", [OldNote { name: "Milk", tags: ["a"] }]) }
+  check(notes.map(it => "{it.name} {it.tags.len} {it.length}") == ["Milk 1 0"])
+}
+test "the last name counts" {
+  earlier {
+    older("first_notes", [OldNote { name: "Milk", tags: ["a"] }])
+    older("lines", ["Oats"])
+  }
+  check(notes.map(it => "{it.name} {it.length}") == ["Oats 4"])
+}
+test "it's made once" {
+  earlier { older("dark", true) }
+  earlier { theme = .Light }
+  check(theme == .Light)
+}
+test "a bug" {
+  earlier { older("count", 0) }
+  check(each == 0)
+}
+"#;
+    let (_, code, text) = drip("turned", &[("app.drip", source)], &["test", "app.drip"]);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        text,
+        "passed: a plain one\n\
+         passed: a record that has a new type next to it\n\
+         passed: the last name counts\n\
+         passed: it's made once\n\
+         failed: a bug\n\
+         app.drip:8:34: Something was divided by zero\n  8 | saved each = 0 was count: int => div(12, count)\n    |                                  ^^^^^^^^^^^^^^\n  in `each was count`\n\
+         5 tests: 4 passed, 1 failed\n",
+        "{text}"
+    );
+}
+
+#[test]
 fn a_check_in_an_earlier_start_shows_its_line() {
     let (code, text) = starts(
         "earlier-fails",

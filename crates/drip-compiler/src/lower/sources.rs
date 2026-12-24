@@ -1,6 +1,7 @@
 //! Sources: their states, what fetches them, and how a new answer goes into the old one. `docs/sources.md` says it in words.
 
 use super::*;
+use crate::build::SavedType;
 use crate::check::walk::{Part, in_block, in_expr};
 
 /// Which state of a source it is.
@@ -180,7 +181,11 @@ impl<'t> Lower<'t> {
 
     /// The same as the source has it. A list and a map are never `nil`.
     fn value_named(&self, id: Id) -> Type {
-        let ty = self.source_parts(id).ty;
+        self.in_source(self.source_parts(id).ty)
+    }
+
+    /// What the state of a source holds that fetches this type.
+    pub(super) fn in_source(&self, ty: &Type) -> Type {
         match self.types.stored(ty) {
             Type::List(_) | Type::Map(..) => ty.clone(),
             _ => Type::maybe(ty.clone()),
@@ -234,7 +239,11 @@ impl<'t> Lower<'t> {
         self.f.first = true;
         let (ty, _, _, saved) = self.source_state(source, own);
         if saved {
-            self.keep(self.state_at[&Hidden::Source(source, own)], &ty);
+            let state = self.state_at[&Hidden::Source(source, own)];
+            self.keep(state, &ty);
+            if own == Own::Value {
+                self.keep_older(state, source, true);
+            }
         }
         let ty = self.types.stored(&ty);
         self.gives(&ty);
@@ -1188,11 +1197,11 @@ impl<'t> Lower<'t> {
 
 /// Every `saved` whose loss somebody would notice, with its type. A source is one when the app has a field of its own in it: the rest
 /// of it is fetched again.
-pub(crate) fn saved(app: &App) -> Vec<(Id, Type)> {
+pub(crate) fn saved(app: &App) -> Vec<SavedType> {
     let mut lower = Lower::of(app, &|_, _| true);
     let mut all = vec![];
     for (id, decl) in app.decls.iter().enumerate() {
-        match &decl.kind {
+        let (now, source) = match &decl.kind {
             DeclKind::State {
                 saved: Some(_),
                 value,
@@ -1210,17 +1219,31 @@ pub(crate) fn saved(app: &App) -> Vec<(Id, Type)> {
                     },
                     ty => ty.clone(),
                 };
-                all.push((id, ty));
+                (ty, false)
             }
             DeclKind::Source { saved: true, .. } => {
                 let given = lower.given_by(id);
                 let ty = lower.value_named(id);
-                if lower.has_own(&lower.types.stored(&ty), &given, &mut vec![]) {
-                    all.push((id, ty));
+                if !lower.has_own(&lower.types.stored(&ty), &given, &mut vec![]) {
+                    continue;
                 }
+                (ty, true)
             }
-            _ => {}
-        }
+            _ => continue,
+        };
+        let was = decl.was.iter().map(|old| {
+            let Some(DeclKind::Fn(turn)) = old.turn.map(|turn| &app.decls[turn].kind) else {
+                return now.clone();
+            };
+            let ty = &turn.inputs[0].ty;
+            if source {
+                lower.in_source(ty)
+            } else {
+                ty.clone()
+            }
+        });
+        let was = was.collect();
+        all.push(SavedType { id, now, was });
     }
     all
 }

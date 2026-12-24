@@ -472,7 +472,7 @@ impl Reader<'_> {
         })
     }
 
-    fn after_arrow(&mut self) -> Res<SmallBody> {
+    pub(super) fn after_arrow(&mut self) -> Res<SmallBody> {
         self.join();
         if self.kind() == Kind::BraceOpen {
             return Ok(SmallBody::Block(self.block(Place::Function, false)?));

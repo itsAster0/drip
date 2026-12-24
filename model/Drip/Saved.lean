@@ -106,19 +106,24 @@ def kindTy : UInt8 → Ty
   | 2 => .bool
   | _ => .text
 
+/-- Whether an old type can be this one, by what they are called. Without `names` that doesn't count for the types of the app, which have
+a dot in their name. A value under a name from before is read like that. -/
+def sameName (names : Bool) (old : ByteArray) (now : String) : Bool :=
+  old = now.toUTF8 || (!names && old.data.contains 46 && now.toUTF8.data.contains 46)
+
 /-- One value of an old shape can be read as one of the new shape, if that's also true for each of these. -/
-def inside (m : Module) (old : List Old) (o : Nat) (n : UInt16) : Option (List (Nat × UInt16)) :=
+def inside (m : Module) (names : Bool) (old : List Old) (o : Nat) (n : UInt16) : Option (List (Nat × UInt16)) :=
   match old[o]?, m.shapes[n.toNat]? with
   | some is, some shape => match is, shape.is with
-    | .plain kind name, .plain now => if m.ty (shape.slots.getD 0 0) = some (kindTy kind) ∧ name = now.toUTF8 then some [] else none
+    | .plain kind name, .plain now => if m.ty (shape.slots.getD 0 0) = some (kindTy kind) ∧ sameName names name now then some [] else none
     | .list a, .list b | .maybe a, .maybe b => some [(a, b)]
     | .map k a, .map k' b => some [(k, k'), (a, b)]
     | .record name fields, .record now new =>
-      if name = now.toUTF8 ∧ new.toList.all (fun f => (find fields f).isSome || f.default.isSome) then
+      if sameName names name now ∧ new.toList.all (fun f => (find fields f).isSome || f.default.isSome) then
         some (new.toList.filterMap fun f => (find fields f).bind fun at_ => fields[at_]?.map (·.2, f.shape))
       else none
     | .enum name _ cases, .enum now _ new =>
-      if name = now.toUTF8 ∧ cases.length = new.size ∧
+      if sameName names name now ∧ cases.length = new.size ∧
         (cases.zip new.toList).all (fun (a, b) => a.1 = b.name.toUTF8 ∧ a.2.length = b.values.size) then
         some ((cases.zip new.toList).flatMap fun (a, b) => a.2.zip (b.values.toList.map (·.shape)))
       else none
@@ -126,13 +131,13 @@ def inside (m : Module) (old : List Old) (o : Nat) (n : UInt16) : Option (List (
   | _, _ => none
 
 /-- All pairs that these lead to, or nothing when some don't fit -/
-def compare (m : Module) (old : List Old) : Nat → List (Nat × UInt16) → List (Nat × UInt16) → Option (List (Nat × UInt16))
+def compare (m : Module) (names : Bool) (old : List Old) : Nat → List (Nat × UInt16) → List (Nat × UInt16) → Option (List (Nat × UInt16))
   | _, [], seen => some seen
   | 0, _, _ => none
   | fuel + 1, p :: left, seen =>
-    if p ∈ seen then compare m old fuel left seen
-    else match inside m old p.1 p.2 with
-      | some more => compare m old fuel (more ++ left) (p :: seen)
+    if p ∈ seen then compare m names old fuel left seen
+    else match inside m names old p.1 p.2 with
+      | some more => compare m names old fuel (more ++ left) (p :: seen)
       | none => none
 
 /-! ## Values -/
@@ -331,11 +336,11 @@ def shapes (fuel : Nat) (first : Bytes) : Option (List Old × Bytes) := do
   let old ← olds fuel shapes.data.toList
   if old.all (fun one => one.inside.all (· < old.length)) then return (old, bytes) else none
 
-/-- Reads a state with the shape `root` from its entries. The first one starts with the shapes of the release that wrote it. -/
-def read (m : Module) (root : UInt16) (entries : List (Nat × Bytes)) (defaults : Nat → Option (Array Value)) (w : World) (fuel : Nat) :
+/-- Reads a state with the shape `root` from its entries, which are under its own name if `names`. The first one starts with the shapes of the release that wrote it. -/
+def read (m : Module) (names : Bool) (root : UInt16) (entries : List (Nat × Bytes)) (defaults : Nat → Option (Array Value)) (w : World) (fuel : Nat) :
     Option (Array Value × Reading) := do
   let (old, bytes) ← shapes fuel (((entries.find? (·.1 = 0)).map (·.2)).getD [])
-  let _ ← compare m old fuel [(0, root)] []
+  let _ ← compare m names old fuel [(0, root)] []
   let r : Reader := { m, old, entries, defaults }
   let (values, s) ← Reader.whole bytes (r.value fuel 0 root) { bytes, world := w }
   let ((), s) ← r.records fuel 0 s

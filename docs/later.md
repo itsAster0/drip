@@ -7,7 +7,6 @@ later breaks no code.
 | Feature | Example | Waits for |
 |---|---|---|
 | Rules on records, and forms made from them | `rule back > leave, "Come back after you leave"` with `form(Outing)` | A screen with a real form |
-| Changing the type of saved values | `saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }` | A second release that needs it. Until then, a new name |
 | Tools: a language server, replaying events, looking into the network, screens and themes | "may pause" and "changes state" shown next to a call in the editor, from what the compiler already knows | The language standing still for a while |
 | Calls that have to arrive | `saved fn save_note(id: CourseId, note: text) -> nil!` | A decision about waiting calls whose inputs change in an update |
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
@@ -35,11 +34,10 @@ later breaks no code.
 The owner wants these after steps 5 to 10 and 12 of the [plan](plan.md), before a real screen of an app. What helps most apps comes first, and what
 needs something else comes after it:
 
-1. **Saved values that change their type**, because `was` for a new name is there already.
-2. **Tools:** a language server, and replaying events. They help with everything that is written after them.
-3. **Rules on records, and forms**, with the `derive` of [open.md](open.md). Then editing a copy, which a form needs for something that is saved.
-4. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
-5. **Calls that have to arrive, workers, and sources that stay connected.**
+1. **Tools:** a language server, and replaying events. They help with everything that is written after them.
+2. **Rules on records, and forms**, with the `derive` of [open.md](open.md). Then editing a copy, which a form needs for something that is saved.
+3. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
+4. **Calls that have to arrive, workers, and sources that stay connected.**
 
 The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
 one makes the language bigger for everybody.
