@@ -24,6 +24,8 @@ drip check <files> [--json] [--texts]      Finds mistakes in files and in those 
 drip fix <files>                           Makes the changes that have only one right answer
 drip run <file>                            Calls the `main` of a file and prints what it gives
 drip test <files>                          Runs the tests of files
+drip show <file> [test]                    Shows the screen of an app as text: what its `main` opens, or what a test has open at its end.
+                                           A part of the test's name is enough
 drip build <file> <module>                 Makes the module of an app, to try it on a phone
 drip native <file> <folder>                Writes the types and interfaces for the native code of an app's plugins
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
@@ -73,6 +75,8 @@ fn main() -> ExitCode {
         }
         ("keys", [file]) => Some(release::keys(file)),
         ("run", [file]) => Some(run::run(file)),
+        ("show", [file]) => Some(run::show(file, None)),
+        ("show", [file, test]) => Some(run::show(file, Some(test))),
         ("build", [file, to]) => Some(run::build(file, to)),
         ("native", [file, to]) => Some(native::write(file, to)),
         ("texts", [file, languages @ ..]) => Some(texts::texts(file, languages)),

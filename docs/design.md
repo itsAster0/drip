@@ -388,7 +388,7 @@ match its version and work without a network.
 | `drip bug lines "Range 3:7"` | The line of a bug that a phone told of |
 | `drip explain E012` | One error: a wrong example, the right one and why |
 | `drip check --json`, `drip test --json` | Every message with its code, place and the exact change that fixes it. `drip fix` makes the safe ones |
-| `drip show Attendance` | The screen as text: its parts, places and what a screen reader says. No phone needed |
+| `drip show app.drip "a test"` | The screen at the end of that test as text: its parts, their places and states, what a screen reader says and the line behind each. Without a test it's the screen that `main` opens, where no effect gets an answer. No phone needed |
 | `AGENTS.md` from `drip new` | A short page in each app: the commands, the rules of that app and where to look further |
 
 - **Every example is built and run by the tests**, in the guide, in `///` and for each error. A wrong one can't be released.

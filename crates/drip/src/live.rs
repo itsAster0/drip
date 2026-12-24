@@ -7,7 +7,7 @@ use drip_compiler::{EVENT, GAVE, OLDER};
 use drip_engine::live::{End, Live, Out, Outside, take_older};
 use drip_engine::saved::{Memory, Saved, ToyVault};
 use drip_engine::timers::Timers;
-use drip_engine::window::{Letters, Missed, Seen, Text, Window};
+use drip_engine::window::{Letters, Missed, Part, Seen, Text, Want, Window};
 use drip_vm::{Failure, Limits, Vm};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -132,6 +132,8 @@ enum Asked {
     /// Whether there was something to press or to write into.
     Found(bool),
     Drawn,
+    /// `main` came to its end and gave this. What it opened may still begin something.
+    Started(Vec<Value>),
 }
 
 /// What the last drawing left on the screen.
@@ -149,6 +151,14 @@ fn see(live: &Live<Vm>, window: &Window, seen: &mut Seen) {
     }
     if let Some(missed) = &mut seen.missed {
         missed.among = texts(window.finds(missed.types));
+    }
+    if seen.want != Want::Texts {
+        let sites = |part: Part| {
+            let of_text = part.text.as_ref().map(|it| live.views.sites(it.0));
+            let own = live.views.sites(part.node);
+            (part, own, of_text.unwrap_or_default())
+        };
+        seen.parts = window.parts().into_iter().map(sites).collect();
     }
 }
 
@@ -187,7 +197,10 @@ pub fn run_test(
         if !matches!(&outcome, Outcome::Gave(results) if matches!(**results, [Value::Nil])) {
             return outcome;
         }
-        *seen = Seen::default();
+        *seen = Seen {
+            want: seen.want,
+            ..Seen::default()
+        };
         take_older(&mut open(), OLDER).expect("it had room for the same values");
     }
     let saved = (!earlier.is_empty()).then(open);
@@ -252,7 +265,16 @@ fn once(
                     effect,
                     inputs,
                 } => match (live.vm.text(effect), &*inputs) {
+                    (GAVE, _) if seen.want == Want::Start => {
+                        draw(&mut live, &mut said, &mut window);
+                        asked.insert(call, Asked::Started(inputs));
+                        timers.quiet(call, *now);
+                    }
                     (GAVE, _) => {
+                        // Its last lines may have changed something, and nobody looked since.
+                        if seen.want == Want::Screen {
+                            draw(&mut live, &mut said, &mut window);
+                        }
                         see(&live, &window, seen);
                         // The app may be closed now, and what it did is saved.
                         live.answer(&mut said, call, vec![]);
@@ -319,6 +341,9 @@ fn once(
                         }
                         timers.quiet(call, *now);
                     }
+                    (name, _) if seen.want == Want::Start => {
+                        seen.waits.push(without_hosts(name).0.into());
+                    }
                     (name, _) => return Outcome::Needs(without_hosts(name).0.into()),
                 },
                 _ => {}
@@ -328,6 +353,7 @@ fn once(
             continue;
         }
         let Some(next) = timers.next() else {
+            see(&live, &window, seen);
             return Outcome::Stopped;
         };
         if !time.sleep(next.saturating_sub(*now)) {
@@ -349,6 +375,10 @@ fn once(
             (Some((_, done)), _) => vec![Value::Bool(done)],
             (_, Some(Asked::Shows(what))) => vec![Value::Bool(window.shows(&what))],
             (_, Some(Asked::Found(good))) => vec![Value::Bool(good)],
+            (_, Some(Asked::Started(results))) => {
+                see(&live, &window, seen);
+                return Outcome::Gave(results);
+            }
             _ => vec![],
         };
         live.answer(&mut said, call, results);

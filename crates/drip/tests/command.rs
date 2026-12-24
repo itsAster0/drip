@@ -1310,3 +1310,121 @@ fn check_names_the_few_files_that_nobody_gave() {
     let (_, code, text) = drip("check-many", &files, &["check", "a.drip"]);
     assert_eq!((code, text.as_str()), (0, "5 files checked, no mistakes\n"));
 }
+
+const ROOMS: &str = r#"
+use http
+needs Http("shop.example.com")
+
+type Login { key id: int, name: text, code: private text }
+
+state on = false
+state sure = false
+state logins = [Login { id: 1, name: "Ada", code: "1234" }]
+source notes: [text] = fetch_notes()
+
+fn fetch_notes() -> [text]! {
+  let page = Http.get("/notes") else fail
+  return [page.body]
+}
+
+fn main() { open(Home()) }
+
+view Row(login: Login) {
+  card {
+    tap { sure = true }
+    text(login.name)
+    text(login.code)
+  }
+}
+
+screen Home() {
+  column(gap: 8) {
+    toggle(on, "Alarms") { new => on = new }
+    list(logins) { login => Row(login) }
+    button("Buy", disabled: true) { }
+    input(value: "", hint: "Your name") { new => }
+    input(value: "secret", secret: true) { new => }
+    slider(4, from: 0, to: 8, about: "Volume") { new => }
+    if notes.loading { text("Loading") }
+    list(notes.value) { note => text(note) }
+    if on { box(height: 900) { }  text("Far down") }
+  }
+  if sure { dialog(sure, () => { sure = false }) { text("Sure?") } }
+}
+
+test "alarms on" {
+  answer(Http.get, http.Page { status: 200, body: "Bread" })
+  open(Home())
+  press("Alarms")
+}
+
+test "alarms off" {
+  open(Home())
+}
+
+test "nothing" { check(1 == 2) }
+"#;
+
+#[test]
+fn show_gives_the_screen_as_text() {
+    let show = |more: &[&str]| {
+        let args = [&["show", "a.drip"], more].concat();
+        let (_, code, shown) = drip(
+            "show",
+            &[("a.drip", ROOMS), ("plugins/http.drip", HTTP_PLUGIN)],
+            &args,
+        );
+        (code, shown)
+    };
+    // Nobody answers, so it's still loading.
+    let want = r#"a.drip:29  0,0 400x48     switch "Alarms", off
+a.drip:30  0,56 400x80    scroll
+a.drip:20  0,56 400x80      tap
+a.drip:22  16,72 368x20       "Ada"
+a.drip:23  16,100 368x20      a private text
+a.drip:31  0,144 400x44   button "Buy", disabled
+a.drip:32  0,196 400x44   field "Your name", empty
+a.drip:33  0,248 400x44   field, password, filled
+a.drip:34  0,300 400x48   slider, 50%, drag across, says "Volume"
+a.drip:35  0,356 400x20   "Loading"
+a.drip:36  0,384 400x80   scroll
+Still waits for an answer, which a test can give with `answer(..)`:
+  http.Http.get
+"#;
+    let (code, shown) = show(&[]);
+    assert_eq!((code, &*shown), (0, want), "{shown}");
+
+    // The end of a test, after its last tap. What is wrong with a part is told too.
+    let (code, shown) = show(&["alarms on"]);
+    assert_eq!(code, 0, "{shown}");
+    for line in [
+        "a.drip:29  0,0 400x48     switch \"Alarms\", on\n",
+        "a.drip:30  0,56 400x0     scroll, shows 0 of 80, has no room\n",
+        "a.drip:37  0,1192 400x20  \"Far down\", out of sight\n",
+    ] {
+        assert!(shown.contains(line), "{shown}");
+    }
+    assert!(!shown.contains("1234") && !shown.contains("secret"));
+
+    // One that fails says why, and what was there.
+    let (code, shown) = show(&["alarms off"]);
+    assert_eq!(code, 1);
+    assert!(shown.starts_with("failed: alarms off\n"), "{shown}");
+    assert!(shown.contains("switch \"Alarms\", off\n"), "{shown}");
+    let (code, shown) = show(&["nothing"]);
+    assert_eq!(code, 1);
+    assert!(shown.ends_with("No screen is open\n"), "{shown}");
+
+    for (name, want) in [
+        (
+            "alarms",
+            "More than one test has \"alarms\" in its name:\n  alarms on\n  alarms off\n",
+        ),
+        (
+            "bread",
+            "No test has \"bread\" in its name. There are:\n  alarms on\n  alarms off\n  nothing\n",
+        ),
+    ] {
+        assert_eq!(show(&[name]), (1, want.into()));
+    }
+}

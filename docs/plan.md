@@ -178,7 +178,9 @@ saving leaves either all of an event's changes or none.
       and how it's written, is in [views.md](views.md#motion)
 - [ ] Texts of different sizes in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
-- [ ] `drip show`, a screen as text. The ten tasks had screens already when they were [tried](#5-from-source-to-running)
+- [x] `drip show`, a screen as text, at the end of a test. A test already says what is answered and what is tapped, so there is no
+      second way to say that. Without a test it's what `main` opens, and there an effect waits for ever, as it's the only answer that
+      nobody has to make up. The ten tasks had screens already when they were [tried](#5-from-source-to-running)
 - [x] A failed test of a screen shows its texts, each with the line behind it, and the one that is most like what was looked for
 - [ ] It also shows the order of the effects, and why a late answer was used or dropped. An answered effect is a plain function in a test, so
       nothing outside sees it yet

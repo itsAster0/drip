@@ -31,27 +31,99 @@ impl Line<'_> {
     }
 }
 
+/// The line of the app that drew this, and whether it got something private.
+fn drawn(app: &App, built: &Built, sites: &[i64]) -> (String, bool) {
+    let mut calls = sites.iter().map(|&site| built.drawn(site));
+    // The call of the part itself says whether it's private. One that isn't known may be.
+    let private = calls.clone().next().flatten().is_none_or(|it| it.1);
+    let from = calls.find_map(|call| {
+        let (spot, _) = call?;
+        let file = app.files.get(spot.file)?;
+        let line = place(&file.text, spot.span.start).0;
+        Some(format!("{}:{line}", file.path))
+    });
+    (from.unwrap_or("a toast".into()), private)
+}
+
 fn lines<'a>(app: &App, built: &Built, texts: &'a [Text]) -> Vec<Line<'a>> {
     let line = |of: &'a Text| {
-        let mut calls = of.sites.iter().map(|&site| built.drawn(site));
-        // The call of the part itself says whether it's private. One that isn't known may be.
-        let private = calls.clone().next().flatten().is_none_or(|it| it.1);
-        let from = calls.find_map(|call| {
-            let (spot, _) = call?;
-            let file = app.files.get(spot.file)?;
-            Some(format!(
-                "{}:{}",
-                file.path,
-                place(&file.text, spot.span.start).0
-            ))
-        });
+        let (from, private) = drawn(app, built, &of.sites);
         Line {
-            from: from.unwrap_or("a toast".into()),
+            from,
             text: &of.text,
             private,
         }
     };
     texts.iter().map(line).collect()
+}
+
+/// The whole screen, for `drip show`: a line for each part, with where it comes from, its place and what it is.
+pub fn screen(app: &App, built: &Built, seen: &Seen) -> String {
+    let mut out = String::new();
+    if seen.texts.is_none() {
+        out += "No screen is open\n";
+    } else if seen.parts.is_empty() {
+        out += "The screen is empty\n";
+    }
+    let mut lines = vec![];
+    for (part, own, of_text) in &seen.parts {
+        let (from, mut private) = drawn(app, built, own);
+        let mut what = vec![part.kind.clone()];
+        let mut shown = "";
+        if let Some((_, text)) = &part.text {
+            private |= drawn(app, built, of_text).1;
+            shown = text;
+            what.push(if private {
+                "a private text".into()
+            } else {
+                quoted(text)
+            });
+        }
+        what.retain(|it| !it.is_empty());
+        let mut what = vec![what.join(" ")];
+        // A state can be a value, such as how far a slider is.
+        what.extend(part.states.iter().filter(|_| !private).cloned());
+        if !private && !part.says.is_empty() && part.says != shown {
+            what.push(format!("says {}", quoted(&part.says)));
+        }
+        let [x, y, width, height] = part.place;
+        if width == 0 || height == 0 {
+            what.push("has no room".into());
+        } else if part.away {
+            what.push("out of sight".into());
+        }
+        let place = format!("{x},{y} {width}x{height}");
+        lines.push((from, place, part.depth, what.join(", ")));
+    }
+    let widest = |of: fn(&(String, String, usize, String)) -> &str| {
+        let all = lines.iter().map(|it| of(it).chars().count());
+        all.max().unwrap_or(0)
+    };
+    let (from, place) = (widest(|it| &it.0), widest(|it| &it.1));
+    for line in &lines {
+        let deep = line.2 * 2;
+        out += &format!(
+            "{:from$}  {:place$}  {:deep$}{}\n",
+            line.0, line.1, "", line.3
+        );
+    }
+    let mut waits: Vec<(&str, usize)> = vec![];
+    for effect in &seen.waits {
+        match waits.iter_mut().find(|it| it.0 == effect) {
+            Some(it) => it.1 += 1,
+            None => waits.push((effect, 1)),
+        }
+    }
+    if !waits.is_empty() {
+        out += "Still waits for an answer, which a test can give with `answer(..)`:\n";
+    }
+    for (effect, times) in waits {
+        match times {
+            1 => out += &format!("  {effect}\n"),
+            _ => out += &format!("  {effect}, {times} times\n"),
+        }
+    }
+    out
 }
 
 fn list(title: &str, lines: &[Line]) -> String {

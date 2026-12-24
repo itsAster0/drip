@@ -8,7 +8,7 @@ use crate::seen;
 use drip_code::Bug;
 use drip_compiler::typed::{self, DeclKind, Id};
 use drip_compiler::{Built, Error, Lines, Looked, Spot, Why, build_for, build_to_run, show_place};
-use drip_engine::window::Seen;
+use drip_engine::window::{Seen, Want};
 use drip_vm::{Failure, Limits};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -29,6 +29,15 @@ pub fn checked(app: &App) -> Option<typed::App> {
         eprintln!("{}", error.show_in(&app.shown_for(error)));
     }
     typed
+}
+
+/// The app of one file, after what couldn't be read was shown.
+fn only(file: &String) -> Option<App> {
+    let (apps, problems) = load(&[file]);
+    for problem in &problems {
+        eprintln!("{problem}");
+    }
+    apps.into_iter().next().filter(|_| problems.is_empty())
 }
 
 fn show_errors(app: &App, errors: &[Error]) {
@@ -120,11 +129,7 @@ pub fn main_of(app: &App, typed: &typed::App) -> Result<Id, String> {
 /// `drip build app.drip out/app`: the module that a phone runs, for trying the app. Next to it is a file for `drip bug`, which stays on
 /// this computer because the sources are in it.
 pub fn build(file: &String, to: &str) -> bool {
-    let (apps, problems) = load(&[file]);
-    for problem in &problems {
-        eprintln!("{problem}");
-    }
-    let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
+    let Some(app) = &only(file) else {
         return false;
     };
     let Some(typed) = checked(app) else {
@@ -173,11 +178,7 @@ pub fn build(file: &String, to: &str) -> bool {
 
 /// `drip run app.drip`: calls its `main` and prints what that gives.
 pub fn run(file: &String) -> bool {
-    let (apps, problems) = load(&[file]);
-    for problem in &problems {
-        eprintln!("{problem}");
-    }
-    let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
+    let Some(app) = &only(file) else {
         return false;
     };
     let Some(typed) = checked(app) else {
@@ -228,6 +229,137 @@ pub fn run(file: &String) -> bool {
     }
 }
 
+/// The tests of the files that were asked for.
+fn tests_of(app: &App, typed: &typed::App) -> Vec<Id> {
+    let is = |&id: &Id| {
+        let decl = &typed.decls[id];
+        decl.file < app.given && matches!(decl.kind, DeclKind::Test(_))
+    };
+    (0..typed.decls.len()).filter(is).collect()
+}
+
+/// The only test with this name, or with this in it.
+fn test_named(app: &App, typed: &typed::App, name: &str) -> Result<Id, String> {
+    let all = tests_of(app, typed);
+    let named = |&id: &Id| typed.decls[id].name.as_str();
+    if let Some(&id) = all.iter().find(|id| named(id) == name) {
+        return Ok(id);
+    }
+    let found: Vec<Id> = all
+        .iter()
+        .copied()
+        .filter(|id| named(id).contains(name))
+        .collect();
+    let (mut why, some) = match &*found {
+        [id] => return Ok(*id),
+        [] if all.is_empty() => return Err(format!("{} has no tests", app.files[0].path)),
+        [] => (
+            format!("No test has \"{name}\" in its name. There are:"),
+            &all,
+        ),
+        _ => (
+            format!("More than one test has \"{name}\" in its name:"),
+            &found,
+        ),
+    };
+    for id in some {
+        why += &format!("\n  {}", named(id));
+    }
+    Err(why)
+}
+
+/// `drip show app.drip`: the screen that an app opens, or the one at the end of a test.
+pub fn show(file: &String, test: Option<&String>) -> bool {
+    let Some(app) = &only(file) else {
+        return false;
+    };
+    let Some(typed) = checked(app) else {
+        return false;
+    };
+    let id = match test {
+        Some(name) => test_named(app, &typed, name),
+        None => main_of(app, &typed).map_err(|why| {
+            why + ". Or say which test: `drip show app.drip \"its name\"` shows the screen at its end"
+        }),
+    };
+    let id = match id {
+        Ok(id) => id,
+        Err(why) => {
+            eprintln!("{why}");
+            return false;
+        }
+    };
+    let mut built = match build_to_run(&typed, &[id]) {
+        Ok(built) => built,
+        Err(errors) => {
+            show_errors(app, &errors);
+            return false;
+        }
+    };
+    if let Err(errors) = &built.runs[0].func {
+        show_errors(app, errors);
+        return false;
+    }
+    let want = if test.is_some() {
+        Want::Screen
+    } else {
+        Want::Start
+    };
+    let (outcome, seen) = run_one(&built, 0, want);
+    let stopped = want == Want::Start && matches!(outcome, Outcome::Stopped);
+    let good = stopped || show_wrong(app, &mut built, (id, &typed.decls[id].name), outcome, &seen);
+    print!("{}", seen::screen(app, &built, &seen));
+    good
+}
+
+/// Runs a test, or the start of an app, with a time that is made up.
+fn run_one(built: &Built, at: usize, want: Want) -> (Outcome, Seen) {
+    let mut seen = Seen {
+        want,
+        ..Seen::default()
+    };
+    let mut time = MadeUp { left: PAUSES };
+    let run = &built.runs[at];
+    let outcome = live::run_test(
+        &built.module,
+        &run.earlier,
+        &run.start,
+        LIMITS,
+        &mut time,
+        &mut seen,
+    );
+    (outcome, seen)
+}
+
+/// Says why a test failed, and gives whether it passed.
+fn show_wrong(
+    app: &App,
+    built: &mut Built,
+    (id, name): (Id, &str),
+    outcome: Outcome,
+    seen: &Seen,
+) -> bool {
+    let wrong = match &outcome {
+        Outcome::Gave(results) => built.failed(id, results),
+        _ => None,
+    };
+    if wrong.is_none() && matches!(outcome, Outcome::Gave(_)) {
+        return true;
+    }
+    println!("failed: {name}");
+    match (outcome, wrong) {
+        (_, Some((place, why))) => show_failed(app, built, place, &why, seen),
+        (Outcome::Bug(failure), _) => {
+            show_bug(app, built, &failure);
+            if matches!(failure.bug, Bug::Stop(_)) {
+                print!("{}", seen::missed(app, built, seen));
+            }
+        }
+        (outcome, _) => println!("{}", why_not(&outcome)),
+    }
+    false
+}
+
 /// `drip test app.drip`: runs the tests of these files, each one on its own.
 pub fn test(files: &[&String]) -> bool {
     let (apps, problems) = load(files);
@@ -241,12 +373,7 @@ pub fn test(files: &[&String]) -> bool {
             good = false;
             continue;
         };
-        let tests: Vec<Id> = (0..typed.decls.len())
-            .filter(|&id| {
-                let decl = &typed.decls[id];
-                decl.file < app.given && matches!(decl.kind, DeclKind::Test(_))
-            })
-            .collect();
+        let tests = tests_of(app, &typed);
         let mut built = match build_to_run(&typed, &tests) {
             Ok(built) => built,
             Err(errors) => {
@@ -263,32 +390,12 @@ pub fn test(files: &[&String]) -> bool {
                 show_errors(app, errors);
                 continue;
             }
-            let mut time = MadeUp { left: PAUSES };
-            let start = &built.runs[at].start;
-            let mut seen = Seen::default();
-            let earlier = &built.runs[at].earlier;
-            let module = &built.module;
-            let outcome = live::run_test(module, earlier, start, LIMITS, &mut time, &mut seen);
-            let wrong = match &outcome {
-                Outcome::Gave(results) => built.failed(id, results),
-                _ => None,
-            };
-            if wrong.is_none() && matches!(outcome, Outcome::Gave(_)) {
+            let (outcome, seen) = run_one(&built, at, Want::Texts);
+            if show_wrong(app, &mut built, (id, name), outcome, &seen) {
                 passed += 1;
                 println!("passed: {name}");
-                continue;
-            }
-            failed += 1;
-            println!("failed: {name}");
-            match (outcome, wrong) {
-                (_, Some((place, why))) => show_failed(app, &built, place, &why, &seen),
-                (Outcome::Bug(failure), _) => {
-                    show_bug(app, &built, &failure);
-                    if matches!(failure.bug, Bug::Stop(_)) {
-                        print!("{}", seen::missed(app, &built, &seen));
-                    }
-                }
-                (outcome, _) => println!("{}", why_not(&outcome)),
+            } else {
+                failed += 1;
             }
         }
     }

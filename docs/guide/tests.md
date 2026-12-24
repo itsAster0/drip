@@ -1,6 +1,6 @@
 # Tests
 
-`drip test stops.drip` runs the tests of a file. Keep the working out in a `fn` and test that directly. Then the screen needs few tests.
+`drip test stops.drip` runs the tests of a file. Keep the working out in a `fn` and test that directly. Then the screen needs few tests. `drip show stops.drip "a failure"` shows the screen at the end of that test as text: each part with its line, place, size and state. Without a test it's what `main` opens, with no answers.
 
 ```
 use http
