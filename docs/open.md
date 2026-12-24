@@ -12,7 +12,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 | C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things. Built | After version 1 |
 | D | [Layouts](#layouts) | Yes | After version 1, first of the hooks on the phone |
 | E | [Work that nobody waits for](#work-that-nobody-waits-for) | Yes, and it needs no new hook. Built | **Version 1** |
-| F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins | After version 1 |
+| F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins. [The interface and the tests for stores](saved.md#another-store) are there | After version 1 |
 | G | [Kernels](#kernels): one kind of function for tracks, shaders and hard motion | Yes. Tracks come first | Tracks in **version 1**, the rest after it |
 | H | Native views and effects | Being built, see step 10 of the [plan](plan.md#10-plugins-and-updates) | **Version 1** |
 | | [Calls with a dot](#calls-with-a-dot) | Yes | **Built**, see the [spec](spec.md#calls-with-a-dot) |
@@ -216,7 +216,7 @@ A list in memory is right up to some thousands of records. For more, a plugin br
 - A screen shows a page of it through a `source`, and a change makes that source old. So it's shown, fetched and tested like everything else.
 - It isn't `saved`: an event that changes a state and a table isn't one whole. The guide has to say so.
 
-Another store behind `saved` is [decided already](later.md#another-store-behind-saved). Both get tests that stop the program at every point.
+[Another store behind `saved`](saved.md#another-store) is there for the engine, with tests that stop it at every point. `Table` gets such tests too.
 
 ## Kernels
 

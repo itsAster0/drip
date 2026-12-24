@@ -1,10 +1,10 @@
-//! A disk in memory that can stop at any step, lose power, be full and fail to sync.
+//! A disk in memory, for tests on a computer. It can stop at any step, lose power, be full and fail to sync.
 
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use super::super::disk::Disk;
+use super::disk::Disk;
 
 /// SplitMix64, as in drip-fuzz.
 pub struct Rng(pub u64);
@@ -37,6 +37,7 @@ struct OneFile {
     dropped: bool,
 }
 
+/// What is on the disk, and what goes wrong with it.
 pub struct World {
     files: Vec<OneFile>,
     names: BTreeMap<String, usize>,
@@ -45,6 +46,7 @@ pub struct World {
     pub left: usize,
     /// How much of the step at which it stops is still done, in percent.
     pub part: usize,
+    /// How many there were.
     pub steps: usize,
     pub stopped: bool,
     /// Bytes that fit in all files together.
@@ -78,7 +80,18 @@ impl World {
         found.ok_or_else(|| ErrorKind::NotFound.into())
     }
 
-    fn used(&self) -> usize {
+    /// Frees the bytes of files that no name leads to any more, now or after a loss of power.
+    fn free(&mut self, files: impl IntoIterator<Item = usize>) {
+        for file in files {
+            let mut names = self.names.values().chain(self.safe_names.values());
+            if !names.any(|it| *it == file) {
+                self.files[file] = OneFile::default();
+            }
+        }
+    }
+
+    /// How much of `space` is taken.
+    pub fn used(&self) -> usize {
         let files = self.names.values();
         files.map(|file| self.files[*file].now.len()).sum()
     }
@@ -169,16 +182,22 @@ impl World {
         &mut self.files[file].now
     }
 
+    /// A file that is on the disk already, so no loss of power takes it.
     pub fn put(&mut self, name: &str, bytes: &[u8]) {
+        let file = self.new_file(name);
+        self.files[file].now = bytes.to_vec();
+        self.files[file].safe = bytes.to_vec();
+        self.safe_names.insert(name.into(), file);
+    }
+
+    fn new_file(&mut self, name: &str) -> usize {
         self.names.insert(name.into(), self.files.len());
-        self.files.push(OneFile {
-            now: bytes.to_vec(),
-            ..OneFile::default()
-        });
+        self.files.push(OneFile::default());
+        self.files.len() - 1
     }
 }
 
-/// One folder on that disk.
+/// One folder on that disk. The files stay for as long as a copy of this does.
 #[derive(Clone)]
 pub struct Pretend {
     world: Arc<Mutex<World>>,
@@ -187,6 +206,7 @@ pub struct Pretend {
 }
 
 impl Pretend {
+    /// `seed` decides what is left after a loss of power.
     pub fn new(seed: u64) -> Self {
         let world = World {
             files: Vec::new(),
@@ -220,7 +240,9 @@ impl Pretend {
     }
 
     pub fn world(&self) -> MutexGuard<'_, World> {
-        self.world.lock().unwrap()
+        self.world
+            .lock()
+            .expect("no test failed while it held this")
     }
 
     fn path(&self, name: &str) -> String {
@@ -248,7 +270,7 @@ impl Disk for Pretend {
                 world.files[file].now.clear();
                 world.files[file].dropped = false;
             } else {
-                world.put(name, &[]);
+                world.new_file(name);
             }
         }
         world.end_step()
@@ -298,11 +320,13 @@ impl Disk for Pretend {
             let World {
                 names, safe_names, ..
             } = &mut *world;
+            let before: Vec<usize> = safe_names.values().copied().collect();
             safe_names.retain(|name, _| !name.starts_with(self.folder));
             let ours = names
                 .iter()
                 .filter(|(name, _)| name.starts_with(self.folder));
             safe_names.extend(ours.map(|(name, file)| (name.clone(), *file)));
+            world.free(before);
         }
         world.end_step()
     }
@@ -321,9 +345,10 @@ impl Disk for Pretend {
     fn remove(&mut self, name: &str) -> io::Result<()> {
         let name = &self.path(name);
         let mut world = self.world();
-        world.find(name)?;
+        let file = world.find(name)?;
         if world.step()? {
             world.names.remove(name);
+            world.free([file]);
         }
         world.end_step()
     }

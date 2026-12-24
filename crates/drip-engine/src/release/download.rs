@@ -111,7 +111,7 @@ mod tests {
     use super::super::tests::{feature, key, release, sample, signed, signed_by, start};
     use super::super::{Kind, Lack, List, Look, Release, Type, sha256};
     use super::*;
-    use crate::saved::tests::pretend::{Pretend, Rng};
+    use crate::saved::pretend::{Pretend, Rng};
 
     /// A folder of files, as any web server gives them out.
     #[derive(Default)]
