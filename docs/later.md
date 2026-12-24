@@ -56,6 +56,8 @@ them stays as it is, and nothing in version 1 or in step 12 of the plan waits fo
 
 ### Compiled modules
 
+The [spec](spec.md#three-ways-to-run) says that scripts inside the app are compiled to Rust. Until then the interpreter runs everything.
+
 **The idea:** the app from the store holds every module as compiled Rust. Calls between modules go through a table. An update over the air replaces
 only the modules that changed with instructions, and all others stay compiled:
 
