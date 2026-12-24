@@ -9,7 +9,8 @@ publish.workspace = true
 unsafe_code = "forbid"
 
 [dependencies]
-drip-android = { path = "../drip-android" }
+# Its library is called `drip`, as this program is. With `package` it has its own name here.
+drip-android = { package = "drip-android", path = "../drip-android" }
 drip-code = { path = "../drip-code" }
 drip-compiler = { path = "../drip-compiler" }
 drip-engine = { path = "../drip-engine" }

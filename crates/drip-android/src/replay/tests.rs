@@ -26,7 +26,7 @@ fn runs(text: &str, plugin: &str, files: &Pretend) -> Runs {
 
 /// Without the sites of parts, which are only numbers, and without what is the same in every recording.
 fn lines(runs: &mut Runs) -> Vec<String> {
-    let text = runs.app.recorded();
+    let text = runs.app.recorded(0).to_string();
     let (head, rest) = text.split_once(" start\n").unwrap();
     assert_eq!(
         head,
@@ -262,7 +262,7 @@ fn nothing_private_is_written_down() {
     it.press("key s3cr3t");
     it.press("Forget");
     it.app.flush(&mut it.phone);
-    let text = it.app.recorded();
+    let text = it.app.recorded(0).to_string();
     assert!(!text.contains(SECRET), "{text}");
     let all = lines(&mut it);
     for line in &want {
@@ -286,7 +286,7 @@ fn nothing_private_is_written_down() {
     assert_eq!(typed.collect::<Vec<_>>(), ["5000 typed AT hidden"; 3]);
     drop(it);
     let mut it = runs(app, plugin, &files);
-    let text = it.app.recorded();
+    let text = it.app.recorded(0).to_string();
     assert!(!text.contains(SECRET), "{text}");
     let mut all = lines(&mut it);
     all.sort();
@@ -462,7 +462,7 @@ fn it_ends_when_it_is_large() {
         it.press("Load");
         it.answers("more.Web.get", &[Value::Text("x".repeat(MOST / 4))]);
     }
-    let text = it.app.recorded();
+    let text = it.app.recorded(0).to_string();
     assert!(text.len() < MOST + 10);
     assert!(
         text.ends_with("> ask more.Web.get 4\nfull\n"),

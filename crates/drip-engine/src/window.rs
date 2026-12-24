@@ -14,9 +14,19 @@ const HEIGHT: i32 = 800;
 const LETTER: f32 = 0.5;
 const LINE: f32 = 1.25;
 
-#[derive(Default)]
 pub struct Window {
     pub screen: Screen,
+    /// What is below it can't be seen.
+    pub height: i32,
+}
+
+impl Default for Window {
+    fn default() -> Self {
+        Window {
+            screen: Screen::default(),
+            height: HEIGHT,
+        }
+    }
 }
 
 /// A text on the screen, and the sites of the calls that drew it: [`Views::sites`](crate::live::Views::sites).
@@ -369,6 +379,50 @@ impl Window {
         Some(events)
     }
 
+    /// What [`press`](Self::press) has to be told for this event, a `what` and a `by`, or [`write`](Self::write) for a field, which needs
+    /// only the `by`. Nothing when no text tells it from the others.
+    pub fn told_by(
+        &self,
+        event: &[u8],
+        parent: impl Fn(Id) -> Option<Id>,
+    ) -> Option<(String, String)> {
+        let node = Id::from_le_bytes(event.get(1..5)?.try_into().ok()?);
+        let types = matches!(
+            self.screen.nodes.get(&node)?.content,
+            Some(Content::Input(_))
+        );
+        // Where in the part it was makes no difference to `press`.
+        let size = if event[0] == 1 { 5 } else { event.len() };
+        let is_it = |what: &str, by: &str| {
+            if types {
+                return self.field(by, &parent) == Some(node);
+            }
+            let found = self.press(what, by, &parent);
+            found.is_some_and(|it| it.get(..size) == Some(&event[..size]))
+        };
+        let own = self.finds(types).into_iter();
+        let mut own: Vec<String> = own
+            .filter(|it| it.0 == node || self.hears(it.0) == Some(node))
+            .map(|it| it.1)
+            .collect();
+        if types {
+            own.retain(|it| !it.is_empty());
+            let by = [String::new()].into_iter().chain(own);
+            let by = by.chain(self.texts().into_iter().map(|it| it.1));
+            return by
+                .into_iter()
+                .find_map(|by| is_it("", &by).then(|| (String::new(), by)));
+        }
+        if let Some(at) = own.iter().position(|what| is_it(what, "")) {
+            return Some((own.swap_remove(at), String::new()));
+        }
+        let texts = self.texts();
+        own.into_iter().find_map(|what| {
+            let by = texts.iter().find(|(_, by)| is_it(&what, by))?;
+            Some((what, by.1.clone()))
+        })
+    }
+
     /// A person sees the first one first.
     fn in_order(&self, is: impl Fn(&Id) -> bool) -> Vec<Id> {
         let mut found: Vec<Id> = self.screen.nodes.keys().copied().filter(is).collect();
@@ -447,7 +501,7 @@ impl Window {
         let width = width.unwrap_or(WIDTH);
         let mut parts = vec![];
         for &id in kids {
-            self.add_parts(id, 0, [0, 0, width, HEIGHT], &mut parts);
+            self.add_parts(id, 0, [0, 0, width, self.height], &mut parts);
         }
         parts
     }

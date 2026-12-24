@@ -613,9 +613,13 @@ impl App {
         Ok(())
     }
 
-    /// What was written down so far, in a replay.
-    pub fn recorded(&mut self) -> String {
-        self.replays.text(true).unwrap_or_default()
+    /// What was written down so far, from this byte on. Only in a replay.
+    pub fn recorded(&mut self, from: usize) -> &str {
+        let Some(recorder) = &mut self.replays.recorder else {
+            return "";
+        };
+        recorder.moved();
+        &recorder.text[from..]
     }
 
     /// The call that still waits for the answer to this effect, where 1 is the first time that it was asked for.
@@ -635,13 +639,13 @@ impl App {
         recorder.map_or_else(Vec::new, |it| std::mem::take(&mut it.numbers))
     }
 
-    pub fn views(&self) -> &Views {
-        &self.live.views
+    /// What the script calls something, such as the start of a function in [`Views::functions`].
+    pub fn name(&self, number: u32) -> &str {
+        self.live.vm.text(number)
     }
 
-    /// The bug that came last, in this version of the app.
-    pub fn bug(&self) -> Option<&str> {
-        self.bug.as_deref()
+    pub fn views(&self) -> &Views {
+        &self.live.views
     }
 
     /// Whether the renderer has a screen with something in it.

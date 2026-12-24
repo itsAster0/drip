@@ -1,0 +1,472 @@
+//! `drip replay`: an app runs with the engine of a phone, which writes down what happens, and then the command goes through that file.
+
+use drip_android::app::{App, Now, load};
+use drip_android::engine::Phone;
+use drip_android::replay::{Recorder, Replays};
+use drip_android::values::{News, Say};
+use drip_code::border::Value;
+use drip_engine::layout::Measure;
+use drip_engine::release::sha256;
+use drip_engine::saved::{Pretend, Saved, ToyVault};
+use drip_engine::window::{Letters, Window};
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+const APP: &str = r#"use campus
+
+saved name = "Ada"
+saved pin: private text = ""
+state courses: [campus.Course] = []
+state shown = ""
+
+on Campus.news { it => shown = it }
+
+screen Home() {
+  text("Hello {name}")
+  text(shown)
+  input(value: name, hint: "Your name") { new => name = new }
+  input(value: pin, hint: "PIN") { new => pin = new }
+  button("Load") { load() }
+  list(courses) { course => button(course.name) { open(Detail(course)) } }
+}
+
+screen Detail(course: campus.Course) {
+  text("About {course.name}")
+  button("Last mark") { shown = "{course.marks[course.marks.len - 1]}" }
+  button("Later") {
+    wait(2s)
+    shown = "{Random.int(0, 1000)}"
+  }
+}
+
+fn load() {
+  courses = Campus.courses(pin) else err {
+    shown = err.message
+    return
+  }
+}
+
+fn main() { open(Home()) }
+"#;
+
+const CAMPUS: &str = r#"pub type Course { key id: int, name: text, marks: [int], token: private text }
+pub effect Campus {
+  courses(pin: private text) -> [Course]!
+  on news: text
+}
+answer Campus
+"#;
+
+struct Screen {
+    window: Window,
+    calls: Vec<u64>,
+}
+
+impl Measure for Screen {
+    fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+        Letters.measure(questions)
+    }
+}
+
+impl Phone for Screen {
+    fn present(&mut self, block: &[u8]) -> Result<(), String> {
+        let applied = self.window.apply(block);
+        applied.map_err(|wrong| format!("{wrong:?}"))
+    }
+
+    fn say(&mut self, say: &Say) {
+        if let Say::Call { call, .. } = say {
+            self.calls.push(*call);
+        }
+    }
+}
+
+/// An app in a folder of its own, which runs as on a phone.
+struct Runs {
+    folder: PathBuf,
+    app: App,
+    screen: Screen,
+    now: Now,
+}
+
+impl Runs {
+    fn new(test: &str) -> Runs {
+        let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("replay");
+        let folder = folder.join(test);
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(folder.join("plugins")).unwrap();
+        fs::write(folder.join("app.drip"), APP).unwrap();
+        fs::write(folder.join("plugins/campus.drip"), CAMPUS).unwrap();
+        let (code, said) = drip(&folder, &["build", "app.drip", "out/app"]);
+        assert_eq!(code, 0, "{said}");
+        let bytes = fs::read(folder.join("out/app")).unwrap();
+        let module = load(&bytes).unwrap();
+        let now = Now {
+            clock: 1_780_000_000_000,
+            run: Duration::from_millis(1234),
+        };
+        let sha = sha256(&bytes).to_string();
+        let recorder = Recorder::new(&module, &sha, "3-1f0c", now, 7, None, false);
+        let replays = Replays {
+            files: None,
+            recorder: Some(recorder),
+        };
+        let saved = Saved::in_memory(&Pretend::new(0), ToyVault::new(1)).ok();
+        let mut screen = Screen {
+            window: Window::default(),
+            calls: vec![],
+        };
+        let app = App::new(
+            module,
+            saved,
+            now,
+            None,
+            "3-1f0c".into(),
+            replays,
+            &mut screen,
+        );
+        let mut runs = Runs {
+            folder,
+            app,
+            screen,
+            now,
+        };
+        // As a phone says it, with 2.5 pixels for each unit.
+        let mut window = Window::sized(980);
+        window[5..9].copy_from_slice(&2000i32.to_le_bytes());
+        window[9..13].copy_from_slice(&2.5f32.to_le_bytes());
+        runs.deliver(&[window]);
+        runs
+    }
+
+    fn round(&mut self, then: impl FnOnce(&mut App, &mut Screen)) {
+        self.app.at(self.now, &mut self.screen);
+        then(&mut self.app, &mut self.screen);
+        self.app.work(&mut self.screen);
+        self.app.present(&mut self.screen).unwrap();
+    }
+
+    fn deliver(&mut self, events: &[Vec<u8>]) {
+        self.round(|app, screen| {
+            for event in events {
+                app.deliver(event, screen).unwrap();
+            }
+        });
+    }
+
+    fn wait(&mut self, ms: u64) {
+        self.now.clock += ms as i64;
+        self.now.run += Duration::from_millis(ms);
+        self.round(|_, _| {});
+    }
+
+    fn press(&mut self, what: &str) {
+        let parent = |node| self.app.views().parent(node);
+        let tap = self.screen.window.press(what, "", parent).expect(what);
+        self.deliver(&[tap]);
+    }
+
+    /// Letter by letter, as a keyboard does it.
+    fn write(&mut self, what: &str, by: &str) {
+        for end in 1..=what.len() {
+            let parent = |node| self.app.views().parent(node);
+            // It shows what is typed and not its hint from then on.
+            let by = if end > 1 { &what[..end - 1] } else { by };
+            let events = self.screen.window.write(&what[..end], by, parent);
+            self.deliver(&events.expect(by));
+            self.wait(90);
+        }
+    }
+
+    fn answers(&mut self, results: Vec<Value>) {
+        let call = self.screen.calls.remove(0);
+        self.round(|app, screen| app.hear(News::Answer { call, results }, screen));
+    }
+
+    fn news(&mut self, text: &str) {
+        let event = "campus.Campus.news".into();
+        let inputs = vec![Value::Text(text.into())];
+        self.round(|app, screen| app.hear(News::Happened { event, inputs }, screen));
+    }
+
+    /// Writes the recording next to the app, and gives its text.
+    fn ends(&mut self) -> String {
+        let text = self.app.recorded(0).to_string();
+        fs::write(self.folder.join("report.txt"), &text).unwrap();
+        text
+    }
+
+    fn replay(&self, more: &[&str]) -> String {
+        let args = [&["replay", "report.txt", "app.drip"], more].concat();
+        let (code, said) = drip(&self.folder, &args);
+        assert_eq!(code, 0, "{said}");
+        said
+    }
+
+    /// Another version of the app.
+    fn change(&self, from: &str, to: &str) {
+        assert!(APP.contains(from));
+        fs::write(self.folder.join("app.drip"), APP.replace(from, to)).unwrap();
+    }
+}
+
+fn drip(folder: &PathBuf, args: &[&str]) -> (i32, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_drip"));
+    let out = command.args(args).current_dir(folder).output().unwrap();
+    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    (out.status.code().unwrap(), said)
+}
+
+const SECRET: &str = "s3cr3t";
+
+fn courses(all: &[(&str, &[i64])]) -> Vec<Value> {
+    let course = |(id, (name, marks)): (i64, &(&str, &[i64]))| {
+        let marks = marks.iter().map(|it| Value::Int(*it)).collect();
+        let fields = [
+            Value::Int(id),
+            Value::Text(name.to_string()),
+            Value::List(marks),
+            Value::Text(SECRET.into()),
+        ];
+        Value::Record(fields.into())
+    };
+    vec![
+        Value::Bool(false),
+        Value::Int(0),
+        Value::Nil,
+        Value::Text(String::new()),
+        Value::List((0..).zip(all).map(course).collect()),
+    ]
+}
+
+/// Someone types a name and a PIN, loads the courses, opens one without marks and gets a bug.
+fn a_bug(test: &str) -> Runs {
+    let mut runs = Runs::new(test);
+    runs.wait(800);
+    runs.write("Bo", "Ada");
+    runs.write("12", "PIN");
+    runs.press("Load");
+    runs.wait(410);
+    runs.answers(courses(&[("Physics", &[7, 9]), ("Art", &[])]));
+    runs.news("Rain");
+    runs.wait(1500);
+    runs.press("Art");
+    runs.press("Later");
+    runs.wait(2000);
+    runs.press("Last mark");
+    runs
+}
+
+#[test]
+fn a_bug_comes_again() {
+    let mut runs = a_bug("bug");
+    let text = runs.ends();
+    assert!(!text.contains(SECRET) && !text.contains("12\""), "{text}");
+    let said = runs.replay(&[]);
+    let (steps, end) = said.split_once("\n\n").unwrap();
+    let steps: Vec<&str> = steps.lines().map(|it| it[13..].trim_end()).collect();
+    let want = [
+        "the app starts",
+        "the window is 392x800, less motion",
+        "the focus goes to app.drip:13",
+        "write(\"B\")",
+        "write(\"Bo\")",
+        "the focus leaves app.drip:13",
+        "the focus goes to app.drip:14",
+        "write(\"hidden\", by: \"PIN\")          hidden on the phone",
+        "write(\"hidden\", by: \"hidden\")       hidden on the phone",
+        "press(\"Load\")                       asks Campus.courses",
+        "Campus.courses answers              hidden on the phone",
+        "Campus.news comes",
+        "press(\"Art\")",
+        "press(\"Later\")",
+        "time goes by",
+        "press(\"Last mark\")                  has the bug",
+    ];
+    assert_eq!(steps.len(), want.len(), "{said}");
+    for (step, want) in steps.iter().zip(want) {
+        assert!(step.starts_with(want), "{step}\n{want}");
+    }
+    let bug = "The bug at step 16:\napp.drip:21:35: There is no item at this place of a list\n";
+    assert!(end.starts_with(bug), "{end}");
+    // It's the same as on the phone, so there is nothing else to say.
+    assert!(end.trim_end().ends_with("in `Detail`"), "{end}");
+}
+
+#[test]
+fn the_screen_after_a_step() {
+    let mut runs = a_bug("screen");
+    runs.ends();
+    let said = runs.replay(&["11"]);
+    let want = "\
+app.drip:11  0,0 392x20     \"Hello Bo\"
+app.drip:12  0,20 392x20
+app.drip:13  0,40 392x44    field \"Bo\"
+app.drip:14  0,84 392x44    field a private text
+app.drip:15  0,128 392x44   button \"Load\"
+app.drip:16  0,172 392x628  scroll
+app.drip:16  0,172 392x44     button \"Physics\"
+app.drip:16  0,216 392x44     button \"Art\"";
+    let screen = said.split_once("\n\n").unwrap().1.lines();
+    let screen: Vec<&str> = screen.map(str::trim_end).collect();
+    assert_eq!(screen.join("\n"), want);
+    let said = runs.replay(&["10"]);
+    assert!(said.contains("Still waits for an answer") && said.contains("  Campus.courses\n"));
+    let args = ["replay", "report.txt", "app.drip", "17"];
+    let (code, said) = drip(&runs.folder, &args);
+    assert_eq!(
+        (code, &*said),
+        (1, "report.txt: It has the steps 1 to 16\n")
+    );
+}
+
+#[test]
+fn it_becomes_a_test() {
+    let mut runs = a_bug("test");
+    runs.ends();
+    let test = runs.replay(&["--test"]);
+    for part in [
+        "write(\"Bo\")",
+        "write(\"hidden\", by: \"PIN\")",
+        "campus.Course { id: 1, name: \"Art\", marks: [], token: \"hidden\" }",
+        "after: 410ms",
+        "// Step 12: Campus.news comes. No test can do that",
+        "answer(Random.int, 389)\n  Clock.move(2s)\n",
+    ] {
+        assert!(test.contains(part), "{part}\n{test}");
+    }
+    let app = runs.folder.join("app.drip");
+    let runs_it = |app_text: &str| {
+        fs::write(&app, format!("{app_text}\n{test}")).unwrap();
+        drip(&runs.folder, &["test", "app.drip"])
+    };
+    let (code, said) = runs_it(APP);
+    assert_eq!(code, 1);
+    assert!(
+        said.contains("There is no item at this place of a list"),
+        "{said}"
+    );
+    // The repaired app passes it.
+    let last = "course.marks[course.marks.len - 1]";
+    let (code, said) = runs_it(&APP.replace(last, "course.marks.get(course.marks.len - 1) ?? 0"));
+    assert_eq!(code, 0, "{said}");
+}
+
+#[test]
+fn another_version_says_from_where_it_differs() {
+    let mut runs = a_bug("version");
+    runs.ends();
+    let another = "Another version of the app wrote this down, of release 3-1f0c";
+    // Something new on the screen moves all lines and places.
+    runs.change(
+        "  text(\"Hello {name}\")",
+        "  text(\"New\")\n  text(\"Hello {name}\")",
+    );
+    let said = runs.replay(&[]);
+    assert!(said.starts_with(another), "{said}");
+    assert!(!said.contains("isn't the same"), "{said}");
+    runs.change(
+        "course.marks[course.marks.len - 1]",
+        "course.marks.get(course.marks.len - 1) ?? 0",
+    );
+    let said = runs.replay(&[]);
+    let why = "From step 16 on it isn't the same as on the phone: there the app has the bug Range";
+    assert!(said.contains(why), "{said}");
+    assert!(said.contains("and here it did nothing more"), "{said}");
+    runs.change(
+        "button(\"Load\") { load() }",
+        "button(\"Load\") { shown = \"later\" }",
+    );
+    let said = runs.replay(&[]);
+    let why = "From step 10 on it isn't the same as on the phone: there the app asks Campus.courses, and here it did nothing more";
+    assert!(said.contains(why), "{said}");
+    assert!(
+        said.contains("the app doesn't wait for `Campus.courses` here"),
+        "{said}"
+    );
+    // The button is still in the source, but nobody sees it.
+    runs.change(
+        "  button(\"Last mark\") {",
+        "  if shown == \"\" { button(\"Last mark\") {",
+    );
+    let app = fs::read_to_string(runs.folder.join("app.drip")).unwrap();
+    let app = app.replace("len - 1]}\" }", "len - 1]}\" } }");
+    fs::write(runs.folder.join("app.drip"), app).unwrap();
+    let said = runs.replay(&[]);
+    let why = "From step 16 on it isn't the same as on the phone: it isn't on the screen here (line 24 of the file)";
+    assert!(said.contains(why), "{said}");
+}
+
+#[test]
+fn what_the_phone_had_kept() {
+    let mut runs = Runs::new("kept");
+    runs.press("Load");
+    let text = runs.ends();
+    // As from a phone where it isn't the first start, and where nobody answered.
+    let text = text.replace("saved app.name", "saved app.name \"Eve\"");
+    let text = text.replace("saved app.pin", "saved app.pin hidden");
+    fs::write(runs.folder.join("report.txt"), text).unwrap();
+    let said = runs.replay(&["2"]);
+    assert!(said.contains("\"Hello Eve\""), "{said}");
+    let test = runs.replay(&["--test"]);
+    let earlier = "  earlier {\n    name = \"Eve\"\n    // Some of it was hidden on the phone\n    pin = \"hidden\"\n  }\n";
+    assert!(test.contains(earlier), "{test}");
+    assert!(
+        test.contains("Campus.courses never answered on the phone"),
+        "{test}"
+    );
+    fs::write(runs.folder.join("app.drip"), format!("{APP}\n{test}")).unwrap();
+    let (code, said) = drip(&runs.folder, &["test", "app.drip"]);
+    assert_eq!(code, 0, "{said}");
+}
+
+#[test]
+fn a_file_that_someone_changed_never_ends_the_command() {
+    let mut runs = a_bug("damaged");
+    let text = runs.ends();
+    let try_it = |text: &str| {
+        fs::write(runs.folder.join("report.txt"), text).unwrap();
+        let (code, said) = drip(&runs.folder, &["replay", "report.txt", "app.drip"]);
+        assert!(
+            code < 2 && !said.contains("panicked"),
+            "{code} {said}\n{text}"
+        );
+        (code, said)
+    };
+    for (text, why) in [
+        ("", "It isn't what `Replay` wrote down"),
+        ("drip replay 9\n", "It has the format 9"),
+        (
+            "drip replay 1\nmodule x\n",
+            "It ends before the app started",
+        ),
+        ("drip replay 1\nclock x\n", "Line 2 can't be read: clock x"),
+        (
+            "drip replay 1\n5 start\n3 wake\n",
+            "Line 3 can't be read: 3 wake",
+        ),
+        ("drip replay 1\n5 wake\n", "Line 2 can't be read: 5 wake"),
+        ("drip replay 1\n+ wake\n", "Line 2 can't be read: + wake"),
+        (
+            "drip replay 1\n5 start\nsaved app.name 5\n",
+            "a value has another type",
+        ),
+    ] {
+        let (code, said) = try_it(text);
+        assert!(code == 1 && said.contains(why), "{said}");
+    }
+    // Each line without its end, and with something else at its end.
+    let lines: Vec<&str> = text.lines().collect();
+    for at in 0..lines.len() {
+        for change in [
+            &lines[at][..lines[at].len() / 2],
+            &format!("{} (\"", lines[at]),
+        ] {
+            let mut lines = lines.clone();
+            lines[at] = change;
+            try_it(&lines.join("\n"));
+        }
+    }
+}
