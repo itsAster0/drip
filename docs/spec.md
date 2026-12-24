@@ -236,6 +236,8 @@ button("Dark") { dark = !dark }          // nothing else to do
   have a `saved`, because the file finds a value by its key.
 - The phone may clear the answer of a `saved source` when it's short of space, because it can be fetched
   again. It never clears a plain `saved`, and no answer in which the user set something.
+- `saved(in: .cache)` may be cleared by the phone too, and then has its first value again. `saved(in: .device)` stays out of backups.
+  Neither is [built yet](saved.md#where-a-value-is-kept).
 - Text, numbers, records, enums, lists and maps can be saved. Functions and handles can't, and the build says
   so.
 - `Account.forget("23BCE0001")` removes everything saved for that account.
