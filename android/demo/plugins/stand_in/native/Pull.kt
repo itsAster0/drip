@@ -7,6 +7,7 @@ import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import drip.plugin.App
+import kotlin.math.abs
 import kotlin.math.min
 
 /** Holds what a script gives it. A finger pulls that down when nothing inside needs the finger. */
@@ -33,12 +34,14 @@ class Pull(private val app: App) : PullView {
     }
 
     inner class Around : FrameLayout(app.context) {
-        private var startY = 0f
+        private var lastY = 0f
 
         /** How far the finger has pulled. */
         private var by = 0f
 
         init {
+            // Without this, `startNestedScroll` does nothing.
+            isNestedScrollingEnabled = true
             outlineProvider = ViewOutlineProvider.BOUNDS
         }
 
@@ -52,18 +55,39 @@ class Pull(private val app: App) : PullView {
             pull(0f)
         }
 
-        // Something inside that can move up and down says so when the finger comes. Then it goes first.
+        // Something inside that can move up and down says so when the finger comes. Then it goes first. This says the same to what is around it.
 
         override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) startY = event.rawY
-            return event.actionMasked == MotionEvent.ACTION_MOVE && nestedScrollAxes and SCROLL_AXIS_VERTICAL == 0 && event.rawY - startY > slop
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lastY = event.rawY
+                    startNestedScroll(SCROLL_AXIS_VERTICAL)
+                }
+                MotionEvent.ACTION_MOVE -> if (nestedScrollAxes and SCROLL_AXIS_VERTICAL == 0 && abs(event.rawY - lastY) > slop) {
+                    parent.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> stopNestedScroll()
+            }
+            return false
         }
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {
-                MotionEvent.ACTION_MOVE -> pull(event.rawY - startY)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> letGo()
+                MotionEvent.ACTION_MOVE -> {
+                    val way = (lastY - event.rawY).toInt()
+                    lastY -= way
+                    val before = by
+                    pull(by - way)
+                    val used = (before - by).toInt()
+                    // On its way up, the list around it gets the rest.
+                    dispatchNestedScroll(0, used, 0, way - used, null)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    letGo()
+                    stopNestedScroll()
+                }
             }
             return true
         }
@@ -77,9 +101,9 @@ class Pull(private val app: App) : PullView {
             pull(by - y)
         }
 
-        /** What the list doesn't need, because it's at its start. */
+        /** What the list doesn't need, because it's at its start or its end. */
         override fun onNestedScroll(target: View, usedX: Int, usedY: Int, restX: Int, restY: Int) {
-            if (restY < 0) pull(by - restY)
+            if (restY < 0) pull(by - restY) else dispatchNestedScroll(0, usedY, 0, restY, null)
         }
 
         override fun onStopNestedScroll(target: View) {

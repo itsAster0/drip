@@ -9,6 +9,7 @@ import android.widget.EditText
 import android.widget.TextView
 import drip.demo.DemoActivity
 import drip.renderer.BoxPart
+import drip.renderer.Content
 import drip.renderer.ScrollPart
 import drip.renderer.TextPart
 import java.io.File
@@ -924,6 +925,62 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("nothing left") { list() == null && field() == null }
         press("Away")
         shows("Row 1")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "rows: what a plugin holds moves with its row, and is there again after a job without the app" to {
+        fun field() = renderer.view.parts().filterIsInstance<EditText>().firstOrNull()
+        /** The one view that the plugin got, for the row with this text. */
+        fun held(text: String): View? = generateSequence(showing(text) as View?) { it.parent as? View }.firstOrNull { it is Content }
+        fun top(text: String) = main { IntArray(2).also(showing(text)!!::getLocationInWindow)[1] }
+        fun click(text: String) = main { (showing(text)!!.parent as View).performClick() }
+        fun pull(text: String) {
+            val (x, y) = main { IntArray(2).also(showing(text)!!::getLocationInWindow).let { it[0] + 10 to it[1] + 10 } }
+            drag(x, y, x, y + 200)
+        }
+
+        press("One has 0")
+        shows("One has 1")
+        write("Ad", "Words")
+        shows("pulls, Ad")
+        val before = main { held("One has 1")!! }
+        val typed = main { field()!! }
+        check(top("One has 1") < top("Two has 0")) { "the first row isn't the first" }
+        // With the keyboard open. Neither the view of the plugin nor what is inside is made again.
+        click("Turn")
+        until("the new order") { showing("One has 1") != null && showing("Three has 0") != null }
+        settle()
+        check(top("One has 1") > top("Two has 0")) { "the row didn't move" }
+        check(main { held("One has 1") === before && field() === typed && typed.isFocused }) { "it was made again" }
+        type("a")
+        shows("pulls, Ada")
+        key(KeyEvent.KEYCODE_BACK)
+        press("One has 1")
+        shows("One has 2")
+        // The functions of the plugin still belong to the same item.
+        pull("Two has 0")
+        shows("2 pulls")
+        pull("One has 2")
+        shows("3 pulls")
+
+        // The user leaves while a job runs, and comes back to the same screen.
+        val app = DemoActivity.engine(runner.targetContext, "rows")
+        val ends = java.util.concurrent.LinkedBlockingQueue<String>()
+        app.job("rows.Slow", 60_000) { ends += "$it" }
+        shows("slow: begins")
+        restart { same(null, ends.poll(300, java.util.concurrent.TimeUnit.MILLISECONDS), "the job without the app") }
+        shows("slow: begins, 3 pulls, Ada")
+        shows("One has 2")
+        same(false, main { held("One has 2") === before }, "the view of the activity before")
+        same("Ada", main { field()!!.text.toString() })
+        check(top("One has 2") > top("Two has 0")) { "the order is another one" }
+        press("Two has 0")
+        shows("Two has 1")
+        pull("Three has 0")
+        shows("6 pulls")
+        press("Enough")
+        shows("slow: over")
+        same("null", ends.poll(20, java.util.concurrent.TimeUnit.SECONDS))
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 

@@ -214,13 +214,31 @@ class Sheet(app: App) : SheetView {
 - For everything else the part is a `box`: it has a look, a `pad`, taps, drags and motions, and it's as large as its content when nothing else is
   said. Inside, a tap, a state, a `saved`, a track and an update over the air work as anywhere. The plugin hears nothing of them.
 - **The finger belongs to the innermost view that can move its way. What that doesn't need goes to the one around it.** Parts of Drip keep to
-  that by themselves. A plugin that wants drags keeps to it with Android's nested scrolling: say yes in `onStartNestedScroll` for its direction, take
-  a drag in `onInterceptTouchEvent` only while `nestedScrollAxes` hasn't that direction, and use what comes in `onNestedPreScroll` and
-  `onNestedScroll`. [Pull.kt](../android/demo/plugins/stand_in/native/Pull.kt) does all of this.
+  that by themselves. A plugin that wants drags keeps to it with Android's nested scrolling:
+  - When the finger comes, `startNestedScroll`, with `isNestedScrollingEnabled` on. So a list around it leaves the finger to
+    it, and gets the rest with `dispatchNestedScroll`.
+  - Say yes in `onStartNestedScroll` for its direction, and take a drag in `onInterceptTouchEvent` only while `nestedScrollAxes` hasn't that
+    direction. So a list inside goes first, and what it leaves comes in `onNestedPreScroll` and `onNestedScroll`.
+
+  [Pull.kt](../android/demo/plugins/stand_in/native/Pull.kt) does all of this.
 - Focus, the Tab key, screen readers and dialogs go through the plugin's view as if it weren't there. For that it has to be in the same window: a view that
   opens a window of its own, such as Android's `Dialog`, can't have the content in it.
+- A `popover` opens where the engine has put the part that it belongs to. It doesn't know that a plugin has moved that part, so a plugin should be back in
+  its place when it rests.
 - A shadow that reaches out of the content is cut off by Android, unless the plugin's view has `clipChildren = false`.
 - `if has` and `drip release` tell a class with a block from one without. A class has a block everywhere or nowhere.
+
+**What it costs:** the list of the demo with 10,000 rows, alone and inside a `FrameLayout` of a plugin. The middle one of 12 rounds, each in turn, on one
+emulator:
+
+| | Alone | Inside a plugin's view |
+|---|---|---|
+| Until the first screen is shown | 702 ms | 701 ms |
+| A tap on a row, until the main thread has shown it | 0.82 ms | 0.83 ms |
+| A frame of a fling, the main thread's part | 0.27 ms | 0.27 ms |
+
+The same build differs from itself by up to 16% there, so a holder costs less than this can show, but not nothing. It's four views, with the one of the
+plugin, whatever is inside. No phone was measured. Other native views and screens without one do nothing for it.
 
 ## The log and bugs
 
