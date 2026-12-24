@@ -4,8 +4,8 @@ use std::{env, fs, process, thread};
 
 use super::store::Releases;
 use super::*;
-use crate::saved::tests::many;
-use crate::saved::tests::pretend::{Pretend, Rng};
+use crate::saved::pretend::{Pretend, Rng};
+use crate::saved::promises::many;
 use crate::saved::{Saved, ToyVault, Value};
 use drip_code::Place;
 

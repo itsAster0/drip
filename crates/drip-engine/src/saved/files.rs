@@ -3,10 +3,10 @@
 use std::io::{self, ErrorKind};
 use std::mem;
 
-use super::Error;
 use super::disk::Disk;
 use super::format::{End, Reader, Records, VERSION, header, put_change};
 use super::values::{Batch, Changes, Side, Values};
+use super::{Error, Store};
 use drip_code::Place;
 
 const KEPT: &str = "saved";
@@ -58,16 +58,18 @@ pub struct Files<D> {
     /// The links in the last record of `saved`.
     written_links: Links,
     /// `saved` has records that a loss of power would lose.
-    pub unsynced: bool,
+    unsynced: bool,
     /// There may be files that nothing needs any more.
     litter: bool,
     /// Files of this place were removed, but its folder wasn't synced after that, so a loss of power could bring them back.
     removed: [bool; 3],
+    /// How many bytes at the end of the files `open` couldn't read.
+    unread: usize,
 }
 
 impl<D: Disk> Files<D> {
-    /// Changes nothing on the disk. Also gives how many bytes at the end of the files couldn't be read.
-    pub fn open(disks: [D; 3], piece: usize) -> Result<(Self, usize), Error> {
+    /// Changes nothing on the disk.
+    pub fn open(disks: [D; 3], piece: usize) -> Result<Self, Error> {
         let mut values = Values::default();
         let mut links = Links::default();
         let mut unread = 0;
@@ -131,7 +133,7 @@ impl<D: Disk> Files<D> {
             let both = kept.map.keys().chain(device.map.keys());
             both.for_each(|key| cache.remove(key));
         }
-        let files = Files {
+        Ok(Files {
             disks,
             piece,
             values,
@@ -142,24 +144,12 @@ impl<D: Disk> Files<D> {
             unsynced: false,
             litter: true,
             removed: [false; 3],
-        };
-        Ok((files, unread))
-    }
-
-    pub fn values(&self) -> &Values {
-        &self.values
+            unread,
+        })
     }
 
     fn disk(&mut self, place: Place) -> &mut D {
         &mut self.disks[place as usize]
-    }
-
-    /// Comes once, after `open`. What an app wrote before it crashed can be read, but may not be safe from a loss of power
-    /// yet. Files that only an older `saved` needs may go once it is.
-    pub fn settle(&mut self) -> io::Result<()> {
-        let result = self.try_settle();
-        self.kept.good &= result.is_ok();
-        result
     }
 
     fn try_settle(&mut self) -> io::Result<()> {
@@ -169,42 +159,6 @@ impl<D: Disk> Files<D> {
             disk.sync_folder()?;
         }
         self.remove_litter()
-    }
-
-    /// `batch` is sealed. Writes all of it or, as far as `open` can see, nothing. After an error the changes are only in memory, and the next
-    /// call writes them too, also when its own batch is empty.
-    pub fn write(&mut self, batch: &Batch) -> io::Result<()> {
-        let changes = self.split(&batch.changes);
-        self.values.apply(&batch.changes);
-        if batch.forget {
-            // The app may have stopped between removing a file and syncing the folder, and nothing remembers that.
-            self.removed = [true; 3];
-        }
-        let mut result = Ok(());
-        for (at, (place, _)) in OTHERS.into_iter().enumerate() {
-            let changes = &changes[place as usize];
-            if result.is_ok() {
-                result = self.write_other(batch, at, changes);
-            } else {
-                // It misses these changes from now on.
-                self.others[at].good &= changes.is_empty() && !batch.forget;
-            }
-        }
-        let kept = &changes[Place::Files as usize];
-        let result = result.and_then(|()| self.write_kept(batch, kept));
-        self.kept.good &= result.is_ok();
-        result
-    }
-
-    /// Makes everything written so far safe from a loss of power.
-    pub fn sync(&mut self) -> io::Result<()> {
-        if mem::take(&mut self.unsynced) {
-            let result = self.disk(Place::Files).sync(KEPT);
-            // After a failed sync the system may have dropped the data, and a second one would say that all is well.
-            self.kept.good &= result.is_ok();
-            result?;
-        }
-        Ok(())
     }
 
     /// The changes as bytes, for the file of each place. One that the files have like this already is left out.
@@ -394,6 +348,57 @@ impl<D: Disk> Files<D> {
                 result => result?,
             }
             *removed = false;
+        }
+        Ok(())
+    }
+}
+
+impl<D: Disk> Store for Files<D> {
+    fn values(&self) -> &Values {
+        &self.values
+    }
+
+    fn unread(&self) -> usize {
+        self.unread
+    }
+
+    /// Files that only an older `saved` needs may go once this one is safe.
+    fn settle(&mut self) -> io::Result<()> {
+        let result = self.try_settle();
+        self.kept.good &= result.is_ok();
+        result
+    }
+
+    /// After an error the changes are in memory and `good` is false, so the next call writes the file anew.
+    fn write(&mut self, batch: &Batch) -> io::Result<()> {
+        let changes = self.split(&batch.changes);
+        self.values.apply(&batch.changes);
+        if batch.forget {
+            // The app may have stopped between removing a file and syncing the folder, and nothing remembers that.
+            self.removed = [true; 3];
+        }
+        let mut result = Ok(());
+        for (at, (place, _)) in OTHERS.into_iter().enumerate() {
+            let changes = &changes[place as usize];
+            if result.is_ok() {
+                result = self.write_other(batch, at, changes);
+            } else {
+                // It misses these changes from now on.
+                self.others[at].good &= changes.is_empty() && !batch.forget;
+            }
+        }
+        let kept = &changes[Place::Files as usize];
+        let result = result.and_then(|()| self.write_kept(batch, kept));
+        self.kept.good &= result.is_ok();
+        result
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        if mem::take(&mut self.unsynced) {
+            let result = self.disk(Place::Files).sync(KEPT);
+            // After a failed sync the system may have dropped the data, and a second one would say that all is well.
+            self.kept.good &= result.is_ok();
+            result?;
         }
         Ok(())
     }

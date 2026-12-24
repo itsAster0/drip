@@ -6,7 +6,7 @@ use drip_code::needs::TELL;
 use drip_code::needs::without_hosts;
 use drip_compiler::{ANSWERED, EVENT, GAVE, OLDER, duration, quoted};
 use drip_engine::live::{End, Live, Out, Outside, Watch, Why, Word, take_older};
-use drip_engine::saved::{Memory, Saved, ToyVault};
+use drip_engine::saved::{Pretend, Saved, ToyVault};
 use drip_engine::timers::{Spans, Timers};
 use drip_engine::window::{
     Asked as Told, Came, Cost, Letters, Missed, Part, Seen, Text, Want, Window,
@@ -256,7 +256,7 @@ pub fn run_test(
     time: &mut impl Time,
     seen: &mut Seen,
 ) -> Outcome {
-    let files = Memory::default();
+    let files = Pretend::new(0);
     let open = || {
         Saved::in_memory(&files, ToyVault::new(1))
             .expect("memory has no trouble and the files are whole")
