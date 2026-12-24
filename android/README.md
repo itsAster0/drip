@@ -36,13 +36,30 @@ and `close`. It calls `present`, `measure`, `said`, `seal` and `unseal` of `Engi
 - The engine has a thread of its own, which Kotlin starts. `run` stays there until the engine ends.
 - An event goes into a queue. The engine takes all that wait and answers with one block, so it catches up when it's behind.
 - Kotlin holds a number and no address, so one of a closed engine does nothing.
-- A panic, damaged bytes and an exception in the renderer all end the thread with an exception that says why. **That still
-  closes the app.** What the user sees then comes with the first real screen.
 - JNI is written by hand, in [one file](../crates/drip-android/src/jni.rs). The build compares it with the NDK's `jni.h`, and
   the tests run with Android's own check of JNI.
 
 The tests also give 1,500 screens, about half of them with damage, to the renderer in Kotlin and to
 [the one for tests in Rust](../crates/drip-engine/src/layout/screen.rs). Both have to refuse the same ones.
+
+### When the engine can't go on
+
+A panic, damaged bytes, an exception in `Phone`, a module that is refused and `saved` values of a newer version end the engine. So does a bug that
+leaves the app without a screen and without anything that runs. `Phone.failed` hears why, and the app stays open.
+
+- **The user sees [FailedPage](renderer/FailedPage.kt)**: what happened in one line, that nothing saved is lost, and "Try again", which starts a new
+  engine and a new renderer. It is made of Android's own parts, so it doesn't need what has failed. An app gives its own words.
+- **Why it doesn't delete anything:** a button that removes what was saved would be pressed by people who only want to go on. Android's settings
+  can do it.
+- The reason goes to the app, for its log. The page shows it only in an app that can be debugged, because it says nothing to a user.
+- A bug in a view still only [leaves its place empty](../docs/views.md), and one in a task ends only that. An exception on the main thread, in the views
+  themselves, still closes the app.
+
+### When Android makes the activity again
+
+`Renderer.close`, then `onRetainNonConfigurationInstance` gives the engine to the next activity, which calls `Engine.attach` and `Renderer.open`.
+[DemoActivity](demo/DemoActivity.kt) does that. The script notices nothing: calls that wait for an answer get it, and neither `App.background` nor
+`App.active` runs. [What the new renderer gets](../docs/screen.md#a-renderer-that-starts-anew).
 
 ## Commands
 

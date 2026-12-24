@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -77,7 +78,21 @@ internal class Screen(
         quiet = false
     }
 
+    private var closed = false
+
+    /** Also a scroll that the engine never hears of has to be told now, or the next renderer would begin at its start. */
+    fun close() {
+        fun each(view: View) {
+            if (view is ScrollPart) view.tell()
+            if (view is ViewGroup) for (i in 0 until view.childCount) each(view.getChildAt(i))
+        }
+        each(root)
+        events.close()
+        closed = true
+    }
+
     fun show(changes: List<Change>) {
+        if (closed) return
         for (i in changes.indices) show(changes[i])
         for (view in unsettled) if (view is ScrollPart) view.settle() else (view as ImagePart).settle()
         unsettled.clear()
@@ -226,9 +241,49 @@ internal class Screen(
         if (focus != null) giveFocus()
     }
 
+    private val waiting = java.util.ArrayDeque<List<Change>>()
+    private val showAll = Runnable(::showWaiting)
+
+    /** On the engine's thread. */
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // Only Java's own object can wait.
+    fun come(changes: List<Change>) {
+        synchronized(waiting) {
+            waiting += changes
+            (waiting as Object).notifyAll()
+        }
+        main.post(showAll)
+    }
+
+    private fun showWaiting() {
+        while (true) show(synchronized(waiting) { waiting.poll() } ?: return)
+    }
+
+    /**
+     * After the phone stood still for a moment, a fling can jump further than there are rows. The engine makes them within a few milliseconds.
+     * A frame that is a little late is better than one with a hole, so this is the only place where the main thread waits for the engine.
+     */
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private fun fillHole(list: ScrollPart) {
+        val end = SystemClock.uptimeMillis() + PATIENCE
+        while (list.hasHole()) {
+            synchronized(waiting) {
+                while (waiting.isEmpty()) {
+                    val left = end - SystemClock.uptimeMillis()
+                    if (left <= 0) return
+                    (waiting as Object).wait(left)
+                }
+            }
+            showWaiting()
+        }
+    }
+
     fun beforeFrame() {
+        // On a busy phone a frame that is late goes before messages that came earlier. Without this it would show a list without the rows that
+        // are there already.
+        showWaiting()
         for (i in flying.indices.reversed()) if (!flying[i].fly()) flying.removeAt(i)
         for (i in scrolled.indices) scrolled[i].tell()
+        for (i in scrolled.indices) fillHole(scrolled[i])
         scrolled.clear()
         for (i in glasses.indices) glasses[i].recordGlass()
     }
@@ -250,6 +305,9 @@ internal class Screen(
 
     private companion object {
         const val SPARE = 200
+
+        /** Milliseconds. One frame of most phones. */
+        const val PATIENCE = 16L
     }
 }
 

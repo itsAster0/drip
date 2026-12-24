@@ -19,6 +19,8 @@ says what the user did. Both sides use it, but only for screens made in Rust. It
   work out anything, so the engine moves a number to its limit first, and a colour or motion that no table has becomes none.
 - The engine has a thread of its own. `present` and `deliver` never wait for the other side. `measure` is called on the
   engine's thread and answers at once.
+- **One exception:** when the phone itself stood still for a moment, a fling can jump further than a list has rows. Then the renderer waits for the next
+  block before it draws, for at most 16 ms, because a hole is worse than a frame that is a little late.
 
 ## `present`: what changed
 
@@ -77,6 +79,19 @@ too: the renderer sends a drag of a twentieth of its width, and of more when the
 
 What has a role or a label speaks for all that is in it, so a screen reader stops there once.
 
+### A renderer that starts anew
+
+Android can make the activity again, and with it the renderer. The engine stays, with every state. A new renderer has only the window, so the
+engine sends it one block with all there is. That needs no change of its own.
+
+1. The old renderer sends `scrolled` for each scroll, also for one that doesn't hear it. The engine keeps those places. After that it sends nothing.
+2. The new one sends `window`. The engine sends nothing before that, because it knows no size.
+3. The first block has both tables, every node, a `scroll_to` for each place that was kept, and `focus` for the field that had the keyboard.
+   Nothing comes in with a motion, and what was on its way out is gone. All texts are measured again.
+
+**Why the old one tells the places:** otherwise each scroll would have to tell the engine of every frame, only for this. What only the renderer
+has is lost: the marked part of a text, a fling, and what the view of a plugin holds itself.
+
 ## `measure`: how large a text is
 
 The engine sends a count `u32` of questions: the greatest width `i32` (-1 is no limit) and a paragraph. For each, the answer is
@@ -117,6 +132,9 @@ When that moves it, the renderer sends `scrolled`.
 The user types faster than a script answers, so the field always shows what was typed. Each `typed` counts the run up by one.
 An `input` from the engine carries the last run it knew. If the user has typed since, the renderer drops its value and takes the
 rest. The engine then hears the newer value anyway.
+
+When the field with the keyboard leaves the screen and no other one gets the focus in the same block, the engine sends `focus` 0, so the keyboard
+closes.
 
 Kinds: 0 text, 1 number, 2 email, 3 password, 4 web address, 5 phone number, 6 search. A password is never kept by the
 renderer, never read out and never in a log.

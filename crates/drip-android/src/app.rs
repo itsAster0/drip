@@ -65,6 +65,8 @@ pub struct App {
     denied: HashMap<String, Vec<Value>>,
     random: u64,
     has_window: bool,
+    /// The last bug.
+    bug: Option<String>,
     /// There may be something to clean up.
     untidy: bool,
     /// The user left the last screen.
@@ -169,6 +171,7 @@ impl App {
             calls: Vec::new(),
             random: RandomState::new().hash_one(now.clock),
             has_window: false,
+            bug: None,
             untidy: true,
             done: false,
         };
@@ -237,6 +240,11 @@ impl App {
                 self.live.sent(&mut self.said, &event, value);
             }
             News::Trouble(why) => phone.say(&Say::Trouble(&why)),
+            News::Renderer => {
+                phone.say(&Say::Renderer);
+                self.live.begin_again();
+                self.has_window = false;
+            }
         }
         self.settle(phone);
     }
@@ -274,7 +282,9 @@ impl App {
                     Out::Leave => self.done = true,
                     Out::Ended { end: End::Bug, .. } | Out::BadFirst => {
                         for (_, failure) in self.live.vm.failures() {
-                            phone.say(&Say::Trouble(&format!("bug {failure}")));
+                            let bug = format!("bug {failure}");
+                            phone.say(&Say::Trouble(&bug));
+                            self.bug = Some(bug);
                         }
                     }
                     Out::NotSaved(why) => phone.say(&Say::Trouble(&format!("not saved: {why}"))),
@@ -365,8 +375,13 @@ impl App {
         from.wrapping_add_unsigned(part)
     }
 
-    /// Shows what changed.
+    /// Shows what changed. An app that a bug has left without a screen is over, because nobody could do anything in it.
     pub fn present(&mut self, phone: &mut dyn Phone) -> Result<(), String> {
+        if let Some(bug) = &self.bug
+            && self.live.is_blank()
+        {
+            return Err(format!("the app has no screen after a {bug}"));
+        }
         while self.has_window {
             let block = self.live.present(&mut self.said, phone);
             let block =
@@ -471,6 +486,8 @@ pub mod tests {
         pub told: Vec<(String, Vec<Value>)>,
         pub cancelled: Vec<u64>,
         pub troubles: Vec<String>,
+        /// How often another renderer took over.
+        pub swaps: usize,
     }
 
     impl Measure for Test {
@@ -497,6 +514,10 @@ pub mod tests {
                 Say::Tell { effect, inputs } => self.told.push((effect.into(), inputs.to_vec())),
                 Say::Cancel { call } => self.cancelled.push(call),
                 Say::Trouble(why) => self.troubles.push(why.into()),
+                Say::Renderer => {
+                    self.window = Window::default();
+                    self.swaps += 1;
+                }
             }
         }
     }
@@ -755,6 +776,46 @@ pub mod tests {
             results: vec![],
         });
         while runs.app.clean() {}
+    }
+
+    /// As when Android makes the activity anew: the engine and all it has stay.
+    #[test]
+    fn another_renderer_shows_the_same() {
+        let mut runs = Runs::new(DEMO);
+        runs.press("Row 3");
+        runs.write("ada", "Your name");
+        let list = |runs: &Runs| {
+            let mut nodes = runs.phone.window.screen.nodes.iter();
+            let (id, node) = nodes.find(|(_, node)| node.scroll.is_some()).unwrap();
+            (*id, node.scrolled)
+        };
+        let (id, _) = list(&runs);
+        for place in [90_000i32, 70_000] {
+            let scrolled = [&[4][..], &id.to_le_bytes(), &[0; 4], &place.to_le_bytes()];
+            runs.deliver(&scrolled.concat());
+        }
+        // The one of this test doesn't scroll by itself, so it has the list in another place.
+        let shown = |runs: &Runs| {
+            let all = runs.phone.window.screen.to_string();
+            let (before, after) = all.split_once(" at=").expect("the list");
+            let (_, after) = after.split_once(' ').expect("what it hears");
+            format!("{before} {after}")
+        };
+        let before = shown(&runs);
+        let blocks = runs.phone.blocks;
+        runs.hear(News::Renderer);
+        assert_eq!((runs.phone.swaps, runs.phone.blocks), (1, blocks));
+        // Nothing is drawn before it says how large its window is.
+        runs.wait(10);
+        assert_eq!(runs.phone.blocks, blocks);
+        runs.deliver(&Window::begins());
+        assert_eq!(shown(&runs), before);
+        assert_eq!(list(&runs).1, [0, 70_000]);
+        assert!(runs.shows("Hello, ada"));
+        let to = [&[4][..], &id.to_le_bytes(), &[0; 8]].concat();
+        runs.deliver(&to);
+        assert!(runs.shows("1 tap"));
+        assert_eq!(runs.phone.troubles, [""; 0]);
     }
 
     #[test]

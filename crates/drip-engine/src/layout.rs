@@ -331,6 +331,8 @@ struct Paint {
     /// The last `place` it was sent, which for a leaf is inside its pad.
     place: Option<[i32; 4]>,
     scroll: Option<(bool, [i32; 2])>,
+    /// Where the renderer said that a scroll is, from the left and the top.
+    scrolled: Option<[i32; 2]>,
     /// How far the inside of a scroll moves, for `scroll_by`.
     shift: [i32; 2],
     /// How far a scroll across can go.
@@ -353,9 +355,13 @@ pub struct Tree {
     colors_used: usize,
     colors_sent: usize,
     motions: Field<Vec<Motion>>,
+    /// The renderer has begun again and has no tables.
+    bare: bool,
     focus: Option<Id>,
     /// The field that has the keyboard, as the renderer said.
     typing: Option<Id>,
+    /// That one has left the screen in this block.
+    lost: bool,
     now: i64,
     /// What the renderer keeps until its way out has ended, and when that is.
     leaving: Vec<(Id, i64)>,
@@ -475,8 +481,10 @@ impl Tree {
             colors_used: 0,
             colors_sent: 0,
             motions: Field::new(Vec::new()),
+            bare: false,
             focus: None,
             typing: None,
+            lost: false,
             now: 0,
             leaving: Vec::new(),
             scroll_to: Vec::new(),
@@ -533,6 +541,7 @@ impl Tree {
             slot: 0,
             place: None,
             scroll: None,
+            scrolled: None,
             shift: [0; 2],
             furthest: 0,
         };
@@ -629,6 +638,65 @@ impl Tree {
             self.mark_dirty(parent);
             self.mark_regroup(parent);
         }
+    }
+
+    /// For a renderer that begins again and has only the window. The next `present` sends all there is, without the motions of
+    /// what comes or goes. Fields keep the keyboard, and scrolls stay where they are.
+    pub fn begin_again(&mut self) {
+        self.gone.clear();
+        self.leaving.clear();
+        self.lost = false;
+        self.typing = self.typing.filter(|&id| self.known(id).is_ok());
+        self.bare = true;
+        self.colors_sent = 0;
+        let mut places = Vec::new();
+        for (node, paint) in self.nodes.iter_mut().zip(&mut self.paint) {
+            let was_made = std::mem::replace(&mut paint.made, node.id == WINDOW);
+            if !node.alive {
+                if was_made {
+                    self.free.push(node.id);
+                }
+                continue;
+            }
+            if let Some([x, y]) = paint.scrolled.take() {
+                let [x, y] = [
+                    x.saturating_add(paint.shift[X]),
+                    y.saturating_add(paint.shift[Y]),
+                ];
+                let from_start = if self.right_to_left {
+                    paint.furthest.saturating_sub(x)
+                } else {
+                    x
+                };
+                places.push((node.id, [from_start, y], false));
+            }
+            paint.fresh = node.id == WINDOW;
+            paint.comes = false;
+            paint.goes = false;
+            paint.leaving = false;
+            paint.host = NOBODY;
+            paint.kids.clear();
+            paint.regroup = true;
+            paint.place = None;
+            paint.scroll = None;
+            paint.shift = [0; 2];
+            paint.furthest = 0;
+            node.place = None;
+            // It may have other letters.
+            if matches!(
+                paint.content.now,
+                Some(Content::Text(_) | Content::Input(_))
+            ) {
+                node.own = None;
+            }
+        }
+        self.answers.clear();
+        self.older_answers.clear();
+        self.forget();
+        // What the script asked for since then comes after it.
+        places.append(&mut self.scroll_to);
+        self.scroll_to = places;
+        self.focus = self.focus.or(self.typing);
     }
 
     /// Whether the renderer has this node.

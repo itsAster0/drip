@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Build
 import android.view.View
 import android.view.WindowManager
+import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -54,8 +55,21 @@ class Renderer(
         window.navigationBarColor = Color.TRANSPARENT
         activity.setContentView(view)
         if (Build.VERSION.SDK_INT >= 33) {
-            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::back)
+            val back = OnBackInvokedCallback(::back)
+            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
+            forget = { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back) }
         }
+    }
+
+    private var forget = {}
+
+    /**
+     * Tells where each scroll is, and nothing after that. For another renderer of the same engine, which goes on from there. This one
+     * gives Android's back away and shows no more changes.
+     */
+    fun close() {
+        screen.close()
+        forget()
     }
 
     /** Android's back, for an activity on Android 12 and older, which gets it in `onBackPressed`. */
@@ -69,7 +83,7 @@ class Renderer(
     fun present(changes: ByteBuffer) {
         var mistake: BadBytes? = null
         val good = tree.read(changes) { mistake = it }
-        if (good.isNotEmpty()) screen.main.post { screen.show(good) }
+        if (good.isNotEmpty()) screen.come(good)
         mistake?.let { throw it }
     }
 

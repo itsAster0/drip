@@ -1,9 +1,11 @@
 package drip.test
 
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import drip.demo.DemoActivity
 import drip.engine.Engine
 import drip.engine.Phone
 import drip.engine.Vault
@@ -60,6 +62,37 @@ private object Nothing : Phone {
     override fun measure(questions: ByteBuffer): ByteBuffer = throw Wrong("nothing has to be measured")
     override fun trouble(what: String) {}
     override fun ended() {}
+    override fun failed(why: Throwable) {}
+}
+
+/** Notes how the engine ended. */
+private class Notes : Phone by Nothing {
+    val ends = java.util.concurrent.LinkedBlockingQueue<String>()
+    override fun ended() = ends.put("ended")
+    override fun failed(why: Throwable) = ends.put("${why.message}")
+    fun next() = ends.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+}
+
+/** The last things that went to the engine and came from it, for the message of a test. */
+private class Sent {
+    private val began = SystemClock.uptimeMillis()
+    private val log = java.util.concurrent.ConcurrentLinkedDeque<String>()
+
+    init {
+        DemoActivity.watch = { what, bytes ->
+            val own = bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+            if (what == "block") note("block of ${own.remaining()} bytes") else if (own.get(0).toInt() == 4) note("scrolled ${own.getInt(9)}")
+        }
+    }
+
+    fun now() = SystemClock.uptimeMillis() - began
+
+    private fun note(what: String) {
+        log += "${now()} $what"
+        while (log.size > 24) log.poll()
+    }
+
+    override fun toString() = log.joinToString(", ")
 }
 
 private fun World.module(app: String) = activity.assets.open(app).use { it.readBytes() }
@@ -82,6 +115,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
     },
 
     "demo: only rows near the screen exist, without a hole" to {
+        val sent = Sent()
         val height = main { renderer.view.height }
         same(1, rows().first().number)
         var last = 0
@@ -98,19 +132,79 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
                 same(a.number + 1, b.number, "the next row")
                 check(b.top - a.bottom in 1..60) { "${b.top - a.bottom} pixels between ${a.number} and ${b.number}" }
             }
-            check(rows.last().bottom >= height - 200) { "the last row ends at ${rows.last().bottom} of $height" }
+            check(rows.last().bottom >= height - 200) {
+                val at = main { renderer.view.parts().filterIsInstance<ScrollPart>().single().scrollY }
+                "the last row ends at ${rows.last().bottom} of $height. The page is at $at with the rows ${rows.first().number} to ${rows.last().number}. Before: $sent"
+            }
         }
         check(last > 40) { "only came to row $last" }
         // A tap finds the right one far down, too. During a fling it would only stop it.
+        // It looks still a while before the end of its motion, and that has to be enough for a tap.
         var before = -1
+        var same = 0
         until("the end of the fling") {
             val now = renderer.view.parts().filterIsInstance<ScrollPart>().single().scrollY
-            (now == before).also { before = now }
+            same = if (now == before) same + 1 else 0
+            before = now
+            same == 5
         }
         val row = rows().first { it.top > 1000 }
         tap(row)
-        until("the tap") { "1 tap" in renderer.view.words() }
+        try {
+            until("the tap") { "1 tap" in renderer.view.words() }
+        } catch (late: Wrong) {
+            throw Wrong("${late.message} Row ${row.number} was from ${row.top} to ${row.bottom}, and is now at ${rows().firstOrNull { it.number == row.number }?.top}. Before: $sent")
+        }
         same("1 tap", row(row.number).count)
+    },
+
+    "demo: no frame of a fling has a hole" to {
+        val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single() }
+        val sent = Sent()
+        fun now() = sent.now()
+        var frames = 0
+        var holes = 0
+        var since = 0L
+        var longest = 0L
+        var worst = 0
+        var story = ""
+        val watcher = android.view.ViewTreeObserver.OnPreDrawListener {
+            var top = Int.MAX_VALUE
+            var bottom = 0
+            for (i in 0 until list.childCount) list.getChildAt(i).let {
+                top = minOf(top, it.top)
+                bottom = maxOf(bottom, it.bottom)
+            }
+            // Between two rows and at both ends there is space that is meant.
+            val hole = maxOf(top - list.scrollY, list.scrollY + list.height - bottom) - 60
+            frames++
+            if (hole > 0) {
+                holes++
+                if (since == 0L) since = now()
+                longest = maxOf(longest, now() - since)
+                if (hole > worst) {
+                    worst = hole
+                    story = "at ${now()} the page is at ${list.scrollY}, ${list.height} tall, and has ${list.childCount} rows from $top to $bottom. Before: $sent"
+                }
+            } else {
+                since = 0
+            }
+            true
+        }
+        main { renderer.view.viewTreeObserver.addOnPreDrawListener(watcher) }
+        for (way in listOf(1, 1, 1, -1, -1)) {
+            val (from, to) = if (way > 0) 1900 to 700 else 900 to 2100
+            down(500, from)
+            move(500, from, 500, to, steps = 6, rest = false)
+            up(500, to)
+            Thread.sleep(900)
+        }
+        main { renderer.view.viewTreeObserver.removeOnPreDrawListener(watcher) }
+        android.util.Log.i("drip", "fling: $frames frames, $holes with a hole, the largest $worst pixels, the longest $longest ms")
+        // The emulator itself stands still now and then, for longer than any rows ahead can cover. Before the list was ready for that, up to
+        // every sixth frame had one.
+        check(holes * 20 <= frames && longest < 500) { "$holes of $frames frames have a hole, for up to $longest ms and $worst pixels. $story" }
+        until("the end of the fling") { !list.hasHole() }
     },
 
     "demo: a tapped row is still tapped when it comes back" to {
@@ -149,6 +243,74 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
     "demo: back ends the app" to {
         key(KeyEvent.KEYCODE_BACK)
         until("the end") { finishing }
+    },
+
+    "demo: a new activity goes on where the last one was" to {
+        tap(row(3))
+        until("the tap") { "1 tap" in renderer.view.words() }
+        fun field() = renderer.view.parts().filterIsInstance<EditText>().single()
+        val at = main { IntArray(2).also(field()::getLocationInWindow) }
+        tap(at[0] + 50, at[1] + 20)
+        until("the focus") { field().hasFocus() }
+        type("ada")
+        until("hello") { "Hello, ada" in renderer.view.words() }
+        fun list() = renderer.view.parts().filterIsInstance<ScrollPart>().single()
+        main { list().scrollTo(0, 90_000) }
+        until("the rows down there") { list().childCount > 0 && "Row 1" !in list().words() }
+        settle()
+        val before = rows().map { listOf(it.title, it.top, it.bottom) }
+        // Rows that were taller than the guess have moved it a little.
+        val place = main { list().scrollY }
+        val old = activity
+        recreate()
+        check(old !== activity && main { old.isDestroyed }) { "the activity is the same" }
+        try {
+            until("the rows") { list().scrollY == place && list().childCount > 0 }
+        } catch (late: Wrong) {
+            throw Wrong("${late.message} The page was at $place, and is at ${main { list().scrollY }} with the rows ${rows().map { it.number }}")
+        }
+        // The keyboard comes back with the field, and with it the same rows.
+        until("the focus") { field().hasFocus() && field().text.toString() == "ada" }
+        settle()
+        val after = rows().map { listOf(it.title, it.top, it.bottom) }
+        // Rows that can be seen, also above the keyboard.
+        val seen = before.filter { (_, top, bottom) -> bottom as Int > 600 && (top as Int) < 1200 }
+        check(seen.size > 2 && after.containsAll(seen)) { "$before\n$after" }
+        type("!")
+        until("hello") { "Hello, ada!" in renderer.view.words() }
+        main { list().scrollTo(0, 0) }
+        until("the first rows") { "Row 3" in list().words() }
+        same("1 tap", row(3).count)
+        // The first activity has let go of the engine and of Android's back.
+        // The keyboard takes the first one.
+        fun keyboard() = android.os.Build.VERSION.SDK_INT >= 30 && renderer.view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime())
+        if (main { keyboard() }) {
+            key(KeyEvent.KEYCODE_BACK)
+            until("the end of the keyboard") { !keyboard() }
+            // Android goes on taking it until the keyboard has moved out, whatever the app is.
+            SystemClock.sleep(1000)
+        }
+        same(false, finishing, "the end, too early")
+        key(KeyEvent.KEYCODE_BACK)
+        until("the end") { finishing }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "library: whoever has the engine last hears how it ends" to {
+        val (one, two, three) = List(3) { Notes() }
+        val engine = Engine(scratch())
+        engine.start(module("demo"), one)
+        engine.attach(two)
+        engine.close()
+        same("ended", two.next())
+        engine.attach(three)
+        same("ended", three.next())
+        val bad = Engine(scratch())
+        bad.start(byteArrayOf(1, 2, 3), one)
+        check("the module is refused" in one.next()!!) { "no failure" }
+        bad.attach(two)
+        check("the module is refused" in two.next()!!) { "no failure" }
+        same(0, one.ends.size + two.ends.size + three.ends.size, "more ends")
     },
 
     "library: a mistake is an exception, and a closed engine does nothing" to {

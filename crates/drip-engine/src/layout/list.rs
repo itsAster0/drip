@@ -30,8 +30,11 @@ pub struct List {
     pub(super) at: i64,
     /// How much `at` changed without the user.
     shift: i64,
-    /// How far the last event moved it. Forward is more than 0.
+    /// How far the events since the last `update` moved it. Forward is more than 0. An engine that is behind takes several at once, and then
+    /// the page goes on just as far until the next rows are shown.
     pub(super) speed: i64,
+    /// `update` has used the speed, so the next event begins to count anew.
+    used: bool,
 }
 
 impl List {
@@ -58,6 +61,7 @@ impl List {
             at: 0,
             shift: 0,
             speed: 0,
+            used: false,
         })
     }
 
@@ -94,7 +98,10 @@ impl List {
         if self.axis == X && tree.right_to_left {
             self.at = i64::from(tree.paint[slot(self.scroll)].furthest) - self.at;
         }
-        self.speed = self.at - was;
+        if std::mem::take(&mut self.used) {
+            self.speed = 0;
+        }
+        self.speed += self.at - was;
     }
 
     /// `count` new rows before the one that is at `row` now. Call `update` after it.
@@ -162,6 +169,7 @@ impl List {
         make: &mut dyn FnMut(&mut Tree, usize, Id),
         measure: &mut dyn Measure,
     ) -> Result<(), Mistake> {
+        self.used = true;
         if self.rows.is_empty() {
             // Inside something that is only as large as it needs, there would be no place for a first row.
             self.set_rest(tree);
