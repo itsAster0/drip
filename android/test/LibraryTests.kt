@@ -141,14 +141,22 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         check(last > 40) { "only came to row $last" }
         // A tap finds the right one far down, too. During a fling it would only stop it.
+        // It looks still a while before the end of its motion, and that has to be enough for a tap.
         var before = -1
+        var same = 0
         until("the end of the fling") {
             val now = renderer.view.parts().filterIsInstance<ScrollPart>().single().scrollY
-            (now == before).also { before = now }
+            same = if (now == before) same + 1 else 0
+            before = now
+            same == 5
         }
         val row = rows().first { it.top > 1000 }
         tap(row)
-        until("the tap") { "1 tap" in renderer.view.words() }
+        try {
+            until("the tap") { "1 tap" in renderer.view.words() }
+        } catch (late: Wrong) {
+            throw Wrong("${late.message} Row ${row.number} was from ${row.top} to ${row.bottom}, and is now at ${rows().firstOrNull { it.number == row.number }?.top}. Before: $sent")
+        }
         same("1 tap", row(row.number).count)
     },
 

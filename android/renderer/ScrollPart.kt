@@ -119,6 +119,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         val to = place.coerceIn(0, range)
         if (!smooth || !ValueAnimator.areAnimatorsEnabled()) return move(to)
         carried = 0
+        glides = true
         if (across) scroller.startScroll(offset, 0, to - offset, 0) else scroller.startScroll(0, offset, 0, to - offset)
         goOn()
     }
@@ -157,6 +158,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     /** It has no end of its own, because the page can get longer or shorter on the way. */
     private fun fling(velocity: Int) {
         carried = 0
+        glides = false
         val first = Int.MIN_VALUE
         val last = Int.MAX_VALUE
         if (across) scroller.fling(offset, 0, velocity, 0, first, last, 0, 0) else scroller.fling(0, offset, 0, velocity, 0, 0, first, last)
@@ -200,11 +202,17 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         speed = VelocityTracker.obtain()
         speed?.addOnScreen(event)
         // A finger on something that moves stops it, and isn't a tap on what is under it.
-        dragging = scroller.computeScrollOffset() && !scroller.isFinished || held(before) || held(after)
+        dragging = moves() || held(before) || held(after)
         if (dragging) parent?.requestDisallowInterceptTouchEvent(true)
         scroller.abortAnimation()
         startNestedScroll(axis)
     }
+
+    /** The end of a fling is so slow that nobody sees it. A tap there is meant for what is under it. */
+    private fun moves() = scroller.computeScrollOffset() && !scroller.isFinished && (glides || scroller.currVelocity > slowest)
+
+    /** It goes to a place that the engine has said, and not as far as a finger threw it. */
+    private var glides = false
 
     private fun held(edge: EdgeEffect) = Build.VERSION.SDK_INT >= 31 && edge.distance > 0
 
