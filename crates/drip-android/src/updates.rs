@@ -448,7 +448,7 @@ mod tests {
             let screen = matches!(first[..], [Came::Event(_), ..]);
             let (shown, screens) = channel();
             let inbox = Arc::new(Inbox::default());
-            let mut phone = Hears {
+            let phone = Hears {
                 test: Test::default(),
                 shown,
                 inbox: inbox.clone(),
@@ -458,12 +458,14 @@ mod tests {
                 inbox.send(came);
             }
             let files = self.0.join("saved");
-            let ended = std::thread::scope(|scope| {
+            std::thread::scope(|scope| {
                 let engine = scope.spawn(|| {
+                    // It goes with the engine, so `acts` hears at once when that has ended.
+                    let mut phone = phone;
                     let folders = Folders::one(&files);
                     let runs = Runs::Releases(self.inside(app));
                     let vault = ToyVault::default();
-                    run(
+                    let ended = run(
                         &inbox,
                         runs,
                         screen,
@@ -471,15 +473,15 @@ mod tests {
                         vault,
                         Plugins::new,
                         &mut phone,
-                    )
+                    );
+                    (ended, phone.test)
                 });
                 // Also when `acts` finds a mistake, or else the engine would go on for ever.
                 let closes = Closes(&inbox);
                 acts(&inbox, &screens);
                 drop(closes);
                 engine.join().unwrap()
-            });
-            (ended, phone.test)
+            })
         }
 
         /// The same, until its first screen is good.
@@ -617,8 +619,9 @@ mod tests {
             assert_eq!(place.brings(&bad), Ok(Wants::Ready));
             for _ in 0..2 {
                 let (ended, test) = place.runs(&app, true, |_, screens| {
-                    // Until the engine has ended, or as long as a user might wait.
-                    let _ = screens.recv_timeout(Duration::from_millis(200));
+                    // Until the engine has ended by itself. One that only shows nothing goes on, and the user leaves.
+                    let most = if why.is_empty() { 200 } else { 20_000 };
+                    let _ = screens.recv_timeout(Duration::from_millis(most));
                 });
                 let ended = ended.err().unwrap_or_default();
                 assert!(ended.contains(why), "{number}: {ended}");
