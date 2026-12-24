@@ -327,7 +327,9 @@ type Tag { name: text }
 type Item { name: text, stars: int = most(), tags: [Tag] = [Tag { name: START }], id: int, next: Item? = nil }
 enum Mood { Good, Bad(why: text) }
 let START = \"new\"
-fn most() -> int { [1, 3, 2].len }
+let sizes = [1, 3, 2]
+state extra = 7
+fn most() -> int { sizes.len + extra - 7 }
 saved items: [Item] = []
 saved mood = Mood.Good
 saved size = 1

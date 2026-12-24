@@ -110,6 +110,8 @@ pub enum Align {
     Start,
     Centre,
     End,
+    /// The children of a row stand on one line of writing. For any other it's the start.
+    Baseline,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -197,6 +199,7 @@ impl Content {
                     pieces: vec![Piece {
                         text: text.clone(),
                         style: input.style.clone(),
+                        link: 0,
                     }],
                 })
             }
@@ -300,6 +303,8 @@ struct Node {
     own: Option<[i32; 2]>,
     /// How tall the text is at the width it got.
     tall: i32,
+    /// From the top of the text to its first line of writing.
+    base: i32,
     /// Pixels in a scroll before and after its children, for rows that aren't in the tree.
     rest: [i64; 2],
     /// Where it was at the last `present`, in the closest one around it that the renderer knows: x, y, width, height.
@@ -313,6 +318,10 @@ struct Paint {
     look: Field<Option<Box<Look>>>,
     hears: Field<u8>,
     says: Field<Option<Box<Says>>>,
+    /// What else can be done with it, by name. Few have any.
+    offers: Field<Vec<String>>,
+    /// How much larger two fingers can make what is in it, and how much larger it is. 1 is as it is.
+    zoom: Field<[f32; 2]>,
     motion: u16,
     ways: Ways,
     /// What it follows, and where it rests. Few have any.
@@ -378,8 +387,8 @@ pub struct Tree {
     movers: Vec<Id>,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
-    answers: HashMap<Vec<u8>, [i32; 2]>,
-    older_answers: HashMap<Vec<u8>, [i32; 2]>,
+    answers: HashMap<Vec<u8>, [i32; 3]>,
+    older_answers: HashMap<Vec<u8>, [i32; 3]>,
     visited: usize,
     room: Room,
 }
@@ -412,6 +421,7 @@ pub struct Plain<'a> {
     pub size: f32,
     pub weight: u16,
     pub color: Color,
+    pub behind: Color,
     pub align: TextAlign,
     pub lines: u16,
 }
@@ -420,8 +430,13 @@ impl Plain<'_> {
     fn is(&self, old: &Paragraph) -> bool {
         let same = |style: &Style| {
             let rest = Style::default();
-            (&*style.font, style.size, style.weight, style.color)
-                == (self.font, self.size, self.weight, self.color)
+            (
+                &*style.font,
+                style.size,
+                style.weight,
+                style.color,
+                style.behind,
+            ) == (self.font, self.size, self.weight, self.color, self.behind)
                 && (style.slanted, style.line_height, style.spacing, style.lines)
                     == (rest.slanted, rest.line_height, rest.spacing, rest.lines)
         };
@@ -429,6 +444,7 @@ impl Plain<'_> {
         (old.align, old.lines, &*piece.text) == (self.align, self.lines, self.text)
             && same(&old.style)
             && same(&piece.style)
+            && piece.link == 0
     }
 
     fn write(&self, now: &mut Paragraph) {
@@ -440,6 +456,7 @@ impl Plain<'_> {
                 size: self.size,
                 weight: self.weight,
                 color: self.color,
+                behind: self.behind,
                 ..Style::default()
             };
         };
@@ -447,6 +464,7 @@ impl Plain<'_> {
         dress(&mut now.style);
         now.pieces.resize_with(1, Piece::default);
         put_text(&mut now.pieces[0].text, self.text);
+        now.pieces[0].link = 0;
         dress(&mut now.pieces[0].style);
     }
 }
@@ -532,6 +550,7 @@ impl Tree {
             inside: [0; 2],
             own: None,
             tall: 0,
+            base: 0,
             rest: [0; 2],
             place: None,
         };
@@ -540,6 +559,8 @@ impl Tree {
             look: Field::new(None),
             hears: Field::new(0),
             says: Field::new(None),
+            offers: Field::new(Vec::new()),
+            zoom: Field::new([1.0; 2]),
             motion: 0,
             ways: Ways::default(),
             moves: None,
@@ -795,6 +816,8 @@ impl Tree {
             || paint.look.now.is_some()
             || paint.hears.now != 0
             || paint.says.now.is_some()
+            || !paint.offers.now.is_empty()
+            || paint.zoom.now[0] > 1.0
             || paint.ways.any()
             || paint.moves.is_some()
     }
@@ -980,6 +1003,34 @@ impl Tree {
 
     pub fn hears(&self, id: Id) -> u8 {
         self.known(id).map_or(0, |n| self.paint[n].hears.now)
+    }
+
+    /// What someone can do with a box besides a tap, by name. Not more than 255, and the renderer shows them in this order.
+    pub fn set_offers(&mut self, id: Id, mut names: Vec<String>) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        names.truncate(usize::from(u8::MAX));
+        if self.paint[n].offers.set(names) {
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    /// Lets two fingers make the only child of a box so much larger. It stays as large as they made it.
+    pub fn set_zoom(&mut self, id: Id, most: f32) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        // Also what isn't a number becomes 1.
+        let most = if most > 1.0 { most.min(100.0) } else { 1.0 };
+        let now = self.paint[n].zoom.now[1].min(most);
+        if self.paint[n].zoom.set([most, now]) {
+            self.shown_or_not(id);
+        }
+        Ok(())
     }
 
     pub fn says(&self, id: Id) -> Option<&Says> {
@@ -1274,12 +1325,11 @@ impl Tree {
         let mut sizes = Vec::with_capacity(new.len());
         for _ in 0..new.len() {
             let at = r.at;
-            // The third is the first baseline, which no rule needs yet.
-            let [width, height, _] = <[i32; 3]>::get(r)?;
+            let [width, height, base] = <[i32; 3]>::get(r)?;
             if width < 0 || height < 0 {
                 return r.wrong(at, "a text without a size");
             }
-            sizes.push([width, height]);
+            sizes.push([width, height, base]);
         }
         r.done()?;
         for (id, width, number) in waiting {
@@ -1291,16 +1341,17 @@ impl Tree {
         Ok(())
     }
 
-    fn answer(&mut self, id: Id, width: i32, size: [i32; 2]) {
+    fn answer(&mut self, id: Id, width: i32, size: [i32; 3]) {
         let node = &mut self.nodes[slot(id)];
         if width < 0 {
-            node.own = Some(size);
+            node.own = Some([size[X], size[Y]]);
         } else {
             node.tall = size[Y];
         }
+        node.base = size[2];
     }
 
-    fn remembered(&mut self, question: &[u8]) -> Option<[i32; 2]> {
+    fn remembered(&mut self, question: &[u8]) -> Option<[i32; 3]> {
         if let Some(&size) = self.answers.get(question) {
             return Some(size);
         }
@@ -1309,7 +1360,7 @@ impl Tree {
         Some(size)
     }
 
-    fn remember(&mut self, question: Vec<u8>, size: [i32; 2]) {
+    fn remember(&mut self, question: Vec<u8>, size: [i32; 3]) {
         if self.answers.len() >= REMEMBERED {
             self.older_answers = std::mem::take(&mut self.answers);
         }

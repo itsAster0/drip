@@ -50,6 +50,7 @@ internal class Screen(
     val scrolled = ArrayList<ScrollPart>()
     val flying = ArrayList<ScrollPart>()
     val movers = Movers()
+    val back = BackGesture(movers, events)
 
     /** True while a view moves to another parent, which looks to Android as if it lost the focus. */
     var quiet = false
@@ -165,6 +166,11 @@ internal class Screen(
                 recolour(root)
             }
             LIGHT -> light(change.flag)
+            ZOOM -> (change.value as FloatArray).let { (view as BoxPart).zooms(it[0], it[1]) }
+            OFFERS -> {
+                @Suppress("UNCHECKED_CAST")
+                (view as BoxPart).offers = change.value as List<String>
+            }
             FOCUS -> {
                 focus = node
                 focusAsked = true

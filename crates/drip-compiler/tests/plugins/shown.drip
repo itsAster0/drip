@@ -61,7 +61,7 @@ fn described(kind: ShapeKind) -> text {
     .List(of) => "list of {of}"
     .Map(key, of) => "map of {key} and {of}"
     .Record(fields) => "record {fields.map(of_field).join(", ")}"
-    .Enum(cases) => "enum {cases.map(one => "{one.name}({one.values.map(of_field).join(", ")})").join(", ")}"
+    .Enum(cases) => "enum {cases.map(one => "{one.name}{outside(one.name, one.outside)}({one.values.map(of_field).join(", ")})").join(", ")}"
     .Other => "other"
     _ => "plain"
   }
@@ -70,5 +70,7 @@ fn described(kind: ShapeKind) -> text {
 fn of_field(field: ShapeField) -> text {
   let key = if field.key { "key " } else { "" }
   let default = if let it = field.default { " = {it}" } else { "" }
-  return "{key}{field.name} {field.type}{default}"
+  return "{key}{field.name}{outside(field.name, field.outside)} {field.type}{default}"
 }
+
+fn outside(name: text, other: text) -> text { if name == other { "" } else { " as {other}" } }

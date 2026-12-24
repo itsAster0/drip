@@ -1,0 +1,39 @@
+// A long list with a header for each day, which can be pulled to load it again.
+
+type Row { name: text, day: bool }
+
+state rows = made()
+state busy = false
+state asked = 0
+
+fn made() -> [Row] {
+  var all: [Row] = []
+  for n in 0..5000 {
+    all.push(Row { name: if n % 25 == 0 { "Day {n}" } else { "Class {n}" }, day: n % 25 == 0 })
+  }
+  return all
+}
+
+fn load() {
+  asked += 1
+  busy = true
+  wait(1s)
+  busy = false
+}
+
+screen Home() {
+  column(height: .fill) {
+    text("asked {asked}", .title)
+    pull_to_refresh(busy, load) {
+      list(rows, stays: row => row.day) { row =>
+        if row.day {
+          box(pad: 8, fill: .line, width: .fill) { text(row.name) }
+        } else {
+          box(pad: 16) { text(row.name) }
+        }
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }

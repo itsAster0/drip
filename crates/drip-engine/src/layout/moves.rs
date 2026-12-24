@@ -30,12 +30,14 @@ pub enum Along {
     FingerDown(Id),
     /// How far this scroll is from its left or its top, in pixels.
     Scroll(Id),
+    /// How far the phone's back gesture is, from 0 to 1.
+    Back,
 }
 
 impl Along {
     fn source(self) -> Option<Id> {
         match self {
-            Along::Time(_) => None,
+            Along::Time(_) | Along::Back => None,
             Along::FingerAcross(id) | Along::FingerDown(id) | Along::Scroll(id) => Some(id),
         }
     }
@@ -53,8 +55,8 @@ pub struct Follow {
     pub points: Vec<[f32; 2]>,
 }
 
-/// How large a number of a track can be.
-const MOST: f32 = 1e6;
+/// How large a number of a track can be. As far as a place, because a header in a long list has a track there.
+const MOST: f32 = super::FAR as f32;
 
 fn limited(number: f32) -> f32 {
     if number.is_nan() {
@@ -72,6 +74,7 @@ impl Wire for Follow {
             Along::FingerAcross(id) => (1, id),
             Along::FingerDown(id) => (2, id),
             Along::Scroll(id) => (3, id),
+            Along::Back => (4, 0),
         };
         kind.put(out);
         source.put(out);
@@ -96,6 +99,7 @@ impl Wire for Follow {
             1 => Along::FingerAcross(source),
             2 => Along::FingerDown(source),
             3 => Along::Scroll(source),
+            4 => Along::Back,
             _ => return r.wrong(at, "an unknown way of a track"),
         };
         let again = bool::get(r)?;

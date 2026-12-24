@@ -121,7 +121,7 @@ struct Step {
     file: usize,
     span: Span,
     place: Place,
-    /// The `state` that it uses.
+    /// The `state` or the `let` of a file that it uses.
     state: Option<Id>,
     /// It runs in a `single fn`, for which others can wait.
     single: bool,
@@ -163,6 +163,9 @@ pub(crate) struct Acts {
     units: Vec<Unit>,
     far: HashMap<(Id, Act), usize>,
 }
+
+/// The place of `.Slider` among the cases of `Role`.
+const SLIDER: usize = 8;
 
 /// Every call in a block.
 pub(crate) fn each_call<'t>(block: &'t Block, f: &mut dyn FnMut(&'t Call, Span)) {
@@ -438,6 +441,12 @@ impl<'t> Scan<'_, '_, 't> {
             ExprKind::Decl(id, scope) => {
                 if matches!(self.c.nodes[*id], Node::State(_)) {
                     self.step(Some(Act::Read), None, span, place);
+                    if let Some(step) = self.unit.steps.last_mut() {
+                        step.state = Some(*id);
+                    }
+                }
+                if matches!(self.c.nodes[*id], Node::Let(_)) {
+                    self.step(None, None, span, place);
                     if let Some(step) = self.unit.steps.last_mut() {
                         step.state = Some(*id);
                     }
@@ -881,6 +890,8 @@ impl Checker<'_> {
         self.saved_in_rows();
         self.same_drag();
         self.drawn_by_behaviors();
+        self.pieces();
+        self.only_dragged();
         for id in 0..self.decls.len() {
             let own = Does {
                 pauses: self.does(id, Act::Pause),
@@ -1247,15 +1258,19 @@ impl Checker<'_> {
                     "leave out this call, or put what both need into a plain `fn`",
                 ));
             }
-            if matches!(self.nodes[id], Node::State(_))
-                && let Some(way) = self.way_back(id, |_, step| step.to.or(step.state))
-            {
-                found.push((
-                    way,
-                    "E056",
+            let (message, fix) = match self.nodes[id] {
+                Node::State(_) => (
                     format!("The first value of `{name}` needs `{name}` itself"),
                     "start with a plain value, and set it in an event",
-                ));
+                ),
+                Node::Let(_) => (
+                    format!("The value of `{name}` needs `{name}` itself"),
+                    "work one of them out without the other",
+                ),
+                _ => continue,
+            };
+            if let Some(way) = self.way_back(id, |_, step| step.to.or(step.state)) {
+                found.push((way, "E056", message, fix));
             }
         }
         // Each circle once, and not for each one that is in it.
@@ -1283,7 +1298,7 @@ impl Checker<'_> {
                 Node::State(_) => &unit.steps[..unit.first],
                 _ => &unit.steps[..],
             };
-            let runs = |step: &&Step| matches!(step.place, Place::Here | Place::First);
+            let runs = |step: &&Step| matches!(step.place, Place::Here | Place::First | Place::Let);
             for step in steps.iter().filter(runs) {
                 let Some(to) = next(self, step) else { continue };
                 if from.contains_key(&to) {
@@ -1363,7 +1378,7 @@ impl Checker<'_> {
                     && let Target::Decl(to) = call.to
                     && matches!(self.decls[to].kind, DeclKind::View(_))
                     && !(self.decls[to].file == self.language
-                        && ["tap", "says"].contains(&&*self.decls[to].name))
+                        && ["tap", "tap_at", "says", "action"].contains(&&*self.decls[to].name))
                 {
                     found.push((decl.file, value.span, self.decls[to].name.clone()));
                 }
@@ -1376,6 +1391,87 @@ impl Checker<'_> {
                 span,
                 format!("`{name}` draws something, and a behaviour draws nothing"),
                 "make it a `view`, or draw this in the part that the behaviour is in",
+            );
+        }
+    }
+
+    /// A paragraph is one text, so nothing else has a place in it.
+    fn pieces(&mut self) {
+        let mut found = vec![];
+        for decl in &self.decls {
+            let (DeclKind::View(function) | DeclKind::Screen(function)) = &decl.kind else {
+                continue;
+            };
+            let Some(body) = &function.body else { continue };
+            let own = |to: Id, names: &[&str]| {
+                self.decls[to].file == self.language && names.contains(&&*self.decls[to].name)
+            };
+            each_call(&body.block, &mut |call, _| {
+                let (Target::Decl(to), Some(Some(inside))) = (&call.to, call.inputs.first()) else {
+                    return;
+                };
+                if !own(*to, &["paragraph"]) {
+                    return;
+                }
+                each_expr(Part::Expr(inside), &mut |value| {
+                    let ExprKind::Call(call) = &value.kind else {
+                        return;
+                    };
+                    let name = match &call.to {
+                        Target::Decl(to) if own(*to, &["text", "link"]) => return,
+                        Target::Decl(to) => format!("`{}`", self.decls[*to].name),
+                        _ => "This".into(),
+                    };
+                    if value.ty == Type::View {
+                        found.push((decl.file, value.span, name));
+                    }
+                });
+            });
+        }
+        for (file, span, name) in found {
+            self.error_in(
+                file,
+                "E071",
+                span,
+                format!("{name} doesn't go into a `paragraph`"),
+                "write only `text` and `link` in it, and put this next to it",
+            );
+        }
+    }
+
+    /// Warns about what only a finger that moves can do.
+    fn only_dragged(&mut self) {
+        let mut found = vec![];
+        for decl in &self.decls {
+            let (DeclKind::View(function) | DeclKind::Behavior(function)) = &decl.kind else {
+                continue;
+            };
+            let Some(body) = &function.body else { continue };
+            if self.files[decl.file].from != From::App {
+                continue;
+            }
+            let (mut drag, mut other) = (None, false);
+            each_call(&body.block, &mut |call, span| {
+                let Target::Decl(to) = call.to else { return };
+                if to == self.known.drag {
+                    drag.get_or_insert(span);
+                }
+                // A screen reader and the keyboard move a slider by themselves.
+                let first = call.inputs.first().and_then(Option::as_ref);
+                let slides = matches!(first, Some(Expr { kind: ExprKind::Case { case, .. }, .. }) if *case == SLIDER);
+                let name = &*self.decls[to].name;
+                other |= self.decls[to].file == self.language
+                    && (name == "action" || name == "says" && slides);
+            });
+            found.extend(drag.filter(|_| !other).map(|span| (decl.file, span)));
+        }
+        for (file, span) in found {
+            self.error_in(
+                file,
+                "W07",
+                span,
+                "Only a finger that moves can do this",
+                "name it too, as in `action(\"Remove\") { away() }`, for everyone who can't swipe",
             );
         }
     }

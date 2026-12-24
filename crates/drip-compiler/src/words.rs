@@ -124,6 +124,25 @@ pub fn reserved(text: &str) -> Option<Kind> {
     })
 }
 
+/// The character that `rest` begins with, where `rest` comes after a `\` in a text, and how many bytes of `rest` that takes.
+pub fn escape(rest: &str) -> Option<(char, usize)> {
+    let c = match rest.chars().next()? {
+        c @ ('{' | '"' | '\\') => c,
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'u' => {
+            let digits = rest[1..].strip_prefix('{')?.split_once('}')?.0;
+            let good =
+                (1..=6).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_hexdigit());
+            let code = u32::from_str_radix(digits, 16).ok().filter(|_| good)?;
+            return Some((char::from_u32(code)?, digits.len() + 3));
+        }
+        _ => return None,
+    };
+    Some((c, 1))
+}
+
 /// The length of a time such as `300ms`, in milliseconds.
 pub fn milliseconds(text: &str) -> Option<i64> {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
@@ -341,8 +360,12 @@ impl Splitter<'_> {
                 b'\\' => {
                     let escape = self.at;
                     self.at += 1;
+                    if let Some((_, length)) = self::escape(self.rest()) {
+                        self.at += length;
+                        continue;
+                    }
                     match self.rest().chars().next() {
-                        Some('{' | '"' | '\\' | 'n' | 'r' | 't') => self.at += 1,
+                        Some('u') => self.wrong_number(escape),
                         Some('}') => {
                             self.at += 1;
                             self.error(
@@ -355,7 +378,7 @@ impl Splitter<'_> {
                         Some(c) if c != '\n' && c != '\r' => {
                             self.at += c.len_utf8();
                             let message = format!("`\\{c}` means nothing in a text");
-                            let known = "use `\\{`, `\\\"`, `\\\\`, `\\n`, `\\r` or `\\t`, and `\\\\` for a `\\` itself";
+                            let known = "use `\\{`, `\\\"`, `\\\\`, `\\n`, `\\r`, `\\t` or `\\u{915}`, and `\\\\` for a `\\` itself";
                             self.error(escape, self.at, message, known);
                         }
                         _ => {}
@@ -368,6 +391,36 @@ impl Splitter<'_> {
                 }
                 _ => self.at += self.rest().chars().next().map_or(1, char::len_utf8),
             }
+        }
+    }
+
+    /// `\u` without the number of a character in braces.
+    fn wrong_number(&mut self, escape: usize) {
+        self.at += 1;
+        let hex = |text: &str| text.bytes().take_while(u8::is_ascii_hexdigit).count();
+        let braces = self.byte(0) == b'{';
+        let digits = hex(&self.rest()[usize::from(braces)..]);
+        let ends = braces && self.byte(1 + digits) == b'}';
+        self.at += digits + usize::from(braces) + usize::from(ends);
+        let shown = &self.source[escape..self.at];
+        let fix = "write its number with 1 to 6 digits from 0 to F, as in `\\u{915}`";
+        if ends && digits > 0 {
+            let message = format!("No character has the number in `{shown}`");
+            self.error(escape, self.at, message, fix);
+            return;
+        }
+        // As other languages write it.
+        let four = self
+            .source
+            .get(escape + 2..escape + 6)
+            .filter(|it| !braces && hex(it) == 4);
+        let right = four.map(|it| format!("\\u{{{it}}}"));
+        let right = right.filter(|it| self::escape(&it[1..]).is_some());
+        let message = "The number of a character goes between braces";
+        let error = self.error(escape, self.at, message, fix);
+        if let Some(right) = right {
+            let end = escape + 6;
+            error.edit(Span { start: escape, end }, right);
         }
     }
 

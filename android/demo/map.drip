@@ -1,0 +1,28 @@
+// Two fingers make a map larger, stars can be tapped, and a price stands on one line with its currency.
+
+state stars = 0
+state taps = 0
+
+screen Home() {
+  column(height: .fill, gap: 12, pad: 16) {
+    row(align: .baseline, gap: 6) {
+      text("249", .title)
+      text("rupees", .small)
+      button("Buy") { taps += 1 }
+    }
+    box(width: 200, height: 48, fill: .line) {
+      says(.None, "Stars")
+      tap_at { spot => stars = ceil(5 * spot.x / spot.width) }
+    }
+    text("{stars} stars, {taps} taps")
+    zoom(most: 4) {
+      column(height: .fill, justify: .between) {
+        row(justify: .between) { button("North west") { taps += 1 }  text("North east") }
+        row(justify: .center) { text("The middle") }
+        row(justify: .between) { text("South west")  text("South east") }
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }

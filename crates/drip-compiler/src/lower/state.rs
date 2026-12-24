@@ -15,7 +15,10 @@ impl<'t> Lower<'t> {
                     let effect_name = self.effect_name(*effect, *at);
                     let ty = self.sent(*effect, *at).clone();
                     let ty = self.types.means(&ty, &mut vec![]);
-                    let name = if self.is_language(*effect, "Window") {
+                    let name = if ["Window", "Lock"]
+                        .iter()
+                        .any(|it| self.is_language(*effect, it))
+                    {
                         // The engine looks for it.
                         effect_name
                     } else {
@@ -31,6 +34,7 @@ impl<'t> Lower<'t> {
                 // It says so when it's made.
                 _ => self.function(Key::On(id)),
             },
+            DeclKind::Let(_) => self.function(Key::Let(id)),
             DeclKind::Screen(_) | DeclKind::View(_) => {
                 self.dress();
                 self.view_start(id, &[].into()).0
@@ -63,6 +67,7 @@ impl<'t> Lower<'t> {
             DeclKind::Fn(function) if function.inputs.is_empty() => {
                 format!("run {}", self.types.path(id))
             }
+            DeclKind::Let(_) => format!("run {}", self.types.path(id)),
             _ => return None,
         };
         let func = self.function(Key::Run(id, 0));
@@ -124,6 +129,12 @@ impl<'t> Lower<'t> {
                     self.call_function(func, scope, &result)
                 };
                 self.packed(slots, &result)
+            }
+            DeclKind::Let(value) => {
+                let ty = self.ty(&value.ty);
+                let func = self.function(Key::Let(decl));
+                let slots = self.call_function(func, vec![], &ty);
+                if self.is_plain(&ty) { slots } else { vec![] }
             }
             _ => {
                 let func = self.function(Key::Test(decl, part));
@@ -392,7 +403,9 @@ impl<'t> Lower<'t> {
         };
         match state {
             Hidden::Own(id) => match &self.app.decls[*id].kind {
-                DeclKind::State { value, .. } | DeclKind::Word(value) => value.ty.clone(),
+                DeclKind::State { value, .. } | DeclKind::Word(value) | DeclKind::Let(value) => {
+                    value.ty.clone()
+                }
                 _ => Type::Nil,
             },
             Hidden::Last(id) => match &self.app.decls[*id].kind {
@@ -428,6 +441,11 @@ impl<'t> Lower<'t> {
         // Whoever uses a state also needs these.
         let first = self.function(Key::First(state.clone()));
         let (name, scope) = match state {
+            // A new version of the app keeps the value and the records in it, as long as it would make the same ones.
+            Hidden::Own(id) if matches!(self.app.decls[*id].kind, DeclKind::Let(_)) => {
+                let mark = self.app.lets.get(id).map_or(0, |it| it.mark);
+                (format!("{} {mark:x}", self.types.path(*id)), None)
+            }
             Hidden::Own(id) => (self.types.path(*id), self.app.decls[*id].scope),
             Hidden::Last(id) => {
                 let name = match self.app.decls[*id].kind {
@@ -558,8 +576,10 @@ impl<'t> Lower<'t> {
                     self.default(&value.body, *decl, &[].into(), &ty)
                 }
                 // Worked out once, so that it's the same record everywhere.
-                DeclKind::Word(value) => self.default(&value.body, *decl, &[].into(), &ty),
-                _ => unreachable!("only a `state` or a word is one"),
+                DeclKind::Word(value) | DeclKind::Let(value) => {
+                    self.default(&value.body, *decl, &[].into(), &ty)
+                }
+                _ => unreachable!("only a `state`, a `let` or a word is one"),
             },
             Hidden::Last(decl) => self.last_value(*decl, &ty),
             Hidden::Older(_, ty) => {
@@ -807,6 +827,7 @@ impl<'t> Lower<'t> {
 
     /// The effect with all of its parts, or only this one. A view has only itself.
     pub(super) fn has(&self, id: Id, part: Option<usize>) -> bool {
+        self.by_build.set(true);
         let DeclKind::Effect { calls, .. } = &self.app.decls[id].kind else {
             return (self.has)(id, 0);
         };
@@ -1036,6 +1057,10 @@ impl<'t> Lower<'t> {
         if self.is_language(id, "wait") && !self.test {
             let time = self.in_order(&call.inputs, &[Type::Int]).concat();
             return Some((self.ask("wait".into(), time, &Type::Nil), Type::Nil));
+        }
+        if self.is_language(id, "lock_take") {
+            let name = self.in_order(&call.inputs, &[Type::Text]).concat();
+            return Some((self.ask("lock.take".into(), name, &Type::Bool), Type::Bool));
         }
         None
     }

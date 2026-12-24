@@ -211,13 +211,7 @@ impl<'a> Checker<'a> {
                 }
                 let mut given = given;
                 if self.maker_of(id).is_some() && self.takes_private(id, &given.of) {
-                    given.result = match given.result {
-                        Type::OrError(of, kind) => {
-                            Type::OrError(Rc::new(Type::private((*of).clone())), kind)
-                        }
-                        Type::Nil => Type::Nil,
-                        ty => Type::private(ty),
-                    };
+                    given.result = private_result(given.result);
                 }
                 if id == self.known.tr {
                     self.tr(&given.inputs, span);
@@ -947,8 +941,8 @@ impl<'a> Checker<'a> {
             inner => inner.clone(),
         };
         let mut given = self.apply(&sig, Some(value), args, block, hint, span);
-        if private && given.result != Type::Nil {
-            given.result = Type::private(given.result);
+        if private {
+            given.result = private_result(given.result);
         }
         call(Target::Decl(id), given, None, span)
     }
@@ -2056,6 +2050,7 @@ fn unnamed(ty: Type) -> Input {
         name: String::new(),
         span: Span::default(),
         ty,
+        outside: None,
         has_default: false,
         default: std::cell::OnceCell::new(),
     }
@@ -2124,4 +2119,13 @@ fn is_late(arg: Arg) -> bool {
 fn is_secret(text: &Expr) -> bool {
     let secret = |piece: &Piece| matches!(piece, Piece::Value(value) if value.ty.open().1);
     matches!(&text.kind, ExprKind::Text(pieces) if pieces.iter().any(secret))
+}
+
+/// What a call gives when something private went in. Whether it failed isn't private.
+fn private_result(ty: Type) -> Type {
+    match ty {
+        Type::OrError(of, kind) => Type::OrError(Rc::new(Type::private((*of).clone())), kind),
+        Type::Nil => Type::Nil,
+        ty => Type::private(ty),
+    }
 }

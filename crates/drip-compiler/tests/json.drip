@@ -4,8 +4,8 @@ use json
 
 type Id = new text
 type Room = new int
-enum Day { Monday, Sunday }
-enum Standing { Fine, AtRisk(days: int, why: text), In(Mark) }
+enum Day { Monday as "monday", Sunday }
+enum Standing { Fine as "it's \"fine\"", AtRisk(days: int, why: text) as "at_risk", In(Mark) }
 
 let most = 3
 
@@ -13,11 +13,11 @@ type Mark {
   key id: Id
   grade: num
   count: int = most
-  note: text? = "none"
+  note: text? as "\{a} \"note\" \\" = "none"
   other: text?
   days: [Day: [bool]]
   rooms: [Room: text]
-  week: duration
+  week: duration as "weekLength"
   standing: Standing
   inside: [Mark]
 }

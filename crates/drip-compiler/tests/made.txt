@@ -38,17 +38,17 @@ use shown
 use school
 type Id = new int
 type Page<T> { items: [T], next: text? }
-type Mark { key id: Id, name: text = "no \{name}", page: Page<Id>, run: () -> nil }
+type Mark { key id: Id as "_id", name: text as "full name" = "no \{name}", page: Page<Id>, run: () -> nil }
 fn main() -> text {
   let mark: Mark? = nil
   let school: school.School? = nil
   return "{shown.made_of(mark)} / {shown.made_of(school)}"
 }
 >>> school
-pub enum Day { Monday, Free(why: text, int) }
+pub enum Day { Monday as "monday", Free(why: text, int) as "is_free" }
 pub type School { days: [Day], open: [text: School], best: School?, size: num = 1.5, since: time, week: duration = 7d }
 --- gives
-"app.Mark?: maybe app.Mark; app.Mark: record key id app.Id, name text = 'no {name}', page app.Page<app.Id>, run () -> nil; app.Id: new int; text: plain; app.Page<app.Id>: record items [app.Id], next text?; () -> nil: other; int: plain; [app.Id]: list of app.Id; text?: maybe text / school.School?: maybe school.School; school.School: record days [school.Day], open [text: school.School], best school.School?, size num = 1.5, since time, week duration = 7d; [school.Day]: list of school.Day; [text: school.School]: map of text and school.School; num: plain; time: plain; duration: plain; school.Day: enum Monday(), Free(why text,  int); text: plain; int: plain"
+"app.Mark?: maybe app.Mark; app.Mark: record key id as _id app.Id, name as full name text = 'no {name}', page app.Page<app.Id>, run () -> nil; app.Id: new int; text: plain; app.Page<app.Id>: record items [app.Id], next text?; () -> nil: other; int: plain; [app.Id]: list of app.Id; text?: maybe text / school.School?: maybe school.School; school.School: record days [school.Day], open [text: school.School], best school.School?, size num = 1.5, since time, week duration = 7d; [school.Day]: list of school.Day; [text: school.School]: map of text and school.School; num: plain; time: plain; duration: plain; school.Day: enum Monday as monday(), Free as is_free(why text,  int); text: plain; int: plain"
 
 === A `T` of the function around it keeps what it was
 use some

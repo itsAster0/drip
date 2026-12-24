@@ -1113,18 +1113,17 @@ fn calls_together(value: &Expr) -> bool {
 
 fn unescape(raw: &str) -> String {
     let mut out = String::new();
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        out.push(match c {
-            '\\' => match chars.next() {
-                Some('n') => '\n',
-                Some('r') => '\r',
-                Some('t') => '\t',
-                Some(c) => c,
-                None => '\\',
-            },
-            c => c,
-        });
+    let mut parts = raw.split('\\');
+    out += parts.next().unwrap_or_default();
+    let mut rest = &raw[out.len()..];
+    while let Some(after) = rest.strip_prefix('\\') {
+        // One that means nothing is a mistake already, and stands for itself here.
+        let (c, length) = crate::words::escape(after).unwrap_or(('\\', 0));
+        out.push(c);
+        let plain = &after[length..];
+        let end = plain.find('\\').unwrap_or(plain.len());
+        out += &plain[..end];
+        rest = &plain[end..];
     }
     out
 }

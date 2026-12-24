@@ -50,6 +50,8 @@ the end, each a `u8` and its values:
 | 19 | `follow` | node, count `u8`, that many follows | Values of a `box` that change by themselves or with a finger. All of them, so 0 ends it. See [what moves without the engine](#what-moves-without-the-engine) |
 | 20 | `rest` | node, count `u16`, that many places `f32`, place `u16` | Where a `box` that hears a drag, or a `scroll`, comes to rest, and the number of the place where it is |
 | 21 | `light` | light `bool` | Whether the page is light. The letters in the phone's own bars are dark then. It has nothing to do with one node |
+| 22 | `offers` | node, count `u8`, that many names | What else can be done with a `box`, for whoever can't swipe. See [another way](#another-way-than-a-swipe) |
+| 23 | `zoom` | node, most `f32`, now `f32` | How much larger two fingers can make the only child of a `box`, and how much larger it is. Both from 1 to 100, and a most of 1 ends it |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`. Children are drawn in order, the last on top.
 A box doesn't cut off its children unless its look says so. A scroll always does.
@@ -62,10 +64,11 @@ off `bool`. Then `pressed` `bool`: when 1, the opacity, scale and fill while a f
 without asking the engine.
 
 **Paragraph**: a style, align `u8` (0 start, 1 centre, 2 end), lines `u16` (0 is no limit, and a cut-off end shows `…`), and a
-count `u16` of pieces. A piece is a text and a style. The first style is for an empty text.
+count `u16` of pieces. A piece is a text, a style and a link `u16`: 0 is none, and a tap on another one sends its number. Pieces next to each other
+with the same number are one link. The first style is for an empty text.
 
 **Style**: font text (empty is the phone's own), size `f32`, weight `u16`, slanted `bool`, line height `f32` (0 is the font's
-own), space between letters `f32`, colour, bits `u8` (1 underline, 2 strike through).
+own), space between letters `f32`, colour, colour behind the letters, bits `u8` (1 underline, 2 strike through).
 
 **Shape**: 1 line (4 × `f32`), 2 rectangle (4 × `f32`, corner `f32`), 3 circle (3 × `f32`), 4 path (a count `u32` of steps: 0 move
 2 × `f32`, 1 line 2, 2 curve 6, 3 close). Each starts with its kind `u8` and ends with fill colour, line colour, line width `f32`
@@ -110,7 +113,7 @@ One block for each event. It starts with a `u8`:
 
 | Nr | Event | Values |
 |---|---|---|
-| 1 | `tap` | node |
+| 1 | `tap` | node, x, y `f32` from the left and the top of the box. The middle when it came from a keyboard or a screen reader |
 | 2 | `long` | node |
 | 3 | `drag` | node, state `u8` (0 begins, 1 moves, 2 ends, 3 taken away), x, y `f32` since it began, speed x, y `f32` in pixels a second |
 | 4 | `scrolled` | node, x, y `i32`. At most once for each frame |
@@ -121,6 +124,11 @@ One block for each event. It starts with a `u8`:
 | 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool`. What lies on the window goes on behind the free edges and the keyboard, and the engine keeps what is inside clear of them |
 | 10 | `pictured` | node, width, height `i32`. An image is ready. 0 and 0 is a failure |
 | 11 | `rests` | node, place `u16`. A finger has let go, and the part goes to this place |
+| 12 | `link` | node, link `u16`. A tap on a link in a text |
+| 13 | `offer` | node, which `u8`. One of the names of `offers`, where the first is 0 |
+| 14 | `backs` | on `bool`, from the right `bool`. The phone's back gesture begins, or was given up and the page is in its place again. `back` comes when the user goes through with it |
+| 15 | `arrives` | node. A box that a finger let go of has come all the way to its place |
+| 16 | `zoomed` | node, scale `f32`. What is in a box with `zoom` is so much larger now, and rests |
 
 ## Lists
 
@@ -144,7 +152,7 @@ the place on the way `f32` and the value there `f32`.
 | 1 | Scale | 1 | How far a finger has moved a `box` to the right, and where that box rests | Node |
 | 2 | Pixels to the right | 2 | The same down | Node |
 | 3 | Pixels down | 3 | How far a `scroll` is from its left or its top | Node |
-| 4 | Degrees, clockwise | | | |
+| 4 | Degrees, clockwise | 4 | How far the back gesture is, from 0 to 1 | 0 |
 
 - Between two points it goes straight, and outside it stays at the last one. With `again` it begins at the first point after the last. Without any
   point the value is the way itself, so a sheet that is moved by a finger needs no points. A time needs at least one.
@@ -153,6 +161,7 @@ the place on the way `f32` and the value there `f32`.
   tracks are used once, and the longest has 65 points, which is half a kilobyte.
 - A `follow` comes after all that is made in the same block, so a header can follow a list below it. When what it follows leaves the screen, the
   engine sends the ones that are left.
+- **What follows the scroll that it's in lies over the others there**, for the eye and for a finger. That is a header that stays at the top of a list.
 - With "remove animations" a time is at its last point at once, or stays at the first one when it repeats. What follows a finger goes on.
 
 **Coming to rest.** When the finger lets go, the renderer takes the next place in its way, or the closest one when it's slow. It goes there by a spring
@@ -165,6 +174,55 @@ finger can't pull it past the first or the last one.
   isn't all the way open goes there first.
 
 A box with places says in `drag` where it is, and one without says how far the finger went. Only the first can begin somewhere else than at 0.
+
+## The back gesture
+
+From Android 14 on the page follows the finger that comes in from the edge, and the one below can be seen.
+
+1. The renderer sends `backs`. The engine draws the page below, under the other one, and lets that one follow the gesture: to nine tenths of its size and a little
+   aside. That is a `follow` along 4, so no frame waits for the engine.
+2. When the user gives up, the renderer brings the page back by a spring, and then sends `backs` again. The page below goes, and keeps its state.
+3. When the user goes through with it, `back` comes as ever. The page fades from where it is, and the one below is there already.
+
+- **A page that is only seen this way starts no fetch**, because it's still under another one.
+- What lies over a page, such as a dialog, just closes. On the last page nothing follows: Android shows its home below only
+  for an app that never hears of a back.
+- Before Android 14, and for a back by a key, there is only `back`.
+
+**`arrives` is the only end of a motion that is sent.** How long all others take is known to the [engine's own clock](views.md#coming-going-and-changing). Only a part that a
+finger let go of moves by a spring that begins with the speed of that finger.
+
+## Zoom
+
+The renderer does it alone. The engine only keeps the last scale, for a renderer that starts anew.
+
+- Two fingers scale what is between them, and so do two quick taps, to 2.5 times and back. The wheel does with the control key. Then one finger moves it, up to its
+  edges, and throws it.
+- **At an edge, a scroll or a pager around it goes on**, so a larger picture doesn't hold anyone.
+- Everything in it can be tapped at its new place, and a screen reader finds it there. Letters stay sharp, and pictures get more pixels when it rests.
+- **It's a box and not a property of `scroll`**, as planned first. A scroll goes one way, and a larger page goes both ways. A box works in a pager and in a page that
+  scrolls too.
+
+## Links in a text
+
+- A tap up to 12 units next to a link counts, because letters are smaller than a finger. A tap further away goes to the part around the text.
+- While a finger is on a link, and when the keyboard is at it, its colour lies behind it.
+- The Tab key stops at each link, and Enter follows it.
+- A screen reader reads the text as a whole and lists its links, as in a page of the web. A box that speaks for what is in it leaves a text with links
+  out, because that has a stop of its own.
+
+## Another way than a swipe
+
+Some people can't swipe, and a screen reader takes the finger for itself. `offers` gives a box names for what a swipe does.
+
+| Who | Finds them |
+|---|---|
+| A finger or a mouse | In a menu, after a long press or with the other button |
+| The keyboard | In the same menu, with the menu key or shift and F10. Enter opens it too when the box takes no tap. The Tab key stops there |
+| A screen reader | In its own menu of actions |
+
+- **The menu is Android's own**, so that it looks as in other apps and works with everything above.
+- They are a change of their own and not in `says`, because few boxes have any, and one can have them without any role.
 
 ## A mouse and a keyboard
 
@@ -256,23 +314,13 @@ What the phone does, on Android in [Languages.kt](../android/engine/Languages.kt
 texts do. The next start knows it before the first frame. Only the very first start can show one frame in the direction of the phone, when that
 is another one. An app without translations never asks, and goes by the phone.
 
-## Still missing for version 1
+## What needs no bytes of its own
 
-Decided on 23 December 2026, from a list of the owner's and from [what Mate needed](plan.md#11-a-real-screen). Built in step 9 of the
-[plan](plan.md), unless it says 7. The bytes are drafts.
-
-| What | Bytes | Why this way |
-|---|---|---|
-| Zoom | `scroll`: the largest scale. Event: node and scale | Two fingers, or two quick taps. The renderer does it alone, and draws sharply again when it rests |
-| Links in a text | Piece: a number, 0 is none. Event: node and number | A screen reader lists them too |
-| A colour behind a piece | Style: one more colour | What was found in a search |
-| Another way than a swipe | `says`: a count and that many names. Event: node and number | A behaviour names what it does, and the build asks for it |
-
-**Needs nothing new here**
+From a list of the owner's of 23 December 2026, and from [what Mate needed](plan.md#11-a-real-screen). All that needed bytes is built.
 
 - **Headers that stay at the top of a list** are a track: the header moves with the scroll from its own place to the next header's. The
-  engine knows both places. So it's never a frame late.
-- **Pull to refresh** is a drag that begins where the list ends, a track and a place to rest. It's a behaviour in Drip, in step 7.
+  engine knows both places. So it's never a frame late. [How to write one](views.md#lists-and-pages).
+- **Pull to refresh** is a drag that begins where the list ends, a track and a place to rest. It's a [view in Drip](views.md#lists-and-pages).
 - **Stretching at the end of a list** and **a scroll in a scroll** work already.
 - **Text on a chart** is a `text` with `move` over a `canvas`, both in a `stack`. The engine measures it, and a screen reader finds it.
 - **Copying a room number** is a long press and an effect of a small plugin for the clipboard.

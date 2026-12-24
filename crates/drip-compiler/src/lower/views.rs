@@ -6,9 +6,33 @@ use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 21] = [
-    "themed", "box", "text", "column", "row", "stack", "card", "space", "button", "input", "list",
-    "tap", "scroll", "grid", "icon", "says", "above", "phone", "swipe", "pages", "image",
+const PARTS: [&str; 26] = [
+    "paragraph",
+    "link",
+    "action",
+    "themed",
+    "box",
+    "text",
+    "column",
+    "row",
+    "stack",
+    "card",
+    "space",
+    "button",
+    "input",
+    "list",
+    "tap",
+    "tap_at",
+    "scroll",
+    "grid",
+    "icon",
+    "says",
+    "above",
+    "phone",
+    "swipe",
+    "pages",
+    "zooms",
+    "image",
 ];
 
 /// What a `state` of a view keeps.
@@ -153,17 +177,26 @@ impl<'t> Lower<'t> {
                     // Only the parts next to it matter, so it can be a short number, which the module has room for in the code.
                     let site = number_of(&format!("{path} {name} {count}")) & 0x7fff_ffff;
                     sites.insert(value.span, site);
-                    let private = |it: &Expr| {
+                    let is_private = |it: &Expr| {
                         let plain = self.app.plain.contains(&(file, it.span));
                         matches!(it.ty, Type::Private(_)) && !plain
                     };
+                    let mut private = call.inputs.iter().flatten().any(is_private);
+                    if matches!(call.to, Target::Decl(id) if self.is_language(id, "paragraph")) {
+                        // Its pieces are one text.
+                        each_expr(Part::Expr(value), &mut |it| {
+                            if let ExprKind::Call(piece) = &it.kind {
+                                private |= piece.inputs.iter().flatten().any(is_private);
+                            }
+                        });
+                    }
                     let drawn = Drawn {
                         place: Place {
                             file,
                             span: value.span,
                             site: 0,
                         },
-                        private: call.inputs.iter().flatten().any(private),
+                        private,
                     };
                     parts.push((site, drawn));
                 });
@@ -246,8 +279,9 @@ impl<'t> Lower<'t> {
         let body = function.inputs.iter().position(|it| it.ty == Type::View);
         // Goes as a number, which the engine finds again in what follows it.
         let scroll = matches!(name, "list" | "scroll").then_some(1);
+        let stays = (name == "list").then_some(2);
         let inputs: Vec<usize> = (0..types.len())
-            .filter(|&at| Some(at) != body && Some(at) != scroll)
+            .filter(|&at| ![body, scroll, stays].contains(&Some(at)))
             .collect();
         let site = self.site(span);
         let look = match &call.look {
@@ -270,6 +304,11 @@ impl<'t> Lower<'t> {
                 },
             });
         }
+        if name == "tap_at" {
+            let ty = self.types.means(&types[0], &mut vec![]);
+            let start = self.text_of(&format!("call {ty}"));
+            values.push(vec![start]);
+        }
         if name == "phone" {
             // Two plugins can have a class with the same name.
             let class = call.inputs.first().and_then(Option::as_ref);
@@ -283,9 +322,9 @@ impl<'t> Lower<'t> {
             self.phones.push((class, place, self.f.place));
         }
         let mut from = vec![site, look];
-        from.extend(values.concat());
+        from.extend(values.iter().flatten());
         if name == "list" {
-            let ty = self.types.means(&types[2], &mut vec![]);
+            let ty = self.types.means(&types[3], &mut vec![]);
             from.push(self.text_of(&format!("call {ty}")));
         }
         if let Some(at) = scroll {
@@ -294,6 +333,16 @@ impl<'t> Lower<'t> {
                 _ => self.zeros(&types[at]),
             };
             from.extend(self.call_language("scroll_number", &[], slots, &Type::Int));
+        }
+        if let Some(at) = stays {
+            from.extend(match call.inputs.get(at) {
+                Some(Some(which)) => {
+                    let mut slots = values[0].clone();
+                    slots.extend(self.expr_as(which, &types[at]));
+                    self.call_language("stays_words", &of, slots, &Type::Text)
+                }
+                _ => vec![self.text_of("")],
+            });
         }
         if name == "input" {
             // The engine can't see that `nothing` does nothing.

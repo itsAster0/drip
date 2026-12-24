@@ -828,6 +828,18 @@ impl Place<'_> {
                 self.holds_texts(a)?;
                 self.all(&[b, c], Text)
             }
+            Op::CharT => {
+                self.is(a, Text)?;
+                self.is(b, Int)
+            }
+            Op::CodesT => {
+                need(self.m.types[usize::from(self.list(a)?)] == Int, WRONG)?;
+                self.is(b, Text)
+            }
+            Op::ReadN => {
+                self.is(a, Num)?;
+                self.is(b, Text)
+            }
         }
     }
 }
@@ -871,9 +883,10 @@ mod tests {
     const ASKED: u8 = 25;
     /// Two times a Bool, then two times an Int.
     const BOTH: u8 = 28;
-    const FROM: u8 = 32;
+    const INTS: u8 = 32;
+    const FROM: u8 = 33;
     /// The last one, an Int like `FROM`.
-    const TO: u8 = 33;
+    const TO: u8 = 34;
 
     const JUMP: &str = "a jump doesn't go forward to an instruction";
     const LOOP: &str = "a loop doesn't go back to an instruction";
@@ -911,13 +924,14 @@ mod tests {
             ins(Op::Bool, BOTH + 1, 0, 0, 0),
             ins(Op::Int, BOTH + 2, 0, 0, 0),
             ins(Op::Int, BOTH + 3, 0, 0, 0),
+            ins(Op::NewL, INTS, 0, 0, 0),
             ins(Op::Int, FROM, 0, 0, 0),
             ins(Op::Int, TO, 0, 0, 0),
         ]
     }
 
     /// The place of the instruction in `with`, and the one after it, which is the last.
-    const AT: usize = 32;
+    const AT: usize = 33;
     const HERE: i32 = AT as i32;
     const NEXT: i32 = HERE + 1;
 
@@ -940,6 +954,7 @@ mod tests {
                 Type::Opt(4),
                 Type::Scope(1),
                 Type::Scope(2),
+                Type::List(0),
             ],
             records: vec![record(vec![0, 3]), record(vec![3, 0])],
             scopes: vec![
@@ -984,7 +999,7 @@ mod tests {
                     results: vec![3],
                     regs: vec![
                         4, 5, 0, 3, 1, 2, 4, 5, 6, 7, 8, 0, 9, 10, 1, 0, 3, 4, 11, 12, 2, 12, 12,
-                        11, 3, 2, 3, 3, 2, 2, 0, 0, 0, 0,
+                        11, 3, 2, 3, 3, 2, 2, 0, 0, 13, 0, 0,
                     ],
                     code,
                     pauses: true,
@@ -1125,6 +1140,9 @@ mod tests {
             (ins(Op::FindT, INT, TEXT, TEXT, 0), "abc"),
             (ins(Op::CutT, TEXT, TEXT, FROM, 0), "abc"),
             (ins(Op::SplitT, LIST, TEXT, TEXT, 0), "abc"),
+            (ins(Op::CharT, TEXT, INT, 0, 0), "ab"),
+            (ins(Op::CodesT, INTS, TEXT, 0, 0), "ab"),
+            (ins(Op::ReadN, NUM, TEXT, 0, 0), "ab"),
             (ins(Op::GetS, TEXT, ACCOUNT, 0, 0), "ab"),
             (ins(Op::SetS, TEXT, ACCOUNT, 0, 0), "ab"),
             (ins(Op::KeyS, INT, ACCOUNT, 0, 1), "ab"),
@@ -1303,6 +1321,7 @@ mod tests {
             why(with(ins(Op::SplitT, RECS, TEXT, TEXT, 0))),
             "a list isn't of texts"
         );
+        assert_eq!(why(with(ins(Op::CodesT, LIST, TEXT, 0, 0))), WRONG);
         // The end of a cut is in the register after c.
         assert_eq!(why(with(ins(Op::CutT, TEXT, TEXT, INT, 0))), WRONG);
         assert_eq!(
@@ -1673,8 +1692,8 @@ mod tests {
     #[test]
     fn effects_have_known_types_and_at_most_8_results() {
         let unknown = Some("an effect has an unknown type");
-        assert_eq!(wrong(|m| m.effects[0].inputs = vec![0, 13]), unknown);
-        assert_eq!(wrong(|m| m.effects[0].results = vec![13]), unknown);
+        assert_eq!(wrong(|m| m.effects[0].inputs = vec![0, 14]), unknown);
+        assert_eq!(wrong(|m| m.effects[0].results = vec![14]), unknown);
         assert_eq!(wrong(|m| m.effects[0].results = vec![0; 8]), None);
         assert_eq!(
             wrong(|m| m.effects[0].results = vec![0; 9]),

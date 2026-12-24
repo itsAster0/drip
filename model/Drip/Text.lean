@@ -21,4 +21,11 @@ def splitText (text part : String) : Array String :=
 /-- The characters from place `x` up to, but not with, place `y`. -/
 def cutText (text : String) (x y : Nat) : String := String.ofList ((text.toList.drop x).take (y - x))
 
+/-- The character with this number. -/
+def charText (n : Int64) : Option String :=
+  if 0 ≤ n ∧ n.toNatClampNeg.isValidChar then some (String.singleton (Char.ofNat n.toNatClampNeg)) else none
+
+/-- The number of each character. -/
+def codesOf (text : String) : Array Int64 := (text.toList.map (Int64.ofNat ·.toNat)).toArray
+
 end Drip
