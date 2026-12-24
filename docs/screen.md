@@ -19,6 +19,8 @@ says what the user did. Both sides use it, but only for screens made in Rust. It
   work out anything, so the engine moves a number to its limit first, and a colour or motion that no table has becomes none.
 - The engine has a thread of its own. `present` and `deliver` never wait for the other side. `measure` is called on the
   engine's thread and answers at once.
+- **One exception:** when the phone itself stood still for a moment, a fling can jump further than a list has rows. Then the renderer waits for the next
+  block before it draws, for at most 16 ms, because a hole is worse than a frame that is a little late.
 
 ## `present`: what changed
 

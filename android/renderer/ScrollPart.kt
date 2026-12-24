@@ -136,6 +136,21 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         node?.let { screen.events.scrolled(it, scrollX, scrollY) }
     }
 
+    /** Whether a part of what should be seen has nothing in it, because the engine hasn't made those rows yet. */
+    fun hasHole(): Boolean {
+        if (childCount == 0) return false
+        var first = Int.MAX_VALUE
+        var last = 0
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            first = minOf(first, if (across) child.left else child.top)
+            last = maxOf(last, if (across) child.right else child.bottom)
+        }
+        // Space around the content isn't a hole. Rows that are missing leave out far more than that.
+        val some = length / 4
+        return first > offset && first > some || last < offset + length && (if (across) insideWidth else insideHeight) - last > some
+    }
+
     /** How far [goBy] has moved the page since [scroller] began. */
     private var carried = 0
 
