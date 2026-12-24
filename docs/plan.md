@@ -130,7 +130,7 @@ what to write.
 - [x] The checker refuses `1 + fail("x")`, and `v == nil` works for every `T?`, also without `Equal`
 - [x] Every example in the docs is checked by the tests, and run when it uses no screens. `drip docs`
 - [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
-  The starters of the four that need no screens, state or effects are made, with hidden tests
+  Starters, hidden tests and [the scripts for a try](../trials/tasks/checks.md) are made. Nobody has tried them yet
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [x] A bug such as a place outside a list shows its line, and the lines of the functions on the way there. For a release,
       [`drip bug`](release.md#the-line-of-a-bug) reads them from a file that stays with the developer

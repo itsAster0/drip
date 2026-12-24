@@ -1,0 +1,18 @@
+--- a/cards.drip
++++ b/cards.drip
+@@ -20,5 +20,5 @@
+ 
+ /// The teacher's name as the college writes it out.
+-fn teacher_name(course: Course) -> text { names(course.teacher_id).value ?? "" }
++fn teacher_name(course: Course) -> text { names(course.teacher_id).value ?? course.teacher }
+ 
+ pub fn percent(course: Course) -> int {
+@@ -70,2 +70,8 @@
+   check(percent(course) == 0)
+ }
++
++test "the name is there before the answer" {
++  answer(Staff.full_name, "Dr. Asha Rao", after: 1s)
++  open(Cards())
++  check(shows("RAO A"))
++}

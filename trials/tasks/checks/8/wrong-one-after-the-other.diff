@@ -1,0 +1,35 @@
+--- a/grades.drip
++++ b/grades.drip
+@@ -46,8 +46,13 @@
+ }
+ 
++single fn load(term: Term) -> [Grade]! in Account {
++  let found = fetch_grades(number, term) else fail
++  return found
++}
++
+ fn choose(term: Term) in Account {
+   chosen = term
+   problem = ""
+-  grades = fetch_grades(number, term) else err {
++  grades = load(term) else err {
+     problem = err.message
+     return
+@@ -100,2 +105,17 @@
+   check(shows("Classes at /7/classes/Fall"))
+ }
++
++fn late(url: text) -> http.Page! {
++  wait(if url.has("Fall") { 2s } else { 1s })
++  return http.Page { body: "Algebra;{if url.has("Fall") { "F" } else { "W" }}", status: 200 }
++}
++
++test "a late answer for Fall" {
++  Account.open("7")
++  answer(Http.get, late)
++  open(Grades())
++  press("Fall")
++  press("Winter")
++  Clock.move(3s)
++  check(shows("Algebra: W"))
++}

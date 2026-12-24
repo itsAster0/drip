@@ -226,6 +226,13 @@ fn show_failed(app: &App, place: Spot, why: &Why) {
             show_at(app, place, "This is false");
             println!("  Left:  {left}");
             println!("  Right: {right}");
+            // Two values that look the same differ only when there is a record in them.
+            let code = &app.files[place.file].text[place.span.start..place.span.end];
+            if left == right && left.contains('{') && code.contains(" == ") {
+                println!(
+                    "  These are different records with the same fields. `==` asks if it is the same record"
+                );
+            }
         }
     }
 }

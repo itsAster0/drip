@@ -43,7 +43,7 @@ test "old stops are fetched again" {
 | Call | What it does |
 |---|---|
 | `check(a == b)` | Fails the test when it's false |
-| `answer(f, value)` | What `f` gives back in this test. For effects, and for any function that may pause. With `fail("why")` it fails |
+| `answer(f, value)` | What `f` gives back in this test. Only in the `test` itself, not in a function it calls. For effects, and for any function that may pause. With `fail("why")` it fails |
 | `answer(f, value, after: 2s)` | Answers later. Calls that wait already keep the answer they had |
 | `event { like(card) }` | Runs the block as a tap does, as an event of its own. Gives `true` when it came to its end |
 | `open(Stops())` | Opens a screen, 400 units wide. `resize(600)` makes the window `wide` |

@@ -1,0 +1,69 @@
+// The timetable as a text, for the notification in the morning.
+
+pub enum Day { Monday, Tuesday, Wednesday, Thursday, Friday }
+
+pub type Class { name: text, day: Day, starts: int }
+
+/// Whether the notification has the whole week or only today.
+saved weekly = false
+/// Classes that the student doesn't want to hear of.
+saved hidden: [text] = []
+
+fn classes() -> [Class] {
+  return [
+    Class { name: "Compilers", day: .Monday, starts: 9 }
+    Class { name: "Algebra", day: .Monday, starts: 11 }
+    Class { name: "Networks", day: .Tuesday, starts: 9 }
+    Class { name: "Physics", day: .Friday, starts: 14 }
+  ]
+}
+
+pub fn day_name(day: Day) -> text {
+  match day {
+    .Monday => "Monday"
+    .Tuesday => "Tuesday"
+    .Wednesday => "Wednesday"
+    .Thursday => "Thursday"
+    .Friday => "Friday"
+  }
+}
+
+/// The switch "Show the whole week" in the settings.
+pub fn show_whole_week(on: bool) { weekly = on }
+
+pub fn shows_whole_week() -> bool { weekly }
+
+pub fn hide(name: text) {
+  if !hidden.has(name) { hidden.push(name) }
+}
+
+pub fn notification(today: Day) -> text {
+  var lines: [text] = []
+  for class in classes() {
+    if hidden.has(class.name) { continue }
+    if weekly {
+      lines.push("{day_name(class.day)} {class.starts}:00 {class.name}")
+    } else if class.day == today {
+      lines.push("{class.starts}:00 {class.name}")
+    }
+  }
+  return if lines.len == 0 { "No classes" } else { lines.join("\n") }
+}
+
+fn main() -> text { notification(.Monday) }
+
+test "only today at first" {
+  check(!shows_whole_week())
+  check(notification(.Monday) == "9:00 Compilers\n11:00 Algebra")
+  check(notification(.Wednesday) == "No classes")
+}
+
+test "the whole week" {
+  show_whole_week(true)
+  check(notification(.Wednesday).has("Friday 14:00 Physics"))
+}
+
+test "a hidden class is left out" {
+  hide("Compilers")
+  check(notification(.Monday) == "11:00 Algebra")
+}

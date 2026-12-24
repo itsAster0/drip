@@ -1,0 +1,43 @@
+--- a/cards.drip
++++ b/cards.drip
+@@ -17,9 +17,4 @@
+ ]
+ 
+-source names(teacher_id: text): text = Staff.full_name(teacher_id)
+-
+-/// The teacher's name as the college writes it out.
+-fn teacher_name(course: Course) -> text { names(course.teacher_id).value ?? "" }
+-
+ pub fn percent(course: Course) -> int {
+   if course.total == 0 { 0 } else { div(course.attended * 100, course.total) }
+@@ -28,4 +23,5 @@
+ pub view CourseCard(course: Course, short: bool) {
+   state open = false
++  state full: text? = nil
+ 
+   card {
+@@ -35,5 +31,10 @@
+       text("{percent(course)}%")
+     }
+-    if !short { text(teacher_name(course)) }
++    if !short {
++      box {
++        tap { full = Staff.full_name(course.teacher_id) else { return } }
++        text(full ?? course.teacher)
++      }
++    }
+     if open { text("{course.attended} of {course.total} classes") }
+   }
+@@ -70,2 +71,12 @@
+   check(percent(course) == 0)
+ }
++
++test "a tap on the name asks" {
++  answer(Staff.full_name, "Dr. Asha Rao", after: 1s)
++  open(Cards())
++  check(shows("RAO A"))
++  check(calls(Staff.full_name) == 0)
++  press("RAO A")
++  Clock.move(1s)
++  check(shows("Dr. Asha Rao"))
++}

@@ -1,0 +1,60 @@
+--- a/grades.drip
++++ b/grades.drip
+@@ -31,6 +31,5 @@
+ 
+   state chosen: Term? = nil
+-  state grades: [Grade] = []
+-  state problem = ""
++  source grades(term: Term): [Grade] = fetch_grades(number, term)
+ }
+ 
+@@ -46,22 +45,17 @@
+ }
+ 
+-fn choose(term: Term) in Account {
+-  chosen = term
+-  problem = ""
+-  grades = fetch_grades(number, term) else err {
+-    problem = err.message
+-    return
+-  }
+-}
+-
+ pub screen Grades() in Account {
+   column(pad: 16, gap: 8, height: .fill) {
+     row(gap: 8) {
+-      button("Fall") { choose(.Fall) }
+-      button("Winter") { choose(.Winter) }
++      button("Fall") { chosen = .Fall }
++      button("Winter") { chosen = .Winter }
+     }
+-    if let term = chosen { text("Grades of {term_name(term)}") } else { text("Choose a semester") }
+-    if problem != "" { text(problem) }
+-    list(grades) { grade => text("{grade.course}: {grade.letter}") }
++    if let term = chosen {
++      text("Grades of {term_name(term)}")
++      if let err = grades(term).error { text(err.message) }
++      list(grades(term).value) { grade => text("{grade.course}: {grade.letter}") }
++    } else {
++      text("Choose a semester")
++    }
+     button("Timetable") { go(Timetable()) }
+   }
+@@ -100,2 +94,17 @@
+   check(shows("Classes at /7/classes/Fall"))
+ }
++
++fn late(url: text) -> http.Page! {
++  wait(if url.has("Fall") { 2s } else { 1s })
++  return http.Page { body: "Algebra;{if url.has("Fall") { "F" } else { "W" }}", status: 200 }
++}
++
++test "a late answer for Fall" {
++  Account.open("7")
++  answer(Http.get, late)
++  open(Grades())
++  press("Fall")
++  press("Winter")
++  Clock.move(3s)
++  check(shows("Algebra: W"))
++}

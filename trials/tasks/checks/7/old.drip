@@ -1,0 +1,4 @@
+test "hidden: what the user chose before the update" {
+  show_whole_week(true)
+  hide("Algebra")
+}

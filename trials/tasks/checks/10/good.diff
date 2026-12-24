@@ -1,0 +1,57 @@
+--- a/outing.drip
++++ b/outing.drip
+@@ -13,5 +13,10 @@
+   status = "Sending"
+   Outings.send(place) else err {
+-    status = "Couldn't send: {err.message}"
++    if err == .Denied {
++      waiting = nil
++      status = "Couldn't send: {err.message}"
++    } else {
++      status = ""
++    }
+     return
+   }
+@@ -21,8 +26,9 @@
+ }
+ 
+-/// What didn't get through is tried again.
+-fn open_outing() {
+-  go(Ask())
+-  if let it = waiting { send(it) }
++/// The request of which we don't know whether it arrived. It is never sent again.
++fn unknown() -> text? {
++  let place = waiting else { return nil }
++  if status == "Sending" || requests.value.count(it => it.place == place) > 0 { return nil }
++  return place
+ }
+ 
+@@ -30,5 +36,5 @@
+   column(pad: 16, gap: 8) {
+     text("Campus")
+-    button("Outing") { open_outing() }
++    button("Outing") { go(Ask()) }
+   }
+ }
+@@ -41,4 +47,5 @@
+     button("Send", disabled: place == "") { send(place) }
+     if status != "" { text(status) }
++    if let it = unknown() { text("We don't know yet if the request for {it} arrived") }
+     text("Your requests")
+     page(requests, empty: "None yet") { all =>
+@@ -71,2 +78,15 @@
+   check(shows("No outings this week"))
+ }
++
++test "a lost reply isn't known" {
++  answer(Outings.send, outings.loses_the_reply)
++  answer(Outings.all, [])
++  open(Home())
++  press("Outing")
++  write("Town", by: "Where to")
++  press("Send")
++  press("Back")
++  press("Outing")
++  check(shows("We don't know yet"))
++  check(calls(Outings.send) == 1)
++}
