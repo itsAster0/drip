@@ -76,6 +76,8 @@ class Runner : Instrumentation() {
                 drip.demo.DemoActivity.server = null
                 drip.demo.DemoActivity.watch = null
                 drip.demo.DemoActivity.settings = settingsOf(name)
+                // A key of the test before it would leave a shade on whatever has the focus.
+                setInTouchMode(true)
                 world = World(this, name.substringBefore(":").substringBefore(",").takeIf { it in apps })
                 world.test()
                 "ok"
