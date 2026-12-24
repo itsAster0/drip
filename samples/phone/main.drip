@@ -1,6 +1,7 @@
 // An app that uses the plugins of this folder: it reads a table out of a web page, also while it's closed, and then tells of new marks. It
 // shows a picture from the web, and shares a line.
 use background
+use downloads
 use html
 use http
 use links
@@ -10,6 +11,7 @@ use pictures
 use share
 needs Http("marks.example.com")
 needs Pictures("marks.example.com")
+needs Downloads("marks.example.com")
 
 type Mark { key course: text, points: text }
 
@@ -81,10 +83,33 @@ view MarkRow(mark: Mark) {
   }
 }
 
+/// All marks on one sheet, to print or to keep.
+view Sheet() {
+  if let done = downloads.progress() {
+    progress(done, "Loading the sheet")
+    button("Cancel") { Files.remove("sheet") }
+  } else if downloads.is_done("sheet") {
+    button("Open the sheet") {
+      Files.open("sheet") else err {
+        problem = err.message
+        return
+      }
+    }
+  } else {
+    button("Get the sheet") {
+      Downloads.start("/sheet.pdf", "sheet", "Marks") else err {
+        problem = err.message
+        return
+      }
+    }
+  }
+}
+
 screen Marks() {
   column(pad: 16, gap: 12, height: .fill) {
     if let picture = photo.value { image(picture, .photo, about: "Your photo") }
     if problem != "" { text(problem, .bad) }
+    Sheet()
     page(marks) { all => list(all, gap: 12) { mark => MarkRow(mark) } }
   }
 }
@@ -136,6 +161,26 @@ test "a notice opens its mark, and a broken link only the app" {
   check(shows("Physics & more") && shows("7 / 10") && !shows("Compilers"))
   happen(Links.opened, mark_link.write("Poetry"))
   check(shows("There is no mark for this"))
+}
+
+test "the sheet loads, also from the middle, and opens" {
+  answer(Http.get, http.Page { body: sample, status: 200 })
+  answer(Pictures.load, picture("photo.png"))
+  open(Marks())
+  press("Get the sheet")
+  downloads.becomes("sheet", .Loading, loaded: 10, size: 40)
+  check(downloads.progress() == 0.25 && !shows("Get the sheet"))
+  // One progress counts all of them, and a second start changes nothing about one that loads.
+  Downloads.start("/other.pdf", "other", "Other") else fail
+  Downloads.start("/sheet.pdf", "sheet", "Marks") else fail
+  check(downloads.progress() == 0.125 && downloads.all().map(.name) == ["sheet", "other"])
+  Files.remove("other")
+  press("Cancel")
+  check(shows("Get the sheet") && Files.all().len == 0)
+  press("Get the sheet")
+  downloads.becomes("sheet", .Done, loaded: 40, size: 40)
+  press("Open the sheet")
+  check(problem == "")
 }
 
 test "a day without notices" {

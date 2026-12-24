@@ -20,12 +20,12 @@ fn good(args: &[&str]) -> String {
 
 #[test]
 fn the_app_and_its_plugins_pass_their_own_tests() {
-    assert!(good(&["test", "main.drip"]).ends_with("6 tests: 6 passed\n"));
+    assert!(good(&["test", "main.drip"]).ends_with("7 tests: 7 passed\n"));
     assert!(good(&["test", "plugins/links.drip"]).ends_with("2 tests: 2 passed\n"));
     assert!(good(&["test", "plugins/html.drip"]).ends_with("5 tests: 5 passed\n"));
     assert_eq!(
         good(&["check", "main.drip"]),
-        "13 files checked, no mistakes\n"
+        "15 files checked, no mistakes\n"
     );
 }
 
@@ -35,7 +35,7 @@ fn every_effect_has_its_code_and_its_permission() {
     let _ = fs::remove_dir_all(&out);
     let to = out.to_str().unwrap();
     let said = good(&["native", "main.drip", to, "AndroidManifest.xml"]);
-    assert!(said.ends_with("6 effects, 0 native views\n"), "{said}");
+    assert!(said.ends_with("8 effects, 0 native views\n"), "{said}");
     let plugins = fs::read_to_string(out.join("kotlin/Plugins.kt")).unwrap();
     for class in [
         "http_android.HttpAnswer",
@@ -44,6 +44,8 @@ fn every_effect_has_its_code_and_its_permission() {
         "background_android.JobsAnswer",
         "notices_android.NoticesAnswer",
         "links_android.LinksAnswer",
+        "downloads_android.DownloadsAnswer",
+        "downloads_android.FilesAnswer",
     ] {
         assert!(plugins.contains(class), "{plugins}");
     }
@@ -62,6 +64,7 @@ fn every_effect_has_its_code_and_its_permission() {
         "android.permission.POST_NOTIFICATIONS",
         "plugin.notices_android.PressService",
         "plugin.links_android.OwnLinks",
+        "plugin.downloads_android.Ended",
     ] {
         let bare = out.join("bare.xml");
         fs::write(&bare, manifest.replace(line, "something.else")).unwrap();

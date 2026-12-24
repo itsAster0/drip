@@ -3,6 +3,7 @@ package drip.test
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
+import android.app.DownloadManager
 import android.app.Instrumentation.ActivityResult
 import android.app.Notification
 import android.app.Notification.EXTRA_TEXT as TEXT
@@ -13,6 +14,8 @@ import android.app.job.JobScheduler
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
 import drip.demo.DemoActivity
 import drip.plugin.App
@@ -23,10 +26,17 @@ import drip.plugin.Record
 import drip.plugin.Tries
 import drip.renderer.ImagePart
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 import plugin.background_android.Plans
+import plugin.downloads.State
+import plugin.downloads_android.Loads
 import plugin.http.Page
 import plugin.http.PageKind
 import plugin.http_android.HttpAnswer
@@ -99,6 +109,40 @@ private fun World.notice(name: String, title: String = ""): Notification {
 }
 
 private fun Notification.says(what: String) = extras.getCharSequence(what).toString()
+
+/** A server for Android's downloads, which run outside of this app and so need a real one. It says which part of [file] was asked for. */
+private class Shelf(private val file: ByteArray) {
+    private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    val address = "http://127.0.0.1:${socket.localPort}"
+    val asked = CopyOnWriteArrayList<String>()
+
+    /** The part that the second question for `/half` should want. */
+    val sent = "bytes=${file.size / 2}-"
+
+    init {
+        thread(isDaemon = true) { while (true) socket.accept().let { thread(isDaemon = true) { runCatching { serve(it) } } } }
+    }
+
+    private fun serve(client: Socket) = client.use {
+        val lines = it.getInputStream().bufferedReader().let { from -> generateSequence { from.readLine().ifEmpty { null } }.toList() }
+        fun header(name: String) = lines.firstOrNull { line -> line.startsWith("$name:", true) }?.substringAfter(':')?.trim()
+        val path = lines[0].split(" ")[1]
+        val range = header("range")
+        asked += "$path ${header("cookie")} ${range ?: "-"}"
+        val from = range?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
+        val status = if (path == "/none") "404 None" else if (from > 0) "206 Part" else "200 It"
+        val body = if (path == "/none") ByteArray(0) else file.copyOfRange(from, file.size)
+        val head = "HTTP/1.1 $status\r\nConnection: close\r\nContent-Type: application/pdf\r\nETag: \"one\"\r\nContent-Length: ${body.size}\r\n"
+        val part = if (from > 0) "Content-Range: bytes $from-${file.size - 1}/${file.size}\r\n" else ""
+        it.getOutputStream().run {
+            write("$head$part\r\n".toByteArray())
+            write(body, 0, if (from == 0 && path in listOf("/half", "/slow")) body.size / 2 else body.size)
+            flush()
+        }
+        // The other side hangs up when it's cancelled.
+        if (path == "/slow") it.getInputStream().read()
+    }
+}
 
 /** As a browser does it. Android would ask which app to take, because nobody has the server of this address. */
 private fun World.follows(link: String) {
@@ -431,6 +475,61 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         // The plugin that a test asks has no secret in it either.
         press("What")
         shows("there secret: A message, ; public: A message, ")
+    },
+
+    "loads: a download goes on where it stopped, and leaves nothing when it is cancelled" to {
+        val file = ByteArray(400_000) { (it * 31 / 7).toByte() }
+        val server = Shelf(file)
+        val files = Loads(activity.applicationContext)
+        files.all().forEach { files.remove(it.name) }
+        val folder = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)!!
+        fun one(name: String) = files.all().firstOrNull { it.name == name }
+        fun starts(name: String, path: String) = files.start(server.address + path, name, "The $name", true, "who=ada")
+
+        // The first answer breaks off in the middle.
+        starts("notes", "/half")
+        press("Begin")
+        until("the break") { server.asked.size == 1 && one("notes")!!.run { state == State.Waiting && loaded > 0 } }
+        // Nobody has the app open when the rest comes, and the app hears of it. Android would try again after half a minute.
+        restart {
+            val number = activity.getSystemService(DownloadManager::class.java).query(DownloadManager.Query()).use { rows ->
+                generateSequence { if (rows.moveToNext()) rows.getLong(rows.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)) else null }.min()
+            }
+            val job = runner.uiAutomation.executeShellCommand("cmd jobscheduler run -f com.android.providers.downloads $number")
+            ParcelFileDescriptor.AutoCloseInputStream(job).use { it.readBytes() }
+            until("the end", 60) { "notes true" in saved() }
+        }
+        same(State.Done, one("notes")!!.state)
+        same(listOf("/half who=ada -", "/half who=ada ${server.sent}"), server.asked.toList())
+        val (address, type) = files.shared("notes")!!
+        check(activity.contentResolver.openInputStream(address)!!.use { it.readBytes() }.contentEquals(file)) { "it's another file" }
+        same("application/pdf", type)
+        shows("ended notes true")
+        shows("files notes 400000, begun 0")
+        shows("open true")
+        press("Cancel")
+        shows("files notes 400000")
+        shows("open false")
+        press("Open")
+        shows("problem This file isn't there any more")
+        same(listOf("The notes", 400_000L, 400_000L), one("notes")!!.run { listOf(title, loaded, size) })
+
+        // One that hangs is cancelled, and takes its half file along.
+        starts("slow", "/slow")
+        until("some of it") { one("slow")!!.loaded > 0 }
+        same(2, folder.list()!!.size, "files")
+        // The same name again changes nothing about it.
+        starts("slow", "/other")
+        files.remove("slow")
+        until("the end of the half file") { folder.list()!!.size == 1 }
+        same(listOf("notes"), files.all().map { it.name })
+
+        starts("none", "/none")
+        shows("ended notes true none false")
+        same(State.Failed, one("none")!!.state)
+        check(server.asked.none { it.startsWith("/other") }) { "it began twice" }
+        files.all().forEach { files.remove(it.name) }
+        until("the end") { folder.list()!!.isEmpty() }
     },
 
     "places: a link of the web opens its place, and back goes to where the user was" to {

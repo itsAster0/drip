@@ -12,7 +12,7 @@ Jobs at a moment, notifications, links to a place in the app and downloads that 
 | [`background`](#jobs-at-a-moment) | Works |
 | [`notices`](#notifications) | Works |
 | [`links`](#links) | Works |
-| Downloads | Not yet |
+| [`downloads`](#downloads) | Works |
 
 ## Jobs at a moment
 
@@ -267,3 +267,65 @@ Notices need nothing else. For links in a browser or in a message, the owner of 
 | `.Denied` for another account, and also for a link without a mark | The app can tell it from a broken one. What the link was about isn't told |
 | `go`, on top of what is open | Android's own way empties the app first, and then what somebody was writing is gone. Who wants that writes `open(Home())` before it. The price: who follows the same link twice goes back twice |
 | No scheme of our own such as `marks://` for others | Any app can take the same one. An address with a file on the server belongs to one app |
+
+## Downloads
+
+```
+use downloads
+needs Downloads("files.example.com")
+
+view FileRow(file: CourseFile) {
+  row(gap: 8) {
+    text(file.title)
+    if downloads.is_done(file.id) {
+      button("Open") { Files.open(file.id) else { return } }
+    } else {
+      button("Load") { Downloads.start("/files/{file.id}", file.id, file.title) else { return } }
+    }
+  }
+}
+
+view AllFiles() { if let share = downloads.progress() { progress(share, "Loading files") } }
+
+on Files.ended { it => if it.state == .Done { tell(it.title) } }
+
+test "a file comes, and can be opened" {
+  open(CourseFiles())
+  press("Load", by: "Notes")
+  downloads.becomes("notes", .Loading, loaded: 50, size: 100)
+  check(downloads.progress() == 0.5)
+  downloads.becomes("notes", .Done)
+  check(shows("Open"))
+}
+```
+
+| Call | Does |
+|---|---|
+| `Downloads.start(url, name, title) else ..` | Begins one. Nothing happens when one with this name waits or loads already. `on_mobile: false` waits for a network that costs nothing |
+| `Files.remove(name)` | Cancels it, or removes the file. Of a half one nothing stays |
+| `Files.open(name) else ..` | Shows the file in another app, which may only read this one |
+| `downloads.all()`, `downloads.get(name)`, `downloads.is_done(name)` | What there is, with its `state`, `loaded` and `size`. For any view, and it draws again by itself |
+| `downloads.progress()` | One progress for all that wait or load, from 0 to 1, or `nil` |
+| `on Files.ended { it => }` | One is done or has failed. The app may be closed, and doesn't open for it |
+| `downloads.becomes(name, state)` | Only in tests: what the phone would have done meanwhile |
+
+- **They go on when the app closes, after a restart of the phone and after an update of the app.** Without a network they wait for one.
+- **After a break they go on where they stopped**, when the server says which version of the file it is (`ETag`) and gives parts of it (`Range`). Otherwise the file begins anew.
+- **The script has a name and never a path.** The name is its own, such as the `id` of the file, so it can be in a `saved`.
+- Android decides how many run at once, and shows a notification with the progress while they do. That needs no permission for notifications.
+- `cookies` takes what [`Http`](native.md#cookies) gave, for files behind a sign-in.
+- An event has about ten seconds when the app is closed. That is enough to show a [notice](#notifications), and long work belongs in a [job](#jobs-at-a-moment).
+
+### Decisions
+
+| Decision | Reason |
+|---|---|
+| Android's own `DownloadManager`, and no code of ours | It does all of it: several at once, trying again, going on after a restart and from the middle. It runs outside of the app, so nothing about the app being closed can stop it. Our own would need a service, a notification and a permission for them, and would be many times as long |
+| So a server may send the download on to another address | `DownloadManager` follows, also to a host that `needs` doesn't name, and gives the `cookies` to that one too. Many servers keep files elsewhere. Only the address of the start is checked, so give `cookies` only to a server that you trust with where it sends them |
+| So the files are in the app's folder on the shared storage | `DownloadManager` can't write into the app's private one. Since Android 11 no other app sees that folder. Before, one that may read the storage could. Nothing that has to stay secret belongs there |
+| The app looks twice a second how far it is, while it's open | Android tells nobody. While the app is closed, nothing looks |
+| Two effects, `Downloads` and `Files` | What names a host is asked for one with [each call](spec.md#effects). Opening and removing a file have no address, so they are in an effect without one |
+| Android's own notification, and none when it's done | The user sees what uses the network, and can't be told twice. Whether a finished file is news, only the app knows |
+| One `remove` for a half file and a whole one | For the user it's the same: the file is gone |
+| `Failed` says no reason | Android has numbers for it. "Try again" is what an app can offer in each case |
+| No pause | Android has none for apps. Cancel and begin again is what there is |
