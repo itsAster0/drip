@@ -251,7 +251,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         // The user goes to the settings, which stand above the app, and allows it there.
         press("Look")
         press("Open settings")
-        until("the settings") { runner.uiAutomation.rootInActiveWindow?.packageName == "com.android.settings" }
+        // Android's own app, which can need 9 seconds on a busy emulator.
+        until("the settings", 30) { runner.uiAutomation.rootInActiveWindow?.packageName == "com.android.settings" }
         runner.uiAutomation.grantRuntimePermission("drip.demo", camera)
         runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         shows("I can see")
