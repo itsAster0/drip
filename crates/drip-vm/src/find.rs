@@ -52,8 +52,10 @@ mod tests {
                 })
             })
         };
-        let parts: Vec<String> = texts(4).collect();
-        for text in texts(5) {
+        // Miri takes much longer for each.
+        let (parts, longest) = if cfg!(miri) { (2, 2) } else { (4, 5) };
+        let parts: Vec<String> = texts(parts).collect();
+        for text in texts(longest) {
             for before in [0, 3, 8, 13] {
                 let text = "a".repeat(before) + &text + "ba";
                 for part in &parts {
