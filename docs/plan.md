@@ -200,7 +200,7 @@ only, and a new theme runs no script.
 - [x] [Keeping the answers](views.md#answers-that-a-view-keeps) of pure work in a view: a new name for a course doesn't add up all classes again
 - [x] [The profiler](design.md#the-profiler): time for each line of a script, and for a tap which views were drawn again, layout time and
       memory made
-- [ ] It also says why a source was fetched
+- [x] It also says [why a source was fetched](design.md#the-profiler)
 
 **Done when** work on columns takes at most 1.5 times as long as compiled Rust, and every test passes with the improvements
 off and on. A joined instruction is proved equal to the steps it replaces. An improvement that gains less than 10% in a
