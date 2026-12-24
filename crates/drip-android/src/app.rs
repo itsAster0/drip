@@ -838,7 +838,8 @@ pub mod tests {
     }
 
     fn page(body: &str, status: i64) -> [Value; 5] {
-        good(Value::Record(vec![text(body), Value::Int(status)]))
+        let cookies = text(&format!("after {body}"));
+        good(Value::Record(vec![text(body), Value::Int(status), cookies]))
     }
 
     #[test]
@@ -850,16 +851,22 @@ pub mod tests {
         runs.press("Sign in");
         // The plugin gets a whole address, after the engine looked at what the file needs.
         let inputs = runs.answers("http.Http.get", &page("a picture", 401));
-        assert_eq!(inputs, [text("https://vtop.vitap.ac.in/vtop/open/page")]);
+        assert_eq!(
+            inputs,
+            [text("https://vtop.vitap.ac.in/vtop/open/page"), text("")]
+        );
         assert_eq!(
             runs.answers("captcha.Captcha.read", &good(text("ABCDEF"))),
             [text("a picture")]
         );
-        runs.answers("http.Http.post", &page("code", 200));
+        // What the server wants to hear again goes along with the next question.
+        let inputs = runs.answers("http.Http.post", &page("code", 200));
+        assert_eq!(inputs.last(), Some(&text("after a picture")));
         assert!(runs.shows("Enter the code from your email"));
         runs.write("123456", "");
         runs.press("Sign in");
-        runs.answers("http.Http.post", &page("in", 200));
+        let inputs = runs.answers("http.Http.post", &page("in", 200));
+        assert_eq!(inputs.last(), Some(&text("after code")));
         assert!(runs.shows("Signed in as 23BCE0001"));
         assert_eq!(runs.phone.troubles, [""; 0]);
         // `toast` stays for 4 seconds, and the app asks to be woken for that.

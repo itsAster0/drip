@@ -822,8 +822,8 @@ with the engine use the same things**, so nothing is possible for them alone.
 ```
 // The plugin `http`: only what it looks like
 pub effect Http(host: text) {
-  get(url: text) -> Page!
-  post(url: text, form: private [text: text] = [:]) -> Page!
+  get(url: text, cookies: private text = "") -> Page!
+  post(url: text, form: private [text: text] = [:], cookies: private text = "") -> Page!
 }
 
 // The plugin `camera`

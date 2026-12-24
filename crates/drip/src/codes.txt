@@ -446,7 +446,8 @@ single fn refresh() -> nil! {
 }
 === E049 It would wait for itself
 A `single fn` never runs twice at once. When it calls itself, also through others, the second call waits for the first, and the first
-for the second.
+for the second. The question whether the user allows something is one of those. So `drip build` says it too when `Reason.explain`, or a screen
+that it asks, calls something that needs such a yes.
 --- wrong
 use bus
 single fn refresh() -> int! {

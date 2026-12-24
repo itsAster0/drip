@@ -6,6 +6,7 @@ mod check;
 mod docs;
 mod emit;
 mod error;
+mod explains;
 mod fix;
 mod format;
 pub mod improve;

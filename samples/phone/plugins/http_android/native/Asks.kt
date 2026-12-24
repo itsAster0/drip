@@ -11,7 +11,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
 
-internal class Answered(val status: Int, val type: String, val body: ByteArray)
+/** [cookies] has those that the script gave and those that came. */
+internal class Answered(val status: Int, val type: String, val body: ByteArray, val cookies: String)
 
 /** There is no answer. The kind of [why] says whether the server may have got it: `Offline` is only for what never reached it. */
 internal class Broken(val why: Error) : Exception()
@@ -21,7 +22,7 @@ private const val READ = 30_000
 private const val REDIRECTS = 5
 
 /** Waits for the answer, on a thread for slow work, or throws [Broken]. With a [form] it's a `POST`. [most] is how many bytes may come. */
-internal fun ask(call: Tries<*>, url: String, form: ByteArray?, most: Int): Answered {
+internal fun ask(call: Tries<*>, url: String, form: ByteArray?, most: Int, cookies: String = ""): Answered {
     val open = AtomicReference<HttpURLConnection>()
     val gone = AtomicBoolean()
     call.onCancel {
@@ -31,6 +32,7 @@ internal fun ask(call: Tries<*>, url: String, form: ByteArray?, most: Int): Answ
     var at = URL(url)
     var body = form
     var reached = false
+    val jar = Cookies(cookies)
     repeat(REDIRECTS + 1) {
         val connection = at.openConnection() as HttpURLConnection
         open.set(connection)
@@ -41,6 +43,7 @@ internal fun ask(call: Tries<*>, url: String, form: ByteArray?, most: Int): Answ
         // Pages can hold something private, so they never go into a cache on the phone.
         connection.useCaches = false
         connection.instanceFollowRedirects = false
+        jar.of(at)?.let { connection.setRequestProperty("Cookie", it) }
         if (body != null) {
             connection.doOutput = true
             // With a known length, Android doesn't send it a second time by itself.
@@ -63,7 +66,7 @@ internal fun ask(call: Tries<*>, url: String, form: ByteArray?, most: Int): Answ
         reached = true
         val answered = try {
             body?.let { bytes -> connection.outputStream.use { it.write(bytes) } }
-            connection.answered(most) ?: throw Broken(Error.Failed("The answer is too long"))
+            connection.answered(at, jar, most) ?: throw Broken(Error.Failed("The answer is too long"))
         } catch (error: SocketTimeoutException) {
             throw Broken(Error.TimedOut)
         } catch (error: IOException) {
@@ -85,18 +88,19 @@ private fun HttpURLConnection.redirect(from: URL): URL? {
     return to.takeIf { it.protocol == from.protocol && it.host.equals(from.host, true) && it.port == from.port }
 }
 
-private fun HttpURLConnection.answered(most: Int): Answered? {
+private fun HttpURLConnection.answered(from: URL, jar: Cookies, most: Int): Answered? {
     val status = responseCode
+    for ((name, values) in headerFields) if (name.equals("Set-Cookie", true)) values.forEach { jar.hear(from, it) }
     val bytes = ByteArrayOutputStream()
     // `errorStream` has the page of a 404, and is null when there is none.
-    (if (status >= 400) errorStream else inputStream)?.use { from ->
+    (if (status >= 400) errorStream else inputStream)?.use { body ->
         val piece = ByteArray(16_384)
         while (true) {
-            val count = from.read(piece)
+            val count = body.read(piece)
             if (count < 0) break
             if (bytes.size() + count > most) return null
             bytes.write(piece, 0, count)
         }
     }
-    return Answered(status, contentType ?: "", bytes.toByteArray())
+    return Answered(status, contentType ?: "", bytes.toByteArray(), jar.text)
 }

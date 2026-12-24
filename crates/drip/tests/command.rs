@@ -679,11 +679,12 @@ view Row(item: Item)
 A stand-in for the plugin: only what it looks like.
 Its names have the file before them, such as `http.Page`, but not `Http`.
 
-type Page { body: text, status: int }
+/// `cookies` has what the server wants to hear again, and all that was given with the question. It's for the next question, and for nobody else.
+type Page { body: text, status: int, cookies: private text = "" }
 
 effect Http(host: text) {
-  get(url: text) -> Page!
-  post(url: text, form: private [text: text] = [:]) -> Page!
+  get(url: text, cookies: private text = "") -> Page!
+  post(url: text, form: private [text: text] = [:], cookies: private text = "") -> Page!
 }  // each call may pause
 "#;
     assert_eq!(drip("docs", &files, &["docs", "http"]).2, want);
@@ -1737,25 +1738,25 @@ fn a_failed_test_says_what_was_asked_for() {
     // With what each was asked for, but nothing private, and no records that a function of the app gets.
     let one = r#"  What was asked for, by the time in the test:
     0s      slow(.., private)  answered at once
-    0s      Http.get("/search/app")  dropped at once: nothing on the screen or in its event waits for it any more
-    0s      Http.get("/search/apple")  answered at 2s
-    0s      Http.get("/search/mail")  dropped at 1s: `Account` closed
-    1s      Http.post("/like", private)  answered at 2s
-    1s      Http.get("/search/both")  dropped at 2s: an `else undo` ended its event
-    2500ms  Http.get("/search/late")  no answer yet
+    0s      Http.get("/search/app", private)  dropped at once: nothing on the screen or in its event waits for it any more
+    0s      Http.get("/search/apple", private)  answered at 2s
+    0s      Http.get("/search/mail", private)  dropped at 1s: `Account` closed
+    1s      Http.post("/like", private, private)  answered at 2s
+    1s      Http.get("/search/both", private)  dropped at 2s: an `else undo` ended its event
+    2500ms  Http.get("/search/late", private)  no answer yet
     2500ms  Log.sent("Done")  told, needs no answer
 failed: a newer one
 "#;
     assert!(shown.contains(one), "{shown}");
     let newer = r#"
-    0s  Http.get("/search/app")  answered at 3s, after a newer one, and used because nothing had stopped its event
-    1s  Http.get("/search/apple")  answered at 2s
+    0s  Http.get("/search/app", private)  answered at 3s, after a newer one, and used because nothing had stopped its event
+    1s  Http.get("/search/apple", private)  answered at 2s
 failed: many
 "#;
     assert!(shown.contains(newer), "{shown}");
     let many = r#"
     8 more before these
-    0s  Http.get("/search/app 8")  answered at once
+    0s  Http.get("/search/app 8", private)  answered at once
 "#;
     assert!(shown.contains(many), "{shown}");
 }

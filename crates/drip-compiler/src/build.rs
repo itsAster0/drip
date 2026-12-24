@@ -54,6 +54,10 @@ pub fn build_for<'t>(
     wanted: &[Id],
     has: &'t dyn Fn(Id, usize) -> bool,
 ) -> Result<Built<'t>, Vec<Error>> {
+    let waits = crate::explains::waits_for_itself(app);
+    if !waits.is_empty() {
+        return Err(waits);
+    }
     let mut wanted = wanted.to_vec();
     wanted.extend(app.decls.iter().enumerate().filter_map(|(id, decl)| {
         let (effect, part) = event_of(decl)?;

@@ -1,8 +1,9 @@
 // A stand-in for the plugin: only what it looks like.
 
-pub type Page { body: text, status: int }
+/// `cookies` has what the server wants to hear again, and all that was given with the question. It's for the next question, and for nobody else.
+pub type Page { body: text, status: int, cookies: private text = "" }
 
 pub effect Http(host: text) {
-  get(url: text) -> Page!
-  post(url: text, form: private [text: text] = [:]) -> Page!
+  get(url: text, cookies: private text = "") -> Page!
+  post(url: text, form: private [text: text] = [:], cookies: private text = "") -> Page!
 }

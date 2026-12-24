@@ -132,9 +132,28 @@ The app in [samples/phone](../samples/phone/main.drip) has plugins that use noth
 
 | Plugin | Shows |
 |---|---|
-| [http_android](../samples/phone/plugins/http_android) | Slow work, cancelling, which failure is which, and two effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. Cookies are missing: a script can't say yet whose they are |
+| [http_android](../samples/phone/plugins/http_android) | Slow work, cancelling, which failure is which, and two effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. [Cookies](#cookies) are the script's |
 | [html](../samples/phone/plugins/html.drip) | Needs no native code: a reader for web pages in Drip, so it changes over the air |
 | [share_android](../samples/phone/plugins/share_android) | Work on Android's main thread with the app's screen, and `.Denied` without one |
+
+### Cookies
+
+A website that people sign in to answers with cookies, and wants to hear them again with each question.
+
+```
+let page = Http.post("/login", form: ["user": name, "password": password]) else fail
+let account = Account.open(name)
+account.cookies = page.cookies                       // `saved cookies: private text = ""` in the scope `Account`
+
+let marks = Http.get("/marks", cookies: cookies) else fail
+```
+
+- **The plugin keeps none.** An answer has those that came, together with those that were given with the question. A question without `cookies` sends none.
+- **They are private**, so the build lets them into no `log`, and what is `saved` of them is sealed. `Account.forget(name)` at signing out removes them.
+- What they look like is up to the plugin, so a script only hands them on. Which server and folder gets which one, and for how long, is in there.
+- One without a time of its own ends in a browser when that is closed. Here it stays as long as the script keeps the text.
+- When a server renews them with other pages too, keep those of the newest answer.
+- When a server sends the question on to another page of its own, that one gets the cookies that just came.
 
 ## Native views
 
@@ -238,6 +257,7 @@ engine.job("main.Sync") { why -> jobFinished(params, why != null) }
 | A handle is the number of its call | It needs no counting, and it closes with the call |
 | No `enum` that can be an error, and nothing that the language keeps open | The room that they take isn't in the list of a release, so an update could change it unseen |
 | An `Image` is a path, and not a handle with a number | The plugin that made it knows best how long to keep it. Bytes in the engine would be there twice |
+| Cookies go through the script, and the plugin has no store for them | Only the script knows whose they are: two accounts can be open, and signing in begins before there is one. A store in the plugin would outlive signing out, and would need its own rules for backups and for what is private |
 | How values lie next to each other belongs to the version of the code | An app with older native code refuses a newer module. So a change of the layout needs a new version |
 | `on` for an event that nobody sends stops the build | It would never come, and nobody would hear why |
 | Failures only with `Error` | Every plugin for an effect then fails for the same reasons |
