@@ -509,6 +509,13 @@ pub struct Kept {
 }
 
 impl Kept {
+    /// What phones may have saved, with the names that every release so far has used.
+    pub fn saved(&self) -> Vec<String> {
+        let builds = self.builds.iter().map(|it| &it.app.list);
+        let all = builds.chain(&self.sent).flat_map(|it| it.saved.keys());
+        all.cloned().collect()
+    }
+
     pub fn read(folder: &Path) -> Result<Self> {
         let list = |path: &Path| {
             let list = List::decode(&read(path)?);

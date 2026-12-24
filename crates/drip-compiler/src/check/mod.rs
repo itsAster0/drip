@@ -261,7 +261,7 @@ pub(crate) struct Checker<'a> {
     pub acts: does::Acts,
     pub probe: Option<crate::at::Probe>,
     /// What each name in the source means, when somebody asks for that.
-    pub marks: Option<Vec<marks::Mark>>,
+    pub marks: Option<marks::Marks<'a>>,
 }
 
 /// Checks a whole app. A file that isn't among them can't be used. Functions that are made from a type stay without a body, so they
@@ -483,13 +483,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn run(&mut self) {
-        self.declare();
-        self.signatures();
-        self.what_to_make();
-        self.who_checks();
-        self.old_names();
-        self.find_looks();
-        self.note_needs();
+        self.names();
         // Values first, so that their types are known in every body. This also finds those that need themselves.
         for id in 0..self.decls.len() {
             if matches!(
@@ -511,6 +505,41 @@ impl<'a> Checker<'a> {
         self.old_values();
         self.messages();
         self.what_is_open();
+    }
+
+    fn names(&mut self) {
+        self.declare();
+        self.signatures();
+        self.what_to_make();
+        self.who_checks();
+        self.old_names();
+        self.find_looks();
+        self.note_needs();
+    }
+
+    /// As much of [`Self::run`] as a question about a place in these files needs. What is wrong isn't all found.
+    pub fn run_in(&mut self, files: &[usize]) {
+        self.names();
+        for id in 0..self.decls.len() {
+            let file = self.decls[id].file;
+            let seen = files
+                .iter()
+                .any(|&it| it == file || self.uses[it].contains(&file));
+            if seen
+                && matches!(
+                    self.nodes[id],
+                    Node::Let(_) | Node::State(_) | Node::Source(_) | Node::Word(_)
+                )
+            {
+                self.value_type(id);
+            }
+        }
+        for id in 0..self.decls.len() {
+            if files.contains(&self.decls[id].file) {
+                self.body(id);
+            }
+        }
+        self.who_answers();
     }
 
     fn missing_names(&mut self) -> Vec<Ask> {

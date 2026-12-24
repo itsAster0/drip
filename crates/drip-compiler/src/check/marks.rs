@@ -17,6 +17,21 @@ pub(crate) struct Mark {
     pub means: Means,
 }
 
+pub(crate) struct Marks<'a> {
+    all: Vec<Mark>,
+    /// Which names are asked for. There are many, so nobody notes one for nothing.
+    wanted: Box<dyn Fn(usize, Span) -> bool + 'a>,
+}
+
+impl<'a> Marks<'a> {
+    pub fn new(wanted: impl Fn(usize, Span) -> bool + 'a) -> Self {
+        Marks {
+            all: vec![],
+            wanted: Box::new(wanted),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Means {
     Decl(Id),
@@ -91,14 +106,17 @@ impl<'a> Checker<'a> {
         let asked = file < self.given();
         if let Some(marks) = &mut self.marks
             && asked
+            && (marks.wanted)(file, span)
         {
             let means = means();
-            marks.push(Mark { file, span, means });
+            marks.all.push(Mark { file, span, means });
         }
     }
 
     pub fn mark_found(&mut self, span: Span, found: Found) {
-        if self.marks.is_none() {
+        let file = self.ctx.file;
+        let wanted = |it: &Marks| (it.wanted)(file, span);
+        if !self.marks.as_ref().is_some_and(wanted) {
             return;
         }
         let means = match found {
@@ -127,8 +145,20 @@ impl<'a> Checker<'a> {
 
     /// All names, also those where something is declared, in the order of the source.
     pub fn all_marks(&mut self) -> Vec<Mark> {
-        let mut marks = self.marks.take().unwrap_or_default();
+        let Some(marks) = self.marks.take() else {
+            return vec![];
+        };
+        let Marks {
+            all: mut marks,
+            wanted,
+        } = marks;
+        let noted = marks.len();
         self.own_names(&mut marks);
+        let mut at = 0;
+        marks.retain(|it| {
+            at += 1;
+            at <= noted || wanted(it.file, it.span)
+        });
         // A name that is asked for twice while it's checked is noted twice.
         let mut all: Vec<(Mark, Option<At>)> = vec![];
         marks.retain(|it| !matches!(it.means, Means::File(NOT_MADE)));

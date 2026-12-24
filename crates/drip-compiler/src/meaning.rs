@@ -1,6 +1,6 @@
 //! Answers what an editor asks about a name: what it is, where it's made and who uses it. The app may have mistakes.
 
-use crate::check::marks::{At, Mark, Means, fields_of, generics_of};
+use crate::check::marks::{At, Mark, Marks, Means, fields_of, generics_of};
 use crate::check::{Checker, Node, Source, Written, read_with};
 use crate::error::Span;
 use crate::made::{Runs, make_names};
@@ -56,15 +56,43 @@ pub(crate) struct Named {
     pub place: Option<At>,
 }
 
+/// What has to be noted.
+#[derive(Clone, Copy)]
+pub(crate) enum Which<'w> {
+    All,
+    /// The name at this byte of a file.
+    At(usize, usize),
+    /// The names with one of these texts.
+    Called(&'w [String]),
+}
+
 pub(crate) fn noted<T>(
     sources: &[Source],
     written: &[Written],
+    which: Which,
     work: impl FnOnce(Noted) -> T,
 ) -> T {
     let (trees, _) = read_with(sources, written);
     let mut checker = Checker::new(sources, written, &trees);
-    checker.marks = Some(vec![]);
-    checker.run();
+    checker.marks = Some(Marks::new(|file, span| match which {
+        Which::All => true,
+        Which::At(own, at) => file == own && span.start <= at && at <= span.end,
+        Which::Called(names) => {
+            let text = sources
+                .get(file)
+                .and_then(|it| it.text.get(span.start..span.end));
+            names.iter().any(|it| Some(&**it) == text)
+        }
+    }));
+    match which {
+        Which::All => checker.run(),
+        Which::At(file, _) => checker.run_in(&[file]),
+        Which::Called(names) => {
+            let has = |it: &Source| names.iter().any(|name| it.text.contains(&**name));
+            let files = (0..sources.len()).filter(|&it| has(&sources[it]));
+            checker.run_in(&files.collect::<Vec<_>>());
+        }
+    }
     let same = checker.same_places();
     let names = checker.all_marks().into_iter().map(|mark| {
         let Mark { file, span, means } = mark;
@@ -98,9 +126,12 @@ impl Noted<'_, '_> {
 /// What the name at this byte of a file is.
 pub fn meaning(sources: &[Source], file: usize, at: usize, run: Runs) -> Option<Meaning> {
     let (written, _) = make_names(sources, run);
-    noted(sources, &written, |noted| {
+    noted(sources, &written, Which::At(file, at), |noted| {
         let named = noted.at(file, at)?.clone();
         let c = noted.c;
+        if let Means::Decl(id) = named.means {
+            c.does_alone(id);
+        }
         c.ctx.file = file;
         let (text, what, doc, may) = c.describe(&named.means);
         let made = named.place.map(|(at, span)| {
@@ -123,8 +154,23 @@ pub fn meaning(sources: &[Source], file: usize, at: usize, run: Runs) -> Option<
 /// Everywhere where the name at this byte is used, and where it's made when that is in one of these files.
 pub fn uses(sources: &[Source], file: usize, at: usize, run: Runs) -> Vec<Use> {
     let (written, _) = make_names(sources, run);
-    noted(sources, &written, |noted| {
-        let place = noted.at(file, at).and_then(|it| it.place);
+    // One name can be written in two ways, such as `App.wide`, which the language calls `app_wide`.
+    let found = noted(sources, &written, Which::At(file, at), |noted| {
+        let named = noted.at(file, at)?.clone();
+        let (made, span) = named.place?;
+        let text = |file: usize, span: Span| noted.c.texts[file][span.start..span.end].to_string();
+        let names = [text(file, named.span), text(made, span)];
+        Some((named.means, named.place, names))
+    });
+    let Some((means, place, names)) = found else {
+        return vec![];
+    };
+    // Each file has its own name for another one.
+    let which = match means {
+        Means::File(_) => Which::All,
+        _ => Which::Called(&names),
+    };
+    noted(sources, &written, which, |noted| {
         let Some(place) = place else { return vec![] };
         let all = noted.names.iter().filter(|it| it.place == Some(place));
         let all = all.map(|it| Use {
@@ -376,6 +422,29 @@ mod tests {
     use crate::words::split;
     use std::path::Path;
 
+    /// A question about one place looks only at a part of the app. It has to find the same there.
+    #[test]
+    fn a_part_of_the_app_is_enough() {
+        for (name, text) in apps() {
+            let source = |name, text, plugin| Source { name, text, plugin };
+            let sources = [source("main", &*text, false), source("net", NET, true)];
+            let all = noted(&sources, &[], Which::All, |noted| noted.names);
+            let each = names_in(&text).into_iter().enumerate();
+            // One of a few is enough, and each of them in the whole.
+            for (_, (word, span)) in each.filter(|it| it.0 % 7 == 0) {
+                let of = |it: &&Named| {
+                    it.file == 0 && it.span.start <= span.start && span.start <= it.span.end
+                };
+                let shown = |it: &Named| format!("{:?} {:?}", it.span, it.place);
+                let want: Vec<String> = all.iter().filter(of).map(shown).collect();
+                let got = noted(&sources, &[], Which::At(0, span.start), |noted| {
+                    noted.names.iter().map(shown).collect::<Vec<_>>()
+                });
+                assert_eq!(got, want, "{word} in {name}");
+            }
+        }
+    }
+
     /// They mean something only where they stand, so elsewhere they can be names.
     const WORDS: [&str; 38] = [
         "_", "answer", "as", "behavior", "by", "cache", "checked", "device", "effect", "enum",
@@ -429,7 +498,7 @@ mod tests {
                 let name = if plugin { name } else { "main" };
                 sources.push(Source { name, text, plugin });
             }
-            noted(&sources, &[], |noted| {
+            noted(&sources, &[], Which::All, |noted| {
                 for named in &noted.names {
                     let text = &sources[named.file].text[named.span.start..named.span.end];
                     if let Some((file, span)) = named.place

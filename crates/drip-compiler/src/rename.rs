@@ -5,7 +5,7 @@ use crate::check::marks::{At, Means};
 use crate::check::{Checked, Source};
 use crate::error::{Edit, Error, Span};
 use crate::made::{Runs, check_and_make};
-use crate::meaning::{Named, noted};
+use crate::meaning::{Named, Which, noted};
 use crate::memo::read_once;
 use crate::texts::{Texts, renamed};
 use crate::tree::{ItemKind, Path, Stmt, StmtKind};
@@ -111,7 +111,7 @@ impl Renames<'_> {
             return Err("The app can't be checked".into());
         };
         let made = checked.made;
-        noted(self.sources, &made, |noted| {
+        noted(self.sources, &made, Which::All, |noted| {
             let target = noted.at(file, at).ok_or("There is no name here")?.clone();
             let old = self.sources[file].text[target.span.start..target.span.end].to_string();
             let place = match target.means {
@@ -267,7 +267,7 @@ impl Renames<'_> {
         // Both names in `id: new` were one before.
         let start = |it: &(usize, usize, Option<(usize, usize)>)| (it.0, it.2);
         let mut before: Vec<_> = asked.names.iter().map(there).map(|it| start(&it)).collect();
-        noted(&sources, &after.made, |noted| {
+        noted(&sources, &after.made, Which::All, |noted| {
             let now = noted.names.iter().map(|it| {
                 let place = it
                     .place

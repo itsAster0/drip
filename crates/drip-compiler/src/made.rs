@@ -102,6 +102,11 @@ impl Begun<'_> {
         self.checked.app.is_some()
     }
 
+    /// What is wrong so far.
+    pub fn errors(&self) -> &[Error] {
+        &self.checked.errors
+    }
+
     pub fn finish(self, run: Runs) -> Checked {
         let Begun {
             sources,

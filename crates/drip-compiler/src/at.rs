@@ -106,7 +106,11 @@ fn look_at(
         size: usize::MAX,
         found: None,
     });
-    checker.run();
+    if all {
+        checker.run_in(&[file]);
+    } else {
+        checker.run();
+    }
     let probe = checker.probe.take()?;
     let others = probe.others;
     let Found {
@@ -117,6 +121,10 @@ fn look_at(
     if let Some(id) = types_in {
         place.names = checker.within(id, |c| c.types_here());
         return Some((place, vec![]));
+    }
+    if all {
+        // An editor shows only the names.
+        return Some((place, others));
     }
     if let Some((id, reason)) = function.and_then(|id| Some((id, checker.why_not(id)?))) {
         place.may_pause = false;

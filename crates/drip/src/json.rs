@@ -2,7 +2,7 @@
 
 use drip_compiler::{Docs, Error, NOT_YET, Place, Span, place};
 
-fn text(value: &str) -> String {
+pub fn text(value: &str) -> String {
     let mut out = String::from("\"");
     for c in value.chars() {
         match c {
@@ -16,11 +16,11 @@ fn text(value: &str) -> String {
     out + "\""
 }
 
-fn or_null(value: Option<&str>) -> String {
+pub fn or_null(value: Option<&str>) -> String {
     value.map_or("null".into(), text)
 }
 
-fn list(values: impl Iterator<Item = String>) -> String {
+pub fn list(values: impl Iterator<Item = String>) -> String {
     format!("[{}]", values.collect::<Vec<_>>().join(","))
 }
 
