@@ -90,6 +90,8 @@ impl Tree {
             && self.paint[slot(id)].made
         {
             start(&mut out, change::FOCUS, id);
+            // Not only once the renderer says so: another one may take over before that.
+            self.typing = Some(id).filter(|&id| id != WINDOW);
         } else if lost {
             // Nobody is there any more to type into, so the keyboard closes.
             start(&mut out, change::FOCUS, WINDOW);

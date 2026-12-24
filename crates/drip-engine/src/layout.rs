@@ -366,7 +366,7 @@ pub struct Tree {
     /// The renderer has begun again and has no tables.
     bare: bool,
     focus: Option<Id>,
-    /// The field that has the keyboard, as the renderer said.
+    /// The field that has the keyboard, as the renderer said, or that was told to take it since then.
     typing: Option<Id>,
     /// That one has left the screen in this block.
     lost: bool,
