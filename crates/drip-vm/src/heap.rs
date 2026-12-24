@@ -15,6 +15,8 @@
 //!   them at once. If that finds something new, it goes on reading. Else nothing that isn't marked can be reached any more.
 //! - Then it frees that, also in pieces.
 
+mod order;
+
 use crate::Arena;
 use crate::space::{Block, Pool, Space, block_size};
 use drip_code::{Bug, Type};
@@ -22,6 +24,8 @@ use std::alloc::Allocator;
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
 use std::rc::Rc;
+
+pub use order::{of_int, of_num};
 
 /// `Some` of a value that is zero, because zero is `nil`.
 pub const SOME_ZERO: u64 = u64::MAX;

@@ -1,0 +1,366 @@
+Programs with names that a plugin adds: `use form.of(Outing) as outing`. Each has its name after `===`, then the files, and after `--- gives`
+what `main` gives or what is wrong with it. DRIP_WRITE=1 writes these again.
+=== A record: several names from one line
+use form.of(Outing) as outing
+type Outing { place: text, days: int, sure: bool = false }
+fn main() -> text {
+  let draft = outing.start(Outing { place: "Ooty", days: 2 })
+  let again = outing.read(draft) else err { return err.message }
+  let bad = outing.read(outing.Draft { place: "", days: "two", sure: true }) else err { return "{again.place} {again.days}, {err.message}" }
+  return "{bad.days}"
+}
+--- gives
+"Ooty 2, days has to be a number"
+
+=== A screen: its inputs, its defaults and what is no link
+use links.to(Course) as course_link
+type CourseId = new text
+screen Course(id: CourseId, tab: int = 3, find: text = "a=b") { text("{id.raw} {tab} {find}") }
+fn main() -> text {
+  let all = [course_link.write(CourseId("A&1")), course_link.write(CourseId("B"), tab: 1, find: "50%")]
+  let wrong = all.map(link => why(link)).join(", ")
+  return "{all.join(" ")} | {wrong} | {why("app.Course?tab=2")} | {why("app.Course?id=a&tab=x")} | {why("app.Home?")}"
+}
+fn why(link: text) -> text {
+  let screen = course_link.read(link) else err { return err.message }
+  return "good"
+}
+--- gives
+"app.Course?id=A%261&tab=3&find=a%3Db app.Course?id=B&tab=1&find=50%25 | good, good | `id` is missing | `tab` isn't a number | this link goes somewhere else"
+
+=== A record with others in it
+use sample.of(Mark) as marks
+use school
+type Id = new text
+type Mark { key id: Id, grade: num?, count: int, course: school.Course, all: [int] }
+fn main() -> text { marks.many(3).map(m => "{m.id.raw} {m.count} {m.course.name} {m.course.day == .Free}").join(", ") }
+>>> school
+pub enum Day { Work(hours: int), Free }
+pub type Course { name: text, day: Day }
+--- gives
+"id 0 0 name 0 true, id 1 1 name 1 true, id 2 2 name 2 true"
+
+=== The same line in two files gives the same types
+use other
+use form.of(other.Outing) as outing
+fn main() -> text { other.show(outing.start(other.Outing { place: "Ooty", days: 2 })) }
+>>> other
+use form.of(Outing) as mine
+pub type Outing { place: text, days: int }
+pub fn show(draft: mine.Draft) -> text { "{draft.place}, {draft.days}" }
+--- gives
+"Ooty, 2"
+
+=== Names made from what other names have
+use form.of(Outing) as outing
+use sample.of(outing.Draft) as drafts
+type Outing { place: text, days: int }
+fn main() -> text { drafts.many(2).map(draft => "{draft.place} {draft.days}").join(", ") }
+--- gives
+"place 0 days 0, place 1 days 1"
+
+=== A record that holds what was made
+use form.of(Outing) as outing
+use sample.of(Page) as pages
+type Outing { place: text, days: int }
+type Page { title: text, draft: outing.Draft }
+fn main() -> text { pages.one(4).draft.place }
+--- gives
+"place 4"
+
+=== In a circle
+use form.of(Outing) as outing
+type Outing { place: text, draft: outing.Draft }
+fn main() -> text { "" }
+--- gives
+app:1:5: E058: `outing` is made from something that needs `outing` already
+  1 | use form.of(Outing) as outing
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: take out of these types what this line makes
+
+=== The plugin says why it can't
+use form.of(Outing) as outing
+type Outing { place: text, since: time }
+fn main() -> text { "" }
+--- gives
+app:1:5: E058: `form.of<app.Outing>` can't be made: a form can't show `since`, which is `time`
+  1 | use form.of(Outing) as outing
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  form:5:8: this function writes the names
+  5 | pub fn of(shape: Shape) -> text! {
+    |        ^^
+
+=== A name that isn't there
+use form.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { outing.starts(Outing { place: "" }).place }
+--- gives
+app:3:28: E006: There is no `starts` in `outing`
+  3 | fn main() -> text { outing.starts(Outing { place: "" }).place }
+    |                            ^^^^^^
+  Fix: write `outing.start`
+
+=== A wrong value for what was made
+use form.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { outing.start("a").place }
+--- gives
+app:3:34: E010: `"a"` is a `text`, but the input `from` of `outing.start` takes an `Outing`
+  3 | fn main() -> text { outing.start("a").place }
+    |                                  ^^^
+
+=== What was made is private to its file, unless it says `pub`
+use sample.of(Mark) as marks
+type Mark { name: text }
+fn main() -> text { marks.made_0(1).name }
+--- gives
+app:3:27: E004: `marks.made_0` is private to its file
+  3 | fn main() -> text { marks.made_0(1).name }
+    |                           ^^^^^^
+  sample.of<app.Mark>:7:4: it's declared here
+  7 | fn made_0(n: int) -> app.Mark { app.Mark { name: "name {n}" } }
+    |    ^^^^^^
+
+=== The line brings no other names of the plugin
+use form.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { form.of(1) }
+--- gives
+app:3:21: E006: There is no name called `form`
+  3 | fn main() -> text { form.of(1) }
+    |                     ^^^^
+  Fix: add `use form` at the top of the file
+
+=== A name that is there already
+use form.of(Outing) as outing
+type Outing { place: text }
+fn outing() -> int { 1 }
+fn main() -> text { "" }
+--- gives
+app:1:24: E005: There are two things called `outing`
+  1 | use form.of(Outing) as outing
+    |                        ^^^^^^
+  app:3:4: the first one is here
+  3 | fn outing() -> int { 1 }
+    |    ^^^^^^
+  Fix: give one of them another name
+
+=== A type that isn't there gives one message
+use form.of(Outin) as outing
+type Outing { place: text }
+fn main() -> text { outing.start(Outing { place: "" }).place }
+--- gives
+app:1:13: E006: There is no type called `Outin`
+  1 | use form.of(Outin) as outing
+    |             ^^^^^
+  Fix: write `Outing`
+
+=== A plugin that isn't there
+use forms.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { outing.start(Outing { place: "" }).place }
+--- gives
+app:1:5: E002: There is no file or plugin called `forms`
+  1 | use forms.of(Outing) as outing
+    |     ^^^^^
+  Fix: make the file `forms.drip`, or add the plugin `forms`
+
+=== A function that can't make names
+use some.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { "" }
+>>> some plugin
+pub fn of(name: text) -> text { name }
+--- gives
+app:1:10: E057: `some.of` can't make names from this. It would have to take 1 `Shape` and give a `text`
+  1 | use some.of(Outing) as outing
+    |          ^^
+  some:1:8: it's declared here
+  1 | pub fn of(name: text) -> text { name }
+    |        ^^
+  Fix: see with `drip docs some` which of its functions can
+
+=== A mistake in what was written
+use some.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { outing.name(Outing { place: "" }) }
+>>> some plugin
+pub fn of(shape: Shape) -> text { "pub fn name(of: {shape.name}) -> text \{ of.plce }" }
+--- gives
+some.of<app.Outing>:1:42: E008: An `app.Outing` has no `plce`
+  1 | pub fn name(of: app.Outing) -> text { of.plce }
+    |                                          ^^^^
+  app:1:5: `some` made `some.of<app.Outing>` for this. `drip expand` shows it
+  1 | use some.of(Outing) as outing
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: write `of.place`
+
+=== Something that reaches the whole app
+use some.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { "" }
+>>> some plugin
+pub fn of(shape: Shape) -> text { "pub fn a() -> int \{ 1 }\npub state count = 0" }
+--- gives
+some.of<app.Outing>:2:1: E058: `some.of` wrote something that can't be added to an app like this
+  2 | pub state count = 0
+    | ^^^^^^^^^^^^^^^^^^^
+  app:1:5: `some` made `some.of<app.Outing>` for this. `drip expand` shows it
+  1 | use some.of(Outing) as outing
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: write only `fn`, `type`, `enum`, `view` and `let`, and the rest in the plugin's own file
+
+=== A bug in the plugin
+use some.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { "" }
+>>> some plugin
+pub fn of(shape: Shape) -> text { ["a"][shape.name.len] }
+--- gives
+app:1:5: E058: `some.of<app.Outing>` can't be made: There is no item at this place of a list
+  1 | use some.of(Outing) as outing
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  some:1:8: this function writes the names
+  1 | pub fn of(shape: Shape) -> text { ["a"][shape.name.len] }
+    |        ^^
+  some:1:35: `of` stopped here
+  1 | pub fn of(shape: Shape) -> text { ["a"][shape.name.len] }
+    |                                   ^^^^^^^^^^^^^^^^^^^^^
+
+=== One that never ends
+use some.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { "" }
+>>> some plugin
+pub fn of(shape: Shape) -> text {
+  var n = 0
+  while n >= 0 { n = 0 }
+  return ""
+}
+--- gives
+app:1:5: E058: `some.of<app.Outing>` can't be made: It ran for too long
+  1 | use some.of(Outing) as outing
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  some:1:8: this function writes the names
+  1 | pub fn of(shape: Shape) -> text {
+    |        ^^
+  some:3:18: `of` stopped here
+  3 |   while n >= 0 { n = 0 }
+    |                  ^^^^^
+
+=== A private field stays private
+use some.of(Login) as login
+type Login { user: text, password: private text }
+fn main() -> text { login.all(Login { user: "a", password: "b" }) }
+>>> some plugin
+pub fn of(shape: Shape) -> text { "pub fn all(of: {shape.name}) -> text \{ \"\{of.password}\" }" }
+--- gives
+some.of<app.Login>:1:37: E090: `"{of.password}"` is private, but this function gives a plain `text`
+  1 | pub fn all(of: app.Login) -> text { "{of.password}" }
+    |                                     ^^^^^^^^^^^^^^^
+  app:1:5: `some` made `some.of<app.Login>` for this. `drip expand` shows it
+  1 | use some.of(Login) as login
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+
+=== A plugin that uses names itself, beside a function that writes others
+use tools
+use tools.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { "{tools.sample()} {outing.name()}" }
+>>> tools plugin
+use sample.of(Tool) as tools_made
+pub type Tool { name: text }
+pub fn sample() -> text { tools_made.one(7).name }
+pub fn of(shape: Shape) -> text { "pub fn name() -> text \{ \"{shape.name} {tools_made.one(8).name}\" }" }
+--- gives
+"name 7 app.Outing name 8"
+
+=== What was made can use a function that is made too
+use some.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { outing.as_text(Outing { place: "Ooty" }) }
+>>> some plugin
+use shown
+pub fn of(shape: Shape) -> text { "pub fn as_text(it: {shape.name}) -> text \{ shown.show(it) }" }
+--- gives
+"app.Outing(place='Ooty')"
+
+=== A call with a dot finds what was made
+use form.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text {
+  let draft = outing.start(Outing { place: "Ooty" })
+  let back = draft.read() else { return "" }
+  return back.place
+}
+--- gives
+"Ooty"
+
+=== Written without a name for it
+use form.of(Outing)
+type Outing { place: text }
+fn main() -> text { "" }
+--- gives
+app:1:20: E001: Expected `as` and a name for what is made, but found the end of the line
+  1 | use form.of(Outing)
+    |                    ^
+  Fix: write `use form.of(..) as name`
+
+=== Written without a type
+use form.of() as outing
+fn main() -> text { "" }
+--- gives
+app:1:12: E001: There is no type or screen here to make something from
+  1 | use form.of() as outing
+    |            ^^
+  Fix: write it in the brackets of `use form.of(..) as name`
+
+=== Only one name of a file
+use form.of
+fn main() -> text { "" }
+--- gives
+app:1:10: E001: `use` brings a whole file, and not only `of`
+  1 | use form.of
+    |          ^^
+  Fix: write `use form` and then `form.of`
+
+=== A type that holds another type each time
+use some.of(Outing) as outing
+type Box<T> { inside: Box<[T]>?, it: T }
+type Outing { box: Box<int> }
+fn main() -> text { if outing.count() > 10 { "it has an end" } else { "" } }
+>>> some plugin
+pub fn of(shape: Shape) -> text { "pub fn count() -> int \{ {shape.types.len} }" }
+--- gives
+"it has an end"
+
+=== A mistake in the app beside a name that can't be made gives both
+use form.of(Outing) as outing
+type Outing { since: time }
+fn main() -> text { outing.start(1).place + 1 }
+fn other() -> int { "a" }
+--- gives
+app:4:21: E010: `"a"` is a `text`, but this function gives an `int`
+  4 | fn other() -> int { "a" }
+    |                     ^^^
+app:1:5: E058: `form.of<app.Outing>` can't be made: a form can't show `since`, which is `time`
+  1 | use form.of(Outing) as outing
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  form:5:8: this function writes the names
+  5 | pub fn of(shape: Shape) -> text! {
+    |        ^^
+
+=== Two lines with the same name
+use form.of(Outing) as outing
+use sample.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { "" }
+--- gives
+app:2:26: E005: There are two things called `outing`
+  2 | use sample.of(Outing) as outing
+    |                          ^^^^^^
+  app:1:24: the first one is here
+  1 | use form.of(Outing) as outing
+    |                        ^^^^^^
+  Fix: give one of them another name

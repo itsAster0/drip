@@ -6,7 +6,7 @@ const GUIDE: &str = include_str!("../../../docs/guide/guide.md");
 const HABITS: &str = "habits";
 
 /// Name, what it is about, and the page.
-const TOPICS: [(&str, &str, &str); 10] = [
+const TOPICS: [(&str, &str, &str); 11] = [
     (
         HABITS,
         "What people write from other languages, and what to write here",
@@ -44,8 +44,13 @@ const TOPICS: [(&str, &str, &str); 10] = [
     ),
     (
         "plugins",
-        "Effects, permissions and what a plugin can add",
+        "Effects from plugins, permissions and native code",
         include_str!("../../../docs/guide/plugins.md"),
+    ),
+    (
+        "extend",
+        "What a plugin can add, and how to write one",
+        include_str!("../../../docs/guide/extend.md"),
     ),
     (
         "tests",

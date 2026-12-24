@@ -281,6 +281,35 @@ def fill (values : Array Value) (size : Nat) : Array Value := values ++ Array.re
 def textsIn (xs : Array Value) : Run (List String) :=
   xs.toList.mapM fun | .text t => .ok t | _ => wrong
 
+/-- What `SortL` looks at. The check lets nothing else into the list. -/
+inductive SortKey where
+  | int (n : Int64)
+  | num (x : Float)
+  | text (t : String)
+  | other
+
+def Value.sortKey : Value → SortKey
+  | .int n => .int n
+  | .num x => .num x
+  | .text t => .text t
+  | _ => .other
+
+/-- Whether `y` may stay after `x`. What isn't a number comes last. -/
+def SortKey.upTo : SortKey → SortKey → Bool
+  | .int x, .int y => x ≤ y
+  | .num x, .num y => y.isNaN || x ≤ y
+  | .text x, .text y => !(y < x)
+  | _, _ => true
+
+/-- The places of these in their order. `mergeSort` keeps those that are equal as they were. -/
+def inOrder (keys : Array SortKey) : Array Nat :=
+  ((keys.toList.zipIdx.mergeSort fun x y => x.1.upTo y.1).map (·.2)).toArray
+
+def sortSteps (keys : Array SortKey) : Nat :=
+  let turns := keys.size.log2
+  let bytes := keys.foldl (fun sum x => match x with | .text t => sum + t.utf8ByteSize | _ => sum) 0
+  keys.size * turns / 64 + bytes * turns / 512
+
 /-- The values of a state. One that isn't there reads as zero. -/
 def Module.values (m : Module) (w : World) (scope place : Nat) (types : Array UInt16) : Array Value :=
   w.states[(scope, place)]?.getD (types.map m.zero)
@@ -451,6 +480,10 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
           | _ => wrong) (0 : Float)
         s.put i.a (.num sum)
       | _ => wrong)
+    | .SortL => do
+      let keys := (← s.list i.b).map Value.sortKey
+      let s ← s.useSteps (sortSteps keys)
+      s.put i.a (.list ((inOrder keys).map fun n => .int (Int64.ofNat n)))
     | .SetL => do
       let n ← s.int i.b
       let v ← s.get i.c

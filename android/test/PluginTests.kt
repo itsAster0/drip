@@ -200,7 +200,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         File(activity.cacheDir, "pictures").deleteRecursively()
         Web.answer = { Reply(200, hills()) }
         shows("7 / 10")
-        until("the picture", 15) { renderer.view.parts().any { it is ImagePart && it.width > 0 && it.isPictured } }
+        until("the picture") { renderer.view.parts().any { it is ImagePart && it.width > 0 && it.isPictured } }
         val picture = main { renderer.view.parts().first { it is ImagePart } }
         same((96 * activity.resources.displayMetrics.density).roundToInt(), picture.width)
         shot("phone")

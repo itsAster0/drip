@@ -195,7 +195,7 @@ fn build_all<'t>(
             } else {
                 let place = chosen[&id].place();
                 made.errors.entry(id).or_default().push(Error {
-                    code: TOO_LARGE,
+                    code: TOO_LARGE.into(),
                     file: place.file,
                     span: place.span,
                     message: "This has more values at once than a function can hold".into(),
@@ -229,7 +229,7 @@ fn build_all<'t>(
             .unwrap_or_default();
         let large = refused.why == "a record has more than 256 fields";
         vec![Error {
-            code: if large { TOO_LARGE } else { OWN_MISTAKE },
+            code: if large { TOO_LARGE } else { OWN_MISTAKE }.into(),
             file: place.file,
             span: place.span,
             message: if large {

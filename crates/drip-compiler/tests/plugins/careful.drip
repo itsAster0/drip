@@ -1,0 +1,118 @@
+// A plugin that warns about how its things are used, and some of whose checks go wrong.
+
+/// The day as a text, such as `day("dd.MM.yyyy")`.
+pub fn day(pattern: text = "dd.MM.") -> text checked by year { pattern }
+
+fn year(of: Use) -> [UseWarning] {
+  match of.inputs[0].value {
+    .Text("YYYY") => [UseWarning {
+      code: 1,
+      input: "pattern",
+      message: "`YYYY` is the year of the week",
+      write: "\"yyyy\""
+    }]
+    .LeftOut => [UseWarning {
+      code: 2,
+      input: "pattern",
+      message: "This has no year",
+      write: "\"dd.MM.yyyy\""
+    }]
+    _ => []
+  }
+}
+
+pub fn today() -> text checked by old { day("dd.MM.yyyy") }
+pub fn now(zone: text) -> text checked by old { "{day("yyyy")} {zone}" }
+
+/// Two functions with better names now.
+fn old(of: Use) -> [UseWarning] {
+  if of.name == "today" {
+    return [UseWarning { code: 3, message: "`today` goes away in the next version", write: "this_day" }]
+  }
+  return [UseWarning {
+    code: 3,
+    message: "`now` goes away in the next version",
+    fix: "use `this_day` and write the time behind it"
+  }]
+}
+
+pub fn this_day() -> text { day("dd.MM.yyyy") }
+
+pub enum Size { Small, Large }
+
+/// Everything that is written out
+pub fn all(
+  a: int,
+  b: num,
+  c: bool,
+  d: duration,
+  e: text?,
+  f: Size,
+  g: [int] = [],
+  h: private text = ""
+) -> int checked by tell { a }
+
+fn tell(of: Use) -> [UseWarning] {
+  let inputs = of.inputs.map(it => "{it.name} {shown(it.value)}")
+  let types = of.types.map(it => it.name)
+  return [UseWarning { code: 9, message: "{of.name}<{types.join(", ")}>({inputs.join(", ")})" }]
+}
+
+fn shown(value: UseValue) -> text {
+  match value {
+    .Unknown => "?"
+    .LeftOut => "-"
+    .Nil => "nil"
+    .Bool(it) => "{it}"
+    .Int(it) => "int {it}"
+    .Num(it) => "num {it}"
+    .Text(it) => "text {it}"
+    .Duration(it) => "{it / 1ms}ms"
+    .Case(it) => ".{it}"
+    _ => "new"
+  }
+}
+
+pub fn keep<T>(what: T) -> int checked by tell { 1 }
+pub type Account checked by tell { user: text, key: text = "", tries: int? = nil }
+pub type Email = new text checked by tell
+pub view Chart(height: num = 100) checked by tell { text("{height}") }
+pub behavior Shake(far: int) checked by tell { look { opacity: 1 } }
+pub screen Settings(tab: int) checked by tell { text("{tab}") }
+pub type Job { name: text, every: duration, run: () -> nil }
+pub word fn job(name: text, every: duration, run: () -> nil) -> Job checked by tell {
+  Job { name, every, run }
+}
+
+pub fn bug(n: int) -> int checked by with_bug { n }
+fn with_bug(of: Use) -> [UseWarning] {
+  let none: [int] = []
+  return [UseWarning { code: none[of.inputs.len], message: "" }]
+}
+
+pub fn endless(n: int) -> int checked by for_ever { n }
+fn for_ever(of: Use) -> [UseWarning] {
+  var n = 0
+  while n >= 0 { n = 1 }
+  return []
+}
+
+pub fn numberless(n: int) -> int checked by no_number { n }
+fn no_number(of: Use) -> [UseWarning] { [UseWarning { code: 0, message: "a" }] }
+
+/// What it wants written makes a mistake in most places.
+pub fn eager(n: int) -> int checked by wants_text { n }
+fn wants_text(of: Use) -> [UseWarning] {
+  match of.inputs[0].value {
+    .Int(1) => [UseWarning { code: 4, input: "n", message: "One is too few", write: "\"two\"" }]
+    .Int(2) => [UseWarning { code: 5, input: "n", message: "Two is too few", write: "(3" }]
+    .Int(3) => [UseWarning {
+      code: 6,
+      input: "n",
+      message: "Three is too few\nand has two lines",
+      write: "4"
+    }]
+    .Int(5) => [UseWarning { code: 7, input: "m", message: "There is no `m`" }]
+    _ => []
+  }
+}

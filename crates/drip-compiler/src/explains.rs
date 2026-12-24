@@ -87,7 +87,7 @@ impl<'t> Walk<'t> {
                     None if self.app.asks_user.contains_key(&(id, at)) => {
                         let name = shown_part(self.app, id, at);
                         self.errors.push(Error {
-                            code: "E049",
+                            code: "E049".into(),
                             file: self.file,
                             span: value.span,
                             message: format!(

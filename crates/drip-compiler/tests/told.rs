@@ -432,7 +432,7 @@ answer Sync { note(id: int) { Net.try(id) } }
         source("main", "use sync\nfn main() { Sync.note(1) }", false),
         source("sync", sync, true),
     ]);
-    let codes: Vec<&str> = checked.errors.iter().map(|it| it.code).collect();
+    let codes: Vec<&str> = checked.errors.iter().map(|it| &*it.code).collect();
     assert_eq!(codes, ["E014"], "{:?}", checked.errors);
 }
 

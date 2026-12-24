@@ -9,7 +9,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 
 | Part | Bytes |
 |---|---|
-| Start | `DRIP`, then the version as `u32`, now 6 |
+| Start | `DRIP`, then the version as `u32`, now 7 |
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8), then two `u16`. What a case doesn't use is 0 |
 | `records` | A list. Each is its `name`, and `fields` as a list of `u16`. One that the compiler made has no name, or for a function one that begins with `(`. No script changes those, so two are the same when their fields are |
 | `scopes` | A list. Each is its `name`, `parent` as `u16`, `key` as a list of `u16`, and `many` as `u8` |
@@ -74,11 +74,11 @@ A module has no version for an effect. What the effect looks like is its version
 | nil | `Some` 43, `Nil` 44, `JumpNil` 45, |
 | Functions | `Call` 46, `Ret` 47, `Stop` 48, |
 | Records | `New` 49, `NoRow` 50, `GetF` 51, `SetF` 52, |
-| Lists | `NewL` 53, `LenL` 54, `GetL` 55, `TryL` 56, `GetLF` 57, `Each` 58, `SumF` 59, `SetL` 60, `Push` 61, `Insert` 62, `Append` 63, `RemoveL` 64, |
-| Maps | `NewM` 65, `LenM` 66, `TryM` 67, `SetM` 68, `RemoveM` 69, `KeyM` 70, |
-| Text | `Join` 71, `JoinL` 72, `LenT` 73, `IntT` 74, `NumT` 75, `FindT` 76, `CutT` 77, `SplitT` 78, `CharT` 79, `CodesT` 80, `ReadN` 81, |
-| Scopes and states | `GetS` 82, `SetS` 83, `KeyS` 84, `Outer` 85, `Current` 86, `Open` 87, `Close` 88, |
-| Asking the engine | `Ask` 89, `Single` 90, `Together` 91, `Undo` 92, `Quit` 93, `Forget` 94, |
+| Lists | `NewL` 53, `LenL` 54, `GetL` 55, `TryL` 56, `GetLF` 57, `Each` 58, `SumF` 59, `SetL` 60, `Push` 61, `Insert` 62, `Append` 63, `RemoveL` 64, `SortL` 65, |
+| Maps | `NewM` 66, `LenM` 67, `TryM` 68, `SetM` 69, `RemoveM` 70, `KeyM` 71, |
+| Text | `Join` 72, `JoinL` 73, `LenT` 74, `IntT` 75, `NumT` 76, `FindT` 77, `CutT` 78, `SplitT` 79, `CharT` 80, `CodesT` 81, `ReadN` 82, |
+| Scopes and states | `GetS` 83, `SetS` 84, `KeyS` 85, `Outer` 86, `Current` 87, `Open` 88, `Close` 89, |
+| Asking the engine | `Ask` 90, `Single` 91, `Together` 92, `Undo` 93, `Quit` 94, `Forget` 95, |
 
 ## Rules of the check
 
@@ -100,7 +100,7 @@ whose function 0 has inputs, counts as `refused`. Each module gives one line:
 | Line | When |
 |---|---|
 | `refused` | The bytes or the check |
-| `asks` | The check takes it, and some function has an instruction from 82 on. It isn't run, because only an engine can do that. This comes before the look at function 0 |
+| `asks` | The check takes it, and some function has an instruction from 83 on. It isn't run, because only an engine can do that. This comes before the look at function 0 |
 | `bug Overflow`, `bug Stop 3` | A bug, by its name in `Bug` |
 | `none` | It ended without results |
 | `12 true` | The results, with a space between them |

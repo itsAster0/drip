@@ -480,6 +480,12 @@ theorem step_rel (h : step m o = .ok o') : Rel o o' := by
     split at h
     · exact rel_change (known_reg (map_ok hc).1) (fun w hw => known_item (map_ok hc).2 (mem_erase hw)) h
     · exact rel_put (known_reg (map_ok hc).1) h
+  case SortL =>
+    obtain ⟨_, _, h⟩ := bind_ok h
+    obtain ⟨s, hs, h⟩ := bind_ok h
+    refine (rel_steps hs).trans (rel_new (fun v hv => ?_) h)
+    obtain ⟨_, _, rfl⟩ := Array.mem_map.mp hv
+    exact known_plain
   case SplitT =>
     obtain ⟨_, _, h⟩ := bind_ok h
     obtain ⟨_, _, h⟩ := bind_ok h

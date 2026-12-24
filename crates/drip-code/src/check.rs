@@ -775,6 +775,15 @@ impl Place<'_> {
                 self.list(a)?;
                 self.is(b, self.ty(a.into())?)
             }
+            Op::SortL => {
+                let places = self.m.types[usize::from(self.list(a)?)];
+                need(places == Int, "SortL doesn't give a list of Int")?;
+                let item = self.m.types[usize::from(self.list(b)?)];
+                need(
+                    matches!(item, Int | Num | Text),
+                    "SortL isn't of Int, Num or Text",
+                )
+            }
 
             Op::NewM => self.map(a).map(drop),
             Op::LenM => {
@@ -1126,6 +1135,7 @@ mod tests {
             (ins(Op::Insert, LIST, INT, TEXT, 0), "abc"),
             (ins(Op::Append, LIST, LIST_IN, 0, 0), "ab"),
             (ins(Op::RemoveL, LIST, INT, 0, 0), "ab"),
+            (ins(Op::SortL, INTS, LIST_IN, 0, 0), "ab"),
             (ins(Op::NewM, MAP_IN, 0, 0, 0), "a"),
             (ins(Op::LenM, INT, MAP_IN, 0, 0), "ab"),
             (ins(Op::TryM, NUM, MAP_IN, TEXT, NEXT), "abc"),
@@ -1192,6 +1202,8 @@ mod tests {
                         | Op::NewL
                         | Op::LenL
                         | Op::RemoveL
+                        // Another test looks at what the lists hold.
+                        | Op::SortL
                         | Op::NewM
                         | Op::LenM
                         | Op::Close
@@ -1322,6 +1334,14 @@ mod tests {
             "a list isn't of texts"
         );
         assert_eq!(why(with(ins(Op::CodesT, LIST, TEXT, 0, 0))), WRONG);
+        assert_eq!(
+            why(with(ins(Op::SortL, LIST, LIST_IN, 0, 0))),
+            "SortL doesn't give a list of Int"
+        );
+        assert_eq!(
+            why(with(ins(Op::SortL, INTS, RECS, 0, 0))),
+            "SortL isn't of Int, Num or Text"
+        );
         // The end of a cut is in the register after c.
         assert_eq!(why(with(ins(Op::CutT, TEXT, TEXT, INT, 0))), WRONG);
         assert_eq!(

@@ -5,6 +5,8 @@
 pub(crate) mod disk;
 mod files;
 mod format;
+pub(crate) mod pretend;
+pub mod promises;
 #[cfg(test)]
 pub(crate) mod tests;
 mod values;
@@ -19,13 +21,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-pub use disk::Memory;
-use disk::{Disk, Folder};
-use drip_code::Place;
+pub use disk::{Disk, Folder};
+pub use drip_code::Place;
 use files::Files;
 use format::size_of;
-use values::{Batch, Seal, Values};
-pub use values::{Bytes, Changes, Value};
+pub use pretend::{Pretend, World};
+use values::Seal;
+pub use values::{Batch, Bytes, Changes, Value, Values};
 pub use vault::{Opened, ToyVault, Vault};
 
 /// The most that a value may take together with its key.
@@ -92,6 +94,34 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// Where the values are kept: the engine's files, or what a plugin brings. `docs/saved.md` says what each one promises, and
+/// [`promises::check`] tries it.
+///
+/// It's opened before the app's first screen, and the screen waits for that. From then on it belongs to a thread of its own, so it may
+/// take its time, and no tap waits. It keeps all values in memory: the bytes are shared with the engine, so that costs little.
+pub trait Store: Send + 'static {
+    /// Everything that is there. A private value is sealed, and stays so here. The engine asks this once, at the start.
+    fn values(&self) -> &Values;
+
+    /// How many bytes it couldn't read. After a crash that can be what was being written.
+    fn unread(&self) -> usize {
+        0
+    }
+
+    /// Comes once, before the first write. What was read may be from an app that crashed, so a loss of power could still take it. After
+    /// this it can't.
+    fn settle(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Writes all of `batch` or nothing, as the next start sees it. After an error the next call writes what is missing as well, also
+    /// when its own batch is empty.
+    fn write(&mut self, batch: &Batch) -> io::Result<()>;
+
+    /// Makes all that was written safe from a loss of power. It comes at most a second after a write.
+    fn sync(&mut self) -> io::Result<()>;
+}
 
 /// The folder for each [`Place`]. All can be the same one.
 pub struct Folders<'a> {
@@ -160,19 +190,24 @@ impl Saved {
     }
 
     /// The same for a test on a computer, whose files are only in memory.
-    pub fn in_memory(files: &Memory, vault: impl Vault) -> Result<Self, Error> {
-        Self::open_on([files.clone(), files.clone(), files.clone()], vault)
+    pub fn in_memory(disk: &Pretend, vault: impl Vault) -> Result<Self, Error> {
+        Self::open_on(disk.places(), vault)
     }
 
-    pub(crate) fn open_on(disks: [impl Disk; 3], mut vault: impl Vault) -> Result<Self, Error> {
-        let (files, unread) = Files::open(disks, PIECE)?;
-        let mut values = files.values().clone();
+    pub(crate) fn open_on(disks: [impl Disk; 3], vault: impl Vault) -> Result<Self, Error> {
+        Self::with(Files::open(disks, PIECE)?, vault)
+    }
+
+    /// Keeps the values in another store than the engine's files.
+    pub fn with(store: impl Store, mut vault: impl Vault) -> Result<Self, Error> {
+        let mut values = store.values().clone();
         values.open_private(&mut vault);
+        let unread = store.unread();
         let shared = Arc::new(Shared::default());
         let theirs = shared.clone();
-        let seal = Seal::new(vault, files.values(), &values);
+        let seal = Seal::new(vault, store.values(), &values);
         let writer = thread::Builder::new().name("saved".into());
-        let writer = writer.spawn(move || run(&theirs, files, seal))?;
+        let writer = writer.spawn(move || run(&theirs, store, seal))?;
         Ok(Saved {
             values,
             most: MAX_STORE,
@@ -383,8 +418,8 @@ impl Drop for Saved {
 }
 
 /// The writer's thread.
-fn run(shared: &Shared, mut files: Files<impl Disk>, mut seal: Seal<impl Vault>) {
-    if let Err(error) = files.settle() {
+fn run(shared: &Shared, mut store: impl Store, mut seal: Seal<impl Vault>) {
+    if let Err(error) = store.settle() {
         shared.inbox().trouble = Some(error.into());
     }
     let mut sync_at: Option<Instant> = None;
@@ -418,17 +453,19 @@ fn run(shared: &Shared, mut files: Files<impl Disk>, mut seal: Seal<impl Vault>)
                         changes,
                         ..mem::take(&mut waits)
                     };
-                    files.write(&batch).map_err(Error::from)
+                    let written = store.write(&batch);
+                    if written.is_ok() && !batch.is_empty() {
+                        sync_at.get_or_insert_with(|| Instant::now() + SYNC_AFTER);
+                    }
+                    written.map_err(Error::from)
                 }
                 None => Err(Error::Vault),
             };
         }
         if flush || close || due {
-            result = result.and(files.sync().map_err(Error::from));
+            result = result.and(store.sync().map_err(Error::from));
+            sync_at = None;
         }
-        sync_at = files
-            .unsynced
-            .then(|| sync_at.unwrap_or_else(|| Instant::now() + SYNC_AFTER));
 
         let mut inbox = shared.inbox();
         // A sync that went well says nothing about a write that failed before it.

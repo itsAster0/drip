@@ -759,6 +759,138 @@ fn row(of: app.Day) -> text {
     );
 }
 
+const FORM: &str = include_str!("../../drip-compiler/tests/plugins/form.drip");
+const LINKS: &str = include_str!("../../drip-compiler/tests/plugins/links.drip");
+const SAMPLE: &str = include_str!("../../drip-compiler/tests/plugins/sample.drip");
+
+/// A form for a record, a link to a screen and made-up records, each in one line of the app.
+const PLAN: &str = "use form.of(Outing) as outing
+use links.to(Detail) as detail_link
+use sample.of(Outing) as samples
+
+type Outing { place: text, days: int, sure: bool }
+
+state planned: [Outing] = []
+
+fn main() { open(Plan()) }
+
+screen Plan() {
+  outing.Form(samples.one(2)) { new =>
+    planned.push(new)
+    go(Detail(new.place, days: new.days))
+  }
+}
+
+screen Detail(place: text, days: int = 1) { text(\"{place} for {days} days\") }
+
+fn follow(link: text) -> text {
+  let screen = detail_link.read(link) else err { return err.message }
+  go(screen)
+  return \"\"
+}
+
+test \"a form gives a new record when all of it is right\" {
+  open(Plan())
+  check(shows(\"sure\"))
+  write(\"Ooty\", by: \"place 2\")
+  write(\"two\", by: \"2\")
+  press(\"Save\")
+  check(shows(\"days has to be a number\") && planned.len == 0)
+  write(\"3\", by: \"two\")
+  press(\"Save\")
+  check(shows(\"Ooty for 3 days\") && planned.len == 1)
+}
+
+test \"a link opens its screen\" {
+  open(Plan())
+  check(follow(detail_link.write(\"A & B\", days: 2)) == \"\")
+  check(shows(\"A & B for 2 days\"))
+  check(follow(\"app.Plan?\") == \"this link goes somewhere else\")
+}
+";
+
+#[test]
+fn names_that_a_plugin_adds_work_on_a_screen() {
+    let files = [
+        ("app.drip", PLAN),
+        ("plugins/form.drip", FORM),
+        ("plugins/links.drip", LINKS),
+        ("plugins/sample.drip", SAMPLE),
+    ];
+    let run = |args: &[&str]| {
+        let (_, code, text) = drip("names", &files, args);
+        assert_eq!(code, 0, "{text}");
+        text
+    };
+    let tested = run(&["test", "app.drip"]);
+    assert!(tested.contains("2 passed"), "{tested}");
+    let checked = run(&["check", "app.drip"]);
+    assert!(checked.ends_with("no mistakes\n"), "{checked}");
+    assert_eq!(run(&["fmt", "app.drip", "--check"]), "");
+    // Who reads `outing` finds the line with it, and this shows what is behind it.
+    let made = run(&["expand", "app.drip", "outing"]);
+    assert!(
+        made.starts_with("// form.of<app.Outing>\n/// What was typed so far\npub type Draft {"),
+        "{made}"
+    );
+    assert_eq!(made, run(&["expand", "app.drip", "form.of<Outing>"]));
+    assert!(
+        run(&["expand", "app.drip", "detail_link"])
+            .contains("pub fn read(link: text) -> Screen<nil>!")
+    );
+}
+
+/// The author of an app sees it at their own line, can have it changed, and can turn it off.
+#[test]
+fn plugins_warn_about_how_they_are_used() {
+    const DATES: &str = "/// The day as a text
+pub fn day(pattern: text) -> text checked by year { pattern }
+
+fn year(of: Use) -> [UseWarning] {
+  match of.inputs[0].value {
+    .Text(\"YYYY\") => [UseWarning { code: 1, input: \"pattern\", message: \"This is the year of the week\", write: \"\\\"yyyy\\\"\" }]
+    _ => []
+  }
+}
+";
+    let page = "use dates\n\nfn title() -> text { dates.day(\"YYYY\") }\n";
+    let files = [("page.drip", page), ("plugins/dates.drip", DATES)];
+    let (_, code, text) = drip("warns", &files, &["check", "page.drip"]);
+    let want = "page.drip:3:32: warning dates/1: This is the year of the week
+  3 | fn title() -> text { dates.day(\"YYYY\") }
+    |                                ^^^^^^
+  Fix: write `\"yyyy\"`
+";
+    assert_eq!(code, 0, "{text}");
+    assert!(text.starts_with(want), "{text}");
+    assert!(text.ends_with("1 warning\n"), "{text}");
+
+    let (_, code, text) = drip("warns-json", &files, &["check", "page.drip", "--json"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("{\"code\":\"dates/1\",\"warning\":true,"),
+        "{text}"
+    );
+
+    let (folder, code, _) = drip("warns-fix", &files, &["fix", "page.drip"]);
+    let fixed = std::fs::read_to_string(folder.join("page.drip")).unwrap();
+    assert_eq!((code, fixed), (0, page.replace("YYYY", "yyyy")));
+
+    // `app.drip` decides for all files, also when it has a mistake that is no matter of this one.
+    let app = "ignore dates/1 // We want the week.\n\nfn main() -> int { \"\" }\n";
+    let files = [("app.drip", app), files[0], files[1]];
+    for command in ["check", "fix"] {
+        let (folder, code, text) = drip("warns-not", &files, &[command, "page.drip"]);
+        let same = std::fs::read_to_string(folder.join("page.drip")).unwrap();
+        assert_eq!((code, &*same), (0, page), "{text}");
+        assert!(!text.contains("warning"), "{text}");
+    }
+
+    let (_, code, text) = drip("warns-explain", &[], &["explain", "dates/1"]);
+    assert_eq!(code, 0);
+    assert!(text.contains("\n  ignore dates/1\n"), "{text}");
+}
+
 /// What was made can have texts for people too.
 #[test]
 fn texts_of_made_code_are_translated() {

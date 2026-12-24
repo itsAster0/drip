@@ -145,6 +145,7 @@ impl<'a> Flow<'a> {
             | Op::GetF
             | Op::LenL
             | Op::SumF
+            | Op::SortL
             | Op::LenM
             | Op::LenT
             | Op::IntT
@@ -673,6 +674,7 @@ mod tests {
                 Type::Record(0),
                 Type::List(2),
                 Type::List(1),
+                Type::List(0),
             ],
             records: vec![record(vec![0])],
             texts: vec!["a".into()],
@@ -680,7 +682,7 @@ mod tests {
                 inputs: 0,
                 lent: vec![],
                 results: vec![],
-                regs: vec![0, 0, 1, 3, 4],
+                regs: vec![0, 0, 1, 3, 4, 5],
                 code: code.to_vec(),
                 pauses: false,
                 sets: false,
@@ -699,6 +701,7 @@ mod tests {
             (ins(Op::CutT, 2, 2, 0, 0), &[0, 1, 2][..]),
             (ins(Op::GetLF, 0, 3, 1, 0), &[1, 3]),
             (ins(Op::SumF, 0, 3, 0, 0), &[3]),
+            (ins(Op::SortL, 5, 4, 0, 0), &[4]),
             (ins(Op::JoinL, 2, 4, 2, 0), &[2, 4]),
             (ins(Op::SplitT, 4, 2, 2, 0), &[2]),
         ] {

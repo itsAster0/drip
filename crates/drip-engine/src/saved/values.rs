@@ -98,16 +98,29 @@ impl Side {
     }
 }
 
-/// The values of all files, by their place. A key is only ever in one of them.
+/// All values, by their place. A key is only ever in one of them.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Values(pub [Side; 3]);
+pub struct Values(pub(super) [Side; 3]);
 
 impl Values {
+    /// What is in one place, in the order of the keys. Private values are as they were given: a store has them sealed.
+    pub fn in_place(&self, place: Place) -> impl Iterator<Item = (&Bytes, Value)> {
+        let side = self.side(place);
+        side.map.iter().map(move |(key, bytes)| {
+            let value = Value {
+                bytes: bytes.clone(),
+                place,
+                private: side.private.contains(key),
+            };
+            (key, value)
+        })
+    }
+
     pub fn size(&self) -> usize {
         self.0.iter().map(|side| side.size).sum()
     }
 
-    pub fn side(&self, place: Place) -> &Side {
+    pub(super) fn side(&self, place: Place) -> &Side {
         &self.0[place as usize]
     }
 
@@ -134,7 +147,7 @@ impl Values {
 
     /// Opens every private value, or none when the store can't do it now: half of a list would look like all of it. One whose key is gone
     /// counts as never saved.
-    pub fn open_private(&mut self, vault: &mut impl Vault) {
+    pub(super) fn open_private(&mut self, vault: &mut impl Vault) {
         let start = Instant::now();
         let mut waits = WAITS.into_iter();
         let mut open = |sealed: &[u8]| loop {
@@ -177,6 +190,7 @@ impl Values {
         size
     }
 
+    /// A key that goes to another place leaves the one where it was.
     pub fn apply(&mut self, changes: &Changes) {
         for (key, change) in changes {
             let place = change.as_ref().map(|value| value.place);
@@ -250,18 +264,19 @@ impl<V: Vault> Seal<V> {
     }
 }
 
-/// Everything that waits to be written: one or more whole events. A value that a later event replaced isn't in it any more,
+/// What a store writes at once: one or more whole events. A value that a later event replaced isn't in it any more,
 /// so it can't grow without end while the disk is slow.
 #[derive(Default)]
 pub struct Batch {
     pub changes: Changes,
     /// Something was forgotten, so nothing old may stay in the files.
     pub forget: bool,
+    /// The phone is short of space. `changes` removes all of the cache, and that has to work on a full disk.
     pub clear_cache: bool,
 }
 
 impl Batch {
-    pub fn add(&mut self, later: Batch) {
+    pub(super) fn add(&mut self, later: Batch) {
         if self.changes.is_empty() {
             self.changes = later.changes;
         } else {
@@ -271,7 +286,7 @@ impl Batch {
         self.clear_cache |= later.clear_cache;
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.changes.is_empty() && !self.forget && !self.clear_cache
     }
 }

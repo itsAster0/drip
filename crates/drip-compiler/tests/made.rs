@@ -19,8 +19,15 @@ const LIMITS: Limits = Limits {
     event: 1 << 20,
 };
 
+const HELPERS: [(&str, &str); 4] = [
+    ("shown", include_str!("plugins/shown.drip")),
+    ("form", include_str!("plugins/form.drip")),
+    ("links", include_str!("plugins/links.drip")),
+    ("sample", include_str!("plugins/sample.drip")),
+];
+
 /// The files of a program: the app, and then each after a line `>>> name`, or `>>> name plugin`.
-/// The plugin `shown` is there for each that uses it.
+/// The plugins in `HELPERS` are there for each that uses them.
 fn sources(text: &str) -> Vec<Source<'_>> {
     let mut parts = text.split("\n>>> ");
     let first = parts.next().unwrap();
@@ -39,12 +46,15 @@ fn sources(text: &str) -> Vec<Source<'_>> {
         let name = name.trim_end_matches(" plugin");
         all.push(Source { name, text, plugin });
     }
-    if text.contains("use shown\n") {
-        all.push(Source {
-            name: "shown",
-            text: include_str!("plugins/shown.drip"),
-            plugin: true,
-        });
+    for (name, helper) in HELPERS {
+        let used = [format!("use {name}\n"), format!("use {name}.")];
+        if used.iter().any(|it| text.contains(it)) {
+            all.push(Source {
+                name,
+                text: helper,
+                plugin: true,
+            });
+        }
     }
     all
 }
@@ -88,12 +98,20 @@ fn run(text: &str) -> String {
     }
 }
 
-/// Programs, each after a line `// = ` with what it gives or what is wrong with it.
 #[test]
 fn programs() {
+    each_program("made.txt", include_str!("made.txt"));
+}
+
+#[test]
+fn programs_with_names() {
+    each_program("names.txt", include_str!("names.txt"));
+}
+
+/// Programs, each with what it gives or what is wrong with it.
+fn each_program(file: &str, all: &str) {
     let write = std::env::var_os("DRIP_WRITE").is_some();
     let (mut wrong, mut new) = (String::new(), String::new());
-    let all = include_str!("made.txt");
     let (head, all) = all.split_once("\n=== ").unwrap();
     for case in all.split("\n=== ") {
         let (program, want) = case.split_once("\n--- gives\n").unwrap();
@@ -105,7 +123,7 @@ fn programs() {
         }
     }
     if write {
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/made.txt");
+        let file = format!("{}/tests/{file}", env!("CARGO_MANIFEST_DIR"));
         std::fs::write(file, format!("{head}{new}")).unwrap();
     }
     assert!(wrong.is_empty(), "{wrong}");
@@ -152,6 +170,45 @@ fn main() -> private text { \"{a()}{b([])}{both(1)}{both(2)}{both(Mark { name: \
         assert_eq!(code(&once), code(&again));
         assert!(bytes(&once) == bytes(&again));
     }
+}
+
+#[test]
+fn names_are_the_same_each_time_whatever_the_order_of_the_files() {
+    let app = Source {
+        name: "app",
+        text: "use form.of(Outing) as outing\nuse sample.of(outing.Draft) as drafts\nuse other\ntype Outing { place: text }\nfn main() -> text { \"{drafts.one(1).place}{other.name()}\" }",
+        plugin: false,
+    };
+    let other = Source {
+        name: "other",
+        text: "use sample.of(Mark) as marks\ntype Mark { name: text }\npub fn name() -> text { marks.one(2).name }",
+        plugin: false,
+    };
+    let helper = |at: usize| Source {
+        name: HELPERS[at].0,
+        text: HELPERS[at].1,
+        plugin: true,
+    };
+    let code = |sources: &[Source]| {
+        let checked = check_and_make(sources, &maker::run);
+        assert!(checked.app.is_some());
+        let mut all: Vec<_> = checked
+            .made
+            .into_iter()
+            .map(|it| (it.name, it.text))
+            .collect();
+        all.sort();
+        all
+    };
+    let first = code(&[app, other, helper(1), helper(3)]);
+    assert_eq!(first.len(), 3);
+    assert_eq!(first, code(&[app, other, helper(1), helper(3)]));
+    assert_eq!(first, code(&[helper(3), other, helper(1), app]));
+    // The names alone, without something that runs what writes them, are one message each.
+    let errors = check(&[app, other, helper(1), helper(3)]).errors;
+    let messages: Vec<&str> = errors.iter().map(|it| &*it.message).collect();
+    let want = ["outing", "drafts", "marks"].map(|it| format!("Nothing made `{it}` here"));
+    assert_eq!(messages, want);
 }
 
 /// Without something that runs it, the check still finds all other mistakes, and the build says what is missing.
