@@ -2514,6 +2514,31 @@ app:1:35: E090: `[p, "a"].join(" ")` is private, but this function gives a plain
   1 | fn bad(p: private text) -> text { [p, "a"].join(" ") }
     |                                   ^^^^^^^^^^^^^^^^^^
   Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: a function can give a private value or an error
+--- good
+fn secret(ok: bool) -> private text! {
+  if !ok { fail("No secret") }
+  return "a"
+}
+fn length() -> private int! {
+  let it = secret(true) else fail
+  return it.len
+}
+fn why() -> text {
+  let it = secret(false) else err { return err.message }
+  return ""
+}
+--- bad
+fn secret() -> private text! { "a" }
+fn told() -> text! {
+  let it = secret() else fail
+  return it
+}
+--- says
+app:4:10: E090: `it` is private, but this function gives a plain `text`
+  4 |   return it
+    |          ^^
+  Fix: use something that isn't private, or make what takes it a `private text`
 === Private: what is made from it is private too
 --- good
 fn f(password: private text) -> private text { "{password}!" }

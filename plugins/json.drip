@@ -2,8 +2,9 @@
 
 /// The value that `from` holds. A mistake says where it is, such as `marks[3].grade isn't a number`.
 ///
-/// A field that is missing gets its default, and one that can be `nil` needs none. What the type has no field for is skipped. A `duration`
-/// is a number of milliseconds. A case is a text such as `"Fine"`, and one with values is `{"AtRisk":[2,"late"]}`.
+/// - A field that is missing gets its default, and one that can be `nil` needs none. What the type has no field for is skipped.
+/// - A `duration` is a number of milliseconds. A case is a text such as `"Fine"`, and one with values is `{"AtRisk":[2,"late"]}`.
+/// - A character that is written by its number, such as `\u0915`, can't be read yet when that is above 255. As itself it can.
 pub fn decode<T>(from: text) -> T! made by decoder
 
 /// The JSON of a value, on one line. It's private when something in the value is. A `num` that is no usual number becomes `null`.

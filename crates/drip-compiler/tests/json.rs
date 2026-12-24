@@ -362,12 +362,19 @@ fn values_come_back_the_same() {
     }
 }
 
-/// The rest after one value, when what is before it is right.
-fn value(text: &[u8]) -> Option<&[u8]> {
+/// The names that a type has, and the numbers of the rooms.
+fn is_known(name: &[u8]) -> bool {
+    let all = "id grade count note other days rooms week standing inside Monday Sunday AtRisk In";
+    all.split(' ').any(|it| it.as_bytes() == name) || name.iter().all(u8::is_ascii_digit)
+}
+
+/// The rest after one value, when what is before it is right. What stands after a `\\` counts
+/// only where a type has a place for it.
+fn value(text: &[u8], known: bool) -> Option<&[u8]> {
     let text = text.trim_ascii_start();
     let (&first, rest) = text.split_first()?;
     match first {
-        b'"' => string(rest),
+        b'"' => string(rest, known),
         b'[' | b'{' => {
             let end = if first == b'[' { b']' } else { b'}' };
             let mut rest = rest.trim_ascii_start();
@@ -375,11 +382,14 @@ fn value(text: &[u8]) -> Option<&[u8]> {
                 return Some(&rest[1..]);
             }
             loop {
+                let mut known = known;
                 if first == b'{' {
-                    rest = string(rest.trim_ascii_start().strip_prefix(b"\"")?)?;
+                    let name = rest.trim_ascii_start().strip_prefix(b"\"")?;
+                    rest = string(name, true)?;
+                    known &= is_known(&name[..name.len() - rest.len() - 1]);
                     rest = rest.trim_ascii_start().strip_prefix(b":")?;
                 }
-                rest = value(rest)?.trim_ascii_start();
+                rest = value(rest, known)?.trim_ascii_start();
                 match rest.split_first()? {
                     (b',', more) => rest = more,
                     (it, more) if *it == end => return Some(more),
@@ -413,10 +423,11 @@ fn value(text: &[u8]) -> Option<&[u8]> {
     }
 }
 
-fn string(mut text: &[u8]) -> Option<&[u8]> {
+fn string(mut text: &[u8], known: bool) -> Option<&[u8]> {
     loop {
         match text {
             [b'"', rest @ ..] => return Some(rest),
+            [b'\\', _, rest @ ..] if !known => text = rest,
             [b'\\', b'u', a, b, c, d, rest @ ..] => {
                 if ![a, b, c, d].iter().all(|it| it.is_ascii_hexdigit()) {
                     return None;
@@ -467,7 +478,7 @@ fn damaged_texts_are_refused() {
     }
     let (mut again, mut refused) = (vec![], 0);
     for (gave, text) in back(&texts).into_iter().zip(&texts) {
-        let good = value(text.as_bytes()).is_some_and(|rest| rest.trim_ascii().is_empty());
+        let good = value(text.as_bytes(), true).is_some_and(|rest| rest.trim_ascii().is_empty());
         if let Some(why) = gave.strip_prefix('!') {
             refused += 1;
             assert!(!why.starts_with([' ', '.']) && why.len() > 5, "{why}");
