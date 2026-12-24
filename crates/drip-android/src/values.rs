@@ -4,6 +4,7 @@
 use drip_code::border::Value;
 use drip_engine::release::Want;
 use drip_engine::values::{Reader, put_all, put_count, put_text};
+use std::time::Duration;
 
 /// Something happened that isn't from the renderer.
 #[derive(Debug, PartialEq)]
@@ -24,6 +25,22 @@ pub enum News {
     Renderer,
     /// The user sees what was there at [`Say::First`].
     Drawn,
+    /// While developing: the app after an edit, which goes on with its state.
+    Edit(Vec<u8>),
+    /// The phone has time for something that the app made with a word. [`Say::Worked`] is the answer.
+    Job(Job),
+    /// The user has left for good. The engine only goes on while it has a job.
+    Leaves,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Job {
+    /// From whoever asks.
+    pub number: u64,
+    /// Such as `main.CheckForChanges`.
+    pub name: String,
+    /// How long it may take.
+    pub most: Duration,
 }
 
 /// What the engine tells the app.
@@ -56,6 +73,10 @@ pub enum Say<'a> {
     },
     /// The renderer has the first screen. The answer is [`News::Drawn`], once the user can see it.
     First,
+    /// A job is over, and what it saved is on the disk. `why` it didn't work can be a text of the app, so it's for no log.
+    Worked { number: u64, why: Option<&'a str> },
+    /// The user has left, and everything is on the disk. The engine goes on for its jobs, and shows nothing until the next [`Say::Renderer`].
+    Left,
 }
 
 /// What the download needs next.
@@ -106,6 +127,13 @@ pub fn write(say: &Say) -> Vec<u8> {
             out.push(u8::from(*is_new));
         }
         Say::First => out.push(7),
+        Say::Worked { number, why } => {
+            out.push(8);
+            out.extend(number.to_le_bytes());
+            out.push(u8::from(why.is_none()));
+            put_text(&mut out, why.unwrap_or_default());
+        }
+        Say::Left => out.push(9),
     }
     out
 }
@@ -163,6 +191,16 @@ pub fn read(bytes: &[u8]) -> Result<News, usize> {
         6 => News::Trouble(left.text()?),
         7 => News::Renderer,
         8 => News::Drawn,
+        9 => {
+            left.at = bytes.len();
+            News::Edit(bytes[1..].to_vec())
+        }
+        10 => News::Job(Job {
+            number: u64::from_le_bytes(left.take()?),
+            most: Duration::from_millis(u64::from_le_bytes(left.take()?)),
+            name: left.text()?,
+        }),
+        11 => News::Leaves,
         _ => return Err(0),
     };
     if left.at == bytes.len() {
@@ -180,6 +218,14 @@ pub mod tests {
         let mut out = vec![1];
         out.extend(call.to_le_bytes());
         put_all(&mut out, results);
+        out
+    }
+
+    pub fn job(number: u64, name: &str, most: u64) -> Vec<u8> {
+        let mut out = vec![10];
+        out.extend(number.to_le_bytes());
+        out.extend(most.to_le_bytes());
+        put_text(&mut out, name);
         out
     }
 
@@ -214,8 +260,16 @@ pub mod tests {
         assert_eq!(read(&bytes), Ok(News::Trouble("why".into())));
         assert_eq!(read(&[7]), Ok(News::Renderer));
         assert_eq!(read(&[8]), Ok(News::Drawn));
+        assert_eq!(read(&[9, 1, 2]), Ok(News::Edit(vec![1, 2])));
         assert_eq!(read(&[2, 0]), Err(1));
-        assert_eq!(read(&[9]), Err(0));
+        let news = News::Job(Job {
+            number: 3,
+            name: "main.Sync".into(),
+            most: Duration::from_secs(60),
+        });
+        assert_eq!(read(&job(3, "main.Sync", 60_000)), Ok(news));
+        assert_eq!(read(&[11]), Ok(News::Leaves));
+        assert_eq!(read(&[12]), Err(0));
         assert_eq!(read(&[]), Err(0));
     }
 

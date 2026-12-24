@@ -1194,7 +1194,7 @@ impl<'a> Body<'a> {
         let (t, item) = self.a_list();
         let (list, own) = (self.src(t), self.own(t));
         let (from, to) = (self.src(item), self.dst(item));
-        match self.rng.below(14) {
+        match self.rng.below(15) {
             0 => {
                 let a = self.dst(INT);
                 self.emit(Op::LenL, a, list, 0, 0);
@@ -1243,6 +1243,21 @@ impl<'a> Body<'a> {
                     self.emit(Op::Append, own, b, 0, 0);
                     self.land(skip);
                 }
+            }
+            12 => {
+                let m = self.m;
+                let places = self.a_type(|t| t == Type::List(INT));
+                let items = self.a_type(|t| match t {
+                    Type::List(item) => {
+                        matches!(
+                            m.types[usize::from(item)],
+                            Type::Int | Type::Num | Type::Text
+                        )
+                    }
+                    _ => false,
+                });
+                let (a, b) = (self.dst(places), self.src(items));
+                self.emit(Op::SortL, a, b, 0, 0);
             }
             _ => self.column(),
         }

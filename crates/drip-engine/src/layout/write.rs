@@ -29,6 +29,7 @@ pub(super) mod change {
     pub const LIGHT: u8 = 21;
     pub const OFFERS: u8 = 22;
     pub const ZOOM: u8 = 23;
+    pub const TIP: u8 = 24;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -271,6 +272,10 @@ impl Tree {
             (paint.offers.now.len() as u8).put(out);
             paint.offers.now.iter().for_each(|it| it.put(out));
         }
+        if paint.tip.take_changed() && !fresh || fresh && !paint.tip.now.is_empty() {
+            start(out, change::TIP, id);
+            paint.tip.now.put(out);
+        }
         if paint.zoom.take_changed() && !fresh || fresh && paint.zoom.now[0] > 1.0 {
             start(out, change::ZOOM, id);
             paint.zoom.now.put(out);
@@ -448,7 +453,7 @@ impl Tree {
 }
 
 /// Marks the most items that are already in the right order. The others have to move.
-fn longest_rising(slots: &[Option<u32>]) -> Vec<bool> {
+pub(crate) fn longest_rising(slots: &[Option<u32>]) -> Vec<bool> {
     // `ends[k]` is the item with the smallest slot that ends a row of k + 1 rising ones.
     let mut ends: Vec<usize> = Vec::new();
     let mut before = vec![usize::MAX; slots.len()];

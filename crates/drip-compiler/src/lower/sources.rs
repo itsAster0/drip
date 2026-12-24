@@ -1197,7 +1197,21 @@ pub(crate) fn saved(app: &App) -> Vec<(Id, Type)> {
                 saved: Some(_),
                 value,
                 ..
-            } => all.push((id, value.ty.clone())),
+            } => {
+                let in_view = app
+                    .in_views
+                    .values()
+                    .any(|it| it.states.values().any(|&it| it == id));
+                let ty = match &value.ty {
+                    // The record around it is nobody's business.
+                    Type::Maybe(of) if in_view => match &**of {
+                        Type::Named(_, of) => of[0].clone(),
+                        _ => value.ty.clone(),
+                    },
+                    ty => ty.clone(),
+                };
+                all.push((id, ty));
+            }
             DeclKind::Source { saved: true, .. } => {
                 let given = lower.given_by(id);
                 let ty = lower.value_named(id);

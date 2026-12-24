@@ -1,0 +1,61 @@
+// A small form for any record, for tests of names that are made from a type.
+
+/// `use form.of(Outing) as outing` gives `outing.Draft` with what was typed so far, `outing.start(..)`, `outing.read(draft)` and the
+/// view `outing.Form(..) { new => .. }`.
+pub fn of(shape: Shape) -> text! {
+  if let .Record(fields) = shape.kind { return whole(shape, fields) }
+  fail("only a record has a form")
+}
+
+fn whole(shape: Shape, fields: [ShapeField]) -> text! {
+  for field in fields {
+    if !["text", "int", "bool"].has(field.type) { fail("a form can't show `{field.name}`, which is `{field.type}`") }
+  }
+  let parts = [draft(fields), start(shape, fields), read(shape, fields), view_of(shape, fields)]
+  return parts.join("\n")
+}
+
+fn draft(fields: [ShapeField]) -> text {
+  let lines = fields.map(field => "  {field.name}: {if field.type == "bool" { "bool" } else { "text" }}\n")
+  return "/// What was typed so far\npub type Draft \{\n{lines.join("")}}\n"
+}
+
+fn start(shape: Shape, fields: [ShapeField]) -> text {
+  let all = fields.map(field => "{field.name}: {if field.type == "int" { "\"\{from.{field.name}}\"" } else { "from.{field.name}" }}")
+  return "pub fn start(from: {shape.name}) -> Draft \{ Draft \{ {all.join(", ")} } }\n"
+}
+
+fn read(shape: Shape, fields: [ShapeField]) -> text {
+  let numbers = fields.filter(field => field.type == "int")
+  let lines = numbers.map(field => "  let {field.name} = draft.{field.name}.int() else \{ fail(\"{field.name} has to be a number\") }\n")
+  let all = fields.map(field => if field.type == "int" { field.name } else { "{field.name}: draft.{field.name}" })
+  return "pub fn read(draft: Draft) -> {shape.name}! \{\n{lines.join("")}  return {shape.name} \{ {all.join(", ")} }\n}\n"
+}
+
+fn view_of(shape: Shape, fields: [ShapeField]) -> text {
+  let lines = fields.map(row)
+  return [
+    "pub view Form(from: {shape.name}, done: ({shape.name}) -> nil) \{"
+    "  state draft = start(from)"
+    "  state wrong = \"\""
+    "  column(gap: 8) \{"
+    lines.join("\n")
+    "    if wrong != \"\" \{ text(wrong) }"
+    "    button(\"Save\") \{"
+    "      let new = read(draft) else err \{"
+    "        wrong = err.message"
+    "        return"
+    "      }"
+    "      wrong = \"\""
+    "      done(new)"
+    "    }"
+    "  }"
+    "}"
+  ].join("\n")
+}
+
+fn row(field: ShapeField) -> text {
+  let name = field.name
+  if field.type == "bool" { return "    toggle(draft.{name}, label: \"{name}\") \{ on => draft.{name} = on }" }
+  return "    input(value: draft.{name}, hint: \"{name}\") \{ new => draft.{name} = new }"
+}

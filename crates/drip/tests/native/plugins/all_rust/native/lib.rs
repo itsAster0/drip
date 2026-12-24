@@ -112,3 +112,23 @@ impl All for AllAnswer {
         std::mem::forget(call);
     }
 }
+
+/// Shows the test what it hears.
+pub struct LogAnswer;
+
+impl LogAnswer {
+    pub fn new(_: App) -> Self {
+        println!("the log is ready");
+        LogAnswer
+    }
+}
+
+impl crate::plugin::language::Log for LogAnswer {
+    fn said(&mut self, message: String) {
+        println!("said {message}");
+    }
+
+    fn took(&mut self, name: String, time: i64) {
+        println!("{name} took {}", (50..5000).contains(&time));
+    }
+}

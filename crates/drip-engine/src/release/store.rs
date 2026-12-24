@@ -44,6 +44,8 @@ pub struct Releases {
     ended_well: bool,
     coming: Option<Coming>,
     trouble: Option<Error>,
+    /// The user can see what runs.
+    seen: bool,
 }
 
 /// A release that is being downloaded.
@@ -69,7 +71,24 @@ impl Releases {
         second: Vec<u8>,
         verify: Box<Verify>,
     ) -> Result<(Self, Option<Release>), Error> {
-        Self::start_on(Box::new(Folder::new(folder)?), inside, second, verify)
+        Self::start_on(Box::new(Folder::new(folder)?), inside, second, verify, true)
+    }
+
+    /// For work without a screen, which nobody sees. That says nothing about a release: a new one isn't tried here, and the start of a good
+    /// one isn't counted.
+    pub fn start_unseen(
+        folder: &Path,
+        inside: List,
+        second: Vec<u8>,
+        verify: Box<Verify>,
+    ) -> Result<(Self, Option<Release>), Error> {
+        Self::start_on(
+            Box::new(Folder::new(folder)?),
+            inside,
+            second,
+            verify,
+            false,
+        )
     }
 
     pub(super) fn start_on(
@@ -77,6 +96,7 @@ impl Releases {
         inside: List,
         second: Vec<u8>,
         verify: Box<Verify>,
+        seen: bool,
     ) -> Result<(Self, Option<Release>), Error> {
         let fresh = State::new(inside.key.clone());
         // A damaged file counts as an empty one, but not yet as written.
@@ -104,6 +124,7 @@ impl Releases {
             ended_well: false,
             coming: None,
             trouble: None,
+            seen,
         };
         let release = all.pick();
         if let Some(release) = &release {
@@ -118,7 +139,7 @@ impl Releases {
         {
             self.state.fail(tried);
         }
-        let new = self.pick_new();
+        let new = if self.seen { self.pick_new() } else { None };
         if new.is_some() {
             return new;
         }
@@ -147,9 +168,22 @@ impl Releases {
                 self.safe = self.disk.sync_folder().is_ok();
                 self.is_new = !self.safe;
             }
-            self.count_start(good);
+            if self.seen {
+                self.count_start(good);
+            }
         }
         picked
+    }
+
+    /// The user opens the app that began with [`Releases::start_unseen`]. From here on this is a start as any other.
+    pub fn opens(&mut self) {
+        if self.seen {
+            return;
+        }
+        self.seen = true;
+        if let Some(good) = self.state.good {
+            self.count_start(good);
+        }
     }
 
     /// The second try of a release comes before any newer one.

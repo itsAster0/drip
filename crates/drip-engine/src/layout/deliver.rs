@@ -65,6 +65,8 @@ impl Tree {
         let fits = match event {
             Event::Scrolled { .. } => scrolls,
             Event::Rests { .. } => kind.is_some(),
+            // A button can have it from a keyboard, and a field in any way.
+            Event::Focus { .. } if kind.is_some() => !scrolls,
             Event::Offer { .. } | Event::Zoomed { .. } => kind.is_some() && !scrolls,
             Event::Link { .. } => matches!(paint.content.now, Some(Content::Text(_))),
             Event::Pictured { .. } => matches!(paint.content.now, Some(Content::Image { .. })),
@@ -105,7 +107,7 @@ impl Tree {
             Event::Pictured {
                 size: Some(size), ..
             } => self.set_own_size(id, *size).expect("it is an image"),
-            Event::Focus { on, .. } => {
+            Event::Focus { on, .. } if kind.is_none() => {
                 if *on {
                     self.typing = Some(id);
                 } else if self.typing == Some(id) {

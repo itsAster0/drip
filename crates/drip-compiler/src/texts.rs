@@ -317,7 +317,7 @@ impl Reader {
     fn error(&mut self, span: Span, message: impl Into<String>, fix: impl Into<String>) {
         let fix: String = fix.into();
         self.errors.push(Error {
-            code: IN_TEXTS,
+            code: IN_TEXTS.into(),
             file: self.file,
             span,
             message: message.into(),
@@ -563,7 +563,7 @@ pub fn translate(app: &mut App, files: &[Texts]) -> Vec<Error> {
             continue;
         }
         errors.push(Error {
-            code: NO_LANGUAGE,
+            code: NO_LANGUAGE.into(),
             file: *file,
             span: *span,
             message: format!(
@@ -679,7 +679,7 @@ pub fn untranslated(app: &App) -> Vec<Error> {
                             .any(|it| (it.file, it.span) == (decl.file, span))
                         {
                             found.push(Error {
-                                code: "W06",
+                                code: "W06".into(),
                                 warning: true,
                                 file: decl.file,
                                 span,

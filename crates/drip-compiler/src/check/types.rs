@@ -139,6 +139,12 @@ impl Checker<'_> {
         }
     }
 
+    /// Its name for the phone, wherever it's read: the one of the file, and its own.
+    pub fn full_path(&self, id: Id) -> String {
+        let decl = &self.decls[id];
+        format!("{}.{}", self.files[decl.file].name, decl.name)
+    }
+
     /// The name of a declaration, with its file when that is another one.
     pub fn path_of(&self, id: Id) -> String {
         let decl = &self.decls[id];
@@ -154,13 +160,13 @@ impl Checker<'_> {
                 );
             }
         }
-        let here = decl.file == self.home() || decl.file == self.language;
+        let here = self.is_here(decl.file) || decl.file == self.language;
         // Something of a plugin that is written without the plugin's name.
         let direct = self.uses[self.home()].contains(&decl.file) && self.sees_directly(id);
         if here || direct {
             decl.name.clone()
         } else {
-            format!("{}.{}", self.files[decl.file].name, decl.name)
+            format!("{}.{}", self.called(decl.file), decl.name)
         }
     }
 
@@ -349,10 +355,6 @@ impl Checker<'_> {
         let mut left = vec![(ty.clone(), None)];
         let mut seen = vec![];
         while let Some((ty, field)) = left.pop() {
-            // A theme holds only values and looks, and the spec lets it be saved.
-            if matches!(ty, Type::Named(id, _) if id == self.known.theme) {
-                continue;
-            }
             if let Some((name, more)) = found(&ty) {
                 let place = field.map_or(String::new(), |field| format!(" in {field}"));
                 return Some(format!("`{name}`{place}{more}"));

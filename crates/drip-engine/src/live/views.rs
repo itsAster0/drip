@@ -89,6 +89,8 @@ enum Means {
     Link,
     /// Something else that can be done with the part around it, by name.
     Action,
+    /// What the phone shows about the part around it.
+    Tip,
     Space,
     Button,
     Input,
@@ -142,7 +144,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 51] = {
+const MEANS: [(&str, Means); 53] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -159,6 +161,7 @@ const MEANS: [(&str, Means); 51] = {
         ("draw.paragraph", Means::Paragraph),
         ("draw.link", Means::Link),
         ("draw.action", Means::Action),
+        ("draw.tip", Means::Tip),
         ("draw.space", Means::Space),
         ("draw.button", Means::Button),
         ("draw.input", Means::Input),
@@ -185,6 +188,7 @@ const MEANS: [(&str, Means); 51] = {
         ("theme.space", Means::Look(LookKind::Space)),
         ("theme.corner", Means::Look(LookKind::Corner)),
         ("theme.font", Means::Look(LookKind::Font)),
+        ("theme.view", Means::Look(LookKind::View)),
         ("look", Means::Look(LookKind::Look)),
         ("look.set", Means::Look(LookKind::Set)),
         ("theme.use", Means::Theme),
@@ -327,9 +331,35 @@ pub enum Why {
     Again,
 }
 
-/// The views that were drawn, for `drip profile`.
+/// Why a source was fetched. All but the last two only happen while a screen shows it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WhyFetched {
+    /// There was nothing yet, or `keep for` was over.
+    Empty,
+    /// The last time it failed.
+    Failed,
+    /// `fresh for` is over.
+    Late,
+    /// `expire()` said so.
+    Expired,
+    /// `refresh()`
+    Refresh,
+    /// `get()`
+    Get,
+}
+
+pub struct Fetched {
+    /// The name of its start.
+    pub fetch: u32,
+    pub why: WhyFetched,
+    /// The starts of the views that show it, from the screen to the one that reads it.
+    pub shown: Vec<u32>,
+}
+
+/// The views that were drawn and what was fetched, for `drip profile`.
 #[derive(Default)]
 pub struct Watch {
+    pub fetched: Vec<Fetched>,
     /// The name of the start of each, and why.
     pub drawn: Vec<(u32, Why)>,
     /// Those that wait for it.
@@ -340,6 +370,8 @@ pub struct Watch {
 pub struct Views {
     /// Nothing on a phone.
     pub watch: Option<Watch>,
+    /// Nobody calls `present`.
+    pub(super) hidden: bool,
     all: Vec<Option<View>>,
     free: Vec<u32>,
     lists: Vec<Option<Rows>>,
@@ -380,6 +412,8 @@ pub struct Views {
     dressed: Option<u64>,
     /// Everything gets its look again before the next frame.
     dress: bool,
+    /// Some theme builds a view in its own way, or did in an older version
+    built: bool,
     font_scale: f32,
     /// By the number of an effect, once it was asked for.
     meanings: Vec<Option<Means>>,
@@ -387,6 +421,10 @@ pub struct Views {
     hears: Vec<(Id, u32, u32)>,
     /// Nodes that a view said something about.
     says: Vec<(Id, u32)>,
+    /// The parts that a `tooltip` is about, each with the view that says so and its line
+    tips: Vec<(Id, u32, u32)>,
+    /// The nodes that have one, which can be a button inside of such a part
+    tipped: Vec<Id>,
     /// What a finger moves now.
     slid: Option<Slid>,
     trails: Vec<Trails>,
@@ -402,6 +440,8 @@ pub struct Views {
     typing: Vec<(Id, u64)>,
     /// The field with the keyboard.
     focused: Id,
+    /// The nodes that `focused` in a look counts for now
+    lit: Vec<Id>,
     /// A button and the task that it began.
     busy: Vec<(Id, u64)>,
     /// Views that are gone have left their scopes.
@@ -452,10 +492,13 @@ impl Views {
             looks: Looks::default(),
             dressed: None,
             dress: false,
+            built: false,
             font_scale: 1.0,
             meanings: Vec::new(),
             hears: Vec::new(),
             says: Vec::new(),
+            tips: Vec::new(),
+            tipped: Vec::new(),
             slid: None,
             trails: Vec::new(),
             paged: Vec::new(),
@@ -464,10 +507,12 @@ impl Views {
             let_go: Vec::new(),
             typing: Vec::new(),
             focused: NONE,
+            lit: Vec::new(),
             busy: Vec::new(),
             left: false,
             coming: false,
             drawn: 0,
+            hidden: false,
             dead: Vec::new(),
             fresh: Vec::new(),
             kids: Vec::new(),
@@ -559,6 +604,39 @@ impl Views {
                 }
             }
         }
+    }
+
+    /// The starts of the views from the last screen to the first one that reads something like this.
+    pub(super) fn way_to(&self, is: &dyn Fn(Cell) -> bool) -> Vec<u32> {
+        let mut way = vec![];
+        if let Some(screen) = self.screens.last() {
+            self.way_from(screen.view, is, &mut way);
+        }
+        way
+    }
+
+    fn way_from(&self, v: u32, is: &dyn Fn(Cell) -> bool, way: &mut Vec<u32>) -> bool {
+        let view = self.view(v);
+        way.push(view.start);
+        if view.reads.iter().any(|&cell| is(cell)) {
+            return true;
+        }
+        for part in view.parts.iter().filter(|it| it.of != NONE) {
+            let inside = match part.means {
+                Means::View => self.way_from(part.of, is, way),
+                Means::List => {
+                    let rows = self.rows(part.of);
+                    let mut near = (0..rows.len()).filter(|&row| rows.is_near(row));
+                    near.any(|row| self.way_from(rows.view(row), is, way))
+                }
+                _ => false,
+            };
+            if inside {
+                return true;
+            }
+        }
+        way.pop();
+        false
     }
 
     pub(super) fn each_held(&self, each: &mut dyn FnMut(Held)) {

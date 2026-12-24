@@ -21,6 +21,7 @@ pub use wire::{
     Color, DragState, Enter, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph,
     Piece, Pressed, Purpose, Role, Says, Shape, Step, Style, TextAlign, Window,
 };
+pub(crate) use write::longest_rising;
 
 use solve::{Span, X, Y};
 use std::collections::HashMap;
@@ -320,6 +321,7 @@ struct Paint {
     says: Field<Option<Box<Says>>>,
     /// What else can be done with it, by name. Few have any.
     offers: Field<Vec<String>>,
+    tip: Field<String>,
     /// How much larger two fingers can make what is in it, and how much larger it is. 1 is as it is.
     zoom: Field<[f32; 2]>,
     motion: u16,
@@ -560,6 +562,7 @@ impl Tree {
             hears: Field::new(0),
             says: Field::new(None),
             offers: Field::new(Vec::new()),
+            tip: Field::new(String::new()),
             zoom: Field::new([1.0; 2]),
             motion: 0,
             ways: Ways::default(),
@@ -826,6 +829,7 @@ impl Tree {
             || paint.hears.now != 0
             || paint.says.now.is_some()
             || !paint.offers.now.is_empty()
+            || !paint.tip.now.is_empty()
             || paint.zoom.now[0] > 1.0
             || paint.ways.any()
             || paint.moves.is_some()
@@ -918,6 +922,11 @@ impl Tree {
             }
         }
         Ok(())
+    }
+
+    /// What holds others has one, and a text, a picture or a field has none.
+    pub(crate) fn kind(&self, id: Id) -> Option<Kind> {
+        self.nodes[self.known(id).ok()?].kind
     }
 
     pub fn parent(&self, id: Id) -> Option<Id> {
@@ -1023,6 +1032,18 @@ impl Tree {
         }
         names.truncate(usize::from(u8::MAX));
         if self.paint[n].offers.set(names) {
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    /// What the phone shows about a box after a long press, or while a mouse rests on it. Empty is nothing.
+    pub fn set_tip(&mut self, id: Id, words: &str) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        if self.paint[n].tip.now != words && self.paint[n].tip.set(words.into()) {
             self.shown_or_not(id);
         }
         Ok(())
@@ -1183,6 +1204,33 @@ impl Tree {
     /// Width and height in pixels, after `layout`.
     pub fn size(&self, id: Id) -> Option<[i32; 2]> {
         self.known(id).ok().map(|n| self.nodes[n].size)
+    }
+
+    /// x and y in pixels from the left and the top of the window, after `layout`. A scroll around it is where the renderer last said that it is.
+    pub fn in_window(&self, id: Id) -> Option<[i32; 2]> {
+        let mut place = self.at(id)?;
+        let mut up = self.parent(id)?;
+        while up != WINDOW {
+            let n = self.known(up).ok()?;
+            let at = self.nodes[n].at;
+            let mut moved = [0; 2];
+            if matches!(self.nodes[n].kind, Some(Kind::Scroll { .. })) {
+                // From right to left it begins at the right.
+                let begins = if self.right_to_left {
+                    self.paint[n].furthest
+                } else {
+                    0
+                };
+                moved = self.paint[n].scrolled.unwrap_or([begins, 0]);
+            }
+            for axis in [X, Y] {
+                place[axis] = place[axis]
+                    .saturating_add(at[axis])
+                    .saturating_sub(moved[axis]);
+            }
+            up = self.parent(up)?;
+        }
+        Some(place)
     }
 
     /// x and y in pixels from the left and the top of the parent, after `layout`.

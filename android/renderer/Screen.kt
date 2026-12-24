@@ -171,6 +171,7 @@ internal class Screen(
                 @Suppress("UNCHECKED_CAST")
                 (view as BoxPart).offers = change.value as List<String>
             }
+            TIP -> (view as BoxPart).tip = change.value as String
             FOCUS -> {
                 focus = node
                 focusAsked = true

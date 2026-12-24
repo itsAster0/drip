@@ -20,6 +20,7 @@ internal class Access(private val view: View, private val screen: Screen) {
     val slides get() = says?.role == 8 && (view as? BoxPart)?.slides == true
 
     private val offers get() = (view as? BoxPart)?.offers.orEmpty()
+    private val tip get() = (view as? BoxPart)?.tip.orEmpty()
 
     /** How much of its width a slider moves next, and how it was before. */
     private var step = STEP
@@ -63,7 +64,7 @@ internal class Access(private val view: View, private val screen: Screen) {
         val says = says
         view.importantForAccessibility = when {
             says != null && says.has(Says.HIDDEN) -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            says != null && (says.role != 0 || says.label.isNotEmpty()) || view is ScrollPart ||
+            says != null && (says.role != 0 || says.label.isNotEmpty()) || view is ScrollPart || tip.isNotEmpty() ||
                 !(view as? TextPart)?.lines?.words.isNullOrEmpty() -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
             else -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
@@ -81,6 +82,8 @@ internal class Access(private val view: View, private val screen: Screen) {
         if (view.contentDescription == null && speaks(view)) {
             info.contentDescription = words().joinToString().ifEmpty { null }
         }
+        // A picture without a name has no other words.
+        if (info.contentDescription == null && tip.isNotEmpty() && first(view as ViewGroup) == null) info.contentDescription = tip
         if (eats(view)) {
             // It only keeps a tap from what is behind it, or closes the dialog, which is another action.
             info.isClickable = false
@@ -173,7 +176,9 @@ internal class Access(private val view: View, private val screen: Screen) {
                     if ((child as? Part)?.access?.says?.role == 6) pictures += texts.size
                     texts += own
                 } else if (child is ViewGroup) {
+                    val before = texts.size
                     add(child)
+                    if (texts.size == before && child is BoxPart && child.tip.isNotEmpty()) texts += child.tip
                 }
             }
         }

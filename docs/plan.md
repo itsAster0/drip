@@ -136,7 +136,7 @@ what to write.
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [x] A bug such as a place outside a list shows its line, and the lines of the functions on the way there. For a release,
       [`drip bug`](release.md#the-line-of-a-bug) reads them from a file that stays with the developer
-- [ ] The attendance example with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true
+- [x] [The attendance example](examples/attendance.drip) with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true
 
 **Done when** the three tests in [attendance.drip](examples/attendance.drip) pass, a file of 1,000 lines is ready to run
 in less than 100 ms after a change, and the proof has no gaps left open.
@@ -144,8 +144,8 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 ## 6. State and events
 
 - [x] What this adds to a module, and the work of the interpreter and the engine: [events.md](events.md)
-- [ ] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
-      else is drawn again. Missing is what needs a screen
+- [x] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
+      else is drawn again
 - [x] Effects, `else`, `else undo`, `together`, `single fn`
 - [x] [`source`](sources.md) with merging, `fresh for`, `keep for` and trying again after a failure
 - [x] `scope`
@@ -169,13 +169,22 @@ saving leaves either all of an event's changes or none.
 - [x] What a screen becomes in a module, and how the engine finds what to run again: [views.md](views.md)
 - [x] `screen`, `view`, `list`, `go`, `back`, and tests that open a screen, tap and read it
 - [x] `page`, and fetching what the open screens show
-- [ ] `ask`, and [what else is missing](views.md#what-is-still-missing)
+- [x] `ask`
+- [x] `saved` in a [screen or a view](views.md#saved-in-a-view), and `state` in a view with a type to fill in
+- [ ] [What else is missing](views.md#what-is-still-missing)
 - [x] Layout, and rows made only near what can be seen
 - [x] Looks and themes as tables, so that another theme runs no script
 - [x] [Behaviours](views.md#behaviours), and `on` in a view
 - [x] Motion when a part comes and goes
-- [ ] What of [the proposal for motion](later.md#motion) is in version 1,
-      and how it's written, is in [views.md](views.md#motion)
+- [x] What of [the proposal for motion](later.md#motion) is in version 1. How it's written is in [views.md](views.md#motion). By the numbers there:
+  - 1, coming, going and changing: yes, with a time. A row that moves does it by itself, also to another place in its list. The language has no way
+    to write a curve or a spring for it, though the bytes have both. What a finger lets go of moves by a spring
+  - 2, several steps: yes, as `steps`. Rows one after another have no word of their own. Each row can wait in its first steps
+  - 3, a finger or scrolling: yes, with `follow`, places to rest, a pager, a sheet and pull to refresh
+  - 4, a function of one's own: yes, as `over`
+  - 5, a part that two screens share: not in version 1
+  - 6, shapes that change: with `canvas`, in [step 12](#12-open-for-plugins)
+  - 7, views of plugins: they move by themselves, as any native view
 - [x] [Texts of different sizes](layout.md) in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
 - [x] `drip show`, a screen as text, at the end of a test. A test already says what is answered and what is tapped, so there is no
@@ -200,7 +209,7 @@ only, and a new theme runs no script.
 - [x] [Keeping the answers](views.md#answers-that-a-view-keeps) of pure work in a view: a new name for a course doesn't add up all classes again
 - [x] [The profiler](design.md#the-profiler): time for each line of a script, and for a tap which views were drawn again, layout time and
       memory made
-- [ ] It also says why a source was fetched
+- [x] It also says [why a source was fetched](design.md#the-profiler)
 
 **Done when** work on columns takes at most 1.5 times as long as compiled Rust, and every test passes with the improvements
 off and on. A joined instruction is proved equal to the steps it replaces. An improvement that gains less than 10% in a
@@ -223,7 +232,7 @@ real script is taken out again.
 - [x] [Zoom](screen.md#zoom), and the rest of what was missing in screen.md
 - [x] Late events for a node whose number was used again are dropped
 - [ ] Flings on a real graphics chip. On the emulator most frames were late, but that one draws with the processor
-- [ ] An edit shows on the emulator with its state kept
+- [x] [An edit shows on the emulator](live.md#an-edit-on-the-phone) with its state kept
 
 **Done when** the attendance screen works on the emulator with TalkBack, an edit shows in less than a second, and the
 library for ARM phones is about 1.5 MB. That is a guide and no limit (the owner, 24 December 2026): it's 1.53 MB with the whole screen. The size
@@ -237,8 +246,8 @@ is measured from the first build on, so that a jump is seen.
 - [ ] Design systems from plugins
 - [x] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
 - [x] `log` and `span` on the console of `drip`. `timeout` in the library. `Language.fill`
-- [ ] The effects `Log` and `Bugs`
-- [ ] The engine without a screen, for a job
+- [x] [The effects `Log` and `Bugs`](native.md#the-log-and-bugs)
+- [x] [The engine without a screen](native.md#an-engine-without-a-screen), for a job
 - [x] [Functions made from a type](spec.md#functions-made-from-a-type), and `drip expand`
 - [x] [`json`](open.md#the-plugin-json), the first plugin that uses them
 - [x] [Calls with a dot](spec.md#calls-with-a-dot), and `if` in a case of a `match`
@@ -285,9 +294,10 @@ What is decided in [open.md](open.md) for after version 1, in this order:
 
 - [ ] [Layouts](open.md#layouts), with `column`, `row`, `stack` and `grid` written as plugins in a test
 - [ ] [Shaders](later.md#shaders), and the rest of the [kernels](open.md#kernels) when a screen needs it
-- [ ] `Table` as a plugin, and other stores behind `saved`, with tests that every store has to pass
-- [ ] `derive`, for names that a plugin adds to a file: links, forms and sample data
-- [ ] [Warnings from plugins](open.md#warnings-from-plugins)
+- [x] Other stores behind `saved`, with [tests that every store has to pass](saved.md#another-store)
+- [ ] `Table` as a plugin
+- [x] `derive`, for [names that a plugin adds](open.md#names-that-a-plugin-adds) to a file: links, forms and sample data
+- [x] [Warnings from plugins](open.md#warnings-from-plugins)
 
 **Done when** a plugin in another repository brings a layout, a table and a shader without a change to the engine, and each of them goes wrong on purpose in a test
 while the app goes on.

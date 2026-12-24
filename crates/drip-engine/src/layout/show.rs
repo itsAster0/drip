@@ -48,6 +48,9 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
     for name in &node.offers {
         write!(f, " offers={name:?}")?;
     }
+    if !node.tip.is_empty() {
+        write!(f, " tip={:?}", node.tip)?;
+    }
     show_moves(node, f)?;
     if id == screen.focus && id != WINDOW {
         f.write_str(" focus")?;

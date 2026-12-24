@@ -37,7 +37,7 @@ impl<'t> Lower<'t> {
             DeclKind::Let(_) => self.function(Key::Let(id)),
             DeclKind::Screen(_) | DeclKind::View(_) => {
                 self.dress();
-                self.view_start(id, &[].into()).0
+                self.view_start(id, &[].into()).0[0]
             }
             _ => {
                 let func = self.function(Key::Decl(id, [].into()));
@@ -112,7 +112,26 @@ impl<'t> Lower<'t> {
             }
         }
         funcs.extend(self.words());
+        // Nothing in the app calls it. The engine does, when it finds a bug.
+        let bugs = self.names["Bugs"][0];
+        if !self.test
+            && let Some(answer) = app.answer_of(bugs, 0)
+        {
+            let func = self.function(Key::Decl(answer, [].into()));
+            self.start_of(func, self.told_start(bugs, 0, answer));
+            funcs.push(func);
+        }
         funcs
+    }
+
+    /// The start of an answer in Drip to what is only told. One for the language has the same name in every app.
+    fn told_start(&self, effect: Id, at: usize, answer: Id) -> String {
+        let name = if self.app.decls[effect].file == self.language {
+            self.effect_name(effect, at)
+        } else {
+            self.types.path(answer)
+        };
+        drip_code::needs::ANSWER.to_string() + &name
     }
 
     pub(super) fn run_body(&mut self, id: FuncId, decl: Id, part: usize) {
@@ -901,7 +920,7 @@ impl<'t> Lower<'t> {
         if self.is_told(id, at) {
             let (name, starts) = match answer {
                 Some((decl, function)) => {
-                    let name = drip_code::needs::ANSWER.to_string() + &self.types.path(decl);
+                    let name = self.told_start(id, at, decl);
                     self.start_of(function, name.clone());
                     (name, vec![function])
                 }
@@ -1254,6 +1273,10 @@ impl<'t> Lower<'t> {
             }
             Asked::Decl(id, of) => match &self.app.decls[*id].kind {
                 DeclKind::Fn(function) => (*id, &**of, &*function.inputs, &function.result),
+                DeclKind::Screen(function) => {
+                    own = (&[][..], Type::maybe(function.result.clone()));
+                    (*id, &**of, &*function.inputs, &own.1)
+                }
                 _ => (*id, &**of, &[][..], &Type::Nil),
             },
         };
@@ -1273,6 +1296,9 @@ impl<'t> Lower<'t> {
                 ..
             })) => match target {
                 Target::Effect(id, at) => Some(Asked::Effect(*id, *at)),
+                Target::Decl(id) if matches!(self.app.decls[*id].kind, DeclKind::Screen(_)) => {
+                    Some(Asked::Decl(*id, [].into()))
+                }
                 Target::Decl(id) => {
                     let want = self.ty(ty);
                     self.types_of(*id, &want).map(|of| Asked::Decl(*id, of))
@@ -1352,7 +1378,10 @@ impl<'t> Lower<'t> {
 
     pub(super) fn asked_body(&mut self, id: FuncId, asked: &Asked) {
         self.start_own(id);
-        if let Asked::Decl(decl, _) = asked {
+        let screen = |id: Id| matches!(self.app.decls[id].kind, DeclKind::Screen(_));
+        if let Asked::Decl(decl, _) = asked
+            && !screen(*decl)
+        {
             self.runs_in(self.app.decls[*decl].scope);
         }
         let ty = self.asked_type(asked);
@@ -1404,6 +1433,12 @@ impl<'t> Lower<'t> {
                 self.ask("wait".into(), inputs, &Type::Nil);
                 self.give(vec![]);
             }
+            // Another test answers for it, and this one presses its buttons.
+            Asked::Decl(decl, of) if matches!(self.app.decls[*decl].kind, DeclKind::Screen(_)) => {
+                let screen = self.screen_of(*decl, of, inputs);
+                let slots = self.ask_screen(vec![screen], result);
+                self.give(slots);
+            }
             Asked::Decl(decl, of) => {
                 let scope = self.f.code.scope.map(|(_, slot)| slot);
                 let from = scope.into_iter().chain(inputs).collect();
@@ -1424,7 +1459,9 @@ impl<'t> Lower<'t> {
         let (id, of, types) = match asked {
             Asked::Effect(id, at) => (*id, &[][..], self.effect_parts(*id, *at).0),
             Asked::Decl(id, of) => match &app.decls[*id].kind {
-                DeclKind::Fn(function) => (*id, &**of, &*function.inputs),
+                DeclKind::Fn(function) | DeclKind::Screen(function) => {
+                    (*id, &**of, &*function.inputs)
+                }
                 _ => (*id, &**of, &[][..]),
             },
         };

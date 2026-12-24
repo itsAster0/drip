@@ -2,6 +2,7 @@
 
 use crate::emit;
 use crate::error::{Error, Span};
+use crate::improve::{Improvement, branch, is_on, known::Cases};
 use crate::inline::inline;
 use crate::ir::{End, Func, FuncId, Place, Site, What};
 use crate::lines::{self, Lines};
@@ -53,6 +54,10 @@ pub fn build_for<'t>(
     wanted: &[Id],
     has: &'t dyn Fn(Id, usize) -> bool,
 ) -> Result<Built<'t>, Vec<Error>> {
+    let waits = crate::explains::waits_for_itself(app);
+    if !waits.is_empty() {
+        return Err(waits);
+    }
     let mut wanted = wanted.to_vec();
     wanted.extend(app.decls.iter().enumerate().filter_map(|(id, decl)| {
         let (effect, part) = event_of(decl)?;
@@ -153,7 +158,14 @@ fn build_all<'t>(
     for (id, func) in &mut funcs {
         (func.pauses, func.sets, func.tells) = (may[id].pauses, may[id].sets, may[id].tells);
     }
-    let mut inlined = inline(&mut funcs, &all, &made.types);
+    let values = made.applies.iter();
+    let cases: Cases = values
+        .map(|(&id, &at)| (id, &*made.types.functions[at].cases))
+        .collect();
+    let mut inlined = inline(&mut funcs, &all, &made.types, &cases);
+    if is_on(Improvement::Branch) {
+        funcs.values_mut().for_each(branch::branch);
+    }
 
     let mut consts = emit::Consts::default();
     let mut chosen: HashMap<FuncId, emit::Chosen> = HashMap::new();
@@ -183,7 +195,7 @@ fn build_all<'t>(
             } else {
                 let place = chosen[&id].place();
                 made.errors.entry(id).or_default().push(Error {
-                    code: TOO_LARGE,
+                    code: TOO_LARGE.into(),
                     file: place.file,
                     span: place.span,
                     message: "This has more values at once than a function can hold".into(),
@@ -217,7 +229,7 @@ fn build_all<'t>(
             .unwrap_or_default();
         let large = refused.why == "a record has more than 256 fields";
         vec![Error {
-            code: if large { TOO_LARGE } else { OWN_MISTAKE },
+            code: if large { TOO_LARGE } else { OWN_MISTAKE }.into(),
             file: place.file,
             span: place.span,
             message: if large {

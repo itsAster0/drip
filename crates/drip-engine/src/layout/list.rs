@@ -41,6 +41,8 @@ pub struct List {
     stays: Vec<usize>,
     /// The last of these before `first`. It is a child of the scroll like the others, and comes before them.
     pinned: Option<(usize, Id)>,
+    /// Rows on their way to another place, in order. They aren't in the scroll until `update`.
+    lifted: Vec<(usize, Id)>,
 }
 
 impl List {
@@ -70,12 +72,14 @@ impl List {
             used: false,
             stays: Vec::new(),
             pinned: None,
+            lifted: Vec::new(),
         })
     }
 
     /// The tree lost the scroll with its rows. The place and all that is known about the rows stay, for `begin_in`.
     pub fn leave(&mut self) {
         self.rows.clear();
+        self.lifted.clear();
         self.pinned = None;
         (self.first, self.before) = (0, 0);
     }
@@ -149,6 +153,19 @@ impl List {
                 self.rows.splice(at..at, std::iter::repeat_n(None, count));
             }
         }
+    }
+
+    /// Takes a row that is in the tree out of its place, to give it another one with [`put`](Self::put). What is in it stays as it is.
+    pub fn lift(&mut self, tree: &mut Tree, row: usize) -> Option<Id> {
+        let id = self.rows.get_mut(row.checked_sub(self.first)?)?.take()?;
+        tree.unlink(id);
+        Some(id)
+    }
+
+    /// The rows that were lifted, each at the place where it is after all other changes, in order. `update` takes them in, and removes
+    /// those that nobody can see there.
+    pub fn put(&mut self, lifted: Vec<(usize, Id)>) {
+        self.lifted = lifted;
     }
 
     /// Takes out rows. Call `update` after it.
@@ -226,9 +243,11 @@ impl List {
             for (i, row) in more.enumerate() {
                 if self.rows[i].is_none() {
                     let place = i + usize::from(self.pinned.is_some());
-                    let id = self.new_row(tree, place);
+                    let (id, new) = self.column_of(tree, row, place);
                     self.rows[i] = Some(id);
-                    make(tree, row, id);
+                    if new {
+                        make(tree, row, id);
+                    }
                 }
             }
             self.set_rest(tree);
@@ -240,6 +259,7 @@ impl List {
         if !self.stays.is_empty() || self.pinned.is_some() {
             self.pin(tree, make, measure)?;
         }
+        take_out(tree, self.lifted.drain(..).map(|it| Some(it.1)));
         self.set_rest(tree);
         if self.shift != 0 {
             tree.shift(
@@ -253,15 +273,21 @@ impl List {
         Ok(())
     }
 
-    /// An empty column in the scroll.
-    fn new_row(&self, tree: &mut Tree, place: usize) -> Id {
+    /// The column of a row, and whether it's new and empty. One that was lifted goes there with all that is in it.
+    fn column_of(&mut self, tree: &mut Tree, row: usize, place: usize) -> (Id, bool) {
+        if let Ok(at) = self.lifted.binary_search_by_key(&row, |it| it.0) {
+            let (_, id) = self.lifted.remove(at);
+            tree.insert(self.scroll, place, id)
+                .expect("it was in the same scroll");
+            return (id, false);
+        }
         let id = tree.add(Kind::Column);
         let mut values = Values::default();
         values.size[1 - self.axis] = Size::Fill(1.0);
         tree.set_values(id, values).expect("it was just made");
         tree.insert(self.scroll, place, id)
             .expect("a scroll has room for rows");
-        id
+        (id, true)
     }
 
     fn unpin(&mut self, tree: &mut Tree) {
@@ -285,9 +311,11 @@ impl List {
         if row != self.pinned.map(|it| it.0) {
             self.unpin(tree);
             if let Some(row) = row {
-                let id = self.new_row(tree, 0);
+                let (id, new) = self.column_of(tree, row, 0);
                 self.pinned = Some((row, id));
-                make(tree, row, id);
+                if new {
+                    make(tree, row, id);
+                }
                 self.set_rest(tree);
                 tree.layout(measure)?;
                 let more = self.learn_pinned(tree);

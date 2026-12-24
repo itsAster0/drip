@@ -446,7 +446,8 @@ single fn refresh() -> nil! {
 }
 === E049 It would wait for itself
 A `single fn` never runs twice at once. When it calls itself, also through others, the second call waits for the first, and the first
-for the second.
+for the second. The question whether the user allows something is one of those. So `drip build` says it too when `Reason.explain`, or a screen
+that it asks, calls something that needs such a yes.
 --- wrong
 use bus
 single fn refresh() -> int! {
@@ -544,17 +545,18 @@ fn free() -> int { 40 - taken }
 --- right
 state seats = 40
 state taken = 40 - seats
-=== E057 This can't make a function
+=== E057 This can't make a function or names
 After `made by` stands a function of the same file, which writes the body for each type. It takes a `Shape` for each `<T>` and gives
-a `text`, or a `text!` when a type may not fit.
+a `text`, or a `text!` when a type may not fit. The same goes for `form.of` in `use form.of(Outing) as outing`, which writes a file with names
+and has to be `pub`.
 --- wrong
 fn names<T>(of: T) -> int made by count
 fn count(fields: int) -> text { "return {fields}" }
 --- right
 fn names<T>(of: T) -> int made by count
 fn count(shape: Shape) -> text { "return {shape.types.len}" }
-=== E058 A function couldn't be made for this type
-The function after `made by` runs in the build. It refused the type, had a bug, took too long, or wrote something that isn't a body.
+=== E058 A function or names couldn't be made for this type
+The function after `made by`, or in `use form.of(Outing) as outing`, runs in the build. It refused the type, had a bug, took too long, or wrote something that can't stand there.
 Its message says which. `drip expand` shows what was made.
 --- wrong
 fn main() -> text { names(1) }
@@ -570,6 +572,20 @@ fn names<T>(of: T) -> text made by fields
 fn fields(shape: Shape) -> text! {
   if let .Record(fields) = shape.kind { return "return \"{fields.map(it => it.name).join(" ")}\"" }
   fail("an `{shape.name}` has no fields")
+}
+=== E059 This can't look at uses, or ignore a warning
+After `checked by` stands a function of the same file, which `drip check` asks about each use in the app. It takes a `Use` and gives a `[UseWarning]`,
+which is empty when all is well. A plugin can't `ignore` the warnings of another one: only the app decides that.
+--- wrong
+pub fn job(every: duration) -> duration checked by often { every }
+fn often(every: duration) -> text { "too often" }
+--- right
+pub fn job(every: duration) -> duration checked by often { every }
+fn often(of: Use) -> [UseWarning] {
+  match of.inputs[0].value {
+    .Duration(every) if every < 15m => [UseWarning { code: 1, input: "every", message: "This is too often", write: "15m" }]
+    _ => []
+  }
 }
 === E060 Only inside its scope
 A scope, such as an account, is open or closed. Its values exist only while it's open, so what uses them says `in Account`.
@@ -828,7 +844,7 @@ let sizes = [8, 12]
 let largest = sizes[sizes.len - 1]
 === E087 An answer that doesn't fit its effect
 A plugin can do the work of an effect in Drip. Then `answer Track { }` has every function of the effect, with the same inputs and the
-same result. What the web needs, what sends something and what opens something for a block needs native code.
+same result. What the web needs, what sends something, what opens something for a block and what hears of `log` needs native code.
 --- wrong
 use track
 fn f() { Track.event("opened") }

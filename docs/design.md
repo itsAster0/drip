@@ -190,6 +190,8 @@ Improvements, in the order they are built, each only after a measurement asks fo
 4. Join steps that come together.
 5. Drop checks that can't fail, and move repeated work out of loops.
 
+What there is so far: 2, also for functions that are values, and of 5 the [tests with a known answer](ir.md#tests-with-a-known-answer).
+
 **The tests run with all of them off and on**, and the answers have to match. While developing, only the first two run.
 
 ## Speed
@@ -328,7 +330,7 @@ screen WhyWeAsk(want: Want) -> bool {
 - `Permission.state(Camera.scan)` gives `.Allowed`, `.NotYet` or `.Blocked`, and `Permission.ask(Camera.scan)` asks early,
   such as on a welcome screen. That one shows only Android's question.
 - **Two calls at once ask once.** Those for something else wait until the first question is over. So `explain` can't itself call something
-  that needs a yes: it would wait for itself.
+  that needs a yes, and neither can a screen that it asks: it would wait for itself. `drip build` refuses that.
 - **What the user can refuse has to be able to fail.** `drip build` refuses a function without `!` that `plugin.drip` names for such a
   permission. The build knows which ones Android asks about.
 - An event or a native view asks nothing by itself, because there's no call that could wait. The script asks before, with a function of
@@ -342,6 +344,7 @@ screen WhyWeAsk(want: Want) -> bool {
 | An effect `Reason` instead of a line `permissions:` in `app.drip` | It needs no new syntax, and a plugin can bring it like everything else |
 | The build puts the question before the call | The plugin for the camera needs no code for it, and can't forget it |
 | The script says what Android is asked for, not the app build | So a new release is right about it, also in an older build. The build still refuses what its manifest lacks |
+| The build refuses an `explain` that needs a yes itself, and the phone doesn't let such a call through | Whoever writes the app sees it at once. On the phone only some users would ever get there, and the screen would explain a question without the question |
 | `Permission` is an effect of the language that the engine for Android answers | A plugin can take its place with `answer Permission` |
 
 ## Updates
@@ -414,7 +417,7 @@ match its version and work without a network.
 | `drip explain E012` | One error: a wrong example, the right one and why |
 | `drip check --json`, `drip test --json` | Every message with its code, place and the exact change that fixes it. `drip fix` makes the safe ones |
 | `drip show app.drip "a test"` | The screen at the end of that test as text: its parts, their places and states, what a screen reader says and the line behind each. Without a test it's the screen that `main` opens, where no effect gets an answer. No phone needed |
-| `drip profile app.drip "a test"` | For each step of a test, such as a tap: its time, that of the script and the layout in it, the memory made, and which views were drawn and why. Then the lines of the script that took the most time. It runs the test [more than once](#the-profiler) |
+| `drip profile app.drip "a test"` | For each step of a test, such as a tap: its time, that of the script and the layout in it, the memory made, which views were drawn and why, and which sources were fetched and why. Then the lines of the script that took the most time. It runs the test [more than once](#the-profiler) |
 | `AGENTS.md` from `drip new` | A short page in each app: the commands, the rules of that app and where to look further |
 
 - **Every example is built and run by the tests**, in the guide, in `///` and for each error. A wrong one can't be released.
@@ -434,6 +437,8 @@ kept apart.
   something else too.
 - **The loop that asks is a copy of the usual one**, made by the compiler from the same source. Only the `drip` command has it. So the interpreter is as fast as before, and the phone's
   library stays as small. `./check` looks for it there.
+- **A fetch has one of six reasons:** a view shows the source and it had no answer yet, the last fetch failed, it's older than `fresh for`, or `expire()`
+  was called. Or the script called `refresh()` or `get()`. The view is named too, because a fetch that nobody expected mostly comes from a view that nobody thought of.
 - The times are those of this computer. They say what is slow, not how long a phone takes.
 
 **What a message should know:** the names, inputs and plugins of this very app. The checker is the same one for the editor and for

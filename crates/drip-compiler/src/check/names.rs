@@ -1,8 +1,8 @@
 //! Declarations of all files: what they are called, who sees them and which types they have.
 
-use super::{Checker, Ctx, Known, Node, all_of, closest, needed_first};
+use super::{Ask, Checker, Ctx, Known, NOT_MADE, Names, Node, Of, all_of, closest, needed_first};
 use crate::error::Span;
-use crate::tree::{self, Item, ItemKind, TyKind};
+use crate::tree::{self, Item, ItemKind, ThemePart, TyKind};
 use crate::typed::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -115,13 +115,28 @@ impl<'a> Checker<'a> {
         }
         for (file, tree) in trees.iter().enumerate() {
             for item in &tree.items {
-                if let ItemKind::Use(name) = &item.kind {
-                    self.use_file(file, name);
+                match &item.kind {
+                    ItemKind::Use(name) => self.use_file(file, name),
+                    ItemKind::UseMade(it) => self.use_made(file, it),
+                    _ => {}
                 }
             }
         }
         self.circles();
         self.known = self.find_known();
+        for theme in 0..self.nodes.len() {
+            let Node::Theme(it) = self.nodes[theme] else {
+                continue;
+            };
+            for part in &it.parts {
+                if let ThemePart::View(view) = part {
+                    // Nobody finds it by its name.
+                    let name = format!("{}.{}", it.name.text, view.name.text);
+                    let file = self.decls[theme].file;
+                    self.add_decl(file, &name, view.name.span, None, Node::Built(view, theme));
+                }
+            }
+        }
     }
 
     fn add_decl(
@@ -197,7 +212,15 @@ impl<'a> Checker<'a> {
                 }
                 return;
             }
-            ItemKind::Use(_) | ItemKind::Statement(_) => return,
+            ItemKind::Ignore(it) => {
+                if matches!(self.files[file].from, From::Plugin) {
+                    let message = "Only the app turns warnings off, and not a plugin";
+                    let fix = "leave it out, and write it in the `app.drip` of an app";
+                    self.error_in(file, "E059", it.plugin.span, message, fix);
+                }
+                return;
+            }
+            ItemKind::Use(_) | ItemKind::UseMade(_) | ItemKind::Statement(_) => return,
         };
         let was: &[tree::Path] = match node {
             Node::State(it) => &it.was,
@@ -217,6 +240,7 @@ impl<'a> Checker<'a> {
         let id = self.add_decl(file, name, span, scope, node);
         self.decls[id].public = item.public;
         self.decls[id].doc.clone_from(&item.doc);
+        self.checked.extend(item.checker.iter().map(|it| (id, it)));
         self.decls[id].was = was;
         if let Node::Scope(it) = node {
             for inner in &it.items {
@@ -325,8 +349,7 @@ impl<'a> Checker<'a> {
     }
 
     fn use_file(&mut self, file: usize, name: &'a tree::Name) {
-        let found = (0..self.language).find(|&at| self.files[at].name == name.text);
-        match found {
+        match self.file_called(file, name) {
             Some(at) if self.uses[file].contains(&at) => {
                 self.error_in(
                     file,
@@ -337,6 +360,15 @@ impl<'a> Checker<'a> {
                 );
             }
             Some(at) => self.uses[file].push(at),
+            None => {}
+        }
+    }
+
+    /// The file or plugin with this name. The error is noted when there is none.
+    fn file_called(&mut self, file: usize, name: &tree::Name) -> Option<usize> {
+        let found = (0..self.language).find(|&at| self.files[at].name == name.text);
+        match found {
+            Some(at) => Some(at),
             None => {
                 let names: Vec<_> = self.files[..self.language]
                     .iter()
@@ -353,8 +385,169 @@ impl<'a> Checker<'a> {
                 let message = format!("There is no file or plugin called `{}`", name.text);
                 self.missing.insert((file, name.text.clone()));
                 self.error_in(file, "E002", name.span, message, fix);
+                None
             }
         }
+    }
+
+    /// `use form.of(Outing) as outing`
+    fn use_made(&mut self, file: usize, tree: &'a tree::UseMade) {
+        let from = self.file_called(file, &tree.file);
+        let name = &*tree.name.text;
+        let own = self.own[file].get(name).map(|&id| self.decls[id].span);
+        let made = self.names[file].iter().find(|it| it.tree.name.text == name);
+        let used = || {
+            let is_it =
+                |item: &&tree::Item| matches!(&item.kind, ItemKind::Use(it) if it.text == name);
+            self.trees[file].items.iter().find(is_it).map(|it| it.span)
+        };
+        let before = own.or_else(|| Some(made?.tree.name.span)).or_else(used);
+        if let Some(before) = before {
+            let message = format!("There are two things called `{name}`");
+            let fix = "give one of them another name";
+            self.error_in(file, "E005", tree.name.span, message, fix)
+                .note(file, before, "the first one is here");
+        }
+        let is_it = |it: &super::Written| {
+            let mut all = it.used_as.iter();
+            all.any(|(of, called)| *of == file && called == name)
+        };
+        let made = self.written.iter().position(is_it);
+        let made = made.map_or(NOT_MADE, |at| self.given() + at);
+        self.names[file].push(Names { tree, from, made });
+    }
+
+    /// So many files were given. After them come those that the compiler wrote.
+    pub fn given(&self) -> usize {
+        self.language - self.written.len()
+    }
+
+    /// The files that this one can't do without.
+    pub fn needs_files(&self, file: usize) -> impl Iterator<Item = usize> {
+        let makers = self.names[file].iter().filter_map(|it| it.from);
+        self.uses[file].iter().copied().chain(makers)
+    }
+
+    /// Looks at what is in each `use form.of(Outing) as outing`.
+    pub(super) fn what_to_make(&mut self) {
+        for file in 0..self.given() {
+            for at in 0..self.names[file].len() {
+                let (tree, from) = (self.names[file][at].tree, self.names[file][at].from);
+                let ctx = Ctx {
+                    file,
+                    ..Ctx::default()
+                };
+                let before = std::mem::replace(&mut self.ctx, ctx);
+                let of = tree.of.iter().map(|ty| match self.screen_at(ty) {
+                    Some(id) => Of::Screen(id),
+                    None => Of::Type(self.ty(ty)),
+                });
+                let of = of.collect();
+                let maker = from.and_then(|from| self.maker_in(from, tree));
+                self.ctx = before;
+                self.asks.push(Ask {
+                    file,
+                    span: Span {
+                        start: tree.file.span.start,
+                        end: tree.name.span.end,
+                    },
+                    name: tree.name.text.clone(),
+                    maker,
+                    of,
+                });
+            }
+        }
+    }
+
+    /// The screen with this name. A mistake in it is found when it's read as a type.
+    fn screen_at(&self, ty: &tree::Ty) -> Option<Id> {
+        let TyKind::Named { path, of } = &ty.kind else {
+            return None;
+        };
+        let file = self.ctx.file;
+        let id = match &path.names[..] {
+            [name] => *self.own[file].get(&*name.text)?,
+            [of, name] => {
+                let mut files = self.uses[file].iter();
+                let at = *files.find(|&&at| self.files[at].name == of.text)?;
+                let id = *self.own[at].get(&*name.text)?;
+                self.decls[id].public.then_some(id)?
+            }
+            _ => return None,
+        };
+        (of.is_empty() && matches!(self.nodes[id], Node::Screen(_))).then_some(id)
+    }
+
+    /// The function that writes the names.
+    fn maker_in(&mut self, from: usize, tree: &tree::UseMade) -> Option<Id> {
+        let (name, span) = (&tree.maker.text, tree.maker.span);
+        let id = self.find_in(from, name, span)?;
+        if self.writes(id, tree.of.len()) {
+            return Some(id);
+        }
+        let plugin = &tree.file.text;
+        let shapes = super::count(tree.of.len(), "`Shape`").replace("`Shape`s", "`Shape`");
+        let message = format!(
+            "`{plugin}.{name}` can't make names from this. It would have to take {shapes} and give a `text`"
+        );
+        let fix = format!("see with `drip docs {plugin}` which of its functions can");
+        let (file, place) = (self.decls[id].file, self.decls[id].span);
+        self.error("E057", span, message, fix)
+            .note(file, place, "it's declared here");
+        None
+    }
+
+    /// Whether a function can write code from so many shapes.
+    pub fn writes(&self, id: Id, count: usize) -> bool {
+        let shape = |ty: &Type| matches!(ty, Type::Named(of, _) if *of == self.known.shape);
+        let DeclKind::Fn(it) = &self.decls[id].kind else {
+            return false;
+        };
+        let result = match &it.result {
+            Type::OrError(of, _) => &**of,
+            ty => ty,
+        };
+        let takes = it.inputs.len() == count && it.inputs.iter().all(|it| shape(&it.ty));
+        let plain = it.kind == tree::FnKind::Plain && it.generics.is_empty();
+        takes && plain && *result == Type::Text && self.maker_of(id).is_none()
+    }
+
+    /// The function after each `checked by`, which gets a `Use` and gives what to warn about.
+    pub(super) fn who_checks(&mut self) {
+        const FIX: &str = "write one such as `fn pattern(of: Use) -> [UseWarning] { }`";
+        for (id, name) in std::mem::take(&mut self.checked) {
+            let file = self.decls[id].file;
+            let Some(by) = self.own[file].get(&*name.text).copied() else {
+                let message = format!("There is no function called `{}` in this file", name.text);
+                self.error_in(file, "E059", name.span, message, FIX);
+                continue;
+            };
+            if self.looks_at_uses(by) {
+                self.checked_by.insert(id, by);
+                continue;
+            }
+            let place = self.decls[by].span;
+            let message = format!(
+                "`{}` can't check a use. It takes a `Use` and gives a `[UseWarning]`",
+                name.text
+            );
+            self.error_in(file, "E059", name.span, message, FIX).note(
+                file,
+                place,
+                "it's declared here",
+            );
+        }
+    }
+
+    fn looks_at_uses(&self, id: Id) -> bool {
+        let is = |ty: &Type, known: Id| matches!(ty, Type::Named(of, _) if *of == known);
+        let DeclKind::Fn(it) = &self.decls[id].kind else {
+            return false;
+        };
+        let takes = it.inputs.len() == 1 && is(&it.inputs[0].ty, self.known.use_);
+        let gives = matches!(&it.result, Type::List(of) if is(of, self.known.use_warning));
+        let plain = it.kind == tree::FnKind::Plain && it.generics.is_empty();
+        takes && gives && plain && self.maker_of(id).is_none()
     }
 
     /// Reports each circle of files once, at the `use` that closes it.
@@ -371,7 +564,7 @@ impl<'a> Checker<'a> {
         }
         state[file] = 1;
         path.push(file);
-        for next in self.uses[file].clone() {
+        for next in self.needs_files(file).collect::<Vec<_>>() {
             if state[next] != 1 {
                 self.follow_uses(next, state, path);
                 continue;
@@ -386,7 +579,11 @@ impl<'a> Checker<'a> {
                 .items
                 .iter()
                 .find_map(|item| match &item.kind {
-                    ItemKind::Use(name) if name.text == self.files[next].name => Some(name.span),
+                    ItemKind::Use(name) | ItemKind::UseMade(tree::UseMade { file: name, .. })
+                        if name.text == self.files[next].name =>
+                    {
+                        Some(name.span)
+                    }
                     _ => None,
                 })
                 .unwrap_or_default();
@@ -437,6 +634,8 @@ impl<'a> Checker<'a> {
             tr: id("tr"),
             use_language: id("language_use"),
             shape: id("Shape"),
+            use_: id("Use"),
+            use_warning: id("UseWarning"),
             fill_language: id("language_fill"),
         }
     }
@@ -450,8 +649,32 @@ impl<'a> Checker<'a> {
     }
 
     pub fn written_at(&self, file: usize) -> Option<&'a super::Written> {
-        let before = self.language - self.written.len();
-        self.written.get(file.checked_sub(before)?)
+        self.written.get(file.checked_sub(self.given())?)
+    }
+
+    /// Whether what is in this file belongs to the code that is being checked. A file with names that were made has its own ones
+    /// besides those of its home.
+    pub fn is_here(&self, file: usize) -> bool {
+        file == self.home() || file == self.ctx.file
+    }
+
+    /// The files whose names count here, the nearest one first.
+    pub fn own_files(&self) -> impl Iterator<Item = usize> + use<> {
+        let (file, home) = (self.ctx.file, self.home());
+        // In a function that is made, its name means the one for all types.
+        let names = self
+            .written_at(file)
+            .is_some_and(|it| !it.used_as.is_empty());
+        names.then_some(file).into_iter().chain([home])
+    }
+
+    /// What a file is called here.
+    pub fn called(&self, file: usize) -> &str {
+        let mut made = self.names[self.home()].iter();
+        match made.find(|it| it.made == file) {
+            Some(it) => &it.tree.name.text,
+            None => &self.files[file].name,
+        }
     }
 
     /// `trial.Mark` in what was made for that type. It works for these alone, without `use` and `pub`, and also when a local one
@@ -535,9 +758,13 @@ impl<'a> Checker<'a> {
                 return Some(found);
             }
         }
-        let file = self.home();
-        if let Some(&id) = self.own[file].get(name) {
+        let own = self.own_files().find_map(|it| self.own[it].get(name));
+        if let Some(&id) = own {
             return Some(Found::Decl(id));
+        }
+        let file = self.home();
+        if let Some(it) = self.names[file].iter().find(|it| it.tree.name.text == name) {
+            return Some(Found::File(it.made));
         }
         if let Some(&at) = self.uses[file]
             .iter()
@@ -573,7 +800,10 @@ impl<'a> Checker<'a> {
 
     /// A `pub` declaration of another file. The error is noted when there is none.
     pub fn find_in(&mut self, file: usize, name: &str, span: Span) -> Option<Id> {
-        let from = self.files[file].name.clone();
+        if file == NOT_MADE {
+            return None;
+        }
+        let from = self.called(file).to_string();
         if let Some(&id) = self.own[file].get(name) {
             if self.decls[id].public {
                 return Some(id);
@@ -679,7 +909,10 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        let mut ids: Vec<Id> = self.own[self.home()].values().copied().collect();
+        let own = self
+            .own_files()
+            .flat_map(|it| self.own[it].values().copied());
+        let mut ids: Vec<Id> = own.collect();
         ids.sort_unstable();
         names.extend(
             ids.iter()
@@ -696,6 +929,16 @@ impl<'a> Checker<'a> {
                     names.push((self.path_of(id), Found::Decl(id)));
                 }
             }
+        }
+        for it in self.names[self.home()]
+            .iter()
+            .filter(|it| it.made != NOT_MADE)
+        {
+            names.push((it.tree.name.text.clone(), Found::File(it.made)));
+            let mut ids: Vec<Id> = self.own[it.made].values().copied().collect();
+            ids.sort_unstable();
+            let ids = ids.into_iter().filter(|&id| self.decls[id].public);
+            names.extend(ids.map(|id| (self.path_of(id), Found::Decl(id))));
         }
         let mut ids: Vec<Id> = self.own[self.language].values().copied().collect();
         ids.sort_unstable();
@@ -745,12 +988,15 @@ impl<'a> Checker<'a> {
         let file = (0..self.language)
             .find(|&at| self.files[at].name == name && at != self.home())
             .map(|at| self.files[at].name.clone());
-        let elsewhere = self.uses[self.home()].iter().find_map(|&at| {
+        let made = self.names[self.home()].iter().map(|it| it.made);
+        let made = made.filter(|&at| at != NOT_MADE);
+        let mut others = self.uses[self.home()].iter().copied().chain(made);
+        let elsewhere = others.find_map(|at| {
             let id = *self.own[at].get(name)?;
             self.decls[id].public.then(|| self.path_of(id))
         });
         // Something of a plugin that isn't used.
-        let unused = (0..self.language).find(|&at| {
+        let unused = (0..self.given()).find(|&at| {
             self.files[at].from == From::Plugin
                 && !self.uses[self.home()].contains(&at)
                 && self.own[at]
@@ -1024,7 +1270,7 @@ impl<'a> Checker<'a> {
             Node::Enum(_) => "an `enum`",
             Node::Effect(_) => "an effect",
             Node::Screen(_) => "a screen",
-            Node::View(_) => "a view",
+            Node::View(_) | Node::Built(..) => "a view",
             Node::Behavior(_) => "a behaviour",
             Node::Theme(_) => "a theme",
             Node::Word(_) => "made by a word",
@@ -1124,6 +1370,11 @@ impl<'a> Checker<'a> {
         for id in 0..self.nodes.len() {
             if let Some(kind) = self.within(id, |c| c.signature(id)) {
                 self.decls[id].kind = kind;
+            }
+        }
+        for id in 0..self.nodes.len() {
+            if let Node::Built(it, theme) = self.nodes[id] {
+                self.built_view(id, it, theme);
             }
         }
     }
@@ -1230,6 +1481,7 @@ impl<'a> Checker<'a> {
                 name: name.text.clone(),
                 span: name.span,
                 ty: self.ty(&field.ty),
+                key: field.key,
                 outside: outside.next().flatten(),
                 has_default: field.default.is_some(),
                 default: std::cell::OnceCell::new(),

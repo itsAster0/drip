@@ -8,11 +8,11 @@ The compiler runs only on the developer's computer. So a plugin that works while
 | Nr | What | Decision | When |
 |---|---|---|---|
 | A | [Functions made from a type](#functions-made-from-a-type), for JSON, forms and tables | Yes | **Built**, see the [spec](spec.md#functions-made-from-a-type) |
-| B | Plugins that add new names to a file (`derive`) | Yes, with what A builds | After version 1 |
-| C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things | After version 1 |
+| B | [Names that a plugin adds](#names-that-a-plugin-adds) to a file (`derive`) | Yes, with what A builds | **Built**, see the [spec](spec.md#names-made-from-a-type) |
+| C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things. Built | After version 1 |
 | D | [Layouts](#layouts) | Yes | After version 1, first of the hooks on the phone |
 | E | [Work that nobody waits for](#work-that-nobody-waits-for) | Yes, and it needs no new hook. Built | **Version 1** |
-| F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins | After version 1 |
+| F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins. [The interface and the tests for stores](saved.md#another-store) are there | After version 1 |
 | G | [Kernels](#kernels): one kind of function for tracks, shaders and hard motion | Yes. Tracks come first | Tracks in **version 1**, the rest after it |
 | H | Native views and effects | Being built, see step 10 of the [plan](plan.md#10-plugins-and-updates) | **Version 1** |
 | I | [More from native views](#more-from-native-views): a size of its own, and pins on a map | Designed | After version 1, once a plugin needs it |
@@ -116,8 +116,38 @@ A `date` and a `time` [from a text or a number, and back](spec.md#types-of-your-
 | `json` writes a time as a text, and reads a number as milliseconds | The text says what it is. For a server that wants a number, take a `duration` since `Clock.epoch()` |
 | A `date` in JSON with a time in it is an error | Which day it is depends on the zone, which the app has to say. It takes a `time` and then `t.date(in: zone)` |
 
-**Adding names comes later**, for links to a screen, forms from rules and sample data. It uses the same `Shape` and the same way to run. Until then nobody can find a name that isn't
-written in a file.
+## Names that a plugin adds
+
+A function made from a type has one name, which stands in the plugin. A form for a record needs several, and what they look like depends on the fields: a type for what
+was typed so far, a view, a function that reads it. The line that asks for them says what they are called:
+
+```
+use form.of(Outing) as outing          // `outing.Form`, `outing.Draft` ..
+use links.to(Course) as course_link    // `course_link.write(id)`, `course_link.read(link)`
+use sample.of(Outing) as samples       // `samples.one(3)`, `samples.many(20)`
+
+screen Plan() { outing.Form(Outing { place: "", days: 1 }) { new => save(new) } }
+```
+
+**`form.of` runs while the app is built, gets the `Shape` of `Outing` and writes a small file.** What is `pub` in it is there as `outing.Form`, like the names of any other file.
+
+| Decision | Reason |
+|---|---|
+| Every name that was added stands behind one that the app wrote, `outing.` | Who reads `outing.Form` finds `outing` in the same file, at the top, with the plugin and the type in that line. Nothing appears in a file by itself, and no name of the app can clash |
+| A form of `use`, and no new word | It does what `use` does: it brings names from somewhere else. `as` means "under this name" already |
+| `form.of` is an ordinary `pub fn of(shape: Shape) -> text!` | The same `Shape`, the same limits and the same way to run as after `made by`, so a plugin's author learns one thing |
+| It stands at the use, and not at the type | It works for a type of another file or plugin, and a type has only what somebody needs |
+| A screen can stand there too. Its `Shape` has the kind `.Screen`, with its inputs and what it answers | A link needs them, and a screen is no type |
+| Only types and screens stand in the brackets, and no other inputs | None of the three examples needs one. A link's address can come with links themselves |
+| What is written can have `fn`, `type`, `enum`, `view` and `let` | They do nothing by themselves. A `state`, an `on`, an `answer` or a `needs` reaches the whole app, and has to stand where the app's reader sees it. A view can have a `state` as always |
+| The same line in two files gives the same names, made once | So a draft that one file makes fits what the other takes |
+| It can be made from what another line made: `use sample.of(outing.Draft) as drafts` | It's a type like any other. In a circle, the build says so |
+
+- `drip expand app.drip outing` shows the file. A mistake in it shows its line and the `use` that asked for it, and `fail` in the plugin says at that `use` why a type doesn't fit.
+- `drip at` offers these names where they fit, like any others.
+- Sample data alone doesn't need any of it: `fn one<T>(seed: int) -> T made by ..` works, and is better for a single function.
+
+**Not there:** a list of all screens for a plugin, so that one function opens any link. An app writes a `match` or tries one after the other, and sees there what can be opened from outside.
 
 ## A `let` of a file
 
@@ -160,11 +190,11 @@ What has to be true, with a test for each:
 - It starts only when the event that told it went well up to there. After a bug or an `else undo` before that, it never starts.
 - It's an event of its own, so it can change state, and an `undo` in it undoes only that.
 - It belongs to the scope that told it, and ends when that scope closes. So nothing goes on for an account that signed out.
-- An error has to be handled in the answer, or it doesn't build. A bug goes to `Bugs`, as any other.
+- An error has to be handled in the answer, or it doesn't build. A bug goes to [`Bugs`](native.md#the-log-and-bugs), as any other.
 
 All four are true, with tests in `crates/drip-compiler/tests/told.rs`. The scope is the one of the last function that runs inside of one, so a helper of the app
 that is called from `Account` tells for `Account`. A screen doesn't count, because a tap runs to its end too. Something that has to go out after signing out, such as
-`Track.event("signed_out")`, is told by the app, and not in `Account`. Still missing is the effect `Bugs`: until then the engine reports a bug itself.
+`Track.event("signed_out")`, is told by the app, and not in `Account`.
 
 **Left out: `background { .. }` around any block.** Its errors would have no place to go, and the block would hold names of an event that is over.
 
@@ -187,7 +217,7 @@ A list in memory is right up to some thousands of records. For more, a plugin br
 - A screen shows a page of it through a `source`, and a change makes that source old. So it's shown, fetched and tested like everything else.
 - It isn't `saved`: an event that changes a state and a table isn't one whole. The guide has to say so.
 
-Another store behind `saved` is [decided already](later.md#another-store-behind-saved). Both get tests that stop the program at every point.
+[Another store behind `saved`](saved.md#another-store) is there for the engine, with tests that stop it at every point. `Table` gets such tests too.
 
 ## Kernels
 
@@ -205,12 +235,33 @@ A kernel is a pure function with numbers, colours, `if` and loops with a fixed c
 
 ## Warnings from plugins
 
-A plugin can warn about how its own functions, types and parts are used, with a fix for `drip fix`. Its codes begin with its name, such as `http/1`.
+```
+// In the plugin `time`
+pub fn shown(at: time, as: text) -> text checked by pattern { .. }
 
-- **It sees calls of its own things**, with the types and the inputs that are written out, and not the whole file. If it saw all code, the way the compiler keeps code would be fixed for good,
-  and a plugin could complain about what isn't its business.
-- It can warn but never stop a build, and an app can turn off a code.
-- The example, an address with `http:`, needs none of it: `needs` allows only https already.
+fn pattern(of: Use) -> [UseWarning] {
+  match of.inputs[1].value {
+    .Text("YYYY") => [UseWarning { code: 1, input: "as", message: "`YYYY` is the year of the week", write: "\"yyyy\"" }]
+    _ => []
+  }
+}
+```
+
+**`pattern` runs in `drip check`, once for each different use of `shown` in the app, and gives what to warn about.** The app's author sees `warning time/1` at their own line, and
+`drip fix` puts what `write` says in place of the input.
+
+| Decision | Reason |
+|---|---|
+| `checked by` and an ordinary function, as with `made by` | The reader of `shown` sees that somebody looks at its uses. A function that is found by its name alone would be hidden, and wrong without a word when its name is misspelt |
+| It stands at a `fn`, a `word fn`, a `view`, a `behavior`, a `screen` or a `type` of the same file | So a plugin sees only uses of its own things. If it saw all code, the way the compiler keeps code would be fixed for good, and a plugin could complain about what isn't its business |
+| Not at the functions of an effect | `needs` looks at addresses already, and most plugins have functions around their effect. Open again when a plugin shows a case |
+| A `Use` has the types and what is written out: a text, a number, a case, `nil`, or that it's left out. All else is `.Unknown` | More would be the source itself. A value that is worked out can be anything, and a warning about it would be a guess |
+| The number is the plugin's, and the name before it comes from the file: `code: 1` is `time/1` | No plugin can use the code of another one, or of the language |
+| `ignore time/1` in `app.drip` turns it off for the whole app | An app has one opinion about it, and `app.drip` holds what the app decides about plugins already. The reason fits behind it as a comment |
+| Only for code of the app. Not for other plugins, nor for the plugin's own file or what was made | Nobody who reads the warning could do something about it |
+| It runs only in `drip check` and `drip fix`, and only when the app has no mistakes | So it can't stop or slow a build, a test or a release |
+| A check that has a bug, never ends or gives nonsense is the warning `time/0`, once. The app can ignore that one too | The author of the app has to know that nobody looks any more, but can't mend it |
+| `drip fix` keeps a change of a plugin only when the app still has no mistakes with it | The plugin's author can't know each place where the change goes |
 
 ## More from native views
 

@@ -41,7 +41,7 @@ test "a failure keeps its kind" {
 | Call | What it does |
 |---|---|
 | `check(a == b)` | Fails the test when it's false |
-| `answer(f, value)` | What `f` gives back in this test. Only in the `test` itself, not in a function it calls. For effects, and for any function that may pause. With `fail("why")` it fails. A function with the same inputs works it out each time: `answer(Http.get, server)` |
+| `answer(f, value)` | What `f` gives back in this test. Only in the `test` itself, not in a function it calls. For effects, and for any function that may pause. With `fail("why")` it fails. A function with the same inputs works it out each time: `answer(Http.get, server)`. `answer(Confirm, true)` does the same for a screen in an `ask`, which doesn't open then |
 | `answer(f, value, after: 2s)` | Answers later. Calls that wait already keep the answer they had |
 | `event { like(card) }` | Runs the block as a tap does, as an event of its own. Gives `true` when it came to its end |
 | `open(Stops())` | Opens a screen, 400 units wide. `resize(600)` makes the window `wide` |
@@ -50,7 +50,7 @@ test "a failure keeps its kind" {
 | `shows("text")` | Whether the screen shows it, also as a part of a longer text or in a toast |
 | `calls(f)` | How often `f` was called, also when an `else undo` took everything else back |
 | `earlier { add("Milk") }` | An earlier start of the app. Then it closed, and the test begins with what is saved. Comes first in a test |
-| `Clock.move(7h)` | Moves the time on, and runs all that is due until then, also an `on every` of the app |
+| `Clock.move(7h)` | Moves the time on, and runs all that is due until then, also an `on every` and a `job` of the app |
 
 - A test ends at its first false `check`. The message shows both sides, which half of an `&&` was false, and the texts on the screen with their lines. Then come the last 12 effects that were asked for: when, with what, when each was answered, and why an answer was dropped or used too late.
 - An effect without an answer fails the test. An answered one pauses, as in the app, and others run meanwhile. Time and random numbers are effects too, so a test always gives the same result. `wait(1h)` and `Clock.move(1h)` take none.

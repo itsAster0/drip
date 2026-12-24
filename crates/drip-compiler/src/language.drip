@@ -30,7 +30,8 @@ pub enum Error {
 
 // Functions made from a type.
 
-/// What a type is made of. The function after `made by` gets one for each `T`, and writes a body for it.
+/// What a type is made of. The function after `made by` gets one for each `T`, and writes a body for it. One in
+/// `use form.of(Outing) as outing` gets it too, and writes a file with names.
 pub type Shape {
   /// As the made code writes it, such as `trial.Mark` or `[trial.Mark]`
   name: text
@@ -48,6 +49,8 @@ pub enum ShapeKind {
   Map(key: text, of: text)
   Maybe(of: text)
   Private(of: text)
+  /// Only in `use links.to(Course) as course_link`, because it's no type. `answer` is the type that `ask` gives, or `nil`.
+  Screen(inputs: [ShapeField], answer: text)
   /// A function, a view or something that the engine owns
   Other
 }
@@ -62,6 +65,45 @@ pub type ShapeField {
 }
 /// The name of a value is empty when it has none.
 pub type ShapeCase { name: text, outside: text, values: [ShapeField] }
+
+// Warnings from plugins.
+
+/// One use of something that is `checked by` a function. The function gets it and gives what to warn about.
+pub type Use {
+  /// Without its file: `job` for `background.job`
+  name: text
+  /// One for each `T`
+  types: [Shape]
+  /// All inputs or fields, in their order
+  inputs: [UseInput]
+}
+pub type UseInput { name: text, value: UseValue }
+/// What is written at an input
+pub enum UseValue {
+  /// It isn't written out: it's a name, or has to be worked out.
+  Unknown
+  /// The default counts.
+  LeftOut
+  Nil
+  Bool(value: bool)
+  Int(value: int)
+  Num(value: num)
+  Text(value: text)
+  Duration(value: duration)
+  /// A case of an `enum`, such as `Middle`
+  Case(name: text)
+}
+pub type UseWarning {
+  /// Counted from 1. With 2, the plugin `http` warns as `http/2`.
+  code: int
+  message: text
+  /// The input to mark. Without it, that's the whole use.
+  input: text? = nil
+  /// What to do, in words
+  fix: text? = nil
+  /// The code that `drip fix` puts at the input. Without an `input` it's another name for what is used.
+  write: text? = nil
+}
 
 // Members.
 
@@ -92,6 +134,9 @@ pub type Zone { ahead: [int] }
 
 /// One record of a source that came, went or got new fields.
 pub enum Change<T> { Added(new: T), Removed(old: T), Changed(old: T, new: T) }
+
+/// What a view keeps of something `saved`. It's a record, so that there can be none yet, also when `T` can be `nil`.
+type InView<T> { value: T }
 
 pub fn refresh<T>(self: Source<T>) { touched += 1 }
 pub fn expire<T>(self: Source<T>) { touched += 1 }
@@ -488,8 +533,8 @@ on App.active {
 // The places: 0 the language, 1 the ten digits, 2 the point, 3 what stands between groups of digits, 4 the sizes of the last group and
 // of the others and how many digits have to be before the first sign, 5 minus, 6 a percentage, 7 a time, 8 a date, 9 a long one,
 // 10 and 11 the halves of a day, 12 the first day of a week, from 13 on the short names of the months, from 25 on the long ones, and
-// from 37 on the days from Monday on. A test always has these.
-state phone_table = "en|0123456789|.|,|331|-|0%|HH:mm|d MMM y|d MMMM y|am|pm|1|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday".split("|")
+// from 37 on the days from Monday on, 44 a month with its year, from 45 on the shortest names of the days. A test always has these.
+state phone_table = "en|0123456789|.|,|331|-|0%|HH:mm|d MMM y|d MMMM y|am|pm|1|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|MMMM y|M|T|W|T|F|S|S".split("|")
 state here = Zone { ahead: [0] }
 /// The time zone of the phone.
 fn clock_zone() -> Zone { here }
@@ -555,6 +600,14 @@ fn local(at: time, zone: Zone) -> int {
     place += 2
   }
   return raw(at) + ahead
+}
+// The time when a clock in this zone shows so many milliseconds. When clocks go back, it's the earlier of the two.
+fn at_clock(shown: int, zone: Zone) -> time {
+  let close = shown - (local(time_at(shown), zone) - shown)
+  let before = close - 86400000
+  let ahead = local(time_at(before), zone) - before
+  if local(time_at(shown - ahead), zone) == shown { return time_at(shown - ahead) }
+  return time_at(shown - (local(time_at(close), zone) - close))
 }
 fn digit(all: text, at: int) -> int { max(place_in("0123456789", all.slice(at, at + 1)), 0) }
 fn in_digits(plain: text) -> text {
@@ -911,35 +964,13 @@ pub fn max<T, O: Order>(self: [T], by: (T) -> O) -> T? {
 }
 pub fn sort<T: Order>(self: [T]) -> [T] { sorted(self, self) }
 pub fn sort<T, O: Order>(self: [T], by: (T) -> O) -> [T] { sorted(self, self.map(by)) }
-// Joins pieces that are in order already, each time twice as long. Equal ones keep their order.
 fn sorted<T, O: Order>(items: [T], values: [O]) -> [T] {
-  var from = items
-  var by = values
-  var size = 1
-  while size < from.len {
-    var next: [T] = []
-    var next_by: [O] = []
-    var start = 0
-    while start < from.len {
-      let middle = min(start + size, from.len)
-      let end = min(middle + size, from.len)
-      var left = start
-      var right = middle
-      while left < middle || right < end {
-        let second = left == middle || right < end && by[right] < by[left]
-        let at = if second { right } else { left }
-        next.push(from[at])
-        next_by.push(by[at])
-        if second { right += 1 } else { left += 1 }
-      }
-      start = end
-    }
-    from = next
-    by = next_by
-    size = size * 2
-  }
-  return from
+  var all: [T] = []
+  for at in in_order(values) { all.push(items[at]) }
+  return all
 }
+// The places of the values from the first to the last. Equal ones keep their order, and what isn't a number comes last.
+fn in_order<O: Order>(values: [O]) -> [int] { }
 pub fn filter<T>(self: [T], by: (T) -> bool) -> [T] {
   var all: [T] = []
   for item in self {
@@ -1118,6 +1149,11 @@ pub fn span<T>(name: text, run: () -> T) -> T {
 }
 fn span_begins(name: text) { }
 fn span_ends() { }
+/// Hears each `log` and the time of each `span` on a phone. Only native code can answer it, because a line can come while the screen is drawn.
+pub effect Log { said(message: text)  took(name: text, time: duration) }
+/// Hears of a bug on a phone: what it is and where, such as `Range 12:34 7:5`, and in which release. `drip bug` shows the lines. No value of
+/// the app is in it. The same bug is told once until the app starts again.
+pub effect Bugs { found(bug: text, release: text) }
 
 // Tests.
 
@@ -1187,9 +1223,9 @@ type Look {
   align: Align
   justify: Justify
   fill: Color
-  gradient: [Color]
+  gradient: Color
+  gradient_angle: num
   opacity: Moving
-  glass: bool
   blur: num
   corners: Corner
   border: num
@@ -1217,15 +1253,39 @@ type Whens {
   less_motion: bool
 }
 
-pub type Theme { }
+/// A theme of the source, maybe with changes. It holds no code, so it can be `saved`, and `mine.raw` can be sent and read again with
+/// `Theme(text)`. That is its path, such as `main.Paper`, and each change on a line of its own.
+pub type Theme = new text
 pub fn use(self: Theme) { touched += 1 }
+/// The same theme with other colours, or with larger or smaller spaces, corners and letters. Only what has a name in the theme changes.
 pub fn with(
   self: Theme
   colors: [text: Color] = [:]
+  dark: [text: Color] = [:]
   space_scale: num = 1
   corner_scale: num = 1
   font_scale: num = 1
-) -> Theme { }
+) -> Theme {
+  let lines = self.raw.split("\n")
+  var all: [text: text] = [:]
+  for line in lines {
+    if let at = line.find("=") { all[line.slice(0, at)] = line.slice(at + 1, line.len) }
+  }
+  for name, color in colors { all["light {name}"] = "{color.raw}" }
+  for name, color in dark { all["dark {name}"] = "{color.raw}" }
+  for name, scale in ["space": space_scale, "corners": corner_scale, "fonts": font_scale] {
+    var now = scale
+    if let written = all[name] {
+      let before = read_num(written)
+      if before - before == 0 { now *= before }
+    }
+    // What was made larger and smaller again is the same theme as before.
+    if now == 1 { all.remove(name) } else { all[name] = "{now}" }
+  }
+  var words = lines[0]
+  for name, value in all { words = "{words}\n{name}={value}" }
+  return Theme(words)
+}
 pub view themed(theme: Theme, body: view) { }
 
 theme Plain {
@@ -1318,6 +1378,11 @@ pub look avatar { fill: .line  width: 40  height: 40  corners: 20  align: .cente
 look above { enter: .Fade  exit: .Fade }
 pub look dialog.panel { width: .fill  enter: .Grow  exit: .Grow }
 pub look sheet.panel { width: .fill  enter: .Slide  exit: .Slide }
+pub look calendar.day { height: 48  corners: 24  align: .center  justify: .center  selected { fill: .accent  ink: .on_accent }  disabled { opacity: 0.3 } }
+pub look calendar.week { height: 32  align: .center  justify: .center  ink: .hint }
+pub look calendar_step.step { width: 48  height: 48  align: .center  justify: .center  disabled { opacity: 0.3 } }
+pub look clock_face.number { height: 48  corners: 24  align: .center  justify: .center  selected { fill: .accent  ink: .on_accent } }
+pub look popover.panel { shadow: 12  enter: .Fade  exit: .Fade }
 pub look menu.panel { width: .fill  gap: 0  enter: .Slide  exit: .Slide }
 
 // Parts. The engine draws the ones without a body.
@@ -1382,7 +1447,10 @@ pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Sli
 /// it changes, wherever the reader is.
 pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false, live: bool = false) { }
 // Its body lies over the whole screen. A tap next to it and the phone's back call `close`.
-view above(close: () -> nil, body: view) { }
+// With `beside` it's next to the part before it, and the page below stays bright.
+view above(close: () -> nil, beside: bool = false, body: view) { }
+// Android's own tooltip for the part around it.
+view tip(about: text) { }
 // A finger that moves across the part around it changes the value. How far it went counts and not where it began, so a touch alone
 // changes nothing.
 behavior Slide(value: num, from: num, to: num, set: (num) -> nil) {
@@ -1554,8 +1622,140 @@ screen Options(titles: [text], chosen: int) -> int {
     }
   }
 }
-pub view pick_date(value: date, set: (date) -> nil) { }
-pub view pick_time(value: time, set: (time) -> nil) { }
+/// Shows the day. A tap opens its month, to pick another one there. Days before `from` and after `to` can't be picked.
+pub view pick_date(value: date, from: date? = nil, to: date? = nil, set: (date) -> nil) {
+  button(value.show()) {
+    let day = ask(Days(value, from, to, date_in(Clock.now(), here))) else { return }
+    set(day)
+  }
+}
+screen Days(chosen: date, from: date?, to: date?, today: date) -> date {
+  scroll { column(pad: .medium) { calendar(chosen, from, to, today) { day => back(day) } } }
+}
+// Months are counted from the year 0 on.
+fn month_of(day: date) -> int {
+  let of = parts_of(raw(day))
+  return of.year * 12 + of.month - 1
+}
+fn first_of(month: int) -> int { days_of(div(month, 12), month % 12 + 1, 1) }
+view calendar(chosen: date, from: date?, to: date?, today: date, set: (date) -> nil) {
+  // The title changes between the days of a month and twelve years.
+  state month = month_of(chosen)
+  state years = false
+  let year = div(month, 12)
+  let first = first_of(month)
+  let step = if years { 144 } else { 1 }
+  let least = if let day = from { month_of(day) } else { -120000 }
+  let most = if let day = to { month_of(day) } else { 120000 }
+  row(justify: .between, width: .fill) {
+    button(patterned(phone_table[44], first, 0)) { years = !years }
+    row {
+      calendar_step("‹", tr("Earlier"), month <= least) { month = max(month - step, least) }
+      calendar_step("›", tr("Later"), month >= most) { month = min(month + step, most) }
+    }
+  }
+  if years {
+    grid(3) {
+      for one in year - year % 12..year - year % 12 + 12 {
+        let same = one * 12 + month % 12
+        box(.day) {
+          says(.Button, on: one == year, disabled: one * 12 + 11 < least || one * 12 > most)
+          tap {
+            month = max(least, min(same, most))
+            years = false
+          }
+          text(in_digits("{one}"))
+        }
+      }
+    }
+  } else {
+    let week = phone_table[12]
+    let before = (first + 3 - digit(week, 0) + 1) % 7
+    grid(7) {
+      for at in 0..7 {
+        box(.week) {
+          says(.None)
+          text(phone_table[45 + (digit(week, 0) - 1 + at) % 7], .small)
+        }
+      }
+      for _ in 0..before { space() }
+      for days in first..first_of(month + 1) {
+        let day = day_at(days)
+        box(.day) {
+          says(.Button, day.show(.Long), on: day == chosen, disabled: from != nil && day < from || to != nil && day > to)
+          tap { set(day) }
+          text(in_digits("{days - first + 1}"), bold: day == today)
+        }
+      }
+    }
+  }
+}
+view calendar_step(sign: text, about: text, disabled: bool, run: () -> nil) {
+  box(.step) {
+    says(.Button, about, disabled: disabled)
+    tap { run() }
+    text(sign, .title)
+  }
+}
+/// Shows the time of the day in the phone's time zone. A tap opens a clock, to pick another one on the same day.
+pub view pick_time(value: time, set: (time) -> nil) {
+  button(value.show()) {
+    let clock = local(value, here)
+    let before = div(clock, 60000) % 1440
+    let picked = ask(Hours(before)) else { return }
+    if picked == before { return }
+    set(at_clock(clock - clock % 86400000 + picked * 60000, here))
+  }
+}
+screen Hours(chosen: int) -> int {
+  state minutes = chosen
+  scroll {
+    column(pad: .medium, gap: .medium) {
+      clock_face(minutes) { new => minutes = new }
+      button(tr("Done"), .main) { back(minutes) }
+    }
+  }
+}
+view clock_face(value: int, set: (int) -> nil) {
+  let hour = div(value, 60)
+  let minute = value % 60
+  // As the phone is set to.
+  let halves = phone_table[7].has("h") || phone_table[7].has("K")
+  row(justify: .between, width: .fill) {
+    calendar_step("‹", tr("Earlier"), false) { set((value + 1439) % 1440) }
+    box {
+      says(.None, patterned(phone_table[7], 0, value), live: true)
+      text(patterned(phone_table[7], 0, value), .title)
+    }
+    calendar_step("›", tr("Later"), false) { set((value + 1) % 1440) }
+  }
+  if halves {
+    choice(hour >= 12, [false, true], late => phone_table[if late { 11 } else { 10 }]) { late =>
+      set(value % 720 + if late { 720 } else { 0 })
+    }
+  }
+  text(tr("Hour"), .small)
+  grid(6) {
+    for at in 0..if halves { 12 } else { 24 } {
+      let one = if halves { div(hour, 12) * 12 + at } else { at }
+      box(.number) {
+        says(.Button, on: one == hour)
+        tap { set(one * 60 + minute) }
+        text(in_digits(if halves { "{(at + 11) % 12 + 1}" } else { two(at) }))
+      }
+    }
+  }
+  text(tr("Minute"), .small)
+  grid(6) {
+    for at in 0..12 {
+      box(.number) {
+        says(.Button, on: at * 5 == minute)
+        tap { set(hour * 60 + at * 5) }
+        text(in_digits(two(at * 5)))
+      }
+    }
+  }
+}
 pub view page<T>(source: Source<T>, empty: text = "", body: (T) -> view) { }
 // What `page` shows besides its body: before there is an answer, above an old one, and for one with nothing in it.
 view page_waits(failed: Error?, loading: bool, again: () -> nil) {
@@ -1587,7 +1787,17 @@ pub view menu(open: bool, close: () -> nil, body: view) {
     }
   }
 }
-pub view popover(open: bool, close: () -> nil, body: view) { }
+/// Lies next to the part before it, such as a button, while `open` says so: below it, or above it where there is more room.
+pub view popover(open: bool, close: () -> nil, body: view) {
+  if open {
+    above(close, beside: true) {
+      card(.panel) {
+        tap { }
+        body()
+      }
+    }
+  }
+}
 /// Like a `dialog`, at the bottom of the screen. A finger can pull it down and away.
 pub view sheet(open: bool, close: () -> nil, body: view) {
   if open {
@@ -1600,7 +1810,14 @@ pub view sheet(open: bool, close: () -> nil, body: view) {
     }
   }
 }
-pub view tooltip(about: text, body: view) { }
+/// Says what the part in it is, after a long press or when a mouse rests there, such as `tooltip("Remove") { .. }` around a button with only an
+/// icon. A screen reader says it when the part has no words.
+pub view tooltip(about: text, body: view) {
+  box {
+    tip(about)
+    body()
+  }
+}
 /// A finger that pulls down what scrolls in it, from its start, calls `run`. It stays down until `loading` is false again. For a source:
 /// `pull_to_refresh(courses.loading, () => courses.refresh()) { list(courses) { .. } }`.
 pub view pull_to_refresh(loading: bool, run: () -> nil, body: view) {

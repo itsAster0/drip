@@ -15,6 +15,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import plugin.hears.Heard
 import plugin.stand_in.Vtop
 
 /** The folder that `tools/android-test` copies from. */
@@ -126,6 +127,16 @@ private fun World.kit(name: String) {
         same(!dark, letters != 0, "dark letters in the phone's bar")
     }
     shot("$name-2")
+    // As the phone writes them. The day is the 24th of December 2026.
+    for ((part, sign) in listOf("day" to "2026", "time" to ":")) {
+        press(main { renderer.view.words().first { sign in it }.toString() })
+        shows(if (part == "day") "24" else "Minute")
+        shot("$name-$part")
+        named(said("$name-$part"))
+        whole()
+        key(KeyEvent.KEYCODE_BACK)
+        shows("The kit")
+    }
     press("Shapes")
     shows("Good news")
     shot("$name-3")
@@ -135,17 +146,23 @@ private fun World.kit(name: String) {
     whole()
     press("People")
     shows("Alan Turing")
-    for (over in listOf("Dialog", "Sheet", "Menu")) {
-        val inside = mapOf("Dialog" to "Delete it?", "Sheet" to "A sheet", "Menu" to "Rename").getValue(over)
+    for (over in listOf("Dialog", "Sheet", "Menu", "More")) {
+        val inside = mapOf("Dialog" to "Delete it?", "Sheet" to "A sheet", "Menu" to "Rename", "More" to "Print them").getValue(over)
         press(over)
         shows(inside)
         shot("$name-$over".lowercase())
         val lines = said("$name-$over".lowercase())
         check(lines.none { "\"The kit\"" in it || "Turing" in it }) { "what is behind is read:\n${lines.joinToString("\n")}" }
         named(lines)
+        if (over == "More") main {
+            // Its button is at the end of the line, so it can't begin where the button does.
+            fun place(text: String) = Rect().also { showing(text)!!.getGlobalVisibleRect(it) }
+            check(place(inside).top > place(over).bottom && place(inside).run { left >= 0 && right <= renderer.view.width }) { "${place(inside)} ${place(over)}" }
+        }
         key(KeyEvent.KEYCODE_BACK)
         until("the end of the $over") { renderer.view.words().none { inside in it } }
     }
+    check(said("$name-people").any { "\"Alarms\" clickable" in it }) { "no name for the bell" }
     press("Alan Turing")
     shows("Close")
     press("Close")
@@ -246,6 +263,10 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shot("failed")
         check(spoken().any { it.className == "android.widget.Button" && it.text?.toString()?.lowercase() == "try again" }) { "no button" }
         check(DemoActivity.troubles.any { "the app has no screen after a bug Range" in it }) { "${DemoActivity.troubles}" }
+        // The plugin was there before the first event, and heard of all in its order.
+        val heard = Heard.all.toList().run { drop(lastIndexOf("ready")) }
+        same(listOf("ready", "said start 1", "the wait took true"), heard.dropLast(1), "$heard")
+        check(Regex("bug Range( \\d+:\\d+)+ in \"\"").matches(heard.last())) { heard.last() }
         // In an app of a developer it says more.
         same(null, main { page().firstOrNull { it is TextView && "Range" in it.text } })
         main { part("Try again")!!.performClick() }
@@ -254,20 +275,64 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the end") { finishing }
     },
 
+    "jobs: one engine works with a screen and without one" to {
+        val app = DemoActivity.engine(runner.targetContext, "jobs")
+        val ends = java.util.concurrent.LinkedBlockingQueue<String>()
+        fun job(name: String, most: Long = 20_000) = app.job("jobs.$name", most) { ends += "$name $it" }
+        fun end() = ends.poll(20, java.util.concurrent.TimeUnit.SECONDS)
+        shows("0 done")
+        job("Count")
+        same("Count null", end())
+        shows("1 done")
+        // The app is closed. The first of these waits until the engine of the screen has written everything.
+        restart {
+            for (name in listOf("Count", "Fails", "Never")) job(name)
+            same(listOf("Count null", "Fails no network", "Never the app has no such job now"), List(3) { end() })
+            job("Slow", 100)
+            same("Slow it took too long", end())
+            // The next one still runs when the user opens the app.
+            job("Slow")
+        }
+        shows("slow: begins")
+        press("Enough")
+        shows("slow: over")
+        shows("3 done")
+        same("Slow null", end())
+        // Leaving the app doesn't end what runs, and coming back finds it.
+        restart()
+        shows("3 done")
+        job("Slow")
+        shows("slow: begins")
+        restart { same(null, ends.poll(300, java.util.concurrent.TimeUnit.MILLISECONDS), "the job without the app") }
+        shows("slow: begins")
+        press("Enough")
+        shows("4 done")
+        same("Slow null", end())
+        // Nobody comes back after the last screen.
+        job("Slow", 2000)
+        shows("slow: begins")
+        key(KeyEvent.KEYCODE_BACK)
+        until("the end of the activity") { finishing }
+        same("Slow it took too long", end())
+        job("Count")
+        same("Count null", end())
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "moves: what follows scrolling runs without the engine" to {
         val title = main { box("Fades") }
         val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { !it.sideways } }
         same(1f, title.alpha)
         // Android guesses a little ahead of a finger, and here only what the renderer does alone counts.
-        val blocks = AtomicInteger()
-        DemoActivity.watch = { _, _ -> blocks.incrementAndGet() }
+        val came = java.util.concurrent.CopyOnWriteArrayList<String>()
+        DemoActivity.watch = { what, bytes -> came += "$what of ${bytes.remaining()} bytes" }
         main { list.scrollTo(0, (100 * unit()).roundToInt()) }
         same(true, title.alpha in 0.49f..0.51f, "half of the way, at ${title.alpha}")
         down(500, 1700)
         move(500, 1700, 500, 1000)
         up(500, 1000)
         until("the end of it") { title.alpha == 0f && title.translationY < -19 * unit() }
-        same(0, blocks.get(), "events and blocks")
+        same(emptyList<String>(), came.toList(), "events and blocks")
     },
 
     "moves: steps run by themselves, once" to {
@@ -863,7 +928,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     },
 
     "native: every type and every end of a call, with a plugin in Kotlin" to {
-        until("the end", 10) { renderer.view.words().any { it == "over" } }
+        until("the end") { renderer.view.words().any { it == "over" } }
         check("all good" in texts()) { "${texts()}" }
         // The script only hears that something went wrong. The developer hears what threw, without its message.
         same(listOf("the plugin for `all.All.breaks` threw java.lang.IllegalStateException"), DemoActivity.troubles.toList(), "troubles")

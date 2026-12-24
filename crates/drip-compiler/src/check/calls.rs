@@ -224,6 +224,7 @@ impl<'a> Checker<'a> {
                         given.result = Type::private(Type::Text);
                     }
                 }
+                self.known_colors(id, &given.inputs);
                 self.fills |= id == self.known.fill_language;
                 if [self.known.use_language, self.known.fill_language].contains(&id)
                     && let Some(Some(to)) = given.inputs.first()
@@ -381,7 +382,7 @@ impl<'a> Checker<'a> {
         if self.maker_of(id).is_none() {
             return vec![];
         }
-        let before = self.language - self.written.len();
+        let before = self.given();
         let own = self
             .written
             .iter()
@@ -560,7 +561,7 @@ impl<'a> Checker<'a> {
                 Expr { span, ..value }
             }
             // `Theme.use(Paper)`: the first input is the one before the dot.
-            Node::Record(_) => {
+            Node::Record(_) | Node::New(_) => {
                 let own = Type::named(id, &self.open_for(id));
                 let found = self.methods.get(&*name.text).and_then(|ids| {
                     ids.iter().copied().find(|&method| {
@@ -944,6 +945,7 @@ impl<'a> Checker<'a> {
             inner => inner.clone(),
         };
         let mut given = self.apply(&sig, Some(value), args, block, hint, span);
+        self.known_colors(id, &given.inputs);
         if private {
             given.result = private_result(given.result);
         }
@@ -957,7 +959,9 @@ impl<'a> Checker<'a> {
         if self.ctx.file == self.language {
             return vec![];
         }
-        let own = self.own[self.home()].get(name).copied();
+        let own = self
+            .own_files()
+            .find_map(|it| self.own[it].get(name).copied());
         let theirs = self.home_of(ty).and_then(|file| {
             let id = self.own[file].get(name).copied()?;
             self.decls[id].public.then_some(id)
@@ -972,7 +976,7 @@ impl<'a> Checker<'a> {
             return None;
         };
         let file = self.decls[*id].file;
-        (file != self.home() && file != self.language).then_some(file)
+        (!self.is_here(file) && file != self.language).then_some(file)
     }
 
     /// Whether `value.f()` can mean this function: its first input takes such a value.
@@ -1846,6 +1850,25 @@ impl<'a> Checker<'a> {
             };
             return Some(expr(kind, Type::named(self.known.source, &[ty]), tree.span));
         }
+        if let Some(id) = self.function_behind(tree)
+            && let DeclKind::Screen(function) = &self.decls[id].kind
+        {
+            let inputs = function.inputs.iter().map(|it| it.ty.clone()).collect();
+            if function.result == Type::Nil {
+                let shown = self.source(tree.span);
+                self.error(
+                    "E081",
+                    tree.span,
+                    format!("Nobody waits for an answer of the screen `{shown}`"),
+                    "only a screen with `-> bool` or another type can be asked",
+                );
+                return None;
+            }
+            // Someone can always go back without an answer.
+            let result = Type::maybe(function.result.clone());
+            let ty = Type::Fn(inputs, result.into());
+            return Some(expr(ExprKind::Fn(Target::Decl(id)), ty, tree.span));
+        }
         self.ctx.asked = true;
         let value = self.infer(tree, None);
         self.ctx.asked = false;
@@ -1902,7 +1925,9 @@ impl<'a> Checker<'a> {
             ),
             _ => return wrong(span),
         };
-        if let ExprKind::Fn(Target::Decl(id)) = &subject.kind {
+        if let ExprKind::Fn(Target::Decl(id)) = &subject.kind
+            && !matches!(self.nodes[*id], Node::Screen(_))
+        {
             self.answered.push((*id, self.ctx.file, what.value.span));
         }
         let of = match &result {
@@ -1911,7 +1936,14 @@ impl<'a> Checker<'a> {
         };
         // `fail` stands for the answer here, not for the end of the test.
         let before = self.ctx.result.replace(result.clone());
-        let value = self.infer(&with.value, Some(&of));
+        // `question => ..` gets the inputs of what is asked.
+        let small = matches!(with.value.kind, Tree::Small { .. });
+        let hint = if small && !matches!(of, Type::Fn(..)) {
+            Type::Fn(inputs.clone(), result.clone().into())
+        } else {
+            of.clone()
+        };
+        let value = self.infer(&with.value, Some(&hint));
         self.ctx.result = before;
         let shown = self.source(what.value.span).to_string();
         let role = format!("`{shown}` gives");
@@ -2062,14 +2094,8 @@ impl<'a> Checker<'a> {
         call(Target::Decl(id), simple(Type::View, given), None, span)
     }
 
-    /// Remembers which views stand in the rows of a list whose items have no key: they can't keep `saved` values.
+    /// Remembers which views stand in the rows of a list: without a `key` they can't keep `saved` values.
     fn rows_need_keys(&mut self, given: &Given) {
-        let Some(Type::Named(..) | Type::Int | Type::Num | Type::Text) = given.of.first() else {
-            return;
-        };
-        if self.key_of(&given.of[0]).is_some() {
-            return;
-        }
         let Some(Some(row)) = given.inputs.last() else {
             return;
         };
@@ -2093,6 +2119,7 @@ fn unnamed(ty: Type) -> Input {
         name: String::new(),
         span: Span::default(),
         ty,
+        key: false,
         outside: None,
         has_default: false,
         default: std::cell::OnceCell::new(),

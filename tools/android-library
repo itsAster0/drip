@@ -1,5 +1,6 @@
 #!/bin/sh
 # Builds the library in Rust for phones and for the emulator, as small as it gets, into out/lib. Needs the Android NDK.
+# EDITS=1 is for developing: the app also takes edits while it runs. Never for the store.
 set -eu
 cd "$(dirname "$0")/.."
 sdk=${ANDROID_HOME:-$HOME/android}
@@ -21,7 +22,7 @@ build() {
   folder=out/lib/${arch#*:}
   "$tools/$target$min-clang" -Wall -Werror -fsyntax-only crates/drip-android/src/jni.c
   # A folder for each, so that the two don't wait for each other.
-  CARGO_TARGET_DIR="$CARGO_TARGET_DIR/${arch#*:}" cargo build --release --quiet -p drip-android --target "$target"
+  CARGO_TARGET_DIR="$CARGO_TARGET_DIR/${arch#*:}" cargo build --release --quiet -p drip-android ${EDITS:+--features edits} --target "$target"
   mkdir -p "$folder"
   cp "$CARGO_TARGET_DIR/${arch#*:}/$target/release/libdrip.so" "$folder/"
   # The border and nothing else.

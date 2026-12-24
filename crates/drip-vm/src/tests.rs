@@ -2864,6 +2864,58 @@ fn putting_into_lists() {
     assert_eq!(run(&empty).unwrap(), "[3]");
 }
 
+/// Next to a sort that keeps equal ones, of whole numbers and of texts. Decimals are in the model's tests, and the kinds of keys in
+/// `heap/order.rs`.
+#[test]
+fn a_sorted_list_keeps_equal_ones() {
+    let text = |at: usize| {
+        [
+            "",
+            "b",
+            "ab",
+            "éclair au café",
+            "éclair au chocolat",
+            "a\0",
+            "a",
+        ][at % 7]
+    };
+    for count in [0, 1, 2, 40] {
+        let texts: Vec<&str> = (0..count).map(|at| text(at * at / 3)).collect();
+        let mut right: Vec<usize> = (0..count).collect();
+        right.sort_by_key(|&at| texts[at]);
+        let mut code: Vec<Ins> = vec![];
+        for at in 0..count {
+            code.push(i(Op::Text, 1, 0, 0, at as i32));
+            code.push(i(Op::Push, 2, 1, 0, 0));
+            code.push(i(Op::Int, 3, 0, 0, (at * at / 3 % 7) as i32 - 3));
+            code.push(i(Op::Push, 4, 3, 0, 0));
+        }
+        // The places of the places are where each one went, so a wrong type or a list in use would show.
+        code.extend([
+            i(Op::SortL, 0, 2, 0, 0),
+            i(Op::SortL, 0, 0, 0, 0),
+            i(Op::SortL, 0, 0, 0, 0),
+            i(Op::SortL, 5, 4, 0, 0),
+            i(Op::Append, 0, 5, 0, 0),
+            i(Op::Ret, 0, 0, 0, 0),
+        ]);
+        let regs = [INTS, TEXT, TEXTS, INT, INTS, INTS];
+        let mut m = module(vec![func(0, Some(INTS), &regs, &code)]);
+        m.texts = texts.iter().map(|it| it.to_string()).collect();
+        m.texts.push(String::new());
+        let module = checked(m);
+        let mut ints: Vec<usize> = (0..count).collect();
+        ints.sort_by_key(|&at| at * at / 3 % 7);
+        let all: Vec<String> = right.iter().chain(&ints).map(usize::to_string).collect();
+        for &way in ways() {
+            assert_eq!(
+                run_way(&module, LIMITS, way),
+                Ok(format!("[{}]", all.join(" ")))
+            );
+        }
+    }
+}
+
 /// Every instruction that takes steps for the size of what it works on, just below and at a border.
 #[test]
 fn large_ones_take_steps() {
@@ -2942,6 +2994,16 @@ fn large_ones_take_steps() {
         for &(bytes, steps) in &sizes[..if cfg!(miri) { 1 } else { 4 }] {
             assert_eq!(needs(1, bytes, ins), steps, "{ins:?} {bytes}");
         }
+    }
+    // 64 items take 6 turns. These texts are empty.
+    let sort = i(Op::SortL, LIST, ITEMS, 0, 0);
+    if !cfg!(miri) {
+        let sizes = [(1, 0), (16, 1), (15, 0), (64, 6), (65, 6), (96, 9)];
+        for (items, steps) in sizes {
+            assert_eq!(needs(items, 1, sort), steps, "{items}");
+        }
+        let numbers = i(Op::SortL, OTHER, LIST, 0, 0);
+        assert_eq!((needs(16, 1, numbers), needs(15, 1, numbers)), (1, 0));
     }
     let shorter = i(Op::LtT, FLAG, TEXT1, TEXT2, 0);
     assert_eq!(needs(1, 600, shorter), 0);

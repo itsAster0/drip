@@ -65,6 +65,7 @@ internal const val REST = 20
 internal const val LIGHT = 21
 internal const val OFFERS = 22
 internal const val ZOOM = 23
+internal const val TIP = 24
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -227,6 +228,11 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val node = child()
                 if (!node.isBox) fail("a part ${node.part} offers nothing", start + 1)
                 changes += Change(kind, node, List(u8()) { text() })
+            }
+            TIP -> {
+                val node = child()
+                if (!node.isBox) fail("a part ${node.part} has no tooltip", start + 1)
+                changes += Change(kind, node, text())
             }
             FOLLOW -> {
                 val node = child()

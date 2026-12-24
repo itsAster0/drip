@@ -1754,6 +1754,152 @@ fn a_toast_stands_above_a_bar() {
     assert!((700..776).contains(&toast.1), "{}", phone.window.screen);
 }
 
+/// Below its button, above it at the bottom, at the other end near an edge, and never behind the keyboard or a bar.
+#[test]
+fn a_popover_lies_next_to_the_part_before_it() {
+    let mut phone = Phone::new(
+        r#"
+        state shown = 0
+        fn close() { shown = 0 }
+        view More(at: int, name: text) {
+          button(name) { shown = at }
+          popover(shown == at, close) {
+            text("About {name}")
+            button("Good {name}") { close() }
+          }
+        }
+        screen Home() {
+          column(height: .fill, width: .fill, justify: .between) {
+            row(width: .fill, justify: .between) {
+              More(1, "a")
+              text("title")
+              More(2, "b")
+            }
+            scroll(height: 200) {
+              space(300)
+              More(3, "c")
+              space(300)
+            }
+            More(4, "d")
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let window = |edges: [i32; 5], right_to_left: bool| {
+        let mut event = Window::begins();
+        for (at, edge) in edges.iter().enumerate() {
+            event[17 + 4 * at..21 + 4 * at].copy_from_slice(&edge.to_le_bytes());
+        }
+        event[39] = right_to_left.into();
+        event
+    };
+    // Left, top, right and bottom of what holds this text and takes taps.
+    let place = |phone: &Phone, what: &str| {
+        let part = phone.window.parts().into_iter().rev();
+        let mut around = part.filter(|it| it.text.as_ref().is_some_and(|it| it.1 == what));
+        let [x, y, width, height] = around.next().expect(what).place;
+        [x, y, x + width, y + height]
+    };
+    let panel = |phone: &Phone| {
+        let screen = &phone.window.screen;
+        let over = *screen.nodes[&0].kids.last().unwrap();
+        let [x, y, width, height] = screen.nodes[&screen.nodes[&over].kids[0]].place;
+        [x, y, x + width, y + height]
+    };
+    for right_to_left in [false, true] {
+        let edges = [0, 30, 0, 24, 0];
+        let event = window(edges, right_to_left);
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw();
+        // The first button is at the start, and the second one at the end.
+        let (first, second) = if right_to_left {
+            ("b", "a")
+        } else {
+            ("a", "b")
+        };
+        phone.press(first, "");
+        let (own, button) = (panel(&phone), place(&phone, first));
+        assert_eq!(own[1], button[3] + 4, "{}", phone.window.screen);
+        assert_eq!(own[0], button[0].max(8), "{}", phone.window.screen);
+        phone.press(&format!("Good {first}"), "");
+        phone.press(second, "");
+        let (own, button) = (panel(&phone), place(&phone, second));
+        assert_eq!(own[1], button[3] + 4, "{}", phone.window.screen);
+        assert_eq!(own[2], button[2].min(400 - 8), "{}", phone.window.screen);
+        phone.press(&format!("Good {second}"), "");
+        // There is no room below it.
+        phone.press("d", "");
+        let (own, button) = (panel(&phone), place(&phone, "d"));
+        assert_eq!(own[3], button[1] - 4, "{}", phone.window.screen);
+        // The keyboard comes. The page gets shorter, and the button goes up with it.
+        let event = window([0, 30, 0, 24, 400], right_to_left);
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw();
+        let (own, button) = (panel(&phone), place(&phone, "d"));
+        assert!(button[3] <= 400, "{}", phone.window.screen);
+        assert_eq!(own[3], button[1] - 4, "{}", phone.window.screen);
+        // With hardly any room, all of it can still be seen.
+        let event = window([0, 30, 0, 24, 620], right_to_left);
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw();
+        let own = panel(&phone);
+        assert!(
+            own[1] >= 38 && own[3] <= 180 - 8,
+            "{own:?} {}",
+            phone.window.screen
+        );
+        phone.press("Good d", "");
+        let event = window(edges, right_to_left);
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw();
+    }
+    // In a scroll, it's where the renderer says that this is.
+    let mut nodes = phone.window.screen.nodes.iter();
+    let scroll = *nodes.find(|it| it.1.scroll.is_some()).unwrap().0;
+    let mut event = vec![4];
+    for number in [scroll as i32, 0, 200] {
+        event.extend(number.to_le_bytes());
+    }
+    phone.live.deliver(&mut phone.said, &event).unwrap();
+    phone.window.screen.nodes.get_mut(&scroll).unwrap().scrolled = [0, 200];
+    phone.press("c", "");
+    let (own, button) = (panel(&phone), place(&phone, "c"));
+    assert_eq!(own[1], button[3] + 4, "{}", phone.window.screen);
+}
+
+/// The words go to what gets the finger.
+#[test]
+fn a_tooltip_belongs_to_the_button_inside() {
+    let mut phone = Phone::new(
+        r#"
+        state gone = 0
+        state words = "Remove"
+        screen Home() {
+          tooltip(words) { box { tap { gone += 1 }  icon("bin") } }
+          tooltip("Signal") { icon("bars") }
+          text("{gone} gone")
+          button("Undo") { words = "Remove again" }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let tips = |phone: &Phone| {
+        let nodes = phone.window.screen.nodes.values();
+        let tips = nodes.filter(|it| !it.tip.is_empty());
+        let mut tips: Vec<_> = tips.map(|it| (it.tip.clone(), it.hears)).collect();
+        tips.sort();
+        tips
+    };
+    assert_eq!(tips(&phone), [("Remove".into(), 1), ("Signal".into(), 0)]);
+    // A button with only an icon has no other name.
+    phone.press("Remove", "");
+    phone.press("Undo", "");
+    assert_eq!(tips(&phone)[0], ("Remove again".into(), 1));
+    phone.press("Remove again", "");
+    assert!(phone.window.shows("2 gone"));
+}
+
 /// The node with this text.
 fn node_of(phone: &Phone, what: &str) -> u32 {
     let mut nodes = phone.window.screen.nodes.iter();
@@ -1815,6 +1961,365 @@ impl Phone {
         phone.draw();
         phone
     }
+}
+
+/// A row that gets another place is the same row there: its state, its field, and nothing is drawn again.
+#[test]
+fn a_row_that_moves_is_not_made_again() {
+    let mut phone = Phone::new(
+        r#"
+        type Stop { key id: int, name: text }
+        fn some(from: int, to: int) -> [Stop] {
+          var all: [Stop] = []
+          for i in from..to { all.push(Stop { id: i, name: "stop {i}" }) }
+          return all
+        }
+        state stops = some(1, 31)
+        look card.row { transition: 300ms  height: 40  pad: 0 }
+        view Row(stop: Stop) {
+          state taps = 0
+          card(.row) {
+            button("{stop.name} has {taps}") { taps += 1 }
+          }
+        }
+        fn move(from: int, to: int) {
+          let one = stops[from]
+          stops.remove(from)
+          stops.insert(to, one)
+        }
+        screen Home() {
+          row {
+            button("up") { move(5, 1) }
+            button("down") { move(0, 4) }
+            button("away") { move(2, 25) }
+            button("back") { move(25, 0) }
+            button("turn") { stops = stops.reverse() }
+            button("other") { stops = [stops[1], Stop { id: 90, name: "new" }, stops[0], stops[4], stops[3]] }
+          }
+          list(stops) { stop => Row(stop) }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    // The names of the rows from top to bottom, and the node of each button.
+    let rows = |phone: &Phone| {
+        let all = phone.window.parts().into_iter().filter(|it| !it.away);
+        let named = all.filter_map(|it| Some((it.text.clone()?.1, it.node, it.place[1])));
+        let mut rows: Vec<_> = named.filter(|it| it.0.contains(" has ")).collect();
+        rows.sort_by_key(|it| it.2);
+        rows.dedup_by(|a, b| a.0 == b.0);
+        rows
+    };
+    let names = |phone: &Phone, count: usize| {
+        let names = rows(phone).into_iter().map(|it| it.0.replace("stop ", ""));
+        let names: Vec<_> = names.take(count).collect();
+        names.join(", ")
+    };
+    phone.press("stop 6 has 0", "");
+    assert_eq!(names(&phone, 3), "1 has 0, 2 has 0, 3 has 0");
+    let drawn = |phone: &mut Phone, what: &str| {
+        let before: std::collections::HashMap<_, _> =
+            rows(phone).into_iter().map(|it| (it.0, it.1)).collect();
+        let (seen, drawn) = (before.len(), phone.press(what, ""));
+        let now = rows(phone);
+        let kept = now.iter().filter(|it| before.get(&it.0) == Some(&it.1));
+        (seen - kept.count(), drawn)
+    };
+    // The screen itself is drawn, because it reads the list. All rows that could be seen are the same nodes, and none is drawn.
+    assert_eq!(drawn(&mut phone, "up"), (0, 1), "{}", phone.window.screen);
+    assert_eq!(
+        names(&phone, 7),
+        "1 has 0, 6 has 1, 2 has 0, 3 has 0, 4 has 0, 5 has 0, 7 has 0"
+    );
+    assert_eq!(drawn(&mut phone, "down"), (0, 1));
+    assert_eq!(
+        names(&phone, 6),
+        "6 has 1, 2 has 0, 3 has 0, 4 has 0, 1 has 0, 5 has 0"
+    );
+    // One that goes where nobody can see it is taken out, and comes back with its state.
+    phone.press("stop 3 has 0", "");
+    drawn(&mut phone, "away");
+    assert!(!names(&phone, 30).contains("3 has 1"));
+    drawn(&mut phone, "back");
+    assert_eq!(names(&phone, 4), "3 has 1, 6 has 1, 2 has 0, 4 has 0");
+    drawn(&mut phone, "turn");
+    drawn(&mut phone, "turn");
+    assert_eq!(names(&phone, 4), "3 has 1, 6 has 1, 2 has 0, 4 has 0");
+    // With one that comes and many that go.
+    drawn(&mut phone, "other");
+    assert_eq!(
+        names(&phone, 9),
+        "6 has 1, new has 0, 3 has 1, 1 has 0, 4 has 0"
+    );
+}
+
+#[test]
+fn a_fill_can_run_into_another_colour() {
+    let phone = Phone::new(
+        r#"
+        look card.hero { fill: #112233  gradient: #445566  gradient_angle: 90 }
+        screen Home() {
+          card(.hero) { text("a") }
+          card(gradient: .accent) { text("b") }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let screen = phone.window.screen.to_string();
+    assert!(
+        screen.contains("fill=#ff112233 gradient=#ff445566"),
+        "{screen}"
+    );
+}
+
+/// A field, a button that the Tab key reached, and what is around them.
+#[test]
+fn a_look_can_depend_on_the_focus() {
+    let mut phone = Phone::new(
+        r#"
+        look row.search { focused { border: 2 } }
+        look button { focused { border: 3 } }
+        look card.item { focused { border: 4 } }
+        look column.page { focused { border: 5 } }
+        look input { border: 1  focused { border: 6 } }
+        state name = ""
+        view Inside() { button("Far") { log("far") } }
+        screen Home() {
+          column(.page) {
+            row(.search) {
+              text("Find")
+              input(value: name) { new => name = new }
+            }
+            card(.item) {
+              tap { log("card") }
+              button("Near") { log("near") }
+              Inside()
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let borders = |phone: &Phone| {
+        let screen = &phone.window.screen;
+        let mut borders: Vec<i32> = screen
+            .nodes
+            .values()
+            .map(|it| it.look.border as i32)
+            .collect();
+        borders.retain(|it| *it > 1);
+        borders.sort();
+        borders
+    };
+    let find = |phone: &Phone, what: &dyn Fn(&Shown) -> bool| {
+        let mut nodes = phone.window.screen.nodes.iter();
+        *nodes.find(|it| what(it.1)).unwrap().0
+    };
+    let focus = |phone: &mut Phone, node: u32, on: bool| {
+        let mut event = vec![7];
+        event.extend(node.to_le_bytes());
+        event.push(on.into());
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw()
+    };
+    assert_eq!(borders(&phone), []);
+    let field = find(&phone, &|it| matches!(it.content, Some(Content::Input(_))));
+    focus(&mut phone, field, true);
+    assert_eq!(borders(&phone), [2, 5, 6]);
+    let button =
+        |phone: &Phone, what: &str| find(phone, &|it| it.hears != 0 && it.says.label == what);
+    // The next one has it before the last one lost it. A card with a tap of its own isn't meant, and a button in it is.
+    let far = button(&phone, "Far");
+    focus(&mut phone, far, true);
+    focus(&mut phone, field, false);
+    assert_eq!(borders(&phone), [3]);
+    focus(&mut phone, far, false);
+    assert_eq!(borders(&phone), []);
+}
+
+/// Each theme can build a view in its own way, with its own state. The rest of the screen stays.
+#[test]
+fn a_theme_can_build_a_view() {
+    let mut phone = Phone::new(
+        r#"
+        theme Base { colors { page: #FFFFFF  ink: #000000 } }
+        theme Paper from Base {
+          view Bar(name: text) {
+            state taps = 10
+            button("paper {name} {taps}") { taps += 1 }
+          }
+          view Both<T>(item: T, shown: (T) -> text) { text("paper of {shown(item)}") }
+        }
+        theme Old from Paper { colors { page: #EEEEEE } }
+        theme Plainer from Base {
+          view Bar(name: text) { text("plainer {name}") }
+        }
+        view Bar(name: text) {
+          state taps = 0
+          button("bar {name} {taps}") { taps += 1 }
+        }
+        view Both<T>(item: T, shown: (T) -> text) { text("both {shown(item)}") }
+        view Beside() {
+          state taps = 0
+          button("beside {taps}") { taps += 1 }
+        }
+        state name = "one"
+        state inside = true
+        screen Home() {
+          text("first")
+          Bar(name)
+          Beside()
+          Both(7) { n => "{n + 1}" }
+          Both("a") { a => a }
+          themed(if inside { Plainer } else { Base }) { Bar("inside") }
+          row {
+            button("=paper") { Theme.use(Paper) }
+            button("=old") { Theme.use(Old) }
+            button("=base") { Theme.use(Base) }
+            button("=other") { inside = false }
+            button("=two") { name = "two" }
+          }
+          list([1]) { n => Bar("row {n}") }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let texts = |phone: &Phone| {
+        let all = phone.window.parts().into_iter().filter(|it| !it.away);
+        let named = all.filter_map(|it| Some((it.place[1], it.text.clone()?.1)));
+        let mut named: Vec<_> = named.filter(|it| !it.1.starts_with('=')).collect();
+        named.sort_by_key(|it| it.0);
+        named.dedup();
+        let named: Vec<_> = named.into_iter().map(|it| it.1).collect();
+        named.join(", ")
+    };
+    phone.press("bar one 0", "");
+    phone.press("beside 0", "");
+    assert_eq!(
+        texts(&phone),
+        "first, bar one 1, beside 1, both 8, both a, plainer inside, bar row 1 0"
+    );
+    phone.press("=paper", "");
+    assert_eq!(
+        texts(&phone),
+        "first, paper one 10, beside 1, paper of 8, paper of a, plainer inside, paper row 1 10"
+    );
+    phone.press("paper one 10", "");
+    phone.press("=two", "");
+    // Made from the one that builds it, and so it's the same view with its state.
+    phone.press("=old", "");
+    phone.press("=other", "");
+    assert_eq!(
+        texts(&phone),
+        "first, paper two 11, beside 1, paper of 8, paper of a, bar inside 0, paper row 1 10"
+    );
+    phone.press("=base", "");
+    assert_eq!(
+        texts(&phone),
+        "first, bar two 0, beside 1, both 8, both a, bar inside 0, bar row 1 0"
+    );
+}
+
+/// A theme that the user made: it's saved, sent and read again, and never stops the app.
+#[test]
+fn a_theme_can_be_changed_and_saved() {
+    let mut phone = Phone::new(
+        r#"
+        theme Base {
+          colors { page: #FFFFFF  ink: #000000  accent: #0000AA }
+          dark { page: #111111 }
+          space { small: 8 }
+          corners { card: 10 }
+          fonts { body: font("Sans", 16) }
+        }
+        look box.item { fill: .accent  pad: .small  corners: .card }
+        look box.fixed { fill: #123456  pad: 8  corners: 10 }
+        theme Paper from Base { colors { accent: #00BB00 } }
+        saved mine: Theme = Base
+        state same = false
+        fn put(theme: Theme) {
+          mine = theme
+          mine.use()
+        }
+        view Items() {
+          box(.item) { text("item") }
+          box(.fixed) { text("fixed") }
+        }
+        screen Home() {
+          Items()
+          themed(mine.with(font_scale: 2)) { Items() }
+          row {
+            button("=red") { put(Base.with(colors: ["accent": #FF0000], space_scale: 2)) }
+            button("=more") { put(mine.with(corner_scale: 1.5, space_scale: 0.5, dark: ["page": #222222])) }
+            button("=paper") { put(Paper) }
+            button("=bad") { Theme.use(Theme("main.Gone\nlight accent=658188\nlight no name=1\nspace=-3\nfonts=nan\nwhat")) }
+            button("=grow") { put(mine.with(font_scale: 1.01, space_scale: 1)) }
+            button("=back") { put(Base) }
+            button("=same") { same = mine == Base.with(space_scale: 2).with(space_scale: 0.5) }
+            button("equal {same}") { }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    // Of each box with a look: its colour, its corners, and how much room is around its text. Then the size of the letters.
+    let boxes = |phone: &Phone| {
+        let screen = &phone.window.screen;
+        let color = |color: Color| match color {
+            Color::Is(color) => color & 0xff_ffff,
+            Color::Named(at) => screen.colors[at as usize] & 0xff_ffff,
+            Color::None => 0,
+        };
+        let mut all = vec![];
+        for part in phone.window.parts() {
+            let Some((_, text)) = part.text.clone() else {
+                continue;
+            };
+            if text.starts_with('=') || text.starts_with("equal") {
+                continue;
+            }
+            let around = &screen.nodes[&screen.nodes[&part.node].parent.unwrap()];
+            let inside = &screen.nodes[&part.node];
+            all.push(format!(
+                "{text} {:06x} {} {} {}",
+                color(around.look.fill),
+                around.look.corners[0],
+                inside.place[0],
+                inside.place[3]
+            ));
+        }
+        all.join(", ")
+    };
+    // The second two are in a theme with letters twice as large.
+    let all = |item: &str, size: i32, below: &str| {
+        format!(
+            "item {item} {size}, fixed 123456 10 8 {size}, item {below} {}, fixed 123456 10 8 {0}",
+            size + 20
+        )
+    };
+    assert_eq!(boxes(&phone), all("0000aa 10 8", 20, "0000aa 10 8"));
+    phone.press("=red", "");
+    assert_eq!(boxes(&phone), all("ff0000 10 16", 20, "ff0000 10 16"));
+    // On top of the last changes. Only what has a name in the theme changes.
+    phone.press("=more", "");
+    assert_eq!(boxes(&phone), all("ff0000 15 8", 20, "ff0000 15 8"));
+    phone.press("=paper", "");
+    assert_eq!(boxes(&phone), all("00bb00 10 8", 20, "00bb00 10 8"));
+    // One from a theme that isn't there any more begins with the first one, and what makes no sense does nothing.
+    phone.press("=bad", "");
+    assert_eq!(boxes(&phone), all("0a0b0c 10 0", 20, "00bb00 10 8"));
+    phone.press("=back", "");
+    phone.press("=same", "");
+    phone.press("equal true", "");
+    let colors = phone.window.screen.colors.len();
+    for _ in 0..200 {
+        phone.press("=grow", "");
+    }
+    // 1.01 to the power of 200 is 7.3, so letters of 16 have grown to 117, and the line around them to 147.
+    assert!(boxes(&phone).starts_with("item 0000aa 10 8 147, "));
+    // Nothing is left of those that were only there for a moment.
+    let more = phone.window.screen.colors.len() - colors;
+    assert!(more < 60, "{more}");
 }
 
 #[test]

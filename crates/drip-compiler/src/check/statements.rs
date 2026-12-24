@@ -2,7 +2,7 @@
 
 use super::values::{Role, a, expr, wrong};
 use super::walk::{Part, each_expr};
-use super::{Checker, Node};
+use super::{Checker, Node, kept};
 use crate::error::Span;
 use crate::tree::{self, ExprKind as Tree};
 use crate::typed::*;
@@ -239,7 +239,9 @@ impl<'a> Checker<'a> {
                 }
                 self.function_decl(id, &it.inputs, &it.body, &name);
             }
-            Node::View(it) => self.function_decl(id, &it.inputs, &it.body, &name),
+            Node::View(it) | Node::Built(it, _) => {
+                self.function_decl(id, &it.inputs, &it.body, &name)
+            }
             Node::Behavior(it) => self.function_decl(id, &it.inputs, &it.body, &name),
             Node::Record(it) => {
                 if let tree::TypeKind::Record(trees) = &it.kind {
@@ -454,20 +456,7 @@ impl<'a> Checker<'a> {
             self.error_in(file, "E057", name.span, message, FIX);
             return None;
         };
-        let shape = |ty: &Type| matches!(ty, Type::Named(of, _) if *of == self.known.shape);
-        let good = match &self.decls[maker].kind {
-            DeclKind::Fn(it) => {
-                let result = match &it.result {
-                    Type::OrError(of, _) => &**of,
-                    ty => ty,
-                };
-                let takes = it.inputs.len() == count && it.inputs.iter().all(|it| shape(&it.ty));
-                let plain = it.kind == tree::FnKind::Plain && it.generics.is_empty();
-                takes && plain && *result == Type::Text && self.maker_of(maker).is_none()
-            }
-            _ => false,
-        };
-        if !good {
+        if !self.writes(maker, count) {
             let shapes = super::count(count, "`Shape`").replace("`Shape`s", "`Shape`");
             let (name, place) = (&name.text, self.decls[maker].span);
             let message =
@@ -1106,7 +1095,25 @@ impl<'a> Checker<'a> {
                     let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
                     self.can_be_saved(name, &ty, span);
                 }
-                let local = self.place(&it.name, ty, LocalKind::State);
+                let local = self.place(&it.name, ty.clone(), LocalKind::State);
+                if let (Some(place), Some(owner)) = (it.saved, self.ctx.owner) {
+                    let own = self.full_path(owner);
+                    let was = it.was.iter().map(|path| match path.names.as_slice() {
+                        [name] => format!("{own}.{}", name.text),
+                        names => {
+                            let names = names.iter().map(|name| &*name.text);
+                            names.collect::<Vec<_>>().join(".")
+                        }
+                    });
+                    let saved = kept::LocalSaved {
+                        name: name.clone(),
+                        span: it.name.span,
+                        ty,
+                        place,
+                        was: was.collect(),
+                    };
+                    self.local_saved.insert((owner, local), saved);
+                }
                 StmtKind::State {
                     local,
                     saved: it.saved,
@@ -1999,7 +2006,7 @@ impl<'a> Checker<'a> {
         };
         let (name, key, place) = (fields[at].name.clone(), *key == Some(at), fields[at].span);
         let (file, shown) = (self.decls[id].file, self.path_of(id));
-        if file != self.home() {
+        if !self.is_here(file) {
             if file == self.language {
                 self.error(
                     "E032",

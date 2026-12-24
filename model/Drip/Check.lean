@@ -186,6 +186,9 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   | .TryL => m.is f i.a (m.itemOf b) && c == some .int && forward
   | .GetLF => 0 ≤ i.k && m.is f i.a (m.fieldOf (m.itemOf b) i.at) && c == some .int
   | .Each => m.is f i.a (m.itemOf b) && c == some .int && back
+  | .SortL => m.itemOf a == some .int && (match m.itemOf b with
+    | some .int | some .num | some .text => true
+    | _ => false)
   | .SumF => 0 ≤ i.k && m.is f i.a (m.fieldOf (m.itemOf b) i.at) && (a == some .int || a == some .num)
   | .SetL | .Insert => m.is f i.c (m.itemOf a) && b == some .int
   | .Push => m.is f i.b (m.itemOf a)
@@ -262,7 +265,7 @@ def Module.waysOn (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : O
   let put := (pc + 1, setState st a .owned)
   match i.op with
   | .Int | .IntK | .Num | .Bool | .Text | .Nil | .NoRow | .NewL | .NewM => some [put]
-  | .Move | .AddIK | .MulIK | .RemIK | .ToNum | .Floor | .Not | .Some | .GetF | .LenL | .SumF | .LenM | .LenT | .IntT
+  | .Move | .AddIK | .MulIK | .RemIK | .ToNum | .Floor | .Not | .Some | .GetF | .LenL | .SumF | .SortL | .LenM | .LenT | .IntT
   | .NumT | .CharT | .CodesT | .ReadN => if isSet st b then some [put] else none
   | .AddI | .SubI | .MulI | .DivI | .RemI | .AddN | .SubN | .MulN | .DivN | .RemN | .ScaleN
   | .EqI | .LtI | .LeI | .EqN | .LtN | .LeN | .EqT | .LtT | .EqR | .GetL | .GetLF | .KeyM | .Join | .JoinL | .FindT

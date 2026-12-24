@@ -115,7 +115,7 @@ class World(val runner: Runner, private val app: String?) {
     fun recreate() {
         val monitor = runner.addMonitor(drip.demo.DemoActivity::class.java.name, null, false)
         main { activity.recreate() }
-        activity = monitor.waitForActivityWithTimeout(5000) as? drip.demo.DemoActivity ?: throw Wrong("no new activity")
+        activity = monitor.waitForActivityWithTimeout(20_000) as? drip.demo.DemoActivity ?: throw Wrong("no new activity")
         runner.removeMonitor(monitor)
         renderer = main { activity.renderer }
         until("the new window") { renderer.view.hasWindowFocus() && (renderer.view as ViewGroup).childCount > 0 }
@@ -126,10 +126,11 @@ class World(val runner: Runner, private val app: String?) {
     fun restart(between: () -> Unit = {}) {
         val old = activity
         main { old.finish() }
-        check(old.over.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "the engine didn't end" }
+        check(old.over.await(20, java.util.concurrent.TimeUnit.SECONDS)) { "the engine didn't end" }
         until("the end of the activity") { old.isDestroyed }
         between()
         activity = runner.open(app) as drip.demo.DemoActivity
+        renderer = main { activity.renderer }
         until("the window") { activity.window.decorView.hasWindowFocus() }
         SystemClock.sleep(400)
     }
@@ -182,7 +183,8 @@ class World(val runner: Runner, private val app: String?) {
         questions.map { List(3) { answer.getInt() } }
     }
 
-    fun until(what: String, seconds: Int = 5, good: () -> Boolean) {
+    /** Waits until it is so. It says nothing about how fast the app is: on a busy emulator Android itself can need 9 seconds. */
+    fun until(what: String, seconds: Int = 20, good: () -> Boolean) {
         val end = SystemClock.uptimeMillis() + seconds * 1000
         while (!main(good)) {
             check(SystemClock.uptimeMillis() < end) { "waited too long for $what. Events: $events" }

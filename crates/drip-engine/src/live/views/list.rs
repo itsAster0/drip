@@ -1,7 +1,7 @@
 //! The rows of a `list`: which view belongs to which item. Only those near what can be seen are in the tree.
 
 use super::*;
-use crate::layout::{List, Refused};
+use crate::layout::{List, Refused, longest_rising};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -40,7 +40,7 @@ pub(super) struct Rows {
 enum Was {
     New,
     Stays(usize),
-    /// Its row is made again.
+    /// To another place among those that stay.
     Moves(usize),
 }
 
@@ -113,14 +113,15 @@ impl Rows {
         Ok(())
     }
 
-    /// Takes over new items. `gone` gets the views whose item isn't there any more, and `moved` those whose row has to be made again.
+    /// Takes over new items. `gone` gets the views whose item isn't there any more, and `asleep` those that have
+    /// another place now and whose row isn't in the tree.
     pub fn change(
         &mut self,
         tree: &mut Tree,
         items: Vec<Held>,
         keys: Vec<u64>,
         gone: &mut Vec<u32>,
-        moved: &mut Vec<u32>,
+        asleep: &mut Vec<u32>,
     ) {
         let same = |pair: &(&u64, &u64)| pair.0 == pair.1;
         let front = self.keys.iter().zip(&keys).take_while(same).count();
@@ -130,10 +131,11 @@ impl Rows {
         let (old, new) = (&old[..old.len() - back], &new[..new.len() - back]);
 
         let mut changes = Vec::new();
+        let mut lifted = Vec::new();
         let mut views = Vec::with_capacity(new.len());
         // The nodes of rows whose item is gone. Those of the others only go somewhere else.
-        let mut goes = |was: usize| {
-            if let Some(node) = self.list.as_ref().and_then(|list| list.row(front + was)) {
+        let goes = |list: &Option<List>, tree: &mut Tree, was: usize| {
+            if let Some(node) = list.as_ref().and_then(|list| list.row(front + was)) {
                 tree.goes(node).expect("the list made it");
             }
         };
@@ -141,7 +143,7 @@ impl Rows {
         self.came.resize(keys.len(), false);
         if old.is_empty() || new.is_empty() {
             gone.extend(&self.views[front..][..old.len()]);
-            (0..old.len()).for_each(&mut goes);
+            (0..old.len()).for_each(|was| goes(&self.list, tree, was));
             self.came[front..][..new.len()].fill(true);
             views.resize(new.len(), NONE);
             changes.push(Change::Remove(front..front + old.len()));
@@ -155,16 +157,20 @@ impl Rows {
                     Was::Stays(was) | Was::Moves(was) => self.views[front + was],
                 });
                 if let Was::Moves(was) = was {
-                    moved.push(self.views[front + was]);
+                    let list = self.list.as_mut();
+                    match list.and_then(|list| list.lift(tree, front + was)) {
+                        Some(node) => lifted.push((front + at, node)),
+                        None => asleep.push(self.views[front + was]),
+                    }
                 }
             }
             for was in left {
-                goes(was);
+                goes(&self.list, tree, was);
                 gone.push(self.views[front + was]);
             }
         }
         gone.retain(|&view| view != NONE);
-        moved.retain(|&view| view != NONE);
+        asleep.retain(|&view| view != NONE);
         if let Some(list) = &mut self.list {
             for change in changes {
                 match change {
@@ -173,6 +179,7 @@ impl Rows {
                     _ => {}
                 }
             }
+            list.put(lifted);
         }
         self.views.splice(front..front + old.len(), views);
         self.items = items;
@@ -203,7 +210,7 @@ impl Rows {
     }
 }
 
-/// Finds the new keys among the old ones, and gives those that are gone. The rows that stay in the tree keep their order. The others are
+/// Finds the new keys among the old ones, and gives those that are gone. As many rows as possible stay where they are. The others are
 /// taken out, and go in again where they are now. Both lists begin at `front`.
 fn places(
     old: &[u64],
@@ -216,33 +223,45 @@ fn places(
     for (at, &key) in old.iter().enumerate().rev() {
         places.entry(key).or_default().push(at);
     }
+    let was = new.iter().map(|key| {
+        let was = places.get_mut(key).and_then(Vec::pop);
+        was.map(|was| was as u32)
+    });
+    let was: Vec<Option<u32>> = was.collect();
+    // Mostly rows only come or go, and then all others stay.
+    let rises = was.iter().flatten().is_sorted();
+    let stays = (!rises).then(|| longest_rising(&was));
     let mut next = 0;
     let mut rows = Vec::with_capacity(new.len());
-    for (at, key) in new.iter().enumerate() {
+    for (at, was) in was.into_iter().enumerate() {
         let place = front + at;
-        let was = places.get_mut(key).and_then(Vec::pop);
-        rows.push(match was {
-            Some(was) if was >= next => {
-                if was > next {
-                    changes.push(Change::Remove(place..place + was - next));
-                }
-                next = was + 1;
-                Was::Stays(was)
-            }
-            was => {
-                // Each change moves all rows after it, and a new order puts in nearly all of them.
-                match changes.last_mut() {
-                    Some(Change::Insert(from, count)) if *from + *count == place => *count += 1,
-                    _ => changes.push(Change::Insert(place, 1)),
-                }
-                was.map_or(Was::New, Was::Moves)
-            }
-        });
-        // Those that were passed over come later, or are gone.
+        let Some(was) = was.map(|was| was as usize) else {
+            put_in(changes, place);
+            rows.push(Was::New);
+            continue;
+        };
+        if stays.as_ref().is_some_and(|stays| !stays[at]) {
+            put_in(changes, place);
+            rows.push(Was::Moves(was));
+            continue;
+        }
+        if was > next {
+            changes.push(Change::Remove(place..place + was - next));
+        }
+        next = was + 1;
+        rows.push(Was::Stays(was));
     }
     let end = front + new.len();
     changes.push(Change::Remove(end..end + old.len() - next));
     (rows, places.into_values().flatten().collect())
+}
+
+/// Each change moves all rows after it, and a new order puts in nearly all of them.
+fn put_in(changes: &mut Vec<Change>, place: usize) {
+    match changes.last_mut() {
+        Some(Change::Insert(from, count)) if *from + *count == place => *count += 1,
+        _ => changes.push(Change::Insert(place, 1)),
+    }
 }
 
 #[cfg(test)]

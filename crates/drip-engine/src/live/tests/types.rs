@@ -2,7 +2,7 @@
 //! what another one saved.
 
 use super::{func, ins};
-use crate::saved::tests::pretend::Rng;
+use crate::saved::pretend::Rng;
 use drip_code::border::{Interpreter, Row, Value};
 use drip_code::{
     Case, Checked, Effect, Field, Func, Is, Module, Op, Part, Place, Record, ScopeState, Shape,

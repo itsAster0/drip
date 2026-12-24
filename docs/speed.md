@@ -86,3 +86,47 @@ compare only within a table.
 | Attendance for one of 6,000 classes | 4,774 | 4,980 |
 
 Work whose input changed takes as long as before. Noting what it depends on can't be seen among these numbers.
+
+### Direct calls of functions that are values, and tests with a known answer
+
+[How they work](ir.md#small-functions). `all.count(e => !e.paid)` called a function for each row that looked up which one is meant, and that called it.
+Now all of it is one loop with 4 instructions. All columns come from one machine, "without" and "with" always from one run:
+
+| 10,000 rows | Without both µs | With both µs | Rust µs | Without the first µs | With it µs | Without the second µs | With it µs |
+|---|---|---|---|---|---|---|---|
+| Filter, then sum | 121 | 54 | 8 | 151 | 64 | 62 | 64 |
+| Count | 118 | 36 | 3 | 132 | 44 | 56 | 41 |
+| Count with two conditions | 153 | 45 | 5 | 220 | 63 | 76 | 50 |
+| The largest | 95 | 39 | 3 | 106 | 62 | 60 | 50 |
+| Search in two texts | 418 | 334 | 72 | 618 | 483 | 525 | 517 |
+
+| Until the bytes for the renderer, in µs | Without both | With both |
+|---|---|---|
+| Typing "Coffee" | 2,060 | 1,748 |
+| Attendance for one of 6,000 classes | 3,034 | 1,004 |
+| "Pick" next to 10,000 rows | 62 | 37 |
+
+The attendance example has 1,899 instructions with both and 1,910 without. 1,000 lines have 5,711 and 5,690. Building them takes as long as before.
+
+### Sorting in one instruction
+
+`sort` was a loop in Drip, 150,000 turns for 10,000 rows. Now `SortL` gives the places of the values in their order, and `sort` takes the rows from there.
+
+- Each value becomes a whole number that comes in the same order, with its place after it. So no two are the same, and any sort keeps equal ones in their
+  order. Of a text these are its first 8 bytes. Only when those are the same, the whole texts are compared.
+- It takes steps by the length of the list and of its texts, so a script that sorts too much still runs out of them.
+- The [model](../model/README.md) says what comes out, not how. All proofs hold with it.
+
+Each number is the average of two runs, which took turns on one machine:
+
+| 10,000 rows | In Drip µs | `SortL` µs | Rust µs |
+|---|---|---|---|
+| By a whole number | 4,692 | 230 | 123 |
+| By a decimal | 5,284 | 312 | 208 |
+| By a text | 9,760 | 1,229 | 1,307 |
+
+| Until the bytes for the renderer, in µs | In Drip | `SortL` |
+|---|---|---|
+| Sort by amount | 8,511 | 3,586 |
+| Sort by name | 12,236 | 6,294 |
+| Emptying the search, which sorts all rows again | 10,224 | 3,410 |

@@ -1327,6 +1327,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
             let _ = tree.set_zoom(id, rng.pick(&[1.0, 1.0, 4.0, f32::NAN]));
             let offers = (0..rng.below(3)).map(|it| format!("offer {it}"));
             let _ = tree.set_offers(id, offers.collect());
+            let _ = tree.set_tip(id, rng.pick(&["", "", "what it is"]));
         }
         17 => {
             let _ = tree.set_kind(id, random_kind(rng));
@@ -1417,6 +1418,7 @@ fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
             if node.kind.is_some() {
                 let _ = new.set_look(id, paint.look.now.as_deref().cloned());
                 let _ = new.set_offers(id, paint.offers.now.clone());
+                let _ = new.set_tip(id, &paint.tip.now);
                 let _ = new.set_zoom(id, paint.zoom.now[0]);
             }
             new.set_hears(id, paint.hears.now).unwrap();
@@ -1443,6 +1445,7 @@ fn noticed(screen: &Screen) -> String {
                 && plain
                 && node.hears == 0
                 && node.offers.is_empty()
+                && node.tip.is_empty()
                 && node.zoom[0] == 1.0
             {
                 add(screen, kid, at, depth, out);
@@ -1858,6 +1861,40 @@ impl Rows {
         check_screen(&self.tree, &self.screen);
     }
 
+    /// Takes some rows to another place, which counts without them. Those that are in the tree before and after are the same nodes.
+    fn take_to(&mut self, rng: &mut Rng) {
+        let made = self.list.made();
+        let count = 1 + rng.below(4);
+        let near = |rng: &mut Rng| made.start + rng.below(made.len());
+        let from = if rng.percent(70) {
+            near(rng)
+        } else {
+            rng.below(self.real.len())
+        };
+        let from = from.min(self.real.len() - count);
+        let to = if rng.percent(70) {
+            near(rng)
+        } else {
+            rng.below(self.real.len())
+        };
+        let to = to.min(self.real.len() - count);
+        let lifted = (0..count).filter_map(|it| {
+            let node = self.list.lift(&mut self.tree, from + it)?;
+            Some((to + it, node))
+        });
+        let lifted: Vec<_> = lifted.collect();
+        assert!(!made.contains(&from) || !lifted.is_empty());
+        let moved: Vec<_> = self.real.drain(from..from + count).collect();
+        self.list.remove(&mut self.tree, from..from + count);
+        self.real.splice(to..to, moved);
+        self.list.insert(&mut self.tree, to, count);
+        self.list.put(lifted.clone());
+        self.update();
+        for (row, node) in lifted {
+            assert!(self.list.row(row).is_none_or(|it| it == node));
+        }
+    }
+
     /// Moves the scroll as a finger does, before the engine knows of it.
     fn finger(&mut self, by: i32) {
         let axis = self.list.axis;
@@ -1901,6 +1938,9 @@ impl Rows {
         let fast = self.list.speed.abs() * 3 > 500 / 2;
         assert!(self.list.made().len() < if fast { 120 } else { 60 });
         assert_eq!(self.tree.kids(self.scroll).len(), self.list.made().len());
+        // The window, the scroll, and each row with what is in it. Nothing is left over.
+        let nodes = self.tree.nodes.iter().filter(|it| it.alive).count();
+        assert_eq!(nodes, 2 + 2 * self.list.made().len());
     }
 }
 
@@ -1932,7 +1972,7 @@ fn a_list_never_jumps_and_never_has_a_hole() {
         };
         assert_eq!(start, 0);
         for _ in 0..60 {
-            match rng.below(10) {
+            match rng.below(11) {
                 // A long jump lands where most rows above are guesses.
                 0 => rows.finger(rng.below(100_000) as i32 - 50_000),
                 1..8 => rows.finger(rng.below(600) as i32 - 350),
@@ -1953,6 +1993,11 @@ fn a_list_never_jumps_and_never_has_a_hole() {
                     if away {
                         assert!(same_places(&before, &rows.seen()) == before.len());
                     }
+                    continue;
+                }
+                9 => {
+                    rows.take_to(&mut rng);
+                    rows.check_full();
                     continue;
                 }
                 _ => {
@@ -2018,7 +2063,7 @@ fn a_header_stays_until_the_next_one_comes() {
         stays(&mut rows);
         rows.update();
         for step in 0..40 {
-            match rng.below(8) {
+            match rng.below(9) {
                 0 => rows.finger(rng.below(40_000) as i32 - 20_000),
                 1..6 => rows.finger(rng.below(600) as i32 - 250),
                 6 => {
@@ -2028,6 +2073,10 @@ fn a_header_stays_until_the_next_one_comes() {
                     next += count;
                     rows.real.splice(at..at, new);
                     rows.list.insert(&mut rows.tree, at, count);
+                    stays(&mut rows);
+                }
+                7 => {
+                    rows.take_to(&mut rng);
                     stays(&mut rows);
                 }
                 _ => {

@@ -357,6 +357,17 @@ pub fn plugins(typed: &App, native: &Native, code: &Code, mark: &str) -> String 
             package(code.kotlin[&effect.id])
         );
     }
+    let early = native.effects.iter().enumerate();
+    let early = early.filter(|(_, effect)| is_early(typed, effect));
+    let early: String = early
+        .map(|(at, effect)| {
+            let name = &typed.decls[effect.id].name;
+            format!("        told(\"{name}\") {{ answer{at} }}\n")
+        })
+        .collect();
+    if !early.is_empty() {
+        out += &format!("\n    override fun begins() {{\n{early}    }}\n");
+    }
     out += "\n    override fun asked(call: Long, effect: String, inputs: Slots): Boolean {\n        when (effect) {\n";
     for (at, effect) in native.effects.iter().enumerate() {
         for call in &effect.calls {

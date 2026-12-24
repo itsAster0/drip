@@ -1,0 +1,5 @@
+// The words of a plugin that wakes the app. Here the tests do that.
+
+pub type Job { name: text, every: duration, run: () -> nil! }
+
+pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { name, every, run } }

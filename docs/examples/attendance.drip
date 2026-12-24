@@ -6,7 +6,15 @@ use vtop
 let threshold = 75
 
 type Sessions { attended: int, held: int, unposted: int }
-type Standing { safe: bool, can_skip: int, must_attend: int, advice: text }
+
+/// Where a student stands in a course. It's one of these, so nobody is safe and has to attend.
+enum Standing {
+  NoClasses
+  /// This many more can be missed.
+  Safe(can_skip: int)
+  /// This many in a row are enough again.
+  AtRisk(must_attend: int)
+}
 
 fn labs(lab: bool, n: int) -> text {
   if !lab { "" } else if n == 1 { " lab" } else { " labs" }
@@ -31,27 +39,26 @@ fn sessions(attended: int, total: int, counted: int, lab: bool) -> Sessions {
   return Sessions { attended, held: counted, unposted }
 }
 
-fn standing(s: Sessions, reported: num?, lab: bool) -> Standing {
+fn standing(s: Sessions, reported: num?) -> Standing {
+  if s.held == 0 { return .NoClasses }
   let have = 100 * s.attended
   let need = threshold * s.held
-  let safe = if s.held == 0 { true } else { (reported ?? have / s.held) >= threshold }
-  let can_skip = if safe && s.held > 0 { max(0, div(have - need, threshold)) } else { 0 }
-  let must = if safe { 0 } else { max(1, div(need - have + (100 - threshold) - 1, 100 - threshold)) }
+  if (reported ?? have / s.held) >= threshold { return .Safe(max(0, div(have - need, threshold))) }
+  return .AtRisk(max(1, div(need - have + (100 - threshold) - 1, 100 - threshold)))
+}
 
-  return Standing {
-    safe
-    can_skip
-    must_attend: must
-    advice: if s.held == 0 { "No classes yet" }
-      else if !safe { "Attend {must}{labs(lab, must)}" }
-      else if can_skip == 0 { "Don't skip" }
-      else { "Can skip {can_skip}{labs(lab, can_skip)}" }
+fn advice(standing: Standing, lab: bool) -> text {
+  match standing {
+    .NoClasses => "No classes yet"
+    .Safe(0) => "Don't skip"
+    .Safe(n) => "Can skip {n}{labs(lab, n)}"
+    .AtRisk(n) => "Attend {n}{labs(lab, n)}"
   }
 }
 
 fn standing_of(c: vtop.Course) -> Standing {
   let counted = counted_total(c.attended, c.total, c.reported)
-  return standing(sessions(c.attended, c.total, counted, c.is_lab), c.reported, c.is_lab)
+  return standing(sessions(c.attended, c.total, counted, c.is_lab), c.reported)
 }
 
 view CourseCard(course: vtop.Course) {
@@ -63,7 +70,7 @@ view CourseCard(course: vtop.Course) {
     text(course.faculty, .small)
     row(justify: .between) {
       text("{course.attended} of {course.total}")
-      text(now.advice, if now.safe { .good } else { .bad })
+      text(advice(now, course.is_lab), if let .AtRisk(_) = now { .bad } else { .good })
     }
   }
 }
@@ -80,13 +87,13 @@ screen Attendance() {
 }
 
 test "9 of 10 classes leaves 2 to skip" {
-  let now = standing(sessions(9, 10, 10, false), 90.0, false)
-  check(now.can_skip == 2)
-  check(now.advice == "Can skip 2")
+  let now = standing(sessions(9, 10, 10, false), 90.0)
+  check(now == .Safe(2))
+  check(advice(now, false) == "Can skip 2")
 }
 
 test "5 of 10 classes needs 10 more" {
-  check(standing(sessions(5, 10, 10, false), 50.0, false).must_attend == 10)
+  check(standing(sessions(5, 10, 10, false), 50.0) == .AtRisk(10))
 }
 
 test "a lab counts two periods as one" {

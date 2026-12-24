@@ -43,6 +43,13 @@ private fun Writer.list(node: Int = 1, across: Boolean = false, y: Int = 400) {
     }
 }
 
+/** The words of Android's own views, such as in a tooltip. */
+private fun words(view: android.view.View): List<String> = when (view) {
+    is android.widget.TextView -> listOf(view.text.toString())
+    is android.view.ViewGroup -> (0 until view.childCount).flatMap { words(view.getChildAt(it)) }
+    else -> emptyList()
+}
+
 val tests: List<Pair<String, World.() -> Unit>> = listOf(
     "places are those of the engine, also inside each other" to {
         show {
@@ -113,6 +120,32 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         tap(800, 600)
         heard("tap 2")
         same(listOf("tap 1", "tap 3", "long 2", "tap 2"), events.filter { it.startsWith("tap") || it.startsWith("long") })
+    },
+
+    "a tooltip comes with a long press, and a tap goes to what is around it" to {
+        show {
+            box(0, 1, 0, 100, 400, 400, 400).hears(1, 1)
+            box(1, 3, 0, 200, 0, 200, 400).tip(3, "Good signal")
+            box(0, 2, 1, 600, 400, 400, 400).hears(2, 1).tip(2, "Remove")
+        }
+        fun tips() = main { android.view.inspector.WindowInspector.getGlobalWindowViews().filter { it !== find(1)!!.rootView }.flatMap(::words) }
+        val seen = android.os.Build.VERSION.SDK_INT >= 29
+        for ((x, words) in listOf(400 to "Good signal", 800 to "Remove")) {
+            down(x, 600)
+            SystemClock.sleep(800)
+            if (seen) same(listOf(words), tips(), "after a long press")
+            up(x, 600)
+            settle()
+        }
+        same(emptyList<String>(), events.filter { it.startsWith("tap") }, "a long press is no tap")
+        tap(400, 600)
+        heard("tap 1")
+        tap(800, 600)
+        heard("tap 2")
+        // The card says what is in it, and a button without words is called as its tooltip.
+        same(listOf("Good signal", "Remove"), spoken().filter { it.isClickable }.map { it.contentDescription.toString() })
+        show { tip(2, "").tip(3, "") }
+        same(listOf(null, null), main { listOf(find(2)!!.tooltipText, find(3)!!.tooltipText) })
     },
 
     "a press shows without the engine and ends with the finger" to {

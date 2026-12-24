@@ -1,10 +1,11 @@
 //! How long the scripts in `trials/speed` take, next to the same work in Rust, and what a tap on their screens takes.
 //! `cargo run --release -p drip-compiler --example scripts` measures. With `code <function>` it shows the instructions of one instead.
-//! The first column is without the improvements in `src/improve`, so one run shows what they give.
+//! The first column is without the improvements in `src/improve`, so one run shows what they give. With `without known branch` it's only
+//! without these.
 
 use drip_code::Checked;
 use drip_code::border::{APP, Interpreter};
-use drip_compiler::improve::{ALL, without};
+use drip_compiler::improve::{ALL, Improvement, without};
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Built, Source, build, check};
 use drip_engine::live::{Live, Out, Outside};
@@ -149,9 +150,9 @@ fn sorted<'a>(all: &'a [Expense], by: impl Fn(&Expense, &Expense) -> std::cmp::O
     black_box(&all).len() as u64
 }
 
-fn scripts() {
+fn scripts(off: &[Improvement]) {
     let app = app(LIST);
-    let both = [without(&ALL, || module(&app)), module(&app)];
+    let both = [without(off, || module(&app)), module(&app)];
     let list = many(ROWS);
     let all = &list;
     let has = |it: &Expense, words: &str| it.name.contains(words) || it.shop.contains(words);
@@ -272,12 +273,12 @@ fn filled(built: &Built, many: usize) -> Vm {
 
 /// A tap, or what is typed into the first field, until the bytes for the renderer are there. `taps` go on in a circle, so at its end
 /// everything has to be as it was at the start.
-fn screen(text: &str, name: &str, taps: &[(&str, Option<&str>)]) {
+fn screen(off: &[Improvement], text: &str, name: &str, taps: &[(&str, Option<&str>)]) {
     let app = app(text);
     let main = app.decls.iter().position(|decl| decl.name == "main");
     let wanted = [main.expect("it has one")];
     let build = || build(&app, &wanted).unwrap_or_else(|it| panic!("{it:?}"));
-    let mut phones = [without(&ALL, build), build()].map(Phone::new);
+    let mut phones = [without(off, build), build()].map(Phone::new);
     let mut times = vec![[vec![], vec![]]; taps.len()];
     for round in 0..=ROUNDS {
         for (&(what, typed), times) in taps.iter().zip(&mut times) {
@@ -355,7 +356,12 @@ fn main() {
         }
         return;
     }
-    scripts();
+    let named = |it: &Improvement| args.contains(&format!("{it:?}").to_lowercase());
+    let off: Vec<Improvement> = match args.first() {
+        Some(_) => ALL.into_iter().filter(named).collect(),
+        None => ALL.to_vec(),
+    };
+    scripts(&off);
     let book = [
         ("Amount", None),
         ("Name", None),
@@ -367,7 +373,7 @@ fn main() {
         ("Search", Some("")),
         ("Day", None),
     ];
-    screen(LIST, "10,000 rows, sorted and searched", &book);
+    screen(&off, LIST, "10,000 rows, sorted and searched", &book);
     let term = [
         ("Tick", None),
         ("Rename", None),
@@ -375,5 +381,5 @@ fn main() {
         ("Note", Some("abc")),
         ("Note", Some("")),
     ];
-    screen(VIEWS, "8 courses of 6,000 classes", &term);
+    screen(&off, VIEWS, "8 courses of 6,000 classes", &term);
 }
