@@ -24,7 +24,8 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 | [Saved](Drip/Saved.lean) | Reading what another release saved, from its bytes |
 | [SavedGood](Drip/SavedGood.lean) | The proof that this never gives a value of a wrong type |
 | [Replay](Drip/Replay.lean) | Does the calls of an engine again |
-| [Share](Drip/Share.lean) | Who owns a list or map: a second interpreter with memory and marks, and the proof that nobody sees a change in place |
+| [Share](Drip/Share.lean) | Who owns a list or map: a second interpreter with memory and marks |
+| [ShareGood](Drip/ShareGood.lean) | The proof that nobody sees a change in place |
 | [Others](Drip/Others.lean) | The same for what states, notes and other tasks hold |
 | [Live](Drip/Live.lean) and [Live/](Drip/Live) | The engine while requests run and code changes, in [docs/live.md](../docs/live.md) |
 
@@ -82,7 +83,7 @@ task runs by itself, and follows the states that the real check works out:
   to set one (`share_same`).
 - A record is never copied, so it needs no mark. All who hold it see its new fields, here and in `Run`.
 
-`drip-model share` runs modules this way. `./compare` does it with all its random modules, and they give the same lines.
+`drip-model share` runs modules this way. `./compare` does it with 20,000 random modules in each round, and they give the same lines.
 
 **Between tasks, one rule is enough: what goes to a state, a note, an answer or another task gets the mark first**
 ([Others](Drip/Others.lean)). These hold for every module, also one that the check refuses, and for the same instructions:
@@ -91,7 +92,7 @@ task runs by itself, and follows the states that the real check works out:
 - When another task goes on then, that is true for it too (`turn`).
 - Giving a value away with the mark, or taking one that has it, keeps it true (`pass_safe`, `take_safe`).
 
-At the end of `Share`, one small module for each of five rules shows what goes wrong without it, and others do the same with maps, fields and
+At the end of `ShareGood`, one small module for each of five rules shows what goes wrong without it, and others do the same with maps, fields and
 optional values.
 
 ## Not proved

@@ -1,4 +1,4 @@
-import Drip.Share
+import Drip.ShareGood
 
 /-! Lists and maps that states, notes and other tasks hold, in the memory of [Share](Share.lean).
 
