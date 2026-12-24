@@ -106,7 +106,7 @@ impl<'a> Checker<'a> {
                         let fix = "to take a value along to a new name, write `saved new = false was old`";
                         self.error("E081", span, message, fix);
                     }
-                    self.call_decl(id, None, args, block, hint, span, of.span)
+                    self.call_decl(id, None, None, args, block, hint, span, of.span)
                 }
                 Some(Found::Local(id)) => {
                     let value = self.local(id, of.span);
@@ -122,9 +122,15 @@ impl<'a> Checker<'a> {
                     wrong(span)
                 }
             },
+            Tree::Member { of: left, name }
+                if let Tree::Name(file) = &left.kind
+                    && let Some(id) = self.seen_type(file, &name.text) =>
+            {
+                self.call_decl(id, None, None, args, block, hint, span, of.span)
+            }
             Tree::Member { of: left, name } => match self.head(left) {
                 Some(Head::File(file)) => match self.find_in(file, &name.text, name.span) {
-                    Some(id) => self.call_decl(id, None, args, block, hint, span, of.span),
+                    Some(id) => self.call_decl(id, None, None, args, block, hint, span, of.span),
                     None => {
                         self.look_at(args, block);
                         wrong(span)
@@ -168,6 +174,8 @@ impl<'a> Checker<'a> {
         &mut self,
         id: Id,
         scope: Option<Box<Expr>>,
+        // The value before the dot, as the first input.
+        me: Option<Expr>,
         args: &'a [tree::Arg],
         block: Option<&'a tree::Block>,
         hint: Option<&Type>,
@@ -197,11 +205,20 @@ impl<'a> Checker<'a> {
                     inputs: function.inputs.clone(),
                     result,
                 };
-                let given = self.apply(&sig, None, args, block, hint, span);
+                let given = self.apply(&sig, me, args, block, hint, span);
                 if id == self.known.list_view {
                     self.rows_need_keys(&given);
                 }
                 let mut given = given;
+                if self.maker_of(id).is_some() && self.takes_private(id, &given.of) {
+                    given.result = match given.result {
+                        Type::OrError(of, kind) => {
+                            Type::OrError(Rc::new(Type::private((*of).clone())), kind)
+                        }
+                        Type::Nil => Type::Nil,
+                        ty => Type::private(ty),
+                    };
+                }
                 if id == self.known.tr {
                     self.tr(&given.inputs, span);
                     // What is private stays so.
@@ -353,6 +370,42 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What writes the body of a function that is `made by` it.
+    pub fn maker_of(&self, id: Id) -> Option<&'a tree::Name> {
+        match self.nodes[id] {
+            Node::Fn(it) => it.maker.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The functions that were made for this one, each for other types.
+    pub fn made_from(&self, id: Id) -> Vec<Id> {
+        let decl = &self.decls[id];
+        if self.maker_of(id).is_none() {
+            return vec![];
+        }
+        let before = self.language - self.written.len();
+        let own = self
+            .written
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.home == Some(decl.file) && it.of == decl.name);
+        own.filter_map(|(at, _)| self.own[before + at].get(&*decl.name).copied())
+            .collect()
+    }
+
+    /// Whether something in the inputs of a function that is made can be private. Then what it gives is private too: its result
+    /// says nothing about the type that it gets. Of a `T` nobody knows it.
+    fn takes_private(&self, id: Id, of: &[Type]) -> bool {
+        let DeclKind::Fn(function) = &self.decls[id].kind else {
+            return false;
+        };
+        function.inputs.iter().any(|input| {
+            let ty = input.ty.fill(id, of);
+            ty.any(&mut |ty| matches!(ty, Type::Generic(..))) || self.private_part(&ty).is_some()
+        })
+    }
+
     fn not_called(&mut self, shown: &str, what: &str, brackets: Span) {
         let empty = self.source(brackets).trim() == "()";
         let error = self.error(
@@ -466,7 +519,7 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> Expr {
         if let Some(own) = self.belongs_to(id, &name.text) {
-            return self.call_decl(own, None, args, block, hint, span, name.span);
+            return self.call_decl(own, None, None, args, block, hint, span, name.span);
         }
         let shown = self.path_of(id);
         match self.nodes[id] {
@@ -513,7 +566,7 @@ impl<'a> Checker<'a> {
                 });
                 match found {
                     Some(method) if self.decls[method].file == self.language => {
-                        self.call_decl(method, None, args, block, hint, span, name.span)
+                        self.call_decl(method, None, None, args, block, hint, span, name.span)
                     }
                     _ => {
                         self.error(
@@ -542,7 +595,7 @@ impl<'a> Checker<'a> {
 
     /// Reports an effect that takes inputs, such as an address, when the file doesn't say which.
     pub fn effect_needed(&mut self, id: Id, span: Span) {
-        let file = self.ctx.file;
+        let file = self.home();
         let DeclKind::Effect { inputs, .. } = &self.decls[id].kind else {
             return;
         };
@@ -720,28 +773,26 @@ impl<'a> Checker<'a> {
             self.look_at(args, block);
             return wrong(span);
         }
+        // One text of all of them, which is private when they are.
+        let join = name.text == "join";
+        let joined = match inner {
+            Type::List(item) if join && item.open().1 => Some(Type::list(item.open().0.clone())),
+            _ => None,
+        };
+        let (inner, private) = joined.as_ref().map_or((inner, private), |ty| (ty, true));
+        let here = self.after_dot(&name.text, inner);
         // A function in an open scope: `account.page(path)`.
-        if let Type::Named(scope, _) = inner
-            && matches!(self.nodes[*scope], Node::Scope(_))
-        {
-            let found = (0..self.nodes.len()).find(|&id| {
-                self.decls[id].scope == Some(*scope)
-                    && self.decls[id].name == name.text
-                    && matches!(self.nodes[id], Node::Fn(_))
-                    && (self.decls[id].public || self.decls[id].file == self.ctx.file)
-            });
-            if let Some(id) = found {
-                return self.call_decl(
-                    id,
-                    Some(Box::new(value)),
-                    args,
-                    block,
-                    hint,
-                    span,
-                    name.span,
-                );
+        let in_scope = match inner {
+            Type::Named(scope, _) if matches!(self.nodes[*scope], Node::Scope(_)) => {
+                (0..self.nodes.len()).find(|&id| {
+                    self.decls[id].scope == Some(*scope)
+                        && self.decls[id].name == name.text
+                        && matches!(self.nodes[id], Node::Fn(_))
+                        && (self.decls[id].public || self.decls[id].file == self.home())
+                })
             }
-        }
+            _ => None,
+        };
         // A field that holds a function.
         let member = Span {
             start: value.span.start,
@@ -770,9 +821,37 @@ impl<'a> Checker<'a> {
                 _ => false,
             })
             .collect();
+        let of_field = field.then(|| self.field_with_function(inner, &name.text));
+        let first = match (in_scope, of_field.flatten()) {
+            (Some(id), _) => Some(Some(self.decls[id].span)),
+            (None, Some(span)) => Some(span),
+            _ => (!candidates.is_empty()).then_some(None),
+        };
+        if here.len() + usize::from(first.is_some()) > 1 {
+            self.two_fit(&value, name, inner, first, &here);
+            self.look_at(args, block);
+            return wrong(span);
+        }
+        if let Some(id) = in_scope {
+            let scope = Some(Box::new(value));
+            return self.call_decl(id, scope, None, args, block, hint, span, name.span);
+        }
+        if let [id] = here[..] {
+            return self.call_decl(id, None, Some(value), args, block, hint, span, name.span);
+        }
         if field || candidates.is_empty() {
             if !field && matches!(inner, Type::Maybe(_)) {
                 self.member_of(value, name, member);
+                self.look_at(args, block);
+                return wrong(span);
+            }
+            // The file of the type has it, but keeps it to itself.
+            let home = self.home_of(inner).filter(|&file| {
+                let there = self.own[file].get(&*name.text);
+                !field && there.is_some_and(|&id| self.goes_before(id, inner))
+            });
+            if let Some(file) = home {
+                self.find_in(file, &name.text, name.span);
                 self.look_at(args, block);
                 return wrong(span);
             }
@@ -855,7 +934,7 @@ impl<'a> Checker<'a> {
         let mut value = value;
         value.ty = match inner {
             // What comes out of a private list is private as well.
-            Type::List(item) if private => Type::list(Type::private((**item).clone())),
+            Type::List(item) if private && !join => Type::list(Type::private((**item).clone())),
             Type::Map(key, item) if private => {
                 Type::Map(key.clone(), Rc::new(Type::private((**item).clone())))
             }
@@ -866,6 +945,126 @@ impl<'a> Checker<'a> {
             given.result = Type::private(given.result);
         }
         call(Target::Decl(id), given, None, span)
+    }
+
+    /// The functions that a dot after a value of this type reaches, besides those of the language: the one of this file, and the one
+    /// of the file where the type is. That one has to have `pub`.
+    pub fn after_dot(&self, name: &str, ty: &Type) -> Vec<Id> {
+        // The language calls its own with a dot only when they say `self`.
+        if self.ctx.file == self.language {
+            return vec![];
+        }
+        let own = self.own[self.home()].get(name).copied();
+        let theirs = self.home_of(ty).and_then(|file| {
+            let id = self.own[file].get(name).copied()?;
+            self.decls[id].public.then_some(id)
+        });
+        let all = own.into_iter().chain(theirs);
+        all.filter(|&id| self.goes_before(id, ty)).collect()
+    }
+
+    /// The other file in which the type of a value is written.
+    pub fn home_of(&self, ty: &Type) -> Option<usize> {
+        let Type::Named(id, _) = ty.open().0 else {
+            return None;
+        };
+        let file = self.decls[*id].file;
+        (file != self.home() && file != self.language).then_some(file)
+    }
+
+    /// Whether `value.f()` can mean this function: its first input takes such a value.
+    pub fn goes_before(&self, id: Id, got: &Type) -> bool {
+        let Node::Fn(it) = self.nodes[id] else {
+            return false;
+        };
+        let DeclKind::Fn(function) = &self.decls[id].kind else {
+            return false;
+        };
+        let Some(input) = function.inputs.first() else {
+            return false;
+        };
+        let (want, got) = (input.ty.open().0, got.open().0);
+        // What becomes another type by itself does so here too.
+        let want = match (want, got) {
+            (Type::Maybe(_), Type::Maybe(_)) => want,
+            (Type::Maybe(of), _) => of,
+            _ => want,
+        };
+        it.kind != tree::FnKind::Word
+            && (matches!((want, got), (Type::Num, Type::Int)) || alike(id, want, got))
+    }
+
+    /// Where a field is that can be called. Nothing when it only holds a value.
+    fn field_with_function(&self, ty: &Type, name: &str) -> Option<Option<Span>> {
+        let Type::Named(id, _) = ty else { return None };
+        let fields = self.fields(*id);
+        let Some(field) = fields.iter().find(|field| field.name == name) else {
+            // Something in a scope.
+            return Some(None);
+        };
+        matches!(field.ty.open().0, Type::Fn(..) | Type::View).then_some(Some(field.span))
+    }
+
+    /// Reports a call that could mean two things, and shows both.
+    fn two_fit(
+        &mut self,
+        value: &Expr,
+        name: &tree::Name,
+        ty: &Type,
+        first: Option<Option<Span>>,
+        others: &[Id],
+    ) {
+        let text = &name.text;
+        let (source, shown) = (self.source(value.span).to_string(), self.show(ty));
+        let calls: Vec<String> = others
+            .iter()
+            .map(|&id| format!("`{}({source}, ..)`", self.path_of(id)))
+            .map(|call| {
+                let more = self.fits_alone(name);
+                if more { call.replace(", ..", "") } else { call }
+            })
+            .collect();
+        let fix = match (first, &calls[..]) {
+            (None, calls) => format!("write {}", calls.join(" or ")),
+            (Some(_), calls) => format!(
+                "write {} for the function, and to use what {} has itself, give the function another name",
+                calls.join(" or "),
+                a(&shown)
+            ),
+        };
+        let notes: Vec<(usize, Span, String)> = others
+            .iter()
+            .map(|&id| {
+                let decl = &self.decls[id];
+                (decl.file, decl.span, "this function fits".to_string())
+            })
+            .collect();
+        let own = first.map(|place| match (place, ty) {
+            (Some(span), Type::Named(id, _)) => (
+                self.decls[*id].file,
+                span,
+                format!("{} has it itself", a(&shown)),
+            ),
+            _ => (
+                self.language,
+                name.span,
+                format!("the language has `{text}` for {}", a(&shown)),
+            ),
+        });
+        let error = self.error(
+            "E022",
+            name.span,
+            format!("`{source}.{text}(..)` can mean two things"),
+            fix,
+        );
+        for (file, span, message) in own.into_iter().chain(notes) {
+            error.note(file, span, &message);
+        }
+    }
+
+    /// Whether nothing stands in the brackets after a name.
+    fn fits_alone(&self, name: &tree::Name) -> bool {
+        self.texts[self.ctx.file][name.span.end..].starts_with("()")
     }
 
     fn member_exists(&mut self, ty: &Type, name: &str) -> bool {
@@ -1818,6 +2017,33 @@ fn unnamed(ty: Type) -> Input {
         ty,
         has_default: false,
         default: std::cell::OnceCell::new(),
+    }
+}
+
+/// Whether two types are the same, where a `T` of the function `id` stands for any type.
+fn alike(id: Id, want: &Type, got: &Type) -> bool {
+    let both = |want: &Rc<Type>, got: &Rc<Type>| alike(id, want, got);
+    match (want.open().0, got.open().0) {
+        (Type::Generic(of, _), _) if *of == id => true,
+        (_, Type::Open(_) | Type::Wrong) => true,
+        (Type::List(want), Type::List(got)) | (Type::Maybe(want), Type::Maybe(got)) => {
+            both(want, got)
+        }
+        (Type::Map(key, want), Type::Map(key2, got)) => both(key, key2) && both(want, got),
+        (Type::Named(a, of), Type::Named(b, of2)) => {
+            a == b
+                && of
+                    .iter()
+                    .zip(of2.iter())
+                    .all(|(want, got)| alike(id, want, got))
+        }
+        (Type::Fn(inputs, result), Type::Fn(inputs2, result2)) => {
+            let mut all = inputs.iter().zip(inputs2.iter());
+            inputs.len() == inputs2.len()
+                && all.all(|(want, got)| alike(id, want, got))
+                && both(result, result2)
+        }
+        (want, got) => want == got,
     }
 }
 

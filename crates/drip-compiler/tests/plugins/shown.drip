@@ -1,0 +1,74 @@
+/// Any value as a text, for tests of functions that are made from a type.
+pub fn show<T>(value: T) -> text made by shower
+
+/// The shape of a type.
+pub fn made_of<T>(like: T) -> text made by describer
+
+fn shower(shape: Shape) -> text {
+  return match shape.kind {
+    .Nil => "return \"nil\""
+    .Bool => "return if value \{ \"yes\" } else \{ \"no\" }"
+    .Int => "return \"\{value}\""
+    .Num => "return \"\{value}\""
+    .Text => "return \"'\{value}'\""
+    .Duration => "return \"\{value}\""
+    .Time => "return \"a time\""
+    .Date => "return \"a day\""
+    .New(of) => "return show(value.raw)"
+    .Private(of) => "return \"***\""
+    .Maybe(of) => "return if let it = value \{ show(it) } else \{ \"nothing\" }"
+    .List(of) => "{start(shape)}for item in value \{ all.push(show(item)) }\nreturn all.join(\" \")"
+    .Map(key, of) => "{start(shape)}for key, item in value \{ all.push(\"\{key}: \{show(item)}\") }\nreturn all.join(\" \")"
+    .Record(fields) => record(shape.name, fields)
+    .Enum(cases) => "return match value \{\n{cases.map(arm).join("\n")}\n}"
+    _ => "return \"something\""
+  }
+}
+
+/// The text is private when something in it is.
+fn start(shape: Shape) -> text {
+  for name, kind in shape.types {
+    if let .Private(inside) = kind { return "var all: private [text] = []\n" }
+  }
+  return "var all: [text] = []\n"
+}
+
+fn record(name: text, fields: [ShapeField]) -> text {
+  let parts = fields.map(field => "{field.name}=\{show(value.{field.name})}")
+  return "return \"{name}({parts.join(" ")})\""
+}
+
+fn arm(one: ShapeCase) -> text {
+  if one.values.len == 0 { return ".{one.name} => \"{one.name}\"" }
+  var names: [text] = []
+  for i in 0..one.values.len { names.push("a{i}") }
+  let parts = names.map(name => "\{show({name})}")
+  return ".{one.name}({names.join(", ")}) => \"{one.name}({parts.join(" ")})\""
+}
+
+fn describer(shape: Shape) -> text {
+  var lines: [text] = []
+  for name, kind in shape.types { lines.push("{name}: {described(kind)}") }
+  let all = lines.join("; ").split("\"").join("'")
+  return "return \"{all}\""
+}
+
+fn described(kind: ShapeKind) -> text {
+  return match kind {
+    .New(of) => "new {of}"
+    .Private(of) => "hidden {of}"
+    .Maybe(of) => "maybe {of}"
+    .List(of) => "list of {of}"
+    .Map(key, of) => "map of {key} and {of}"
+    .Record(fields) => "record {fields.map(of_field).join(", ")}"
+    .Enum(cases) => "enum {cases.map(one => "{one.name}({one.values.map(of_field).join(", ")})").join(", ")}"
+    .Other => "other"
+    _ => "plain"
+  }
+}
+
+fn of_field(field: ShapeField) -> text {
+  let key = if field.key { "key " } else { "" }
+  let default = if let it = field.default { " = {it}" } else { "" }
+  return "{key}{field.name} {field.type}{default}"
+}

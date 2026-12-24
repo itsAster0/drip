@@ -325,7 +325,7 @@ fn f(n: int) -> bool { n.is_whole }
 app:1:26: E008: An `int` has no `is_whole`
   1 | fn f(n: int) -> bool { n.is_whole }
     |                          ^^^^^^^^
-  Fix: it has `show`
+  Fix: it has `show` and `f`
 === Text: `+` doesn't join text
 --- good
 fn hello(name: text) -> text { "Hello {name}" }
@@ -919,6 +919,206 @@ app:3:3: E023: This `match` doesn't cover `.Waiting` and `.Failed`
   3 |   match load {
     |   ^^^^^
   Fix: add `.Waiting => ..`, or `_ => ..` for every other case
+=== Calls: a function of this file can come after a dot
+--- good
+type Item { count: int }
+fn double(item: Item, by: int = 2) -> int { item.count * by }
+fn f(item: Item) -> int { item.double() + item.double(by: 3) + double(item) }
+--- bad
+type Item { count: int }
+fn double(item: Item, by: int = 2) -> int { item.count * by }
+fn f(item: Item) -> int { item.count.double() }
+--- says
+app:3:38: E008: An `int` has no `double`
+  3 | fn f(item: Item) -> int { item.count.double() }
+    |                                      ^^^^^^
+  Fix: it has `show`
+=== Calls: a dot reaches the functions of the file where the type is
+--- good
+use shop
+fn f() -> int { shop.first().double() }
+>>> shop
+pub type Item { count: int }
+pub fn first() -> Item { Item { count: 1 } }
+pub fn double(item: Item) -> int { item.count * 2 }
+--- bad
+use shop
+fn f() -> int { shop.first().double() }
+>>> shop
+pub type Item { count: int }
+pub fn first() -> Item { Item { count: 1 } }
+fn double(item: Item) -> int { item.count * 2 }
+--- says
+app:2:30: E004: `shop.double` is private to its file
+  2 | fn f() -> int { shop.first().double() }
+    |                              ^^^^^^
+  shop:3:4: it's declared here
+  3 | fn double(item: Item) -> int { item.count * 2 }
+    |    ^^^^^^
+  Fix: write `pub` before it in `shop.drip`, if others may use it
+=== Calls: the functions of any other file keep their name in front
+--- good
+use money
+fn f(price: num) -> text { money.format(price) }
+>>> money
+pub fn format(price: num) -> text { "{price}" }
+--- bad
+use money
+fn f(price: num) -> text { price.format() }
+>>> money
+pub fn format(price: num) -> text { "{price}" }
+--- says
+app:2:34: E008: A `num` has no `format`
+  2 | fn f(price: num) -> text { price.format() }
+    |                                  ^^^^^^
+  Fix: write `money.format(price)`. A dot reaches only this file and the file of the type
+=== Calls: two functions that fit after a dot don't build
+--- good
+use shop
+fn double(item: shop.Item) -> int { item.count * 3 }
+fn f(item: shop.Item) -> int { double(item) + shop.double(item) }
+>>> shop
+pub type Item { count: int }
+pub fn double(item: Item) -> int { item.count * 2 }
+--- bad
+use shop
+fn double(item: shop.Item) -> int { item.count * 3 }
+fn f(item: shop.Item) -> int { item.double() }
+>>> shop
+pub type Item { count: int }
+pub fn double(item: Item) -> int { item.count * 2 }
+--- says
+app:3:37: E022: `item.double(..)` can mean two things
+  3 | fn f(item: shop.Item) -> int { item.double() }
+    |                                     ^^^^^^
+  app:2:4: this function fits
+  2 | fn double(item: shop.Item) -> int { item.count * 3 }
+    |    ^^^^^^
+  shop:2:8: this function fits
+  2 | pub fn double(item: Item) -> int { item.count * 2 }
+    |        ^^^^^^
+  Fix: write `double(item)` or `shop.double(item)`
+=== Calls: a function with the name of one of the language doesn't build after a dot
+--- good
+fn sum(all: [int]) -> int { 0 }
+fn f(all: [int], names: [text]) -> int { sum(all) + names.len }
+--- bad
+fn sum(all: [int]) -> int { 0 }
+fn f(all: [int]) -> int { all.sum() }
+--- says
+app:2:31: E022: `all.sum(..)` can mean two things
+  2 | fn f(all: [int]) -> int { all.sum() }
+    |                               ^^^
+  the language has `sum` for a `[int]`
+  app:1:4: this function fits
+  1 | fn sum(all: [int]) -> int { 0 }
+    |    ^^^
+  Fix: write `sum(all)` for the function, and to use what a `[int]` has itself, give the function another name
+=== Calls: a field that holds a function counts as one that fits
+--- good
+type Item { count: int, double: () -> int }
+fn f(item: Item) -> int { item.double() }
+--- bad
+type Item { count: int, double: () -> int }
+fn double(item: Item) -> int { item.count * 2 }
+fn f(item: Item) -> int { item.double() }
+--- says
+app:3:32: E022: `item.double(..)` can mean two things
+  3 | fn f(item: Item) -> int { item.double() }
+    |                                ^^^^^^
+  app:1:25: an `Item` has it itself
+  1 | type Item { count: int, double: () -> int }
+    |                         ^^^^^^
+  app:2:4: this function fits
+  2 | fn double(item: Item) -> int { item.count * 2 }
+    |    ^^^^^^
+  Fix: write `double(item)` for the function, and to use what an `Item` has itself, give the function another name
+=== Calls: a function after a dot has to be called
+--- good
+type Item { count: int }
+fn double(item: Item) -> int { item.count * 2 }
+fn f(item: Item) -> int { item.double() }
+--- bad
+type Item { count: int }
+fn double(item: Item) -> int { item.count * 2 }
+fn f(item: Item) -> int { item.double }
+--- says
+app:3:32: E008: `double` is a function, and it isn't called here
+  3 | fn f(item: Item) -> int { item.double }
+    |                                ^^^^^^
+  Fix: write `item.double(..)`
+=== Calls: a private value goes before a dot only where a private one is asked for
+--- good
+fn length(word: private text) -> int { 1 }
+fn f(word: private text) -> int { word.length() }
+--- bad
+fn length(word: text) -> int { word.len }
+fn f(word: private text) -> int { word.length() }
+--- says
+app:2:35: E090: `word` is private, but `length` takes a plain `text`
+  2 | fn f(word: private text) -> int { word.length() }
+    |                                   ^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+=== Choices: a case with an `if` or a value may not fit, so it doesn't count as covered
+--- good
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> text { match load { .Page(0) => "first", .Page(n) if n > 9 => "far", .Page(_) => "near", .Failed => "" } }
+--- bad
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> text { match load { .Page(0) => "first", .Page(n) if n > 9 => "far", .Failed => "" } }
+--- says
+app:2:28: E023: This `match` doesn't cover `.Page`
+  2 | fn f(load: Load) -> text { match load { .Page(0) => "first", .Page(n) if n > 9 => "far", .Failed => "" } }
+    |                            ^^^^^
+  app:2:41: this one takes `.Page` only sometimes
+  2 | fn f(load: Load) -> text { match load { .Page(0) => "first", .Page(n) if n > 9 => "far", .Failed => "" } }
+    |                                         ^^^^^^^^^^^^^^^^^^^
+  Fix: add `.Page => ..`, or `_ => ..` for every other case
+=== Choices: what a case asks has the type of its value
+--- good
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { if let .Page(1) = load { 1 } else { 0 } }
+--- bad
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { if let .Page("a") = load { 1 } else { 0 } }
+--- says
+app:2:40: E010: An `int` and a `text` are never equal
+  2 | fn f(load: Load) -> int { if let .Page("a") = load { 1 } else { 0 } }
+    |                                        ^^^
+=== Choices: `if let` with a case needs an `enum`
+--- good
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { if let .Page(at) = load { at } else { 0 } }
+--- bad
+fn f(at: int) -> int { if let .Page(it) = at { it } else { 0 } }
+--- says
+app:1:43: E010: `if let` with a case asks for one of the cases of an `enum`, but `at` is an `int`
+  1 | fn f(at: int) -> int { if let .Page(it) = at { it } else { 0 } }
+    |                                           ^^
+  Fix: use `if`
+=== Choices: the names of a case are only in its branch
+--- good
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { if let .Page(at) = load { at } else { 0 } }
+--- bad
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { if let .Page(at) = load { 1 } else { at } }
+--- says
+app:2:64: E006: There is no name called `at`
+  2 | fn f(load: Load) -> int { if let .Page(at) = load { 1 } else { at } }
+    |                                                                ^^
+=== Choices: the `if` of a case is a `bool`
+--- good
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { match load { .Page(at) if at > 0 => at, _ => 0 } }
+--- bad
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { match load { .Page(at) if at => at, _ => 0 } }
+--- says
+app:2:53: E010: A condition is a `bool`, but `at` is an `int`
+  2 | fn f(load: Load) -> int { match load { .Page(at) if at => at, _ => 0 } }
+    |                                                     ^^
+  Fix: write `at != 0`
 === Choices: a case names its values
 --- good
 enum Load { Done(count: int), Failed }
@@ -2659,6 +2859,47 @@ fn f(password: private text) {
 app:2:7: E090: `"got {password}"` is private, but the input `message` of `log` takes a plain `text`
   2 |   log("got {password}")
     |       ^^^^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: texts in a list can be joined, and stay private
+--- good
+fn one(p: private text) -> private text { [p, p].join(" ") }
+fn all(p: private [text]) -> private text { p.map(x => x).join(" ") }
+fn grown(p: private text) -> private text {
+  var all: private [text] = []
+  all.push(p)
+  return all.join(" ")
+}
+--- bad
+fn bad(p: private text) -> text { [p, "a"].join(" ") }
+--- says
+app:1:35: E090: `[p, "a"].join(" ")` is private, but this function gives a plain `text`
+  1 | fn bad(p: private text) -> text { [p, "a"].join(" ") }
+    |                                   ^^^^^^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: a function can give a private value or an error
+--- good
+fn secret(ok: bool) -> private text! {
+  if !ok { fail("No secret") }
+  return "a"
+}
+fn length() -> private int! {
+  let it = secret(true) else fail
+  return it.len
+}
+fn why() -> text {
+  let it = secret(false) else err { return err.message }
+  return ""
+}
+--- bad
+fn secret() -> private text! { "a" }
+fn told() -> text! {
+  let it = secret() else fail
+  return it
+}
+--- says
+app:4:10: E090: `it` is private, but this function gives a plain `text`
+  4 |   return it
+    |          ^^
   Fix: use something that isn't private, or make what takes it a `private text`
 === Private: what is made from it is private too
 --- good

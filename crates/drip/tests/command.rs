@@ -693,6 +693,99 @@ effect Http(host: text) {
     assert!(json.contains(buy), "{json}");
 }
 
+const TABLE: &str = "pub fn row<T>(of: T) -> text made by cells
+fn cells(shape: Shape) -> text! {
+  if let .Record(fields) = shape.kind {
+    return \"return \\\"{fields.map(it => \"\\{of.{it.name}}\").join(\" \")}\\\"\"
+  }
+  fail(\"only a record has cells\")
+}
+";
+
+#[test]
+fn expand_shows_what_was_made() {
+    let app = "use table
+type Mark { name: text, grade: int }
+type Day { name: text }
+fn a(mark: Mark, day: Day) -> text { \"{table.row(mark)}{table.row(day)}\" }
+";
+    let files = [("app.drip", app), ("plugins/table.drip", TABLE)];
+    let mark = "// table.row<app.Mark>
+fn row(of: app.Mark) -> text {
+  return \"{of.name} {of.grade}\"
+}
+";
+    let day = "// table.row<app.Day>
+fn row(of: app.Day) -> text {
+  return \"{of.name}\"
+}
+";
+    for name in ["table.row<Mark>", "table.row<app.Mark>"] {
+        let (_, code, text) = drip("expand", &files, &["expand", "app.drip", name]);
+        assert_eq!((code, text.as_str()), (0, mark));
+    }
+    for args in [
+        &["expand", "app.drip"][..],
+        &["expand", "app.drip", "table.row"],
+    ] {
+        let (_, code, text) = drip("expand", &files, args);
+        assert_eq!((code, text), (0, format!("{mark}\n{day}")));
+    }
+    let (_, code, text) = drip("expand", &files, &["expand", "app.drip", "table.row<int>"]);
+    let want = "Nothing was made for `table.row<int>`. There is
+  table.row<app.Mark>
+  table.row<app.Day>
+";
+    assert_eq!((code, text.as_str()), (1, want));
+
+    // The code is there too when it's wrong.
+    let wrong = TABLE.replace("of.{it.name}", "of.{it.name}s");
+    let files = [("app.drip", app), ("plugins/table.drip", &*wrong)];
+    let (_, code, text) = drip(
+        "expand-bad",
+        &files,
+        &["expand", "app.drip", "table.row<Day>"],
+    );
+    assert_eq!(code, 1);
+    assert!(text.contains("return \"{of.names}\"\n}\n"), "{text}");
+    assert!(text.contains("table.row<app.Day>:2:"), "{text}");
+
+    let files = [("app.drip", GOOD)];
+    let (_, code, text) = drip("expand-none", &files, &["expand", "app.drip"]);
+    assert_eq!(
+        (code, text.as_str()),
+        (1, "Nothing in this app is made from a type\n")
+    );
+}
+
+/// What was made can have texts for people too.
+#[test]
+fn texts_of_made_code_are_translated() {
+    let plugin = "pub fn head<T>(like: T) -> text made by header
+fn header(shape: Shape) -> text { \"return tr(\\\"Table of {shape.name}\\\")\" }
+";
+    let app = "use table\nfn main() -> text { table.head(1) }\n";
+    let files = [("app.drip", app), ("plugins/table.drip", plugin)];
+    let (folder, code, text) = drip("expand-texts", &files, &["texts", "app.drip", "hi"]);
+    assert_eq!(code, 0, "{text}");
+    let written = std::fs::read_to_string(folder.join("texts/hi.txt")).unwrap();
+    assert!(written.contains("Table of int"), "{written}");
+
+    // A mistake in a translation is shown in its own file.
+    let bad = "Table of int\n  one = Tabelle\n";
+    let files = [
+        ("app.drip", app),
+        ("plugins/table.drip", plugin),
+        ("texts/hi.txt", bad),
+    ];
+    let (_, code, text) = drip("expand-texts-bad", &files, &["check", "app.drip"]);
+    assert!(
+        code == 1 && text.starts_with("texts/hi.txt:2:3: E092"),
+        "{text}"
+    );
+    assert!(text.contains("one = Tabelle"), "{text}");
+}
+
 #[test]
 fn docs_need_a_file_that_can_be_read() {
     let files = [

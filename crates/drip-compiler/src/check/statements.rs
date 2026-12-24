@@ -404,8 +404,10 @@ impl<'a> Checker<'a> {
         };
         let (inputs, result) = (function.inputs.clone(), function.result.clone());
         self.defaults(id, trees, &inputs, name);
+        let maker = self.maker_of(id).and_then(|it| self.maker(id, it));
         // An empty body in the language's file is work for the engine.
-        let engine = self.decls[id].file == self.language && block.statements.is_empty();
+        let engine = self.decls[id].file == self.language && block.statements.is_empty()
+            || self.maker_of(id).is_some();
         let draws = !matches!(self.nodes[id], Node::Fn(_));
         let body = (!engine).then(|| {
             self.alone(id, |c| {
@@ -427,7 +429,54 @@ impl<'a> Checker<'a> {
         {
             function.does.fails = matches!(function.result, Type::OrError(..));
             function.body = body;
+            function.maker = maker;
         }
+    }
+
+    /// The function after `made by`, which gets a `Shape` for each `T` and gives a text.
+    fn maker(&mut self, id: Id, name: &'a tree::Name) -> Option<Id> {
+        const FIX: &str = "write one such as `fn decoder(shape: Shape) -> text { }`";
+        let file = self.decls[id].file;
+        let count = self.generics(id).len();
+        if count == 0 || !matches!(self.nodes[id], Node::Fn(it) if it.kind == tree::FnKind::Plain) {
+            let of = &self.decls[id].name;
+            let message = if count == 0 {
+                format!("`{of}` is for one type, so there is nothing to make it from")
+            } else {
+                "Only a plain `fn` can be made by another one".to_string()
+            };
+            let fix = "write its body, or a `<T>` after its name";
+            self.error_in(file, "E057", name.span, message, fix);
+            return None;
+        }
+        let Some(maker) = self.own[file].get(&*name.text).copied() else {
+            let message = format!("There is no function called `{}` in this file", name.text);
+            self.error_in(file, "E057", name.span, message, FIX);
+            return None;
+        };
+        let shape = |ty: &Type| matches!(ty, Type::Named(of, _) if *of == self.known.shape);
+        let good = match &self.decls[maker].kind {
+            DeclKind::Fn(it) => {
+                let result = match &it.result {
+                    Type::OrError(of, _) => &**of,
+                    ty => ty,
+                };
+                let takes = it.inputs.len() == count && it.inputs.iter().all(|it| shape(&it.ty));
+                let plain = it.kind == tree::FnKind::Plain && it.generics.is_empty();
+                takes && plain && *result == Type::Text && self.maker_of(maker).is_none()
+            }
+            _ => false,
+        };
+        if !good {
+            let shapes = super::count(count, "`Shape`").replace("`Shape`s", "`Shape`");
+            let (name, place) = (&name.text, self.decls[maker].span);
+            let message =
+                format!("`{name}` can't make a function. It takes {shapes} and gives a `text`");
+            self.error_in(file, "E057", self.maker_of(id)?.span, message, FIX)
+                .note(file, place, "it's declared here");
+            return None;
+        }
+        Some(maker)
     }
 
     fn source_body(&mut self, id: Id, it: &'a tree::Source, name: &str) {
@@ -1847,7 +1896,7 @@ impl<'a> Checker<'a> {
                 let decl = &self.decls[*id];
                 let (name, file, place) = (decl.name.clone(), decl.file, decl.span);
                 match self.nodes[*id] {
-                    Node::State(_) if file == self.ctx.file => true,
+                    Node::State(_) if file == self.home() => true,
                     Node::State(_) if file == self.language => {
                         let message = format!("`{source}` changes only with the window of the app");
                         self.error("E031", span, message, "leave this out");
@@ -1917,7 +1966,7 @@ impl<'a> Checker<'a> {
         if id == self.known.source {
             let file = match &of.kind {
                 ExprKind::Source { of, .. } => Some(self.decls[*of].file),
-                ExprKind::LocalSource { .. } => Some(self.ctx.file),
+                ExprKind::LocalSource { .. } => Some(self.home()),
                 _ => None,
             };
             let field = self.fields(id)[at].name.clone();
@@ -1930,7 +1979,7 @@ impl<'a> Checker<'a> {
                 );
                 return false;
             }
-            if file == Some(self.ctx.file) {
+            if file == Some(self.home()) {
                 return true;
             }
             let from = file.map(|file| self.files[file].name.clone());
@@ -1950,7 +1999,7 @@ impl<'a> Checker<'a> {
         };
         let (name, key, place) = (fields[at].name.clone(), *key == Some(at), fields[at].span);
         let (file, shown) = (self.decls[id].file, self.path_of(id));
-        if file != self.ctx.file {
+        if file != self.home() {
             if file == self.language {
                 self.error(
                     "E032",

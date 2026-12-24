@@ -99,8 +99,7 @@ test "a failed fetch says so" {
 - One file is one module: `use stops` gives `stops.star(s)`. Everything is private without `pub`. No circles.
 - `lower_case` for values and functions, `Capital` for types, views, screens and effects. `//` is a comment, `///` describes what is below.
 - A line goes on after an operator, a comma or an open bracket, and when the next one starts with a dot or `else`.
-- `let` can't be set again, but the fields of a record in it can. `var` can be set again and is only for functions. A `let` at
-  the top of a file is worked out at build time.
+- `let` can't be set again, but the fields of a record in it can. `var` can be set again and is only for functions. A `let` at the top of a file is worked out at build time.
 - Types are written on records, inputs, results and values that start empty: `var found: [Stop] = []`. The rest is worked out.
 
 | Type | Notes |
@@ -121,6 +120,7 @@ fn area(w: num, h: num = 1.0) -> num { w * h }
 
 fn tell(load: Load) -> text {
   match load {
+    .Done(count) if count > 99 => "Many stops"
     .Done(count) => "{count} stops"
     .Failed(why) => why
     .Waiting => "Loading"
@@ -129,11 +129,11 @@ fn tell(load: Load) -> text {
 ```
 
 - A body of one expression gives its value. A longer one uses `return`. `if` and `match` give values too.
-- Inputs can be named: `area(2, h: 3)`. Name them when two have the same type. An input can't be changed, so a function that
-  changes a list gives the new one back.
+- Inputs can be named: `area(2, h: 3)`. An input can't be changed, so a function that changes a list gives the new one back.
+- `stop.label()` is the same as `label(stop)`, for a function of this file or a `pub fn` of the file where the type is written.
 - A small function is `s => s.minutes < 3`. `stops.sum(.minutes)` is short for `stops.sum(s => s.minutes)`.
 - Loops: `for item in items { }`, `for item, i in items { }`, `for i in 0..3 { }` for 0, 1 and 2, and `while waiting { }`.
-- `match` covers every case. An `enum` from the engine or a plugin, such as `Error`, also needs `_`.
+- `match` covers every case, and one with an `if` doesn't count. An `enum` from the engine or a plugin, such as `Error`, also needs `_`.
 
 ## Nothing and errors
 
