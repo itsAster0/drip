@@ -130,3 +130,56 @@ Each number is the average of two runs, which took turns on one machine:
 | Sort by amount | 8,511 | 3,586 |
 | Sort by name | 12,236 | 6,294 |
 | Emptying the search, which sorts all rows again | 10,224 | 3,410 |
+
+### Many rows at a time
+
+A loop over a list or a range ran each instruction of its body for one row, and for each one the interpreter had to find out what comes next. Now it does that once for
+up to 256 rows. [many.rs](../crates/drip-vm/src/many.rs) runs an instruction of the body for all of them, and then the next one. After an `if`, a byte for each row
+says whether it goes there.
+
+- **A script can't notice it.** Nothing is changed until it's clear how many rows go through. The first row that needs anything else runs one by one: a call, a new
+  record, a `break`, a sum that is too large, a new largest value. So a bug has the same line, and a script that runs out of steps ends at the same row.
+- It is only in the interpreter. The module, its format, its check and the model stay as they are.
+- The fields of items that stand one after the other in memory are copied in one go. That is so in most lists that were filled once.
+- When a row often needs something else, the next try comes later each time, up to 512 rows, and is a small one. So a loop that gains nothing also
+  loses little.
+- Decimals are added in their order, one after the other. Whole numbers of 2^48 and more go one by one.
+- With fewer than 24 rows left they go one by one. A loop with another loop in it always does: the inner one can take many.
+- The profiler also counts one by one, so it shows more time for such a loop than an app takes.
+- A view hears of a column that such a run read a lot of as a whole. Noting each cell took longer than the counting itself.
+
+The middle one of four runs of each, which took turns:
+
+| 10,000 rows | One by one µs | Many at a time µs | Rust µs | Now against Rust |
+|---|---|---|---|---|
+| Filter, then sum | 75 | 35 | 22 | 1.6 |
+| Count | 59 | 14 | 8 | 1.7 |
+| Count with two conditions | 79 | 28 | 9 | 3.0 |
+| The largest | 95 | 38 | 8 | 4.8 |
+| `t += i % 7` for a range | 61 | 27 | 17 | 1.6 |
+| Search in two texts | 630 | 430 | 174 | 2.5 |
+| Sort by a whole number | 298 | 225 | 169 | 1.3 |
+| Sort by a decimal | 387 | 324 | 277 | 1.2 |
+| Sort by a text | 1,425 | 1,426 | 1,563 | 0.9 |
+
+| Until the bytes for the renderer, in µs | One by one | Many at a time |
+|---|---|---|
+| Attendance for one of 6,000 classes | 2,111 | 535 |
+| Typing "Coffee" | 2,907 | 2,437 |
+| Sort by amount | 3,529 | 3,061 |
+
+**What gains nothing.** Each of these runs 10,000 times, the middle one of five runs:
+
+| | One by one µs | With many at a time µs |
+|---|---|---|
+| A loop over 5 items | 306 | 316 |
+| A loop over 17 items | 866 | 846 |
+| `for j in 0..4` | 232 | 240 |
+| Every third row changes a map | 220 | 238 |
+| Every 40th row changes a map | 112 | 114 |
+
+The goal of 1.5 times Rust is reached for sorting, and nearly for sums and counts. Each further condition costs a pass over all rows, and to find the largest
+number a run stops at each new one.
+
+**Searching a text** for a short part, up to 32 bytes, now looks at 8 places at a time for its first and its last byte
+([find.rs](../crates/drip-vm/src/find.rs)). `str::find` first works something out about the part, which took longer than to look through a name.

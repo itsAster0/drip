@@ -37,6 +37,10 @@ pub trait Hears {
     const READS: bool = false;
     /// Comes before a read of a cell. Row 0 of a column, which is no record, stands for all of its rows.
     fn reads(&mut self, _: Cell) {}
+    /// So many reads of one column at once. A row can be there twice.
+    fn reads_rows(&mut self, column: u32, _count: usize, rows: impl Iterator<Item = u32>) {
+        rows.for_each(|row| self.reads(Cell::Field { column, row }));
+    }
     /// Comes after [`Engine::changes`](crate::border::Engine::changes), when the cell gets something else than it had. A list or a map that
     /// changed is another one.
     fn differs(&mut self, _: Cell) {}

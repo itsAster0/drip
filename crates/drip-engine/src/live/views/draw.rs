@@ -28,6 +28,10 @@ impl Hears for Drawing<'_> {
         self.0.views.reads.note(cell);
     }
 
+    fn reads_rows(&mut self, column: u32, count: usize, rows: impl Iterator<Item = u32>) {
+        self.0.views.reads.note_rows(column, count, rows);
+    }
+
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
         if !self.0.views.told_kept(effect, inputs) {
             self.0.tells(effect, inputs);

@@ -1,4 +1,5 @@
 use crate::heap::{Heap, Kind};
+use crate::many::many;
 use crate::run::END;
 use crate::task::FIRST;
 use crate::world::{Known, ScopeKind, StateAt, ValueAt, Version, World};
@@ -31,6 +32,13 @@ macro_rules! steps {
             LtRet,
             /// `Each`, and then the `GetF` of its item that it jumps to.
             EachF,
+            /// `Each` of a body that can run for many rows at a time. The upper 8 bits of `k` say how far it jumps, and the others are its place
+            /// in `Version::many`.
+            EachMany,
+            /// The same, and then the `GetF` of its item that the body begins with.
+            EachManyF,
+            /// The same for a `Loop`.
+            LoopMany,
             /// `AddIK`, and then the `Call` after it.
             AddCall,
             /// `Ask` of an effect that tells.
@@ -337,6 +345,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
         number,
         code: Vec::new(),
         funcs: Vec::new(),
+        many: Vec::new(),
         stack: 0,
         types,
         type_kinds,
@@ -418,6 +427,39 @@ fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
     for (at, step) in code.iter_mut().enumerate() {
         if step.op == Do::Call {
             step.k = funcs[step.k as usize].start as i32 - at as i32 - 1;
+        }
+    }
+    for (func, own) in version.module.funcs.iter().zip(&funcs) {
+        let own = own.start as usize..own.start as usize + func.code.len();
+        for at in own.clone() {
+            let each = code[at];
+            let start = at as i64 + i64::from(each.k) + 1;
+            if !matches!(each.op, Do::Each | Do::Loop) || start < own.start as i64 {
+                continue;
+            }
+            let body = start as usize..at;
+            let is = |step: &Step| match step.op {
+                Do::IntK => version.module.ints[step.k as usize].cast_unsigned(),
+                Do::Num => version.module.nums[step.k as usize].to_bits(),
+                Do::Int => i64::from(step.k).cast_unsigned(),
+                _ => step.k as u64,
+            };
+            let place = version.many.len();
+            if place < 1 << 24
+                && let Some(it) = many(&code[body.clone()], each, func.regs.len(), is)
+            {
+                version.many.push(it);
+                code[at].op = match each.op {
+                    Do::Loop => Do::LoopMany,
+                    _ if code[start as usize].op == Do::GetF
+                        && code[start as usize].b == each.a =>
+                    {
+                        Do::EachManyF
+                    }
+                    _ => Do::EachMany,
+                };
+                code[at].k = each.k << 24 | place as i32;
+            }
         }
     }
     // Two in one. The second one stays where it is, because something else may lead to it.
