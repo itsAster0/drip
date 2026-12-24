@@ -53,7 +53,8 @@ A screen has 16.7 ms for a frame, or 8.3 ms with 120 of them in a second. On a p
 
 ## What was done about it
 
-Each table comes from two builds that ran one after the other on a machine that did nothing else.
+Each table comes from one run or from two right after each other, on a machine that did nothing else. A cloud machine isn't always equally fast, so
+compare only within a table.
 
 ### Rows in a new order
 
@@ -69,3 +70,19 @@ Each table comes from two builds that ran one after the other on a machine that 
 | Typing "Coffee" | 3,774 | 2,125 |
 | Attendance for one of 6,000 classes | 6,687 | 2,924 |
 | Another name for a course with them | 905 | 368 |
+
+### Answers that a view keeps
+
+[How it works](views.md#answers-that-a-view-keeps). Both columns are from one run:
+
+| Until the bytes for the renderer, in µs | Worked out each time | Kept |
+|---|---|---|
+| "Pick" next to 10,000 rows, searched and sorted | 9,932 | 175 |
+| "Pick" when the search left 1,250 | 2,377 | 95 |
+| Another name for a course of 6,000 classes | 662 | 30 |
+| A clock next to them | 40 | 18 |
+| Sort by amount | 8,787 | 8,673 |
+| Typing "Coffee" | 4,202 | 4,229 |
+| Attendance for one of 6,000 classes | 4,774 | 4,980 |
+
+Work whose input changed takes as long as before. Noting what it depends on can't be seen among these numbers.

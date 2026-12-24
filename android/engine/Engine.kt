@@ -187,7 +187,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     private fun tell(news: Bytes) = news.take().let { tell(number, it, it.remaining()) }
 
-    /** Events that wait are lost. */
+    /** Ends the engine. What came before is still done, but not shown. */
     fun close() = close(number)
 
     // Rust calls these. The bytes belong to Rust, so nobody may write to them.

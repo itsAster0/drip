@@ -59,8 +59,8 @@ impl Inbox {
         self.wake.notify_one();
     }
 
-    /// Waits for something to happen, but at most this long, and gives all there is. `None` when it was closed.
-    fn take(&self, most: Option<Duration>) -> Option<Vec<Came>> {
+    /// Waits for something to happen, but at most this long, and gives all there is, and whether it was closed.
+    fn take(&self, most: Option<Duration>) -> (Vec<Came>, bool) {
         let quiet = |it: &mut Waiting| it.all.is_empty() && !it.closed;
         let waiting = lock(&self.waiting);
         let mut waiting = match most {
@@ -70,7 +70,7 @@ impl Inbox {
                 woken.unwrap_or_else(PoisonError::into_inner).0
             }
         };
-        (!waiting.closed).then(|| std::mem::take(&mut waiting.all))
+        (std::mem::take(&mut waiting.all), waiting.closed)
     }
 
     /// What has come since.
@@ -128,7 +128,8 @@ pub enum Runs<'a> {
     Releases(Inside),
 }
 
-/// Works until the inbox is closed or the user leaves the app. An error says why it can't go on. All that
+/// Works until the inbox is closed or the user leaves the app. What came before the close is still done, but not shown: Android
+/// tells of the background and closes the app right after it, and a script may save something then. An error says why it can't go on. All that
 /// waits is answered with one block, so an engine that is behind catches up. `folders` hold the `saved` values.
 pub fn run<P: Plugins + 'static>(
     inbox: &Arc<Inbox>,
@@ -169,7 +170,11 @@ pub fn run<P: Plugins + 'static>(
     };
     let mut app = App::new(module, Some(saved), now(), Some(rust), phone);
     let mut most = None;
-    while let Some(mut all) = inbox.take(most) {
+    loop {
+        let (mut all, closed) = inbox.take(most);
+        if closed && all.is_empty() {
+            break;
+        }
         let idle = all.is_empty();
         app.at(now(), phone);
         // What the phone answers at once, such as its language, has come by now and belongs into the same frame. Only one more look,
@@ -207,7 +212,7 @@ pub fn run<P: Plugins + 'static>(
                 }
             }
         }
-        if app.done {
+        if app.done || closed {
             break;
         }
         app.present(phone)?;
@@ -395,6 +400,38 @@ mod tests {
                 inbox.close();
             });
         }
+    }
+
+    /// Android closes the app right after it told of the background, so a busy engine finds both at once.
+    #[test]
+    fn what_came_before_the_close_is_done() {
+        let app = module(
+            r#"
+            saved visits = 0
+            on App.background { visits += 1 }
+            screen Home() { text("{visits} visits") }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let folder = Folder::new("closed");
+        for _ in 0..3 {
+            let (shown, screens) = channel();
+            let inbox = Arc::new(Inbox::default());
+            inbox.send(Came::Event(Window::begins()));
+            inbox.send(Came::News(vec![3]));
+            inbox.close();
+            assert_eq!(runs(&inbox, &app, &folder, shown), Ok(()));
+            assert!(screens.recv().is_err(), "nobody sees it any more");
+        }
+        let (shown, screens) = channel();
+        let inbox = Arc::new(Inbox::default());
+        std::thread::scope(|scope| {
+            scope.spawn(|| runs(&inbox, &app, &folder, shown));
+            inbox.send(Came::Event(Window::begins()));
+            let screen = screens.recv();
+            inbox.close();
+            assert!(screen.unwrap().contains("\"3 visits\""));
+        });
     }
 
     /// `crates/drip/tests/native.rs` builds this library with the plugins of an app and runs it here with the app.

@@ -434,6 +434,7 @@ impl<I: Interpreter> Live<I> {
         let mut live = Live {
             // After the load, so the names of a module have the same numbers as without these.
             lines: Lines::new(&mut vm),
+            views: Views::new(&mut vm),
             vm,
             next: APP + 1,
             versions: Vec::new(),
@@ -445,7 +446,6 @@ impl<I: Interpreter> Live<I> {
             changed: false,
             notes: Notes::new(),
             store: saved.map(Store::new),
-            views: Views::new(),
             sources: Sources::new(),
         };
         live.learn(0, &code, &keeps, shapes);
