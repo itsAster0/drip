@@ -6,9 +6,9 @@ own library, and needs Android 8 (API 26) or newer.
 | Folder | Holds |
 |---|---|
 | `renderer` | The renderer. [Renderer.kt](renderer/Renderer.kt) is its whole border: `present`, `measure` and a callback for `deliver` |
-| `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust, and [Vault.kt](engine/Vault.kt) for [saved values](../docs/saved.md) |
+| `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust, [Vault.kt](engine/Vault.kt) for [saved values](../docs/saved.md), and [Languages.kt](engine/Languages.kt) for [the phone's language and time zone](../docs/screen.md#the-phones-language) |
 | `plugin` | What a plugin in Kotlin is called through, as [native.md](../docs/native.md) says. Every plugin has this and nothing more |
-| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, [moves.drip](demo/moves.drip) has what moves by itself or with a finger, and two more are the [examples](../docs/examples) |
+| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, [moves.drip](demo/moves.drip) has what moves by itself or with a finger, [spoken.drip](demo/spoken/spoken.drip) has three languages, and two more are the [examples](../docs/examples) |
 | `test` | Tests for the emulator, with Android's own `Instrumentation`. A name that begins with an app, such as `signin: ..`, runs that app. With `, dark`, `, large` or `, mirrored` after it, the app has those settings. The others write blocks by hand or look at the library |
 
 - **On the engine's thread:** `Tree` reads a block, checks all of it and lays out the texts. So a mistake is found with its
@@ -26,7 +26,8 @@ and `close`. It calls `present`, `measure`, `said`, `seal` and `unseal` of `Engi
 - **Effects go to the plugins.** `drip native app.drip out/native` writes the class `drip.app.Plugins`, and `Engine(context, plugins)` takes it. Those in
   Rust are built into the library with `DRIP_PLUGINS`, and are asked first. An effect that the app may not use is refused before
   any plugin hears of it, and told as `trouble`. `Renderer(activity, plugins.phones())` shows their native views.
-- **`Phone` is what an app fills in:** the two of the renderer, what the developer has to know, and the end.
+- **`Phone` is what an app fills in:** the two of the renderer, what the developer has to know, and the end. An app in several languages
+  also gives `mirrored` on to `Renderer.mirrored`, and sets it from `Engine.mirrored` when it makes a renderer.
 - The demo has the plugin [stand_in](demo/plugins/stand_in) in place of the web. It answers `Http` in Kotlin and `Captcha` in Rust, so the
   tests use both ways.
 - `active`, `background` and `online` tell what the phone does. At `background`, all that is `saved` is written, because Android may end

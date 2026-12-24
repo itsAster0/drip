@@ -27,6 +27,9 @@ interface Phone {
      * `FailedPage`, and the developer needs [why].
      */
     fun failed(why: Throwable)
+
+    /** For `Renderer.mirrored`, whenever the app has asked for its language. */
+    fun mirrored(mirrored: Boolean?) {}
 }
 
 /**
@@ -46,6 +49,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private val number = open()
     private val folders = listOf(files, device, cache).map { File(it, "saved").path.encodeToByteArray() }
     private val vault = Vault(File(files, "vault"))
+    private val languages = plugins?.app?.context?.let(::Languages)
+
+    /** What a new renderer begins with, as `Renderer.mirrored`. */
+    val mirrored: Boolean? get() = languages?.mirrored
 
     /** The one that the engine's thread calls. */
     private lateinit var phone: Phone
@@ -167,6 +174,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     /** `drip build` refuses an app in which nobody does this, so only a module from elsewhere comes to the message. */
     private fun asked(call: Long, effect: String, inputs: List<Any?>) {
+        // Here and now, so that the first frame is in the right language.
+        languages?.asked(effect, inputs)?.let {
+            phone.mirrored(languages.mirrored)
+            return answer(call, listOf(it))
+        }
         if (plugins?.asked(call, effect, Slots(inputs.toMutableList())) != true) phone.trouble("nobody does `$effect`")
     }
 

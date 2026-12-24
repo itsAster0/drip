@@ -127,7 +127,7 @@ take 4,022 bytes, and 21,733 in an app with `fill`. With one translation these a
 - The app asks the phone at each `App.active`, so before its first frame and when the user comes back from the settings. An app
   without translations never asks. [What the phone answers](screen.md#the-phones-language) is an effect and no new event of the renderer.
 - A test and `drip run` have no phone. They start with the original, and `Language.use` works in them.
-- Right to left follows from the language. **The mirroring isn't built yet**; the phone says it with `window`.
+- Right to left follows from the language of the app, and not from the phone's. [The phone says it](screen.md#the-phones-language) with `window`.
 
 ## Later, or in a plugin
 
