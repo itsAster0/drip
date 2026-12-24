@@ -695,8 +695,12 @@ impl Phone {
     }
 
     fn press(&mut self, what: &str) -> usize {
+        self.press_by(what, "")
+    }
+
+    fn press_by(&mut self, what: &str, by: &str) -> usize {
         let parent = |node| self.live.views.parent(node);
-        let tap = self.window.press(what, "", parent).expect(what);
+        let tap = self.window.press(what, by, parent).expect(what);
         self.does(|live, out| live.deliver(out, &tap).unwrap());
         self.draw()
     }
@@ -790,14 +794,14 @@ fn german() -> String {
     let short = "Jan.|Feb.|März|Apr.|Mai|Juni|Juli|Aug.|Sept.|Okt.|Nov.|Dez.";
     let long = "Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember";
     let days = "Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag";
-    format!("0123456789|,|.|331|-|0\u{a0}%|HH:mm|dd.MM.y|d. MMMM y|AM|PM|1|{short}|{long}|{days}")
+    format!("0123456789|,|.|331|-|0\u{a0}%|HH:mm|dd.MM.y|d. MMMM y|AM|PM|1|{short}|{long}|{days}|MMMM y|M|D|M|D|F|S|S")
 }
 
 fn hindi() -> String {
     let short = "जन॰|फ़र॰|मार्च|अप्रैल|मई|जून|जुल॰|अग॰|सित॰|अक्टू॰|नव॰|दिस॰";
     let long = "जनवरी|फ़रवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर";
     let days = "सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रविवार";
-    format!("०१२३४५६७८९|.|,|321|-|0%|h:mm a|d MMM y|d MMMM y|am|pm|7|{short}|{long}|{days}")
+    format!("०१२३४५६७८९|.|,|321|-|0%|h:mm a|d MMM y|d MMMM y|am|pm|7|{short}|{long}|{days}|MMMM y|सो|मं|बु|गु|शु|श|र")
 }
 
 /// What each of these gives in a test, where the table is always the same.
@@ -1327,6 +1331,147 @@ fn numbers_and_dates_follow_the_phone() {
     phone.active();
     phone.draw();
     assert!(phone.has("१:२१ am") && phone.has("४ जून २०२६"));
+}
+
+const PICKED: &str = r#"
+state at: time? = nil
+screen Pick() {
+  if let when = at {
+    pick_time(when) { new => at = new }
+    pick_date(when.date(in: Clock.zone())) { day => log("{day}") }
+    text("{when}")
+  }
+  button("Now") { at = Clock.now() }
+  button("Hour") { if let when = at { at = when + 1h } }
+  button("HI") { Language.use("hi") }
+}
+fn main() { go(Pick()) }
+"#;
+
+/// The clock and the calendar are those of the phone: its zone, its halves of a day, its digits, and the first day of its week.
+#[test]
+fn days_and_times_are_picked_as_the_phone_writes_them() {
+    let mut phone = Phone::new(PICKED, &[("de", ""), ("hi", "")], &["de"]);
+    // One hour ahead in winter and two in summer. The clocks go forward at 1:00 UTC on the 29th of March, and back on the 25th of October.
+    let (spring, autumn) = (1_774_746_000_000, 1_792_890_000_000);
+    phone.zone = vec![3_600_000, spring, 7_200_000, autumn, 3_600_000];
+    phone.active();
+    phone.press("Now");
+    phone.press("21:51");
+    phone.press("07");
+    phone.press("Done");
+    assert!(
+        phone.has("2026-06-03T05:51:00Z"),
+        "{}",
+        phone.window.screen
+    );
+    phone.press("03.06.2026");
+    let place = |phone: &Phone, what: &str| {
+        let mut nodes = phone.window.screen.nodes.values();
+        nodes.find(|it| it.says.label == what).expect(what).place
+    };
+    // Monday is first, and the 1st of June 2026 is one.
+    assert!(phone.has("Juni 2026"), "{}", phone.window.screen);
+    assert_eq!(place(&phone, "8. Juni 2026")[0], place(&phone, "1. Juni 2026")[0]);
+    assert!(place(&phone, "1. Juni 2026")[0] < place(&phone, "2. Juni 2026")[0]);
+    phone.press("5. Juni 2026");
+    assert!(phone.logged.iter().any(|it| it.contains("2026-06-05")), "{:?}", phone.logged);
+    // The week begins on Sunday, and there are two halves of a day.
+    phone.press("HI");
+    phone.press("७:५१ am");
+    phone.press("pm");
+    phone.press("१२");
+    phone.press("Done");
+    assert!(phone.has("१२:५१ pm"), "{}", phone.window.screen);
+    phone.press("३ जून २०२६");
+    assert!(place(&phone, "७ जून २०२६")[0] < place(&phone, "१ जून २०२६")[0]);
+    assert!(place(&phone, "७ जून २०२६")[1] > place(&phone, "६ जून २०२६")[1]);
+}
+
+#[test]
+fn a_picked_time_is_right_when_the_clocks_change() {
+    let source = r#"
+screen Pick() {
+  for plain in ["2026-03-29T00:30:00Z", "2026-03-29T10:15:00Z", "2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z", "2026-10-25T10:15:00Z"] {
+    row { text(plain)  pick_time(time_in(plain)) { new => log("{new}") } }
+  }
+}
+fn time_in(plain: text) -> time {
+  let at = plain.time() else { return Clock.epoch() }
+  return at
+}
+fn main() { go(Pick()) }
+"#;
+    let mut phone = Phone::new(source, &[("de", "")], &["de"]);
+    phone.zone = vec![
+        3_600_000,
+        1_774_746_000_000,
+        7_200_000,
+        1_792_890_000_000,
+        3_600_000,
+    ];
+    phone.active();
+    phone.draw();
+    let picks = [
+        // There is no 2:30 on that day, so it's an hour later.
+        ("2026-03-29T00:30:00Z", "01:30", "02", "2026-03-29T01:30:00Z"),
+        ("2026-03-29T00:30:00Z", "01:30", "05", "2026-03-29T03:30:00Z"),
+        ("2026-03-29T10:15:00Z", "12:15", "01", "2026-03-29T00:15:00Z"),
+        // 2:30 is there twice.
+        ("2026-10-25T00:30:00Z", "02:30", "03", "2026-10-25T02:30:00Z"),
+        ("2026-10-25T00:30:00Z", "02:30", "02", ""),
+        ("2026-10-25T01:30:00Z", "02:30", "02", ""),
+        ("2026-10-25T10:15:00Z", "11:15", "02", "2026-10-25T00:15:00Z"),
+        ("2026-10-25T10:15:00Z", "11:15", "00", "2026-10-24T22:15:00Z"),
+    ];
+    for (from, shown, hour, to) in picks {
+        phone.logged.clear();
+        phone.press_by(shown, from);
+        phone.press(hour);
+        phone.press("Done");
+        let logged = phone.logged.join(" ");
+        let good = if to.is_empty() { logged.is_empty() } else { logged.contains(to) };
+        assert!(good, "{from} at {hour} gave {logged}");
+    }
+}
+
+#[test]
+fn a_day_that_is_not_possible_takes_no_tap() {
+    let source = r#"
+        fn day_in(plain: text) -> date {
+          let day = plain.date() else { return Clock.epoch().date(in: Clock.zone()) }
+          return day
+        }
+        screen Home() {
+          pick_date(day_in("2026-12-24"), from: day_in("2026-12-20"), to: day_in("2027-01-03")) { day => log("{day}") }
+        }
+        fn main() { go(Home()) }
+        "#;
+    let mut phone = Phone::new(source, &[], &[]);
+    let can = |phone: &Phone, what: &str| phone.window.press(what, "", |_| None).is_some();
+    phone.press("24 Dec 2026");
+    for (what, possible) in [
+        ("19 December 2026", false),
+        ("20 December 2026", true),
+        ("31 December 2026", true),
+        ("Earlier", false),
+        ("Later", true),
+    ] {
+        assert_eq!(can(&phone, what), possible, "{what} {}", phone.window.screen);
+    }
+    phone.press("Later");
+    for (what, possible) in [
+        ("3 January 2027", true),
+        ("4 January 2027", false),
+        ("Earlier", true),
+        ("Later", false),
+    ] {
+        assert_eq!(can(&phone, what), possible, "{what} {}", phone.window.screen);
+    }
+    phone.press("January 2027");
+    for (what, possible) in [("2025", false), ("2026", true), ("2027", true)] {
+        assert_eq!(can(&phone, what), possible, "{what} {}", phone.window.screen);
+    }
 }
 
 fn filled(body: &str, texts: &[(&str, &str)]) -> String {

@@ -491,8 +491,8 @@ on App.active {
 // The places: 0 the language, 1 the ten digits, 2 the point, 3 what stands between groups of digits, 4 the sizes of the last group and
 // of the others and how many digits have to be before the first sign, 5 minus, 6 a percentage, 7 a time, 8 a date, 9 a long one,
 // 10 and 11 the halves of a day, 12 the first day of a week, from 13 on the short names of the months, from 25 on the long ones, and
-// from 37 on the days from Monday on. A test always has these.
-state phone_table = "en|0123456789|.|,|331|-|0%|HH:mm|d MMM y|d MMMM y|am|pm|1|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday".split("|")
+// from 37 on the days from Monday on, 44 a month with its year, from 45 on the shortest names of the days. A test always has these.
+state phone_table = "en|0123456789|.|,|331|-|0%|HH:mm|d MMM y|d MMMM y|am|pm|1|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|MMMM y|M|T|W|T|F|S|S".split("|")
 state here = Zone { ahead: [0] }
 /// The time zone of the phone.
 fn clock_zone() -> Zone { here }
@@ -558,6 +558,14 @@ fn local(at: time, zone: Zone) -> int {
     place += 2
   }
   return raw(at) + ahead
+}
+// The time when a clock in this zone shows so many milliseconds. When clocks go back, it's the earlier of the two.
+fn at_clock(shown: int, zone: Zone) -> time {
+  let close = shown - (local(time_at(shown), zone) - shown)
+  let before = close - 86400000
+  let ahead = local(time_at(before), zone) - before
+  if local(time_at(shown - ahead), zone) == shown { return time_at(shown - ahead) }
+  return time_at(shown - (local(time_at(close), zone) - close))
 }
 fn digit(all: text, at: int) -> int { max(place_in("0123456789", all.slice(at, at + 1)), 0) }
 fn in_digits(plain: text) -> text {
@@ -1326,6 +1334,10 @@ pub look avatar { fill: .line  width: 40  height: 40  corners: 20  align: .cente
 look above { enter: .Fade  exit: .Fade }
 pub look dialog.panel { width: .fill  enter: .Grow  exit: .Grow }
 pub look sheet.panel { width: .fill  enter: .Slide  exit: .Slide }
+pub look calendar.day { height: 48  corners: 24  align: .center  justify: .center  selected { fill: .accent  ink: .on_accent }  disabled { opacity: 0.3 } }
+pub look calendar.week { height: 32  align: .center  justify: .center  ink: .hint }
+pub look calendar_step.step { width: 48  height: 48  align: .center  justify: .center  disabled { opacity: 0.3 } }
+pub look clock_face.number { height: 48  corners: 24  align: .center  justify: .center  selected { fill: .accent  ink: .on_accent } }
 pub look popover.panel { shadow: 12  enter: .Fade  exit: .Fade }
 pub look menu.panel { width: .fill  gap: 0  enter: .Slide  exit: .Slide }
 
@@ -1564,8 +1576,140 @@ screen Options(titles: [text], chosen: int) -> int {
     }
   }
 }
-pub view pick_date(value: date, set: (date) -> nil) { }
-pub view pick_time(value: time, set: (time) -> nil) { }
+/// Shows the day. A tap opens its month, to pick another one there. Days before `from` and after `to` can't be picked.
+pub view pick_date(value: date, from: date? = nil, to: date? = nil, set: (date) -> nil) {
+  button(value.show()) {
+    let day = ask(Days(value, from, to, date_in(Clock.now(), here))) else { return }
+    set(day)
+  }
+}
+screen Days(chosen: date, from: date?, to: date?, today: date) -> date {
+  scroll { column(pad: .medium) { calendar(chosen, from, to, today) { day => back(day) } } }
+}
+// Months are counted from the year 0 on.
+fn month_of(day: date) -> int {
+  let of = parts_of(raw(day))
+  return of.year * 12 + of.month - 1
+}
+fn first_of(month: int) -> int { days_of(div(month, 12), month % 12 + 1, 1) }
+view calendar(chosen: date, from: date?, to: date?, today: date, set: (date) -> nil) {
+  // The title changes between the days of a month and twelve years.
+  state month = month_of(chosen)
+  state years = false
+  let year = div(month, 12)
+  let first = first_of(month)
+  let step = if years { 144 } else { 1 }
+  let least = if let day = from { month_of(day) } else { -120000 }
+  let most = if let day = to { month_of(day) } else { 120000 }
+  row(justify: .between, width: .fill) {
+    button(patterned(phone_table[44], first, 0)) { years = !years }
+    row {
+      calendar_step("‹", tr("Earlier"), month <= least) { month = max(month - step, least) }
+      calendar_step("›", tr("Later"), month >= most) { month = min(month + step, most) }
+    }
+  }
+  if years {
+    grid(3) {
+      for one in year - year % 12..year - year % 12 + 12 {
+        let same = one * 12 + month % 12
+        box(.day) {
+          says(.Button, on: one == year, disabled: one * 12 + 11 < least || one * 12 > most)
+          tap {
+            month = max(least, min(same, most))
+            years = false
+          }
+          text(in_digits("{one}"))
+        }
+      }
+    }
+  } else {
+    let week = phone_table[12]
+    let before = (first + 3 - digit(week, 0) + 1) % 7
+    grid(7) {
+      for at in 0..7 {
+        box(.week) {
+          says(.None)
+          text(phone_table[45 + (digit(week, 0) - 1 + at) % 7], .small)
+        }
+      }
+      for _ in 0..before { space() }
+      for days in first..first_of(month + 1) {
+        let day = day_at(days)
+        box(.day) {
+          says(.Button, day.show(.Long), on: day == chosen, disabled: from != nil && day < from || to != nil && day > to)
+          tap { set(day) }
+          text(in_digits("{days - first + 1}"), bold: day == today)
+        }
+      }
+    }
+  }
+}
+view calendar_step(sign: text, about: text, disabled: bool, run: () -> nil) {
+  box(.step) {
+    says(.Button, about, disabled: disabled)
+    tap { run() }
+    text(sign, .title)
+  }
+}
+/// Shows the time of the day in the phone's time zone. A tap opens a clock, to pick another one on the same day.
+pub view pick_time(value: time, set: (time) -> nil) {
+  button(value.show()) {
+    let clock = local(value, here)
+    let before = div(clock, 60000) % 1440
+    let picked = ask(Hours(before)) else { return }
+    if picked == before { return }
+    set(at_clock(clock - clock % 86400000 + picked * 60000, here))
+  }
+}
+screen Hours(chosen: int) -> int {
+  state minutes = chosen
+  scroll {
+    column(pad: .medium, gap: .medium) {
+      clock_face(minutes) { new => minutes = new }
+      button(tr("Done"), .main) { back(minutes) }
+    }
+  }
+}
+view clock_face(value: int, set: (int) -> nil) {
+  let hour = div(value, 60)
+  let minute = value % 60
+  // As the phone is set to.
+  let halves = phone_table[7].has("h") || phone_table[7].has("K")
+  row(justify: .between, width: .fill) {
+    calendar_step("‹", tr("Earlier"), false) { set((value + 1439) % 1440) }
+    box {
+      says(.None, patterned(phone_table[7], 0, value), live: true)
+      text(patterned(phone_table[7], 0, value), .title)
+    }
+    calendar_step("›", tr("Later"), false) { set((value + 1) % 1440) }
+  }
+  if halves {
+    choice(hour >= 12, [false, true], late => phone_table[if late { 11 } else { 10 }]) { late =>
+      set(value % 720 + if late { 720 } else { 0 })
+    }
+  }
+  text(tr("Hour"), .small)
+  grid(6) {
+    for at in 0..if halves { 12 } else { 24 } {
+      let one = if halves { div(hour, 12) * 12 + at } else { at }
+      box(.number) {
+        says(.Button, on: one == hour)
+        tap { set(one * 60 + minute) }
+        text(in_digits(if halves { "{(at + 11) % 12 + 1}" } else { two(at) }))
+      }
+    }
+  }
+  text(tr("Minute"), .small)
+  grid(6) {
+    for at in 0..12 {
+      box(.number) {
+        says(.Button, on: at * 5 == minute)
+        tap { set(hour * 60 + at * 5) }
+        text(in_digits(two(at * 5)))
+      }
+    }
+  }
+}
 pub view page<T>(source: Source<T>, empty: text = "", body: (T) -> view) { }
 // What `page` shows besides its body: before there is an answer, above an old one, and for one with nothing in it.
 view page_waits(failed: Error?, loading: bool, again: () -> nil) {

@@ -127,6 +127,16 @@ private fun World.kit(name: String) {
         same(!dark, letters != 0, "dark letters in the phone's bar")
     }
     shot("$name-2")
+    // As the phone writes them. The day is the 24th of December 2026.
+    for ((part, sign) in listOf("day" to "2026", "time" to ":")) {
+        press(main { renderer.view.words().first { sign in it }.toString() })
+        shows(if (part == "day") "24" else "Minute")
+        shot("$name-$part")
+        named(said("$name-$part"))
+        whole()
+        key(KeyEvent.KEYCODE_BACK)
+        shows("The kit")
+    }
     press("Shapes")
     shows("Good news")
     shot("$name-3")

@@ -196,6 +196,33 @@ view Tools(sort: (bool) -> nil, remove: () -> nil) {
   it takes only words, and no theme. It belongs to the first part inside that takes taps, because that gets the finger. A test presses a button without
   words by its tooltip.
 
+### Which day, and which time
+
+```
+view When(at: time, set: (time) -> nil) {
+  pick_date(at.date(in: Clock.zone()), from: Clock.epoch().date(in: Clock.zone())) { day => log("{day}") }
+  pick_time(at) { new => set(new) }
+}
+```
+
+- **Both are a button that shows the value**, and a tap opens a screen, as with `select`. So back leaves without a change.
+- **`pick_date` shows a month.** The arrows go to the one before and after it, and a tap on the title shows twelve years at a time, so a year of birth is a few
+  taps away. Days before `from` and after `to` take no tap. Today is bold.
+- **`pick_time` shows all hours, and every fifth minute.** The arrows go minute by minute. It keeps the day, in the phone's time zone, and leaves out the seconds.
+  When the clocks go forward, a time that isn't there becomes one an hour later. When they go back, it's the first of the two. A time that nobody changed isn't set.
+- **The phone says how**: the first day of the week, 12 or 24 hours, the names, the digits and where the year stands. "Earlier", "Later", "Hour", "Minute"
+  and "Done" are texts to translate, as "Loading" is.
+
+| | Android's own | Ours |
+|---|---|---|
+| What the user knows | The same as in other apps | A month as a grid is the same everywhere. A clock face with hands is Android's alone |
+| Size | Nothing for the plain ones. The ones of Material need a library | A few KB in an app that uses them, and none otherwise |
+| Themes | Colours of the whole app only, and set in XML | `calendar.day`, `calendar.week`, `calendar_step.step` and `clock_face.number`, as any other part |
+| A test without a phone | Can't open them | `press("24 December 2026")` |
+| An iPhone, later | Another one | The same |
+
+So they are ours. Whoever wants Android's can bring it [in a plugin](native.md).
+
 ## Links in a text
 
 ```
@@ -542,7 +569,7 @@ the last one, the app is left.
 
 ## What is still missing
 
-- **Parts:** `canvas`, which has no shapes to write yet. `pick_date` and `pick_time`.
+- **Parts:** `canvas`, which has no shapes to write yet.
 - **Views:** `saved` in a view with a type to fill in, and `saved .. for`.
 - **Screens:** an `answer(..)` for a screen in a test, which has to press its buttons.
 - **Looks:** `gradient` and `glass`. `focused` for more than a field. A `view` in a theme, and `Base.with`.

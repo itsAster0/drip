@@ -507,3 +507,84 @@ test "a part of a text is enough, also of a toast" {
   press("Save")
   check(shows("for good"))
 }
+
+screen Exam(first: date, from: date?, to: date?) {
+  state day = first
+  pick_date(day, from: from, to: to) { new => day = new }
+  text("On {day}")
+}
+
+test "a day is picked from its month" {
+  let first = "2026-12-24".date() else { return }
+  open(Exam(first, nil, nil))
+  press("24 Dec 2026")
+  check(shows("December 2026"))
+  press("7 December 2026")
+  check(shows("On 2026-12-07"))
+  // The next month is in the next year.
+  press("7 Dec 2026")
+  press("Later")
+  check(shows("January 2027"))
+  press("Earlier")
+  press("Earlier")
+  check(shows("November 2026"))
+  press("30 November 2026")
+  check(shows("On 2026-11-30"))
+  // Leaving changes nothing.
+  press("30 Nov 2026")
+  back()
+  check(shows("On 2026-11-30"))
+}
+
+test "another year is a tap on the title away" {
+  let first = "2026-02-28".date() else { return }
+  open(Exam(first, nil, nil))
+  press("28 Feb 2026")
+  check(!shows("29 February"))
+  press("February 2026")
+  check(shows("2016") && shows("2027") && !shows("2028"))
+  press("Later")
+  press("2028")
+  check(shows("February 2028"))
+  press("29 February 2028")
+  check(shows("On 2028-02-29"))
+}
+
+test "a day outside of what is possible isn't picked" {
+  let first = "2026-12-24".date() else { return }
+  let from = "2026-12-20".date() else { return }
+  let to = "2027-01-03".date() else { return }
+  open(Exam(first, from, to))
+  press("24 Dec 2026")
+  press("Later")
+  press("January 2027")
+  // The month stays where it can, or goes to the closest one with a day that is possible.
+  press("2026")
+  check(shows("December 2026"))
+  press("20 December 2026")
+  check(shows("On 2026-12-20"))
+}
+
+screen Class(first: time) {
+  state at = first
+  pick_time(at) { new => at = new }
+  text("At {at}")
+}
+
+test "a time is picked on a clock" {
+  let first = "2026-12-24T18:45:30Z".time() else { return }
+  open(Class(first))
+  press("18:45")
+  press("09")
+  press("50", by: "Minute")
+  check(shows("09:50"))
+  press("Later")
+  press("Later")
+  press("Done")
+  check(shows("At 2026-12-24T09:52:00Z"))
+  press("09:52")
+  press("00")
+  press("Earlier")
+  back()
+  check(shows("At 2026-12-24T09:52:00Z"))
+}

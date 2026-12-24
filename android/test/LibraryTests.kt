@@ -126,12 +126,12 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
     "languages: the table says how the phone writes" to {
         fun table(language: String, phone: String, hours24: Boolean = true) = Languages.table(language, Locale.forLanguageTag(phone), hours24)
         val en = table("en", "en-US", hours24 = false)
-        same(44, en.size)
+        same(52, en.size)
         same(listOf("en", "0123456789", ".", ",", "331", "-", "0%", "h:mm a", "MMM d, y", "MMMM d, y"), en.take(10).map { it.replace('\u202f', ' ') })
         same(listOf("AM", "PM", "7", "Jan"), en.subList(10, 14))
         same(listOf("Dec", "January"), en.subList(24, 26))
         same(listOf("December", "Monday", "Tuesday"), en.subList(36, 39))
-        same("Sunday", en.last())
+        same(listOf("Sunday", "MMMM y", "M", "T", "W", "T", "F", "S", "S"), en.drop(43))
         // The language of the app, as the region of the phone writes it.
         val india = table("en", "hi-IN")
         same(listOf("321", "HH:mm", "d MMM y", "7"), listOf(4, 7, 8, 12).map(india::get))
@@ -142,7 +142,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         // Every language of the phone, with its own calendar.
         for (locale in android.icu.util.ULocale.getAvailableLocales()) {
             val all = table(locale.toLanguageTag(), locale.toLanguageTag())
-            check(all.size == 44 && all[1].codePointCount(0, all[1].length) == 10 && all[4].length == 3 && all[12].toInt() in 1..7 && all.drop(13).none { it.isEmpty() }) { "$all" }
+            check(all.size == 52 && all[1].codePointCount(0, all[1].length) == 10 && all[4].length == 3 && all[12].toInt() in 1..7 && all.drop(13).none { it.isEmpty() }) { "$all" }
         }
     },
 

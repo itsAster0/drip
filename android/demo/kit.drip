@@ -14,6 +14,7 @@ type Prefs {
 enum Over { None, Dialog, Sheet, Menu, More }
 
 state prefs = Prefs { }
+state exam = Clock.epoch() + 20811d + 18h + 45m
 
 let people = ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Mahatma Gandhi", "Rosalind Franklin", "Srinivasa Ramanujan"]
 
@@ -38,6 +39,10 @@ view Controls() {
       input(value: prefs.name, hint: "Your name") { new => prefs.name = new }
       input(value: "Closed", hint: "Closed", disabled: true) { new => prefs.name = new }
       select(prefs.size, [0, 1, 2], size_name) { size => prefs.size = size }
+      row(gap: .small) {
+        pick_date(exam.date(in: Clock.zone())) { day => toast("On {day.show(.Long)}") }
+        pick_time(exam) { at => exam = at }
+      }
       button("Save", .main) { toast("Saved") }
       button("Not now") { prefs.name = "" }
       button("Off", .main, disabled: true) { prefs.name = "" }
