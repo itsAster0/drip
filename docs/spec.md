@@ -736,6 +736,13 @@ answer Http
   `(host: text)`, and `url: text` as the first input of its functions.
 - Tests answer effects without the native code.
 
+These are decided, and [not built yet](later.md#one-feature-many-backends):
+
+- **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep
+  what couldn't be sent. `-> nil` waits until it's done.
+- **An answer can be written in Drip**, with the effects that this plugin `needs`. So it can come over the air.
+- **A plugin with an effect may bring a default answer.** It counts when the app picks none and no other plugin answers.
+
 ### Words that make a name
 
 ```
