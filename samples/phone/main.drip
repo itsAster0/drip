@@ -3,6 +3,8 @@
 use background
 use html
 use http
+use links
+use links.to(OneMark) as mark_link
 use notices
 use pictures
 use share
@@ -38,7 +40,15 @@ job Refresh(every: 6h, network: true) {
     title: "New marks"
     secret: lines
     buttons: [notices.Button { id: "later", title: "Not today" }]
+    // The newest one is the last of the table.
+    link: mark_link.write(all[all.len - 1].course)
   }) else { return }
+}
+
+on Links.opened { link =>
+  // One that is broken or from an older release opens the app and nothing more.
+  let place = mark_link.read(link) else { return }
+  go(place)
 }
 
 on Notices.pressed { it =>
@@ -79,6 +89,16 @@ screen Marks() {
   }
 }
 
+/// The course may be gone from the page since the link was written.
+screen OneMark(course: text) {
+  column(pad: 16, gap: 12) {
+    top_bar(course) { }
+    page(marks) { all =>
+      if let mark = all.find(course) { text(mark.points, .title) } else { text("There is no mark for this") }
+    }
+  }
+}
+
 look image.photo { width: 96  height: 96 }
 
 fn main() { open(Marks()) }
@@ -103,6 +123,19 @@ test "the marks come while the app is closed, and are told once" {
   Notices.take("marks")
   Clock.move(6h)
   check(calls(Http.get) == 2 && Notices.there().len == 0)
+}
+
+test "a notice opens its mark, and a broken link only the app" {
+  answer(Http.get, http.Page { body: sample, status: 200 })
+  answer(Pictures.load, picture("photo.png"))
+  open(Marks())
+  Clock.move(6h)
+  happen(Links.opened, "main.OneMark?curse=Compilers")
+  check(shows("Compilers") && shows("Share"))
+  happen(Links.opened, Notices.there()[0].link)
+  check(shows("Physics & more") && shows("7 / 10") && !shows("Compilers"))
+  happen(Links.opened, mark_link.write("Poetry"))
+  check(shows("There is no mark for this"))
 }
 
 test "a day without notices" {

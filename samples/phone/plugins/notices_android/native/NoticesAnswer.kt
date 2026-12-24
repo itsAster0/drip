@@ -52,7 +52,7 @@ class NoticesAnswer(private val app: App) : Notices {
 
     override fun there(call: Call<List<Shown>>) = call.work {
         val all = manager.activeNotifications.filter { it.id == ID && it.tag != null }.sortedBy { it.postTime }
-        call.done(all.map { Shown(it.tag, it.notification.extras.getString(TITLE, ""), it.notification.extras.getString(BODY, "")) })
+        call.done(all.map { it.notification.extras.run { Shown(it.tag, getString(TITLE, ""), getString(BODY, ""), getString(LINK, "")) } })
     }
 
     private fun made(channel: Channel) = NotificationChannel(
@@ -66,11 +66,12 @@ class NoticesAnswer(private val app: App) : Notices {
 
     private fun made(notice: Notice, old: Boolean): Notification {
         val all = listOf(notice.body, notice.secret).filter { it != "" }.joinToString("\n")
-        val made = begun(notice, all).setOnlyAlertOnce(old).setAutoCancel(true).setContentIntent(opens())
+        val made = begun(notice, all).setOnlyAlertOnce(old).setAutoCancel(true).setContentIntent(opens(notice.link))
             .setStyle(Notification.BigTextStyle().bigText(all))
             .addExtras(Bundle().apply {
                 putString(TITLE, notice.title)
                 putString(BODY, notice.body)
+                putString(LINK, notice.link)
             })
         // Without a word about it, the user's own setting says what the lock screen shows.
         if (notice.secret != "") {
@@ -83,9 +84,12 @@ class NoticesAnswer(private val app: App) : Notices {
     private fun begun(notice: Notice, text: String) =
         Notification.Builder(context, notice.channel.id).setSmallIcon(icon).setContentTitle(notice.title).setContentText(text)
 
-    /** The app, as from the home screen. */
-    private fun opens(): PendingIntent {
-        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent()
+    /** The app, as from the home screen, or a place in it. The plugin for links takes the address, and without that one the app just opens. */
+    private fun opens(link: String): PendingIntent {
+        val place = Intent(Intent.ACTION_VIEW, Uri.parse("drip-app:/$link")).setPackage(context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val opens = link != "" && place.resolveActivity(context.packageManager) != null
+        if (link != "" && !opens) app.trouble("the link of a notice can't work without an `on Links.opened` in the app")
+        val intent = if (opens) place else context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent()
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
@@ -118,5 +122,6 @@ class NoticesAnswer(private val app: App) : Notices {
         const val ID = 1
         const val TITLE = "drip.title"
         const val BODY = "drip.body"
+        const val LINK = "drip.link"
     }
 }

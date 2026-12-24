@@ -760,7 +760,7 @@ fn row(of: app.Day) -> text {
 }
 
 const FORM: &str = include_str!("../../../plugins/form.drip");
-const LINKS: &str = include_str!("../../drip-compiler/tests/plugins/links.drip");
+const LINKS: &str = include_str!("../../../samples/phone/plugins/links.drip");
 const SAMPLE: &str = include_str!("../../drip-compiler/tests/plugins/sample.drip");
 
 /// A form for a record, a link to a screen and made-up records, each in one line of the app.
@@ -2129,6 +2129,55 @@ pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { nam
     let (_, code, shown) = drip("jobs_bug", &files, &["test", "a.drip"]);
     assert_eq!(code, 1, "{shown}");
     assert!(shown.contains("all[0]"), "{shown}");
+}
+
+#[test]
+fn a_link_is_for_one_account() {
+    const APP: &str = r#"
+use links
+use links.to(Mark) as mark_link
+scope Account(key number: text) { }
+state said = ""
+screen Mark(id: text, tab: int = 1) in Account { text("{number} {id} {tab}") }
+screen Start() { text("start {said}") }
+on Links.opened { link =>
+  let account = Account.current else { return }
+  let mark = mark_link.read(link, account: account.number) else err {
+    said = if err == .Denied { "for another account" } else { "broken" }
+    return
+  }
+  go(mark)
+}
+saved link = ""
+
+test "a link opens for its account alone, also after another start" {
+  earlier {
+    Account.open("ada")
+    link = mark_link.write(account: "ada", "x/1", tab: 2)
+  }
+  check(!link.has("ada"))
+  open(Start())
+  happen(Links.opened, link)
+  check(shows("start"))
+  Account.open("bob")
+  happen(Links.opened, link)
+  check(shows("start for another account"))
+  // Neither does one that names no account.
+  said = ""
+  happen(Links.opened, "a.Mark?id=1")
+  check(shows("start for another account"))
+  Account.open("ada")
+  happen(Links.opened, link.split("&tab=2").join("&tab=two"))
+  check(shows("start broken"))
+  happen(Links.opened, "https://a.example/open/{link}#top")
+  check(shows("ada x/1 2"))
+}
+"#;
+    let files = [("a.drip", APP), ("plugins/links.drip", LINKS)];
+    let (_, code, shown) = drip("one_account", &files, &["test", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    let (_, code, shown) = drip("one_account", &files, &["test", "plugins/links.drip"]);
+    assert_eq!(code, 0, "{shown}");
 }
 
 #[test]

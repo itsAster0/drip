@@ -764,7 +764,10 @@ impl<'a> Shapes<'a> {
                 {
                     let answer = types.pop().map_or(String::new(), |it| self.name(&it));
                     let fields = self.fields(*id, &it.inputs, &types, None, &[]);
-                    let kind = format!(".Screen(fields, {})", quoted(answer));
+                    let scope = self.app.decls[*id].scope;
+                    let scope =
+                        scope.map_or("nil".into(), |it| quoted(path(self.app, it, self.home)));
+                    let kind = format!(".Screen(fields, {}, {scope})", quoted(answer));
                     self.add_kind(name.clone(), vec![], &fields, &kind);
                 }
                 (name, all)

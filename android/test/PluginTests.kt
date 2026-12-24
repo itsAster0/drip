@@ -100,6 +100,13 @@ private fun World.notice(name: String, title: String = ""): Notification {
 
 private fun Notification.says(what: String) = extras.getCharSequence(what).toString()
 
+/** As a browser does it. Android would ask which app to take, because nobody has the server of this address. */
+private fun World.follows(link: String) {
+    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage("drip.demo")
+    runner.targetContext.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    runner.waitForIdleSync()
+}
+
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
 val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
     "http_android asks a server, and says what became of it" to {
@@ -424,6 +431,47 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         // The plugin that a test asks has no secret in it either.
         press("What")
         shows("there secret: A message, ; public: A message, ")
+    },
+
+    "places: a link of the web opens its place, and back goes to where the user was" to {
+        follows("https://marks.example.com/open/places.About?part=3&utm_source=mail#top")
+        shows("about 3")
+        main { renderer.back() }
+        shows("start nobody")
+        // What anybody could send.
+        for (bad in listOf("", "places.About?part=three", "places.Mark?id=%C3", "%00%FF", "../places.About?part=4/", "places.About?part=" + "9".repeat(5000))) {
+            follows("https://marks.example.com/open/$bad")
+        }
+        follows("https://marks.example.com/open/places.About?part=5")
+        shows("about 5")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "places: a link for an account waits for it, and says when it's for another" to {
+        press("Ada")
+        shows("start 23BCE0001")
+        press("Write")
+        until("the link") { renderer.view.words().any { it.startsWith("written places.Mark?") } }
+        val link = renderer.view.words().first { it.startsWith("written ") }.removePrefix("written ")
+        check("23BCE" !in link && link.endsWith("&id=a%2Fb%20%C3%BC&tab=Best")) { link }
+        restart()
+        follows("https://marks.example.com/open/$link")
+        shows("said sign in first")
+        press("Zoe")
+        shows("said for another account")
+        press("Ada")
+        follows("https://marks.example.com/open/$link")
+        shows("mark a/b ü true 23BCE0001")
+    },
+
+    "places: a tap on a notice opens its place" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Notice")
+        notice("mark").contentIntent.send()
+        shows("about 7")
+        main { renderer.back() }
+        shows("start nobody")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
     "wakes: to the minute only when the user allows it" to {

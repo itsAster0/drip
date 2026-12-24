@@ -11,7 +11,7 @@ Jobs at a moment, notifications, links to a place in the app and downloads that 
 |---|---|
 | [`background`](#jobs-at-a-moment) | Works |
 | [`notices`](#notifications) | Works |
-| Links | Not yet |
+| [`links`](#links) | Works |
 | Downloads | Not yet |
 
 ## Jobs at a moment
@@ -119,7 +119,7 @@ test "a reminder, and the button on it" {
 |---|---|
 | `Notices.show(notice) else ..` | Shows it, or changes the one with the same `name`. `.Denied` when the user wants none from this app or of this channel |
 | `Notices.take("lesson")` | Takes it away |
-| `Notices.there()` | The `name`, `title` and `body` of those that are there |
+| `Notices.there()` | The `name`, `title`, `body` and `link` of those that are there |
 | `on Notices.pressed { it => }` | The user pressed a button. The app doesn't open for that, and may be closed |
 | `notices.press("lesson", "I'm coming")` | Only in tests: presses the button with this title, and says whether it was there |
 
@@ -131,6 +131,7 @@ test "a reminder, and the button on it" {
 - **The question for Android's permission comes before the first `show`**, with the app's [own screen](design.md#asking-the-user) if it has one. `Permission.ask(Notices.show)` asks early. A job asks
   nobody, and gets `.Denied` until the user has said yes in the app.
 - **A job that shows something ends well without it:** `else { return }`. With `else fail` Android would try the whole job again.
+- **A tap opens the app, or the place that its `link` names**, from the plugin [`links`](#links): `link: mark_link.write(mark.course)`.
 - A pressed button takes the notice away at once. Then the app has nine minutes for each `on Notices.pressed`, such as to send something.
 
 ### What the lock screen shows
@@ -156,3 +157,113 @@ test "a reminder, and the button on it" {
 | The small icon is the first letter of the app, unless the manifest has `drip.notice_icon` | Android wants a shape in one colour there. Of the app's own icon it would show a white square |
 
 The icon is a line in the app's manifest: `<meta-data android:name="drip.notice_icon" android:resource="@drawable/notice" />`.
+
+## Links
+
+```
+use links
+use links.to(Mark) as mark_link
+use links.to(About) as about_link
+
+screen Mark(course: text, tab: Tab = .All) in Account { .. }
+screen About(part: int = 1) { .. }
+
+fn share(mark: Mark) { Share.send("https://marks.example.com/open/{about_link.write(part: 2)}") else { return } }
+
+on Links.opened { link =>
+  let about = about_link.read(link) else { return follow_mark(link) }
+  go(about)
+}
+
+fn follow_mark(link: text) {
+  let account = Account.current else { return waiting = link }      // followed after signing in
+  let place = mark_link.read(link, account: account.number) else err {
+    if err == .Denied { toast("This link is for another account") }
+    return
+  }
+  go(place)
+}
+
+test "a link opens its mark" {
+  Account.open("23BCE0001")
+  open(Home())
+  happen(Links.opened, mark_link.write(account: "23BCE0001", "Compilers"))
+  check(shows("Compilers"))
+}
+```
+
+| Call | Does |
+|---|---|
+| `use links.to(Mark) as mark_link` | Makes the next two from the inputs of the screen |
+| `mark_link.write(..)` | The link, such as `main.Mark?course=Compilers&tab=All`. It takes what the screen takes |
+| `mark_link.read(link) else ..` | The screen with its inputs, for `go`. It fails when the link goes to another screen, or when an input is missing or wrong |
+| `write(account: .., ..)`, `read(link, account: ..)` | The same for a screen in a scope. `read` fails with `.Denied` when the link is for another account |
+| `on Links.opened { link => }` | Somebody followed a link: in a browser, in another app, or on a [notice](#notifications) of this one |
+
+- **A link holds texts, numbers, `bool`, dates, names of an `enum`, and a `new` type or a `T?` of these.** Anything else is a mistake of the build, and so is a `private` input: whoever has the
+  link can read it.
+- **A broken link opens the app and nothing more.** `read` fails, so nothing opens. An app that was closed begins at its start, and one that was open stays where the user was, because what they
+  typed there is worth more than a link that leads nowhere.
+- **Back goes to where the user was**, or to the start of the app when it was closed. Then back leaves the app, as always.
+- **For an account, the link has a mark and no name or number.** The mark is made with a key that never leaves the phone. So nobody can find the account by trying all numbers, and a link for
+  an account works only on the phone that wrote it. What friends send each other belongs on a screen without a scope.
+- **A link only opens a screen.** Anybody can write one, so nothing may be sent, deleted or paid because of it. That needs a button on the screen.
+- What other apps add to an address, such as `&utm_source=mail` or `#top`, does no harm.
+- The name of the screen and of its inputs are in the link. After a new name for one of them, old links are broken.
+- The app needs an [`Application` with `Home`](native.md#a-plugin-that-wakes-the-app).
+
+### Links of the web
+
+Notices need nothing else. For links in a browser or in a message, the owner of the app does three things:
+
+1. **Say the address in the app's own manifest**, inside of `<application>`:
+
+```xml
+<activity android:name="plugin.links_android.WebLinks" android:exported="true" android:theme="@android:style/Theme.NoDisplay"
+    android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true">
+  <intent-filter android:autoVerify="true">
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="https" android:host="marks.example.com" android:pathPrefix="/open/" />
+  </intent-filter>
+</activity>
+```
+
+2. **Put a file on the server** at `https://marks.example.com/.well-known/assetlinks.json`, so that Android knows that both belong together:
+
+```json
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.example.marks",
+    "sha256_cert_fingerprints": ["AB:CD:.."]
+  }
+}]
+```
+
+   It has to come over https, without a redirect, as `application/json`. The fingerprint is the one of the key that signs what users get. When Google's store signs the app, that is the store's key,
+   and its console shows it. Otherwise `apksigner verify --print-certs app.apk` does.
+
+3. **Put a page at `/open/`**, for people who don't have the app.
+
+`adb shell pm get-app-links com.example.marks` says whether Android has found the file: `verified` is right. Without the file, the link opens in the browser since Android 12, and before that Android asks.
+
+### How it works
+
+- **The plugin has a small activity without a window that takes the link.** It opens the app as the home screen does, and once the app is there, gives it the link as an
+  [event](native.md#a-plugin-that-wakes-the-app). The activity of the app never sees the link. So it can't come a second time when Android makes that activity anew, or when the user comes back to the app later.
+- The link comes after `main`, so scopes that `main` opens are open.
+- A link of more than 4,000 characters is dropped.
+
+### Decisions
+
+| Decision | Reason |
+|---|---|
+| The app reads each link itself, and there is no list of all places | The order, signing in first and what to say about another account differ from app to app. It's five lines, and a reader sees what a link can do |
+| The build makes `read` and `write` from the screen | Both sides fit the inputs always, and a new input without a default is seen at each `write` |
+| `account` has to be there for a screen in a scope | Whoever forgets it would show one student the mark that is for another, or say nothing |
+| `.Denied` for another account, and also for a link without a mark | The app can tell it from a broken one. What the link was about isn't told |
+| `go`, on top of what is open | Android's own way empties the app first, and then what somebody was writing is gone. Who wants that writes `open(Home())` before it. The price: who follows the same link twice goes back twice |
+| No scheme of our own such as `marks://` for others | Any app can take the same one. An address with a file on the server belongs to one app |

@@ -1048,7 +1048,7 @@ let two = [marks.one(1), marks.one(2)]
 
 - **`of` runs while the app is built and writes a file.** What is `pub` in it is there as `marks.one`. The name after `as` is for this file alone, like that of any `use`.
 - It's a `pub fn` that takes a `Shape` for each type in the brackets and gives a `text` or a `text!`. `use sample.of(..) as ..` doesn't bring the plugin's other names: that is `use sample`.
-- A screen can stand in the brackets as well. The `kind` of its `Shape` is `.Screen`, with its inputs and the type of its answer, so what it writes can say `go(app.Course(id))`.
+- A screen can stand in the brackets as well. The `kind` of its `Shape` is `.Screen`, with its inputs, the type of its answer and the `scope` that it's in, so what it writes can say `go(app.Course(id))`.
 - The file has only `fn`, `type`, `enum`, `view` and `let`. It sees what the plugin's file sees, and the types and screens that it was made from, also without `pub`.
 - The rest is as for [functions made from a type](#functions-made-from-a-type): it's checked like code by hand, has the same limits, and is the same each time.
 - `drip expand app.drip marks` shows it.

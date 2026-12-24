@@ -20,11 +20,12 @@ fn good(args: &[&str]) -> String {
 
 #[test]
 fn the_app_and_its_plugins_pass_their_own_tests() {
-    assert!(good(&["test", "main.drip"]).ends_with("5 tests: 5 passed\n"));
+    assert!(good(&["test", "main.drip"]).ends_with("6 tests: 6 passed\n"));
+    assert!(good(&["test", "plugins/links.drip"]).ends_with("2 tests: 2 passed\n"));
     assert!(good(&["test", "plugins/html.drip"]).ends_with("5 tests: 5 passed\n"));
     assert_eq!(
         good(&["check", "main.drip"]),
-        "11 files checked, no mistakes\n"
+        "13 files checked, no mistakes\n"
     );
 }
 
@@ -34,7 +35,7 @@ fn every_effect_has_its_code_and_its_permission() {
     let _ = fs::remove_dir_all(&out);
     let to = out.to_str().unwrap();
     let said = good(&["native", "main.drip", to, "AndroidManifest.xml"]);
-    assert!(said.ends_with("5 effects, 0 native views\n"), "{said}");
+    assert!(said.ends_with("6 effects, 0 native views\n"), "{said}");
     let plugins = fs::read_to_string(out.join("kotlin/Plugins.kt")).unwrap();
     for class in [
         "http_android.HttpAnswer",
@@ -42,6 +43,7 @@ fn every_effect_has_its_code_and_its_permission() {
         "share_android.ShareAnswer",
         "background_android.JobsAnswer",
         "notices_android.NoticesAnswer",
+        "links_android.LinksAnswer",
     ] {
         assert!(plugins.contains(class), "{plugins}");
     }
@@ -59,10 +61,10 @@ fn every_effect_has_its_code_and_its_permission() {
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.POST_NOTIFICATIONS",
         "plugin.notices_android.PressService",
+        "plugin.links_android.OwnLinks",
     ] {
-        let without = manifest.lines().filter(|it| !it.contains(line));
         let bare = out.join("bare.xml");
-        fs::write(&bare, without.collect::<Vec<_>>().join("\n")).unwrap();
+        fs::write(&bare, manifest.replace(line, "something.else")).unwrap();
         let (well, said) = drip(&["release", "main.drip", bare.to_str().unwrap(), "--try"]);
         assert!(!well && said.contains(line), "{said}");
     }

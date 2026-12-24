@@ -51,8 +51,9 @@ pub enum ShapeKind {
   Map(key: text, of: text)
   Maybe(of: text)
   Private(of: text)
-  /// Only in `use links.to(Course) as course_link`, because it's no type. `answer` is the type that `ask` gives, or `nil`.
-  Screen(inputs: [ShapeField], answer: text)
+  /// Only in `use links.to(Course) as course_link`, because it's no type. `answer` is the type that `ask` gives, or `nil`. `scope` is
+  /// what comes after `in`, such as `app.Account`.
+  Screen(inputs: [ShapeField], answer: text, scope: text?)
   /// A function, a view or something that the engine owns
   Other
 }

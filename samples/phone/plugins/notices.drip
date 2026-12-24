@@ -24,10 +24,12 @@ pub type Notice {
   /// The app says that the lock screen may have it: with the `secret` if the user lets it show everything, and else without.
   on_lock_screen: bool = false
   buttons: [Button] = []
+  /// The place in the app that a tap opens, from the plugin `links`. Without one, the app opens as from the home screen.
+  link: text = ""
 }
 
 /// The one that is there now.
-pub type Shown { name: text, title: text, body: text }
+pub type Shown { name: text, title: text, body: text, link: text }
 
 /// The `notice` is its name, and `button` the `id`.
 pub type Press { notice: text, button: text }
@@ -57,7 +59,7 @@ test answer Notices {
     on_phone.push(notice)
   }
   take(name: text) { take_away(name) }
-  there() -> [Shown] { on_phone.map(it => Shown { name: it.name, title: it.title, body: it.body }) }
+  there() -> [Shown] { on_phone.map(it => Shown { name: it.name, title: it.title, body: it.body, link: it.link }) }
 }
 
 fn take_away(name: text) { on_phone = on_phone.filter(it => it.name != name) }

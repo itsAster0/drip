@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Only for this app itself, such as from its notifications. `WebLinks` stands in the app's own manifest, with its address. -->
+    <activity android:name="plugin.links_android.OwnLinks" android:exported="false" android:theme="@android:style/Theme.NoDisplay"
+        android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:scheme="drip-app" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

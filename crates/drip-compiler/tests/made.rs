@@ -22,7 +22,10 @@ const LIMITS: Limits = Limits {
 const HELPERS: [(&str, &str); 4] = [
     ("shown", include_str!("plugins/shown.drip")),
     ("pane", include_str!("plugins/pane.drip")),
-    ("links", include_str!("plugins/links.drip")),
+    (
+        "links",
+        include_str!("../../../samples/phone/plugins/links.drip"),
+    ),
     ("sample", include_str!("plugins/sample.drip")),
 ];
 
