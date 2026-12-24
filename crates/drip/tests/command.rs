@@ -1800,3 +1800,69 @@ fn profile_says_what_takes_the_time() {
     assert_eq!(code, 1);
     assert!(shown.starts_with("failed: wrong\n"), "{shown}");
 }
+
+#[test]
+fn a_test_runs_the_jobs_that_are_due() {
+    const APP: &str = r#"
+use work
+effect Net { get(path: text) -> text! }
+state log = ""
+state runs = 0
+job Often(every: 1h) { runs += 1 }
+job News(every: 2h) {
+  let news = Net.get("news") else fail
+  log = "{log}{news}"
+}
+scope Account(key id: text) {
+  job Sync(every: 30m) { log = "{log}{id}" }
+}
+test "each when it's due" {
+  answer(Net.get, "news ")
+  Clock.move(59m)
+  check(runs == 0)
+  Clock.move(1m)
+  check(runs == 1)
+  Clock.move(3h)
+  check(runs == 4)
+  check(log == "news news ")
+}
+test "one that fails is tried again" {
+  answer(Net.get, fail("offline"))
+  Clock.move(2h)
+  answer(Net.get, "news ")
+  check(log == "")
+  Clock.move(2h)
+  check(log == "news ")
+}
+test "one at a time" {
+  answer(Net.get, "news ", after: 90m)
+  Clock.move(3h)
+  check(runs == 2)
+  Clock.move(30m)
+  check(log == "news ")
+  check(runs == 3)
+}
+test "those of a scope run while it's open" {
+  answer(Net.get, fail("offline"))
+  Clock.move(1h)
+  Account.open("ada")
+  Clock.move(1h)
+  check(log == "adaada")
+  Account.close()
+  Clock.move(1h)
+  check(log == "adaada")
+}
+"#;
+    const WORK: &str = "pub type Job { name: text, every: duration, run: () -> nil! }
+pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { name, every, run } }
+";
+    let files = [("a.drip", APP), ("plugins/work.drip", WORK)];
+    let (_, code, shown) = drip("jobs", &files, &["test", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    // A bug in a job is one in the app.
+    let bug = APP.replace("{ runs += 1 }", "{ let all: [int] = []\n runs = all[0] }");
+    let files = [("a.drip", &*bug), ("plugins/work.drip", WORK)];
+    let (_, code, shown) = drip("jobs_bug", &files, &["test", "a.drip"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("all[0]"), "{shown}");
+}
