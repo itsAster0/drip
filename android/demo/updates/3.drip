@@ -1,0 +1,16 @@
+// Release 3 of the app in the tests for updates. It saves something and then ends with a bug, before it has a screen.
+
+saved taps = 0
+state none: [int] = []
+
+screen Home() {
+  text("Three {taps}")
+}
+
+fn main() {
+  taps += 100
+  // What came before a wait stays, whatever happens after it.
+  wait(1ms)
+  taps += none[3]
+  open(Home())
+}

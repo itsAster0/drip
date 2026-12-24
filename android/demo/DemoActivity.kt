@@ -10,6 +10,7 @@ import android.view.WindowManager
 import drip.app.Plugins
 import drip.engine.Engine
 import drip.engine.Phone
+import drip.engine.Updates
 import drip.engine.phones
 import drip.plugin.App
 import drip.renderer.FailedPage
@@ -17,10 +18,14 @@ import drip.renderer.Renderer
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 
-/** Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. */
+/**
+ * Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. One that `drip release`
+ * made is a folder there, and gets updates.
+ */
 class DemoActivity : Activity(), Phone {
     lateinit var renderer: Renderer
-    private lateinit var engine: Engine
+    internal lateinit var engine: Engine
+        private set
 
     /** The engine goes on with another activity, or not at all. */
     @Volatile
@@ -64,7 +69,11 @@ class DemoActivity : Activity(), Phone {
             engine.deliver(event)
         }
         val app = intent.getStringExtra("app") ?: "demo"
-        if (old == null) engine.start(assets.open(app).use { it.readBytes() }, this) else engine.attach(this)
+        when {
+            old != null -> engine.attach(this)
+            assets.list(app)!!.isNotEmpty() -> engine.start(Updates(this, app), this)
+            else -> engine.start(assets.open(app).use { it.readBytes() }, this)
+        }
         renderer.open()
         if (started) engine.active()
     }
@@ -103,7 +112,7 @@ class DemoActivity : Activity(), Phone {
             if (!left) {
                 left = true
                 renderer.close()
-                setContentView(FailedPage(this, "$why") { begin(null) })
+                if (engine.goesBack) begin(null) else setContentView(FailedPage(this, "$why") { begin(null) })
             }
         }
     }

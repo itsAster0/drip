@@ -69,16 +69,35 @@ the newest list, both `u64`, and how often the started one was started as one by
 started, ready for the next start) a yes or no as one byte, a number and the name of a list. Then the failed ones, at most 64,
 and the SHA-256 of all this.
 
-### What the app calls
+### What the start of the engine calls
+
+[updates.rs](../crates/drip-android/src/updates.rs) in the Android library does this. An app gives [`Updates`](../android/engine/Updates.kt) to
+`Engine.start`, and has nothing else to do.
 
 | Call | When | What it does |
 |---|---|---|
-| `Releases::start` | Once, when the app starts | Picks what runs. When `is_new()`, call `saved.hold()` |
-| `shown` | The first screen is there | The release is good. When that went well, call `saved.let_go()`. After an error, call `shown` again |
+| `Releases::start` | Each start of an engine, once the one before has closed its files | Picks what runs. When `is_new()`, call `saved.hold()` |
+| `shown` | The user has seen the first screen | The release is good. When that went well, call `saved.let_go()`. After an error, call `shown` again, a second later |
 | `gone` | After `shown` went well | What `Live::remove_gone` takes: see [What is gone leaves the phone](#what-is-gone-leaves-the-phone) |
-| `went_well` | The app has run for ten seconds, or goes to the background | This start is no crash. An app is in the background before the user closes it, except with a forced stop |
+| `went_well` | The app has run for ten seconds, or goes to the background, or its user leaves it | This start is no crash. An app is in the background before the user closes it, except with a forced stop |
 
-The engine has no clock. The app counts the ten seconds, and gives the time when it asks for `age`.
+Decided here:
+
+| Decision | Reason |
+|---|---|
+| The first screen counts when it was **drawn**, not when the engine has given it to the renderer | A screen that ends the app in Android's own views would be good by then, and what it saved would be on the disk |
+| An empty screen doesn't count | A screen with a bug in its own view is empty, and the user could only leave. One that fills later counts from then on |
+| When a new release fails before its first screen, the app starts again **by itself** ([`Engine.goesBack`](../android/engine/Engine.kt)) | The engine knows for sure that it failed. The user doesn't have to see a page about it and press "Try again" twice. It ends after two tries |
+| One that was good and fails gets the page | It may be only one bug, and starting again by itself might never end |
+| An app that closes itself before it has shown anything didn't end well | For the user that is the same as a crash |
+| Every start of an engine counts, also a second one in the same process | Android keeps the process for days. So an update doesn't wait for that, only until the app is closed and opened |
+| When Android makes the activity anew, that is no start | The engine goes on, and so does its release |
+| The files are in `noBackupFilesDir` | A backup may come to a phone with another app build |
+| The list in the app has to name the module in the app, or the engine doesn't start | Someone put the wrong files together. That shows at the first try, and not on the phone of a user who never gets an update |
+| When the disk can't be read, the release inside the app runs and the app is told | The app works, although it's older |
+
+`Engine.release` says what runs, for [the line of a bug](#the-line-of-a-bug). The releases outlive the engine, so an app whose engine has failed can
+still get the repair.
 
 ### A release that crashes later
 
@@ -279,6 +298,7 @@ stops.drip:12:9: There is no item at this place of a list
 - **What a crashing release saved stays**, also when it's wrong. And a release that fails can lead back to the one inside
   the app, which can be much older than the saved values: with a new key, after damage, or when both good ones crash.
 - **What the user does before the first screen of a new release is lost** if the app ends there.
+- **A first screen with nothing but an empty box in it counts as good.** Only one without any part doesn't.
 - **The computer has to keep the list of every release ever made.** A saved name that was dropped and comes back with another
   type meets the old value. The phone can't find this, because it only knows the release that runs.
 - **The age doesn't say why.** It looks the same when nobody made a release for a while. Sending the last release again with
@@ -293,7 +313,7 @@ stops.drip:12:9: There is no item at this place of a list
 ## Still open
 
 - How the text of a bug reaches the developer. Now that is up to the app.
-- The requests of the download in the app's native code.
+- The requests of the download in the app's native code. `Updates.look` has everything but the network.
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
 - Whether the list in an app build is true. Nothing compares it with the native code yet.
 - Taking a release into use while the app runs. Now it's always at the next start.

@@ -6,9 +6,9 @@ own library, and needs Android 8 (API 26) or newer.
 | Folder | Holds |
 |---|---|
 | `renderer` | The renderer. [Renderer.kt](renderer/Renderer.kt) is its whole border: `present`, `measure` and a callback for `deliver` |
-| `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust, and [Vault.kt](engine/Vault.kt) for [saved values](../docs/saved.md) |
+| `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust, [Updates.kt](engine/Updates.kt) for [releases](../docs/release.md), and [Vault.kt](engine/Vault.kt) for [saved values](../docs/saved.md) |
 | `plugin` | What a plugin in Kotlin is called through, as [native.md](../docs/native.md) says. Every plugin has this and nothing more |
-| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, [moves.drip](demo/moves.drip) has what moves by itself or with a finger, and two more are the [examples](../docs/examples) |
+| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, [moves.drip](demo/moves.drip) has what moves by itself or with a finger, [updates](demo/updates) has five releases of one app, and two more are the [examples](../docs/examples) |
 | `test` | Tests for the emulator, with Android's own `Instrumentation`. A name that begins with an app, such as `signin: ..`, runs that app. With `, dark`, `, large` or `, mirrored` after it, the app has those settings. The others write blocks by hand or look at the library |
 
 - **On the engine's thread:** `Tree` reads a block, checks all of it and lays out the texts. So a mistake is found with its
@@ -17,9 +17,12 @@ own library, and needs Android 8 (API 26) or newer.
 
 ## The library
 
-[drip-android](../crates/drip-android/src/lib.rs) is `libdrip.so`. Its border has five functions, `open`, `run`, `send`, `tell`
-and `close`. It calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt`.
+[drip-android](../crates/drip-android/src/lib.rs) is `libdrip.so`. Its border has `open`, `run`, `send`, `tell`
+and `close` for the engine, and `look`, `piece` and `came` for [updates](../docs/release.md#the-download). It calls `present`, `measure`, `said`, `seal` and
+`unseal` of `Engine.kt`, and `wants` and `verify` of `Updates.kt`.
 
+- **An app with updates** gives `Updates(context)` to `Engine.start`: what `drip release` left in `release/app` is in the folder `release` of its assets.
+  In `Phone.failed`, ask `engine.goesBack` first. When it's true, a new release has failed before anyone saw it, and another engine begins at once.
 - **`run` takes a module and three folders.** `drip build app.drip out/app` makes the module, and next to it `out/app.lines`, which shows the line
   of a bug with `drip bug`. That file has the sources in it, so it stays off the phone. The folders hold what is [`saved`](../docs/saved.md#where-a-value-is-kept). `Engine(context)` picks those of Android.
 - The library reads the clock itself, and sleeps until a [`wait`, an `every` or the end of a motion](../docs/events.md) needs it.

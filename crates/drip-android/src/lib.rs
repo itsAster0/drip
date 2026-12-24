@@ -1,13 +1,14 @@
-//! The library in an Android app: runs a module that `drip` built, and joins the engine to the renderer in Kotlin. These five
-//! functions are the whole border, and `android/engine/Engine.kt` is the other side of it.
+//! The library in an Android app: runs a module that `drip` built, and joins the engine to the renderer in Kotlin. These eight
+//! functions are the whole border. `android/engine/Engine.kt` is the other side of the first five, and `Updates.kt` of the rest.
 //!
 //! | Function | Thread | Does |
 //! |---|---|---|
 //! | `open` | main | Makes an engine and gives its number |
-//! | `run` | the engine's | Gets the module and the three folders for `saved`, and works until the engine ends. Calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt` |
+//! | `run` | the engine's | Gets the module and the folders, and works until the engine ends. Calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt`, and `verify` of `Updates.kt` |
 //! | `send` | main | Puts an event of the renderer into the queue and returns at once |
 //! | `tell` | any | The same for what isn't from the renderer, such as the answer of an effect |
 //! | `close` | main | Ends the engine. Its number isn't used again |
+//! | `look`, `piece`, `came` | one for the network | Begin to look for an update, take what the server sends, and say what is needed next. Call `wants` of `Updates.kt` |
 //!
 //! Kotlin only has numbers and no addresses, so a wrong one does nothing. A panic or a mistake becomes an exception in Java.
 
@@ -17,19 +18,22 @@ mod app;
 mod engine;
 mod jni;
 #[forbid(unsafe_code)]
+mod updates;
+#[forbid(unsafe_code)]
 mod values;
 
 // The plugins of the app, or none.
 include!(concat!(env!("OUT_DIR"), "/plugins.rs"));
 
 use drip_engine::saved::Folders;
-use engine::{Came, Inbox};
+use engine::{Came, Inbox, Runs};
 use jni::{Env, Object};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
+use updates::Inside;
 
 struct Engines {
     last: i64,
@@ -72,7 +76,7 @@ fn guard<T: Default>(env: Env, work: impl FnOnce() -> Result<T, String>) -> T {
 }
 
 // SAFETY of the names: nothing else in the library is called like this. Java finds the functions by them, and
-// `tools/android-library` checks that all five are there.
+// `tools/android-library` checks that all of them are there.
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_drip_engine_Engine_open(env: Env, _this: Object) -> i64 {
@@ -85,27 +89,48 @@ extern "system" fn Java_drip_engine_Engine_open(env: Env, _this: Object) -> i64 
     })
 }
 
+/// A text of Kotlin that is the place of a folder.
+fn folder(bytes: Vec<u8>) -> Result<PathBuf, String> {
+    let path = String::from_utf8(bytes).map(PathBuf::from);
+    path.map_err(|_| "a folder that isn't text".into())
+}
+
+/// `parts` are the three folders for `saved`. With `updates` come those of [`Inside`]: the folder, the list and the second key.
 #[unsafe(no_mangle)]
 extern "system" fn Java_drip_engine_Engine_run(
     env: Env,
     this: Object,
     number: i64,
     module: Object,
-    files: Object,
-    device: Object,
-    cache: Object,
+    parts: Object,
+    updates: Object,
 ) {
     guard(env, || {
         let Some(inbox) = find(number) else {
             return Ok(());
         };
         let module = env.read_all(module)?;
-        let path = |folder| {
-            let path = String::from_utf8(env.read_all(folder)?);
-            path.map(PathBuf::from)
-                .map_err(|_| "a folder that isn't text".to_string())
+        let parts = env.read_all(parts)?;
+        const WRONG: &str = "the parts of `run`";
+        let (places, runs) = if updates.is_null() {
+            (
+                values::read_parts::<3>(&parts).ok_or(WRONG)?,
+                Runs::Module(&module),
+            )
+        } else {
+            let parts = values::read_parts::<6>(&parts).ok_or(WRONG)?;
+            let [files, device, cache, releases, list, second] = parts;
+            let inside = Inside {
+                folder: folder(releases)?,
+                module,
+                list,
+                second,
+                verify: env.verify(updates)?,
+            };
+            ([files, device, cache], Runs::Releases(inside))
         };
-        let (files, device, cache) = (path(files)?, path(device)?, path(cache)?);
+        let [files, device, cache] = places;
+        let (files, device, cache) = (folder(files)?, folder(device)?, folder(cache)?);
         let folders = Folders {
             files: &files,
             device: &device,
@@ -114,7 +139,7 @@ extern "system" fn Java_drip_engine_Engine_run(
         let vault = env.vault(this)?;
         engine::run(
             &inbox,
-            &module,
+            runs,
             &folders,
             vault,
             Plugins::new,
@@ -164,5 +189,44 @@ extern "system" fn Java_drip_engine_Engine_close(env: Env, _this: Object, number
             inbox.close();
         }
         Ok(())
+    });
+}
+
+// The three of `Updates.kt`. They work on a thread of their own, also when no engine runs any more.
+
+/// Begins to look for an update, and gives its number. `wants` hears what to ask the server for.
+#[unsafe(no_mangle)]
+extern "system" fn Java_drip_engine_Updates_look(env: Env, this: Object, place: Object) -> i64 {
+    guard(env, || {
+        let (look, wants) = updates::look(&folder(env.read_all(place)?)?)?;
+        env.wants(this, &wants)?;
+        Ok(look)
+    })
+}
+
+/// Takes the first bytes of a buffer, which are at this place of what was asked for.
+#[unsafe(no_mangle)]
+extern "system" fn Java_drip_engine_Updates_piece(
+    env: Env,
+    _this: Object,
+    place: Object,
+    look: i64,
+    at: i64,
+    bytes: Object,
+    size: i32,
+) {
+    guard(env, || {
+        let bytes = env.read(bytes, usize::try_from(size).unwrap_or(0))?;
+        let at = u64::try_from(at).map_err(|_| "a place before the start")?;
+        updates::piece(&folder(env.read_all(place)?)?, look, at, &bytes)
+    });
+}
+
+/// The server has sent everything. `wants` hears what comes next.
+#[unsafe(no_mangle)]
+extern "system" fn Java_drip_engine_Updates_came(env: Env, this: Object, place: Object, look: i64) {
+    guard(env, || {
+        let wants = updates::came(&folder(env.read_all(place)?)?, look)?;
+        env.wants(this, &wants)
     });
 }

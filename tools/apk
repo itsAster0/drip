@@ -63,6 +63,20 @@ compile demo "$android/android.jar" android/renderer/*.kt android/plugin/*.kt an
 wait $library
 cat out/library.txt
 
+# One app with its updates, signed with keys that are made here. `updates` goes into the demo, and `server/<number>` into the tests: what a
+# server has after so many releases.
+release_all() {
+  rm -rf out/updates out/test-assets && mkdir -p out/updates out/test-assets/server
+  "$drip" keys out/updates/main.drip > /dev/null
+  for number in 1 2 3 4 5; do
+    cp android/demo/updates/$number.drip out/updates/main.drip
+    "$drip" release out/updates/main.drip android/demo/AndroidManifest.xml > out/updates/said || { cat out/updates/said; exit 1; }
+    [ $number = 1 ] || cp -r out/updates/release/server out/test-assets/server/$number
+  done
+  cp -r out/updates/release/app "out/$kind-assets/updates"
+}
+[ "$kind" = release ] || release_all
+
 if [ "$kind" = release ]; then
   java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api $min --lib "$android/android.jar" \
     --pg-conf android/demo/keep.pro --output out/release-dex out/demo.jar "$stdlib"
@@ -80,7 +94,6 @@ else
   "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --classpath out/demo.jar --classpath "$stdlib" \
     --output out/test-dex out/test.jar
   # Damaged blocks, and what the renderer for tests in Rust says about each.
-  mkdir -p out/test-assets
   VERDICTS="$PWD/out/test-assets/verdicts" cargo test --quiet -p drip-engine --lib -- --ignored write_verdicts > /dev/null
   pack test android/test/AndroidManifest.xml out/test-dex out/test-assets
   ls -l out/demo.apk out/test.apk
