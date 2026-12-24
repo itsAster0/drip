@@ -876,7 +876,11 @@ impl Views {
     pub(super) fn send_trails(&mut self, tree: &mut Tree) {
         let mut trails = std::mem::take(&mut self.trails);
         trails.retain(|it| {
-            let Trails { node, view, follows } = it;
+            let Trails {
+                node,
+                view,
+                follows,
+            } = it;
             if tree.parent(*node).is_none() {
                 return false;
             }
@@ -885,7 +889,9 @@ impl Views {
                 let mut way = tree.unit();
                 match *trail {
                     Trail::Time => return Some(follow),
-                    Trail::List(number) => follow.along = Along::Scroll(self.scroll(*view, number)?),
+                    Trail::List(number) => {
+                        follow.along = Along::Scroll(self.scroll(*view, number)?)
+                    }
                     Trail::Finger(number, axis) => {
                         let (of, upright) = self.finger(tree, *node, number)?;
                         if axis == 2 || axis == 0 && upright {
