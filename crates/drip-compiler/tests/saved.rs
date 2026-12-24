@@ -492,11 +492,11 @@ fn name() -> text { if let it = login { \"{it.name} {it.marks.len}\" } else { \"
     let disk = Disk::new();
     let shut = || App::with(text, &disk.0, Shut(ToyVault::new(1)));
     let open = || App::on(text, &disk.0, 1);
-    let entries = |app: &App| app.live.saved().unwrap().under(b"").count();
+    let entries = |app: &mut App| app.live.saved().unwrap().under(b"").count();
     let mut app = open();
     app.does("set");
-    // The login, its marks and two pins.
-    assert_eq!(entries(&app), 8);
+    // The login, five marks and their order, and two pins.
+    assert_eq!(entries(&mut app), 9);
     app.stop();
 
     // The app starts signed out. What it does then leaves the login alone.
@@ -506,7 +506,7 @@ fn name() -> text { if let it = login { \"{it.name} {it.marks.len}\" } else { \"
     app.stop();
     let mut app = open();
     assert_eq!(app.does("name"), "\"ada 5\"");
-    assert_eq!(entries(&app), 9);
+    assert_eq!(entries(&mut app), 10);
     app.stop();
 
     // Signing in and forgetting count also then, and nothing old is left over.
@@ -517,7 +517,7 @@ fn name() -> text { if let it = login { \"{it.name} {it.marks.len}\" } else { \"
     app.stop();
     let mut app = open();
     assert_eq!(app.does("name"), "\"alan 2\"");
-    assert_eq!(entries(&app), 5);
+    assert_eq!(entries(&mut app), 6);
     app.stop();
 }
 

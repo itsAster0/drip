@@ -1088,7 +1088,10 @@ impl Vault for Shy {
 
     fn open(&mut self, sealed: &[u8]) -> Opened {
         let less = |left: usize| left.checked_sub(1);
-        match self.0.try_update(Ordering::Relaxed, Ordering::Relaxed, less) {
+        match self
+            .0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, less)
+        {
             Ok(_) => Opened::NotNow,
             Err(_) => self.1.open(sealed),
         }
@@ -1107,10 +1110,15 @@ const NEVER: usize = usize::MAX / 2;
 fn some_private(disk: &Pretend) {
     let (mut saved, _) = shy(disk, 0);
     for i in 0..100 {
-        saved.write(private(&format!("a/{i}"), "secret"), false).unwrap();
+        saved
+            .write(private(&format!("a/{i}"), "secret"), false)
+            .unwrap();
     }
     let mut answer = private("b/answer", "secret");
-    answer.values_mut().flatten().for_each(|it| it.place = Place::Cache);
+    answer
+        .values_mut()
+        .flatten()
+        .for_each(|it| it.place = Place::Cache);
     saved.write(answer, false).unwrap();
     saved.write(kept("dark", "yes"), false).unwrap();
 }
@@ -1139,7 +1147,9 @@ fn what_can_not_be_opened_now_is_there_at_the_next_start() {
     // The files are written anew several times.
     let size = saved.size();
     for i in 0..5_000 {
-        saved.write(kept("dark", format!("{i:040}")), false).unwrap();
+        saved
+            .write(kept("dark", format!("{i:040}")), false)
+            .unwrap();
         if i % 100 == 0 {
             saved.flush().unwrap();
         }
@@ -1147,7 +1157,9 @@ fn what_can_not_be_opened_now_is_there_at_the_next_start() {
     saved.write(Changes::new(), true).unwrap();
     // The app sets one, removes one, and another has the size of the new value from then on.
     saved.write(private("a/1", "new"), false).unwrap();
-    saved.write([(b"a/2"[..].into(), None)].into(), false).unwrap();
+    saved
+        .write([(b"a/2"[..].into(), None)].into(), false)
+        .unwrap();
     assert_eq!(saved.get(b"a/1"), Some(&b"new"[..]));
     assert!(saved.size() < size);
     saved.flush().unwrap();
@@ -1158,7 +1170,10 @@ fn what_can_not_be_opened_now_is_there_at_the_next_start() {
     assert_eq!(saved.get(b"a/1"), Some(&b"new"[..]));
     assert_eq!(saved.get(b"a/2"), None);
     assert_eq!(saved.get(b"a/7"), Some(&b"secret"[..]));
-    assert_eq!(saved.find(b"b/answer"), Some((&b"secret"[..], Place::Cache)));
+    assert_eq!(
+        saved.find(b"b/answer"),
+        Some((&b"secret"[..], Place::Cache))
+    );
 }
 
 #[test]
