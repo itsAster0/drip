@@ -311,6 +311,7 @@ impl<'a> Checker<'a> {
     pub fn run(&mut self) {
         self.declare();
         self.signatures();
+        self.old_names();
         self.find_looks();
         self.note_needs();
         // Values first, so that their types are known in every body. This also finds those that need themselves.

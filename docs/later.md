@@ -1,7 +1,7 @@
 # After version 1
 
 These were in the first draft of the language. Each is useful, but none is needed to show that the idea works. The
-words they need (`rule` `was` `worker`) aren't in version 1. They mean something only in their place, so adding them
+words they need (`rule` `worker`) aren't in version 1. They mean something only in their place, so adding them
 later breaks no code.
 
 | Feature | Example | Waits for |
@@ -33,7 +33,7 @@ later breaks no code.
 The owner wants these after steps 5 to 10 of the [plan](plan.md), before a real screen of an app. What helps most apps comes first, and what
 needs something else comes after it:
 
-1. **Saved values that change their type**, because `was` for a new name is being built already.
+1. **Saved values that change their type**, because `was` for a new name is there already.
 2. **Tools:** a language server, and replaying events. They help with everything that is written after them.
 3. **Rules on records, and forms.** Then editing a copy, which a form needs for something that is saved.
 4. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.

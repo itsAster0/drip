@@ -246,7 +246,10 @@ button("Dark") { dark = !dark }          // nothing else to do
 
 - A new field with a default needs nothing, and neither does a field that is gone.
 - Any other change of a saved type doesn't build. Give the new value a new name.
-- For a new name, the new one starts with the old one: `saved show_week = weekly`. The value moves at the first start, and the old line can go later.
+- **For a new name, say the old one: `saved per_week = false was weekly`.** The value goes along, and the old line goes at once. It's the same for a
+  `saved source` and for a scope: `scope Account(key id: text) was User { }`. From another file it's `was app.weekly`.
+- For another type, the new one starts with the old one: `saved view = if weekly { View.Week } else { View.Day }`. It's worked out at the first
+  start, and the old line can go later.
 - A `saved` that is gone, or has another name, file or scope, stops the release until you say that it may be lost. Then it also
   leaves the phone, once no release there can still read it.
 - Each release lists what it saves, and the build compares that with every release ever sent, because a phone can still
@@ -939,14 +942,14 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-29 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+30 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
 |---|---|
 | Files and functions | `use` `pub` `single` |
 | Types | `type` `enum` `key` `private` `new` |
-| State and events | `state` `saved` `source` `fresh` `keep` `scope` `on` `undo` |
+| State and events | `state` `saved` `source` `fresh` `keep` `was` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `from` `behavior` |
 | The phone | `effect` `answer` `with` `needs` `has` |
 | Plugins | `word` |

@@ -2,16 +2,19 @@
 //! build can do, and keeps the files: `docs/release.md` says which.
 
 use crate::app::{self, load};
-use crate::lists::{add_own, add_part, add_saved, all_sources};
+use crate::lists::{add_own, add_part, add_saved, all_names, all_sources, saved_names};
 use crate::run::{checked, main_of};
-use drip_code::{Checked, ScopeState, Type, check, decode, encode};
+use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Spot, build_for, saved, show_place};
 use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
-use drip_release::{Build, Keys, Made, Manifest, Plugin, Release, Way, gone, line_for, lost, plan};
+use drip_release::{
+    Build, Keys, Made, Manifest, Plugin, Release, Way, gone, line_for, lost, plan, swapped,
+};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -76,18 +79,23 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
         inside.chain(&kept.sent)
     };
     let mut in_source = List::default();
-    add_saved(&mut in_source, &typed, &saved(&typed));
+    let all_saved = saved(&typed);
+    add_saved(&mut in_source, &typed, &all_saved);
     let there = in_source.saved.keys().cloned().chain(all_sources(&typed));
     let gone = gone(&there.collect(), old(), &kept.gone);
     let plan = plan(&kept.builds, &now, &kept.sent, time, |can, who| {
         let (mut made, _) = scripts.compile(can, who)?;
-        made.list.gone.clone_from(&gone);
+        // It has those already that it reads under a new name itself.
+        made.list.gone.extend(gone.iter().cloned());
         Ok(made)
     })?;
     // A source that is still there, but holds nothing of the app any more, lost only a field. That needs no word for any `saved`.
     let mut may_go = kept.gone.clone();
     may_go.extend(all_sources(&typed));
-    let lost = lost(&in_source, old(), &may_go, &kept.moved());
+    let mut lost = lost(&in_source, old(), &may_go, &kept.moved());
+    let names = all_saved.iter();
+    let names: Vec<_> = names.map(|(id, _)| saved_names(&typed, *id)).collect();
+    lost.extend(swapped(names.iter(), old()));
     if !lost.is_empty() {
         return Err(lost);
     }
@@ -430,7 +438,11 @@ impl<'a> Scripts<'a> {
                 });
             }
         }
-        add_saved(&mut list, self.typed, &built.saved());
+        let saved = built.saved();
+        add_saved(&mut list, self.typed, &saved);
+        let olds = saved.iter();
+        let olds = olds.flat_map(|(id, _)| saved_names(self.typed, *id).split_off(1));
+        list.gone.extend(olds);
         let module = encode(&built.module);
         let lines = built.lines(&shown).encode();
         self.lines.borrow_mut().insert(sha256(&module), lines);
@@ -582,9 +594,12 @@ impl Kept {
                     if state.saved.is_none() {
                         continue;
                     }
-                    for old in module.starts_with(at) {
-                        let old = all.entry(name_in(&module, &module.states[old]));
-                        let since = old.or_default().entry(name_in(&module, state));
+                    let mut names = names_in(&module, at).into_iter();
+                    let new = names.next().expect("it has a name now");
+                    let from = module.starts_with(at).into_iter();
+                    let from = from.map(|old| names_in(&module, old).swap_remove(0));
+                    for old in from.chain(names) {
+                        let since = all.entry(old).or_default().entry(new.clone());
                         let since = since.or_insert(list.number);
                         *since = list.number.min(*since);
                     }
@@ -619,10 +634,16 @@ impl Kept {
     }
 }
 
-/// As the list of a release has it.
-fn name_in(module: &Checked, state: &ScopeState) -> String {
-    let mut name = state.name.clone();
-    let mut around = state.scope;
+/// The names of a state as the list of a release has them, first the one that it has in this module.
+fn names_in(module: &Checked, state: usize) -> Vec<String> {
+    let names = |name: &str, of: Of| {
+        let was = module.was.iter().filter(move |it| it.of == of);
+        let was: Vec<String> = was.map(|it| it.name.clone()).collect();
+        iter::once(name.to_string()).chain(was)
+    };
+    let own = &module.states[state];
+    let mut scopes = vec![];
+    let mut around = own.scope;
     while let Some(scope) = module.scope(around) {
         let keys = scope
             .key
@@ -633,10 +654,13 @@ fn name_in(module: &Checked, state: &ScopeState) -> String {
                 _ => "int",
             });
         let keys: Vec<&str> = keys.collect();
-        name += &format!(" in {}({})", scope.name, keys.join(", "));
+        scopes.push((names(&scope.name, Of::Scope(around)), keys.join(", ")));
         around = scope.parent;
     }
-    name
+    all_names(
+        names(&own.name, Of::State(state as u32)),
+        scopes.into_iter(),
+    )
 }
 
 fn bytes_of(list: &List) -> Result<Vec<u8>> {

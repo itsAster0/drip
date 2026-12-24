@@ -467,6 +467,23 @@ pub struct ScopeState {
     pub first: u32,
 }
 
+/// A name that a `saved`, or a scope with some in it, had in an older release. When the phone has nothing under the new one, the engine
+/// takes what is there under this one. Of two for the same, the one that comes first counts.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Was {
+    pub of: Of,
+    /// Nothing right inside the same scope has it now.
+    pub name: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Of {
+    /// A kind of scope.
+    Scope(u16),
+    /// A `saved`, as an index in [`Module::states`].
+    State(u32),
+}
+
 /// A type as the language has it, for what is saved.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Shape {
@@ -588,6 +605,7 @@ pub struct Module {
     pub sources: Vec<Source>,
     /// The functions of each `Together`. At least one, and the first result of each is a `Bool` that says whether it failed.
     pub groups: Vec<Vec<u32>>,
+    pub was: Vec<Was>,
     pub ints: Vec<i64>,
     pub nums: Vec<f64>,
     pub texts: Vec<String>,

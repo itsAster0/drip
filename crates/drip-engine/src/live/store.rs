@@ -3,7 +3,7 @@
 //! A state has an entry in the file for itself, and one for each record in it. So a change of one field writes one record.
 
 use super::notes::Quick;
-use super::room::Room;
+use super::room::{Parts, Room, key_of, scopes_in, value_of};
 pub(super) use super::shape::put;
 use super::shape::{Defaults, Entries, Fetched, Reader, Shapes, Writer, put_number};
 use crate::saved::{self, Bytes, Changes, Saved};
@@ -24,6 +24,24 @@ pub struct Marked {
     pub private: bool,
     /// The places of the states that its first values come from.
     pub from: Vec<usize>,
+    /// Its names in older releases, the last one first.
+    pub was: Vec<String>,
+}
+
+/// What the module says of all that is saved.
+pub struct AllMarked {
+    /// In the order of the states. Nothing for one that isn't saved.
+    pub states: Vec<Option<Marked>>,
+    /// The names in older releases of each kind of scope.
+    pub scopes: Vec<Vec<String>>,
+}
+
+/// A kind of scope.
+struct Kind {
+    name: Bytes,
+    parent: u32,
+    /// As in [`Marked`]
+    was: Vec<Bytes>,
 }
 
 struct Known {
@@ -38,6 +56,7 @@ struct Known {
     described: Vec<u8>,
     /// The `first` of each `saved` that its first values come from.
     from: Vec<u32>,
+    was: Vec<Bytes>,
     /// For a state of a source: the name of its value, and how many places after that one it is.
     source: Option<(Bytes, u32)>,
 }
@@ -74,8 +93,7 @@ struct Open {
 
 pub struct Store {
     pub saved: Saved,
-    /// The name of each kind of scope
-    kinds: BTreeMap<u32, Bytes>,
+    kinds: BTreeMap<u32, Kind>,
     /// Each `saved` by its `first`
     states: BTreeMap<u32, Rc<Known>>,
     /// The kind of each scope, and what the keys of its values start with
@@ -122,21 +140,26 @@ impl Store {
         }
     }
 
-    /// `saved` has what the module says of each state that is one.
     pub fn learn(
         &mut self,
         version: u64,
         code: &Code,
-        saved: &[Option<Marked>],
+        saved: &AllMarked,
         shapes: Shapes,
         vm: &impl Interpreter,
     ) {
         let bytes = |name| Bytes::from(vm.text(name).as_bytes());
         let shapes = Rc::new(shapes);
-        for kind in &code.kinds {
-            self.kinds.insert(kind.kind, bytes(kind.name));
+        let all = |names: &[String]| names.iter().map(|it| it.as_bytes().into()).collect();
+        for (kind, was) in code.kinds.iter().zip(&saved.scopes) {
+            let new = Kind {
+                name: bytes(kind.name),
+                parent: kind.parent,
+                was: all(was),
+            };
+            self.kinds.insert(kind.kind, new);
         }
-        for (&state, marked) in code.states.iter().zip(saved) {
+        for (&state, marked) in code.states.iter().zip(&saved.states) {
             let same = |old: &State| (old.kind, old.name) == (state.kind, state.name);
             self.states.retain(|_, old| !same(&old.state));
             let Some(marked) = marked else {
@@ -171,6 +194,7 @@ impl Store {
                     .iter()
                     .map(|&at| code.states[at].first)
                     .collect(),
+                was: all(&marked.was),
                 source,
                 private,
             };
@@ -185,7 +209,7 @@ impl Store {
     /// What the keys of a scope with this key start with.
     fn path(&self, parent: u64, kind: u32, key: &[Value]) -> Vec<u8> {
         let mut path = Vec::new();
-        if let Some(name) = self.kinds.get(&kind) {
+        if let Some(Kind { name, .. }) = self.kinds.get(&kind) {
             path.clone_from(&self.scopes[&parent].1);
             path.push(1);
             put(&mut path, name);
@@ -229,14 +253,99 @@ impl Store {
     }
 
     fn key(&self, scope: u64, known: &Known) -> Vec<u8> {
-        self.key_with(scope, &known.name)
+        key_of(&self.scopes[&scope].1, &known.name)
     }
 
-    fn key_with(&self, scope: u64, name: &[u8]) -> Vec<u8> {
-        let mut key = self.scopes[&scope].1.clone();
-        key.push(0);
-        put(&mut key, name);
-        key
+    /// The same under each name that a scope around it had.
+    fn older(&self, kind: u32, path: &[u8]) -> Vec<Vec<u8>> {
+        let mut around = self.around(kind);
+        if around.iter().all(|kind| kind.was.is_empty()) {
+            return vec![];
+        }
+        around.reverse();
+        let (scopes, _) = scopes_in(path).expect("it was made from them");
+        let mut all = vec![vec![]];
+        for (kind, scope) in around.iter().zip(scopes) {
+            let mut next = vec![];
+            for before in &all {
+                for name in std::iter::once(&kind.name).chain(&kind.was) {
+                    let mut path: Vec<u8> = before.clone();
+                    path.push(1);
+                    put(&mut path, name);
+                    path.extend(scope.key);
+                    next.push(path);
+                }
+            }
+            all = next;
+        }
+        // As it's now.
+        all.remove(0);
+        all
+    }
+
+    /// This kind of scope and those around it.
+    fn around(&self, mut kind: u32) -> Vec<&Kind> {
+        let mut all = vec![];
+        while let Some(it) = self.kinds.get(&kind) {
+            kind = it.parent;
+            all.push(it);
+        }
+        all
+    }
+
+    /// Whether the files have this one, with what changes just now.
+    fn there(&self, key: &[u8]) -> bool {
+        match self.changes.get(key) {
+            Some(change) => change.is_some(),
+            None => self.saved.get(key).is_some(),
+        }
+    }
+
+    /// The path and the name that the files have a state under. Those from before only when they have nothing under the new ones, and
+    /// all states of a source together, by where its value is.
+    fn found(&self, scope: u64, known: &Known) -> (Vec<u8>, Bytes) {
+        let (kind, path) = &self.scopes[&scope];
+        let now = (path.clone(), known.name.clone());
+        let has = |path: &[u8], name: &[u8]| self.there(&key_of(path, value_of(name)));
+        if has(path, &known.name) || self.there(&key_of(path, &known.name)) {
+            return now;
+        }
+        let older = self.older(*kind, path);
+        for path in std::iter::once(path).chain(&older) {
+            for name in std::iter::once(&known.name).chain(&known.was) {
+                if has(path, name) {
+                    return (path.clone(), name.clone());
+                }
+            }
+        }
+        now
+    }
+
+    fn found_key(&self, scope: u64, known: &Known) -> Vec<u8> {
+        let (path, name) = self.found(scope, known);
+        key_of(&path, &name)
+    }
+
+    /// For the key of a value under a name from before: that of the same value now. Nothing when no `was` has that name.
+    pub(super) fn now(&self, old: &Parts) -> Option<Vec<u8>> {
+        let is = |old: &[u8], now: &[u8], was: &[Bytes]| {
+            old == value_of(now) || was.iter().any(|it| old == value_of(it))
+        };
+        let known = self.states.values().find(|known| {
+            let around = self.around(known.state.kind);
+            let mut scopes = around.iter().zip(old.scopes.iter().rev());
+            is(value_of(old.name), &known.name, &known.was)
+                && around.len() == old.scopes.len()
+                && scopes.all(|(kind, scope)| is(scope.name, &kind.name, &kind.was))
+        })?;
+        let mut path = vec![];
+        let around = self.around(known.state.kind);
+        for (kind, scope) in around.iter().rev().zip(&old.scopes) {
+            path.push(1);
+            put(&mut path, &kind.name);
+            path.extend(scope.key);
+        }
+        Some(key_of(&path, value_of(&known.name)))
     }
 
     /// What the keys of the value of a source start with, when it's saved.
@@ -278,7 +387,7 @@ impl Store {
     /// The functions for fields that the files may not have, and their version.
     pub fn missing(&self, scope: u64, first: u32) -> Option<(u64, HashSet<u32>)> {
         let known = &self.states[&first];
-        let key = self.key(scope, known);
+        let key = self.found_key(scope, known);
         let itself = match self.changes.get(&*key) {
             Some(change) => &change.as_ref()?.bytes,
             None => self.saved.get(&key)?,
@@ -290,7 +399,7 @@ impl Store {
     /// Reads a state for `fetched`. When the files have it and it doesn't fit, gives its name.
     pub fn fetch(&mut self, scope: u64, first: u32, defaults: &Defaults) -> Result<(), u32> {
         let known = &self.states[&first];
-        let entries = self.entries(&self.key(scope, known));
+        let entries = self.entries(&self.found_key(scope, known));
         let Some((ITSELF, itself)) = entries.first() else {
             return Ok(());
         };
@@ -313,13 +422,7 @@ impl Store {
         let mut scopes = self.scopes.iter();
         let around =
             scopes.find(|(_, (kind, keys))| *kind == known.state.kind && path.starts_with(keys));
-        around.is_some_and(|(&scope, _)| {
-            let key = self.key(scope, known);
-            match self.changes.get(&*key) {
-                Some(change) => change.is_some(),
-                None => self.saved.get(&key).is_some(),
-            }
-        })
+        around.is_some_and(|(&scope, _)| self.there(&self.found_key(scope, known)))
     }
 
     /// The scope has its values. From here on this knows which records are in them.
@@ -330,10 +433,12 @@ impl Store {
             let order = order.unwrap_or_default();
             let highest = order.iter().map(|entry| entry.0).max();
             // What the user set is still theirs after a restart, and the file says which that is.
-            let fetched = known.source.as_ref().is_some_and(|(value, _)| {
-                let kept = self.saved.find(&self.key_with(scope, value));
+            let (path, name) = self.found(scope, &known);
+            let found = key_of(&path, &name);
+            let fetched = known.source.is_some() && {
+                let kept = self.saved.find(&key_of(&path, value_of(&name)));
                 kept.is_none_or(|it| it.1)
-            });
+            };
             let mut open = Open {
                 key: self.key(scope, &known),
                 known,
@@ -364,6 +469,12 @@ impl Store {
                 open.apart = Some(open.image(scope, vm).unwrap_or_default());
             }
             open.changed.clear();
+            // It gets its new name at once, and the old one stays: a release from before can come back.
+            if found != open.key && !order.is_empty() {
+                open.apart = Some(BTreeMap::new());
+                open.changed.push(ITSELF);
+                open.set = true;
+            }
             // What the user set under another name belongs to this one from now on. So the old one can go in a later release.
             let path = &self.scopes[&scope].1;
             let new = !self.has(path, first);
@@ -372,7 +483,7 @@ impl Store {
                 open.set = true;
             }
             // An older release may have written it another way. The bytes stay the same, so that it can still read them.
-            for (key, bytes) in self.saved.under(&open.key) {
+            for (key, bytes) in self.saved.under(&found) {
                 let unsealed = open.known.private && !self.saved.is_private(key);
                 if unsealed || !open.fetched && self.saved.is_fetched(key) {
                     let change = self.changes.entry(key.clone());
@@ -486,10 +597,13 @@ impl Store {
     /// Removes all that is saved for this key. What the event does after this is saved again.
     pub fn forget(&mut self, parent: u64, kind: u32, key: &[Value]) {
         let path = self.path(parent, kind, key);
-        self.open.retain(|_, open| !open.key.starts_with(&path));
-        self.changes.retain(|key, _| !key.starts_with(&path));
-        remove(&self.saved, &path, &mut self.changes);
-        self.forgotten.push(path);
+        let older = self.older(kind, &path);
+        for path in std::iter::once(path).chain(older) {
+            self.open.retain(|_, open| !open.key.starts_with(&path));
+            self.changes.retain(|key, _| !key.starts_with(&path));
+            remove(&self.saved, &path, &mut self.changes);
+            self.forgotten.push(path);
+        }
     }
 
     /// Everything since the last time is saved together, or nothing but what was forgotten. `shown` gives the [`answer`](Self::answer)s

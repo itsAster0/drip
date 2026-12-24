@@ -209,3 +209,38 @@ fn it_stays_when_it_is_no_source_any_more() {
     let mut app = start(&text, &folder, BEGIN, 1 << 20);
     assert_eq!(app.see("names"), "4000");
 }
+
+/// With its time, so nothing is fetched again, and with what the user set in it.
+#[test]
+fn an_answer_goes_along_to_a_new_name() {
+    let folder = Folder::new("renamed");
+    let mut app = start(TEXT, &folder, BEGIN, 1 << 20);
+    fill(&mut app, 2);
+    app.see("feed");
+    app.call("pin");
+    drop(app);
+    let new = TEXT.replace(" feed(page: int)", " posts(page: int)");
+    let new = new.replace("feed(page).value", "posts(page).value");
+    let line = "fetch_feed(page) fresh for 60d";
+    let was = new.replace(line, &format!("{line} was feed"));
+    let mut app = start(&was, &folder, BEGIN + 5 * DAY, 1 << 20);
+    for shown in ["4000 4*", "4000 4"] {
+        assert_eq!(app.see("feed"), shown);
+        let place = app.last_place();
+        app.look(place, "posts", true);
+        app.look(place, "posts", false);
+        app.call("next");
+    }
+    assert_eq!(app.count, 0);
+    drop(app);
+    // The one that the user changed is no answer that can leave, under both names.
+    let mut app = start(&new, &folder, BEGIN + 9 * DAY, SIZE);
+    clean(&mut app);
+    drop(app);
+    let mut app = start(&new, &folder, BEGIN + 9 * DAY, 1 << 20);
+    assert_eq!(app.see("feed"), "4000 4*");
+    app.call("next");
+    assert_eq!(app.see("feed"), "");
+    drop(app);
+    assert_eq!(kept(&folder, 2), [1]);
+}

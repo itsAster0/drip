@@ -17,18 +17,18 @@ mod told;
 mod views;
 
 use crate::saved::{self, Saved};
-use drip_code::Checked;
 pub use drip_code::border::APP;
 use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
 };
 use drip_code::views::{Hears, Held, Told, open_in};
+use drip_code::{Checked, Of};
 use notes::{Last, Notes};
 use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
 use sources::Sources;
 use std::collections::BTreeSet;
-use store::{Marked, Store};
+use store::{AllMarked, Marked, Store};
 use views::Views;
 
 /// What the engine tells the app.
@@ -382,7 +382,7 @@ impl<I: Interpreter> Live<I> {
     /// The app starts. Its first version is 0. Without `saved`, nothing outlives it.
     pub fn new(mut vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
         let shapes = Shapes::new(&module);
-        let saved_states = saved_states(&module);
+        let marked = marked(&module);
         let code = vm.load(0, module);
         let mut live = Live {
             // After the load, so the names of a module have the same numbers as without these.
@@ -400,7 +400,7 @@ impl<I: Interpreter> Live<I> {
             views: Views::new(),
             sources: Sources::new(),
         };
-        live.learn(0, &code, &saved_states, shapes);
+        live.learn(0, &code, &marked, shapes);
         live.sources.learn(&code);
         live.versions.push(Version::new(0, code));
         if !live.open_states(out, APP, 0, 0, 0) {
@@ -528,7 +528,7 @@ impl<I: Interpreter> Live<I> {
         // The number is only taken when the version stays.
         let number = self.next;
         let shapes = Shapes::new(&module);
-        let saved = saved_states(&module);
+        let marked = marked(&module);
         let code = self.vm.load(number, module);
         let new = Version::new(number, code.clone());
         let fits = self.versions.iter().all(|v| v.fits(&new));
@@ -556,7 +556,7 @@ impl<I: Interpreter> Live<I> {
         self.versions.insert(0, new);
         out.say(Out::Loaded { version: number });
         self.tidy(out);
-        self.learn(number, &code, &saved, shapes);
+        self.learn(number, &code, &marked, shapes);
         self.sources.learn(&code);
         let scopes: Vec<u64> = self.scopes.0.iter().map(|s| s.number).collect();
         for &scope in &scopes {
@@ -662,9 +662,9 @@ impl<I: Interpreter> Live<I> {
         self.store.as_mut().map(|store| &mut store.saved)
     }
 
-    fn learn(&mut self, version: u64, code: &Code, saved: &[Option<Marked>], shapes: Shapes) {
+    fn learn(&mut self, version: u64, code: &Code, marked: &AllMarked, shapes: Shapes) {
         if let Some(store) = &mut self.store {
-            store.learn(version, code, saved, shapes, &self.vm);
+            store.learn(version, code, marked, shapes, &self.vm);
         }
     }
 
@@ -696,17 +696,25 @@ impl<I: Interpreter> Live<I> {
     }
 }
 
-fn saved_states(module: &Checked) -> Vec<Option<Marked>> {
-    let states = module.states.iter().enumerate();
-    states
-        .map(|(at, state)| {
-            Some(Marked {
-                shape: state.saved?,
-                private: state.private,
-                from: module.starts_with(at).into_iter().collect(),
-            })
+fn marked(module: &Checked) -> AllMarked {
+    let states = module.states.iter().enumerate().map(|(at, state)| {
+        Some(Marked {
+            shape: state.saved?,
+            private: state.private,
+            from: module.starts_with(at).into_iter().collect(),
+            was: was(module, Of::State(at as u32)),
         })
-        .collect()
+    });
+    let kinds = (1..).take(module.scopes.len());
+    AllMarked {
+        states: states.collect(),
+        scopes: kinds.map(|kind| was(module, Of::Scope(kind))).collect(),
+    }
+}
+
+fn was(module: &Checked, of: Of) -> Vec<String> {
+    let all = module.was.iter().filter(|it| it.of == of);
+    all.map(|it| it.name.clone()).collect()
 }
 
 /// For what runs in no task.

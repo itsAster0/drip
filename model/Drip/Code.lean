@@ -175,6 +175,18 @@ structure Source where
   changed : Array UInt32 := #[]
   deriving Inhabited
 
+/-- What a name from before is of: a kind of scope, or a state by its place in the table -/
+inductive Of where
+  | scope (kind : UInt32)
+  | state (k : UInt32)
+  deriving Inhabited
+
+/-- A name that a `saved`, or a scope, had in an older release -/
+structure Was where
+  of : Of := default
+  name : String := ""
+  deriving Inhabited
+
 structure Module where
   types : Array Ty := #[]
   records : Array Record := #[]
@@ -186,6 +198,8 @@ structure Module where
   sources : Array Source := #[]
   /-- The functions of each `Together` -/
   groups : Array (Array UInt32) := #[]
+  /-- The names from before of what is saved. The interpreter never looks at them. -/
+  was : Array Was := #[]
   ints : Array Int64 := #[]
   nums : Array Float := #[]
   texts : Array String := #[]

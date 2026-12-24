@@ -460,8 +460,8 @@ fn a_saved_value_that_is_gone_stops_the_release() {
     project.write("app.drip", &renamed);
     let why = "\
 saved `app.weekly` is gone, so people lose what they have in it. In release 1 it was `[app.Id]`
-  `app.per_week` is new and has the same type. If it is the old one, give it the name, file and scope that it had
-  Fix: write it again. A plain `saved` with a new name can start with it, as `drip guide state` shows. Or if all of it may go, add this line to `release/gone`: app.weekly
+  `app.per_week` is new and has the same type. If it is the old one, write `was weekly` at the end of its line
+  Fix: write it again. Or if all of it may go, add this line to `release/gone`: app.weekly
 ";
     assert_eq!(project.refused(), why);
     // Of another account, or of none.
@@ -539,16 +539,94 @@ fn a_saved_value_with_a_new_name_says_when_the_old_one_can_go() {
         .replace("= pins", ": [int] = []");
     project.write("app.drip", &new);
     let why = "\
-saved `app.pins in app.Account(text)` is gone. `app.marks in app.Account(text)` starts with it since release 2, so who has opened that release or a later one, with this scope open, has the value there. Who comes from an older one loses it
-  Fix: write it again for as long as people may have a release before 2. After that, add this line to `release/gone`: app.pins in app.Account(text)
-saved `app.weekly` is gone. `app.show_week` starts with it since release 2, so who has opened that release or a later one has the value there. Who comes from an older one loses it
-  Fix: write it again for as long as people may have a release before 2. After that, add this line to `release/gone`: app.weekly
+saved `app.pins in app.Account(text)` is gone. `app.marks in app.Account(text)` has its value since release 2, so who has opened that release or a later one, with this scope open, has the value there. Who comes from an older one loses it
+  Fix: write it again, or name it in a `was`, for as long as people may have a release before 2. After that, add this line to `release/gone`: app.pins in app.Account(text)
+saved `app.weekly` is gone. `app.show_week` has its value since release 2, so who has opened that release or a later one has the value there. Who comes from an older one loses it
+  Fix: write it again, or name it in a `was`, for as long as people may have a release before 2. After that, add this line to `release/gone`: app.weekly
 ";
     assert_eq!(project.refused(), why);
     project.write(
         "release/gone",
         "app.pins in app.Account(text)\napp.weekly\n",
     );
+    project.release();
+}
+
+/// The old line goes at once, and the release says so when a phone would lose something.
+#[test]
+fn a_release_takes_a_value_along_to_its_new_name() {
+    let project = Project::new("was");
+    let script = |head: &str, saved: &str, scope: &str| {
+        format!(
+            "{head}saved {saved}\nscope {scope} {{ saved pins: [int] = [] }}\n\
+             fn main() {{\n  Account.open(\"a\").pins = [1]\n  a = 1\n}}\n"
+        )
+    };
+    let user = |saved: &str| {
+        let text = script("", saved, "User(key id: text)");
+        text.replace("Account", "User")
+    };
+    let account =
+        |saved: &str, was: &str| script("", saved, &format!("Account(key id: text){was}"));
+    project.write("app.drip", &user("a = 0"));
+    project.release();
+    let named = |text: String, name: &str| text.replace("  a = 1", &format!("  {name} = 1"));
+
+    // The new names, without a word about the old ones.
+    project.write("app.drip", &named(account("b = 0", ""), "b"));
+    let why = project.refused();
+    for says in [
+        "`app.b` is new and has the same type. If it is the old one, write `was a` at the end of its line",
+        "`app.pins in app.Account(text)` is new and has the same type. If it is the old one, write `was User` before the `{` of `app.Account`",
+    ] {
+        assert!(why.contains(says), "{why}");
+    }
+    project.write("app.drip", &named(account("b = 0 was a", " was User"), "b"));
+    assert!(project.release().contains("Release 2"));
+    project.write("app.drip", &named(account("b = 0 was a", " was User"), "b"));
+    assert!(project.release().contains("Nothing has changed"));
+
+    // Of another type it's no new name.
+    project.write(
+        "app.drip",
+        &named(account("b = false was a", " was User"), "b").replace("= 1\n}", "= true\n}"),
+    );
+    let why = project.refused();
+    assert!(
+        why.contains("saved app.a: it has another type, unlike in release 2. `was` takes"),
+        "{why}"
+    );
+
+    // Once more, but somebody can still have the first one.
+    project.write("app.drip", &named(account("c = 0 was b", " was User"), "c"));
+    let why = project.refused();
+    let says = "saved `app.a` is gone. `app.b` has its value since release 2";
+    assert!(
+        why.starts_with(says) && why.matches("Fix").count() == 1,
+        "{why}"
+    );
+    project.write(
+        "app.drip",
+        &named(account("c = 0 was a, b", " was User"), "c"),
+    );
+    let says = "saved `app.c` was `app.b` after it was `app.a`, so";
+    let why = project.refused();
+    assert!(
+        why.starts_with(says) && why.matches("Fix").count() == 1,
+        "{why}"
+    );
+    project.write(
+        "app.drip",
+        &named(account("c = 0 was b, a", " was User"), "c"),
+    );
+    assert!(project.release().contains("Release 3"));
+
+    // And when nobody has them any more.
+    project.write("app.drip", &named(account("c = 0", ""), "c"));
+    let why = project.refused();
+    assert_eq!(why.matches("is gone").count(), 3, "{why}");
+    assert!(why.contains("saved `app.pins in app.User(text)` is gone. `app.pins in app.Account(text)` has its value since release 2"), "{why}");
+    project.write("release/gone", "app.a\napp.b\napp.pins in app.User(text)\n");
     project.release();
 }
 
@@ -690,6 +768,54 @@ fn what_is_gone_leaves_the_phone_when_nothing_can_need_it() {
     assert_eq!(project.use_app(2, names), [0, 1, 0, 0, 1]);
 }
 
+/// An old name goes by the same rule. One in a scope that hasn't opened yet stays, because its value isn't under the new name.
+#[test]
+fn an_old_name_leaves_the_phone_once_its_value_has_the_new_one() {
+    let project = Project::new("old-names");
+    let of_b = "  let other = Account.open(\"b\")\n  other.dark = true\n";
+    let first = WEEK.replace("  let account =", &format!("{of_b}  let account ="));
+    project.write("app.drip", &first);
+    project.release();
+    let names = [
+        "app.weekly",
+        "app.marks",
+        "app.dark",
+        "app.per_week",
+        "app.stars",
+    ];
+    assert_eq!(project.use_app(1, names), [1, 2, 2, 0, 0]);
+
+    let mut new = WEEK.to_string();
+    for (from, to) in [
+        ("saved weekly = 1\n", "saved per_week = 1 was weekly\n"),
+        ("  weekly += 1\n", "  per_week += 1\n"),
+        (
+            "marks(course: int): [Course] = fetch_all()",
+            "stars(course: int): [Course] = fetch_all() was marks",
+        ),
+        (
+            "  marks(1).value = [one]\n",
+            "  if stars(1).value.len != 1 { stars(2).value = [one] }\n",
+        ),
+        ("dark = false", "night = false was dark"),
+        ("account.dark = true", "account.night = !account.night"),
+    ] {
+        assert!(new.contains(from), "{from}");
+        new = new.replace(from, to);
+    }
+    project.write("app.drip", &new);
+    assert!(project.release().contains("Over the air"));
+    // This start only looks for the update. The next one has both, for the release inside the app.
+    project.use_app(1, names);
+    for _ in 0..2 {
+        assert_eq!(project.use_app(1, names), [1, 2, 2, 1, 2]);
+    }
+    // With a new app from the store nothing goes back to that one.
+    project.write("plugins/http_android/native/Http.kt", "class Http2");
+    project.release();
+    assert_eq!(project.use_app(2, names), [0, 0, 1, 1, 2]);
+}
+
 /// No fetch gives `pinned`, so nothing could bring it back.
 #[test]
 fn what_the_app_set_in_a_source_stops_the_release_too() {
@@ -707,19 +833,22 @@ fn what_the_app_set_in_a_source_stops_the_release_too() {
     let names: Vec<&str> = saved.keys().map(|it| &**it).collect();
     assert_eq!(names, ["app.courses", "app.marks in app.marks(int)"]);
 
-    let gone = |name: &str, new: Option<&str>| {
-        let same = new.map(|new| {
-            format!("  `{new}` is new and has the same type. If it is the old one, give it the name, file and scope that it had\n")
+    let gone = |name: &str, new: Option<(&str, &str)>| {
+        let same = new.map(|(new, fix)| {
+            format!("  `{new}` is new and has the same type. If it is the old one, {fix}\n")
         });
         format!(
             "saved `{name}` is gone, so people lose what they have in it. In release 1 it was `[app.Course]`\n{}  \
-             Fix: write it again. A plain `saved` with a new name can start with it, as `drip guide state` shows. Or if all of it may go, add this line to `release/gone`: {name}\n",
+             Fix: write it again. Or if all of it may go, add this line to `release/gone`: {name}\n",
             same.unwrap_or_default()
         )
     };
     let renamed = [("courses", "lessons")];
     change(&renamed);
-    let why = gone("app.courses", Some("app.lessons"));
+    let why = gone(
+        "app.courses",
+        Some(("app.lessons", "write `was courses` at the end of its line")),
+    );
     assert_eq!(project.refused(), why);
     // Not on the phone any more.
     change(&[("saved source courses", "source courses")]);
@@ -729,7 +858,8 @@ fn what_the_app_set_in_a_source_stops_the_release_too() {
         ("marks(course: int)", "marks(course: text)"),
         ("marks(1)", "marks(\"1\")"),
     ]);
-    let why = gone(names[1], Some("app.marks in app.marks(text)"));
+    let fix = "give it the name, file and scope that it had";
+    let why = gone(names[1], Some(("app.marks in app.marks(text)", fix)));
     assert_eq!(project.refused(), why);
     // Then the old value can't be read, and with it goes what is pinned.
     change(&[("name: text", "name: [text]"), ("name: one", "name: [one]")]);

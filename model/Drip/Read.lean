@@ -91,6 +91,12 @@ def is : Read Is := do
       name := ← text, values := ← list (return { shape := ← u16, slots := ← list u8 }) }))
   | _ => failure
 
+def of : Read Of := do
+  match ← u8 with
+  | 0 => return .scope (← u32)
+  | 1 => return .state (← u32)
+  | _ => failure
+
 def func : Read Func :=
   return {
     inputs := ← u8, pauses := ← flag, sets := ← flag, inside := ← flag
@@ -115,6 +121,7 @@ def module : Read Module := do
       fetch := ← u32, value := ← u32, updated := ← u32, old := ← u32, loading := ← u32, error := ← u32
       fresh := ← u32, keep := ← u32, changed := ← list u32 })
     groups := ← list (list u32)
+    was := ← list (return { of := ← of, name := ← text })
     ints := ← list (return (← u64).toInt64)
     nums := ← list (return Float.ofBits (← u64))
     texts := ← list text

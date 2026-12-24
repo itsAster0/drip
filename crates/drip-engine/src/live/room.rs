@@ -44,43 +44,58 @@ fn name_in(key: &[u8]) -> Option<(usize, &[u8], usize)> {
     Some((parts.before, parts.name, parts.end))
 }
 
-struct Parts<'a> {
-    /// The name of each scope, and the kinds of the parts of its key.
-    scopes: Vec<(&'a [u8], Vec<u8>)>,
+pub(super) struct Parts<'a> {
+    pub scopes: Vec<Scope<'a>>,
     before: usize,
-    name: &'a [u8],
+    pub name: &'a [u8],
     end: usize,
 }
 
-fn parts_of(key: &[u8]) -> Option<Parts<'_>> {
+/// One of the scopes around a `saved`, from the outermost.
+pub(super) struct Scope<'a> {
+    pub name: &'a [u8],
+    /// The bytes of its key, and the kind of each part.
+    pub key: &'a [u8],
+    kinds: Vec<u8>,
+}
+
+fn number(key: &[u8], at: &mut usize) -> Option<usize> {
+    let bytes = key.get(*at..*at + 4)?;
+    *at += 4;
+    Some(u32::from_le_bytes(bytes.try_into().ok()?) as usize)
+}
+
+/// The scopes at the start of a key, and where they end.
+pub(super) fn scopes_in(key: &[u8]) -> Option<(Vec<Scope<'_>>, usize)> {
     let mut at = 0;
-    let number = |at: &mut usize| {
-        let bytes = key.get(*at..*at + 4)?;
-        *at += 4;
-        Some(u32::from_le_bytes(bytes.try_into().ok()?) as usize)
-    };
     let mut scopes = vec![];
-    while *key.get(at)? == 1 {
+    while key.get(at) == Some(&1) {
         at += 1;
-        let size = number(&mut at)?;
+        let size = number(key, &mut at)?;
         let name = key.get(at..at + size)?;
         at += size;
+        let start = at;
         let mut kinds = vec![];
-        for _ in 0..number(&mut at)? {
+        for _ in 0..number(key, &mut at)? {
             let kind = *key.get(at)?;
             kinds.push(kind);
             at += 1;
             at += match kind {
                 0 => 8,
                 1 => 1,
-                _ => number(&mut at)?,
+                _ => number(key, &mut at)?,
             };
         }
-        scopes.push((name, kinds));
+        let key = key.get(start..at)?;
+        scopes.push(Scope { name, key, kinds });
     }
-    let before = at;
-    at += 1;
-    let size = number(&mut at)?;
+    Some((scopes, at))
+}
+
+fn parts_of(key: &[u8]) -> Option<Parts<'_>> {
+    let (scopes, before) = scopes_in(key)?;
+    let mut at = before + 1;
+    let size = number(key, &mut at)?;
     let name = key.get(at..at + size)?;
     let end = at + size;
     Some(Parts {
@@ -95,18 +110,19 @@ fn parts_of(key: &[u8]) -> Option<Parts<'_>> {
 fn whole_name(parts: &Parts) -> String {
     let text = String::from_utf8_lossy;
     let mut name = text(value_of(parts.name)).into_owned();
-    for (scope, kinds) in parts.scopes.iter().rev() {
-        let kinds = kinds
+    for scope in parts.scopes.iter().rev() {
+        let kinds = scope
+            .kinds
             .iter()
             .map(|kind| ["int", "bool"].get(usize::from(*kind)).unwrap_or(&"text"));
         let kinds: Vec<&str> = kinds.copied().collect();
-        name += &format!(" in {}({})", text(scope), kinds.join(", "));
+        name += &format!(" in {}({})", text(scope.name), kinds.join(", "));
     }
     name
 }
 
 /// The name of the value of the source that a state belongs to.
-fn value_of(name: &[u8]) -> &[u8] {
+pub(super) fn value_of(name: &[u8]) -> &[u8] {
     name.split(|&byte| byte == b' ').next().unwrap_or(name)
 }
 
@@ -116,7 +132,7 @@ fn end_of(key: &[u8]) -> Vec<u8> {
 }
 
 /// The start of the keys of a `saved` with this name.
-fn key_of(before: &[u8], name: &[u8]) -> Vec<u8> {
+pub(super) fn key_of(before: &[u8], name: &[u8]) -> Vec<u8> {
     let mut key = before.to_vec();
     key.push(0);
     put(&mut key, name);
@@ -184,7 +200,15 @@ impl Store {
                 continue;
             };
             let start = &key[..parts.end];
-            if names.contains(&whole_name(&parts)) {
+            // A value that has another name now may go once it's there under that one. The others wait until their scope opens.
+            let may_go = || {
+                let now = self.now(&parts);
+                now.is_none_or(|now| {
+                    now != key_of(&key[..parts.before], value_of(parts.name))
+                        && self.saved.get(&now).is_some()
+                })
+            };
+            if names.contains(&whole_name(&parts)) && may_go() {
                 changes.extend(self.saved.under(start).map(|(key, _)| (key.clone(), None)));
             }
             after = end_of(start);

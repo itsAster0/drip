@@ -56,16 +56,60 @@ pub fn lost<'a>(
         shown(ty)
     );
     for new in same {
-        text += &format!(
-            "  `{new}` is new and has the same type. If it is the old one, give it the name, file and scope that it had\n"
-        );
+        let fix = match was(name, new) {
+            Some(fix) => format!("If it is the old one, {fix}"),
+            None => {
+                "If it is the old one, give it the name, file and scope that it had".to_string()
+            }
+        };
+        text += &format!("  `{new}` is new and has the same type. {fix}\n");
     }
     text + &format!(
-        "  Fix: write it again. A plain `saved` with a new name can start with it, as `drip guide state` shows. Or if all of it may go, add this line to `release/gone`: {name}"
+        "  Fix: write it again. Or if all of it may go, add this line to `release/gone`: {name}"
     )
 }
 
-/// `new` started with `name` in the release `since`.
+/// How the source says that a value has another name now. Nothing when that isn't enough, as for one that was in another kind of scope.
+fn was(old: &str, new: &str) -> Option<String> {
+    let parts = |name: &str| -> Vec<(String, String)> {
+        let parts = name.split(" in ");
+        let parts = parts.map(|part| part.split_once('(').unwrap_or((part, "")));
+        parts.map(|(a, b)| (a.into(), b.into())).collect()
+    };
+    let (old, new) = (parts(old), parts(new));
+    if old.len() != new.len() {
+        return None;
+    }
+    let mut other = old.iter().zip(&new).filter(|(old, new)| old != new);
+    let ((old_name, old_keys), (new_name, new_keys)) = other.next()?;
+    // The inputs of a source are a scope with its name, which goes along.
+    let is_source = *old_name == old[0].0 && *new_name == new[0].0;
+    let rest =
+        other.filter(|(a, b)| !(is_source && a.0 == *old_name && b.0 == *new_name && a.1 == b.1));
+    if old_keys != new_keys || rest.count() > 0 {
+        return None;
+    }
+    let file = |name: &str| name.split('.').next().map(str::to_string);
+    let shown = if file(old_name) == file(new_name) {
+        old_name.split_once('.').map_or(&**old_name, |it| it.1)
+    } else {
+        old_name
+    };
+    Some(if is_source {
+        format!("write `was {shown}` at the end of its line")
+    } else {
+        format!("write `was {shown}` before the `{{` of `{new_name}`")
+    })
+}
+
+/// `first` stands before `second` among the names from before.
+pub fn swapped(name: &str, first: &str, second: &str) -> String {
+    format!(
+        "saved `{name}` was `{second}` after it was `{first}`, so a phone that has both would take the older value\n  Fix: write the last name first in the `was`"
+    )
+}
+
+/// `new` started with `name` in the release `since`, or has it as a name from before since then.
 pub fn moved(name: &str, new: &str, since: u64) -> String {
     let open = if new.contains(" in ") {
         ", with this scope open,"
@@ -73,7 +117,7 @@ pub fn moved(name: &str, new: &str, since: u64) -> String {
         ""
     };
     format!(
-        "saved `{name}` is gone. `{new}` starts with it since release {since}, so who has opened that release or a later one{open} has the value there. Who comes from an older one loses it\n  Fix: write it again for as long as people may have a release before {since}. After that, add this line to `release/gone`: {name}"
+        "saved `{name}` is gone. `{new}` has its value since release {since}, so who has opened that release or a later one{open} has the value there. Who comes from an older one loses it\n  Fix: write it again, or name it in a `was`, for as long as people may have a release before {since}. After that, add this line to `release/gone`: {name}"
     )
 }
 

@@ -614,6 +614,13 @@ What is private in a `saved` is sealed by the phone's secure store. The key of i
 scope Account(key token: private text) { saved dark = false }
 --- right
 scope Account(key number: text) { saved token: private text? = nil }
+=== E078 This old name can't be
+`was weekly` takes along what people chose under a name from before. So one value has it, and nothing is called so any more.
+--- wrong
+saved weekly = false
+saved per_week = false was weekly
+--- right
+saved per_week = false was weekly
 === E080 The file doesn't say what it uses
 `needs` at the top shows what a file does with the phone and the network, before anyone reads the rest.
 --- wrong

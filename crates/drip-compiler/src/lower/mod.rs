@@ -144,6 +144,8 @@ pub(crate) struct State {
     pub name: String,
     pub means: String,
     pub scope: Option<Id>,
+    /// The names of a `saved` in older releases.
+    pub was: Vec<String>,
     /// The shape of a `saved`. There once its first values are.
     pub saved: Option<u16>,
     /// The functions for fields that an older release may not have saved.

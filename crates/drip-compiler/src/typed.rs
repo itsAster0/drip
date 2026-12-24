@@ -170,6 +170,8 @@ pub struct Decl {
     pub scope: Option<Id>,
     /// It is written inside `scope`, so there is one for each time the scope is open.
     pub member: bool,
+    /// Of something `saved`, or a scope: the names that the phone may still have it under, as [`App::path`] gives them.
+    pub was: Vec<String>,
     pub kind: DeclKind,
 }
 

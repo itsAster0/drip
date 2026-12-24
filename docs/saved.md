@@ -70,15 +70,43 @@ Each `saved` has entries of its own. So a record that is in two of them is one r
 
 ## A new name
 
-`saved per_week = weekly` gives `weekly` a new name. **When the phone has a value under the old name and none under the new one, it's written
-under the new one at once**, in the same start or when the scope opens. After that the old name isn't needed, and a later release can leave
-it out. `drip release` says [when](release.md#on-the-computer).
+`saved per_week = false was weekly` gives `weekly` a new name, and the old line goes at once. When the phone has nothing under the new name,
+the engine takes what is there under the old one and writes it under the new one, in the same start or when the scope opens. It's a copy.
 
-- It counts for each `saved` whose first values come from another `saved`, also through functions, another `state` or another type:
-  `saved view = if weekly { View.Week } else { View.Day }`. `Module::starts_with` finds that in the instructions, so the module needs nothing new.
+- It works for each `saved` and `saved source`, in a scope too. `scope Account(key id: text) was User { }` is for all that is saved in it. From another
+  file it's `was app.weekly`. With a source go the time when its answer came and what the user set in it.
+- **A value under the new name wins.** Of `was b, a`, the first one that the phone has counts, so the last name comes first.
+- The type fits by the same rules as in an update. One that doesn't fit stays where it is, and the new name begins with its first value.
 - When nobody ever set the old one, nothing is written. So a release can still change what a value begins with.
-- One in a scope is written when that scope opens. An account that wasn't open meanwhile still has only the old name.
-- A value under the new name that no longer fits stays where it is, as always.
+- One in a scope is written when that scope opens, also long after. `Account.forget` removes what is there under the old names too.
+- What is private is sealed under the new name too. If it wasn't private under the old one, that one is sealed as well.
+- **The old value stays for as long as another release on the phone reads it**, because a release can go back by itself. Then
+  [`Live::clean`](release.md#what-is-gone-leaves-the-phone) removes it, but only where the value has its new name.
+- **What the user changed in the new release isn't in the old one after going back**, and the other way round: from then on each has a value of its own.
+  When the new release comes again, it has the one that it had.
+- Until the old one goes, the value takes its space twice, and both count for the [limit](#limits). Going over it is refused, as for any other
+  event, and the next start tries again.
+
+The module has the old names in a list of its own, so an app without `was` has 4 bytes for it and looks nothing up.
+
+Not there: a value that moves into a scope or out of it, or whose scope gets another key. Only the app knows which account it belongs to.
+`was` for a `saved` in a view waits until views can keep one at all.
+
+**A value that is worked out from the old one** starts with it instead, and the old line stays: `saved view = if weekly { View.Week } else { View.Day }`.
+When the phone has a value under the old name and none under the new one, the first start writes it there. So the old line can go in a later
+release, and `drip release` says [when](release.md#on-the-computer).
+
+- It counts for each `saved` whose first values come from another `saved`, also through functions or another `state`.
+  `Module::starts_with` finds that in the instructions.
+- An account that wasn't open meanwhile still has only the old name. `was` has no such gap.
+
+| Decision | Reason |
+|---|---|
+| `was` stands at the end, after the value | The rest of the line is already what it will be without it, and taking it out later changes nothing else. A [rule for another type](later.md) can go there too |
+| It's a word only there | `was` stays free as a name |
+| Copied, not moved | The release before finds its value |
+| Copied at once, not with the next change | A later release can do without the old name after one start |
+| `was` on the scope, not on each value in it | One word is enough for all of them, and none is forgotten |
 
 ## What is private
 
