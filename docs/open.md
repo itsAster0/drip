@@ -15,6 +15,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 | F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins | After version 1 |
 | G | [Kernels](#kernels): one kind of function for tracks, shaders and hard motion | Yes. Tracks come first | Tracks in **version 1**, the rest after it |
 | H | Native views and effects | Being built, see step 10 of the [plan](plan.md#10-plugins-and-updates) | **Version 1** |
+| I | [More from native views](#more-from-native-views): a size of its own, and pins on a map | Designed | After version 1, once a plugin needs it |
 | | [Calls with a dot](#calls-with-a-dot) | Yes | **Built**, see the [spec](spec.md#calls-with-a-dot) |
 | | `.AtRisk(n) if n > 10 => ..` in a `match` | Yes, as decided [before](plan.md#decisions-still-needed) | **Built**, with `.Page(0)` and `if let .AtRisk(n) = ..` |
 | | Abilities of one's own | No, until a real case needs them | |
@@ -172,6 +173,60 @@ A plugin can warn about how its own functions, types and parts are used, with a 
   and a plugin could complain about what isn't its business.
 - It can warn but never stop a build, and an app can turn off a code.
 - The example, an address with `http:`, needs none of it: `needs` allows only https already.
+
+## More from native views
+
+A native view gets values, functions and [other views](native.md#views-inside-a-native-view). Two things are missing. Both are only designed.
+
+### A size of its own
+
+A web page or a chart knows how tall it is at a width, and Drip doesn't. Today a script has to say a height.
+
+```
+class Page(app: App) : PageView, Sized {
+    override fun show(html: String) { ..  sizes.tall(at = width, is = 1840) }
+}
+```
+
+| Decision | Reason |
+|---|---|
+| **The plugin says its height, and the engine never asks** | Android measures views only on its main thread, and layout runs on the engine's. In a fast fling the main thread waits for the engine, so an engine that waits for it too would stop both |
+| It says it for one width, in pixels. One for another width than the part has now does nothing | The part can have become wider on the way, as when the phone is turned |
+| Until then the part has the last height that it had at this width, and at first the `height` of its look or none | After a second visit nothing jumps. In a list a row that grows moves only what is below it |
+| A `height` that a script writes always counts | The rule for every part |
+| It goes the way of `pictured`, by which a picture tells its size: one event more, and no other wire | The engine knows already what to do with a size that comes late |
+| After three new heights for the same width and the same values, the engine keeps the last one and tells the developer | A page that asks how tall it is and then grows would lay out the screen in each frame |
+| Not together with a block | With one, the size comes from the content. Two owners of one size would never agree |
+
+Only a class with `Sized` gets `sizes`, and `drip native` writes nothing new. The list of a release has a mark for it, so `if has` works as before.
+
+### Many children that a native view places
+
+Pins on a map: each one is a small Drip view, and only the map knows where 12.97 north is.
+
+```
+phone("Map", centre: centre) {
+  for shop in shops { pin(shop.id, at: shop.place) { badge(shop.name) } }
+}
+
+class Map(app: App) : MapView {
+    override fun pin(key: Long, at: Spot, view: View) { .. }
+    override fun gone(key: Long) { .. }
+}
+```
+
+| Decision | Reason |
+|---|---|
+| Each child is laid out alone and is as large as its content. Then the plugin gets it with its values, `at` here | So a new pin changes no other one, and nothing has to know where it is |
+| The plugin only moves it. It never sets its size | Moving 100 views in a frame needs no layout and no engine |
+| A key says which child is which, as in `for` | A pin that stays keeps its state and its motion |
+| **The plugin says which places it shows, and only what is there gets drawn.** Scripts give the pins as a list, not as a loop that runs through all | 10,000 shops with 20 of them on the screen should cost as much as 20. It's what a `list` does with its rows |
+| A screen reader goes through them in the order of the script | The order on a map changes with each move |
+| Fingers follow the rule of a block: the innermost goes first | One rule for both |
+
+- **What to do until then:** give the map a list of values, with an `Image` for each pin, and let it draw them. For hundreds of pins that stays the better way.
+- **What has to be found out first:** how much later than its map a pin moves when both are drawn by different parts of Android, and whether anybody misses it. A map plugin that draws
+  on a surface of its own is a frame ahead of the views above it.
 
 ## Why no abilities of one's own
 

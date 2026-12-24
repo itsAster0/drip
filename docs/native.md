@@ -227,7 +227,7 @@ class Sheet(app: App) : SheetView {
 | A native view gets values with types and not one text | Every plugin had to write and read a text of its own, and a mistake in it showed on the phone |
 | The inputs of `phone` are declared nowhere | The view around it names their types already. A second list would only repeat them |
 | A function of a native view ends when another one takes its place, and not each time the view is drawn | Whoever holds it now would have to be told each time, also when nothing changed |
-| A plugin gets one view for its whole block | With each child on its own, a plugin would have to keep up with every row that comes and goes. |
+| A plugin gets one view for its whole block | With each child on its own, a plugin would have to keep up with every row that comes and goes. [open.md](open.md#many-children-that-a-native-view-places) has a design for pins on a map |
 | A native view with a block is a part of its own, known when it's made | A part that holds nothing, and any other part, does no work for it |
 | The inner view goes first when both want a drag | So does Drip inside itself. A list in a sheet has to scroll before the sheet closes |
 | The inputs of a native view are in the list of a release | A script over the air would otherwise give a class what its `show` doesn't take |
