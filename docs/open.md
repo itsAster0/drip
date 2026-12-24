@@ -82,6 +82,16 @@ Reading 1,000 records of 8 fields, 141 KB, on a cloud machine. The middle one of
 Half of a pair such as `\ud83d\ude42` without the other one becomes `�`. No text can hold it, and some servers cut a text there: losing half an emoji is
 better than losing the page.
 
+Another name for a field, such as `firstName` or `class`, is written at the field: `first_name: text as "firstName"`.
+
+| Decision | Reason |
+|---|---|
+| No rule such as "`first_name` also reads `firstName`" | Reading could try both, but `encode` has to choose one, and a server drops a name that it doesn't know without a word. Nor does it help with `class`, `type` and `_id`. A server that uses both kinds needs the names at the fields anyway |
+| `as` and a text, after the type | It's how other languages say "under this name", it can hold any name, and it's found with a search for `firstName` |
+| Cases of an `enum` too | A server says `"at_risk"`, and a case in Drip begins with a capital |
+| It's in the `Shape`, as `outside` | So each plugin gets it, such as one for a table or a database. JSON is nothing special in the language |
+| A `saved` keeps the first name | Nobody outside reads it, and `was` is there to rename |
+
 What the language misses, in the order of what it would bring:
 
 | What | What it costs now |
@@ -89,7 +99,6 @@ What the language misses, in the order of what it would bring:
 | A `let` outside of a function that is really worked out once. Today one that is more than a plain value is worked out at each use, against the [spec](spec.md#names) | `decode` took 36 ms in place of 8 until its tables moved into a record. Needs no instruction |
 | A `time` and a `date` from a number or a text, and back | Neither has a JSON. The build says so |
 | A `num` from a text | 60 lines of the plugin, and the last digit can be wrong below 1e-290 |
-| Another name for a field, such as `firstName` | Such a field can't be read, because names in Drip have no capitals |
 
 **Adding names comes later**, for links to a screen, forms from rules and sample data. It uses the same `Shape` and the same way to run. Until then nobody can find a name that isn't
 written in a file.

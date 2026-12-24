@@ -91,6 +91,10 @@ fn back(texts: &[String]) -> Vec<String> {
     gave
 }
 
+/// Two names in `json.drip` that look strange outside.
+const NOTE: &str = "{a} \\\"note\\\" \\\\";
+const FINE: &str = "\"it's \\\"fine\\\"\"";
+
 struct Random(u64);
 
 impl Random {
@@ -244,10 +248,10 @@ impl Writer {
 
     fn standing(&mut self) {
         match self.random.below(3) {
-            0 => self.both("\"Fine\""),
+            0 => self.both(FINE),
             1 => {
                 self.sign("{");
-                self.field("AtRisk");
+                self.field("at_risk");
                 self.sign("[");
                 self.int();
                 self.sign(",");
@@ -284,9 +288,9 @@ impl Writer {
             self.sign(",");
         }
         if self.random.below(3) == 0 {
-            self.plain += "\"note\":\"none\",";
+            self.plain += &format!("\"{NOTE}\":\"none\",");
         } else {
-            self.field("note");
+            self.field(NOTE);
             match self.random.below(2) {
                 0 => self.both("null"),
                 _ => self.text(),
@@ -303,7 +307,7 @@ impl Writer {
         self.unknown();
         self.field("days");
         self.sign("{");
-        let days = ["Monday", "Sunday"];
+        let days = ["monday", "Sunday"];
         let count = self.random.below(3);
         self.parts(count, |it, at| {
             it.field(days[at]);
@@ -323,12 +327,12 @@ impl Writer {
         });
         self.sign("}");
         self.sign(",");
-        self.field("week");
+        self.field("weekLength");
         self.int_within();
         self.sign(",");
         self.field("standing");
         if deep > 3 {
-            self.both("\"Fine\"");
+            self.both(FINE);
         } else {
             self.standing();
         }
@@ -375,8 +379,9 @@ fn values_come_back_the_same() {
 
 /// The names that a type has, and the numbers of the rooms.
 fn is_known(name: &[u8]) -> bool {
-    let all = "id grade count note other days rooms week standing inside Monday Sunday AtRisk In";
-    all.split(' ').any(|it| it.as_bytes() == name) || name.iter().all(u8::is_ascii_digit)
+    let all = "id grade count other days rooms weekLength standing inside monday Sunday at_risk In";
+    let mut all = all.split(' ').chain([NOTE]);
+    all.any(|it| it.as_bytes() == name) || name.iter().all(u8::is_ascii_digit)
 }
 
 /// The rest after one value, when what is before it is right. What stands after a `\\` counts
@@ -508,8 +513,9 @@ fn damaged_texts_are_refused() {
 fn a_mistake_says_where_it_is() {
     let cases = include_str!("json.txt").lines().skip(1);
     let cases: Vec<(&str, &str)> = cases.map(|it| it.split_once(" => ").unwrap()).collect();
-    let mark = "{\"id\":\"a\",\"grade\":1,\"days\":{},\"rooms\":{},\"week\":0,\"standing\":\"Fine\",\"inside\":[]}";
-    let texts: Vec<String> = cases.iter().map(|it| it.0.replace("MARK", mark)).collect();
+    let mark = "{\"id\":\"a\",\"grade\":1,\"days\":{},\"rooms\":{},\"weekLength\":0,\"standing\":FINE,\"inside\":[]}";
+    let mark = mark.replace("FINE", FINE);
+    let texts: Vec<String> = cases.iter().map(|it| it.0.replace("MARK", &mark)).collect();
     let gave = back(&texts);
     let mut wrong = String::new();
     for ((text, want), gave) in cases.iter().zip(&gave) {

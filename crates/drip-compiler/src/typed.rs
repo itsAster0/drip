@@ -288,6 +288,8 @@ pub struct Input {
     pub name: String,
     pub span: Span,
     pub ty: Type,
+    /// What stands after `as` at a field of a type.
+    pub outside: Option<String>,
     pub has_default: bool,
     /// Filled in after all signatures are known.
     pub default: std::cell::OnceCell<Body>,
@@ -298,6 +300,8 @@ pub struct Case {
     /// Without a name of its own, a value has an empty one.
     pub values: Vec<(String, Type)>,
     pub message: Option<String>,
+    /// What stands after `as`.
+    pub outside: Option<String>,
 }
 
 pub struct EffectCall {

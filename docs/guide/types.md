@@ -22,7 +22,7 @@ fn renamed(stop: Stop, name: text) -> Stop {
 ```
 
 - `StopId("a")` makes one and `id.raw` gives the text back. A `StopId` and a `text` can't stand in for each other.
-- `key` names the field that tells records apart. There is one at most and it can't change. `stops.find(id)` looks it up.
+- `key` names the field that tells records apart. There is one at most and it can't change. `stops.find(id)` looks it up. `first_name: text as "firstName"` has the second name in JSON, and so has a case: `AtRisk as "at_risk"`.
 - Fields with a default can be left out. `Stop { id, name }` is short for `Stop { id: id, name: name }`, also after `..stop`. On lines of their own, fields need no commas.
 - In a `match`, `.Failed("")` fits only this value. `if let .Failed(why) = load { }` asks for one case.
 - There is no `any`. A `T?` can't hold another `T?`. When something can be missing in two ways, two `else` in a row are often enough: one for `stops.find(id)`, one for its `note`. When others have to tell the two apart, make an `enum`.

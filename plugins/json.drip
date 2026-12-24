@@ -4,6 +4,7 @@
 ///
 /// - A field that is missing gets its default, and one that can be `nil` needs none. What the type has no field for is skipped.
 /// - A `duration` is a number of milliseconds. A case is a text such as `"Fine"`, and one with values is `{"AtRisk":[2,"late"]}`.
+/// - `first_name: text as "firstName"` is `firstName` there, and `AtRisk as "at_risk"` is `"at_risk"`.
 /// - Half of a pair such as `\ud83d\ude42`, which no text can hold, becomes `\u{fffd}`.
 pub fn decode<T>(from: text) -> T! made by decoder
 
@@ -98,9 +99,10 @@ fn record_reader(shape: Shape, fields: [ShapeField]) -> text {
   lines.push("while more \{")
   lines.push("let name = named(r) else fail")
   for field, i in fields {
-    lines.push("{if i > 0 { "} else " } else { "" }}if name == \"{field.name}\" \{")
+    let name = in_code(field.outside)
+    lines.push("{if i > 0 { "} else " } else { "" }}if name == \"{name}\" \{")
     lines.push(
-      "let one: {field.type} = {reads(shape, field.type)} else err \{ fail(err, \".{field.name}\{err.message}\") }"
+      "let one: {field.type} = {reads(shape, field.type)} else err \{ fail(err, \".{name}\{err.message}\") }"
     )
     lines.push("got_{field.name} = one")
     if needs_mark(shape, field) { lines.push("has_{field.name} = true") }
@@ -112,7 +114,7 @@ fn record_reader(shape: Shape, fields: [ShapeField]) -> text {
   let needed = fields.filter(it => !has_default(it))
   for field in needed {
     if !can_miss(shape, field) {
-      lines.push("let the_{field.name} = got_{field.name} else \{ fail(\".{field.name} is missing\") }")
+      lines.push("let the_{field.name} = got_{field.name} else \{ fail(\".{in_code(field.outside)} is missing\") }")
     }
   }
   let name = shape.name.split("<")[0]
@@ -146,7 +148,7 @@ fn needs_mark(shape: Shape, field: ShapeField) -> bool { can_miss(shape, field) 
 fn enum_reader(shape: Shape, cases: [ShapeCase]) -> text {
   var lines = ["if peek(r) == quote \{", "let name = string(r) else fail"]
   for one in cases {
-    if one.values.len == 0 { lines.push("if name == \"{one.name}\" \{ return .{one.name} }") }
+    if one.values.len == 0 { lines.push("if name == \"{in_code(one.outside)}\" \{ return .{one.name} }") }
   }
   lines.push("fail(\" can't be `\{name}`\")")
   lines.push("}")
@@ -155,16 +157,17 @@ fn enum_reader(shape: Shape, cases: [ShapeCase]) -> text {
   lines.push("let name = named(r) else fail")
   for one in cases {
     if one.values.len == 0 { continue }
-    lines.push("if name == \"{one.name}\" \{")
+    let name = in_code(one.outside)
+    lines.push("if name == \"{name}\" \{")
     for value, i in one.values {
       lines.push(
-        "expects(r, {if i == 0 { "open_list" } else { "comma" }}) else err \{ fail(err, \".{one.name}\{err.message}\") }"
+        "expects(r, {if i == 0 { "open_list" } else { "comma" }}) else err \{ fail(err, \".{name}\{err.message}\") }"
       )
       lines.push(
-        "let a{i}: {value.type} = {reads(shape, value.type)} else err \{ fail(err, \".{one.name}[{i}]\{err.message}\") }"
+        "let a{i}: {value.type} = {reads(shape, value.type)} else err \{ fail(err, \".{name}[{i}]\{err.message}\") }"
       )
     }
-    lines.push("expects(r, close_list) else err \{ fail(err, \".{one.name}\{err.message}\") }")
+    lines.push("expects(r, close_list) else err \{ fail(err, \".{name}\{err.message}\") }")
     lines.push("expects(r, close_record) else fail")
     lines.push("r.deep -= 1")
     lines.push("return .{one.name}({numbered(one.values.len)})")
@@ -188,7 +191,7 @@ fn key_reader(shape: Shape) -> text! {
     .Int => "let r = start(from)\nlet it = whole(r) else fail\nends(r) else fail\nreturn it"
     .New(of) => "let it: {of} = read_key(from) else fail\nreturn {shape.name}(it)"
     .Enum(cases) => {
-      "{cases.map(it => "if from == \"{it.name}\" \{ return .{it.name} }\n").join("")}fail(\" can't be a key\")"
+      "{cases.map(it => "if from == \"{in_code(it.outside)}\" \{ return .{it.name} }\n").join("")}fail(\" can't be a key\")"
     }
     _ => { fail(has_none(shape)) }
   }
@@ -227,15 +230,15 @@ fn map_putter(shape: Shape) -> text {
 }
 
 fn record_putter(fields: [ShapeField]) -> text {
-  let parts = fields.map(it => "\\\"{it.name}\\\":\{put(of.{it.name})}")
+  let parts = fields.map(it => "{written(it.outside)}:\{put(of.{it.name})}")
   return "return \"\\\{{parts.join(",")}}\""
 }
 
 fn case_putter(one: ShapeCase) -> text {
-  if one.values.len == 0 { return ".{one.name} => \"\\\"{one.name}\\\"\"" }
+  if one.values.len == 0 { return ".{one.name} => \"{written(one.outside)}\"" }
   let names = numbered(one.values.len)
   let parts = names.split(", ").map(it => "\{put({it})}").join(",")
-  return ".{one.name}({names}) => \"\\\{\\\"{one.name}\\\":[{parts}]}\""
+  return ".{one.name}({names}) => \"\\\{{written(one.outside)}:[{parts}]}\""
 }
 
 fn has_private(shape: Shape) -> bool {
@@ -245,6 +248,11 @@ fn has_private(shape: Shape) -> bool {
   return false
 }
 
+// A name as JSON has it, in the code of a text.
+fn written(name: text) -> text { in_code("\"{escaped(name)}\"") }
+fn escaped(name: text) -> text { name.split("\\").join("\\\\").split("\"").join("\\\"") }
+fn in_code(name: text) -> text { escaped(name).split("\{").join("\\\{") }
+
 fn put_key<T>(of: T) -> text made by key_putter
 
 fn key_putter(shape: Shape) -> text! {
@@ -252,7 +260,7 @@ fn key_putter(shape: Shape) -> text! {
     .Text => "return quoted(of)"
     .Int => "return \"\{of}\""
     .New(of) => "return put_key(of.raw)"
-    .Enum(cases) => "return match of \{\n{cases.map(it => ".{it.name} => \"{it.name}\"").join("\n")}\n}"
+    .Enum(cases) => "return match of \{\n{cases.map(it => ".{it.name} => \"{in_code(escaped(it.outside))}\"").join("\n")}\n}"
     _ => { fail(has_none(shape)) }
   }
 }

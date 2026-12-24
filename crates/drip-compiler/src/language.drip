@@ -53,13 +53,15 @@ pub enum ShapeKind {
 }
 pub type ShapeField {
   name: text
+  /// The name in JSON and other places outside of the app: the text after `as`, or else `name`.
+  outside: text
   type: text
   /// As it's written in the source
   default: text?
   key: bool
 }
 /// The name of a value is empty when it has none.
-pub type ShapeCase { name: text, values: [ShapeField] }
+pub type ShapeCase { name: text, outside: text, values: [ShapeField] }
 
 // Members.
 

@@ -172,6 +172,9 @@ draft[0] = Course { ..draft[0], name: "New" }  // only in draft
 - `Item { ..old, count: 2 }` makes a changed copy.
 - `key id: text` marks the field that tells records of this type apart. A type has one at most, and it
   can't change. `courses.find("AP1")` then looks it up directly. See [Sources](#sources).
+- `first_name: text as "firstName"` has the second name outside of the app, such as in JSON, and so has the case `AtRisk(days: int) as "at_risk"`. A
+  default comes after it: `kind: text as "type" = "new"`. In the app, and in what a `saved` keeps, only the first one counts. No two fields can have the
+  same name outside.
 - `==` on records asks whether they're the same record. Everything else compares by value.
 
 ## Names
@@ -893,7 +896,7 @@ fn line(mark: Mark) -> text { table.row(mark).join(" | ") }
 - The name, the inputs and the result stand in the file, so everybody sees each function that exists.
 - A `Shape` has the `name` of the type, its `kind`, and `types` with the kind of every type inside, by its name. A `kind` is `.Record` with fields, `.Enum`
   with cases, `.New`, `.List`, `.Map`, `.Maybe`, `.Private`, one such as `.Int`, or `.Other` for what nobody can look into. A field
-  has its `name`, its `type`, its `default` as it's written, and whether it's the `key`. The engine can get new kinds, so a `match` needs a `_`.
+  has its `name`, its `outside` name, its `type`, its `default` as it's written, and whether it's the `key`. The engine can get new kinds, so a `match` needs a `_`.
 - With `<A, B>` the function gets two shapes.
 - **What was made is checked like code by hand:** its types, private values, what it `needs` and whether it may pause. It sees what the plugin's file sees, and the type,
   also one without `pub`. It can call `row` for the types inside, also for its own.

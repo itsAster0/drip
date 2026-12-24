@@ -419,8 +419,9 @@ impl Shapes<'_> {
                         let default = field.default.get();
                         let default = default.map(|body| self.source(*id, body.block.span));
                         before += &format!(
-                            "  fields.push(ShapeField {{ name: {}, type: {}, default: {}, key: {} }})\n",
+                            "  fields.push(ShapeField {{ name: {}, outside: {}, type: {}, default: {}, key: {} }})\n",
                             quoted(&field.name),
+                            quoted(field.outside.as_ref().unwrap_or(&field.name)),
                             one(self, &field.ty.fill(*id, of)),
                             default.map_or("nil".into(), quoted),
                             *key == Some(at),
@@ -433,14 +434,15 @@ impl Shapes<'_> {
                     for case in cases.iter() {
                         for (name, ty) in &case.values {
                             before += &format!(
-                                "  values.push(ShapeField {{ name: {}, type: {}, default: nil, key: false }})\n",
+                                "  values.push(ShapeField {{ name: {0}, outside: {0}, type: {1}, default: nil, key: false }})\n",
                                 quoted(name),
                                 one(self, &ty.fill(*id, of)),
                             );
                         }
                         before += &format!(
-                            "  cases.push(ShapeCase {{ name: {}, values }})\n  values.clear()\n",
-                            quoted(&case.name)
+                            "  cases.push(ShapeCase {{ name: {}, outside: {}, values }})\n  values.clear()\n",
+                            quoted(&case.name),
+                            quoted(case.outside.as_ref().unwrap_or(&case.name))
                         );
                     }
                     ".Enum(cases)".into()

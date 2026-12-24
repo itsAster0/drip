@@ -561,6 +561,33 @@ app:1:30: E035: `Item` has two keys
   1 | type Item { key id: int, key count: int }
     |                 ^^
   Fix: leave out one `key`. To tell them apart by both, make one field from the two
+=== Records: two fields can't have the same name outside
+--- good
+type Item { as: int as "as", id: text as "itemId", item_id: text = "" }
+enum Kind { Old "It's old" as "old", New(by: text) as "new", Other }
+--- bad
+type Item { id: text as "itemId", other: text as "itemId" }
+--- says
+app:1:50: E005: There are two things called `itemId` outside
+  1 | type Item { id: text as "itemId", other: text as "itemId" }
+    |                                                  ^^^^^^^^
+  app:1:25: the first one is here
+  1 | type Item { id: text as "itemId", other: text as "itemId" }
+    |                         ^^^^^^^^
+  Fix: give one of them another name
+=== Cases: the name outside can't be another case
+--- good
+enum Kind { Old, New as "old" }
+--- bad
+enum Kind { Old, New as "Old" }
+--- says
+app:1:25: E005: There are two things called `Old` outside
+  1 | enum Kind { Old, New as "Old" }
+    |                         ^^^^^
+  app:1:13: the first one is here
+  1 | enum Kind { Old, New as "Old" }
+    |             ^^^
+  Fix: give one of them another name
 === Records: `Item { id }` is a record, and `Swipe { away }` a behaviour with a block
 --- good
 use background

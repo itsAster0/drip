@@ -2015,6 +2015,7 @@ fn unnamed(ty: Type) -> Input {
         name: String::new(),
         span: Span::default(),
         ty,
+        outside: None,
         has_default: false,
         default: std::cell::OnceCell::new(),
     }
