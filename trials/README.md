@@ -12,6 +12,6 @@ Drip. The results are in [the design](../docs/design.md#speed).
 | `native.luau` | The same work in Luau |
 | `run` | Drip's own interpreter against Luau and plain Rust, in one table. The programs are in [drip-trials](../crates/drip-trials) |
 
-`tasks` is something else: [ten small changes](tasks/tasks.md) to try the language with.
+`speed` has scripts in Drip, for [what real ones take](../docs/speed.md). `tasks` is something else: [ten small changes](tasks/tasks.md) to try the language with.
 
 They ran on 23 December 2026 with Rust 1.97.1, Zig 0.17.1 and its Clang 22.1.8, Blood 0.0.19 and Luau 0.751.

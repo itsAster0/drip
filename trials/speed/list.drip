@@ -1,0 +1,155 @@
+// A list of 10,000 rows that is searched, filtered, sorted and added up, as in a contact list or a book of expenses.
+
+type Expense { key id: int, name: text, shop: text, amount: num, paid: bool, day: int }
+enum By { Day, Amount, Name }
+
+state all: [Expense] = []
+state words = ""
+state by: By = .Day
+state only_open = false
+state picked = 0
+
+fn many(n: int) -> [Expense] {
+  let names = ["Coffee", "Train", "Lunch", "Books", "Printing", "Cinema", "Laundry", "Phone"]
+  let shops = ["Station", "Harbour", "Market", "Library", "Corner"]
+  var made: [Expense] = []
+  var x = 7
+  for i in 0..n {
+    x = (x * 1103 + 12345) % 65537
+    made.push(Expense {
+      id: i
+      name: "{names[x % 8]} {x}"
+      shop: shops[x % 5]
+      amount: x / 100
+      paid: x % 3 == 0
+      day: x % 365
+    })
+  }
+  return made
+}
+
+fn found(all: [Expense], words: text) -> [Expense] {
+  if words == "" { return all }
+  return all.filter(e => e.name.has(words) || e.shop.has(words))
+}
+
+fn ordered(all: [Expense], by: By) -> [Expense] {
+  match by {
+    .Day => all.sort(.day)
+    .Amount => all.sort(.amount)
+    .Name => all.sort(.name)
+  }
+}
+
+fn total(all: [Expense]) -> num { all.sum(.amount) }
+
+fn still_open(all: [Expense]) -> num { all.filter(e => !e.paid).sum(.amount) }
+
+fn count_open(all: [Expense]) -> int { all.count(e => !e.paid) }
+
+fn by_shop(all: [Expense]) -> [text: num] {
+  var sums: [text: num] = [:]
+  for e in all { sums[e.shop] = (sums[e.shop] ?? 0) + e.amount }
+  return sums
+}
+
+view Row(expense: Expense) {
+  card {
+    row(justify: .between) {
+      text(expense.name)
+      text(expense.amount.show(digits: 2))
+    }
+    text("{expense.shop}, day {expense.day}")
+  }
+}
+
+screen Book() {
+  let shown = ordered(found(if only_open { all.filter(e => !e.paid) } else { all }, words), by)
+  column(height: .fill) {
+    input(value: words, hint: "Search") { new => words = new }
+    text("{shown.len} rows, {total(shown).show(digits: 2)} in all, {count_open(shown)} open")
+    text("Picked {picked}")
+    row {
+      button("Day") { by = .Day }
+      button("Amount") { by = .Amount }
+      button("Name") { by = .Name }
+      button("Open") { only_open = !only_open }
+      button("Pick") { picked += 1 }
+    }
+    list(shown) { e => Row(e) }
+  }
+}
+
+theme Base { colors { card: #FFFFFF } }
+look card { fill: .card  pad: 8 }
+
+fn late(all: [Expense]) -> int { all.count(e => e.day > 300 && !e.paid) }
+fn largest(all: [Expense]) -> num {
+  let most = all.max(.amount) else { return 0 }
+  return most.amount
+}
+fn search(all: [Expense]) -> [Expense] { found(all, "ee 1") }
+fn by_day(all: [Expense]) -> [Expense] { all.sort(.day) }
+fn by_amount(all: [Expense]) -> [Expense] { all.sort(.amount) }
+fn by_name(all: [Expense]) -> [Expense] { all.sort(.name) }
+
+fn main() {
+  all = many(10000)
+  open(Book())
+}
+
+test "screen" {
+  all = many(10000)
+  open(Book())
+  press("Amount")
+  press("Name")
+  press("Open")
+  press("Pick")
+  write("Coffee", by: "Search")
+  check(shows("Coffee"))
+}
+
+test "making" { check(many(10000).len == 10000) }
+
+test "search" {
+  let all = many(10000)
+  check(found(all, "ee 1").len > 0)
+}
+
+test "sort by number" {
+  let all = many(10000)
+  let done = all.sort(.day)
+  check(done[0].day == 0)
+}
+
+test "sort by decimals" {
+  let all = many(10000)
+  let done = all.sort(.amount)
+  check(done[0].amount <= done[1].amount)
+}
+
+test "sort by text" {
+  let all = many(10000)
+  let done = all.sort(.name)
+  check(done[0].name.has("Books"))
+}
+
+test "filter and sum" {
+  let all = many(10000)
+  check(still_open(all) > 0)
+}
+
+test "count" {
+  let all = many(10000)
+  check(count_open(all) > 0)
+}
+
+test "sum" {
+  let all = many(10000)
+  check(total(all) > 0)
+}
+
+test "by shop" {
+  let all = many(10000)
+  check(by_shop(all).len == 5)
+}

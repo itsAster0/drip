@@ -370,6 +370,7 @@ pub fn profile(file: &String, test: Option<&String>) -> bool {
         }
         print!("{}", costs::steps(&steps));
         print!("{}", costs::lines(app, built, &lines));
+        print!("{}", costs::instructions(built, &lines));
         true
     })
 }
