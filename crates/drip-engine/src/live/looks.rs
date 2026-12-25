@@ -498,12 +498,23 @@ impl Looks {
         }
     }
 
+    /// The others that come from nothing. A plugin's theme has names that the app's own doesn't have to know.
+    fn others(&self) -> impl Iterator<Item = &Theme> {
+        self.themes.iter().rev().filter(|it| it.from == 0)
+    }
+
     fn value(&self, theme: i64, name: i64, group: Group) -> Option<f64> {
-        let mut themes = self.chain(theme);
-        let found = themes.find_map(|theme| {
+        let of = |theme: &Theme, group| {
             let mut values = theme.values.iter();
             let found = values.find(|it| it.0 == group && it.1 == name);
             found.map(|it| it.2)
+        };
+        let found = self.chain(theme).find_map(|it| of(it, group));
+        // By day and by night from the same one.
+        let own = |it: &Theme| of(it, Group::Color).is_some();
+        let found = found.or_else(|| match group {
+            Group::Dark if self.chain(theme).any(own) => None,
+            _ => self.others().find_map(|it| of(it, group)),
         });
         let scales = self.chain(theme).next().and_then(|it| it.scales);
         found.map(|value| match (group, scales) {
@@ -582,7 +593,7 @@ impl Looks {
         if let Got::Font(_, size, _) = font
             && size < 0.0
         {
-            let mut themes = self.chain(theme);
+            let mut themes = self.chain(theme).chain(self.others());
             let found = themes.find_map(|theme| {
                 let found = theme.fonts.iter().find(|it| it.0 as f64 == size);
                 found.map(|it| it.1)
