@@ -66,16 +66,17 @@ private class Script(world: World, private val effect: String = "test") : Outlet
     override fun happened(event: String, inputs: List<Any?>) = Unit
     override fun trouble(why: String) = answers.put("trouble: $why")
 
-    fun <T> begin(kind: Kind<T>, run: (Tries<T>) -> Unit): Long {
+    /** With [stays] it is an effect with a block: what it opened stays open after the answer, until it's cancelled. */
+    fun <T> begin(kind: Kind<T>, stays: Boolean = false, run: (Tries<T>) -> Unit): Long {
         app.begins(++calls)
-        run(Tries(calls, app, effect, false, kind))
+        run(Tries(calls, app, effect, stays, kind))
         return calls
     }
 
     fun next(milliseconds: Long = 5000) = answers.poll(milliseconds, TimeUnit.MILLISECONDS)
 
     fun <T> ask(kind: Kind<T>, run: (Tries<T>) -> Unit): String? {
-        begin(kind, run)
+        begin(kind, run = run)
         return next()
     }
 }
@@ -356,7 +357,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 }
             }
         }
-        fun open(path: String) = script.begin(Kinds.nil) { lines.open(it, "https://a.example.com$path", "") }
+        fun open(path: String) = script.begin(Kinds.nil, stays = true) { lines.open(it, "https://a.example.com$path", "") }
         fun next(line: Long) = script.begin(Kinds.list(Kinds.text)) { lines.next(it, Line(line)) }
         open("/page")
         same("failed 4 The server sends no messages here", script.next())
