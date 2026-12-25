@@ -916,7 +916,7 @@ answer Http
   state, a field, a list, a screen or a `single fn`, so nothing can use it later.
 - Native code gets only plain values, records and enums. An `enum` that can be an error stays in Drip. [native.md](native.md) says the rest.
 - What `needs` allows is checked by the engine before a plugin hears of the call. It only knows web addresses: an effect for them has
-  `(host: text)`, and `url: text` as the first input of its functions.
+  `(host: text)` without a default, and `url: text` as the first input of its functions.
 - Tests answer effects without the native code. For one with a block they only say whether it opens: `answer(Camera.open, nil)`.
 
 ```
@@ -1114,6 +1114,11 @@ type Login { user: text, password: private text }
 - **What is made from a private value is private too:** a text, a list, a map or the answer of a comparison. So a form with
   a password in it is private as a whole.
 - A record isn't private because one field is. Only that field is.
+- **A list, a map and an `enum` are compared by what is in them.** So `==`, `has` and looking for a private key give something private when a private value is
+  in there. Records are only compared by which one it is, and `way == .No` only says which case it is, so these stay plain.
+- A function for any `T` that it can compare, such as `T: Equal`, gives something private when that `T` is, unless the `T` is in its result. What else
+  it does with the answer isn't followed.
+- What is read through a `private Account` of a `scope` is private too.
 - **`type Token = new private text` makes every `Token` private**, wherever it stands, and what `.raw` gives too. So a field or an input is only `token: Token`.
 - `-> private text!` gives a private text or an error. The error isn't private, so its message may not say the text.
 - It can go to the screen and to an effect that asks for a private value, such as the form of `Http.post`. It can't go

@@ -891,7 +891,12 @@ impl<'a> Checker<'a> {
         if let Some(id) = in_scope {
             self.mark(name.span, || Means::Decl(id));
             let scope = Some(Box::new(value));
-            return self.call_decl(id, scope, None, args, block, hint, span, name.span);
+            let call = self.call_decl(id, scope, None, args, block, hint, span, name.span);
+            let ty = match private {
+                true => private_result(call.ty),
+                false => call.ty,
+            };
+            return Expr { ty, ..call };
         }
         if let [id] = here[..] {
             self.mark(name.span, || Means::Decl(id));
@@ -958,6 +963,7 @@ impl<'a> Checker<'a> {
             return wrong(span);
         };
         let (mut inputs, result) = (function.inputs.clone(), function.result.clone());
+        let mut private = private;
         if let ([list, key], Type::List(item)) = (&*inputs, inner)
             && self.decls[id].name == "find"
             && key.name == "key"
@@ -973,6 +979,8 @@ impl<'a> Checker<'a> {
                 self.look_at(args, block);
                 return wrong(span);
             };
+            // Whether something is found says what the key is.
+            private |= self.compares_private(&ty);
             let named = |of: &Input, ty| Input {
                 name: of.name.clone(),
                 ..unnamed(ty)
@@ -996,7 +1004,8 @@ impl<'a> Checker<'a> {
             // What comes out of a private list is private as well.
             Type::List(item) if private && !join => Type::list(Type::private((**item).clone())),
             Type::Map(key, item) if private => {
-                Type::Map(key.clone(), Rc::new(Type::private((**item).clone())))
+                let [key, item] = [key, item].map(|it| Rc::new(Type::private((**it).clone())));
+                Type::Map(key, item)
             }
             inner => inner.clone(),
         };
@@ -1376,6 +1385,8 @@ impl<'a> Checker<'a> {
         }
         if result.has_open() {
             result = Type::Wrong;
+        } else if self.compared_inside(sig, &opens) {
+            result = private_result(result);
         }
         if good && before == self.errors.len() {
             self.swapped_neighbours(sig, skip, args);
@@ -1390,6 +1401,29 @@ impl<'a> Checker<'a> {
             looks,
             look,
         }
+    }
+
+    /// Whether a function for any type can compare something private, as `has` does, and its result doesn't have that type to say it. What the
+    /// function does besides with the answer isn't followed, as with an `if`.
+    fn compared_inside(&self, sig: &Sig, opens: &[Type]) -> bool {
+        let Some(owner) = sig.owner else { return false };
+        // They do something with it later, and give nothing that says what it was.
+        let later = |ty: &Type| {
+            matches!(ty, Type::Nil | Type::View)
+                || matches!(ty, Type::Named(id, _) if *id == self.known.event)
+        };
+        let generics = self.generics(owner);
+        !later(&sig.result)
+            && generics
+                .iter()
+                .zip(opens)
+                .enumerate()
+                .any(|(at, (it, ty))| {
+                    let own = Type::Generic(owner, at);
+                    it.ability.is_some()
+                        && !sig.result.any(&mut |ty| *ty == own)
+                        && self.compares_private(&self.known(ty))
+                })
     }
 
     fn given_twice(&mut self, name: &tree::Name) {
