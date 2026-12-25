@@ -119,7 +119,7 @@ pub(crate) enum Node<'a> {
     Scope(&'a tree::Scope),
     Fn(&'a tree::Fn),
     Record(&'a tree::Type),
-    New(&'a tree::Ty),
+    New(&'a tree::Type),
     Enum(&'a tree::Enum),
     Effect(&'a tree::Effect),
     Screen(&'a tree::Screen),

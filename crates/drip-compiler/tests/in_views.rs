@@ -638,3 +638,255 @@ fn start() { Account.open("u1").open_home() }
         "redraws after user edit should not write"
     );
 }
+
+#[test]
+fn generic_view_growing_recursion_is_rejected_quickly() {
+    let direct = r#"
+view a<T>(x: T, n: int) {
+  saved count = 0
+  text("{count}")
+  if n > 0 { a([x], n - 1) }
+}
+screen Home() { a(1, 3) }
+fn start() { go(Home()) }
+"#;
+    let mutual = r#"
+view a<T>(x: T, n: int) {
+  saved count = 0
+  text("{count}")
+  if n > 0 { b([x], n - 1) }
+}
+view b<U>(y: U, n: int) {
+  a(y, n)
+}
+screen Home() { a(1, 3) }
+fn start() { go(Home()) }
+"#;
+    for (label, text) in [("direct", direct), ("mutual", mutual)] {
+        let checked = drip_compiler::check(&[drip_compiler::Source {
+            name: "main",
+            text,
+            plugin: false,
+        }]);
+        assert!(
+            checked.errors.iter().any(|e| e.code == "E101"),
+            "{label}: expected E101, got {:?}",
+            checked.errors
+        );
+        assert!(checked.app.is_none(), "{label}: should not produce an app");
+    }
+}
+
+#[test]
+fn generic_view_function_types_stay_distinct_and_bytes_are_deterministic() {
+    let text = r#"
+fn inc(x: int) -> int { x + 1 }
+fn fmt_int(x: int) -> text { "{x}" }
+view Box<T>(key name: text, f: T) {
+  saved clicks = 0
+  text("{name}:{clicks}")
+  button("Tap {name}") { clicks += 1 }
+}
+screen Home() {
+  Box("same", inc)
+  Box("same", fmt_int)
+}
+fn start() { go(Home()) }
+"#;
+    // Building the same source 20 times must yield identical module bytes.
+    let mut first: Option<Vec<u8>> = None;
+    for run in 0..20 {
+        let checked = drip_compiler::check(&[drip_compiler::Source {
+            name: "main",
+            text,
+            plugin: false,
+        }]);
+        assert!(checked.errors.is_empty(), "run {run}: {:?}", checked.errors);
+        let app = checked.app.unwrap();
+        let start = app
+            .decls
+            .iter()
+            .position(|d| d.name == "start")
+            .expect("start");
+        let built = drip_compiler::build_to_run(&app, &[start]).unwrap();
+        let bytes = drip_code::encode(&built.module);
+        match &first {
+            Some(prev) => assert_eq!(*prev, bytes, "module bytes differed on build {run}"),
+            None => first = Some(bytes),
+        }
+    }
+
+    // Two uses with different function types and the same key keep separate saved values.
+    let folder = Folder::new("in-views-fn-types");
+    let mut phone = Phone::start(text, &folder, "start");
+    phone.shows(&["same:0"]);
+    // Press the first "Tap same" button; only one of the two views should change to 1.
+    phone.press("Tap same");
+    let texts: Vec<String> = phone.window.texts().into_iter().map(|it| it.1).collect();
+    assert_eq!(
+        texts.iter().filter(|t| t.as_str() == "same:1").count(),
+        1,
+        "{texts:?}"
+    );
+    assert_eq!(
+        texts.iter().filter(|t| t.as_str() == "same:0").count(),
+        1,
+        "{texts:?}"
+    );
+    drop(phone);
+
+    let phone = Phone::start(text, &folder, "start");
+    let texts: Vec<String> = phone.window.texts().into_iter().map(|it| it.1).collect();
+    assert_eq!(
+        texts.iter().filter(|t| t.as_str() == "same:1").count(),
+        1,
+        "after restart: {texts:?}"
+    );
+    assert_eq!(
+        texts.iter().filter(|t| t.as_str() == "same:0").count(),
+        1,
+        "after restart: {texts:?}"
+    );
+}
+
+#[test]
+fn renaming_type_in_generic_view_keeps_saved_value() {
+    let v1 = r#"
+type Todo { key id: text, title: text }
+view Pick<T>(item: T, show: (T) -> text) {
+  saved chosen = false
+  text("{show(item)}:{chosen}")
+  button("Flip {show(item)}") { chosen = !chosen }
+}
+screen Home() {
+  Pick(Todo { id: "a", title: "Alpha" }, it => it.title)
+  Pick(Todo { id: "b", title: "Beta" }, it => it.title)
+}
+fn start() { go(Home()) }
+"#;
+    let v2 = r#"
+type Task was Todo { key id: text, title: text }
+view Pick<T>(item: T, show: (T) -> text) {
+  saved chosen = false
+  text("{show(item)}:{chosen}")
+  button("Flip {show(item)}") { chosen = !chosen }
+}
+screen Home() {
+  Pick(Task { id: "a", title: "Alpha" }, it => it.title)
+  Pick(Task { id: "b", title: "Beta" }, it => it.title)
+}
+fn start() { go(Home()) }
+"#;
+    let folder = Folder::new("in-views-rename-type");
+    let mut phone = Phone::start(v1, &folder, "start");
+    phone.shows(&["Alpha:false", "Beta:false"]);
+    phone.press("Flip Alpha");
+    phone.shows(&["Alpha:true", "Beta:false"]);
+    drop(phone);
+
+    let phone = Phone::start(v2, &folder, "start");
+    phone.shows(&["Alpha:true", "Beta:false"]);
+    drop(phone);
+
+    // Rollback to v1 still sees its own saved value under `Todo`.
+    let phone = Phone::start(v1, &folder, "start");
+    phone.shows(&["Alpha:true", "Beta:false"]);
+    drop(phone);
+
+    // Nested `[Task]` and renaming both the type AND the saved variable in one release, plus `enum ... was ...`.
+    let v1_nested = r#"
+type Todo { key id: text, title: text }
+enum Stage { Open, Done }
+view Group<T>(key name: text, items: [T]) {
+  saved folded = false
+  text("{name}:{folded}")
+  button("Fold {name}") { folded = !folded }
+}
+view Badge<T>(key name: text, item: T) {
+  saved pinned = false
+  text("b-{name}:{pinned}")
+  button("Pin {name}") { pinned = !pinned }
+}
+screen Home() {
+  Group("g", [Todo { id: "a", title: "Alpha" }])
+  Badge("s", Stage.Open)
+}
+fn start() { go(Home()) }
+"#;
+    let v2_nested = r#"
+type Task was Todo { key id: text, title: text }
+enum Status was Stage { Open, Done }
+view Group<T>(key name: text, items: [T]) {
+  saved closed = false was folded
+  text("{name}:{closed}")
+  button("Fold {name}") { closed = !closed }
+}
+view Badge<T>(key name: text, item: T) {
+  saved pinned = false
+  text("b-{name}:{pinned}")
+  button("Pin {name}") { pinned = !pinned }
+}
+screen Home() {
+  Group("g", [Task { id: "a", title: "Alpha" }])
+  Badge("s", Status.Open)
+}
+fn start() { go(Home()) }
+"#;
+    let folder2 = Folder::new("in-views-rename-nested");
+    let mut phone = Phone::start(v1_nested, &folder2, "start");
+    phone.press("Fold g");
+    phone.press("Pin s");
+    phone.shows(&["g:true", "b-s:true"]);
+    drop(phone);
+
+    let phone = Phone::start(v2_nested, &folder2, "start");
+    phone.shows(&["g:true", "b-s:true"]);
+
+    // Declaring `was` for a type name that still exists is rejected with E078.
+    let bad = r#"
+type Todo { key id: text }
+type Task was Todo { key id: text }
+"#;
+    let checked = drip_compiler::check(&[drip_compiler::Source {
+        name: "main",
+        text: bad,
+        plugin: false,
+    }]);
+    assert!(
+        checked.errors.iter().any(|e| e.code == "E078"),
+        "{:?}",
+        checked.errors
+    );
+}
+
+#[test]
+fn generic_view_saved_in_input_default_works() {
+    let text = r#"
+view Pick<T>(key name: text, item: T) {
+  saved open = false
+  text("{name}:{open}")
+  button("Flip {name}") { open = !open }
+}
+view Frame(body: view = Pick("def", 1)) {
+  body
+}
+view Wrap(body: view = Pick("wrap", "hi")) {
+  body
+}
+screen Home() {
+  Frame()
+  Wrap()
+}
+fn start() { go(Home()) }
+"#;
+    let folder = Folder::new("in-views-default-arg");
+    let mut phone = Phone::start(text, &folder, "start");
+    phone.shows(&["def:false", "wrap:false"]);
+    phone.press("Flip def");
+    phone.press("Flip wrap");
+    phone.shows(&["def:true", "wrap:true"]);
+    drop(phone);
+
+    let phone = Phone::start(text, &folder, "start");
+    phone.shows(&["def:true", "wrap:true"]);
+}

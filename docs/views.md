@@ -134,12 +134,13 @@ state that the engine finds by its name.
 **In a view with a type to fill in**, such as `view Pick<T: Save>(key name: text, all: [T]) { saved chosen: T? = nil }`, each concrete type
 that the app uses gets a `saved` scope and state of its own:
 
-- **The key** has the filled-in type's path, not its fields: `home.Pick<int>.chosen in home.Pick<int> saved(text)`, or
-  `home.Pick<main.Stop>.chosen in home.Pick<main.Stop> saved(text)`. So adding a field with a default to `Stop` keeps the key.
+- **The key** has the filled-in type's path, not its fields: `home.Pick.chosen in home.Pick<int> saved(text)`, or
+  `home.Pick.chosen in home.Pick<main.Stop> saved(text)`. So adding a field with a default to `Stop` keeps the key.
 - **Which inputs are keys** is worked out for each concrete type by the same rules: records with a `key`, and inputs with `key` in front.
   So `view Row<T>(item: T) { saved open = false }` uses `stop.id` for `Row<Stop>`, and refuses `Row<int>` in a `list` with E073.
-- **In a new release**, `drip release` checks every concrete type in the app. Stopping use of `Pick<int>`, renaming `Pick` or `Stop`,
-  or changing `chosen`'s type stops the release until it's in `release/gone`. A `was` on `chosen` covers every concrete type at once.
+- **In a new release**, `drip release` checks every concrete type in the app. Stopping use of `Pick<int>`, renaming `Pick`,
+  or changing `chosen`'s type stops the release until it's in `release/gone`. A `was` on `chosen` covers every concrete type at once,
+  and `type Task was Todo { .. }` (or `enum Status was Stage { .. }`) keeps the saved values of every generic view filled with that type.
 - **Cleanup** is the same as for any other `saved` in a view: kept in memory while shown, 32 idle scopes kept when it leaves,
   removed by `Account.forget`, and removed from disk by `Live::clean` once no installed release reads it.
 
@@ -194,7 +195,7 @@ size. Without a fixed `width` or `height` it fills the room that is there, as `p
 - **`about` is for screen readers**, as `Role.Image`, matching `image` and `icon`. Empty leaves it out.
 - **Limits:** at most 10,000 figures and 50,000 path steps at once. Going over stops the canvas with a clear message and shows an empty
   place without breaking the rest of the screen. Figures with `NaN`, infinity, or coordinates, radii or strokes beyond 100,000 pixels
-  are skipped so nothing undrawable reaches the renderer.
+  are skipped so nothing undrawable reaches the renderer; `drip run` logs this once per canvas, never on a phone and never on each frame.
 - **Measured** on a cloud machine (`drip-compiler/tests/canvas.rs`): a frame with a 1,000-point line chart takes 275 µs when its data
   changes and 8 µs after an unrelated tap.
 

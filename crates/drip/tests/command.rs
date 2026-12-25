@@ -486,6 +486,27 @@ test \"it is slow\" {
 }
 
 #[test]
+fn canvas_undrawable_number_logs_once_in_drip_run() {
+    let text = r#"
+screen Home() {
+  canvas("Chart", width: 100, height: 100) { w, h =>
+    let bad = 0.0 / 0.0
+    return [line(bad, 0, w, h, .accent), circle(10, 10, 5, fill: .accent)]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let files = [("chart.drip", text)];
+    let (_, code, shown) = drip("canvas-bad", &files, &["run", "chart.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    let logs: Vec<_> = shown
+        .lines()
+        .filter(|l| l.starts_with("log:") && l.contains("canvas"))
+        .collect();
+    assert_eq!(logs.len(), 1, "expected 1 canvas warning log, got:\n{shown}");
+}
+
+#[test]
 fn check_says_what_cannot_run_yet() {
     let files = [
         (

@@ -763,3 +763,197 @@ fn main() {{ go(Home()) }}
         println!("animation {count} figures: median {med:.0} µs/frame, wire {wire_bytes} bytes");
     }
 }
+
+#[test]
+fn undrawable_numbers_log_once_per_canvas_in_dev_and_never_on_phone() {
+    let text = r#"
+state tick = 0
+screen Home() {
+  button("Tick") { tick += 1 }
+  canvas("First", width: 100, height: 100) { w, h =>
+    let bad = 0.0 / 0.0
+    return [line(bad, tick * 1.0, w, h, .accent), circle(10, 10, 5, fill: .accent)]
+  }
+  canvas("Second", width: 100, height: 100) { w, h =>
+    let inf = 1.0 / 0.0
+    return [circle(inf, tick * 1.0, 5, fill: .accent)]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    // Default (`warn_canvas = false`, as on a user's phone): zero logs on first draw or redraws.
+    let mut phone = Phone::new(text);
+    let logs = |p: &Phone| {
+        p.said
+            .0
+            .iter()
+            .filter(|out| matches!(out, Out::Log { .. }))
+            .count()
+    };
+    assert_eq!(logs(&phone), 0, "phone must not log canvas warnings");
+    phone.press("Tick");
+    phone.press("Tick");
+    assert_eq!(logs(&phone), 0, "phone must not log on redraws");
+
+    // Dev (`warn_canvas = true`, as in `drip run`): logs once per canvas, not on subsequent frames.
+    let app = checked(text).unwrap();
+    let main = app.decls.iter().position(|d| d.name == "main").unwrap();
+    let built = build_to_run(&app, &[main]).unwrap();
+    let mut said = Said::default();
+    let mut live = Live::new(Vm::empty(LIMITS), built.module.clone(), None, &mut said);
+    live.views.warn_canvas = true;
+    live.tick(&mut said, 1_000);
+    live.deliver(&mut said, &window(400, 1.0, false, false))
+        .unwrap();
+    let start = live.vm.name(&built.runs[0].start);
+    live.event(&mut said, APP, start, vec![]);
+    let call = said.0.iter().find_map(|out| match out {
+        Out::Start { call, .. } => Some(*call),
+        _ => None,
+    });
+    live.answer(&mut said, call.unwrap(), vec![]);
+    let mut dev = Phone {
+        live,
+        window: Window::default(),
+        said,
+        stops: vec![],
+    };
+    dev.draw();
+    assert_eq!(
+        logs(&dev),
+        2,
+        "expected 1 warning per canvas on first draw, got {:?}",
+        dev.said.0
+    );
+    // Redrawing both canvases on subsequent frames must NOT log again.
+    dev.press("Tick");
+    dev.press("Tick");
+    assert_eq!(
+        logs(&dev),
+        2,
+        "must not repeat canvas warning on later frames"
+    );
+}
+
+/// Measures a 365-point line chart whose data changes on each frame, separating script time from `canvas_shapes`.
+/// `cargo test --release -p drip-compiler --test canvas -- --ignored --nocapture line_chart_365_points`
+#[test]
+#[ignore = "a measurement"]
+fn line_chart_365_points() {
+    use drip_engine::live::Watch;
+    use std::time::{Duration, Instant};
+
+    let path_chart = r#"
+fn initial() -> [num] {
+  var out: [num] = []
+  for i in 0..365 { out.push(20.0 + (i % 60) * 1.5) }
+  return out
+}
+state series = initial()
+state frame = 0
+screen Home() {
+  button("Next") {
+    frame += 1
+    var next: [num] = []
+    for i in 0..365 { next.push(20.0 + ((i + frame * 7) % 60) * 1.5) }
+    series = next
+  }
+  canvas("365-point path", width: 360, height: 180) { w, h =>
+    var steps: [Step] = []
+    let dx = w / 364.0
+    for i in 0..365 {
+      let y = h - (series[i] / 120.0) * h
+      steps.push(if i == 0 { .Move(0, y) } else { .Line(i * dx, y) })
+    }
+    return [
+      line(0, h, w, h, .line)
+      path(steps, line: .accent, stroke: 2, round: true)
+    ]
+  }
+}
+fn main() { go(Home()) }
+"#;
+
+    let segments_chart = r#"
+fn initial() -> [num] {
+  var out: [num] = []
+  for i in 0..365 { out.push(20.0 + (i % 60) * 1.5) }
+  return out
+}
+state series = initial()
+state frame = 0
+screen Home() {
+  button("Next") {
+    frame += 1
+    var next: [num] = []
+    for i in 0..365 { next.push(20.0 + ((i + frame * 7) % 60) * 1.5) }
+    series = next
+  }
+  canvas("365-point lines", width: 360, height: 180) { w, h =>
+    var out: [Figure] = [line(0, h, w, h, .line)]
+    let dx = w / 364.0
+    for i in 0..364 {
+      let y1 = h - (series[i] / 120.0) * h
+      let y2 = h - (series[i + 1] / 120.0) * h
+      out.push(line(i * dx, y1, (i + 1) * dx, y2, .accent, stroke: 2, round: true))
+    }
+    return out
+  }
+}
+fn main() { go(Home()) }
+"#;
+
+    for (label, text) in [
+        ("365-point path (1 path of 365 steps + axis)", path_chart),
+        ("365-point segments (364 line figures + axis)", segments_chart),
+    ] {
+        let mut phone = Phone::new(text);
+        phone.live.views.watch = Some(Watch::default());
+        let mut script_us = Vec::new();
+        let mut shapes_us = Vec::new();
+        let mut present_us = Vec::new();
+        let mut wire_bytes = 0usize;
+        // 5 warm-up frames, then 50 measured frames where all 365 data points change each frame.
+        for run in 0..55 {
+            let parent = |node| phone.live.views.parent(node);
+            let tap = phone.window.press("Next", "", parent).unwrap();
+            phone.live.deliver(&mut phone.said, &tap).unwrap();
+            if let Some(w) = phone.live.views.watch.as_mut() {
+                w.canvas_script = Duration::ZERO;
+                w.canvas_shapes = Duration::ZERO;
+            }
+            let t0 = Instant::now();
+            let bytes = phone.live.present(&mut phone.said, &mut Letters).unwrap();
+            let total = t0.elapsed();
+            let (s_us, c_us) = phone
+                .live
+                .views
+                .watch
+                .as_ref()
+                .map(|w| {
+                    (
+                        w.canvas_script.as_secs_f64() * 1e6,
+                        w.canvas_shapes.as_secs_f64() * 1e6,
+                    )
+                })
+                .unwrap();
+            wire_bytes = bytes.len();
+            phone.window.apply(&bytes).unwrap();
+            if run >= 5 {
+                script_us.push(s_us);
+                shapes_us.push(c_us);
+                present_us.push(total.as_secs_f64() * 1e6);
+            }
+        }
+        let med = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        println!(
+            "{label}: script+copy {:.0} µs, canvas_shapes {:.0} µs, total present {:.0} µs, wire {wire_bytes} B",
+            med(&mut script_us),
+            med(&mut shapes_us),
+            med(&mut present_us),
+        );
+    }
+}

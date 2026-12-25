@@ -1671,7 +1671,7 @@ fn main() { go(Home()) }
     let (ok, text) = project.tried();
     assert!(!ok, "{text}");
     assert!(
-        text.contains("app.Pick<int>.chosen in app.Pick<int> saved(text)"),
+        text.contains("app.Pick.chosen in app.Pick<int> saved(text)"),
         "{text}"
     );
 
@@ -1684,7 +1684,27 @@ fn main() { go(Home()) }
     let (ok, text) = project.tried();
     assert!(ok, "{text}");
     assert!(
-        text.contains("app.Pick<int>.chosen") && text.contains("app.Pick<text>.chosen"),
+        text.contains("app.Pick.chosen in app.Pick<int> saved(text)")
+            && text.contains("app.Pick.chosen in app.Pick<text> saved(text)"),
+        "{text}"
+    );
+
+    // Renaming `Stop` to `Station` without `was` stops the release; with `type Station was Stop` it passes.
+    let no_was = v2.replace("Stop", "Station");
+    project.write("app.drip", &no_was);
+    let (ok, text) = project.tried();
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("app.Row.open in app.Row<app.Stop> saved(text)"),
+        "{text}"
+    );
+
+    let with_was = no_was.replace("type Station {", "type Station was Stop {");
+    project.write("app.drip", &with_was);
+    let (ok, text) = project.tried();
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("app.Row.open in app.Row<app.Stop> saved(text)"),
         "{text}"
     );
 }

@@ -1,7 +1,6 @@
 //! What a `saved` in a screen or a view is kept by. Each one becomes a `saved` of its own in a scope that has the same key.
 //! A view with a type to fill in gets one scope and one `saved` for each concrete set of types that the app uses.
 
-use super::walk::{Part, each_expr};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -22,8 +21,11 @@ pub type AllSaved = BTreeMap<(Id, LocalId), LocalSaved>;
 /// For each concrete use of a view and local `saved .. for`: the stored key type and optional record field.
 pub type ViewRestarts = HashMap<(Id, Vec<Type>, LocalId), (Type, Option<usize>)>;
 
-/// The most concrete instantiations of one generic view with `saved`.
+/// The most concrete instantiations of one generic view with `saved`, and the largest type allowed there.
 const MOST_USES: usize = 1000;
+const MOST_PARTS: usize = 100;
+/// Cap on combined old names for one generic view scope when multiple type parameters have `was`.
+const MOST_OLD_NAMES: usize = 64;
 
 impl Checker<'_> {
     /// Finds what tells each screen and view with a `saved` in it apart from the same one with other inputs.
@@ -291,14 +293,15 @@ impl Checker<'_> {
         }
         self.view_exact.extend(&exact);
 
-        let mut left: VecDeque<(Id, Vec<Type>)> = (0..self.decls.len())
+        let mut left: VecDeque<(Id, Vec<Type>, Vec<(Id, usize)>)> = (0..self.decls.len())
             .filter(|id| self.generics(*id).is_empty())
-            .map(|id| (id, vec![]))
+            .map(|id| (id, vec![], vec![]))
             .collect();
         let mut seen: HashSet<(Id, Vec<Type>)> = HashSet::new();
         let mut counts: HashMap<Id, usize> = HashMap::new();
+        let mut reported: HashSet<(usize, Span)> = HashSet::new();
         let mut found: Vec<(Id, Vec<Type>, usize, Span)> = vec![];
-        while let Some((caller, caller_of)) = left.pop_front() {
+        while let Some((caller, caller_of, chain)) = left.pop_front() {
             let file = self.decls[caller].file;
             let mut calls = vec![];
             each_decl_call(&self.decls[caller], &mut |call, span| {
@@ -319,18 +322,48 @@ impl Checker<'_> {
                 }) {
                     continue;
                 }
+                let depends = raw_of.iter().any(self::has_generic);
+                let parts: usize = filled.iter().map(type_parts).sum();
+                if depends && chain.iter().any(|&(anc, prev)| anc == to && parts > prev) {
+                    if reported.insert((file, span)) {
+                        self.error_in(
+                            file,
+                            "E101",
+                            span,
+                            "This view needs itself for a new type each time, which never ends",
+                            "call it with the same types that it was called with",
+                        );
+                    }
+                    continue;
+                }
                 if !seen.insert((to, filled.clone())) {
                     continue;
                 }
                 let count = counts.entry(to).or_default();
-                if *count >= MOST_USES {
+                if *count >= MOST_USES || filled.iter().any(|t| type_parts(t) > MOST_PARTS) {
+                    if reported.insert((file, span)) {
+                        self.error_in(
+                            file,
+                            "E101",
+                            span,
+                            "This view is used with too many types",
+                            "call it with fewer types, or split it into separate views",
+                        );
+                    }
                     continue;
                 }
                 *count += 1;
                 if has_generic.contains(&to) {
                     found.push((to, filled.clone(), file, span));
                 }
-                left.push_back((to, filled));
+                let next_chain = if depends {
+                    let mut next = chain.clone();
+                    next.push((to, parts));
+                    next
+                } else {
+                    vec![(to, parts)]
+                };
+                left.push_back((to, filled, next_chain));
             }
         }
         found
@@ -370,48 +403,25 @@ fn has_generic(ty: &Type) -> bool {
     ty.any(&mut |t| matches!(t, Type::Generic(..)))
 }
 
+fn type_parts(ty: &Type) -> usize {
+    let mut parts = 0usize;
+    ty.any(&mut |_| {
+        parts += 1;
+        false
+    });
+    parts
+}
+
 fn each_decl_call(decl: &Decl, f: &mut dyn FnMut(&Call, Span)) {
-    let mut visit = |block: &Block| {
-        each_expr(Part::Block(block), &mut |expr| {
-            if let ExprKind::Call(call) = &expr.kind {
-                f(call, expr.span);
-            }
-        });
-    };
-    match &decl.kind {
-        DeclKind::Fn(it) | DeclKind::View(it) | DeclKind::Screen(it) | DeclKind::Behavior(it) => {
-            if let Some(body) = &it.body {
-                visit(&body.block);
-            }
+    crate::made::each_value(decl, &mut |expr| {
+        if let ExprKind::Call(call) = &expr.kind {
+            f(call, expr.span);
         }
-        DeclKind::Test(body) | DeclKind::On(On { body, .. }) => visit(&body.block),
-        DeclKind::Let(val) | DeclKind::Word(val) => visit(&val.body.block),
-        DeclKind::State { value, restart, .. } => {
-            visit(&value.body.block);
-            if let Some(r) = restart {
-                visit(&r.block);
-            }
-        }
-        DeclKind::Source {
-            fetch,
-            fresh_for,
-            keep_for,
-            ..
-        } => {
-            visit(&fetch.block);
-            if let Some(a) = fresh_for {
-                visit(&a.block);
-            }
-            if let Some(a) = keep_for {
-                visit(&a.block);
-            }
-        }
-        _ => {}
-    }
+    });
 }
 
 /// Stable type name for the key of a `saved` in a generic view: type paths only, never record fields or enum cases,
-/// so adding a field with a default to a record keeps its saved key.
+/// so adding a field with a default to a record keeps its saved key. Exhaustive over `Type` so no two distinct types collide.
 fn stable_type(app: &App, ty: &Type) -> String {
     match ty {
         Type::Nil => "nil".into(),
@@ -422,10 +432,17 @@ fn stable_type(app: &App, ty: &Type) -> String {
         Type::Duration => "duration".into(),
         Type::Time => "time".into(),
         Type::Date => "date".into(),
+        Type::View => "view".into(),
+        Type::Never => "never".into(),
         Type::List(of) => format!("[{}]", stable_type(app, of)),
         Type::Map(k, v) => format!("[{}: {}]", stable_type(app, k), stable_type(app, v)),
         Type::Maybe(of) => format!("{}?", stable_type(app, of)),
-        Type::Private(of) => format!("private {}", stable_type(app, of)),
+        Type::OrError(of, err) => format!("({}!{})", stable_type(app, of), app.path(*err)),
+        Type::Private(of) => format!("(private {})", stable_type(app, of)),
+        Type::Fn(inputs, result) => {
+            let args: Vec<String> = inputs.iter().map(|t| stable_type(app, t)).collect();
+            format!("(fn({}) -> {})", args.join(", "), stable_type(app, result))
+        }
         Type::Named(id, of) => {
             let name = app.path(*id);
             if of.is_empty() {
@@ -435,8 +452,126 @@ fn stable_type(app: &App, ty: &Type) -> String {
                 format!("{name}<{}>", args.join(", "))
             }
         }
-        _ => "other".into(),
+        Type::Look(id) => format!("(look {})", app.path(*id)),
+        Type::Wrong => "wrong".into(),
+        Type::Generic(id, at) => format!("(generic {}#{at})", app.path(*id)),
+        Type::Open(at) => format!("(open #{at})"),
     }
+}
+
+/// Current and older stable type names (index 0 is always [`stable_type`]), expanding `was` on renamed `type` and `enum` declarations.
+fn stable_type_variants(app: &App, ty: &Type) -> Vec<String> {
+    let mut out = match ty {
+        Type::Nil
+        | Type::Int
+        | Type::Num
+        | Type::Bool
+        | Type::Text
+        | Type::Duration
+        | Type::Time
+        | Type::Date
+        | Type::View
+        | Type::Never
+        | Type::Look(_)
+        | Type::Wrong
+        | Type::Generic(..)
+        | Type::Open(_) => vec![stable_type(app, ty)],
+        Type::List(of) => stable_type_variants(app, of)
+            .into_iter()
+            .map(|s| format!("[{s}]"))
+            .collect(),
+        Type::Map(k, v) => join_two(
+            stable_type_variants(app, k),
+            stable_type_variants(app, v),
+            |a, b| format!("[{a}: {b}]"),
+        ),
+        Type::Maybe(of) => stable_type_variants(app, of)
+            .into_iter()
+            .map(|s| format!("{s}?"))
+            .collect(),
+        Type::OrError(of, err) => join_two(
+            stable_type_variants(app, of),
+            decl_paths(app, *err),
+            |a, b| format!("({a}!{b})"),
+        ),
+        Type::Private(of) => stable_type_variants(app, of)
+            .into_iter()
+            .map(|s| format!("(private {s})"))
+            .collect(),
+        Type::Fn(inputs, result) => {
+            let arg_lists = combine_lists(
+                inputs
+                    .iter()
+                    .map(|t| stable_type_variants(app, t))
+                    .collect(),
+                ", ",
+            );
+            join_two(arg_lists, stable_type_variants(app, result), |a, r| {
+                format!("(fn({a}) -> {r})")
+            })
+        }
+        Type::Named(id, of) => {
+            let names = decl_paths(app, *id);
+            if of.is_empty() {
+                names
+            } else {
+                let arg_lists = combine_lists(
+                    of.iter().map(|t| stable_type_variants(app, t)).collect(),
+                    ", ",
+                );
+                join_two(names, arg_lists, |n, a| format!("{n}<{a}>"))
+            }
+        }
+    };
+    out.truncate(MOST_OLD_NAMES);
+    out
+}
+
+fn decl_paths(app: &App, id: Id) -> Vec<String> {
+    let mut all = vec![app.path(id)];
+    for old in &app.decls[id].was {
+        if !all.contains(&old.name) {
+            all.push(old.name.clone());
+        }
+    }
+    all
+}
+
+fn join_two(left: Vec<String>, right: Vec<String>, f: impl Fn(&str, &str) -> String) -> Vec<String> {
+    let mut out = Vec::with_capacity((left.len() * right.len()).min(MOST_OLD_NAMES));
+    for a in &left {
+        for b in &right {
+            if out.len() >= MOST_OLD_NAMES {
+                return out;
+            }
+            out.push(f(a, b));
+        }
+    }
+    out
+}
+
+fn combine_lists(parts: Vec<Vec<String>>, sep: &str) -> Vec<String> {
+    let mut acc = vec![String::new()];
+    for (at, group) in parts.into_iter().enumerate() {
+        let mut next = Vec::with_capacity((acc.len() * group.len()).min(MOST_OLD_NAMES));
+        for prefix in &acc {
+            for item in &group {
+                if next.len() >= MOST_OLD_NAMES {
+                    break;
+                }
+                if at == 0 {
+                    next.push(item.clone());
+                } else {
+                    next.push(format!("{prefix}{sep}{item}"));
+                }
+            }
+            if next.len() >= MOST_OLD_NAMES {
+                break;
+            }
+        }
+        acc = next;
+    }
+    acc
 }
 
 fn view_label(app: &App, view: Id, of: &[Type]) -> String {
@@ -446,6 +581,21 @@ fn view_label(app: &App, view: Id, of: &[Type]) -> String {
     } else {
         let args: Vec<String> = of.iter().map(|t| stable_type(app, t)).collect();
         format!("{name}<{}>", args.join(", "))
+    }
+}
+
+fn view_labels(app: &App, view: Id, of: &[Type]) -> Vec<String> {
+    let name = &app.decls[view].name;
+    if of.is_empty() {
+        vec![name.clone()]
+    } else {
+        combine_lists(
+            of.iter().map(|t| stable_type_variants(app, t)).collect(),
+            ", ",
+        )
+        .into_iter()
+        .map(|args| format!("{name}<{args}>"))
+        .collect()
     }
 }
 
@@ -481,7 +631,9 @@ pub(super) fn add_places(
         let Some(locals) = by_view.get(&view) else {
             continue;
         };
-        let label = view_label(app, view, &of);
+        let labels = view_labels(app, view, &of);
+        let label = &labels[0];
+        let view_name = app.decls[view].name.clone();
         let file = app.decls[view].file;
         let span = app.decls[view].span;
         let scope = app.decls[view].scope;
@@ -506,6 +658,14 @@ pub(super) fn add_places(
                 }
             })
             .collect();
+        let file_name = app.files[file].name.clone();
+        let place_was: Vec<Old> = labels[1..]
+            .iter()
+            .map(|old| Old {
+                name: format!("{file_name}.{old} saved"),
+                turn: None,
+            })
+            .collect();
         let place = Decl {
             file,
             name: format!("{label} saved"),
@@ -514,7 +674,7 @@ pub(super) fn add_places(
             doc: None,
             scope,
             member: false,
-            was: vec![],
+            was: place_was,
             kind: DeclKind::Scope {
                 inputs: inputs.into(),
                 within: scope,
@@ -524,8 +684,6 @@ pub(super) fn add_places(
         app.decls.push(place);
         let mut states = HashMap::new();
         let mut restart_map = HashMap::new();
-        let raw_prefix = format!("{}.", app.path(view));
-        let new_prefix = format!("{}.{label}.", app.files[file].name);
         for (local, it) in locals {
             let filled_ty = if of.is_empty() {
                 it.ty.clone()
@@ -555,22 +713,16 @@ pub(super) fn add_places(
             let was = it
                 .was
                 .iter()
-                .map(|old| {
-                    let name = if !of.is_empty()
-                        && let Some(rest) = old.strip_prefix(&raw_prefix)
-                    {
-                        format!("{new_prefix}{rest}")
-                    } else {
-                        old.clone()
-                    };
-                    Old { name, turn: None }
+                .map(|old| Old {
+                    name: old.clone(),
+                    turn: None,
                 })
                 .collect();
             let id = app.decls.len();
             states.insert(*local, id);
             let state = Decl {
                 file,
-                name: format!("{label}.{}", it.name),
+                name: format!("{view_name}.{}", it.name),
                 span: it.span,
                 public: false,
                 doc: None,

@@ -74,6 +74,8 @@ struct Canvas {
     unit: f32,
     right_to_left: bool,
     stale: bool,
+    /// Whether this canvas already logged a warning about skipped figures.
+    warned_bad: bool,
     /// What it read, besides what it got.
     reads: Vec<Cell>,
 }
@@ -424,12 +426,17 @@ pub struct Watch {
     pub drawn: Vec<(u32, Why)>,
     /// Those that wait for it.
     marked: Vec<(u32, Why)>,
+    /// Time spent running canvas script functions and converting figures to shapes.
+    pub canvas_script: std::time::Duration,
+    pub canvas_shapes: std::time::Duration,
 }
 
 /// All that the engine keeps for screens.
 pub struct Views {
     /// Nothing on a phone.
     pub watch: Option<Watch>,
+    /// Log once per canvas when a figure with undrawable numbers is skipped. Off on a phone.
+    pub warn_canvas: bool,
     /// What tasks changed, for a recording of what a user did. Nothing when nobody writes that down.
     pub set: Option<Vec<Cell>>,
     /// Nobody calls `present`.
@@ -542,6 +549,7 @@ impl Views {
     pub(super) fn new(vm: &mut impl Interpreter) -> Self {
         Views {
             watch: None,
+            warn_canvas: false,
             set: None,
             all: Vec::new(),
             free: Vec::new(),

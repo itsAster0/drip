@@ -1697,6 +1697,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 unit: 0.0,
                 right_to_left: false,
                 stale: true,
+                warned_bad: false,
                 reads: Vec::new(),
             };
             let of = put(&mut self.views.canvases, &mut self.views.free_canvases, new);
@@ -1755,6 +1756,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let width = f64::from(size[0]) / f64::from(unit);
             let height = f64::from(size[1]) / f64::from(unit);
             self.views.painted += 1;
+            let script_start = self.views.watch.is_some().then(std::time::Instant::now);
             let was = std::mem::replace(&mut self.views.drawing, view);
             let good = self.run_told_with(
                 out,
@@ -1776,8 +1778,12 @@ impl<I: Interpreter + Draws> Live<I> {
                 None
             };
             self.views.told.clear();
-            let shapes = told
-                .and_then(|held| self.vm.copied(held, &mut |_| {}))
+            let copied = told.and_then(|held| self.vm.copied(held, &mut |_| {}));
+            if let (Some(t0), Some(watch)) = (script_start, self.views.watch.as_mut()) {
+                watch.canvas_script += t0.elapsed();
+            }
+            let shapes_start = self.views.watch.is_some().then(std::time::Instant::now);
+            let (shapes, skipped) = copied
                 .and_then(|value| {
                     canvas_shapes(
                         &value,
@@ -1789,6 +1795,22 @@ impl<I: Interpreter + Draws> Live<I> {
                     )
                 })
                 .unwrap_or_default();
+            if let (Some(t0), Some(watch)) = (shapes_start, self.views.watch.as_mut()) {
+                watch.canvas_shapes += t0.elapsed();
+            }
+            if skipped > 0
+                && self.views.warn_canvas
+                && let Some(one) = &mut self.views.canvases[at]
+                && !one.warned_bad
+            {
+                one.warned_bad = true;
+                let word = if skipped == 1 { "figure" } else { "figures" };
+                out.say(Out::Log {
+                    text: format!(
+                        "canvas skipped {skipped} {word} with a number that can't be drawn (NaN, infinity, or out of range)"
+                    ),
+                });
+            }
             let _ = tree.set_content(node, Content::Canvas(shapes));
         }
     }
@@ -1894,7 +1916,8 @@ fn ok_x(x: f64, unit: f64, width_px: f64, rtl: bool) -> Option<f32> {
 }
 
 /// Turns `[Figure]` from the VM into shapes in pixels, mirroring across `width_px` when reading goes from right to left.
-/// Any figure with a non-finite or out-of-range coordinate, radius, dimension or stroke is skipped so nothing undrawable reaches the renderer.
+/// Any figure with a non-finite or out-of-range coordinate, radius, dimension or stroke is skipped so nothing undrawable reaches the renderer,
+/// and the number of skipped figures is returned alongside the shapes.
 fn canvas_shapes(
     value: &Value,
     looks: &mut Looks,
@@ -1902,7 +1925,7 @@ fn canvas_shapes(
     unit: f32,
     width_px: f32,
     rtl: bool,
-) -> Option<Vec<Shape>> {
+) -> Option<(Vec<Shape>, usize)> {
     let Value::List(items) = value else {
         return None;
     };
@@ -1914,6 +1937,7 @@ fn canvas_shapes(
     let px = |v: f64| ok_px(v, unit);
     let px_x = |x: f64| ok_x(x, unit, width_px, rtl);
     let mut out = Vec::with_capacity(items.len());
+    let mut skipped = 0usize;
     let mut total_steps = 0usize;
     'figures: for item in items {
         let Value::Record(fields) = item else {
@@ -1938,12 +1962,14 @@ fn canvas_shapes(
             return None;
         };
         let Some(width) = px(*stroke).filter(|&w| w >= 0.0) else {
+            skipped += 1;
             continue;
         };
         let form = match *tag {
             0 => {
                 let (Some(x1), Some(y1), Some(x2), Some(y2)) = (px_x(*a), px(*b), px_x(*c), px(*d))
                 else {
+                    skipped += 1;
                     continue;
                 };
                 Form::Line([x1, y1, x2, y2])
@@ -1952,9 +1978,11 @@ fn canvas_shapes(
                 let (Some(x0), Some(y), Some(w), Some(h), Some(corners)) =
                     (px(*a), px(*b), px(*c), px(*d), px(*e))
                 else {
+                    skipped += 1;
                     continue;
                 };
                 if w < 0.0 || h < 0.0 || corners < 0.0 {
+                    skipped += 1;
                     continue;
                 }
                 let x = if rtl {
@@ -1963,21 +1991,25 @@ fn canvas_shapes(
                     f64::from(x0)
                 };
                 if !x.is_finite() || x.abs() > MOST_PX {
+                    skipped += 1;
                     continue;
                 }
                 Form::Rectangle([x as f32, y, w, h, corners])
             }
             2 => {
                 let (Some(cx), Some(cy), Some(r)) = (px_x(*a), px(*b), px(*c)) else {
+                    skipped += 1;
                     continue;
                 };
                 if r <= 0.0 {
+                    skipped += 1;
                     continue;
                 }
                 Form::Circle([cx, cy, r])
             }
             3 => {
                 let Some(arc) = arc_steps(*a, *b, *c, *d, *e, unit, width_px, rtl) else {
+                    skipped += 1;
                     continue;
                 };
                 Form::Path(arc)
@@ -2008,12 +2040,14 @@ fn canvas_shapes(
                     match *kind {
                         0 => {
                             let (Some(x), Some(y)) = (px_x(*x1), px(*y1)) else {
+                                skipped += 1;
                                 continue 'figures;
                             };
                             path.push(Step::Move([x, y]));
                         }
                         1 => {
                             let (Some(x), Some(y)) = (px_x(*x1), px(*y1)) else {
+                                skipped += 1;
                                 continue 'figures;
                             };
                             path.push(Step::Line([x, y]));
@@ -2022,6 +2056,7 @@ fn canvas_shapes(
                             let (Some(a1), Some(b1), Some(a2), Some(b2), Some(a3), Some(b3)) =
                                 (px_x(*x1), px(*y1), px_x(*x2), px(*y2), px_x(*x3), px(*y3))
                             else {
+                                skipped += 1;
                                 continue 'figures;
                             };
                             path.push(Step::Curve([a1, b1, a2, b2, a3, b3]));
@@ -2052,7 +2087,7 @@ fn canvas_shapes(
             round: *round,
         });
     }
-    Some(out)
+    Some((out, skipped))
 }
 
 /// Turns a circular arc into cubic curves of at most 45 degrees each (under 0.0004% off a circle).

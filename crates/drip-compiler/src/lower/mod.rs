@@ -724,7 +724,7 @@ impl<'t> Lower<'t> {
                 let apply = matches!(key, Key::Apply(_));
                 let skipped = self.skip.is_some_and(|skip| skip.contains(&key));
                 let many = match &key {
-                    Key::Decl(of, types) => {
+                    Key::Decl(of, types) | Key::View(of, types) => {
                         let versions = self.versions.entry(*of).or_default();
                         *versions += 1;
                         *versions > MOST_VERSIONS || types.iter().any(too_many_parts)
