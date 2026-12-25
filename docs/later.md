@@ -39,7 +39,7 @@ each begins with a design.
 |---|---|---|
 | 1 | Updates from a script, with a weight and a note for each release | [It's there](release.md#updates-from-a-script) |
 | 2 | [Compiled modules](#compiled-modules) | The trial, which decides whether the rest is built |
-| 3 | [Build targets](#targets) | arm64 and x86 [are there](spec.md#targets). Next is arm32, and the name of iOS is kept free |
+| 3 | [Build targets](#targets) | [arm64, arm32 and x86 are there](spec.md#targets). The name of iOS is kept free |
 | 4 | Short forms: `?.`, short names for inputs, taking a record apart | [They're there](spec.md#nothing-and-errors), and become what the longer form makes |
 | 5 | Looking into the network, screens and themes, in the developer's tools | What `drip run` and `drip profile` know already. Nothing `private` is shown, and a released app has none of it |
 | 6 | [Shaders](#shaders) | The device check and the `else` that are written down there. An app without one pays nothing |
@@ -397,9 +397,9 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 
 ### Targets
 
-[The spec](spec.md#targets) has what is there: `targets` in `app.drip`, `--target`, and arm64 and x86 with 64 bits. The rest of the owner's list of 25 December 2026:
+[The spec](spec.md#targets) has what is there: `targets` in `app.drip`, `--target`, arm64, arm32, and x86 with 64 bits. The rest of the owner's list of 25 December 2026:
 
-- **`android-arm32`, for old and cheap phones, comes next.** Pointers have 32 bits there, so every `unsafe` and every size has to be tried on such a machine first.
+- **`android-arm32` needs a try on a real phone** before an app relies on it. The tests ran on a processor with 32 bits of another kind, and in emulators.
 - **`ios` comes later.** Its name is kept.
 - **A release for targets that can't do the same.** "Made for" names what a build can do, so each kind of build would get a list of its own, as two versions of an app do today. Until an
   app needs it, `drip release` wants every plugin on every target.

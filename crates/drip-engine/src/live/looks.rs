@@ -420,7 +420,10 @@ impl Looks {
     /// Reads fields with their values, until something doesn't fit.
     pub fn read<'t>(&mut self, inputs: &mut impl Iterator<Item = Told<'t>>, set: &mut Set) {
         while let Some(Told::Int(field)) = inputs.next() {
-            let Some(&name) = usize::try_from(field).ok().and_then(|it| LOOK.get(it)) else {
+            let Some((at, &name)) = usize::try_from(field)
+                .ok()
+                .and_then(|it| LOOK.get(it).map(|name| (it, name)))
+            else {
                 return;
             };
             let got = match name {
@@ -448,7 +451,7 @@ impl Looks {
             if got.is_none() {
                 return;
             }
-            set.0[field as usize] = got;
+            set.0[at] = got;
         }
     }
 

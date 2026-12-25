@@ -5,6 +5,7 @@ use crate::task::FIRST;
 use crate::world::{Known, ScopeKind, StateAt, ValueAt, Version, World};
 use crate::{Limits, Slot, Vm};
 use drip_code::border::{self, Code};
+use drip_code::fits;
 use drip_code::needs::is_for_a_plugin;
 use drip_code::{Checked, Func as Accepted, Ins, Op, Type};
 use std::collections::HashMap;
@@ -135,7 +136,7 @@ impl Names {
 
 /// The number of this thing, which is the next one when it's new.
 fn number<T: Hash + Eq>(numbers: &mut HashMap<T, u32>, thing: T) -> u32 {
-    let next = numbers.len() as u32;
+    let next = fits!(numbers.len(), u32);
     *numbers.entry(thing).or_insert(next)
 }
 
@@ -197,7 +198,7 @@ fn same_types(names: &mut Names, heap: &mut Heap, module: &Checked, scopes: &[u1
                       [inputs, results]: [&[u16]; 2],
                       records: usize,
                       cases: &mut dyn Iterator<Item = Option<u16>>| {
-            let mut all = vec![inputs.len() as u32, results.len() as u32];
+            let mut all = vec![fits!(inputs.len(), u32), fits!(results.len(), u32)];
             all.extend(row(types, inputs));
             all.extend(row(types, results));
             let look = |record: u16| looks[records + usize::from(record)] + 1;
@@ -329,7 +330,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
                 names.name(&state.means),
                 holds.clone(),
             );
-            let next = world.values.len() as u32;
+            let next = fits!(world.values.len(), u32);
             let first = *names.states.entry(what).or_insert(next);
             if first == next {
                 add_state(world, heap, kind, &holds);
@@ -337,7 +338,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
             StateAt {
                 kind,
                 slot: world.values[first as usize].slot,
-                count: holds.len() as u8,
+                count: fits!(holds.len(), u8),
                 first,
                 func: state.first,
             }
@@ -464,7 +465,7 @@ fn scope_kinds(names: &mut Names, world: &mut World, module: &Checked) -> Vec<u1
 
 /// One that no version had until now. It's zero in the scopes that are open.
 fn add_state(world: &mut World, heap: &Heap, kind: u16, holds: &[u16]) {
-    let first = world.values.len() as u32;
+    let first = fits!(world.values.len(), u32);
     for &ty in holds {
         let zero = Slot {
             ty,
@@ -474,7 +475,7 @@ fn add_state(world: &mut World, heap: &Heap, kind: u16, holds: &[u16]) {
         let all = &mut world.kinds[usize::from(kind)].values;
         world.values.push(ValueAt {
             kind,
-            slot: all.len() as u32,
+            slot: fits!(all.len(), u32),
             first,
         });
         all.push(zero);
@@ -491,14 +492,14 @@ fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
     let mut funcs = Vec::new();
     for func in &version.module.funcs {
         funcs.push(Func {
-            start: code.len() as u32,
+            start: fits!(code.len(), u32),
         });
         let rewrite = |(at, ins)| rewrite(ins, at, func, version, heap);
         code.extend((0..).zip(func.code.iter().copied()).map(rewrite));
     }
     for (at, step) in code.iter_mut().enumerate() {
         if step.op == Do::Call {
-            step.k = funcs[step.k as usize].start as i32 - at as i32 - 1;
+            step.k = funcs[step.k as usize].start as i32 - fits!(at, i32) - 1;
         }
     }
     let mut cases = Vec::new();
@@ -512,9 +513,9 @@ fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
                 .map(|it| &heap.tables[usize::from(it)]);
             cases[at as usize] = CaseAt {
                 start: funcs[case.func as usize].start,
-                first: table.map_or(0, |it| it.first as u32),
-                takes: table.map_or(0, |it| it.width as u16),
-                inputs: of.inputs.len() as u16,
+                first: table.map_or(0, |it| fits!(it.first, u32)),
+                takes: table.map_or(0, |it| fits!(it.width, u16)),
+                inputs: fits!(of.inputs.len(), u16),
                 does: func.does(),
             };
         }
@@ -528,7 +529,7 @@ fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
             if !matches!(each.op, Do::Each | Do::Loop) || start < own.start as i64 {
                 continue;
             }
-            let body = start as usize..at;
+            let body = fits!(start, usize)..at;
             let is = |step: &Step| match step.op {
                 Do::IntK => version.module.ints[step.k as usize].cast_unsigned(),
                 Do::Num => version.module.nums[step.k as usize].to_bits(),
@@ -542,21 +543,21 @@ fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
                 version.many.push(it);
                 code[at].op = match each.op {
                     Do::Loop => Do::LoopMany,
-                    _ if code[start as usize].op == Do::GetF
-                        && code[start as usize].b == each.a =>
+                    _ if code[fits!(start, usize)].op == Do::GetF
+                        && code[fits!(start, usize)].b == each.a =>
                     {
                         Do::EachManyF
                     }
                     _ => Do::EachMany,
                 };
-                code[at].k = each.k << 24 | place as i32;
+                code[at].k = each.k << 24 | fits!(place, i32);
             }
         }
     }
     // Two in one. The second one stays where it is, because something else may lead to it.
     for at in 0..code.len() - 1 {
         let (step, next) = (code[at], code[at + 1]);
-        let target = || code[(at as i32 + step.k + 1) as usize];
+        let target = || code[(fits!(at, i32) + step.k + 1) as usize];
         code[at].op = match step.op {
             Do::AddI if next.op == Do::Ret1 && next.a == step.a => Do::AddRet,
             Do::AddIK if next.op == Do::Call => Do::AddCall,
@@ -625,11 +626,11 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
         // How far the new frame is after this one, less 1. The check wants it to be at most 256.
         Op::Call => {
             let before = module.funcs[ins.k as usize].before_inputs();
-            ins.c = (usize::from(ins.a) + before - 1) as u8;
+            ins.c = fits!(usize::from(ins.a) + before - 1, u8);
         }
         Op::CallF => {
             let before = module.values[ins.k as usize].before_inputs();
-            ins.c = (usize::from(ins.a) + before - 1) as u8;
+            ins.c = fits!(usize::from(ins.a) + before - 1, u8);
         }
         // The number of the case among those of all versions.
         Op::NewF => {
@@ -640,13 +641,13 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
             ins.k += heap.cases[usize::from(of)].start.cast_signed();
         }
         Op::Ret if func.results.len() == 1 => op = Do::Ret1,
-        Op::Ret => ins.b = func.results.len() as u8,
-        Op::New => ins.k = record(ins.a) as i32,
+        Op::Ret => ins.b = fits!(func.results.len(), u8),
+        Op::New => ins.k = fits!(record(ins.a), i32),
         // The number of the column among those of all records.
-        Op::GetF => ins.k += heap.tables[record(ins.b)].first as i32,
-        Op::GetLF => ins.k += heap.tables[item_record(ins.b)].first as i32,
+        Op::GetF => ins.k += fits!(heap.tables[record(ins.b)].first, i32),
+        Op::GetLF => ins.k += fits!(heap.tables[item_record(ins.b)].first, i32),
         Op::SumF => {
-            ins.k += heap.tables[item_record(ins.b)].first as i32;
+            ins.k += fits!(heap.tables[item_record(ins.b)].first, i32);
             if types[ty(ins.a)] == Type::Num {
                 op = Do::SumN;
             }
@@ -664,7 +665,7 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
         }
         Op::SetF => {
             ins.c = code(ins.b);
-            ins.k += heap.tables[record(ins.a)].first as i32;
+            ins.k += fits!(heap.tables[record(ins.a)].first, i32);
         }
         // The empty list and map have no type of their own, and these make a new one from it.
         Op::Push | Op::Insert | Op::Append | Op::SetM | Op::SplitT | Op::CodesT => {

@@ -21,4 +21,4 @@ What is native here:
 
 [Weather.kt](Weather.kt) only opens a window for the engine.
 
-`samples/weather/build` makes the APK again. Its key is made on each computer, for trying things only. So remove the installed app first when the APK comes from another computer.
+`samples/weather/build` makes the APK again, and `samples/weather/build android-arm32` one for old phones with 32 bits. Most phones with 64 bits run that too, except the newest. Its key is made on each computer, for trying things only. So remove the installed app first when the APK comes from another computer.

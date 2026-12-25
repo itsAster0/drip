@@ -22,4 +22,4 @@ An Android app to try Drip on a phone. Install [drip-trial.apk](drip-trial.apk).
   - *Scrolling*: a frame is late when it took longer than Android gave it, or before Android 12 longer than the screen shows one.
   - A new app is slower until Android has compiled it, some time after it was installed. Battery saver and heat stand on the page.
 - After a crash, the start page shows what happened.
-- `samples/trial/build` makes the APK again. Its key is made on each computer, for trying things only. So remove the installed app first when the APK comes from another computer.
+- `samples/trial/build` makes the APK again, and `samples/trial/build android-arm32` one for old phones with 32 bits. Most phones with 64 bits run that too, except the newest. Its key is made on each computer, for trying things only. So remove the installed app first when the APK comes from another computer.

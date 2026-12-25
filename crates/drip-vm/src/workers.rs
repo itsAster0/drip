@@ -415,7 +415,7 @@ impl Ready {
             let result = match rest {
                 Some(Rest::Ask { effect }) if effect == gave => {
                     // Records that are shared inside are many outside.
-                    if vm.asked_size(TASK) <= self.shared.limit {
+                    if vm.asked_size(TASK) <= self.shared.limit as u64 {
                         Some(Ok(vm.asked(TASK)))
                     } else {
                         Some(Err(without_place(Bug::Memory)))
