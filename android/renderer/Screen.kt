@@ -400,6 +400,8 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         isFocusable = true
         isFocusableInTouchMode = true
         defaultFocusHighlightEnabled = false
+        // A screen reader must not land on this unlabeled window box instead of the first part inside it.
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     /** Android asks this when the first key comes after a finger. That key would be lost if it only led to here. */

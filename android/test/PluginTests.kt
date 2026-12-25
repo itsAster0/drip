@@ -337,7 +337,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         val large = "y".repeat(5000)
         val said = wrong { store.write(old, row(1, "b"), *Array(50) { row(it + 2L, large) }) }
-        check("SQLITE_FULL" in said) { "$said after $pages pages" }
+        // Android 8 reports "(code 13)" without the "SQLITE_FULL" name.
+        check("SQLITE_FULL" in said || "code 13" in said) { "$said after $pages pages" }
         same(listOf("a"), store.names())
         store.close()
         file.writeBytes(ByteArray(20_000) { 5 })

@@ -1181,6 +1181,9 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
 
     "demo: a screen reader taps a row, hears the change, and scrolls" to {
         shows("10,000 rows")
+        check(spoken().none { it.className == "android.view.ViewGroup" && it.isFocusable && it.text.isNullOrEmpty() && it.contentDescription.isNullOrEmpty() }) {
+            "unlabeled focusable ViewGroup steals screen reader focus"
+        }
         val lines = said("demo-access")
         named(lines)
         val want = listOf(
