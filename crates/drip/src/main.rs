@@ -14,6 +14,7 @@ mod native;
 mod needs;
 mod release;
 mod replay;
+mod rollback;
 mod run;
 mod seen;
 mod targets;
@@ -39,7 +40,8 @@ drip native <file> <folder> [manifest]     Writes the types and interfaces for t
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
 drip replay <file> <app.drip> [step]       Goes through what a user did, from the text that `Replay` wrote down on a phone, and says from where this app
                                            does something else. With a step it shows the screen after it. With --test it writes all of it as a test
-drip bug <file of lines> <report>          Shows the line of a bug on a phone
+drip bug <file of lines or release> <report>
+                                           Shows the line of a bug on a phone. A release is `@`, `@-1` for the good one before it, or `42.7`
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
 drip lsp                                   Answers an editor over standard input and output
 drip docs <file, plugin or name> [--json]  What a file offers to others, such as `drip docs http`, or the language under a name such as `Error`
@@ -49,6 +51,9 @@ drip release <app.drip> <manifest> [--try] [--weight usual|important|urgent] [--
                                            Makes an update for each app build in use, or says why the store is needed.
                                            With --try it says the same, needs no key and writes nothing.
                                            After a change of the first key, the file of the second one follows
+drip rollback <app.drip> <manifest> [--to <release>] [--yes] [--try] [--weight ..] [--note ..] [--note-in ..]
+                                           Makes a new release with the code of an older one: `@-1`, or what --to names. It says what that
+                                           changes for people and asks first. With --yes it doesn't ask, and with --try it writes nothing
 drip built <app.drip> <manifest> <files>   Says whether the finished app is the one that its list promises. The files are each `libdrip.so`
                                            and `classes.dex` that goes into it
 drip keys <app.drip>                       Makes the keys that sign releases
@@ -63,8 +68,13 @@ fn main() -> ExitCode {
     let (command, rest) = args
         .split_first()
         .map_or(("", &[][..]), |(first, rest)| (first.as_str(), rest));
-    if command == "release" {
-        return match release::command(rest) {
+    let own = match command {
+        "release" => Some(release::command(rest)),
+        "rollback" => Some(rollback::command(rest)),
+        _ => None,
+    };
+    if let Some(done) = own {
+        return match done {
             Some(true) => ExitCode::SUCCESS,
             Some(false) => ExitCode::FAILURE,
             None => {

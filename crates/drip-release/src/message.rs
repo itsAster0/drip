@@ -95,6 +95,9 @@ impl fmt::Display for Back {
                 }
             }
         }
+        if self.changes.is_empty() {
+            return Ok(());
+        }
         if self.saved.is_empty() {
             return writeln!(f, "Nothing that people saved is lost or hidden");
         }

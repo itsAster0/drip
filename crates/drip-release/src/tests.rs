@@ -1037,8 +1037,7 @@ fn a_build_that_cannot_run_the_old_code_says_why() {
     let done = go_back(&[build(2, without)], &past, &all, 2).unwrap();
     assert_eq!(
         done.to_string(),
-        "Not for build 2, which can't run it and keeps what it has:\n  the effect Http.get is missing\n\
-         Nothing that people saved is lost or hidden\n"
+        "Not for build 2, which can't run it and keeps what it has:\n  the effect Http.get is missing\n"
     );
 }
 

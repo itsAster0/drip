@@ -25,6 +25,11 @@ impl Keys {
         }
     }
 
+    /// Whether there is a key to sign with.
+    pub fn has_first(&self) -> bool {
+        self.first().exists()
+    }
+
     /// Where the private half of the first key is.
     pub(crate) fn first(&self) -> PathBuf {
         self.folder.join("release.pem")

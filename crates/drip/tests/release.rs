@@ -1,6 +1,6 @@
 //! `drip release` from the scripts to a phone that takes the update. The keys are made here, and the server is a folder.
 
-use drip_code::border::{APP, Interpreter};
+use drip_code::border::{APP, Interpreter, Value};
 use drip_engine::live::{Live, Out, Outside};
 use drip_engine::release::{Download, Error, List, Name, Next, Releases, Type, sha256};
 use drip_engine::saved::{Folders, Saved, ToyVault};
@@ -1283,6 +1283,14 @@ fn main() {
 }
 ";
 
+const LIMITS: drip_vm::Limits = drip_vm::Limits {
+    steps: 1 << 20,
+    depth: 100,
+    copies: 1 << 20,
+    bytes: 1 << 20,
+    event: 1 << 20,
+};
+
 struct Nobody;
 
 impl Outside for Nobody {
@@ -1292,28 +1300,30 @@ impl Outside for Nobody {
 }
 
 impl Project {
+    /// What a phone with this release runs.
+    fn module(&self, list: &List) -> drip_code::Checked {
+        let path = format!("files/{}", list.files[0].name);
+        let module = ["release/server", "release/app"].map(|it| self.0.join(it).join(&path));
+        let module = module.iter().find_map(|it| std::fs::read(it).ok()).unwrap();
+        drip_code::decode(&module)
+            .and_then(drip_code::check)
+            .unwrap()
+    }
+
     /// The app starts on a phone with this build, and the user does what `main` does. Gives how many entries the phone has after that for
     /// each of these names.
     fn use_app(&self, build: u32, names: [&str; 5]) -> [usize; 5] {
         let (mut releases, runs) = self.phone("phone", build);
         let list = runs.unwrap_or_else(|| self.build(build));
-        let path = format!("files/{}", list.files[0].name);
-        let module = ["release/server", "release/app"].map(|it| self.0.join(it).join(&path));
-        let module = module.iter().find_map(|it| std::fs::read(it).ok()).unwrap();
-        let module = drip_code::decode(&module)
-            .and_then(drip_code::check)
-            .unwrap();
-        let limits = drip_vm::Limits {
-            steps: 1 << 20,
-            depth: 100,
-            copies: 1 << 20,
-            bytes: 1 << 20,
-            event: 1 << 20,
-        };
         let folder = self.0.join("values");
         std::fs::create_dir_all(&folder).unwrap();
         let saved = Saved::open(&Folders::one(&folder), ToyVault::default()).unwrap();
-        let mut live = Live::new(Vm::empty(limits), module, Some(saved), &mut Nobody);
+        let mut live = Live::new(
+            Vm::empty(LIMITS),
+            self.module(&list),
+            Some(saved),
+            &mut Nobody,
+        );
         let main = live.vm.name("app.main()");
         live.event(&mut Nobody, APP, main, vec![]);
         releases.shown().unwrap();
@@ -1898,4 +1908,296 @@ test "answered check and changed events drive the screen" {
     assert!(ok, "{out}");
     assert!(out.contains("Updates.state"), "{out}");
     assert!(out.contains("drip guide release"), "{out}");
+}
+
+/// Keeps what `main` asks the web for, which is what it found.
+#[derive(Default)]
+struct Shown(String);
+
+impl Outside for Shown {
+    fn say(&mut self, out: Out) {
+        assert!(!matches!(out, Out::Refused | Out::NotSaved(_)), "{out:?}");
+        if let Out::Start { inputs, .. } = out {
+            let Some(Value::Text(text)) = inputs.last() else {
+                panic!("{inputs:?}");
+            };
+            self.0 = text.trim_start_matches('/').into();
+        }
+    }
+}
+
+impl Project {
+    fn rollback(&self, more: &[&str]) -> (bool, String) {
+        let args = ["rollback", "app.drip", "AndroidManifest.xml"];
+        self.drip(&[&args, more].concat())
+    }
+
+    /// One start of the app on a phone, as `updates.rs` does it: a new release is held back until its first screen is there. Gives which
+    /// release ran and what its `main` gave, and looks for the next one.
+    fn starts(&self, build: u32) -> (u64, String) {
+        let (mut releases, runs) = self.phone("phone", build);
+        let list = runs.unwrap_or_else(|| self.build(build));
+        let folder = self.0.join("values");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut saved = Saved::open(&Folders::one(&folder), ToyVault::default()).unwrap();
+        let is_new = releases.is_new();
+        if is_new {
+            saved.hold();
+        }
+        let mut shown = Shown::default();
+        let mut live = Live::new(
+            Vm::empty(LIMITS),
+            self.module(&list),
+            Some(saved),
+            &mut shown,
+        );
+        let main = live.vm.name("app.main()");
+        live.event(&mut shown, APP, main, vec![]);
+        releases.shown().unwrap();
+        if is_new {
+            live.saved().unwrap().let_go();
+        }
+        releases.went_well().unwrap();
+        live.remove_gone(releases.gone());
+        while live.clean(1000) {}
+        assert!(matches!(
+            self.look(&mut releases),
+            Ok(Next::Ready | Next::Nothing) | Err(Error::Here)
+        ));
+        (list.number, shown.0)
+    }
+}
+
+/// Release 1. Each start says what it found, and only the first one writes.
+const BEFORE: &str = "use http
+needs Http(\"a.com\")
+type Profile { name: text, born: int }
+type Course { key id: int, name: text }
+saved starts = 0
+saved weekly = \"no\"
+saved me = Profile { name: \"nobody\", born: 0 }
+saved courses: [Course] = []
+saved size = 1
+fn main() {
+  let found = \"{weekly}, {me.name} {me.born}, {courses.len}, {size}\"
+  starts += 1
+  if starts == 1 {
+    weekly = \"old\"
+    me = Profile { name: \"Ann\", born: 1999 }
+    courses = [Course { id: 1, name: \"Art\" }]
+    size = 2
+  }
+  Http.get(\"/{found}\") else { return }
+}
+";
+
+/// Release 2: a value with a new name, a record without a field that had no default, one with a new field, a value that is new and
+/// one that is gone.
+const AFTER: &str = "use http
+needs Http(\"a.com\")
+type Profile { born: int }
+type Course { key id: int, name: text, colour: text = \"grey\" }
+saved begins = 0
+saved per_week = \"no\" was weekly
+saved me = Profile { born: 0 }
+saved courses: [Course] = []
+saved plan = \"no\"
+saved starts = 0
+fn main() {
+  var found = \"{per_week}, {me.born}, {plan}, {starts}\"
+  for it in courses { found = \"{found}, {it.colour}\" }
+  begins += 1
+  if begins == 1 {
+    per_week = \"new\"
+    me = Profile { born: 2001 }
+    for it in courses { it.colour = \"red\" }
+    plan = \"mine\"
+  }
+  Http.get(\"/{found}\") else { return }
+}
+";
+
+/// The heart of `drip rollback`: the old code starts with what the newer one saved, and nothing is lost that nobody was told of.
+#[test]
+fn a_phone_goes_back_and_forth_with_its_values() {
+    let project = Project::new("back");
+    project.write("app.drip", BEFORE);
+    project.release();
+    assert_eq!(project.starts(1), (1, "no, nobody 0, 0, 1".into()));
+    project.write("app.drip", AFTER);
+    project.write("release/gone", "app.size\n");
+    let (good, text) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--note",
+        "Colours",
+    ]);
+    assert!(good, "{text}");
+    assert_eq!(project.starts(1), (1, "old, Ann 1999, 1, 2".into()));
+    assert_eq!(project.starts(1), (2, "old, 1999, no, 2, grey".into()));
+    assert_eq!(project.starts(1), (2, "new, 2001, mine, 2, red".into()));
+
+    // The scripts are in the middle of a change, and that keeps nobody from going back.
+    project.write("app.drip", "fn main( {");
+    let before = project.files();
+    let (good, tried) = project.rollback(&["--try"]);
+    assert!(good && project.files() == before, "{tried}");
+    let (good, text) = project.rollback(&[]);
+    assert!(!good && text.contains("add `--yes`"), "{text}");
+    assert!(project.files() == before);
+    let (good, text) = project.rollback(&["--yes"]);
+    assert!(good, "{text}");
+    for says in [
+        "Release 3, version 1.2, brings back release 1, version 1.0, of 20",
+        "\nNow it's release 2, version 1.1, of 20",
+        " UTC: Colours\n",
+        "Files that are as they were then: app.drip\nOver the air to build 1: 1 file, ",
+        "  `app.courses` has `Course.colour` since release 2. That is lost once the app changes the value\n",
+        "  `app.me` begins with its first value, because release 2 saved it without `Profile.name`. What is there stays on the phone until the app sets `app.me`, and is lost then\n",
+        "  `app.plan` came with release 2. It stays on the phone, and a later release finds it\n",
+        "  `app.size` could go since release 2, because it's in `release/gone`. Where a phone has removed it, it begins with its first value\n",
+        "  `app.weekly` is `app.per_week` since release 2. People see what they had before that, or its first value. What is in `app.per_week` stays on the phone, and a later release finds it\n",
+        "release/server is for the web server",
+    ] {
+        assert!(text.contains(says), "{says}\n{text}");
+    }
+    assert_eq!(
+        project.read("release/sent/3.about"),
+        b"version 1.2\nback to 1\n"
+    );
+    let sent = |number: u64, ending: &str| {
+        let made_for = project.build(1).made_for;
+        project.read(&format!("release/sent/{number}-{made_for}.{ending}"))
+    };
+    assert_eq!(sent(3, "lines"), sent(1, "lines"));
+    let list = List::decode(&sent(3, "list")).unwrap();
+    assert!(
+        !list.gone.contains("app.plan") && !list.saved.contains_key("app.me"),
+        "{list:?}"
+    );
+
+    // This start only looks. Then the old code runs, twice, and what it can't read is still there after that.
+    assert_eq!(project.starts(1), (2, "new, 2001, mine, 2, red".into()));
+    assert_eq!(project.starts(1), (3, "old, nobody 0, 1, 2".into()));
+    assert_eq!(project.starts(1), (3, "old, nobody 0, 1, 2".into()));
+
+    // The repaired one finds all of it. Only the count of starts went on.
+    project.write("app.drip", &AFTER.replace("begins == 1", "begins < 2"));
+    let text = project.release();
+    assert!(
+        text.contains("Release 4") && text.contains("Over the air"),
+        "{text}"
+    );
+    project.starts(1);
+    assert_eq!(project.starts(1), (4, "new, 2001, mine, 5, red".into()));
+
+    // Back once more, by the version. This time the old code changes what it doesn't know all of.
+    let (good, text) = project.rollback(&["--yes", "--to", "1.0"]);
+    assert!(
+        good && text.contains("Release 5, version 1.4, brings back release 1,"),
+        "{text}"
+    );
+    let (good, text) = project.rollback(&["--yes", "--to", "1.2"]);
+    assert!(
+        !good && text.contains("Release 5 has the code of release 1 already"),
+        "{text}"
+    );
+}
+
+/// What the message calls lost is lost, and nothing else is.
+#[test]
+fn what_the_old_code_changes_is_as_the_old_code_has_it() {
+    let project = Project::new("back-writes");
+    let before = BEFORE
+        .replace("starts == 1 {", "starts == 1 || starts == 4 {")
+        .replace(
+            "courses = [Course { id: 1, name: \"Art\" }]",
+            "courses.push(Course { id: starts, name: \"Art\" })",
+        );
+    project.write("app.drip", &before);
+    project.release();
+    project.starts(1);
+    project.write("app.drip", AFTER);
+    project.write("release/gone", "app.size\n");
+    project.release();
+    project.starts(1);
+    project.starts(1);
+    let (good, text) = project.rollback(&["--yes"]);
+    assert!(good, "{text}");
+    project.starts(1);
+    assert_eq!(project.starts(1), (3, "old, nobody 0, 1, 2".into()));
+    assert_eq!(project.starts(1), (3, "old, nobody 0, 1, 2".into()));
+    assert_eq!(project.starts(1), (3, "old, Ann 1999, 2, 2".into()));
+    project.write("app.drip", &AFTER.replace("begins == 1", "begins < 2"));
+    project.release();
+    project.starts(1);
+    let (number, found) = project.starts(1);
+    assert_eq!((number, &*found), (4, "new, 1999, mine, 6, grey, grey"));
+}
+
+/// The names go through every command, also when the module is only in an older app.
+#[test]
+fn releases_have_names_and_their_files_stay() {
+    let project = Project::new("names");
+    let script = |at: usize| {
+        format!(
+            "saved at = 3\nfn main() {{\n  let stops = [1, 2, {at}]\n{}  at = stops[at]\n}}\n",
+            "\n".repeat(at)
+        )
+    };
+    project.write("app.drip", &script(1));
+    project.release();
+    // A new app build each time. The first module was only ever in the first of them.
+    for number in [2, 3] {
+        project.write("app.drip", &script(number));
+        let permissions = ["INTERNET", "VIBRATE", "NFC"];
+        project.write("AndroidManifest.xml", &manifest(&permissions[..number]));
+        let text = project.release();
+        assert!(
+            text.contains(&format!("Release {number}, version {number}.0")),
+            "{text}"
+        );
+    }
+    let bug = |name: &str| {
+        let module = project.build(1).files[0].name;
+        let path = ["server", "app"].map(|it| format!("release/{it}/files/{module}"));
+        let path = path.iter().find(|it| project.0.join(it).exists()).unwrap();
+        let start = drip_code::decode(&project.read(path)).unwrap().starts[0].func;
+        let all = (0..40).map(|at| {
+            project
+                .drip(&["bug", name, &format!("Range {start}:{at}")])
+                .1
+        });
+        all.collect::<String>()
+    };
+    assert!(bug("1.0").contains("app.drip:5:"), "{}", bug("1.0"));
+    let (good, text) = project.rollback(&["--yes", "--to", "@-2"]);
+    assert!(
+        good && text.contains("brings back release 1, version 1.0"),
+        "{text}"
+    );
+    assert!(bug("@").contains("app.drip:5:"));
+    for (name, why) in [
+        (
+            "@-1",
+            "`@-1` is before the first release. The newest are 3.1 (`@`)",
+        ),
+        ("beta@-1", "There are no channels yet"),
+        (
+            "7.7",
+            "There is no release `7.7`. The newest are 3.1 (`@`), 3.0 (undone), 2.0 (undone), 1.0 (undone)",
+        ),
+    ] {
+        let (good, text) = project.drip(&["bug", name, "Range 0:0"]);
+        assert!(!good && text.contains(why), "{text}");
+        let (good, text) = project.rollback(&["--yes", "--to", name]);
+        assert!(!good && text.contains(why), "{text}");
+    }
+    // Without the module it says where it has to be.
+    let module = project.build(2).files[0].name;
+    std::fs::remove_file(project.0.join(format!("release/server/files/{module}"))).unwrap();
+    let (good, text) = project.rollback(&["--yes", "--to", "2.0"]);
+    let why = format!("A module of release 2 isn't here: release/server/files/{module}\n");
+    assert!(!good && text.contains(&why), "{text}");
 }
