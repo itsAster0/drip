@@ -439,7 +439,7 @@ match its version and work without a network.
 | `drip explain E012` | One error: a wrong example, the right one and why |
 | `drip check --json`, `drip test --json` | Every message with its code, place and the exact change that fixes it. `drip fix` makes the safe ones |
 | `drip replay report.txt app.drip` | [What a user did](replay.md), step by step on this computer, and from where this version of the app does something else. With a number it shows the screen after that step, and with `--test` it writes all of it as a test |
-| `drip show app.drip "a test"` | The screen at the end of that test as text: its parts, their places and states, what a screen reader says and the line behind each. Without a test it's the screen that `main` opens, where no effect gets an answer. No phone needed |
+| `drip show app.drip "a test"` | The screen at the end of that test as text: its parts, their places and states, what a screen reader says and the line behind each. Without a test it's the screen that `main` opens, where no effect gets an answer. No phone needed. Like `drip test`, it also tells [what is cut off](#what-is-cut-off) on other phones |
 | `drip profile app.drip "a test"` | For each step of a test, such as a tap: its time, that of the script and the layout in it, the memory made, which views were drawn and why, and which sources were fetched and why. Then the lines of the script that took the most time. It runs the test [more than once](#the-profiler) |
 | `drip lsp` | The same in an [editor](editor.md) while someone types |
 | `AGENTS.md` from `drip new` | A short page in each app: the commands, the rules of that app and where to look further |
@@ -452,6 +452,15 @@ match its version and work without a network.
 search or a form that saves. Eight have to pass their tests without help. Each failure is a fault in the language, the guide or
 a message, and is repaired there. [Ten tasks](../trials/tasks/tasks.md) are written down, with [what to check](../trials/tasks/checks.md)
 kept apart.
+
+### What is cut off
+
+A page with fixed heights can fit the window of a test and not somebody's phone. So `drip test` and `drip show` lay the last screen out twice more:
+
+- **On a phone of 320 x 640 units**, about the smallest one, and on one of 360 x 740 with letters 1.3 times as large.
+- **They tell what can be read or used and ends outside**, where nothing around it scrolls that way, each line of the app once. A picture may go over the edge, and so may what
+  a `move` puts there, such as a drawer.
+- **No test fails because of it.** Nobody can say for each app how small a phone may be. Only the last screen of a test counts, held upright.
 
 ### The profiler
 
