@@ -4,6 +4,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.BufferedInputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
@@ -20,8 +21,8 @@ import javax.security.auth.x500.X500Principal
 
 internal class Asked(val method: String, val path: String, val body: String, val cookies: String, val headers: Map<String, String> = emptyMap())
 
-/** What the server sends. With [cut] it sends less than it said, and hangs up. */
-internal class Reply(val status: Int, val body: ByteArray = ByteArray(0), val headers: List<String> = emptyList(), val cut: Boolean = false)
+/** What the server sends. With [cut] it sends less than it said, and hangs up. [more] goes on sending for as long as it runs. */
+internal class Reply(val status: Int, val body: ByteArray = ByteArray(0), val headers: List<String> = emptyList(), val cut: Boolean = false, val more: ((OutputStream) -> Unit)? = null)
 
 /**
  * A web server on this phone. While the tests run, every address with `https` leads here, whatever its host, so no test can ask a real server.
@@ -98,12 +99,14 @@ internal object Web {
             val body = String(ByteArray(length) { from.read().toByte() })
             asked += "$method $path $body".trim()
             val reply = answer(Asked(method, path, body, cookies, headers))
-            val head = listOf("HTTP/1.1 ${reply.status} It", "Connection: close", "Content-Length: ${reply.body.size}") + reply.headers
+            val size = if (reply.more == null) listOf("Content-Length: ${reply.body.size}") else emptyList()
+            val head = listOf("HTTP/1.1 ${reply.status} It", "Connection: close") + size + reply.headers
             val sent = runCatching {
                 it.getOutputStream().run {
                     write((head.joinToString("\r\n") + "\r\n\r\n").toByteArray())
                     write(reply.body, 0, if (reply.cut) reply.body.size / 2 else reply.body.size)
                     flush()
+                    reply.more?.invoke(this)
                 }
             }
             if (path.startsWith("/slow")) {

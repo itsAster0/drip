@@ -70,6 +70,79 @@ that the network is back.
 A late answer can't replace a newer one. `search("app")` and `search("apple")` have places of their own, and one place has one fetch at
 a time.
 
+## Sources that stay connected
+
+```
+saved source messages: [Message] = connected { to => follow(to) }
+
+fn follow(to: Connected<[Message]>) -> nil! {
+  return Lines.open("/changes") { line =>
+    let all = fetch_messages() else fail
+    to.give(all)
+    while true {
+      let news = Lines.next(line) else fail
+      to.give(changed(messages.value, news))
+    }
+  }
+}
+```
+
+The whole of it, with a server for its tests, is in [chat.drip](examples/chat.drip).
+
+**It's a source whose fetch goes on after its answer.** `connected` is a function of the library, and `Connected<T>` a type of it. There is no new word,
+no new instruction, and nothing new in a module. The block opens a connection with any effect that [opens something](native.md#handles), asks for everything,
+says `to.give(all)`, and says it again whenever something has changed.
+
+- **`give` merges** as the end of any fetch does, sets `value` and `error`, and says `loading = false`. When the engine sees that a script did this while
+  the fetch runs, it knows: here is an answer, and there will be more. It sets `updated` and `old`, and starts each `on x.changed`.
+- **All screens share one**, because a source has one fetch at a time. It ends with the last screen that shows it, and begins when one shows it
+  again. One under another screen stays connected. One that `refresh()` or a job began while no screen shows it ends after its answer.
+- **A new connection asks for everything first**, because the block begins anew. Nothing needs to be told where the last one stopped.
+- **A late answer is dropped.** What the connection waits for ends with it. And nothing can keep `to`: the compiler treats it like
+  [what an effect opens](native.md#handles).
+
+| | |
+|---|---|
+| Before the first answer | `loading` is true, as for any source |
+| While it's connected | `loading` and `is_old` are false, `error` is `nil`. It's right for as long as it's connected, whatever time passes |
+| When the connection is gone | The value stays, `is_old` is true, `error` says why, and `updated` when that was. `.Offline` when the block just ended |
+| When it tries again | After 2 seconds, then after twice as long each time, up to 5 minutes, like any source. It counts from the start again when the connection lasted longer than the last wait. So a server that hangs up at once isn't asked all the time |
+| The network is back, or another one | It begins again at once, also when it's connected: the old connection may be dead, and nobody would hear of it |
+| The app goes to the back | It ends, and nothing is fetched for the screens. When the app is back, it begins again. Every other fetch goes on |
+| `refresh()`, `expire()` | It ends and begins again, because only the beginning asks for everything. One that expires as soon as it's there waits like after a failure |
+| `keep for` | Counts from when the connection was gone |
+| Two records with the same key | `error` says so and the last value stays. The connection goes on |
+| `answer(messages, [..])` in a test | As for any source: it never connects |
+
+**What only the last one counts for, and where each one does.** `give` takes the whole value, so a source is always how things are now. An app that also wants each event
+has it in the loop, before `give`: `came += 1`, or a row in a list. There each one comes exactly once, in order. A server that sends all of its state each time needs no
+more than `to.give(all)`.
+
+**When more comes than the screen draws**, nothing is lost and little is kept. The loop only asks for more when it's done with the last ones, and gets all that
+came meanwhile in one list. So a thousand messages are one `give`, and the screen is drawn once. What waits is with the plugin, which
+[can't hold more than it says](native.md#connections).
+
+| Decision | Reason |
+|---|---|
+| A function, and not a word such as `live source` | It costs no word to learn, no field in a module, and nothing in an app without one |
+| The script writes the loop | What a server sends is different everywhere: all of it, only what changed, or only that something did. A loop says each of these in a few lines, and can be read |
+| `to.give(whole)`, and no `add` or `remove` | One way that is always right. Records that are in it as they were cost a comparison, 0.3 ms for 1,000 |
+| `to` can't be kept | Otherwise an old connection could still write, and each `give` would have to ask whether it may |
+| It ends at the back | A connection keeps the phone's radio awake for what nobody sees. What has to come through then needs a push message |
+| `fresh for` is refused | It would have nothing to say: connected is fresh, and everything else is old |
+| `get()` is refused | It waits for the end of a fetch, and here that is only a failure |
+
+What there is to know:
+
+- **Put changes into `x.value`, as above,** and leave the other records in it. Then a like that the server hasn't heard of yet stays on the screen, and goes back when it fails.
+- What was given is final. What else the loop changes, such as `came`, is as well, from the next `give` on. Without this, one connection would keep every
+  old value for hours.
+- A record that comes over the connection as a whole has all its fields. So [a field of the app alone](#fields-that-the-answer-leaves-out) needs `Message { id, text }` written in
+  the fetch, and not `json.decode`.
+- Don't wait for messages in `timeout(5s) { .. }`. Those that come in that moment are lost. To give up, end the block.
+- To say something to the server, use an effect of its own, such as `Http.post`. A tap can't reach the connection, because it can't leave its block.
+- The [model](live.md) has none of this. [connected.rs](../crates/drip-compiler/tests/connected.rs) plays the server instead: it connects, sends, breaks off and sends late.
+
 ## On the phone
 
 `value`, `updated` and `old` of a `saved source` have [shapes](saved.md#what-a-saved-looks-like) like any `saved`. After a restart the value is there before

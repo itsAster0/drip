@@ -545,6 +545,20 @@ if courses.is_old { text("Updated {ago(courses.updated)}", .small) }
 - Each set of inputs has its own age: `seats(a)` can be old while `seats(b)` is fresh.
 - When the phone's clock was set back, an answer from the future counts as old.
 
+### Staying connected
+
+```
+saved source messages: [Message] = connected { to => follow(to) }
+```
+
+- **For what a server sends by itself.** The block opens a connection, asks for everything, says `to.give(all)`, and says it again whenever something has changed.
+- All screens that show it share one connection. It ends with the last of them, and when the app goes to the back. It begins again when it's shown,
+  so it always asks for everything first.
+- When it breaks off, the last value stays and `is_old` is true. It tries again like any source.
+- `connected` is the whole right side. Such a source has no `fresh for` and no `get()`, and `refresh()` begins it again.
+
+[sources.md](sources.md#sources-that-stay-connected) has the rest, with the reasons.
+
 ## Scopes
 
 A `scope` holds everything that belongs to one account, one semester or one document.

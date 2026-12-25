@@ -1,0 +1,103 @@
+// Messages that arrive by themselves. They're there offline too, and all screens that show them share one connection.
+use http
+use json
+use lines
+needs Http("chat.example.com")
+needs Lines("chat.example.com")
+
+type Message {
+  key id: text
+  text: text
+  likes: int = 0
+}
+
+saved source messages: [Message] = connected { to => follow(to) }
+
+/// How many came by themselves. The list only shows how it is now, but here each one counts.
+state came = 0
+
+/// First the connection, then everything, then what changes. In this order nothing gets lost between the two.
+fn follow(to: Connected<[Message]>) -> nil! {
+  return Lines.open("/changes") { line =>
+    let page = Http.get("/messages") else fail
+    let all: [Message] = json.decode(page.body) else fail
+    to.give(all)
+    while true {
+      let news = Lines.next(line) else fail
+      var now = messages.value
+      for one in news {
+        let message: Message = json.decode(one) else fail
+        now = with(now, message)
+        came += 1
+      }
+      to.give(now)
+    }
+  }
+}
+
+/// The list with this message in it: a new one, or one that has changed.
+fn with(all: [Message], message: Message) -> [Message] {
+  if all.find(message.id) != nil { return all.map(it => if it.id == message.id { message } else { it }) }
+  var more = all
+  more.push(message)
+  return more
+}
+
+fn like(message: Message) {
+  message.likes += 1
+  Http.post("/like", form: ["id": message.id]) else undo
+}
+
+screen Chat() {
+  if messages.is_old { text(if messages.loading { "Connecting" } else { "Not connected" }, .small) }
+  list(messages.value) { it => button("{it.text}: {it.likes}") { like(it) } }
+  button("About") { go(About()) }
+}
+
+screen About() {
+  text("{messages.value.len} messages, {came} just now")
+}
+
+// The server of the tests: what it answers when it's asked the first time, the second time and so on.
+state asked = 0
+
+fn all(url: text, cookies: private text) -> http.Page! {
+  let likes = if calls(Lines.open) == 1 { 0 } else { 5 }
+  return http.Page { body: "[\{\"id\":\"a\",\"text\":\"Hello\",\"likes\":{likes}}]", status: 200 }
+}
+fn server(line: lines.Line) -> [text]! {
+  asked += 1
+  if asked == 2 { fail("It broke off") }
+  return ["\{\"id\":\"b\",\"text\":\"Who\"}", "\{\"id\":\"b\",\"text\":\"Who is there?\"}"]
+}
+
+test "messages arrive, and after a break everything comes again" {
+  answer(Http.get, all)
+  answer(Lines.open, nil)
+  answer(Lines.next, server, after: 10s)
+  open(Chat())
+  check(shows("Hello: 0"))
+  Clock.move(10s)
+  check(shows("Who is there?: 0") && came == 2)
+  Clock.move(10s)
+  check(shows("Not connected") && shows("Who is there?: 0"))
+  Clock.move(2s)
+  check(shows("Hello: 5") && !shows("Who") && !shows("connected"))
+}
+
+test "two screens share one connection, and it ends with the last" {
+  answer(Http.get, all)
+  answer(Lines.open, nil)
+  answer(Lines.next, server, after: 10s)
+  open(Chat())
+  press("About")
+  check(shows("1 messages, 0 just now") && calls(Lines.open) == 1)
+  // Nobody shows it any more, so what comes now is too late.
+  open(Empty())
+  Clock.move(1h)
+  check(came == 0 && calls(Lines.next) == 1)
+  open(Chat())
+  check(calls(Lines.open) == 2 && shows("Hello: 5"))
+}
+
+screen Empty() { }

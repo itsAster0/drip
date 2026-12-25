@@ -348,8 +348,14 @@ impl App {
                 self.calls.swap_remove(at);
                 self.live.answer(&mut self.said, call, results);
             }
-            News::Active => self.begin(&self.hears.active.clone()),
-            News::Background => self.begin(&self.hears.background.clone()),
+            News::Active => {
+                self.live.away(&mut self.said, false);
+                self.begin(&self.hears.active.clone());
+            }
+            News::Background => {
+                self.live.away(&mut self.said, true);
+                self.begin(&self.hears.background.clone());
+            }
             News::Online => self.live.online(&mut self.said),
             News::Happened { event, inputs } => self.happened(&event, inputs),
             News::Trouble(why) => phone.say(&Say::Trouble(&why)),

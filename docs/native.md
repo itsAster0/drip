@@ -122,6 +122,29 @@ the user can take the yes back at any time.
 - Other functions get the handle as an input: `fun scan(call: Tries<String>, camera: Session)`. One that is closed can't come, because it
   can't leave its block.
 
+## Connections
+
+What a server sends whenever it has something comes through a handle too. Then a script can use it for [a source that stays connected](sources.md#sources-that-stay-connected):
+
+```
+pub type Line { }
+pub effect Lines(host: text) {
+  open<T>(url: text, cookies: private text = "", run: (Line) -> T!) -> T!
+  next(line: Line) -> [text]!
+}
+```
+
+- **The script asks for the next ones.** An event of the plugin, `on message: text`, would come to everybody, also after the end, and faster than the script is
+  done with them.
+- `next` gives all that came since the last time, in order. With none, it waits for one. When the connection is gone it fails, but only after the last message.
+- **It holds a limited amount, and never leaves one out in silence.** When that is full, it stops reading. Then the server has to wait too. If a plugin can't do that, it ends the
+  connection with a failure, and the script asks for everything again. Where only the last message counts, a plugin can take an input that says so, and keep one.
+- It notices by itself that the other side is gone, because a phone that changes its network hears nothing of it.
+- A function that takes a handle of the same effect needs no `url`: the engine has looked at the address when it was opened.
+
+`http_android` does this with server-sent events, which every web server can send and Android can read. It holds 1 MB, in which an empty message counts too, and a server that has said nothing for a minute is gone
+for it. So the server sends a line with `:` more often than that. The kind of an event and its number aren't given to the script. **Android has no web socket of its own**, so that takes a plugin with a library.
+
 ## Pictures
 
 - **An `Image` is the path of a file, and the plugin keeps the file.** So the engine holds nothing for it, and nobody has to close it. The renderer
@@ -137,7 +160,7 @@ The app in [samples/phone](../samples/phone/main.drip) has plugins that use noth
 
 | Plugin | Shows |
 |---|---|
-| [http_android](../samples/phone/plugins/http_android) | Slow work, cancelling, which failure is which, and two effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. [Cookies](#cookies) are the script's |
+| [http_android](../samples/phone/plugins/http_android) | Slow work, cancelling, which failure is which, a [connection](#connections), and three effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. [Cookies](#cookies) are the script's |
 | [html](../samples/phone/plugins/html.drip) | Needs no native code: a reader for web pages in Drip, so it changes over the air |
 | [share_android](../samples/phone/plugins/share_android) | Work on Android's main thread with the app's screen, and `.Denied` without one |
 

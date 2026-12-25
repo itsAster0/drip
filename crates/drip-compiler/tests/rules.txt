@@ -1916,6 +1916,113 @@ app:3:4: E073: `changed` tells records apart by their `key`, and a `text` has no
   3 | on stops.changed { changes => toast("{changes.len} changes") }
     |    ^^^^^^^^^^^^^
   Fix: write `key` before the field that says which one it is
+=== Sources: one that stays connected has no `fresh for`
+--- good
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) } keep for 1d
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
+--- bad
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) } fresh for 1h
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
+--- says
+app:2:69: E089: `stops` stays connected, and it's old exactly when that connection is gone
+  2 | source stops: [bus.Stop] = connected { to => follow(to) } fresh for 1h
+    |                                                                     ^^
+  Fix: leave out `fresh for`. `keep for` says when an old answer isn't shown any more
+=== Sources: `connected` is the whole right side
+--- good
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) } keep for 1d
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
+--- bad
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) }
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
+fn load() -> [bus.Stop]! { connected { to => follow(to) } }
+--- says
+app:7:28: E089: `connected` is only for the whole right side of a source
+  7 | fn load() -> [bus.Stop]! { connected { to => follow(to) } }
+    |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: write `source posts: [Post] = connected { to => follow(to) }`
+=== Sources: nothing waits for the end of one that stays connected
+--- good
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) } keep for 1d
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
+fn load() -> [bus.Stop] { stops.value }
+--- bad
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) }
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
+fn load() -> [bus.Stop]! { stops.get() }
+--- says
+app:7:28: E089: `stops` stays connected, so `get()` would wait until that ends
+  7 | fn load() -> [bus.Stop]! { stops.get() }
+    |                            ^^^^^^^^^^^
+  Fix: use its `value`, or call the function here that asks the server for everything
+=== Sources: it takes answers only while it's connected
+--- good
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) } keep for 1d
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
+--- bad
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) }
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
+state last: Connected<[bus.Stop]>? = nil
+--- says
+app:7:7: E086: What is open here is closed after its block, so nothing can keep it
+  7 | state last: Connected<[bus.Stop]>? = nil
+    |       ^^^^
+  Fix: give it to a function, and keep what that gives
+=== Sources: nor does a function give one later
+--- good
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) } keep for 1d
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
+--- bad
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) } keep for 1d
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
+type Later { run: ([bus.Stop]) -> nil }
+state later: Later? = nil
+fn keep(to: Connected<[bus.Stop]>) { later = Later { run: it => to.give(it) } }
+--- says
+app:9:65: E051: `to.give` may pause, so it can't be used in a function that is kept in a value
+  9 | fn keep(to: Connected<[bus.Stop]>) { later = Later { run: it => to.give(it) } }
+    |                                                                 ^^^^^^^^^^^
+  Fix: keep only what it needs, and call the function where that is used
 === Scopes: only code in the scope can use its names
 --- good
 scope Account(key id: text) { saved pinned: [text] = [] }
@@ -3792,6 +3899,19 @@ pub effect Web(host: text) { get(path: text) -> text! }
 app:1:30: E084: The first input of `get` isn't `url: text`
   1 | pub effect Web(host: text) { get(path: text) -> text! }
     |                              ^^^
+  Fix: the engine compares it with the `host` that a file needs
+=== The web: only what the same effect has opened needs no address
+--- good
+type Line { }
+pub effect Lines(host: text) { open<T>(url: text, run: (Line) -> T!) -> T!  next(line: Line) -> text! }
+--- bad
+type Line { }
+pub effect Lines(host: text) { open<T>(url: text, run: (Line) -> T!) -> T! }
+pub effect Reads(host: text) { next(line: Line) -> text! }
+--- says
+app:3:32: E084: The first input of `next` isn't `url: text`
+  3 | pub effect Reads(host: text) { next(line: Line) -> text! }
+    |                                ^^^^
   Fix: the engine compares it with the `host` that a file needs
 === The web: the host of an effect has no default
 --- good

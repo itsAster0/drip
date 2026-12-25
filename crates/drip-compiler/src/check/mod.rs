@@ -158,6 +158,8 @@ pub(crate) struct Known {
     pub own_event: Id,
     pub earlier: Id,
     pub older: Id,
+    pub connected: Id,
+    pub connection: Id,
     pub list_view: Id,
     pub phone: Id,
     pub drag: Id,
@@ -197,6 +199,8 @@ pub(crate) struct Ctx {
     pub filling: bool,
     /// Right in `answer(..)` or `calls(..)`, where a function is only named.
     pub asked: bool,
+    /// The whole right side of the source that this is in.
+    pub fetch: Option<Span>,
     /// The `err` of the `else err { }` that this is in.
     pub caught: Option<LocalId>,
 }

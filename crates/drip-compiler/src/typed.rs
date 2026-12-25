@@ -433,6 +433,20 @@ pub fn opens(inputs: &[Input]) -> bool {
     matches!(inputs.last(), Some(input) if matches!(input.ty, Type::Fn(..)))
 }
 
+/// Whether the first input of this function is something that another function of the same effect opened. An address was looked at then, so
+/// this one needs none.
+pub(crate) fn uses_opened(calls: &[EffectCall], inputs: &[Input]) -> bool {
+    let Some(first) = inputs.first() else {
+        return false;
+    };
+    calls.iter().any(|call| {
+        let EffectKind::Call { inputs, .. } = &call.kind else {
+            return false;
+        };
+        matches!(inputs.last().map(|it| &it.ty), Some(Type::Fn(takes, _)) if **takes == [first.ty.clone()])
+    })
+}
+
 /// What a function of an effect asks for without its block, and whether that worked.
 pub(crate) fn plain<'t>(inputs: &'t [Input], result: &Type) -> (&'t [Input], Type) {
     match (result, inputs) {
