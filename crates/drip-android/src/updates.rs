@@ -1079,4 +1079,35 @@ mod tests {
         assert_eq!((ended, test.restarts), (Ok(()), 1));
         place.shows(&app, "v2 done");
     }
+
+    #[test]
+    fn ready_is_visible_after_job_opens_screen() {
+        let place = Place::new("job-ready");
+        let app = release(1, &works("one", "wait(300ms)  done += 10"));
+        place.shows(&app, "one 0");
+        let mut next = release(2, &works("two", ""));
+        next.0.important_at = 2;
+        next.0.notes.insert("en".into(), "Important fix".into());
+        assert_eq!(place.brings_ready(&next).number, 2);
+        // A job starts on release 1 while release 2 waits in `next`, then the user opens the screen.
+        let first = vec![Came::News(job_news(7, "main.Count", 60_000))];
+        let (ended, test) = place.starts(&app, true, first, |inbox, screens| {
+            inbox.send(Came::News(vec![7]));
+            inbox.send(Came::Event(Window::begins()));
+            sees(screens, "one 1");
+            // `came(folder, 0)` reports release 2 immediately as Ready with weight and note.
+            let ready = came(&place.releases(), 0).unwrap();
+            match ready {
+                Wants::Ready(it) => {
+                    assert_eq!(it.number, 2);
+                    assert_eq!(it.weight, drip_engine::release::Weight::Important);
+                    assert_eq!(it.notes.get("en").map(String::as_str), Some("Important fix"));
+                }
+                other => panic!("expected Ready after job opens screen, got {other:?}"),
+            }
+            sees(screens, "one 11");
+        });
+        assert_eq!((ended, test.releases), (Ok(()), vec![(1, false)]));
+        assert_eq!(test.worked, [(7, None)]);
+    }
 }
