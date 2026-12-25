@@ -1,4 +1,4 @@
-// Files that go on loading while the app is closed. `downloads_android` gives them to Android, and docs/phone.md says why they are like this.
+// Files that go on loading while the app is closed. `downloads_android` loads them, and docs/phone.md says why they are like this.
 
 pub enum State {
   /// For a network, for its turn, or for the next try.
@@ -19,10 +19,30 @@ pub type Download {
   size: int?
 }
 
+/// Where the files of the app are. For the phone's own Downloads there is `start_public`.
+pub enum Place {
+  /// In the app's folder. Before Android 11, other apps that may read all files can read it too.
+  App
+  /// Where nobody but this app can read it.
+  Private
+}
+
 pub effect Downloads(host: text) {
-  /// Begins one, or does nothing when one with this name waits or loads. One that is done or failed begins anew. The user sees the `title` in
-  /// Android's notification. Without `on_mobile`, it waits for a network that costs nothing.
-  start(url: text, name: text, title: text, on_mobile: bool = true, cookies: private text = "") -> nil!
+  /// Begins one, or does nothing when one with this name waits or loads. One that is done or failed begins anew. The user sees the `title` in a
+  /// notification.
+  /// - `file_name` is what another app shows, and comes from the `title` without one.
+  /// - `cookies`, `secret_headers` and `form` go to this server alone. What signs in, such as `Authorization`, belongs there and not in `headers`.
+  /// - With a `form` it's a `POST`, and one that breaks off fails.
+  /// - Without `on_mobile` it waits for a network that costs nothing. With `roaming` it also loads abroad, and with `charging` only at the charger.
+  /// - `notice_done` leaves a notification that opens the file.
+  start(url: text, name: text, title: text, to: Place = .App, file_name: text? = nil, headers: [text: text] = [:],
+    secret_headers: private [text: text] = [:], cookies: private text = "", form: private [text: text]? = nil, on_mobile: bool = true,
+    roaming: bool = false, charging: bool = false, notice_done: bool = false) -> nil!
+  /// The same, into the phone's Downloads, in a folder with the name of the app. The user finds it there without the app, and it stays when the
+  /// app goes. Up to Android 9 the user has to allow that, and a no is `.Denied`.
+  start_public(url: text, name: text, title: text, file_name: text? = nil, headers: [text: text] = [:],
+    secret_headers: private [text: text] = [:], cookies: private text = "", form: private [text: text]? = nil, on_mobile: bool = true,
+    roaming: bool = false, charging: bool = false, notice_done: bool = false) -> nil!
 }
 
 /// What `Downloads` has begun. It's an effect of its own because it needs no address.
@@ -64,9 +84,13 @@ pub fn progress() -> num? {
 saved on_phone: [Download] = []
 
 test answer Downloads {
-  start(url: text, name: text, title: text, on_mobile: bool, cookies: private text) -> nil! {
-    if let old = on_phone.find(name) { if is_open(old) { return } }
-    put(name, Download { name, title, state: .Waiting, loaded: 0, size: nil })
+  start(url: text, name: text, title: text, to: Place, file_name: text?, headers: [text: text], secret_headers: private [text: text],
+    cookies: private text, form: private [text: text]?, on_mobile: bool, roaming: bool, charging: bool, notice_done: bool) -> nil! {
+    begin(name, title, headers) else fail
+  }
+  start_public(url: text, name: text, title: text, file_name: text?, headers: [text: text], secret_headers: private [text: text],
+    cookies: private text, form: private [text: text]?, on_mobile: bool, roaming: bool, charging: bool, notice_done: bool) -> nil! {
+    begin(name, title, headers) else fail
   }
 }
 
@@ -76,6 +100,15 @@ test answer Files {
     if !is_done(name) { fail("There is no such file") }
   }
   all() -> [Download] { on_phone }
+}
+
+/// The mistake that a test should find, and not the phone: a secret where everybody may see it.
+fn begin(name: text, title: text, headers: [text: text]) -> nil! {
+  for header in ["Authorization", "Proxy-Authorization", "Cookie"] {
+    if headers[header] != nil { fail("The header `{header}` is private, so it doesn't belong in `headers`") }
+  }
+  if let old = on_phone.find(name) { if is_open(old) { return } }
+  put(name, Download { name, title, state: .Waiting, loaded: 0, size: nil })
 }
 
 fn put(name: text, new: Download?) {

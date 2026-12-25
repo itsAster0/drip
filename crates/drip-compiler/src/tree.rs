@@ -308,6 +308,8 @@ pub struct Screen {
 #[derive(Clone, Debug)]
 pub struct View {
     pub name: Name,
+    /// `design.page`, for one of another file that a theme builds.
+    pub of: Option<Path>,
     pub generics: Vec<Generic>,
     pub inputs: Vec<Field>,
     pub within: Option<Path>,

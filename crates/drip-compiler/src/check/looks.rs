@@ -103,19 +103,22 @@ impl<'a> Checker<'a> {
         names
     }
 
-    fn has_part(&self, of: Id, name: &str) -> bool {
+    /// The view around, when it has a look of this name for one of its smaller parts, such as `toggle.knob`.
+    fn part_of(&self, name: &str) -> Option<Id> {
+        let own = self.ctx.owner?;
+        // One that a theme builds has the parts of the usual one.
+        let built = self.built.iter().find(|it| it.2 == own);
+        let own = built.map_or(own, |it| it.1);
+        let file = self.decls[own].file;
         let mut looks = self.looks.iter();
-        looks.any(|look| look.file == self.language && look.part == of && look.name == name)
+        let has = looks.any(|look| look.file == file && look.part == own && look.name == name);
+        has.then_some(own)
     }
 
     /// `.title` after the inputs of a `text`.
     pub fn look_name(&mut self, part: Id, name: &str, span: Span, own: Span) -> Expr {
-        // A part that the language makes from smaller ones gives them looks of its own, such as `toggle.knob`.
         let wanted = part;
-        let part = match self.ctx.owner {
-            Some(own) if self.ctx.file == self.language && self.has_part(own, name) => own,
-            _ => part,
-        };
+        let part = self.part_of(name).unwrap_or(part);
         let of_part = |look: &&NamedLook| look.part == part;
         if self.looks_of(part).iter().any(|look| look == name) {
             self.used_looks.insert((part, name.to_string()));
@@ -454,9 +457,14 @@ impl<'a> Checker<'a> {
     pub(super) fn built_view(&mut self, id: Id, it: &'a tree::View, theme: Id) {
         let view = self.within(id, |c| {
             let name = &it.name;
-            let Some(super::names::Found::Decl(view)) = c.find(&name.text, name.span) else {
-                c.unknown(&name.text, name.span, "view");
-                return None;
+            let view = if let Some(path) = &it.of {
+                c.path(path, "view")?
+            } else {
+                let Some(super::names::Found::Decl(view)) = c.find(&name.text, name.span) else {
+                    c.unknown(&name.text, name.span, "view");
+                    return None;
+                };
+                view
             };
             let Node::View(tree) = c.nodes[view] else {
                 let (shown, what) = (c.path_of(view), c.what(view));
@@ -517,6 +525,8 @@ impl<'a> Checker<'a> {
                     .zip(wanted.iter())
                     .all(|(a, b)| a.name == b.name && a.ty == b.ty.fill(view, &own));
             if !same {
+                let called = it.of.as_ref().map_or(it.name.span, |it| it.span);
+                let called = c.source(called);
                 let shown: Vec<String> = wanted
                     .iter()
                     .map(|input| format!("{}: {}", input.name, c.show(&input.ty)))
@@ -525,11 +535,8 @@ impl<'a> Checker<'a> {
                 let error = c.error(
                     "E076",
                     it.name.span,
-                    format!(
-                        "`{}` in a theme needs the same inputs as the view",
-                        it.name.text
-                    ),
-                    format!("write `view {}({}) {{ }}`", it.name.text, shown.join(", ")),
+                    format!("`{called}` in a theme needs the same inputs as the view"),
+                    format!("write `view {called}({}) {{ }}`", shown.join(", ")),
                 );
                 error.note(file, place, "the view is here");
                 return;

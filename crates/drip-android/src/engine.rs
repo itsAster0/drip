@@ -289,6 +289,7 @@ pub fn run<P: Plugins + 'static>(
             app.present(phone)?;
         } else {
             phone.is_well()?;
+            app.note(None);
             if !app.has_jobs() && inbox.ends() {
                 break;
             }
@@ -331,6 +332,7 @@ mod tests {
     use crate::values::tests::answer;
     use drip_code::border::Value;
     use drip_engine::saved::ToyVault;
+    use drip_engine::values::{put_all, put_text};
     use drip_engine::window::Window;
     use std::sync::mpsc::{Sender, channel};
 
@@ -517,6 +519,55 @@ mod tests {
             inbox.close();
             assert!(screen.unwrap().contains("\"3 visits\""));
         });
+    }
+
+    /// The engine ends right after its work then, and a replay would say that the app did less on the phone.
+    #[test]
+    fn a_recording_without_a_screen_has_what_came_last() {
+        let app = module(
+            r#"
+            effect Bell { tell(what: text)  on pressed: text }
+            on Bell.pressed { what => Bell.tell(what) }
+            screen Home() { text("home") }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let folder = Folder::new("woken");
+        let device = folder.0.join("device");
+        Files::new(&device).record(true).unwrap();
+        let inbox = Arc::new(Inbox::default());
+        let mut wakes = vec![12];
+        wakes.extend(1u64.to_le_bytes());
+        wakes.extend(9_000u64.to_le_bytes());
+        put_text(&mut wakes, "main.Bell.pressed");
+        put_all(&mut wakes, &[Value::Text("a".into())]);
+        inbox.send(Came::News(wakes));
+        let folders = Folders {
+            files: &folder.0.join("files"),
+            device: &device,
+            cache: &folder.0.join("cache"),
+        };
+        run(
+            &inbox,
+            Runs::Module(&app),
+            false,
+            &folders,
+            ToyVault::default(),
+            Plugins::new,
+            &mut Test::default(),
+        )
+        .unwrap();
+        let text = Files::new(&device).read("now").unwrap();
+        let lines: Vec<&str> = text.lines().skip(5).collect();
+        let what = lines
+            .iter()
+            .map(|it| it.trim_start_matches(|it: char| it.is_ascii_digit()));
+        let want = [
+            " start",
+            " wakes main.Bell.pressed 9000 \"a\"",
+            "> tell main.Bell.tell",
+        ];
+        assert_eq!(what.collect::<Vec<_>>(), want, "{text}");
     }
 
     /// `crates/drip/tests/native.rs` builds this library with the plugins of an app and runs it here with the app.

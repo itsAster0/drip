@@ -20,7 +20,7 @@ mod live;
 #[path = "../../drip/src/maker.rs"]
 mod maker;
 
-const DOCUMENTS: [(&str, &str); 18] = [
+const DOCUMENTS: [(&str, &str); 19] = [
     ("README.md", include_str!("../../../README.md")),
     ("spec.md", include_str!("../../../docs/spec.md")),
     ("guide.md", include_str!("../../../docs/guide/guide.md")),
@@ -39,6 +39,7 @@ const DOCUMENTS: [(&str, &str); 18] = [
     ("views.md", include_str!("../../../docs/views.md")),
     ("forms.md", include_str!("../../../docs/forms.md")),
     ("editing.md", include_str!("../../../docs/editing.md")),
+    ("pages.md", include_str!("../../../docs/pages.md")),
 ];
 const EXAMPLES: [(&str, &str); 2] = [
     (
@@ -52,7 +53,8 @@ const AROUND: &str = include_str!("documents.txt");
 const CLAIMS: &str = include_str!("claims.txt");
 
 /// Stand-ins for the plugins, and for files of the app. The ones in `plugins/` are the real ones.
-const OTHERS: [(&str, &str, bool); 11] = [
+const OTHERS: [(&str, &str, bool); 12] = [
+    ("design", include_str!("../../../plugins/design.drip"), true),
     ("edit", include_str!("../../../plugins/edit.drip"), true),
     ("form", include_str!("../../../plugins/form.drip"), true),
     ("http", include_str!("plugins/http.drip"), true),

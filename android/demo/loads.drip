@@ -1,4 +1,4 @@
-// Downloads, for the tests in android/test/PluginTests.kt. They begin most of them, because their server has no https.
+// Downloads, for the tests in android/test/PluginTests.kt, which begin most of them.
 use downloads
 needs Downloads("127.0.0.1")
 
@@ -15,6 +15,12 @@ screen Home() {
   button("Begin") {
     Downloads.start("/none", "begun", "Nothing") else err {
       problem = err.message
+      return
+    }
+  }
+  button("Public") {
+    Downloads.start_public("/public", "public", "Everybody") else err {
+      problem = if err == .Denied { "denied" } else { err.message }
       return
     }
   }

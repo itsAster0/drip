@@ -1825,12 +1825,12 @@ impl<'a> Checker<'a> {
             self.can_change(&to, to.span);
         }
         let changes = errors == self.errors.len();
-        // `m["a"] = 1` takes the value itself.
+        // `m["a"] = 1` takes the value itself. It says nothing about the keys, as a look at one does.
         if let ExprKind::Index(of, _) = &to.kind
-            && matches!(of.ty.open().0, Type::Map(..))
-            && let Type::Maybe(of) = &to.ty
+            && let (Type::Map(_, value), private) = of.ty.open()
         {
-            to.ty = (**of).clone();
+            let value = (**value).clone();
+            to.ty = if private { Type::private(value) } else { value };
         }
         let shown = self.source(to.span).to_string();
         let want = if changes {
