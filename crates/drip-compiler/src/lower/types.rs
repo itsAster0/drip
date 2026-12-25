@@ -3,6 +3,7 @@
 //! A `T?` that isn't one reference and an `enum` with values take several slots. A list, a map and the result of a function hold
 //! only one value, so there these go into a record that nobody sees.
 
+use crate::ir::FuncId;
 use crate::typed::*;
 use drip_code::Type as Raw;
 use std::collections::HashMap;
@@ -57,16 +58,29 @@ pub struct Cases {
     pub values: Vec<Vec<(Type, Vec<u16>)>>,
 }
 
-/// Every small function of one type, and every other one that is used as a value. Calling one asks which it is.
+/// Every small function of one type, and every other one that is used as a value.
 pub struct Functions {
     pub inputs: Vec<Type>,
     pub result: Type,
-    pub record: u16,
-    pub shared: Shared,
-    /// The function, and where what it uses from outside is.
-    pub cases: Vec<(crate::ir::FuncId, Vec<u16>)>,
-    /// What tells each function apart, also in another version.
-    pub called: Vec<String>,
+    pub cases: Vec<FuncCase>,
+    /// What the type is called, and the types of the inputs and results in the module. There after `finish`.
+    pub name: String,
+    pub takes: Vec<u16>,
+    pub gives: Vec<u16>,
+}
+
+pub struct FuncCase {
+    pub func: FuncId,
+    /// The record with what it uses from outside, when there is something. These are its first inputs.
+    pub takes: Option<u16>,
+    /// What tells it apart, also in another version.
+    pub called: String,
+}
+
+impl Functions {
+    pub fn case(&self, id: FuncId) -> Option<usize> {
+        self.cases.iter().position(|case| case.func == id)
+    }
 }
 
 /// Slots that a function gives as one result or as one each.
@@ -259,8 +273,7 @@ impl<'t> Types<'t> {
             }
             Type::Fn(..) => {
                 let at = self.function(ty);
-                let record = self.functions[at].record;
-                [self.number(Raw::Record(record))].into()
+                [self.number(Raw::Func(at as u16))].into()
             }
             Type::Named(id, _) if *id >= self.app.decls.len() => {
                 let kind = self.scope(*id);
@@ -678,7 +691,7 @@ impl<'t> Types<'t> {
     fn is_reference(&self, ty: u16) -> bool {
         matches!(
             self.raw[usize::from(ty)],
-            Raw::Text | Raw::List(_) | Raw::Map(..) | Raw::Record(_)
+            Raw::Text | Raw::List(_) | Raw::Map(..) | Raw::Record(_) | Raw::Func(_)
         )
     }
 
@@ -827,6 +840,12 @@ impl<'t> Types<'t> {
             })
     }
 
+    /// How many slots this one takes along.
+    pub fn taken(&self, case: &FuncCase) -> usize {
+        case.takes
+            .map_or(0, |record| self.records[usize::from(record)].len())
+    }
+
     /// The place of a function type in `functions`.
     pub fn function(&mut self, ty: &Type) -> usize {
         if let Some(&at) = self.by_type.get(ty) {
@@ -835,17 +854,17 @@ impl<'t> Types<'t> {
         let Type::Fn(inputs, result) = ty else {
             unreachable!("only for the types of functions");
         };
-        let record = self.new_record();
-        let number = self.number(Raw::Int);
+        if self.functions.len() > usize::from(u16::MAX) {
+            self.cannot = Some("The app has too many types".into());
+            return 0;
+        }
         self.functions.push(Functions {
             inputs: inputs.to_vec(),
             result: (**result).clone(),
-            record,
-            shared: Shared {
-                slots: vec![number],
-            },
             cases: vec![],
-            called: vec![],
+            name: String::new(),
+            takes: vec![],
+            gives: vec![],
         });
         self.by_type.insert(ty.clone(), self.functions.len() - 1);
         self.functions.len() - 1
@@ -853,18 +872,26 @@ impl<'t> Types<'t> {
 
     /// Fills in the records that were only named so far. After this no type is new.
     pub fn finish(&mut self) {
-        while let Some((id, of)) = self.waiting.pop() {
-            match self.app.decls[id].kind {
-                DeclKind::Enum { .. } => drop(self.cases(id, &of)),
-                _ => drop(self.row(id, &of)),
+        let mut functions = 0;
+        loop {
+            while let Some((id, of)) = self.waiting.pop() {
+                match self.app.decls[id].kind {
+                    DeclKind::Enum { .. } => drop(self.cases(id, &of)),
+                    _ => drop(self.row(id, &of)),
+                }
             }
-        }
-        for at in 0..self.functions.len() {
-            let functions = &self.functions[at];
-            let (record, slots) = (functions.record, functions.shared.slots.clone());
-            if let Some(own) = self.records.get_mut(usize::from(record)) {
-                *own = slots;
-            }
+            let Some(of) = self.functions.get(functions) else {
+                break;
+            };
+            let (inputs, result) = (of.inputs.clone(), of.result.clone());
+            let name = Type::Fn(inputs.clone().into(), result.clone().into());
+            let name = self.means(&name, &mut vec![]);
+            let takes = inputs.iter().flat_map(|ty| self.slots(ty).to_vec());
+            let takes = takes.collect();
+            let gives = self.results(&result);
+            let of = &mut self.functions[functions];
+            (of.name, of.takes, of.gives) = (name, takes, gives);
+            functions += 1;
         }
         for scope in self.scopes.clone() {
             let app = self.app;
@@ -895,15 +922,6 @@ impl<'t> Types<'t> {
                 }
             }
             if let Some(own) = self.names.get_mut(usize::from(record)) {
-                *own = name;
-            }
-        }
-        for functions in &self.functions {
-            // The number of a function in an old value has to mean the same one.
-            let inputs = functions.inputs.clone().into();
-            let ty = Type::Fn(inputs, functions.result.clone().into());
-            let name = self.means(&ty, &mut vec![]) + " " + &functions.called.join(", ");
-            if let Some(own) = self.names.get_mut(usize::from(functions.record)) {
                 *own = name;
             }
         }

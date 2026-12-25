@@ -808,8 +808,7 @@ impl<'t> Lower<'t> {
                     self.f.code.scope = around;
                     let ty = self.ty(&filled.ty);
                     let at = self.types.function(&ty);
-                    let apply = self.function(Key::Apply(at));
-                    self.call_function(apply, block, &Type::Nil);
+                    self.call_value_of(at, block, &Type::Nil);
                 }
                 (out, ty)
             }
@@ -1062,9 +1061,8 @@ impl<'t> Lower<'t> {
             lower.copy_all(&from, slots);
             lower.jump(done);
             lower.begin(no);
-            let apply = lower.function(Key::Apply(at));
             let from = [block, handle.clone()].concat();
-            let given = lower.call_function(apply, from, &result);
+            let given = lower.call_value_of(at, from, &result);
             lower.copy_all(&given, slots);
             lower.tell("close", handle, vec![]);
             lower.jump(done);
@@ -1457,8 +1455,7 @@ impl<'t> Lower<'t> {
             self.ask(name.clone(), with, &Type::Nil);
         }
         let at = self.types.function(&ty);
-        let apply = self.function(Key::Apply(at));
-        let slots = self.call_function(apply, from, result);
+        let slots = self.call_value_of(at, from, result);
         self.give(slots);
 
         self.begin(missing);
@@ -1583,8 +1580,7 @@ impl<'t> Lower<'t> {
         self.gives(&Type::Nil);
         let run = self.read_state(&Hidden::Event, None);
         let at = self.types.function(&self.state_type(&Hidden::Event));
-        let apply = self.function(Key::Apply(at));
-        self.call_function(apply, run, &Type::Nil);
+        self.call_value_of(at, run, &Type::Nil);
         self.give(vec![]);
     }
 
@@ -1624,8 +1620,7 @@ impl<'t> Lower<'t> {
             return self.give(taken);
         };
         let at = self.types.function(from.expect("it was just there"));
-        let apply = self.function(Key::Apply(at));
-        let slots = self.call_function(apply, [taken, inputs].concat(), gives);
+        let slots = self.call_value_of(at, [taken, inputs].concat(), gives);
         let slots = self.adapt(slots, gives, result);
         self.give(slots);
     }

@@ -2,13 +2,12 @@
 
 use crate::emit;
 use crate::error::{Error, Span};
-use crate::improve::{Improvement, branch, is_on, known::Cases};
+use crate::improve::{Improvement, branch, is_on};
 use crate::inline::{Inlined, inline};
 use crate::ir::{End, Func, FuncId, Place, Site, What};
 use crate::lines::{self, Lines};
-use crate::lower::{
-    self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, apply, lower, lower_checked,
-};
+use crate::lower::types::FuncCase;
+use crate::lower::{self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, lower, lower_checked};
 use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
 use drip_code::needs::{ANSWER, is_for_a_plugin, without_hosts};
 use drip_code::{Checked, Op};
@@ -167,30 +166,16 @@ fn build_all<'t>(
     let all = made.reached(&good(&made, &ids));
     let mut funcs: HashMap<FuncId, Func> = HashMap::new();
     for &id in &all {
-        let func = match made.applies.get(&id) {
-            Some(&at) => {
-                let cases = &made.types.functions[at].cases;
-                let there: Vec<usize> = (0..cases.len())
-                    .filter(|&case| all.contains(&cases[case].0))
-                    .collect();
-                apply(&mut made.types, at, &there)
-            }
-            None => made.funcs[id].take().expect("each function is made once"),
-        };
+        let func = made.funcs[id].take().expect("each function is made once");
         funcs.insert(id, func);
     }
-    let all = first_values(&mut made, &mut funcs, all);
     let all = defaults(&mut made, &mut funcs, all);
     let may = may(&made, &funcs, true);
     for (id, func) in &mut funcs {
         (func.pauses, func.sets, func.tells) = (may[id].pauses, may[id].sets, may[id].tells);
     }
     let mut inlined = if optimize {
-        let values = made.applies.iter();
-        let cases: Cases = values
-            .map(|(&id, &at)| (id, &*made.types.functions[at].cases))
-            .collect();
-        let inlined = inline(&mut funcs, &all, &made.types, &cases);
+        let inlined = inline(&mut funcs, &all, &made.types);
         if is_on(Improvement::Branch) {
             funcs.values_mut().for_each(branch::branch);
         }
@@ -201,10 +186,15 @@ fn build_all<'t>(
             calls: 0,
         }
     };
+    // Only now, because some calls of a value go right to a function by now.
+    let may = self::may(&made, &funcs, false);
+    for (id, func) in funcs.iter_mut().chain(&mut inlined.before) {
+        (func.pauses, func.sets) = (may[id].pauses, may[id].sets);
+    }
 
     let mut consts = emit::Consts::default();
     let mut chosen: HashMap<FuncId, emit::Chosen> = HashMap::new();
-    let mut codes = loop {
+    let (mut codes, lent) = loop {
         let mut left = good(&made, &ids);
         while let Some(id) = left.pop() {
             if let Some(func) = funcs.remove(&id) {
@@ -241,7 +231,7 @@ fn build_all<'t>(
             }
         }
         if !again {
-            break codes;
+            break (codes, lent);
         }
     };
 
@@ -255,7 +245,7 @@ fn build_all<'t>(
         sites.push(code.sites);
         owners.push(chosen[&id].owner());
     }
-    let module = emit::module(funcs, &numbers, &made.types, &made.tables, consts);
+    let module = emit::module(funcs, &numbers, &made.types, &made.tables, &lent, consts);
     let module = drip_code::check(module).map_err(|refused| {
         let place = places
             .get(refused.func)
@@ -325,13 +315,12 @@ struct May {
     tells: bool,
 }
 
-/// What each function may do. Without `values`, a call of a function that is a value counts for nothing.
+/// What each function may do. Without `values`, a call of a function that is a value counts for nothing, as in the module.
 fn may(made: &Made, funcs: &HashMap<FuncId, Func>, values: bool) -> HashMap<FuncId, May> {
     let mut callers: HashMap<FuncId, Vec<FuncId>> = HashMap::new();
     let mut may: HashMap<FuncId, May> = HashMap::new();
     for (&id, func) in funcs {
         let own = may.entry(id).or_default();
-        let counts = values || !made.applies.contains_key(&id);
         for block in &func.blocks {
             own.sets |= matches!(block.end, End::Quit);
             for step in &block.steps {
@@ -343,9 +332,14 @@ fn may(made: &Made, funcs: &HashMap<FuncId, Func>, values: bool) -> HashMap<Func
                     What::Call(to) => vec![to],
                     What::Single(at) => made.tables.funcs(Op::Single, at),
                     What::Together(at) => made.tables.funcs(Op::Together, at),
+                    What::CallValue(at) if values => {
+                        let cases = made.types.functions[at].cases.iter();
+                        let cases = cases.map(|case| case.func);
+                        cases.filter(|id| funcs.contains_key(id)).collect()
+                    }
                     _ => vec![],
                 };
-                for to in starts.into_iter().filter(|_| counts) {
+                for to in starts {
                     callers.entry(to).or_default().push(id);
                 }
             }
@@ -370,57 +364,6 @@ fn may(made: &Made, funcs: &HashMap<FuncId, Func>, values: bool) -> HashMap<Func
     may
 }
 
-/// What gives a state or a field its first values may neither pause nor change anything. It never does, but a call of a function that is a
-/// value looks like it may do all that any function of this type does. So here it gets copies that know only the harmless ones.
-fn first_values(
-    made: &mut Made,
-    funcs: &mut HashMap<FuncId, Func>,
-    mut all: Vec<FuncId>,
-) -> Vec<FuncId> {
-    let may_do = may(made, funcs, true);
-    let does = |may: &HashMap<FuncId, May>, id| may.get(&id).is_some_and(|it| it.pauses || it.sets);
-    let states = made.tables.states.iter();
-    let firsts = states.flat_map(|state| [state.first].into_iter().chain(state.early()));
-    let mut left: Vec<FuncId> = firsts.collect();
-    if !left.iter().any(|&id| does(&may_do, id)) {
-        return all;
-    }
-    let harmful = may(made, funcs, false);
-    let mut next = free(made, &all);
-    let mut copies: HashMap<FuncId, FuncId> = HashMap::new();
-    while let Some(id) = left.pop() {
-        if copies.contains_key(&id) || !does(&may_do, id) {
-            continue;
-        }
-        let copy = match made.applies.get(&id) {
-            Some(&at) => {
-                let cases = &made.types.functions[at].cases;
-                let there: Vec<usize> = (0..cases.len())
-                    .filter(|&case| {
-                        funcs.contains_key(&cases[case].0) && !does(&harmful, cases[case].0)
-                    })
-                    .collect();
-                apply(&mut made.types, at, &there)
-            }
-            None => funcs[&id].clone(),
-        };
-        left.extend(called_by(&copy));
-        copies.insert(id, next);
-        funcs.insert(next, copy);
-        all.push(next);
-        next += 1;
-    }
-    call_copies(funcs, &copies);
-    for state in &mut made.tables.states {
-        state.first = copies.get(&state.first).copied().unwrap_or(state.first);
-        for id in state.early_mut() {
-            *id = copies.get(id).copied().unwrap_or(*id);
-        }
-    }
-    made.tables.shapes.rename(&copies);
-    all
-}
-
 /// The default of a field that a `saved` from before didn't have, and what makes a value of now from one of another type. Both run before
 /// any state is there, also before those of a `let` of a file. So they get copies of the functions, which work out what such a `let` is
 /// and what a state of the app starts with. Without them it would be a bug, and everything in the `saved` would be lost.
@@ -440,7 +383,7 @@ fn defaults(
     let mut callers: HashMap<FuncId, Vec<FuncId>> = HashMap::new();
     let mut open = vec![];
     for (&id, func) in &*funcs {
-        called_by(func).for_each(|to| callers.entry(to).or_default().push(id));
+        uses(func).for_each(|to| callers.entry(to).or_default().push(id));
         let mut steps = func.blocks.iter().flat_map(|block| &block.steps);
         if steps.any(|step| matches!(step.what, What::State(at) if states[at].scope.is_none())) {
             open.push(id);
@@ -464,13 +407,27 @@ fn defaults(
                 step.what = What::Call(states[at].first);
             }
         }
-        left.extend(called_by(&copy));
+        left.extend(uses(&copy));
         copies.insert(id, next);
         funcs.insert(next, copy);
         all.push(next);
         next += 1;
     }
-    call_copies(funcs, &copies);
+    // A value of such a copy is another case of its type. It never gets out of what makes the default.
+    for of in &mut made.types.functions {
+        for at in 0..of.cases.len() {
+            if let Some(&func) = copies.get(&of.cases[at].func) {
+                let called = format!("{} in a default", of.cases[at].called);
+                let takes = of.cases[at].takes;
+                of.cases.push(FuncCase {
+                    func,
+                    takes,
+                    called,
+                });
+            }
+        }
+    }
+    use_copies(funcs, &copies);
     for state in &mut made.tables.states {
         for id in state.early_mut() {
             *id = copies.get(id).copied().unwrap_or(*id);
@@ -486,12 +443,12 @@ fn free(made: &Made, all: &[FuncId]) -> FuncId {
     last.max(made.funcs.len())
 }
 
-/// Lets copies call each other.
-fn call_copies(funcs: &mut HashMap<FuncId, Func>, copies: &HashMap<FuncId, FuncId>) {
+/// Lets copies use each other.
+fn use_copies(funcs: &mut HashMap<FuncId, Func>, copies: &HashMap<FuncId, FuncId>) {
     for id in copies.values() {
         let func = funcs.get_mut(id).expect("it was just made");
         for step in func.blocks.iter_mut().flat_map(|block| &mut block.steps) {
-            if let What::Call(to) = &mut step.what
+            if let What::Call(to) | What::Value(to) = &mut step.what
                 && let Some(&copy) = copies.get(to)
             {
                 *to = copy;
@@ -500,10 +457,11 @@ fn call_copies(funcs: &mut HashMap<FuncId, Func>, copies: &HashMap<FuncId, FuncI
     }
 }
 
-fn called_by(func: &Func) -> impl Iterator<Item = FuncId> {
+/// The functions that this one calls or makes a value of.
+fn uses(func: &Func) -> impl Iterator<Item = FuncId> {
     let steps = func.blocks.iter().flat_map(|block| &block.steps);
     steps.filter_map(|step| match step.what {
-        What::Call(to) => Some(to),
+        What::Call(to) | What::Value(to) => Some(to),
         _ => None,
     })
 }

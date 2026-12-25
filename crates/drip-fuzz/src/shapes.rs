@@ -10,6 +10,8 @@ pub struct Shapes<'a> {
     pub all: Vec<Shape>,
     /// The shape of each record that has one, because records can hold themselves.
     known: Vec<Option<u16>>,
+    /// The records with a function somewhere in them, which can't be saved.
+    calls: Vec<bool>,
     /// How many records that nobody sees are around this place.
     hidden: usize,
     /// The number of the first function that gives a field its value.
@@ -20,7 +22,23 @@ pub struct Shapes<'a> {
 
 impl<'a> Shapes<'a> {
     pub fn new(rng: &'a mut Rng, types: &'a [Type], records: &'a [Record], first: usize) -> Self {
+        let mut calls = vec![false; records.len()];
+        let has = |calls: &[bool], mut t: u16| loop {
+            t = match types[usize::from(t)] {
+                Type::Func(_) => return true,
+                Type::Record(record) => return calls[usize::from(record)],
+                Type::List(inner) | Type::Map(_, inner) | Type::Opt(inner) => inner,
+                _ => return false,
+            }
+        };
+        // Records are in each other.
+        for _ in 0..records.len() {
+            for (at, record) in records.iter().enumerate() {
+                calls[at] = record.fields.iter().any(|&t| has(&calls, t));
+            }
+        }
         Shapes {
+            calls,
             rng,
             types,
             records,
@@ -55,7 +73,12 @@ impl<'a> Shapes<'a> {
                 let nil = |t| {
                     !matches!(
                         t,
-                        Type::Int | Type::Num | Type::Bool | Type::Opt(_) | Type::Scope(_)
+                        Type::Int
+                            | Type::Num
+                            | Type::Bool
+                            | Type::Opt(_)
+                            | Type::Scope(_)
+                            | Type::Func(_)
                     )
                 };
                 if matches!(*rest, [one] if nil(self.ty(one))) {
@@ -76,8 +99,9 @@ impl<'a> Shapes<'a> {
             Type::List(item) => Is::List(self.item(item)?),
             Type::Map(key, value) => Is::Map(self.one(key)?, self.item(value)?),
             Type::Opt(inner) => Is::Maybe(self.one(inner)?),
+            Type::Record(record) if self.calls[usize::from(record)] => return None,
             Type::Record(record) => return Some(self.record(t, record.into())),
-            Type::Scope(_) => return None,
+            Type::Scope(_) | Type::Func(_) => return None,
         };
         Some(self.add(&[t], is))
     }
@@ -112,7 +136,7 @@ impl<'a> Shapes<'a> {
             let mut fields = vec![];
             let mut at = 0;
             while at < slots.len() {
-                let (shape, len) = self.some(&slots[at..]).expect("no record holds a scope");
+                let (shape, len) = self.some(&slots[at..]).expect("it can be saved");
                 let default = self.rng.percent(30).then(|| {
                     self.defaults.push(slots[at..at + len].to_vec());
                     (self.first + self.defaults.len() - 1) as u32

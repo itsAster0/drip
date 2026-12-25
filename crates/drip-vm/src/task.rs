@@ -52,6 +52,8 @@ pub struct Task {
     pub copies: u64,
     /// See `Heap::epoch`.
     pub epoch: u32,
+    /// It gives something its first value, so it may do nothing. See "What a function may do" in the contract.
+    pub quiet: bool,
     pub wait: Wait,
     /// The inputs that it began with, for `Interpreter::same`. Nothing when that can't compare them.
     pub began: Vec<Slot>,
@@ -89,6 +91,7 @@ impl Vm {
             steps: 0,
             copies: 0,
             epoch: 0,
+            quiet: false,
             wait: Wait::Nothing,
             began: Vec::new(),
         });
@@ -99,6 +102,7 @@ impl Vm {
         task.number = number;
         task.version = of.number;
         task.func = func;
+        task.quiet = false;
         task.at = of.funcs[func].start as usize;
         task.base = FIRST;
         task.stack[FIRST - 1] = way_back(0, 0);
@@ -486,6 +490,7 @@ impl Vm {
         task.stack[FIRST..][..inputs.len()].copy_from_slice(inputs);
         // The task that opens this scope still has to know which records are its own.
         task.epoch = 0;
+        task.quiet = true;
         let good = self.resume(&mut task, &mut 0, engine) == Rest::Done;
         (task, good)
     }

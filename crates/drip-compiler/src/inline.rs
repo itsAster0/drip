@@ -4,7 +4,7 @@
 //! function, and which calls led there. A slot that was an input is the slot of the caller itself: while a small function runs,
 //! nobody else sets one.
 
-use crate::improve::known::{Cases, called_inputs, known, made_here};
+use crate::improve::known::{called_inputs, known, made_here};
 use crate::improve::{Improvement, is_on};
 use crate::ir::*;
 use crate::lower::types::Types;
@@ -38,12 +38,7 @@ struct Small {
 }
 
 /// `ids` are the functions to look at, in order. The ones that they call are among them.
-pub fn inline(
-    funcs: &mut HashMap<FuncId, Func>,
-    ids: &[FuncId],
-    types: &Types,
-    cases: &Cases,
-) -> Inlined {
+pub fn inline(funcs: &mut HashMap<FuncId, Func>, ids: &[FuncId], types: &Types) -> Inlined {
     let (order, circle) = order(funcs, ids);
     let mut small: HashMap<FuncId, Small> = HashMap::new();
     let mut done = Inlined {
@@ -53,18 +48,16 @@ pub fn inline(
     for (at, id) in order.iter().enumerate() {
         let func = funcs.get_mut(id).expect("each one is there");
         let of = calls(func);
-        let takes_in = of
-            .iter()
-            .any(|to| small.contains_key(to) || cases.contains_key(to));
+        let mut steps = func.blocks.iter().flat_map(|block| &block.steps);
+        let calls_value = steps.any(|step| matches!(step.what, What::CallValue(_)));
+        let takes_in = calls_value || of.iter().any(|to| small.contains_key(to));
         let before = takes_in.then(|| func.clone());
         let mut room = MOST;
-        // Where a value is made is where it's known which function it is, so a call of an input waits for that.
-        let mut calls = take_all(func, &small, cases, &mut room, is_on(Improvement::Known));
+        let calls = take_all(func, &small, &mut room);
         // One that calls itself, also through others, would never be finished.
         let one = (!circle.contains(&at) && is_on(Improvement::Inline))
-            .then(|| Small::of(func, types, cases))
+            .then(|| Small::of(func, types))
             .flatten();
-        calls += take_all(func, &small, cases, &mut room, false);
         if let Some(before) = before
             && calls > 0
         {
@@ -78,12 +71,12 @@ pub fn inline(
     done
 }
 
-/// What a function calls, each once.
+/// What a function calls or makes a value of, each once. Where a value is called, the call can go to the function itself.
 fn calls(func: &Func) -> Vec<FuncId> {
     let mut all = vec![];
     for &block in &reached(func) {
         for step in &func.blocks[block].steps {
-            if let What::Call(id) = step.what {
+            if let What::Call(id) | What::Value(id) = step.what {
                 all.push(id);
             }
         }
@@ -166,17 +159,11 @@ fn order(funcs: &HashMap<FuncId, Func>, ids: &[FuncId]) -> (Vec<FuncId>, std::op
 
 /// Puts small functions in the place of their calls until there is none left, and says how many. What was built in can call a value that is
 /// made here, and then that one can be built in too.
-fn take_all(
-    func: &mut Func,
-    small: &HashMap<FuncId, Small>,
-    cases: &Cases,
-    room: &mut usize,
-    inputs_wait: bool,
-) -> usize {
+fn take_all(func: &mut Func, small: &HashMap<FuncId, Small>, room: &mut usize) -> usize {
     let mut all = 0;
     loop {
-        let direct = is_on(Improvement::Known) && known(func, cases);
-        let more = take_in(func, small, cases, room, inputs_wait);
+        let direct = is_on(Improvement::Known) && known(func);
+        let more = take_in(func, small, room);
         all += more;
         if !direct && more == 0 {
             return all;
@@ -184,13 +171,7 @@ fn take_all(
     }
 }
 
-fn take_in(
-    func: &mut Func,
-    small: &HashMap<FuncId, Small>,
-    cases: &Cases,
-    room: &mut usize,
-    inputs_wait: bool,
-) -> usize {
+fn take_in(func: &mut Func, small: &HashMap<FuncId, Small>, room: &mut usize) -> usize {
     let mut count = 0;
     let made = if is_on(Improvement::Known) {
         made_here(func)
@@ -204,7 +185,6 @@ fn take_in(
         for step in steps {
             if let What::Call(called) = step.what
                 && let Some(one) = small.get(&called)
-                && !(inputs_wait && cases.contains_key(&called) && step.from[0] < func.inputs)
                 && one.size <= *room
                 && (one.size <= SMALL
                     || (one.values.iter()).any(|&at| made.get(step.from[at]) == Some(&true)))
@@ -225,7 +205,7 @@ fn take_in(
 }
 
 impl Small {
-    fn of(func: &Func, types: &Types, cases: &Cases) -> Option<Small> {
+    fn of(func: &Func, types: &Types) -> Option<Small> {
         let blocks = reached(func);
         let mut size = 0;
         for &id in &blocks {
@@ -233,9 +213,12 @@ impl Small {
             for step in &block.steps {
                 size += match &step.what {
                     What::Zero => 0,
-                    What::Call(_) | What::Open(_) | What::Place(_) | What::Forget(_) => {
-                        1 + step.from.len()
-                    }
+                    What::Call(_)
+                    | What::Value(_)
+                    | What::CallValue(_)
+                    | What::Open(_)
+                    | What::Place(_)
+                    | What::Forget(_) => 1 + step.from.len(),
                     what if what.pauses() => 1 + step.from.len(),
                     // Fields that aren't given take a register too.
                     What::New(_) => 1 + fields(func.slots[step.out[0]], types),
@@ -245,7 +228,7 @@ impl Small {
             size += usize::from(!matches!(block.end, End::Give(_) | End::Jump(_)));
         }
         // Something that goes back to the start would go back into the middle of the caller's block.
-        let values = called_inputs(func, cases);
+        let values = called_inputs(func);
         let most = if values.is_empty() { SMALL } else { LARGE };
         let small = size <= most && func.inputs <= SMALL && !func.blocks[0].again;
         small.then(|| Small {

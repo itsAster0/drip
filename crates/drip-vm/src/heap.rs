@@ -27,6 +27,7 @@ use drip_code::{Bug, Type};
 use std::alloc::Allocator;
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
+use std::ops::Range;
 use std::rc::Rc;
 
 pub use order::{of_int, of_num};
@@ -42,6 +43,8 @@ pub enum Kind {
     List,
     Map,
     Row(u16),
+    /// See [`func_value`].
+    Func,
 }
 
 pub const ROW: u8 = 1;
@@ -55,12 +58,26 @@ impl Kind {
     pub fn code(self) -> u8 {
         match self {
             Kind::Plain => 0,
-            Kind::Row(_) => ROW,
+            // It leads to a row, or to nothing.
+            Kind::Row(_) | Kind::Func => ROW,
             Kind::List => LIST,
             Kind::Map => MAP,
             Kind::Text => TEXT,
         }
     }
+}
+
+/// A function that is a value: its case, by a number that it has in every version, and the row with what it takes along. That is 0 when it
+/// takes nothing. All fits in 64 bits on every phone, because a row has 32. No function is 0, so the case counts from 1 in here.
+pub fn func_value(case: usize, row: u64) -> u64 {
+    (case as u64 + 1) << 32 | row
+}
+
+/// The case and the row again. Of `SOME_ZERO` it's a case that nothing has.
+#[inline]
+pub fn func_parts(value: u64) -> Option<(usize, u64)> {
+    let case = (value >> 32).checked_sub(1)?;
+    Some((case as usize, value & u64::from(u32::MAX)))
 }
 
 pub struct List {
@@ -120,6 +137,8 @@ pub struct Heap {
     /// The types of all versions, each only once.
     pub types: Vec<Type>,
     pub kinds: Vec<Kind>,
+    /// The cases of each type of functions.
+    pub cases: Vec<Range<u32>>,
     /// Stands for the running task since its last pause. Records made in it need no notes. No task has 0.
     pub epoch: u32,
     marks: Marks,
@@ -568,6 +587,8 @@ impl Places {
 }
 
 struct Marks {
+    /// By the numbers of all cases: the record with what one takes along.
+    takes: Vec<Option<u16>>,
     texts: Places,
     lists: Places,
     maps: Places,
@@ -592,6 +613,15 @@ impl Marks {
             Kind::List => &mut self.lists,
             Kind::Map => &mut self.maps,
             Kind::Row(record) => &mut self.rows[usize::from(record)],
+            Kind::Func => {
+                for (case, row) in values.filter_map(func_parts) {
+                    if let Some(&Some(record)) = self.takes.get(case) {
+                        self.rows[usize::from(record)].find(row);
+                        self.wait(record);
+                    }
+                }
+                return;
+            }
         };
         values.for_each(|value| places.find(value));
         if let Kind::Row(record) = kind {
@@ -662,6 +692,7 @@ impl Heap {
             full: false,
         };
         let marks = Marks {
+            takes: Vec::new(),
             texts: Places::new(1, event / 512, false),
             lists: Places::new(1, event / 2048, true),
             maps: Places::new(1, event / 8192, true),
@@ -693,6 +724,7 @@ impl Heap {
             tables: Vec::new(),
             types: Vec::new(),
             kinds: Vec::new(),
+            cases: Vec::new(),
             epoch: 0,
             phase: Phase::Idle,
             copies: 0,
@@ -717,10 +749,35 @@ impl Heap {
             Type::List(_) => Kind::List,
             Type::Map(..) => Kind::Map,
             Type::Record(record) => Kind::Row(record),
+            Type::Func(_) => Kind::Func,
             Type::Opt(value) => self.kinds[usize::from(value)],
         });
         self.types.push(ty);
         at
+    }
+
+    /// The next type of functions, with the record that each case takes along.
+    pub fn add_values(&mut self, takes: impl Iterator<Item = Option<u16>>) {
+        let all = &mut self.marks.takes;
+        let first = all.len() as u32;
+        all.extend(takes);
+        // One less than the number that `SOME_ZERO` would have.
+        let end = u32::try_from(all.len()).ok().filter(|&end| end < u32::MAX);
+        let end = end.expect("too many functions since the app started");
+        self.cases.push(first..end);
+    }
+
+    /// The record with what this case takes along.
+    #[inline]
+    pub fn takes(&self, case: usize) -> Option<u16> {
+        self.marks.takes[case]
+    }
+
+    /// What a function that is a value takes along: the record and the row.
+    pub fn taken(&self, value: u64) -> Option<(u16, usize)> {
+        let (case, row) = func_parts(value)?;
+        let record = self.marks.takes.get(case).copied().flatten()?;
+        Some((record, row as usize))
     }
 
     /// The next record, with the types of its fields.
@@ -853,6 +910,14 @@ impl Heap {
             Type::List(_) => value == 0 || has(&self.marks.lists) && self.lists[at].ty == ty,
             Type::Map(..) => value == 0 || has(&self.marks.maps) && self.maps[at].ty == ty,
             Type::Record(record) => self.has_row(record.into(), value),
+            Type::Func(of) => func_parts(value).map_or(value == 0, |(case, row)| {
+                let known = self.cases[usize::from(of)].contains(&(case as u32));
+                known
+                    && match self.takes(case) {
+                        Some(record) => row != 0 && self.has_row(record.into(), row),
+                        None => row == 0,
+                    }
+            }),
             Type::Opt(inner) => value == SOME_ZERO || self.has(value, inner),
         }
     }
@@ -926,7 +991,7 @@ impl Heap {
             Kind::Text => &self.marks.texts,
             Kind::List => &self.marks.lists,
             Kind::Map => &self.marks.maps,
-            Kind::Plain | Kind::Row(_) => return Ok(value),
+            Kind::Plain | Kind::Row(_) | Kind::Func => return Ok(value),
         };
         if !places.is_event(value) {
             return Ok(value);
@@ -2053,6 +2118,14 @@ impl Heap {
         let mut seen: Vec<_> = (0..3 + self.tables.len()).map(|_| Vec::new()).collect();
         while let Some((kind, value)) = left.pop() {
             let marks = &self.marks;
+            let (kind, value) = match kind {
+                Kind::Func if value == SOME_ZERO => continue,
+                Kind::Func => match self.taken(value) {
+                    Some((record, row)) => (Kind::Row(record), row as u64),
+                    None => continue,
+                },
+                kind => (kind, value),
+            };
             let (table, places) = match kind {
                 Kind::Plain => continue,
                 Kind::Text => (0, &marks.texts),
@@ -2062,6 +2135,7 @@ impl Heap {
                     let record = usize::from(record);
                     (3 + record, &marks.rows[record])
                 }
+                Kind::Func => unreachable!("it's a row by now"),
             };
             let at = value as usize;
             if at < places.start || value == SOME_ZERO {

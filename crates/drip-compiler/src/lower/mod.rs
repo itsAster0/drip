@@ -17,7 +17,6 @@ mod values;
 mod views;
 mod words;
 
-pub(crate) use made::apply;
 pub(crate) use sources::saved;
 use sources::{Given, Own, Source};
 
@@ -72,8 +71,6 @@ pub(crate) enum Key {
     Message(Id),
     /// An error of this kind as a plain `Error`.
     Plain(Id),
-    /// Calls a value of this function type.
-    Apply(usize),
     /// The first values of a state.
     First(Hidden),
     /// Makes the value of a `saved source` from an older one that the function of this declaration takes, when there is one.
@@ -377,12 +374,10 @@ pub struct Answer {
 /// All that was made, before anything is left out.
 pub struct Made<'t> {
     pub types: Types<'t>,
-    /// Not there for a call of a value: that needs to know what is used.
     pub funcs: Vec<Option<Func>>,
     pub errors: HashMap<FuncId, Vec<Error>>,
     /// What a function calls, and which functions it makes a value of.
     pub uses: Vec<Vec<FuncId>>,
-    pub applies: HashMap<FuncId, usize>,
     pub reports: HashMap<Id, Report>,
     /// What a test can answer, by its name.
     pub answers: HashMap<String, Answer>,
@@ -553,20 +548,11 @@ fn lower_with<'t>(
             fields.clone_from(&report.shared.slots);
         }
     }
-    let applies = lower
-        .known
-        .iter()
-        .filter_map(|(key, &id)| match key {
-            Key::Apply(at) => Some((id, *at)),
-            _ => None,
-        })
-        .collect();
     let made = Made {
         types: lower.types,
         funcs: lower.funcs,
         errors: lower.errors,
         uses: lower.uses,
-        applies,
         reports: lower.reports,
         answers: lower.answers,
         earlier: lower.earlier,
@@ -719,7 +705,6 @@ impl<'t> Lower<'t> {
             None => {
                 let id = self.reserve();
                 self.known.insert(key.clone(), id);
-                let apply = matches!(key, Key::Apply(_));
                 let skipped = self.skip.is_some_and(|skip| skip.contains(&key));
                 let many = match &key {
                     Key::Decl(of, types) => {
@@ -736,7 +721,7 @@ impl<'t> Lower<'t> {
                         "This function needs itself for a new type each time, which never ends",
                         "call it with the same types that it was called with",
                     );
-                } else if !apply && !skipped {
+                } else if !skipped {
                     self.jobs.push_back((id, Job::Key(key)));
                 }
                 id
@@ -1119,7 +1104,11 @@ impl<'t> Lower<'t> {
         let last = self.f.func.blocks[self.f.now].steps.last_mut();
         if let Some(last) = last
             && last.out == from
-            && (last.what.pauses() || matches!(last.what, What::Call(_) | What::State(_)))
+            && (last.what.pauses()
+                || matches!(
+                    last.what,
+                    What::Call(_) | What::CallValue(_) | What::State(_)
+                ))
             && from.iter().all(|slot| !self.f.taken.contains(slot))
         {
             last.out = to.to_vec();
@@ -1199,6 +1188,11 @@ impl<'t> Lower<'t> {
 
     fn call_function(&mut self, id: FuncId, inputs: Vec<Slot>, result: &Type) -> Vec<Slot> {
         self.gives_all(What::Call(id), inputs, result)
+    }
+
+    /// Calls the first of these slots, which is a value of the function type with this number, with the others.
+    fn call_value_of(&mut self, at: usize, slots: Vec<Slot>, result: &Type) -> Vec<Slot> {
+        self.gives_all(What::CallValue(at), slots, result)
     }
 
     /// A step that gives a value of this type, the way a function does.

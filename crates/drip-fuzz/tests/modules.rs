@@ -122,7 +122,7 @@ fn damaged(part: u64) {
         m.funcs
             .iter()
             .flat_map(|f| &f.code)
-            .any(|ins| ins.op as u8 >= Op::GetS as u8)
+            .any(|ins| (Op::GetS as u8..=Op::Forget as u8).contains(&(ins.op as u8)))
     };
 
     let (mut bad_bytes, mut refused, mut accepted) = (0, 0, 0);
