@@ -607,6 +607,8 @@ on open { wait(350ms)  warm = true }          // only in a screen or a view
   shown, and what it waits for is cancelled after that.
 - A tap runs to its end, also when its screen has closed. Changes to state that is gone are dropped.
 - `on open` runs once, when the screen or view first shows.
+- `wait` counts from the moment that `Clock.now()` gives, and that stays the same until the script waits. So after work that took 30 ms,
+  `wait(50ms)` needs only 20 more.
 - **`on change` can't change state.** It only brings something outside in step, such as a notification or
   the calendar. So one change never sets off a row of others. It runs once after the event, not while
   drawing.
