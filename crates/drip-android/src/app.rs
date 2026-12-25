@@ -7,7 +7,7 @@ use crate::engine::Phone;
 use crate::replay::{Recorder, Replays};
 use crate::values::{News, Say};
 use drip_code::border::{APP, Interpreter, Value};
-use drip_code::needs::{ANSWER, allow, heard, without_hosts};
+use drip_code::needs::{ANSWER, allow, for_plugin, heard, without_hosts};
 use drip_code::{Checked, Refused, Type};
 use drip_engine::layout::Mistake;
 use drip_engine::live::{End, Live, Out, Outside, Views};
@@ -284,7 +284,7 @@ impl App {
     }
 
     /// Writes down what happened, and what the app did after it. Nothing when nobody wants that.
-    fn note(&mut self, line: Option<String>) {
+    pub fn note(&mut self, line: Option<String>) {
         if let Some(recorder) = &mut self.replays.recorder {
             recorder.heard(&mut self.live, line);
         }
@@ -518,11 +518,10 @@ impl App {
                         if own.is_some_and(|it| it.plugins.asked(call, effect, &inputs)) {
                             return;
                         }
-                        let inputs = &inputs;
                         phone.say(&Say::Call {
                             call,
-                            effect,
-                            inputs,
+                            effect: &for_plugin(&name),
+                            inputs: &inputs,
                         });
                     }
                     Err(why) => {
@@ -900,6 +899,10 @@ pub mod tests {
         }
     }
 
+    /// With the hosts that the file needs, for a plugin that a server sends on.
+    const GET: &str = "http.Http.get vtop.vitap.ac.in";
+    const POST: &str = "http.Http.post vtop.vitap.ac.in";
+
     /// How long the engine takes for each step of a fast scroll: `cargo test --release -p drip-android -- --ignored --nocapture fling`.
     #[test]
     #[ignore = "it only measures"]
@@ -991,7 +994,7 @@ pub mod tests {
         runs.write("secret", "Password");
         runs.press("Sign in");
         // The plugin gets a whole address, after the engine looked at what the file needs.
-        let inputs = runs.answers("http.Http.get", &page("a picture", 401));
+        let inputs = runs.answers(GET, &page("a picture", 401));
         assert_eq!(
             inputs,
             [text("https://vtop.vitap.ac.in/vtop/open/page"), text("")]
@@ -1001,12 +1004,12 @@ pub mod tests {
             [text("a picture")]
         );
         // What the server wants to hear again goes along with the next question.
-        let inputs = runs.answers("http.Http.post", &page("code", 200));
+        let inputs = runs.answers(POST, &page("code", 200));
         assert_eq!(inputs.last(), Some(&text("after a picture")));
         assert!(runs.shows("Enter the code from your email"));
         runs.write("123456", "");
         runs.press("Sign in");
-        let inputs = runs.answers("http.Http.post", &page("in", 200));
+        let inputs = runs.answers(POST, &page("in", 200));
         assert_eq!(inputs.last(), Some(&text("after code")));
         assert!(runs.shows("Signed in as 23BCE0001"));
         assert_eq!(runs.phone.troubles, [""; 0]);
@@ -1147,7 +1150,7 @@ pub mod tests {
             text(""),
             Value::Nil,
         ];
-        runs.answers("http.Http.get", &offline);
+        runs.answers(GET, &offline);
         assert!(runs.shows("There is no connection"));
         // Nothing is asked before the time for that has come.
         let rests = runs.app.rests(runs.now).unwrap();
@@ -1155,7 +1158,7 @@ pub mod tests {
         assert!(runs.phone.calls.is_empty());
         runs.wait(1);
         let courses = "Compilers|Dr. Rao|9|10|90|theory\nPhysics|Dr. Sen|5|10|50|theory";
-        runs.answers("http.Http.get", &page(courses, 200));
+        runs.answers(GET, &page(courses, 200));
         assert!(runs.shows("Can skip 2") && runs.shows("Attend 10"));
         runs.press("Compilers");
         assert!(!runs.shows("Attend 10"));

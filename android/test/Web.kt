@@ -19,7 +19,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.security.auth.x500.X500Principal
 
-internal class Asked(val method: String, val path: String, val body: String, val cookies: String)
+internal class Asked(val method: String, val path: String, val body: String, val cookies: String, val headers: Map<String, String> = emptyMap())
 
 /** What the server sends. With [cut] it sends less than it said, and hangs up. [more] goes on sending for as long as it runs. */
 internal class Reply(val status: Int, val body: ByteArray = ByteArray(0), val headers: List<String> = emptyList(), val cut: Boolean = false, val more: ((OutputStream) -> Unit)? = null)
@@ -69,7 +69,7 @@ internal object Web {
         val plain = URL("https://localhost/")
         URL.setURLStreamHandlerFactory { kind ->
             if (kind != "https") null else object : URLStreamHandler() {
-                /** As Android's own. Without it an address has no port, and the plugin follows no server to itself. */
+                // As Android's own. Without it an address has no port, and no plugin follows a server to itself.
                 override fun getDefaultPort() = 443
 
                 override fun openConnection(url: URL): URLConnection {
@@ -89,14 +89,16 @@ internal object Web {
             val (method, path) = from.line().split(" ")
             var length = 0
             var cookies = ""
+            val headers = HashMap<String, String>()
             while (true) {
                 val header = from.line().ifEmpty { break }
+                headers[header.substringBefore(':').lowercase()] = header.substringAfter(':').trim()
                 if (header.startsWith("content-length:", true)) length = header.substringAfter(':').trim().toInt()
                 if (header.startsWith("cookie:", true)) cookies = header.substringAfter(':').trim()
             }
             val body = String(ByteArray(length) { from.read().toByte() })
             asked += "$method $path $body".trim()
-            val reply = answer(Asked(method, path, body, cookies))
+            val reply = answer(Asked(method, path, body, cookies, headers))
             val size = if (reply.more == null) listOf("Content-Length: ${reply.body.size}") else emptyList()
             val head = listOf("HTTP/1.1 ${reply.status} It", "Connection: close") + size + reply.headers
             val sent = runCatching {
@@ -107,7 +109,7 @@ internal object Web {
                     reply.more?.invoke(this)
                 }
             }
-            if (path == "/slow") {
+            if (path.startsWith("/slow")) {
                 // Ends when the other side hangs up, in one way or another. It may have done so before the answer was written.
                 if (sent.isSuccess) runCatching { from.read() }
                 left += path

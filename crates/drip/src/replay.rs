@@ -112,9 +112,6 @@ pub fn replay(file: &str, app: &String, until: Option<usize>, as_test: bool) -> 
     true
 }
 
-/// How long an app may work for an event that woke it, as `Wakes.LONGEST` in Kotlin.
-const LONGEST: Duration = Duration::from_secs(9 * 60);
-
 /// What became of a step.
 struct Went {
     number: usize,
@@ -144,6 +141,11 @@ enum What {
         by: String,
     },
     Back,
+    /// An event of a plugin, or one that the app hears from the phone.
+    Happens {
+        event: String,
+        inputs: Vec<Value>,
+    },
     Resize(i32),
     /// It has nothing to do in a test, because something else leads to it there.
     Quiet,
@@ -380,8 +382,14 @@ impl<'a> Run<'a> {
             "start" => return quiet("the app starts"),
             "wake" => return quiet("time goes by"),
             "edit" => return quiet("the app was edited, which is the end of a recording"),
-            "active" => (News::Active, "the app comes to the front".into()),
-            "background" => (News::Background, "the app goes to the background".into()),
+            "active" => {
+                let says = "the app comes to the front";
+                return self.moves(News::Active, "App.active", says);
+            }
+            "background" => {
+                let says = "the app goes to the background";
+                return self.moves(News::Background, "App.background", says);
+            }
             "online" => (News::Online, "the phone has a connection again".into()),
             "renderer" => (News::Renderer, "the screen is made anew".into()),
             "leaves" => (News::Leaves, "the user leaves the app".into()),
@@ -403,12 +411,15 @@ impl<'a> Run<'a> {
                 };
                 return match self.told(name, rest) {
                     Ok((news, hidden)) => {
-                        self.app.hear(news, &mut self.screen);
-                        let what = if name == "answer" {
-                            What::Quiet
-                        } else {
-                            What::Other
+                        let what = match &news {
+                            News::Happened { event, inputs }
+                            | News::Wakes { event, inputs, .. } => What::Happens {
+                                event: event.clone(),
+                                inputs: inputs.clone(),
+                            },
+                            _ => What::Quiet,
                         };
+                        self.app.hear(news, &mut self.screen);
                         (what, says, (hidden > 0).then_some(Not::Hidden))
                     }
                     Err(why) => (What::Other, says, Some(there(why))),
@@ -425,20 +436,41 @@ impl<'a> Run<'a> {
         (what, news.1, None)
     }
 
+    /// The app goes, or comes back. A test only has to say so when the app listens.
+    fn moves(&mut self, news: News, event: &str, says: &str) -> (What, String, Option<Not>) {
+        self.app.hear(news, &mut self.screen);
+        let what = match self.kinds.events.contains_key(event) {
+            true => What::Happens {
+                event: event.into(),
+                inputs: vec![],
+            },
+            false => What::Quiet,
+        };
+        (what, says.into(), None)
+    }
+
     /// An answer or an event of a plugin, and how many values in it were hidden.
     fn told(&self, name: &str, rest: &str) -> Result<(News, usize), String> {
         let (of, rest) = rest.split_once(' ').unwrap_or((rest, ""));
         if name != "answer" {
             let event = of.to_string();
-            let news = |event, inputs| match name {
-                // Whoever asked for it on the phone isn't here.
-                "wakes" => News::Wakes {
+            let (most, rest) = match name {
+                "wakes" => {
+                    let (most, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+                    let most = most.parse().map_err(|_| "its time can't be read")?;
+                    (Some(Duration::from_millis(most)), rest)
+                }
+                _ => (None, rest),
+            };
+            let news = |event, inputs| match most {
+                Some(most) => News::Wakes {
+                    // Whoever asked for it on the phone isn't here.
                     number: 0,
-                    most: LONGEST,
+                    most,
                     event,
                     inputs,
                 },
-                _ => News::Happened { event, inputs },
+                None => News::Happened { event, inputs },
             };
             let slots = self.kinds.event(self.app.views(), of, count(rest));
             // Nothing waited for it on the phone either, or its values would be there.

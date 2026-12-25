@@ -111,6 +111,23 @@ impl Built<'_> {
         Some(text).filter(|it| !it.contains(NO_SOURCE))
     }
 
+    /// What goes into `happen(..)` of a test after the event, so that these values come with it. It's empty for an event without any.
+    pub fn event(&mut self, effect: Id, part: usize, inputs: &[Value]) -> Option<String> {
+        let app = self.app;
+        let DeclKind::Effect { calls, .. } = &app.decls[effect].kind else {
+            return None;
+        };
+        let EffectKind::Event(ty) = &calls[part].kind else {
+            return None;
+        };
+        if *ty == Type::Nil {
+            return Some(String::new());
+        }
+        let slots = self.apart(ty, inputs);
+        let text = self.value(&slots, ty, Source);
+        Some(text).filter(|it| !it.contains(NO_SOURCE))
+    }
+
     /// What a state has with these values, as somebody would write it.
     pub fn state(&mut self, id: Id, values: &[Value]) -> Option<String> {
         let app = self.app;

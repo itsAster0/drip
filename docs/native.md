@@ -92,7 +92,7 @@ class HttpAnswer(private val app: App) : Http {
 | `call.work { }`, `call.main { }` | Any thread | Kotlin only: runs the block on a thread for slow work, or on Android's main thread |
 
 - **The functions of an answer run on the engine's thread and must return at once.** While one runs, the screen can't change. Slow
-  work goes to `work`, and Android's views to `main`.
+  work goes to `work`, where 64 blocks run at once and more wait for their turn, and Android's views to `main`.
 - The first answer counts. A second one, or one after a cancel, does nothing, so nobody has to check.
 - **An exception in the function, in `work` or in `main` is a failure:** the script gets `.Failed`, and the developer hears the plugin and the kind of
   exception. Its message may hold something private, so it isn't told. Without a `T!` there is no failure to give: the task waits, and the
@@ -104,6 +104,9 @@ class HttpAnswer(private val app: App) : Http {
 - What is told has no `call`. It happens in the order of the script, when the event pauses or ends without a bug. Whoever answers keeps what
   can't be sent yet.
 - When the engine ends, everything that is still open is closed, and every call that waits is cancelled.
+- **A plugin that goes on to another address asks for itself**, such as when a server sends it there. `call.hosts` has what the file `needs`. `sentTo(from, location)` reads
+  where a server sends it, `isOn(call.hosts)` says whether the script may go there, and `sameServer(from, to)` whether what is private may go along. The connection then takes that very
+  `URL`, so nobody reads the address in another way than the check.
 - **The engine asks before the plugin:** an address outside `needs` never reaches the plugin. The script gets `.Denied`, and the developer
   the address and the reason. Without a `T!` the task waits.
 
@@ -282,6 +285,7 @@ Android starts a service or a receiver by its name in the manifest, also when th
 
 - **It's the manifest of an ordinary Android library**, so a build with Gradle merges it by itself. Without Gradle, `drip native main.drip out AndroidManifest.xml` writes the app's own manifest with those of
   all plugins that the app uses.
+- `${applicationId}` stands for the name of the app, as with Gradle. The `authorities` of a `provider` have to be others in each app.
 - Names are written out in full. The app's own manifest wins: what it has already isn't added again.
 - `drip release` stops when the finished manifest lacks something of a plugin that the app uses, and names it.
 - It counts as native code, so a change of it needs the store.

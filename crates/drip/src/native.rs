@@ -165,11 +165,17 @@ fn manifest(code: &Code, own: Option<&Path>) -> Result<String, String> {
                  <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n  <application>\n  </application>\n</manifest>\n"
             .into(),
     };
+    // One that isn't whole yet, such as without its `package`, is for the build of the app.
+    let app = Manifest::read(all.as_bytes()).map_or(String::new(), |it| it.app);
     for native in code.folders.values() {
         let Some((path, _)) = manifest_of(native)? else {
             continue;
         };
-        let text = fs::read_to_string(&path).unwrap_or_default();
+        let mut text = fs::read_to_string(&path).unwrap_or_default();
+        // As Gradle does it. The name of a provider has to be another one in each app.
+        if !app.is_empty() {
+            text = text.replace("${applicationId}", &app);
+        }
         let parts = text.split_once("<application>").and_then(|(start, rest)| {
             let start = start.split_once("<manifest")?.1.split_once('>')?.1;
             Some((start, rest.split_once("</application>")?.0))
