@@ -36,6 +36,19 @@ plugins/http_android/
 - It begins each file with a line that says where it comes from, and only takes away files with that line.
 - The library in Rust is built with `DRIP_PLUGINS=out/native/rust/plugins.rs`. Without it, there are no plugins in Rust.
 
+### Which plugins are in an app
+
+Only those that it uses. One that just lies in `plugins` brings nothing: no `on App.active` that runs, no `saved`, no class and no permission. An app uses
+
+- the files that its own files `use`, and those that these `use`. `drip` begins with the file that it's given.
+- the plugin that does an effect of one of these files. Nobody has to `use` it: `use downloads` brings `downloads_android`, because that says `answer Downloads`.
+- whoever does an effect of the language, such as `Bugs`, because every app has those.
+
+When `app.drip` picks between two, the other one is out. It may also pick for an effect that the app doesn't use now. Two more things follow:
+
+- **A mistake in a plugin that nobody uses isn't found with the app.** `drip check plugins/door/door.drip` looks at the plugin itself.
+- **Taking out the last `use` takes the plugin's `saved` along.** [`drip release`](release.md) stops then and asks, as for a `saved` of the app.
+
 ## In Kotlin
 
 ```
@@ -404,6 +417,8 @@ app.job("main.Sync") { why -> jobFinished(params, why != null) }
 
 | Decision | Reason |
 |---|---|
+| `use` decides whether a plugin is in the app, and not a call that is made in the end | Whoever reads the files sees it at once, and an app over the air can begin to call what its build has already |
+| A pick for an effect that isn't used says nothing | An app can try something without it for a while. A wrong name in a pick that counts is still a mistake |
 | Written types and interfaces instead of lists of values | A wrong answer was a bug on the phone, and now it doesn't compile |
 | Two classes, `Call` and `Tries` | Only what can fail has `fail` |
 | `onCancel` at the call, and no function `cancel` | The code that stops something is next to the code that began it, and there's no list of calls to keep |

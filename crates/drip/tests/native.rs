@@ -222,6 +222,207 @@ fn an_effect_that_nobody_answers_stops_the_build() {
     assert!(!good && said.contains("on Bell.rang"), "{said}");
 }
 
+/// An app with two plugins that do something by themselves, have native code and bring something into the manifest. `door` does `bell`, and
+/// needs `lamp`, which `bulb` does.
+fn with_door(test: &str, main: &str) -> App {
+    let app = App::new(
+        test,
+        &[
+            ("main.drip", main),
+            ("AndroidManifest.xml", OWN),
+            ("plugins/bell.drip", BELL),
+            ("plugins/lamp.drip", "pub effect Lamp { light() }\n"),
+            (
+                "plugins/door/door.drip",
+                "use bell\nuse lamp\nanswer Bell\nsaved opened = 0\non App.active {\n  opened += 1\n  Lamp.light()\n}\n",
+            ),
+            (
+                "plugins/door/native/BellAnswer.kt",
+                "package plugin.door\nclass BellAnswer(app: App) : plugin.bell.Bell\n",
+            ),
+            (
+                "plugins/bulb/bulb.drip",
+                "use lamp\nanswer Lamp\nsaved lit = 0\non App.active { lit += 1 }\n",
+            ),
+            (
+                "plugins/bulb/native/LampAnswer.kt",
+                "package plugin.bulb\nclass LampAnswer(app: App) : plugin.lamp.Lamp\n",
+            ),
+        ],
+    );
+    for (plugin, permission) in [("door", "NFC"), ("bulb", "VIBRATE")] {
+        app.write(
+            &format!("plugins/{plugin}/native/AndroidManifest.xml"),
+            &format!(
+                "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n  \
+                 <uses-permission android:name=\"android.permission.{permission}\" />\n  \
+                 <application>\n    <service android:name=\"plugin.{plugin}.Work\" />\n  </application>\n</manifest>\n"
+            ),
+        );
+    }
+    app
+}
+
+const OWN: &str = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"a.b\">\n  \
+                   <uses-permission android:name=\"android.permission.INTERNET\" />\n  <application>\n  </application>\n</manifest>\n";
+const PLAIN: &str = "screen Home() { text(\"Hi\") }\n\nfn main() { open(Home()) }\n";
+
+impl App {
+    /// The module, and what of the two plugins is in it and in the native code and the manifest.
+    fn holds(&self) -> (Vec<u8>, Vec<&'static str>) {
+        let out = drip(&self.0, &["build", "main.drip", "out/app"]);
+        assert!(out.status.success(), "{out:?}");
+        let out = drip(
+            &self.0,
+            &["native", "main.drip", "out", "AndroidManifest.xml"],
+        );
+        assert!(out.status.success(), "{out:?}");
+        let module = fs::read(self.0.join("out/app")).unwrap();
+        let known = drip_code::decode(&module).unwrap();
+        let saved = known.states.iter().map(|it| format!("saved {}\n", it.name));
+        let effects = known.effects.iter().map(|it| format!("{}\n", it.name));
+        let mut all: String = saved.chain(effects).collect();
+        for file in ["kotlin/Plugins.kt", "kotlin/files", "AndroidManifest.xml"] {
+            all += &self.read(&format!("out/{file}"));
+        }
+        let wanted = [
+            "saved door.opened",
+            "lamp.Lamp.light",
+            "door.BellAnswer(app)",
+            "door/native/BellAnswer.kt",
+            "permission.NFC",
+            "plugin.door.Work",
+            "saved bulb.lit",
+            "bulb.LampAnswer(app)",
+            "bulb/native/LampAnswer.kt",
+            "permission.VIBRATE",
+            "plugin.bulb.Work",
+        ];
+        (
+            module,
+            wanted.into_iter().filter(|it| all.contains(it)).collect(),
+        )
+    }
+}
+
+/// Lying in the folder isn't being used: nothing of it is in the module, in the native code or in the manifest.
+#[test]
+fn a_plugin_that_nobody_uses_stays_out() {
+    let app = with_door("unused", PLAIN);
+    let alone = App::new(
+        "unused_alone",
+        &[("main.drip", PLAIN), ("AndroidManifest.xml", OWN)],
+    );
+    let (module, holds) = app.holds();
+    assert!(holds.is_empty(), "{holds:?}");
+    assert_eq!(module, alone.holds().0);
+    // `app.drip` may still say who would do it, also when that plugin is gone.
+    for pick in ["door", "gone"] {
+        app.write("app.drip", &format!("answer Bell with {pick}\n"));
+        assert_eq!(app.holds(), (module.clone(), vec![]));
+    }
+    // A file of the app that nothing leads to doesn't use anything either.
+    app.write("old.drip", "use bell\nfn ring() { Bell.ring(1) }\n");
+    assert_eq!(app.holds().0, module);
+}
+
+/// `door` is used, and `bulb` only by `door`.
+#[test]
+fn a_plugin_that_is_used_comes_with_what_it_uses() {
+    let all = with_door("used", MAIN).holds().1;
+    assert_eq!(all.len(), 11, "{all:?}");
+    // Through a file of the app.
+    let through = with_door("used_through", &format!("use parts\n{PLAIN}"));
+    through.write("parts.drip", "use bell\nfn ring() { Bell.ring(1) }\n");
+    assert_eq!(through.holds().1, all);
+    // `lamp` alone doesn't bring `door`.
+    let main = MAIN
+        .replace("bell", "lamp")
+        .replace("Bell.ring(2)", "Lamp.light()");
+    let holds = with_door("used_lamp", &main).holds().1;
+    let door = holds
+        .iter()
+        .any(|it| it.contains("door") || it.contains("NFC"));
+    assert!(!door && holds.len() == 6, "{holds:?}");
+    // One that isn't picked doesn't come with the one that is.
+    let app = with_door("used_picked", MAIN);
+    app.write("app.drip", "answer Bell with other\n");
+    app.write("plugins/other/other.drip", "use bell\nanswer Bell\n");
+    let code = "package plugin.other\nclass BellAnswer(app: App) : plugin.bell.Bell\n";
+    app.write("plugins/other/native/BellAnswer.kt", code);
+    assert!(app.holds().1.is_empty(), "{:?}", app.holds().1);
+    assert!(
+        app.read("out/kotlin/Plugins.kt")
+            .contains("other.BellAnswer(app)")
+    );
+}
+
+/// A mistake counts where the plugin is used, and when somebody checks the plugin itself.
+#[test]
+fn a_mistake_in_a_plugin_is_found_where_it_is_used() {
+    let app = with_door("wrong", PLAIN);
+    app.write(
+        "plugins/bulb/bulb.drip",
+        "use lamp\nanswer Lamp\nlet a: int = \"b\"\n",
+    );
+    let check = |file: &str| {
+        let out = drip(&app.0, &["check", file]);
+        let said = [out.stdout, out.stderr].concat();
+        (out.status.success(), String::from_utf8(said).unwrap())
+    };
+    assert_eq!(
+        check("main.drip"),
+        (true, "1 file checked, no mistakes\n".into())
+    );
+    app.write("main.drip", MAIN);
+    for file in [
+        "main.drip",
+        "plugins/bulb/bulb.drip",
+        "plugins/door/door.drip",
+    ] {
+        let (good, said) = check(file);
+        assert!(
+            !good && said.contains("plugins/bulb/bulb.drip:3:"),
+            "{said}"
+        );
+    }
+    // A pick with a wrong name is still a mistake, and so are two.
+    let app = with_door("wrong_pick", MAIN);
+    app.write("plugins/other.drip", "use bell\nanswer Bell\n");
+    for (pick, why) in [
+        ("answer Bell with dor", "There is no plugin called `dor`"),
+        ("answer Bel with door", "`Bel`"),
+        (
+            "answer Bell with bulb",
+            "`bulb` doesn't say that it does `Bell`",
+        ),
+        (
+            "answer Bell with door\nanswer Bell with other",
+            "`Bell` is answered twice",
+        ),
+    ] {
+        app.write("app.drip", &format!("{pick}\n"));
+        let said = app.mistakes();
+        assert!(said.contains("app.drip:") && said.contains(why), "{said}");
+        let missing = said.contains("There is no plugin");
+        assert_eq!(missing, pick.ends_with("dor"), "{said}");
+    }
+}
+
+/// What the language brings is there in every app, so whoever does its work is too, as for bugs.
+#[test]
+fn a_plugin_for_the_language_is_always_there() {
+    let app = with_door("language", PLAIN);
+    app.write("plugins/hears/hears.drip", "answer Bugs\n");
+    let code = "package plugin.hears\nclass BugsAnswer(app: App) : drip.plugin.Bugs\n";
+    app.write("plugins/hears/native/BugsAnswer.kt", code);
+    assert!(app.holds().1.is_empty());
+    assert!(
+        app.read("out/kotlin/Plugins.kt")
+            .contains("hears.BugsAnswer(app)")
+    );
+}
+
 /// The files of a plugin that is gone go too, and those that somebody else wrote stay.
 #[test]
 fn old_files_go() {

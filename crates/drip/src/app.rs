@@ -1,11 +1,13 @@
 //! Finds the files of an app: the ones that were given, and the ones they use.
 
 use drip_compiler::{
-    Checked, Error, IN_TEXTS, Source, Texts, Written, cannot_run, check_and_make, ignored,
-    read_once, translate, tree::ItemKind, typed,
+    Checked, Error, IN_TEXTS, Source, Texts, Written, brings_effect, cannot_run, check_and_make,
+    ignored, read_once, translate,
+    tree::{self, ItemKind},
+    typed,
 };
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -154,33 +156,43 @@ impl App {
         Ok(())
     }
 
-    /// Adds the plugins that do the work of an effect, which no file has to use, and `app.drip`, which picks between them.
-    fn add_doers(&mut self, folder: &Path, open: &Open) -> Result<(), String> {
-        let Ok(plugins) = std::fs::read_dir(folder.join("plugins")) else {
-            return Ok(());
-        };
-        let paths = plugins.filter_map(|entry| Some(entry.ok()?.path()));
-        let mut paths: Vec<PathBuf> = paths.collect();
-        paths.sort();
-        for path in paths {
-            let path = plugin_file(path);
-            if path.extension().is_none_or(|it| it != "drip") {
-                continue;
+    /// Adds what the files use, and the plugins that do the work of the effects in there, which nobody has to name. A plugin that only lies in
+    /// the folder stays out: what it does by itself, its code for the phone and its permissions belong to apps that use it.
+    fn add_reached(&mut self, folder: &Path, open: &Open) -> Result<(), String> {
+        self.add_used(folder, open)?;
+        let doers = doers(folder, open);
+        let app = folder.join("app.drip");
+        let picks_of_app = text_of(&app, open).map_or(vec![], |text| answers(&text));
+        // One of them can use an effect that another one does.
+        loop {
+            let before = self.files.len();
+            let effects = self.files.iter().flat_map(|it| effects(&it.text));
+            let effects: HashSet<String> = effects.collect();
+            let known = |name: &String| effects.contains(name) || brings_effect(name);
+            let own = self.files.iter().flat_map(|it| answers(&it.text));
+            let picks = own.chain(picks_of_app.iter().cloned());
+            let picks = picks.filter_map(|(effect, with)| Some((effect, with?)));
+            let picks: Vec<(String, String)> = picks.filter(|it| known(&it.0)).collect();
+            let mut found: Vec<PathBuf> = picks
+                .iter()
+                .filter_map(|(_, plugin)| plugin_at(folder, plugin, open))
+                .collect();
+            let picked = |effect: &String| picks.iter().any(|it| it.0 == *effect);
+            let does = |effect: &String| known(effect) && !picked(effect);
+            let others = doers.iter().filter(|(_, all)| all.iter().any(does));
+            found.extend(others.map(|it| it.0.clone()));
+            for path in &found {
+                self.add(path, true, open)?;
             }
-            let Ok(text) = text_of(&path, open) else {
-                continue;
-            };
-            let read = read_once(&text);
-            let mut items = read.file.items.iter();
-            if items.any(|item| matches!(item.kind, ItemKind::Answer { test: false, .. })) {
-                self.add(&path, true, open)?;
-                let picks = folder.join("app.drip");
-                if is_there(&picks, open) {
-                    self.add(&picks, false, open)?;
-                }
+            // It picks between them.
+            if (!found.is_empty() || !picks.is_empty()) && is_there(&app, open) {
+                self.add(&app, false, open)?;
+            }
+            self.add_used(folder, open)?;
+            if self.files.len() == before {
+                return Ok(());
             }
         }
-        Ok(())
     }
 
     /// Adds every file that is used. One that isn't there is a mistake of the file that uses it, which the check finds.
@@ -194,15 +206,10 @@ impl App {
                     ItemKind::UseMade(it) => &it.file,
                     _ => continue,
                 };
-                let file = format!("{}.drip", name.text);
-                let beside = folder.join(&file);
-                let plugins = folder.join("plugins");
-                let plugin = plugin_file(plugins.join(&name.text));
-                let plugin = Some(plugin).filter(|path| is_there(path, open));
-                let plugin = plugin.unwrap_or(plugins.join(&file));
+                let beside = folder.join(format!("{}.drip", name.text));
                 if is_there(&beside, open) {
                     self.add(&beside, false, open)?;
-                } else if is_there(&plugin, open) {
+                } else if let Some(plugin) = plugin_at(folder, &name.text, open) {
                     self.add(&plugin, true, open)?;
                 }
             }
@@ -235,6 +242,63 @@ fn plugin_file(path: PathBuf) -> PathBuf {
     }
 }
 
+/// The plugin with this name, in a folder of its own or not.
+fn plugin_at(folder: &Path, name: &str, open: &Open) -> Option<PathBuf> {
+    let plugins = folder.join("plugins");
+    let all = [
+        plugin_file(plugins.join(name)),
+        plugins.join(format!("{name}.drip")),
+    ];
+    all.into_iter().find(|path| is_there(path, open))
+}
+
+/// The names of the effects that a file brings.
+fn effects(text: &str) -> Vec<String> {
+    let read = read_once(text);
+    let names = read.file.items.iter().filter_map(|item| match &item.kind {
+        ItemKind::Effect(it) => Some(it.name.text.clone()),
+        _ => None,
+    });
+    names.collect()
+}
+
+/// The effects that a file does or picks a plugin for, each with the name of that plugin.
+fn answers(text: &str) -> Vec<(String, Option<String>)> {
+    let read = read_once(text);
+    let last = |path: &tree::Path| path.names.last().map(|it| it.text.clone());
+    let items = read.file.items.iter();
+    let all = items.filter_map(|item| match &item.kind {
+        ItemKind::Answer {
+            effect,
+            with,
+            test: false,
+            ..
+        } => Some((last(effect)?, with.as_ref().and_then(last))),
+        _ => None,
+    });
+    all.collect()
+}
+
+/// The plugins of an app that do the work of another file's effects, in order, and which effects.
+fn doers(folder: &Path, open: &Open) -> Vec<(PathBuf, Vec<String>)> {
+    let Ok(plugins) = std::fs::read_dir(folder.join("plugins")) else {
+        return vec![];
+    };
+    let paths = plugins.filter_map(|entry| Some(plugin_file(entry.ok()?.path())));
+    let mut paths: Vec<PathBuf> = paths
+        .filter(|path| path.extension().is_some_and(|it| it == "drip"))
+        .collect();
+    paths.sort();
+    let all = paths.into_iter().filter_map(|path| {
+        let text = text_of(&path, open).ok()?;
+        let own = effects(&text);
+        let all = answers(&text).into_iter();
+        let all = all.filter(|(effect, with)| with.is_none() && !own.contains(effect));
+        Some((path, all.map(|it| it.0).collect()))
+    });
+    all.collect()
+}
+
 /// The folder of the app that a file belongs to, and whether the file is one of its plugins.
 pub fn home_of(path: &Path) -> (PathBuf, bool) {
     let folder = path.parent().unwrap_or(Path::new(""));
@@ -264,8 +328,7 @@ pub fn load_open(paths: &[PathBuf], open: &Open) -> (Vec<App>, Vec<String>) {
     }
     for (folder, app) in &mut apps {
         app.given = app.files.len();
-        problems.extend(app.add_doers(folder, open).err());
-        problems.extend(app.add_used(folder, open).err());
+        problems.extend(app.add_reached(folder, open).err());
         problems.extend(app.add_texts(folder, open).err());
         app.add_ignored(folder, open);
     }
