@@ -197,6 +197,18 @@ pub(crate) fn each_call<'t>(block: &'t Block, f: &mut dyn FnMut(&'t Call, Span))
 pub(super) type Asks = (usize, Span, Id);
 
 impl Acts {
+    pub(super) fn may_wait(&self, id: Id) -> bool {
+        self.far.contains_key(&(id, Act::Wait))
+            || self.units.get(id).is_some_and(|unit| {
+                unit.steps.iter().any(|step| {
+                    step.act == Some(Act::Wait)
+                        || step
+                            .to
+                            .is_some_and(|to| self.far.contains_key(&(to, Act::Wait)))
+                })
+            })
+    }
+
     /// Every part of an effect that this function calls, also through others: the effect, the part, the file and the place.
     pub(super) fn asked_by(&self, id: Id) -> Vec<(Id, usize, usize, Span)> {
         let (mut seen, mut now, mut all) = (HashSet::from([id]), vec![id], vec![]);

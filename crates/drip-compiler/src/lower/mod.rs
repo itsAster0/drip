@@ -461,6 +461,14 @@ pub(crate) struct Lower<'t> {
     phones: Vec<Shown>,
     lets: HashSet<Id>,
     by_build: std::cell::Cell<bool>,
+    /// Views that have a default (unnamed) look, maybe inside a theme.
+    default_looks: HashSet<Id>,
+    /// Index of `app.words` by `(file, span)` for O(1) `tr(..)` lookup.
+    words_at: HashMap<(usize, Span), usize>,
+    /// Index of error-message words in `app.words` by escaped text.
+    word_messages: HashMap<&'t str, usize>,
+    /// The `on` declarations of the language file, in order.
+    language_ons: Vec<Id>,
     f: Frame<'t>,
 }
 
@@ -573,11 +581,33 @@ impl<'t> Lower<'t> {
             }
         }
         let mut built: HashMap<Id, Vec<Id>> = HashMap::new();
-        for decl in &app.decls {
-            if let DeclKind::Theme { views, .. } = &decl.kind {
-                for &(view, own) in views {
-                    built.entry(view).or_default().push(own);
+        let mut default_looks: HashSet<Id> = HashSet::new();
+        let mut language_ons: Vec<Id> = vec![];
+        for (id, decl) in app.decls.iter().enumerate() {
+            if decl.file == language && matches!(decl.kind, DeclKind::On(_)) {
+                language_ons.push(id);
+            }
+            match &decl.kind {
+                DeclKind::Look(look) if look.name.is_none() => {
+                    default_looks.extend(look.part);
                 }
+                DeclKind::Theme { views, looks, .. } => {
+                    for &(view, own) in views {
+                        built.entry(view).or_default().push(own);
+                    }
+                    for look in looks.iter().filter(|it| it.name.is_none()) {
+                        default_looks.extend(look.part);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut words_at = HashMap::with_capacity(app.words.len());
+        let mut word_messages = HashMap::new();
+        for (at, word) in app.words.iter().enumerate() {
+            words_at.entry((word.file, word.span)).or_insert(at);
+            if word.message {
+                word_messages.entry(word.words.as_str()).or_insert(at);
             }
         }
         let error = names["Error"][0];
@@ -624,6 +654,10 @@ impl<'t> Lower<'t> {
             phones: vec![],
             lets: HashSet::new(),
             by_build: std::cell::Cell::new(false),
+            default_looks,
+            words_at,
+            word_messages,
+            language_ons,
             f: Frame::new(0, Place::default(), code),
         }
     }

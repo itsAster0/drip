@@ -8,13 +8,13 @@
 //! It says something only where it's certain that both are the same field: the same names, or a name that was given to the
 //! same record and can't change. An answer of `if` counts, but not what its condition asked about.
 
-use super::does::{Act, each_call, is_state};
+use super::does::{Act, is_state};
 use super::walk::{Part, in_expr};
-use super::{Checker, Node, needed_first};
+use super::{Checker, Node};
 use crate::error::{Note, Span};
 use crate::tree::FnKind;
 use crate::typed::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// One field, as the names that lead to it.
@@ -135,6 +135,7 @@ impl Env {
 #[derive(Default)]
 struct Shared {
     summaries: HashMap<Id, Rc<Summary>>,
+    visiting: HashSet<Id>,
     warnings: Vec<Warning>,
 }
 
@@ -701,8 +702,15 @@ impl<'t> Follow<'_, '_, 't> {
             }
             return all;
         }
-        // A function that calls itself knows nothing about itself yet.
-        let summary = self.shared.summaries.get(&id).cloned().unwrap_or_default();
+        // Pure functions called with no tracked state reads cannot read, write or propagate old state.
+        if !waits
+            && !c.does(id, Act::Change)
+            && !c.does(id, Act::Read)
+            && args.iter().all(Vec::is_empty)
+        {
+            return vec![];
+        }
+        let summary = c.summary(id, self.shared);
         let paths: Vec<Option<Path>> = call
             .inputs
             .iter()
@@ -854,36 +862,38 @@ impl Checker<'_> {
         }
     }
 
+    fn summary(&self, id: Id, shared: &mut Shared) -> Rc<Summary> {
+        if let Some(summary) = shared.summaries.get(&id) {
+            return summary.clone();
+        }
+        // A function that calls itself knows nothing about itself yet.
+        if !shared.visiting.insert(id) {
+            return Rc::default();
+        }
+        let summary = match &self.decls[id].kind {
+            DeclKind::Fn(function) if self.decls[id].file != self.language => function
+                .body
+                .as_ref()
+                .map(|body| Rc::new(self.follow(id, body, function.inputs.len(), shared)))
+                .unwrap_or_default(),
+            _ => Rc::default(),
+        };
+        shared.visiting.remove(&id);
+        shared.summaries.insert(id, summary.clone());
+        summary
+    }
+
     pub(super) fn old_values(&mut self) {
         let mut shared = Shared::default();
-        // Each function after those that it calls, so that what they do is known.
-        let calls = |id: Id| {
-            let mut calls = vec![];
-            if let DeclKind::Fn(function) = &self.decls[id].kind
-                && let Some(body) = &function.body
-            {
-                each_call(&body.block, &mut |call, _| {
-                    if let Target::Decl(to) = call.to {
-                        calls.push(to);
-                    }
-                });
-            }
-            calls
-        };
-        for id in needed_first(self.decls.len(), calls) {
-            if let DeclKind::Fn(function) = &self.decls[id].kind
-                && let Some(body) = &function.body
-                && self.decls[id].file != self.language
-            {
-                let summary = self.follow(id, body, function.inputs.len(), &mut shared);
-                shared.summaries.insert(id, Rc::new(summary));
-            }
-        }
+        // Only bodies that can pause can trigger W01; callee summaries are computed on demand.
         for (id, decl) in self.decls.iter().enumerate() {
-            if decl.file == self.language {
+            if decl.file == self.language || !self.acts.may_wait(id) {
                 continue;
             }
             match &decl.kind {
+                DeclKind::Fn(function) if function.body.is_some() => {
+                    self.summary(id, &mut shared);
+                }
                 DeclKind::Screen(function)
                 | DeclKind::View(function)
                 | DeclKind::Behavior(function) => {

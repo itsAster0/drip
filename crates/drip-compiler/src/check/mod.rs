@@ -263,6 +263,8 @@ pub(crate) struct Checker<'a> {
     /// What tells each view with a `saved` apart.
     pub view_keys: HashMap<Id, Vec<KeyPart>>,
     pub words: Vec<Words>,
+    pub words_at: HashSet<(usize, Span)>,
+    pub words_key: HashMap<(String, String), usize>,
     pub picks: Vec<(usize, Span, String)>,
     pub fills: bool,
     /// See [`App::plain`].
@@ -527,6 +529,8 @@ impl<'a> Checker<'a> {
             local_saved: Default::default(),
             view_keys: HashMap::new(),
             words: vec![],
+            words_at: HashSet::new(),
+            words_key: HashMap::new(),
             picks: vec![],
             checked: vec![],
             checked_by: HashMap::new(),
