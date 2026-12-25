@@ -968,7 +968,9 @@ fn two_plugins_for_one_effect_need_a_pick() {
     assert!(code == 1 && text.contains(says), "{text}");
     files.push(("app.drip", "answer Http with http_other\n"));
     let (_, code, text) = drip("doers-picked", &files, &["check", "stops.drip"]);
-    assert_eq!((code, text.as_str()), (0, "5 files checked, no mistakes\n"));
+    // The other one is out of the app.
+    let says = "4 files checked (also plugins/http.drip, plugins/http_other.drip, app.drip), no mistakes\n";
+    assert_eq!((code, text.as_str()), (0, says));
 }
 
 /// The file for a phone, and the one that shows the lines of its bugs.

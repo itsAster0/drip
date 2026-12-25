@@ -331,6 +331,8 @@ pub enum DeclKind {
         /// A function for each one of the effect, in its order. None when native code does it.
         parts: Vec<Id>,
     },
+    /// `answer Http with http_android` in an app that uses neither of them.
+    Idle,
     /// `test answer Jobs { .. }`: what a test gets that says nothing itself, for each part of the effect. An event has none.
     StandIn {
         effect: Id,

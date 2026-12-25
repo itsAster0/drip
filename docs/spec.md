@@ -902,7 +902,7 @@ answer Http
 ```
 
 - **What an effect looks like and who does the work are apart.** The plugin that does it says `answer Http`. So a plugin that
-  needs `Http` works with any of them, and an app can bring its own.
+  needs `Http` works with any of them, and an app can bring its own. It's in the app [when the effect is](native.md#which-plugins-are-in-an-app), without a `use`.
 - Two plugins that do the same effect don't build until the app picks one, with `answer Http with http_android` in its
   `app.drip`.
 - **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep
