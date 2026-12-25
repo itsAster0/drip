@@ -58,6 +58,14 @@ pub(crate) type Rule<T = ()> = Result<T, &'static str>;
 /// the first and a list of the second are not.
 pub fn check(module: Module) -> Result<Checked, Refused> {
     let refused = |func, at| move |why| Refused { func, at, why };
+    let most = usize::from(u16::MAX);
+    need(module.types.len() <= most, "too many types").map_err(refused(0, module.types.len()))?;
+    need(module.records.len() <= most, "too many records")
+        .map_err(refused(0, module.records.len()))?;
+    need(module.scopes.len() <= most, "too many scopes")
+        .map_err(refused(0, module.scopes.len()))?;
+    need(module.shapes.len() <= most, "too many shapes")
+        .map_err(refused(0, module.shapes.len()))?;
     for at in 0..module.types.len() {
         type_entry(&module, at).map_err(refused(0, at))?;
     }
@@ -2240,5 +2248,50 @@ mod tests {
                 why: WRONG
             }
         );
+    }
+
+    #[test]
+    fn tables_indexed_by_u16_have_room() {
+        let over = usize::from(u16::MAX) + 1;
+        let types = Module {
+            types: vec![Type::Int; over],
+            ..Module::default()
+        };
+        assert_eq!(check(types).unwrap_err().why, "too many types");
+        let records = Module {
+            records: vec![
+                Record {
+                    name: String::new(),
+                    fields: vec![],
+                };
+                over
+            ],
+            ..Module::default()
+        };
+        assert_eq!(check(records).unwrap_err().why, "too many records");
+        let scopes = Module {
+            scopes: (0..over)
+                .map(|at| Scope {
+                    name: format!("S{at}"),
+                    parent: 0,
+                    key: vec![],
+                    many: false,
+                })
+                .collect(),
+            ..Module::default()
+        };
+        assert_eq!(check(scopes).unwrap_err().why, "too many scopes");
+        let shapes = Module {
+            types: vec![Type::Int],
+            shapes: vec![
+                Shape {
+                    slots: vec![0],
+                    is: Is::Plain("int".into()),
+                };
+                over
+            ],
+            ..Module::default()
+        };
+        assert_eq!(check(shapes).unwrap_err().why, "too many shapes");
     }
 }

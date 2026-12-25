@@ -743,7 +743,7 @@ impl<I: Interpreter + Draws> Live<I> {
     /// Finds the view of each screen that was asked for. In a new version, everything is drawn again, and a screen that isn't there any
     /// more or takes something else is closed. So is one whose answer nobody waits for any more. Says whether one that somebody waits
     /// for was closed.
-    fn find_screens(&mut self, out: &mut impl Outside) -> bool {
+    pub(in super::super) fn find_screens(&mut self, out: &mut impl Outside) -> bool {
         let newest = self.versions[0].number;
         let other = self.views.dressed.is_some_and(|it| it != newest);
         if other {

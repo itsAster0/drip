@@ -31,6 +31,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -166,6 +167,13 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         Web.answer = { asked ->
             when (asked.path) {
                 "/old", "/sent" -> Reply(302, headers = listOf("Location: /new"))
+                "/same-port" -> Reply(302, headers = listOf("Location: https://a.example.com:443/new"))
+                "/other-port" -> Reply(302, "other port".toByteArray(), listOf("Location: https://a.example.com:8443/new"))
+                "/slash" -> Reply(302, "slash".toByteArray(), listOf("Location: https://evil.com\\@a.example.com/new"))
+                "/slash-post" -> Reply(307, "slash".toByteArray(), listOf("Location: https://evil.com\\@a.example.com/new"))
+                "/user" -> Reply(302, "user".toByteArray(), listOf("Location: https://user@a.example.com/new"))
+                "/space" -> Reply(302, "space".toByteArray(), listOf("Location: https://a.example.com/new path"))
+                "/broken-url" -> Reply(302, "broken".toByteArray(), listOf("Location: http://[bad"))
                 "/again" -> Reply(307, headers = listOf("Location: /new"))
                 "/away" -> Reply(302, "elsewhere".toByteArray(), listOf("Location: https://b.example.com/new"))
                 "/round" -> Reply(302, headers = listOf("Location: /round"))
@@ -178,6 +186,12 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("[GET Größe, 200, ]", get("https://a.example.com/new"))
         same("[nicht da: Ü, 404, ]", get("https://a.example.com/none?a=1"))
         same("[GET Größe, 200, ]", get("https://a.example.com/old"))
+        same("[GET Größe, 200, ]", get("https://a.example.com/same-port"))
+        same("[other port, 302, ]", get("https://a.example.com/other-port"))
+        same("[slash, 302, ]", get("https://a.example.com/slash"))
+        same("[user, 302, ]", get("https://a.example.com/user"))
+        same("[space, 302, ]", get("https://a.example.com/space"))
+        same("[broken, 302, ]", get("https://a.example.com/broken-url"))
         same("[elsewhere, 302, ]", get("https://a.example.com/away"), "the engine hasn't allowed the other server")
         same("failed 4 The server sends this from one address to the next", get("https://a.example.com/round"))
         same("[POST Größe, 200, ]", post("/again"))
@@ -194,6 +208,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         val form = "name=Zo%C3%AB+%26+co&x="
         same(listOf("POST /again $form", "POST /new $form", "POST /sent $form", "GET /new"), Web.asked.filter { "POST" in it || it == "GET /new" }.dropWhile { "POST" !in it }.take(4))
+        same("[slash, 307, ]", post("/slash-post"))
         same(1, Web.asked.count { it == "GET /cut" }, "how often the broken one was asked")
     },
 
@@ -211,6 +226,10 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 ))
                 "/vtop/renews" -> Reply(200, headers = listOf("Set-Cookie: JSESSIONID=c; Path=/vtop", "Set-Cookie: SERVER=; Domain=example.com; Path=/; Max-Age=0"))
                 "/vtop/short" -> Reply(200, headers = listOf("Set-Cookie: short=1; Max-Age=1; Path=/"))
+                "/suffix" -> Reply(200, headers = listOf(
+                    "Set-Cookie: bad=1; Domain=ac.in", "Set-Cookie: bad2=1; Domain=co.uk", "Set-Cookie: bad3=1; Domain=github.io",
+                    "Set-Cookie: ok=1; Domain=vitap.ac.in",
+                ))
                 else -> Reply(200)
             }
         }
@@ -240,6 +259,24 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         fun given(value: String) = hears("https://a.example.com/", "a.example.com\t/\tfalse\tfalse\t0\ta\t$value")
         same("a=b", given("b\rX: y\r\nnonsense"), "the rest isn't from here")
         same("", given("b\u0000X: y"), "what no header can have")
+        // Multi-label public suffixes never get wide cookies.
+        val vitap = get("https://vtop.vitap.ac.in/suffix", "")
+        same("ok=1", hears("https://login.vitap.ac.in/", vitap), "same university")
+        same("", hears("https://other.ac.in/", vitap), "not all of ac.in")
+        same("", hears("https://other.ac.in/", "ac.in\t/\ttrue\tfalse\t0\tbad\t1"), "stored public suffix")
+        same("", hears("https://other.github.io/", get("https://a.github.io/suffix", "")), "not all of github.io")
+    },
+
+    "plugins: a script that asks for a thousand things gets no thousand threads" to {
+        val script = Script(this)
+        fun threads() = Thread.getAllStackTraces().keys.count { it.name == "plugin" }
+        val go = CountDownLatch(1)
+        repeat(300) { script.begin(Kinds.nil) { call -> call.work { go.await(); call.done(Unit) } } }
+        SystemClock.sleep(300)
+        val most = threads()
+        go.countDown()
+        check(most <= 64) { "$most threads" }
+        repeat(300) { check(script.next() != null) { "one was forgotten" } }
     },
 
     "http_android closes the connection of a call that nobody waits for" to {
@@ -396,6 +433,26 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val second = load()
         check(second != first && File(first).exists()) { "$first and then $second" }
         same(second, load())
+        same(emptyList<String>(), folder.listFiles().orEmpty().map { it.name }.filter { it.startsWith("half") }, "no half files left")
+        folder.deleteRecursively()
+    },
+
+    "http_android makes room for pictures, but keeps those that the app has got" to {
+        val script = Script(this)
+        val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }
+        val size = hills().size.toLong()
+        fun load(pictures: PicturesAnswer, name: String) = File(script.ask(Kinds.image) { pictures.load(it, "https://a.example.com/$name.png") }!!)
+        Web.answer = { Reply(200, hills()) }
+        val before = PicturesAnswer(script.app, 2 * size)
+        val old = listOf("a", "b").map { load(before, it) }
+        old.forEachIndexed { at, file -> file.setLastModified(System.currentTimeMillis() - 10_000 + 1000 * at) }
+        // The app begins again. There is room for two, and it shows three new ones.
+        val now = PicturesAnswer(script.app, 2 * size)
+        val first = load(now, "c")
+        same(listOf(false, true, true), (old + first).map { it.exists() }, "the oldest one goes")
+        val all = listOf(first, load(now, "d"), load(now, "e"))
+        same(listOf(false, false), old.map { it.exists() }, "those of the last run")
+        check(all.all { it.exists() }) { "a picture is gone that the app shows" }
         folder.deleteRecursively()
     },
 

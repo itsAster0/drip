@@ -321,6 +321,7 @@ class MyApp : Application(), Home {
 - The call comes from the main thread, and the answer from any.
 - **An event waits until `main` is over, and for no job**, because a user stands behind it. When `main` still waits for something after five seconds, such as a server, it comes anyway.
 - `why` is there when one of them ended with a bug, or took longer than nine minutes. Nobody runs it again then, because an event is no job.
+- **What an engine took and never began goes to the next one, once.** An engine can fail, or end with a release that nobody has seen, while a job still waits in it.
 
 ## The log and bugs
 

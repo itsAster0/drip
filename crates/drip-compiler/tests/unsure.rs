@@ -162,3 +162,24 @@ fn under_a_new_name() {
     assert_eq!(renamed().see("posts"), "4 0!");
     assert_eq!(start(&folder).see("posts"), "5* 0!, old");
 }
+
+/// What the user set in an answer keeps it on the phone. When that is taken back, the answer can leave again as any other.
+#[test]
+fn what_was_undone_keeps_nothing() {
+    // The pin fails while the like goes on, after it, or not at all.
+    for (likes, pinned) in [("", ""), ("ok", ""), ("", "ok")] {
+        let folder = Folder::new(&format!("undone{}{}", likes.len(), pinned.len()));
+        let mut app = begin(&folder);
+        app.call("pin");
+        app.call("like");
+        app.answers("pin", pinned);
+        app.answers("like", likes);
+        let stays = !likes.is_empty() || !pinned.is_empty();
+        let shown = app.see("posts");
+        app.live.clear_cache();
+        drop(app);
+        let mut app = start(&folder);
+        let there = if stays { &*shown } else { "" };
+        assert_eq!(app.see("posts"), there, "{likes} {pinned}");
+    }
+}

@@ -2,6 +2,7 @@ package drip.test
 
 import android.widget.TextView
 import drip.demo.DemoActivity
+import drip.engine.Server
 import drip.engine.Updates
 import drip.engine.Want
 import java.io.File
@@ -11,6 +12,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import plugin.hears.Heard
 
 /** What a server has after so many releases. `tools/apk` made them, and `android/demo/updates` has their sources. */
@@ -290,6 +293,21 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("a server that is gone") { DemoActivity.looks.size > 6 }
         check("no update: " in DemoActivity.looks[6]) { "${DemoActivity.looks}" }
         good("One 0", 1)
+    },
+
+    "updates: a look that failed a moment ago holds up no repair" to {
+        val said = LinkedBlockingQueue<String>()
+        Folder(this, 2).use { server ->
+            server.says = { "500 Broken" }
+            val looks = Server(updates(), DemoActivity.server!!, File(activity.cacheDir, "looks"), said::put)
+            looks.begins()
+            same("no update: the server said 500", said.poll(20, TimeUnit.SECONDS))
+            // The app comes back, which is no reason to ask again so soon.
+            looks.active()
+            same(null, said.poll(1, TimeUnit.SECONDS))
+            looks.failed()
+            same("no update: the server said 500", said.poll(20, TimeUnit.SECONDS), "after the end of the engine")
+        }
     },
 
     "updates: an engine that can't go on still gets its repair" to {

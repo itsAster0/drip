@@ -54,9 +54,10 @@ internal class Permissions(private val app: App, private val answer: (call: Long
     }
 
     private fun isAllowed(permission: String): Boolean {
-        val allowed = app.context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED || !exists(permission)
-        if (allowed) File(refused, permission).delete()
-        return allowed
+        if (app.context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return !exists(permission)
+        // A script can write any text for a permission, such as `../releases`. Only one that Android knows becomes the name of a file.
+        File(refused, permission).delete()
+        return true
     }
 
     /** Older versions of Android lack some, and the manifest can name one for these alone. Then what it's for works without it. */
