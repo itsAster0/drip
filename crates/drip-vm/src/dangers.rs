@@ -1359,3 +1359,328 @@ fn a_module_without_registers_opens() {
     assert!(!vm.open(APP, 0, 0, 0, &mut Notes::default()));
     assert_eq!(vm.failure().unwrap().1.bug, Bug::Stop(0));
 }
+
+/// A module with `Account` (holding a list of records with texts), `Plain` (holding only an `Int`), and an app state `kept`
+/// that can hold one record from an account.
+fn closing_module() -> Module {
+    let (int, text, item, items, account, plain) = (0, 1, 2, 3, 4, 5);
+    let empty_items = first(
+        &[account],
+        &[items],
+        &[items],
+        &[i(Op::NewL, 1, 0, 0, 0), i(Op::Ret, 1, 0, 0, 0)],
+    );
+    let empty_kept = first(
+        &[],
+        &[item],
+        &[item],
+        &[i(Op::NoRow, 0, 0, 0, 0), i(Op::Ret, 0, 0, 0, 0)],
+    );
+    let empty_plain = first(
+        &[plain],
+        &[int],
+        &[int],
+        &[i(Op::Int, 1, 0, 0, 0), i(Op::Ret, 1, 0, 0, 0)],
+    );
+    // fill(account, count): builds `count` records (each with a fresh text) and stores them in Account.items (state 0).
+    let fill = Func {
+        inputs: 2,
+        lent: vec![false, false],
+        results: vec![],
+        regs: vec![account, int, text, int, item, items, int],
+        code: vec![
+            i(Op::NewL, 5, 0, 0, 0),
+            i(Op::Int, 6, 0, 0, 0),
+            i(Op::JumpLeI, 1, 6, 0, 8),
+            i(Op::IntT, 2, 6, 0, 0),
+            i(Op::Move, 3, 6, 0, 0),
+            i(Op::New, 4, 2, 0, 0),
+            i(Op::Push, 5, 4, 0, 0),
+            i(Op::Loop, 6, 1, 0, 3),
+            i(Op::SetS, 5, 0, 0, 0),
+            RET,
+        ],
+        pauses: false,
+        sets: true,
+        inside: true,
+    };
+    // keep_first(account): puts Account.items[0] into app.kept (state 1).
+    let keep_first = Func {
+        inputs: 1,
+        lent: vec![false],
+        results: vec![],
+        regs: vec![account, items, int, item],
+        code: vec![
+            i(Op::GetS, 1, 0, 0, 0),
+            i(Op::Int, 2, 0, 0, 0),
+            i(Op::GetL, 3, 1, 2, 0),
+            i(Op::SetS, 3, 0, 0, 1),
+            RET,
+        ],
+        pauses: false,
+        sets: true,
+        inside: true,
+    };
+    // read_kept() -> (text, int): reads both fields of app.kept.
+    let read_kept = Func {
+        inputs: 0,
+        lent: vec![],
+        results: vec![text, int],
+        regs: vec![item, text, int],
+        code: vec![
+            i(Op::GetS, 0, 0, 0, 1),
+            i(Op::GetF, 1, 0, 0, 0),
+            i(Op::GetF, 2, 0, 0, 1),
+            i(Op::Ret, 1, 0, 0, 0),
+        ],
+        pauses: false,
+        sets: false,
+        inside: false,
+    };
+    // set_plain(plain, n): sets Plain.n (state 2) to `n`.
+    let set_plain = Func {
+        inputs: 2,
+        lent: vec![false, false],
+        results: vec![],
+        regs: vec![plain, int],
+        code: vec![i(Op::SetS, 1, 0, 0, 2), RET],
+        pauses: false,
+        sets: true,
+        inside: true,
+    };
+    let state = |scope, name: &str, first| ScopeState {
+        scope,
+        name: name.into(),
+        means: String::new(),
+        saved: None,
+        private: false,
+        place: drip_code::Place::Files,
+        first,
+    };
+    let start = |name: &str, func| Start {
+        name: name.into(),
+        func,
+        after: false,
+        every: false,
+    };
+    Module {
+        types: vec![
+            Type::Int,
+            Type::Text,
+            Type::Record(0),
+            Type::List(item),
+            Type::Scope(1),
+            Type::Scope(2),
+        ],
+        records: vec![Record {
+            name: "Item".into(),
+            fields: vec![text, int],
+        }],
+        scopes: vec![
+            Scope {
+                name: "Account".into(),
+                parent: 0,
+                key: vec![],
+                many: false,
+            },
+            Scope {
+                name: "Plain".into(),
+                parent: 0,
+                key: vec![],
+                many: false,
+            },
+        ],
+        states: vec![state(1, "items", 0), state(0, "kept", 1), state(2, "n", 2)],
+        starts: vec![
+            start("fill", 3),
+            start("keep_first", 4),
+            start("read_kept", 5),
+            start("set_plain", 6),
+        ],
+        funcs: vec![
+            empty_items,
+            empty_kept,
+            empty_plain,
+            fill,
+            keep_first,
+            read_kept,
+            set_plain,
+        ],
+        ..Module::default()
+    }
+}
+
+fn run_task(vm: &mut Vm, task: u64, start: u32, scope: u64, inputs: Vec<Value>) {
+    assert!(vm.begin(task, 1, start, scope, inputs));
+    let mut notes = Notes::default();
+    assert_eq!(
+        Interpreter::run(vm, task, &mut 0, &mut notes),
+        Rest::Done,
+        "{:?}",
+        vm.failure()
+    );
+    vm.free(task);
+}
+
+#[test]
+fn closing_a_scope_starts_cleanup() {
+    let count = if cfg!(miri) { 40 } else { 2_000 };
+    let mut vm = Vm::empty(Limits {
+        steps: 100_000,
+        bytes: 64 << 20,
+        ..LIMITS
+    });
+    vm.load(1, check(closing_module()).unwrap());
+    let mut notes = Notes::default();
+    assert!(vm.open(APP, 0, 0, 0, &mut notes));
+    assert!(vm.open(2, APP, 1, 0, &mut notes));
+    let fill = vm.name("fill");
+    run_task(&mut vm, 10, fill, 2, vec![Value::Int(count)]);
+    let held_before = vm.heap.count();
+    assert!(held_before > 0);
+    // Below the usual threshold, so cleanup isn't due while the scope is open.
+    assert!(!Interpreter::clean(&mut vm, 50, &notes));
+    assert_eq!(vm.heap.phase, crate::heap::Phase::Idle);
+
+    vm.close(2);
+    // Closing starts cleanup immediately in pieces, without finishing in one go for a tiny budget.
+    let mut pieces = 0;
+    while Interpreter::clean(&mut vm, 50, &notes) {
+        pieces += 1;
+        assert!(pieces < 10_000, "cleanup did not end");
+    }
+    assert!(pieces > 0, "cleanup did not run in pieces after close");
+    assert_eq!(vm.heap.live_rows(0), 0, "closed scope rows were not freed");
+    assert!(
+        vm.heap.count() < held_before,
+        "memory was not reclaimed: before={held_before}, after={}",
+        vm.heap.count()
+    );
+    look(&vm, &[]);
+}
+
+#[test]
+fn closing_a_scope_during_cleanup_runs_another_cycle() {
+    let count = if cfg!(miri) { 40 } else { 2_000 };
+    let mut vm = Vm::empty(Limits {
+        steps: 100_000,
+        bytes: 64 << 20,
+        ..LIMITS
+    });
+    vm.load(1, check(closing_module()).unwrap());
+    let mut notes = Notes::default();
+    assert!(vm.open(APP, 0, 0, 0, &mut notes));
+    assert!(vm.open(2, APP, 1, 0, &mut notes));
+    let fill = vm.name("fill");
+    run_task(&mut vm, 10, fill, 2, vec![Value::Int(count)]);
+    let held_before = vm.heap.count();
+
+    // Start a cycle while scope 2 is still open, so its items are already marked in this cycle.
+    vm.heap.clean_at(0);
+    assert!(Interpreter::clean(&mut vm, 1, &notes));
+    assert_eq!(vm.heap.phase, crate::heap::Phase::Mark);
+
+    // Close scope 2 mid-cycle; the follow-up cycle has to free it.
+    vm.close(2);
+    let mut turns = 0;
+    while Interpreter::clean(&mut vm, usize::MAX, &notes) {
+        turns += 1;
+        assert!(turns < 10, "follow-up cycle did not end");
+    }
+    assert_eq!(
+        turns, 1,
+        "expected one follow-up cycle after closing mid-mark"
+    );
+    assert_eq!(
+        vm.heap.live_rows(0),
+        0,
+        "follow-up cycle did not free closed scope rows"
+    );
+    assert!(
+        vm.heap.count() < held_before,
+        "follow-up cycle did not reclaim closed scope: before={held_before}, after={}",
+        vm.heap.count()
+    );
+    look(&vm, &[]);
+}
+
+#[test]
+fn closing_a_plain_scope_does_not_start_cleanup() {
+    let count = if cfg!(miri) { 20 } else { 500 };
+    let mut vm = Vm::empty(Limits {
+        steps: 100_000,
+        bytes: 64 << 20,
+        ..LIMITS
+    });
+    vm.load(1, check(closing_module()).unwrap());
+    let mut notes = Notes::default();
+    assert!(vm.open(APP, 0, 0, 0, &mut notes));
+    assert!(vm.open(2, APP, 1, 0, &mut notes));
+    let (fill, set_plain) = (vm.name("fill"), vm.name("set_plain"));
+    run_task(&mut vm, 10, fill, 2, vec![Value::Int(count)]);
+
+    // Open and close a scope whose state holds only a plain Int (like a view row with `state open = false`).
+    assert!(vm.open(3, APP, 2, 0, &mut notes));
+    run_task(&mut vm, 11, set_plain, 3, vec![Value::Int(7)]);
+    vm.close(3);
+    assert!(!Interpreter::clean(&mut vm, 50, &notes));
+    assert_eq!(vm.heap.phase, crate::heap::Phase::Idle);
+    look(&vm, &[]);
+}
+
+#[test]
+fn repeated_account_switches_reuse_memory_and_keep_app_records() {
+    let (rounds, count) = if cfg!(miri) { (4, 40) } else { (20, 2_000) };
+    let mut vm = Vm::empty(Limits {
+        steps: 1_000_000,
+        bytes: 64 << 20,
+        ..LIMITS
+    });
+    vm.load(1, check(closing_module()).unwrap());
+    let mut notes = Notes::default();
+    assert!(vm.open(APP, 0, 0, 0, &mut notes));
+    let (fill, keep_first, read_kept) =
+        (vm.name("fill"), vm.name("keep_first"), vm.name("read_kept"));
+
+    let mut task = 10u64;
+    let mut first_held = 0usize;
+    let mut peak_held = 0usize;
+    for round in 0..rounds {
+        let scope = 2 + round as u64;
+        assert!(vm.open(scope, APP, 1, 0, &mut notes));
+        task += 1;
+        run_task(&mut vm, task, fill, scope, vec![Value::Int(count)]);
+        if round == 0 {
+            first_held = vm.heap.count();
+            task += 1;
+            run_task(&mut vm, task, keep_first, scope, vec![]);
+        }
+        peak_held = peak_held.max(vm.heap.count());
+        vm.close(scope);
+    }
+    // Without cleanup on close, 20 rounds grow linearly toward ~10x; with it, peak stays bounded near 2-3x.
+    if !cfg!(miri) {
+        assert!(
+            peak_held <= first_held * 3,
+            "peak memory grew too much across {rounds} switches: first={first_held}, peak={peak_held}"
+        );
+    }
+    // Finish the cleanup triggered by the last close, then verify only the kept record remains and is still right.
+    while Interpreter::clean(&mut vm, 40_000, &notes) {}
+    assert_eq!(
+        vm.heap.live_rows(0),
+        1,
+        "only the record kept by the app should stay alive after cleanup"
+    );
+    task += 1;
+    assert!(vm.begin(task, 1, read_kept, APP, vec![]));
+    assert_eq!(
+        Interpreter::run(&mut vm, task, &mut 0, &mut notes),
+        Rest::Done
+    );
+    let results = vm.world.task(task).results(2);
+    assert_eq!(vm.heap.str(results[0]), "0");
+    assert_eq!(results[1], 0);
+    vm.free(task);
+    look(&vm, &[]);
+}

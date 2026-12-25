@@ -596,12 +596,34 @@ impl Interpreter for Vm {
     }
 
     fn close(&mut self, scope: u64) {
+        let mut had_refs = false;
+        let mut key = 0;
         if let Some(scope) = self.world.open_mut(scope) {
+            had_refs = scope
+                .values
+                .iter()
+                .any(|slot| slot.kind != Kind::Plain && slot.value != 0);
+            key = scope.key;
             scope.open = false;
             scope.values = Vec::new();
             scope.there = Vec::new();
         }
+        let key_refs = key != 0
+            && self
+                .world
+                .keys
+                .iter()
+                .find(|it| it.number == key)
+                .is_some_and(|it| {
+                    it.parts
+                        .iter()
+                        .any(|slot| slot.kind != Kind::Plain && slot.value != 0)
+                });
+        let keys_before = self.world.keys.len();
         self.forget_keys();
+        if had_refs || (key_refs && self.world.keys.len() < keys_before) {
+            self.heap.start_clean();
+        }
     }
 
     fn set(&mut self, cell: Cell, old: u64) {
