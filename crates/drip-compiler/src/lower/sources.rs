@@ -1286,7 +1286,7 @@ impl<'t> Lower<'t> {
 /// Every `saved` whose loss somebody would notice, with its type. A source is one when the app has a field of its own in it: the rest
 /// of it is fetched again.
 pub(crate) fn saved(app: &App) -> Vec<SavedType> {
-    let mut lower = Lower::of(app, &|_, _| true);
+    let mut lower = Lower::of(app, &|_, _| true, None);
     let mut all = vec![];
     for (id, decl) in app.decls.iter().enumerate() {
         let (now, source) = match &decl.kind {

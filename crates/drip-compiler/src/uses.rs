@@ -3,8 +3,8 @@
 //! It gets what is written at the inputs and nothing else, so equal uses are looked at once. This runs only for `drip check` and
 //! `drip fix`, after the app was found to be right. So nothing in it can stop a build.
 
-use crate::build::build_to_run;
-use crate::check::{Of, Seen, Source, Written, check_with};
+use crate::build::build_fast;
+use crate::check::{Of, Seen, Source, Written, check_helper};
 use crate::error::{Edit, Error, Note, Span};
 use crate::made::{Runs, Shapes, Stopped, each_value, names_for, quoted, used_by};
 use crate::tree::{ItemKind, Unary};
@@ -278,22 +278,46 @@ impl<'a> Asked<'a> {
 
     /// Asks all questions. A function that stopped isn't asked again: one that never ends would take its whole time at each.
     fn answers(&mut self, made: &[Written], run: Runs) -> Vec<Answer> {
+        const BATCH: usize = 64;
         let mut text = std::mem::take(&mut self.shapes.out);
         let module = self.sources[self.home].name;
         let files = used_by(self.sources, self.home);
         let alone = files.iter().position(|&at| at == self.home);
         let alone = alone.expect("it's the first of them");
         let mut sees = vec![];
+        let mut seen_by = HashSet::new();
         for (at, (by, question)) in self.questions.iter().enumerate() {
             let name = &self.app.decls[*by].name;
             text += &format!(
                 "fn check_{at}() -> [UseWarning] {{ return {module}.{name}({question}) }}\n"
             );
-            sees.push(Seen {
-                module: module.to_string(),
-                name: name.clone(),
-                file: alone,
-            });
+            if seen_by.insert(*by) {
+                sees.push(Seen {
+                    module: module.to_string(),
+                    name: name.clone(),
+                    file: alone,
+                });
+            }
+        }
+        let batches = self.questions.len().div_ceil(BATCH);
+        // One that changes state would find what it did at the last use.
+        let changes = |by: &Id| match &self.app.decls[*by].kind {
+            DeclKind::Fn(function) => function.does.changes,
+            _ => true,
+        };
+        let together = self.questions.len() > 4 && !seen_by.iter().any(changes);
+        if together {
+            for batch in 0..batches {
+                let start = batch * BATCH;
+                let end = (start + BATCH).min(self.questions.len());
+                text += &format!(
+                    "fn check_batch_{batch}() -> [[UseWarning]] {{\n  var all: [[UseWarning]] = []\n"
+                );
+                for at in start..end {
+                    text += &format!("  all.push(check_{at}())\n");
+                }
+                text += "  return all\n}\n";
+            }
         }
         let sources: Vec<Source> = files.iter().map(|&at| self.sources[at]).collect();
         let mut around = vec![Written {
@@ -305,7 +329,7 @@ impl<'a> Asked<'a> {
             used_as: vec![],
         }];
         around.extend(names_for(&files, self.sources.len(), made));
-        let checked = check_with(&sources, &around);
+        let checked = check_helper(&sources, &around);
         let nothing = |errors: &[Error]| {
             let why = errors.iter().find(|it| !it.warning);
             let why = why.map_or("it can't run".into(), |it| it.message.clone());
@@ -318,16 +342,54 @@ impl<'a> Asked<'a> {
         let Some(app) = &checked.app else {
             return nothing(&checked.errors);
         };
-        let start = |at: usize| {
-            let name = format!("check_{at}");
-            let there = |it: &Decl| it.file == files.len() && it.name == name;
-            app.decls
-                .iter()
-                .position(there)
-                .expect("it's written there")
-        };
-        let starts: Vec<Id> = (0..self.questions.len()).map(start).collect();
-        let built = match build_to_run(app, &starts) {
+        let own: HashMap<&str, Id> = app
+            .decls
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.file == files.len())
+            .map(|(id, it)| (it.name.as_str(), id))
+            .collect();
+        // Each batch in one VM start, and one after the other if anything is wrong with one of them.
+        if together {
+            let batch_starts: Vec<Id> = (0..batches)
+                .map(|batch| own[format!("check_batch_{batch}").as_str()])
+                .collect();
+            if let Ok(built) = build_fast(app, &batch_starts)
+                && built.runs.iter().all(|it| it.func.is_ok())
+            {
+                let mut all: Vec<Answer> = Vec::with_capacity(self.questions.len());
+                let mut ok = true;
+                for (batch, start) in built.runs.iter().enumerate() {
+                    let count = ((batch + 1) * BATCH).min(self.questions.len()) - batch * BATCH;
+                    match run(&built, &start.start) {
+                        Ok(given) => match given.as_slice() {
+                            [Value::List(groups)] if groups.len() == count => {
+                                for group in groups {
+                                    let answer = said(std::slice::from_ref(group));
+                                    ok &= answer.is_ok();
+                                    all.push(answer);
+                                }
+                            }
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        },
+                        Err(_) => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    return all;
+                }
+            }
+        }
+        let starts: Vec<Id> = (0..self.questions.len())
+            .map(|at| own[format!("check_{at}").as_str()])
+            .collect();
+        let built = match build_fast(app, &starts) {
             Ok(built) => built,
             Err(errors) => return nothing(&errors),
         };

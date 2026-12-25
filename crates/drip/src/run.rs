@@ -454,28 +454,32 @@ pub fn test(files: &[&String]) -> bool {
             continue;
         };
         let tests = tests_of(app, &typed);
-        let mut built = match build_to_run(&typed, &tests) {
-            Ok(built) => built,
-            Err(errors) => {
-                show_errors(app, &errors);
-                good = false;
-                continue;
-            }
-        };
-        for (at, id) in tests.into_iter().enumerate() {
-            let name = &typed.decls[id].name;
-            if let Err(errors) = &built.runs[at].func {
-                not_yet += 1;
-                println!("can't run yet: {name}");
-                show_errors(app, errors);
-                continue;
-            }
-            let (outcome, seen) = run_one(&built, at, Want::Texts, false);
-            if show_wrong(app, &mut built, (id, name), outcome, &seen) {
-                passed += 1;
-                println!("passed: {name}");
-            } else {
-                failed += 1;
+        // Pack multi-file tests into bounded groups so each test doesn't clone one whole-app module,
+        // without rebuilding shared code for every single file.
+        for group in test_groups(&typed, &tests) {
+            let mut built = match build_to_run(&typed, group) {
+                Ok(built) => built,
+                Err(errors) => {
+                    show_errors(app, &errors);
+                    good = false;
+                    continue;
+                }
+            };
+            for (at, &id) in group.iter().enumerate() {
+                let name = &typed.decls[id].name;
+                if let Err(errors) = &built.runs[at].func {
+                    not_yet += 1;
+                    println!("can't run yet: {name}");
+                    show_errors(app, errors);
+                    continue;
+                }
+                let (outcome, seen) = run_one(&built, at, Want::Texts, false);
+                if show_wrong(app, &mut built, (id, name), outcome, &seen) {
+                    passed += 1;
+                    println!("passed: {name}");
+                } else {
+                    failed += 1;
+                }
             }
         }
     }
@@ -487,6 +491,33 @@ pub fn test(files: &[&String]) -> bool {
         println!("{}: {}", count(all, "test"), parts.join(", "));
     }
     good && failed + not_yet == 0
+}
+
+/// Packs consecutive file test slices into small groups (keeping each file's tests together).
+fn test_groups<'a>(typed: &typed::App, tests: &'a [Id]) -> Vec<&'a [Id]> {
+    const MAX_FILES: usize = 8;
+    const MAX_TESTS: usize = 16;
+    let mut groups = vec![];
+    let mut start = 0;
+    while start < tests.len() {
+        let mut end = start;
+        let mut files = 0;
+        while end < tests.len() {
+            let file = typed.decls[tests[end]].file;
+            let mut next = end + 1;
+            while next < tests.len() && typed.decls[tests[next]].file == file {
+                next += 1;
+            }
+            if files > 0 && (files >= MAX_FILES || next - start > MAX_TESTS) {
+                break;
+            }
+            end = next;
+            files += 1;
+        }
+        groups.push(&tests[start..end]);
+        start = end;
+    }
+    groups
 }
 
 fn show_failed(app: &App, built: &Built, place: Spot, why: &Why, seen: &Seen) {
