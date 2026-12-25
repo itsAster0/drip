@@ -216,6 +216,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val second = load()
         check(second != first && File(first).exists()) { "$first and then $second" }
         same(second, load())
+        same(emptyList<String>(), folder.listFiles().orEmpty().map { it.name }.filter { it.startsWith("half") }, "no half files left")
         folder.deleteRecursively()
     },
 
