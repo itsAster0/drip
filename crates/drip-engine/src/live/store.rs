@@ -125,6 +125,9 @@ pub struct Store {
     begun: Vec<(u64, u32)>,
     /// The events that set something in the answer of a source, each with the start of its key. Those that are over leave at `write`.
     unsure: BTreeSet<(Vec<u8>, u64)>,
+    /// The answers of sources that left the cache because of an event that isn't over, by the start of their key. Each with its scope and value,
+    /// and all who set something in it since. When all of that is taken back, it goes back to the cache.
+    left_cache: BTreeMap<Vec<u8>, (u64, u32, Vec<By>)>,
     pub(super) changes: Changes,
     /// The starts of keys whose values another release kept elsewhere, or not sealed though they are private now. With the place.
     moved: BTreeMap<Vec<u8>, (Option<Place>, bool)>,
@@ -136,8 +139,16 @@ pub struct Store {
 
 struct Touch {
     cell: Cell,
-    /// The event that set it, but not a fetch or the engine
-    by: Option<u64>,
+    /// Who set it, but not a fetch or the engine
+    by: Option<By>,
+}
+
+/// What a script does up to its next pause.
+#[derive(Clone, Copy, PartialEq)]
+pub struct By {
+    pub event: u64,
+    pub task: u64,
+    pub part: u32,
 }
 
 /// What the entry of [`unsure`] holds.
@@ -173,6 +184,7 @@ impl Store {
             touched: Vec::new(),
             begun: Vec::new(),
             unsure: BTreeSet::new(),
+            left_cache: BTreeMap::new(),
             changes: Changes::new(),
             moved: BTreeMap::new(),
             forgotten: Vec::new(),
@@ -285,6 +297,7 @@ impl Store {
 
     pub fn close(&mut self, scope: u64) {
         self.scopes.remove(&scope);
+        self.left_cache.retain(|_, it| it.0 != scope);
         self.open.retain(|at, _| at.0 != scope);
         self.fetched.retain(|at, _| at.0 != scope);
         self.turned.retain(|at| at.0 != scope);
@@ -652,9 +665,28 @@ impl Store {
         }
     }
 
-    /// A cell changed, for the first time in this part of a task. `by` is the event, unless it was a fetch or the engine.
-    pub fn touch(&mut self, cell: Cell, by: Option<u64>) {
+    /// A cell changed, for the first time in this part of a task.
+    pub fn touch(&mut self, cell: Cell, by: Option<By>) {
         self.touched.push(Touch { cell, by });
+    }
+
+    /// What these set was taken back.
+    pub fn take_back(&mut self, which: impl Fn(&By) -> bool) {
+        for touch in &mut self.touched {
+            touch.by = touch.by.filter(|by| !which(by));
+        }
+        let mut back = vec![];
+        self.left_cache.retain(|_, (scope, value, by)| {
+            let had = by.len();
+            by.retain(|by| !which(by));
+            if by.is_empty() && had > 0 {
+                back.push((*scope, *value));
+            }
+            !by.is_empty()
+        });
+        for (scope, value) in back {
+            self.own(scope, value, Place::Cache);
+        }
     }
 
     /// The same while drawing. A view only gives what is `saved` in it a first value, and that isn't written: a later release can begin
@@ -702,6 +734,9 @@ impl Store {
 
     /// Keeps an entry for each source in which an event set something that isn't over yet.
     fn note_unsure(&mut self, waits: impl Fn(u64) -> bool) {
+        // Once one of them is over, what it set stays.
+        self.left_cache
+            .retain(|_, (_, _, all)| all.iter().all(|by| waits(by.event)));
         let all = std::mem::take(&mut self.unsure);
         let (wait, over): (BTreeSet<_>, _) = all.into_iter().partition(|it| waits(it.1));
         self.unsure = wait;
@@ -772,7 +807,7 @@ impl Store {
 
     /// Takes what changed since the last write out of the interpreter.
     pub fn collect(&mut self, vm: &impl Interpreter) {
-        let mut own = BTreeSet::new();
+        let mut own = vec![];
         for &Touch { cell, by } in &self.touched {
             // Its value, and not when it came
             let is_value = |open: &Open| open.known.source.as_ref().is_some_and(|it| it.1 == 0);
@@ -783,7 +818,7 @@ impl Store {
                     if let Some((_, open)) = before.last()
                         && value - open.known.state.first < open.known.state.count
                     {
-                        own.extend(by(open).map(|event| (scope, open.known.state.first, event)));
+                        own.push((scope, open.known.state.first, by(open), open.place));
                         open.changed.push(ITSELF);
                         open.set = true;
                     }
@@ -793,17 +828,28 @@ impl Store {
                     let row = number_of(Row { record, row });
                     for (&(scope, first), open) in &mut self.open {
                         if let Some(&entry) = open.rows.get(&row) {
-                            own.extend(by(open).map(|event| (scope, first, event)));
+                            own.push((scope, first, by(open), open.place));
                             open.changed.push(entry);
                         }
                     }
                 }
             }
         }
-        for (scope, value, event) in own {
+        for (scope, value, by, was) in own {
+            let (Some(by), Some(answer)) = (by, self.answer(scope, value)) else {
+                continue;
+            };
             self.own(scope, value, Place::Files);
-            self.unsure
-                .extend(self.answer(scope, value).map(|it| (it, event)));
+            if was == Place::Cache {
+                let new = || (scope, value, vec![]);
+                self.left_cache.entry(answer.clone()).or_insert_with(new);
+            }
+            if let Some((_, _, all)) = self.left_cache.get_mut(&answer)
+                && !all.contains(&by)
+            {
+                all.push(by);
+            }
+            self.unsure.insert((answer, by.event));
         }
         for (&(scope, _), open) in &mut self.open {
             if !open.changed.is_empty() {
@@ -821,6 +867,7 @@ impl Store {
         for path in std::iter::once(path).chain(older) {
             self.open.retain(|_, open| !open.key.starts_with(&path));
             self.unsure.retain(|it| !it.0.starts_with(&path));
+            self.left_cache.retain(|it, _| !it.starts_with(&path));
             self.changes.retain(|key, _| !key.starts_with(&path));
             remove(&self.saved, &path, &mut self.changes);
             self.forgotten.push(path);

@@ -301,7 +301,8 @@ over a limit is refused as a whole, with an error that says the size. But first 
   plain `saved` when it's set, and both when a screen begins or stops to show them. For that there is an entry ` used`, with milliseconds
   since 1970 as an `i64`. It's written at most once a day.
 - **What a screen shows stays, and so does what the user set.** Once something else than its fetch sets the value of a source, or a field in
-  it, all of that answer moves from `cache-7` to `saved`, and is like any other `saved` from then on. That ends when `keep for` empties it.
+  it, all of that answer moves from `cache-7` to `saved`, and is like any other `saved` from then on. That ends when `keep for` empties it, or when
+  all that was set in it is taken back by `else undo` or a bug: then it goes back to the cache with the next write.
 - **The running app loses nothing.** Only the files do, and the next change of such an answer writes all of it again.
 - **No tap waits for it.** `Live::clean` does it in small steps, when the app has nothing else to do. Until then 4 MB more are fine, as
   long as that much is in the cache.

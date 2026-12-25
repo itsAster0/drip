@@ -32,7 +32,7 @@ use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
 use sources::Sources;
 use std::collections::BTreeSet;
-use store::{AllKeeps, Keeps, Store};
+use store::{AllKeeps, By, Keeps, Store};
 pub use views::{Fetched, Views, Watch, Why, WhyFetched, own_effects};
 pub use way::{Step, Way};
 pub use words::Word;
@@ -400,8 +400,12 @@ impl Engine for Here<'_> {
             if let Some(store) = &mut self.store
                 && new
             {
-                let event = task.event();
-                store.touch(cell, (task.job != Job::Source).then_some(event));
+                let by = By {
+                    event: task.event(),
+                    task: task.number,
+                    part: task.part,
+                };
+                store.touch(cell, (task.job != Job::Source).then_some(by));
             }
             if let Some(sources) = &mut self.sources {
                 sources.touch(cell);
@@ -1158,10 +1162,14 @@ impl<I: Interpreter> Live<I> {
     /// Takes back all that the event of the running task changed.
     fn undo(&mut self, task: &mut Task) {
         self.back(task, 0);
+        let event = task.event();
+        // Also what its parts did that are over.
+        if let Some(store) = &mut self.store {
+            store.take_back(|by| by.event == event);
+        }
         if task.outers.is_empty() {
             return;
         }
-        let event = task.event();
         let mut tasks = std::mem::take(&mut self.tasks);
         for t in tasks.iter_mut().filter(|t| t.event() == event) {
             self.back(t, 0);
@@ -1183,6 +1191,10 @@ impl<I: Interpreter> Live<I> {
             }
             sources.touch(cell);
         });
+        if let Some(store) = store {
+            let number = task.number;
+            store.take_back(|by| by.task == number && by.part >= from);
+        }
     }
 
     /// Starts all parts of a task, which waits for them.
