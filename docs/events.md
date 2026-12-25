@@ -167,6 +167,11 @@ event and gives it to `run`, which ends the task with `Bug::Time` when it's used
 
 - All parts of a `together` share the count of their event. That of a `single fn` is added to each event that waited for its result.
 - Each `run` counts as 1,000 steps more, and 100 for each task that waits, because that is about what it costs the engine.
+- **All that scripts set off shares one more count until everything waits.** That is each answer in Drip that was told something, each `on` of a
+  value or a source, and each fetch that a script caused. One of them alone is an event with few steps. But a source that asks again whenever
+  it has changed would go on for ever, and so would an answer that changes a value whose `on change` tells it again. With one count, the one that
+  uses it up ends with `Bug::Time`, and so does each that comes after it until everything waits. What the user or the phone began has its own
+  count, so it isn't in danger.
 - **Every call from outside sets all counts back to 0.** The engine works until everything waits, so a task that is still there has waited
   for something outside. A loop that asks the network each time goes on for as long as it likes.
 
