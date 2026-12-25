@@ -60,6 +60,7 @@ enum Place {
     Wait,
     Kept,
     Word,
+    Worker,
     /// The same as `Kept`, but only when this function keeps this input.
     IfKept(Id, usize),
 }
@@ -82,6 +83,7 @@ impl Place {
             Place::Kept | Place::IfKept(..) => "in a function that is kept in a value",
             Place::OnChange => "in `on change`",
             Place::Word => "in a `word fn`",
+            Place::Worker => "in a `worker fn`, which runs on its own thread",
             Place::Here | Place::Event => "here",
         }
     }
@@ -91,7 +93,7 @@ impl Place {
             (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait | Act::Undo) => false,
             (Place::OnChange, act) => act == Act::Change,
             (Place::Let | Place::Turn | Place::Rule, Act::Read) => true,
-            (Place::Build | Place::Theme | Place::Word, Act::Read) => true,
+            (Place::Build | Place::Theme | Place::Word | Place::Worker, Act::Read) => true,
             (_, act) => matches!(act, Act::Pause | Act::Change | Act::Tell),
         }
     }
@@ -124,6 +126,12 @@ impl Place {
             }
             (Place::Wait, _) => "work it out before, and use the name of the value here",
             (Place::Word, _) => "do it in the block that the word gets",
+            (Place::Worker, Act::Pause) => {
+                "do what waits before or after calling the worker, and pass the value in"
+            }
+            (Place::Worker, _) => {
+                "pass the values it needs as inputs, and return the result to change state in the caller"
+            }
             _ => "use only constants and functions that work something out",
         }
     }
@@ -808,6 +816,7 @@ impl<'t> Scan<'_, '_, 't> {
                     &function.body,
                     match self.c.nodes[self.id] {
                         _ if word => Place::Word,
+                        _ if function.kind == FnKind::Worker => Place::Worker,
                         _ if function.kind == FnKind::Rule => Place::Rule,
                         _ if function.kind == FnKind::RuleText => Place::RuleText,
                         Node::Turn(..) => Place::Turn,
@@ -829,6 +838,10 @@ impl<'t> Scan<'_, '_, 't> {
                 // Whoever calls it waits for its run, also when that waits for nothing.
                 if self.single {
                     self.step(Some(Act::Pause), None, decl.span, Place::Here);
+                }
+                if function.kind == FnKind::Worker {
+                    self.step(Some(Act::Pause), None, decl.span, Place::Here);
+                    self.step(Some(Act::Wait), None, decl.span, Place::Here);
                 }
             }
             DeclKind::Screen(function)
@@ -1189,7 +1202,9 @@ impl Checker<'_> {
             }
         }
         let worked_out = |c: &Self, id: Id| {
-            matches!(c.nodes[id], Node::Fn(_)) && !c.decls[id].public && c.decls[id].scope.is_none()
+            matches!(c.nodes[id], Node::Fn(it) if it.kind != FnKind::Worker)
+                && !c.decls[id].public
+                && c.decls[id].scope.is_none()
         };
         let mut errors = vec![];
         loop {
@@ -1231,8 +1246,8 @@ impl Checker<'_> {
             let shown = self.within(id, |c| c.path_of(scope));
             let can_say = matches!(
                 self.nodes[id],
-                Node::Fn(_) | Node::Screen(_) | Node::View(_)
-            );
+                Node::Fn(it) if it.kind != FnKind::Worker
+            ) || matches!(self.nodes[id], Node::Screen(_) | Node::View(_));
             let fix = match (can_say, self.decls[id].scope) {
                 (true, None) => {
                     format!(

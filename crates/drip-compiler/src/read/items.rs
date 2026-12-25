@@ -101,11 +101,11 @@ impl Reader<'_> {
                 self.state_or_source()
             }
             "scope" if named => self.scope(),
-            "single" | "word" if next == Kind::Fn => {
-                let kind = if word == "single" {
-                    FnKind::Single
-                } else {
-                    FnKind::Word
+            "single" | "word" | "worker" if next == Kind::Fn => {
+                let kind = match word {
+                    "single" => FnKind::Single,
+                    "word" => FnKind::Word,
+                    _ => FnKind::Worker,
                 };
                 self.bump();
                 self.function(kind)

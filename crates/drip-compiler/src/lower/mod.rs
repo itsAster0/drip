@@ -124,6 +124,8 @@ enum Key {
     Word(Id),
     /// Runs the function that a word got.
     Runs(Id),
+    /// The start that runs a `worker fn` on its own thread and gives back its results via `worker.gave`.
+    Worker(Id, Rc<[Type]>),
 }
 
 /// A state of the module. Only `Own` is one that the source names.
@@ -777,6 +779,7 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Age(decl, own)) => self.age(id, decl, own),
             Job::Key(Key::Word(decl)) => self.word_body(id, decl),
             Job::Key(Key::Runs(decl)) => self.runs_body(id, decl),
+            Job::Key(Key::Worker(decl, of)) => self.worker_wrapper(id, decl, of),
             Job::Key(Key::Event) => self.event_body(id),
             Job::Key(Key::Asked(asked)) => self.asked_body(id, &asked),
             Job::Key(Key::Add(state)) => self.add_body(id, &state),

@@ -20,12 +20,14 @@ mod order;
 mod tests;
 
 use crate::Arena;
+use crate::budget::SharedBudget;
 use crate::space::{Block, Pool, Space, block_size};
 use drip_code::{Bug, Type};
 use std::alloc::Allocator;
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub use order::{of_int, of_num};
 
@@ -152,6 +154,16 @@ struct Budget {
     lasts: Rc<Space>,
     /// The arena or the places for an event ran out. What didn't fit was made to last.
     full: bool,
+    /// Optional shared memory limit across all workers and queued copies.
+    shared: Option<Arc<SharedBudget>>,
+}
+
+impl Drop for Budget {
+    fn drop(&mut self) {
+        if let Some(shared) = &self.shared {
+            shared.give(self.held);
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -168,7 +180,22 @@ const PAUSE: usize = 256 * 1024;
 
 impl Budget {
     fn left(&self) -> usize {
-        self.limit.saturating_sub(self.held)
+        let own = self.limit.saturating_sub(self.held);
+        match &self.shared {
+            Some(shared) if self.limit != usize::MAX => own.min(shared.left()),
+            _ => own,
+        }
+    }
+
+    fn is_over(&self) -> bool {
+        self.held > self.limit || self.shared.as_ref().is_some_and(|it| it.is_over())
+    }
+
+    fn release(&mut self, delta: usize) {
+        self.held -= delta;
+        if let Some(shared) = &self.shared {
+            shared.give(delta);
+        }
     }
 
     /// Makes room for `more` items in a table, or in a block that lasts. It takes all that the block really has.
@@ -180,12 +207,35 @@ impl Budget {
         }
         let size = block_size(needed.saturating_mul(size_of::<T>()));
         let old = block_size(before * size_of::<T>());
-        if size - old > self.left() {
+        let want = size - old;
+        if want > self.left() {
             return Err(Bug::Memory);
         }
-        list.try_reserve_exact(size / size_of::<T>() - list.len())
-            .map_err(|_| Bug::Memory)?;
-        self.held += block_size(list.capacity() * size_of::<T>()) - old;
+        if let Some(shared) = &self.shared {
+            if self.limit == usize::MAX {
+                shared.take_any(want);
+            } else if !shared.try_take(want) {
+                return Err(Bug::Memory);
+            }
+        }
+        if list
+            .try_reserve_exact(size / size_of::<T>() - list.len())
+            .is_err()
+        {
+            if let Some(shared) = &self.shared {
+                shared.give(want);
+            }
+            return Err(Bug::Memory);
+        }
+        let actual = block_size(list.capacity() * size_of::<T>()) - old;
+        if let Some(shared) = &self.shared {
+            match actual.cmp(&want) {
+                std::cmp::Ordering::Greater => shared.take_any(actual - want),
+                std::cmp::Ordering::Less => shared.give(want - actual),
+                std::cmp::Ordering::Equal => {}
+            }
+        }
+        self.held += actual;
         Ok(())
     }
 
@@ -244,7 +294,7 @@ impl Budget {
     /// Gives back a block and leaves an empty one.
     fn free<T>(&mut self, block: &mut Block<T>) {
         if matches!(**block.allocator(), Space::Lasts(_)) {
-            self.held -= block_size(block.capacity() * size_of::<T>());
+            self.release(block_size(block.capacity() * size_of::<T>()));
         }
         *block = Vec::new_in(self.lasts.clone());
     }
@@ -257,7 +307,7 @@ impl Budget {
         let small = if before > self.left() { 0 } else { PAUSE };
         if before > small && table.capacity() / 4 > len {
             table.shrink_to((len * 2).max(small / size_of::<T>()));
-            self.held -= block_size(before) - block_size(table.capacity() * size_of::<T>());
+            self.release(block_size(before) - block_size(table.capacity() * size_of::<T>()));
         }
     }
 
@@ -639,7 +689,12 @@ fn place<T>(
 
 impl Heap {
     /// The event may take `event` bytes, and has places for things of about the size that is usual.
+    #[cfg(test)]
     pub fn new(limit: usize, event: usize) -> Self {
+        Self::with_budget(limit, event, None)
+    }
+
+    pub fn with_budget(limit: usize, event: usize, shared: Option<Arc<SharedBudget>>) -> Self {
         let mut budget = Budget {
             held: 0,
             limit,
@@ -653,6 +708,7 @@ impl Heap {
             event: Rc::new(Space::Event(Arena::new(event))),
             lasts: Rc::new(Space::Lasts(Pool::new())),
             full: false,
+            shared,
         };
         let marks = Marks {
             texts: Places::new(1, event / 512, false),
@@ -782,7 +838,7 @@ impl Heap {
     }
 
     pub fn is_over(&self) -> bool {
-        self.budget.held > self.budget.limit
+        self.budget.is_over()
     }
 
     // From outside. All of these last
@@ -1728,7 +1784,7 @@ impl Heap {
             if self.budget.held >= self.budget.next {
                 self.piece(roots.clone(), kept, None)?;
             }
-            if self.budget.held > self.budget.limit {
+            if self.budget.is_over() {
                 self.make_room(roots, kept)?;
             }
         }
@@ -1761,7 +1817,7 @@ impl Heap {
             if whole {
                 self.budget.in_use = self.budget.held;
             }
-            if self.budget.held <= self.budget.limit {
+            if !self.budget.is_over() {
                 return Ok(());
             }
         }

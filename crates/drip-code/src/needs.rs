@@ -30,6 +30,12 @@ pub const TELL: &str = "tell ";
 /// Before the name of an effect that nobody waits for, when its work is done in Drip. A start has the same name.
 pub const ANSWER: &str = "answer ";
 
+/// Before the name of a `worker fn`'s effect and matching start. No space after it, so `without_hosts` and replays keep it whole.
+pub const WORKER: &str = "worker:";
+
+/// The internal effect by which a worker start hands its results back to its worker thread.
+pub const WORKER_GAVE: &str = "worker.gave";
+
 /// The event of an effect that a start hears, as in `main.on 1 camera.Camera.code(text)` for an `on Camera.code`.
 pub fn heard(start: &str) -> Option<&str> {
     let mut words = start.splitn(3, ' ');

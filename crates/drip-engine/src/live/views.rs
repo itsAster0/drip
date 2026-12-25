@@ -254,6 +254,7 @@ pub fn own_effects() -> impl Iterator<Item = &'static str> {
         "word.field",
         "word.done",
         "word.failed",
+        "worker",
     ];
     let others = others.into_iter().chain(kept::EFFECTS);
     MEANS.iter().map(|it| it.0).chain(others)

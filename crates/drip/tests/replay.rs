@@ -62,6 +62,7 @@ answer Campus
 struct Screen {
     window: Window,
     calls: Vec<u64>,
+    told: Vec<(String, Vec<Value>)>,
 }
 
 impl Measure for Screen {
@@ -77,8 +78,10 @@ impl Phone for Screen {
     }
 
     fn say(&mut self, say: &Say) {
-        if let Say::Call { call, .. } = say {
-            self.calls.push(*call);
+        match say {
+            Say::Call { call, .. } => self.calls.push(*call),
+            Say::Tell { effect, inputs } => self.told.push(((*effect).into(), inputs.to_vec())),
+            _ => {}
         }
     }
 }
@@ -121,6 +124,7 @@ impl Runs {
         let mut screen = Screen {
             window: Window::default(),
             calls: vec![],
+            told: vec![],
         };
         let app = App::new(
             module,
@@ -555,4 +559,95 @@ fn a_file_that_someone_changed_never_ends_the_command() {
             try_it(&lines.join("\n"));
         }
     }
+}
+
+#[test]
+fn workers_replay_without_payload_and_log_once() {
+    let app = r#"
+state shown = ""
+state secret: private text = private("my-secret-pin-999")
+
+worker fn compute(x: int) -> int {
+  log("worker-log-once")
+  span("worker-span-once") { x * 3 + 1 }
+}
+
+worker fn keep_secret(s: private text) -> private text { s }
+
+worker fn boom(xs: [int]) -> int { xs[99] }
+
+screen Home() {
+  text("shown:{shown}")
+  button("Compute") {
+    let v = compute(14)
+    shown = "val-{v}"
+  }
+  button("Secret") {
+    secret = keep_secret(secret)
+    shown = "secret-ok"
+  }
+  button("Boom") {
+    let v = boom([1, 2])
+    shown = "bad-{v}"
+  }
+}
+
+fn main() { open(Home()) }
+"#;
+    let mut runs = Runs::of("workers", app, "");
+    let (tx, rx) = std::sync::mpsc::channel();
+    runs.app.enable_workers(
+        std::sync::Arc::new(move |done| {
+            let _ = tx.send(done);
+        }),
+        drip_android::workers::Config::default(),
+        &mut runs.screen,
+    );
+
+    let deliver_worker = |runs: &mut Runs| {
+        let done = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        runs.now.clock += 5;
+        runs.now.run += Duration::from_millis(5);
+        runs.round(|app, screen| app.worker_done(done, screen));
+    };
+
+    runs.press("Compute");
+    deliver_worker(&mut runs);
+    assert!(runs.screen.window.shows("shown:val-43"));
+
+    runs.press("Secret");
+    deliver_worker(&mut runs);
+    assert!(runs.screen.window.shows("shown:secret-ok"));
+
+    runs.press("Boom");
+    deliver_worker(&mut runs);
+
+    // Log and span from the worker each came exactly once on the phone.
+    let logs: Vec<_> = runs
+        .screen
+        .told
+        .iter()
+        .filter(|(n, _)| n == "Log.said")
+        .collect();
+    let spans: Vec<_> = runs
+        .screen
+        .told
+        .iter()
+        .filter(|(n, _)| n == "Log.took")
+        .collect();
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    assert_eq!(spans.len(), 1, "{spans:?}");
+
+    // Recording holds only `worked <effect> <nth>` — no worker payload and no secret!
+    let text = runs.ends();
+    assert!(text.contains("worked worker:app.compute(int) 1"), "{text}");
+    assert!(text.contains("worked worker:app.keep_secret(text) 1"), "{text}");
+    assert!(text.contains("worked worker:app.boom([int]) 1"), "{text}");
+    assert!(!text.contains("my-secret-pin-999"), "secret leaked: {text}");
+    assert!(!text.contains("43"), "worker result payload leaked: {text}");
+
+    // Replaying through `drip replay` runs pure workers synchronously without threads and matches exactly.
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
+    assert!(said.contains("The bug at step"), "{said}");
 }

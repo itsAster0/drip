@@ -502,6 +502,34 @@ impl<I: Interpreter> Live<I> {
         self.settle(out);
     }
 
+    /// The task that waits for this call, if any.
+    pub fn task_of(&self, call: u64) -> Option<u64> {
+        let waits = |t: &&Task| matches!(t.wait, Wait::Call(n) if n == call);
+        self.tasks.iter().find(waits).map(|t| t.number)
+    }
+
+    /// The module version of the task waiting for this call, if any.
+    pub fn version_of(&self, call: u64) -> Option<u64> {
+        let waits = |t: &&Task| matches!(t.wait, Wait::Call(n) if n == call);
+        self.tasks.iter().find(waits).map(|t| t.version)
+    }
+
+    /// Ends the task waiting for `call` as a bug (used when a worker fails or its queue/budget is full).
+    pub fn fail_call(&mut self, out: &mut impl Outside, call: u64) -> bool {
+        let waits = |t: &Task| matches!(t.wait, Wait::Call(n) if n == call);
+        let Some(at) = self.tasks.iter().position(waits) else {
+            out.say(Out::Dropped { call });
+            return false;
+        };
+        let task = self.tasks.remove(at);
+        if let Some(at) = self.open.iter().position(|it| it.call == call) {
+            self.open.remove(at);
+        }
+        self.end(out, task, End::Bug);
+        self.settle(out);
+        true
+    }
+
     /// The results of an effect, from the phone or a plugin.
     pub fn answer(&mut self, out: &mut impl Outside, call: u64, mut results: Vec<Value>) {
         let waits = |t: &Task| matches!(t.wait, Wait::Call(n) if n == call);

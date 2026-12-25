@@ -8,7 +8,7 @@ later breaks no code.
 |---|---|---|
 | Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | The language standing still for a while |
 | Calls that have to arrive | `saved fn save_note(id: CourseId, note: text) -> nil!` | A decision about waiting calls whose inputs change in an update |
-| Workers with their own thread | `worker fn parse(raw: text) -> [Course]!` | [Measured and designed](workers.md). Runs pure Drip on a lazy thread pool. Note: `json.decode` splits the whole text at each `"` and hits the 128 MB limit at 14.7 MB (100,000 records), which is worth a repair of its own later |
+| Workers with their own thread | `worker fn parse(raw: text) -> [Course]!` | [Implemented](workers.md). Runs pure Drip on a lazy thread pool. Later repairs: `json.decode` splits the whole text at each `"` and hits the 128 MB limit at 14.7 MB (100,000 records); also a compiler warning when a `worker fn` takes a list of records and gives back a list of the same type |
 | Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
 | Asking whether a field changed during a pause | `let seen = watch(account.balance)`, then `seen.changed`. It counts changes, so going back to the old value counts too | A case that the warning and `source` don't solve. It costs memory and time while running |
 | Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | Real code where it helps |

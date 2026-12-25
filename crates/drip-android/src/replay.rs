@@ -456,6 +456,12 @@ impl Recorder {
         self.calls.remove(&call);
     }
 
+    /// A pure worker call finished: record only which call returned and when, with no payload and no private values.
+    pub fn worked(&mut self, call: u64) -> Option<String> {
+        let (effect, nth) = self.calls.remove(&call)?;
+        Some(format!("worked {} {nth}", without_hosts(&effect).0))
+    }
+
     pub fn tells(&mut self, effect: &str) {
         _ = writeln!(self.did, "> tell {}", without_hosts(effect).0);
     }

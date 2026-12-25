@@ -1,6 +1,7 @@
 //! Runs checked Drip instructions, and keeps the memory they use.
 
 mod arena;
+mod budget;
 #[cfg(test)]
 mod dangers;
 mod heap;
@@ -18,12 +19,15 @@ mod views;
 mod world;
 
 pub use arena::Arena;
+pub use budget::SharedBudget;
+pub use task::Slice;
 
 use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, Rest, Row};
 use drip_code::{Bug, Checked};
 use heap::{Heap, Kind};
 use std::iter;
 use std::ops::Deref;
+use std::sync::Arc;
 
 // Item numbers and places in memory are used as `usize` without a check that they fit.
 const _: () = assert!(size_of::<usize>() == 8);
@@ -152,10 +156,15 @@ impl Vm {
 
     /// Without any version yet, for an engine.
     pub fn empty(limits: Limits) -> Self {
+        Self::with_budget(limits, None)
+    }
+
+    /// Without any version yet, counting its lasting memory against a shared worker budget.
+    pub fn with_budget(limits: Limits, shared: Option<Arc<SharedBudget>>) -> Self {
         Self {
             limits,
             names: load::Names::default(),
-            heap: Heap::new(limits.bytes, limits.event),
+            heap: Heap::with_budget(limits.bytes, limits.event, shared),
             world: world::World::default(),
             spare: Vec::new(),
             epoch: 0,

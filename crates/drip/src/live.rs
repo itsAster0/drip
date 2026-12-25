@@ -1,8 +1,9 @@
 //! Runs one function of a module on this computer, with the engine around it and only the clock from outside.
 
-use drip_code::Checked;
-use drip_code::border::{APP, Cell, Interpreter, Value};
-use drip_code::needs::{TELL, heard, without_hosts};
+use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, Rest, Row, Value};
+use drip_code::needs::{TELL, WORKER, WORKER_GAVE, heard, without_hosts};
+use drip_code::views::{Hears, Told as EngineTold};
+use drip_code::{Bug, Checked};
 use drip_compiler::{ANSWERED, EVENT, GAVE, HAPPEN, OLDER, duration, quoted};
 use drip_engine::live::{End, Live, Out, Outside, Views, Watch, Why, WhyFetched, Word, take_older};
 use drip_engine::saved::{Pretend, Saved, ToyVault};
@@ -10,8 +11,11 @@ use drip_engine::timers::{Spans, Timers};
 use drip_engine::window::{
     Asked as Told, Came, Cost, Letters, Missed, Part, Seen, Text, Want, Window,
 };
-use drip_vm::{Failure, Limits, Vm, profile};
+use drip_vm::{Failure, Limits, SharedBudget, Slice, Vm, profile};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// What the stand-in of a plugin tells the test about a moment.
@@ -476,11 +480,13 @@ fn once(
         made_up: time.made_up(*now),
         ..Said::default()
     };
+    let module_arc = Arc::new(module.clone());
     let kinds = module.scopes.clone();
     let hears: Vec<String> = (module.starts.iter().map(|it| it.name.clone()))
         .filter(|name| heard(name).is_some())
         .collect();
     let mut live = Live::new(Vm::empty(limits), module, saved, &mut said);
+    let mut workers = TestWorkers::new(module_arc, limits);
     let start = live.vm.name(start);
     let mut meter = Meter {
         on: seen.costs.is_some(),
@@ -559,6 +565,7 @@ fn once(
                     }
                 }
                 Out::Cancel { call } => {
+                    workers.cancel(*call);
                     if let Some(at) = answers.remove(call) {
                         let why = match &closed {
                             _ if undone => Some("an `else undo` ended its event".into()),
@@ -719,6 +726,23 @@ fn once(
                         live.happened(&mut said, &event, &starts, inputs);
                         timers.quiet(call, *now);
                     }
+                    (name, _) if name.starts_with(WORKER) => {
+                        let start = without_hosts(name).0.to_string();
+                        if let Err(bug) = workers.start(call, start, inputs) {
+                            if let Some(task) = live.task_of(call) {
+                                live.vm.fail_task(task, bug);
+                            } else {
+                                live.vm.record_failure(
+                                    0,
+                                    Failure {
+                                        bug,
+                                        places: Vec::new(),
+                                    },
+                                );
+                            }
+                            live.fail_call(&mut said, call);
+                        }
+                    }
                     (name, _) if seen.want == Want::Start => {
                         seen.waits.push(without_hosts(name).0.into());
                     }
@@ -728,6 +752,9 @@ fn once(
             }
         }
         if !said.outs.is_empty() {
+            continue;
+        }
+        if workers.deliver(&mut live, &mut said) {
             continue;
         }
         let Some(next) = timers.next() else {
@@ -775,4 +802,246 @@ fn once(
         };
         live.answer(&mut said, call, results);
     }
+}
+
+/// Runs `worker fn` calls in `drip test` and `drip run` on background threads without needing `drip-android`.
+struct TestWorkers {
+    module: Arc<Checked>,
+    limits: Limits,
+    budget: Arc<SharedBudget>,
+    tx: mpsc::Sender<TestWorkerDone>,
+    rx: mpsc::Receiver<TestWorkerDone>,
+    running: HashMap<u64, Arc<AtomicBool>>,
+    handles: Vec<JoinHandle<()>>,
+}
+
+enum TestWorkerLine {
+    Log(String),
+    Took(String, Duration),
+}
+
+struct TestWorkerDone {
+    call: u64,
+    outcome: Result<Vec<Value>, Failure>,
+    lines: Vec<TestWorkerLine>,
+}
+
+impl TestWorkers {
+    fn new(module: Arc<Checked>, limits: Limits) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let cap = limits.bytes.min(64 << 20);
+        Self {
+            module,
+            limits: Limits {
+                bytes: cap,
+                ..limits
+            },
+            budget: SharedBudget::new(cap),
+            tx,
+            rx,
+            running: HashMap::new(),
+            handles: Vec::new(),
+        }
+    }
+
+    fn start(&mut self, call: u64, start: String, inputs: Vec<Value>) -> Result<(), Bug> {
+        if self.running.len() >= 64 {
+            return Err(Bug::Time);
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.running.insert(call, cancelled.clone());
+        let module = self.module.clone();
+        let limits = self.limits;
+        let budget = self.budget.clone();
+        let tx = self.tx.clone();
+        let handle = thread::Builder::new()
+            .name("drip-test-worker".into())
+            .spawn(move || {
+                let mut vm = Vm::with_budget(limits, Some(budget));
+                vm.load(0, (*module).clone());
+                let mut quiet = QuietWorkerEngine;
+                if !vm.open(APP, 0, 0, 0, &mut quiet) {
+                    let _ = vm.fill(&mut quiet);
+                }
+                let _ = vm.failures();
+                if cancelled.load(Ordering::Relaxed) {
+                    return;
+                }
+                let start_id = vm.name(&start);
+                if !vm.begin(1, 0, start_id, APP, inputs) {
+                    let _ = tx.send(TestWorkerDone {
+                        call,
+                        outcome: Err(Failure {
+                            bug: Bug::Stop(0),
+                            places: Vec::new(),
+                        }),
+                        lines: Vec::new(),
+                    });
+                    return;
+                }
+                let mut log = TestWorkerLog {
+                    log: vm.name("log"),
+                    begins: vm.name("span.begins"),
+                    ends: vm.name("span.ends"),
+                    spans: Spans::default(),
+                    lines: Vec::new(),
+                };
+                let mut used = 0u64;
+                let rest = loop {
+                    if cancelled.load(Ordering::Relaxed) {
+                        vm.cancel_slice(1);
+                        return;
+                    }
+                    match vm.run_slice(1, 2_000_000, &mut used, &mut log) {
+                        Slice::More => continue,
+                        Slice::Rest(rest) => break rest,
+                    }
+                };
+                if cancelled.load(Ordering::Relaxed) {
+                    return;
+                }
+                let outcome = match rest {
+                    Rest::Ask { effect } if vm.text(effect) == WORKER_GAVE => {
+                        let results = vm.asked(1);
+                        vm.free(1);
+                        Ok(results)
+                    }
+                    _ => {
+                        let failure = vm.failures().pop().map(|it| it.1).unwrap_or(Failure {
+                            bug: Bug::Stop(0),
+                            places: Vec::new(),
+                        });
+                        vm.free(1);
+                        Err(failure)
+                    }
+                };
+                let _ = tx.send(TestWorkerDone {
+                    call,
+                    outcome,
+                    lines: log.lines,
+                });
+            })
+            .expect("worker thread");
+        self.handles.push(handle);
+        Ok(())
+    }
+
+    fn cancel(&mut self, call: u64) {
+        if let Some(flag) = self.running.remove(&call) {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn deliver(&mut self, live: &mut Live<Vm>, said: &mut Said) -> bool {
+        let mut delivered = false;
+        while let Ok(done) = self.rx.try_recv() {
+            if self.apply(live, said, done) {
+                delivered = true;
+            }
+        }
+        if delivered || self.running.is_empty() {
+            return delivered;
+        }
+        while !self.running.is_empty() {
+            let Ok(done) = self.rx.recv() else {
+                break;
+            };
+            if self.apply(live, said, done) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn apply(&mut self, live: &mut Live<Vm>, said: &mut Said, done: TestWorkerDone) -> bool {
+        if self.running.remove(&done.call).is_none() {
+            return false;
+        }
+        for line in done.lines {
+            match line {
+                TestWorkerLine::Log(text) => eprintln!("log: {text}"),
+                TestWorkerLine::Took(name, time) => eprintln!("span: {name} took {}", shown(time)),
+            }
+        }
+        match done.outcome {
+            Ok(results) => live.answer(said, done.call, results),
+            Err(mut failure) => {
+                if let Some(task) = live.task_of(done.call)
+                    && let Some((_, places)) = live.vm.task_places(task)
+                {
+                    let left = Failure::MOST.saturating_sub(failure.places.len());
+                    failure.places.extend(places.into_iter().take(left));
+                }
+                live.vm.record_failure(0, failure);
+                live.fail_call(said, done.call);
+            }
+        }
+        true
+    }
+}
+
+impl Drop for TestWorkers {
+    fn drop(&mut self) {
+        for flag in self.running.values() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        for handle in self.handles.drain(..) {
+            let _ = handle.join();
+        }
+    }
+}
+
+struct QuietWorkerEngine;
+
+impl Hears for QuietWorkerEngine {}
+
+impl Engine for QuietWorkerEngine {
+    fn changes(&mut self, _: Cell, _: u64) {}
+    fn current(&self, _: u64, _: u32) -> Option<u64> {
+        None
+    }
+    fn saved(&self, _: u64, _: u32) -> Option<&Kept> {
+        None
+    }
+    fn rows(&self, _: &mut dyn FnMut(Row)) {}
+    fn notes(&self, _: &mut dyn FnMut(Cell, u64)) {}
+}
+
+struct TestWorkerLog {
+    log: u32,
+    begins: u32,
+    ends: u32,
+    spans: Spans<Instant>,
+    lines: Vec<TestWorkerLine>,
+}
+
+impl Hears for TestWorkerLog {
+    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = EngineTold<'_>>) {
+        let text = match inputs.next() {
+            Some(EngineTold::Text(text)) => text.to_owned(),
+            _ => String::new(),
+        };
+        if effect == self.log {
+            self.lines.push(TestWorkerLine::Log(text));
+        } else if effect == self.begins {
+            self.spans.began(1, text, Instant::now());
+        } else if effect == self.ends
+            && let Some((name, began)) = self.spans.ended(1)
+        {
+            self.lines
+                .push(TestWorkerLine::Took(name, began.elapsed()));
+        }
+    }
+}
+
+impl Engine for TestWorkerLog {
+    fn changes(&mut self, _: Cell, _: u64) {}
+    fn current(&self, _: u64, _: u32) -> Option<u64> {
+        None
+    }
+    fn saved(&self, _: u64, _: u32) -> Option<&Kept> {
+        None
+    }
+    fn rows(&self, _: &mut dyn FnMut(Row)) {}
+    fn notes(&self, _: &mut dyn FnMut(Cell, u64)) {}
 }

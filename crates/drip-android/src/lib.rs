@@ -28,6 +28,8 @@ pub mod replay;
 mod updates;
 #[forbid(unsafe_code)]
 pub mod values;
+#[forbid(unsafe_code)]
+pub mod workers;
 
 // The plugins of the app, or none.
 include!(concat!(env!("OUT_DIR"), "/plugins.rs"));
@@ -63,6 +65,20 @@ fn find(number: i64) -> Option<Arc<Inbox>> {
 thread_local! {
     /// What the last panic on this thread said, and where it was.
     static PANIC: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Sets the current worker thread to Android's background priority (nice 10) so it never steals frames from drawing.
+pub(crate) fn background_priority() {
+    #[cfg(all(any(target_os = "android", target_os = "linux"), not(miri)))]
+    {
+        unsafe extern "C" {
+            fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+        }
+        // `PRIO_PROCESS = 0`, `who = 0` targets the calling thread on Linux/Android NPTL; `nice 10` is
+        // `Process.THREAD_PRIORITY_BACKGROUND`.
+        // SAFETY: POSIX `setpriority(0, 0, 10)` takes plain integers and touches no pointers or Rust memory.
+        let _ = unsafe { setpriority(0, 0, 10) };
+    }
 }
 
 /// Runs what is behind the border. A panic may not go on into Java, so it becomes an exception there.

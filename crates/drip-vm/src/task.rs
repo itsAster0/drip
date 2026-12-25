@@ -19,6 +19,15 @@ const FAILURES: usize = 32;
 /// Where the registers of the first function are in a stack. Before them is room for 8 results, which is the most.
 pub const FIRST: usize = 8;
 
+/// Result of running one step slice of a task on a worker thread.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Slice {
+    /// The task stopped for the usual reason.
+    Rest(Rest),
+    /// The slice ran out before the total limit; check cancellation and call again.
+    More,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Wait {
     /// It can run.
@@ -511,6 +520,105 @@ impl Vm {
         // SAFETY: without roots nothing moves, and what lasts never leads to the arena.
         let done = unsafe { self.heap.empty_arena(std::iter::empty()) };
         done.expect("nothing had to move");
+    }
+
+    /// Runs a task for at most `slice` steps (bounded by `limits.steps`), so a worker thread can check for cancellation between
+    /// slices without changing the inner loop. Returns `Slice::More` while the task still has steps left.
+    pub fn run_slice(
+        &mut self,
+        task: u64,
+        slice: u64,
+        used: &mut u64,
+        engine: &mut impl Engine,
+    ) -> Slice {
+        let mut task = self.take(task);
+        assert_eq!(task.wait, Wait::Nothing, "the task can't go on yet");
+        if self.limits.depth == 0 {
+            self.failed(
+                task.version,
+                Failure {
+                    bug: Bug::Depth,
+                    places: Vec::new(),
+                },
+            );
+            task.wait = Wait::Over;
+            self.end_event();
+            self.world.tasks.push(task);
+            return Slice::Rest(Rest::Bug);
+        }
+        let left = self.limits.steps.saturating_sub(*used);
+        let budget = slice.max(1).min(left);
+        task.steps = budget;
+        let copies = task.copies;
+        // SAFETY: as in `resume`, the task stands between two instructions with valid registers and stack.
+        let halt = unsafe { go::<_, false>(&mut self.heap, &mut self.world, &mut task, engine) };
+        let mut took = budget - task.steps;
+        let mut halt = halt;
+        // A single instruction (such as sorting a very long list) may need more than one slice but still fit in `left`.
+        if matches!(halt, Halt::Bug(Bug::Time)) && took == 0 && budget < left {
+            task.steps = left;
+            // SAFETY: `go` left `task` right before the instruction that needed more steps.
+            halt = unsafe { go::<_, false>(&mut self.heap, &mut self.world, &mut task, engine) };
+            took = left - task.steps;
+        }
+        let copy_steps = (copies - task.copies) / 64;
+        *used = used.saturating_add(took + copy_steps);
+        if matches!(halt, Halt::Bug(Bug::Time)) && *used < self.limits.steps && took > 0 {
+            self.world.tasks.push(task);
+            return Slice::More;
+        }
+        let rest = match halt {
+            Halt::Done => {
+                task.wait = Wait::Done;
+                Ok(Rest::Done)
+            }
+            Halt::Gone => Ok(Rest::Stopped),
+            Halt::Asks => self.ask(&mut task, engine),
+            Halt::Bug(bug) => Err(bug),
+        };
+        let rest = rest.unwrap_or_else(|bug| {
+            let failure = self.failure_at(&mut task, bug);
+            self.failed(task.version, failure);
+            Rest::Bug
+        });
+        if matches!(rest, Rest::Stopped | Rest::Bug) {
+            task.wait = Wait::Over;
+            self.end_event();
+        }
+        self.world.tasks.push(task);
+        Slice::Rest(rest)
+    }
+
+    /// Cancels a task that stopped at `Slice::More`, freeing its stack and event arena.
+    pub fn cancel_slice(&mut self, task: u64) {
+        self.free(task);
+        self.end_event();
+    }
+
+    /// The places in the source where a waiting task currently stands, for attaching caller lines to a worker bug.
+    pub fn task_places(&self, task: u64) -> Option<(u64, Vec<crate::Place>)> {
+        let task = self.world.tasks.iter().find(|it| it.number == task)?;
+        let spot = self.world.spot(task);
+        let version = &self.world.versions[spot.version];
+        // SAFETY: a waiting task stands where its last run left it.
+        let frames = unsafe { frames(spot) }.take(Failure::MOST);
+        Some((
+            task.version,
+            frames.map(|(_, at, _)| version.place(at)).collect(),
+        ))
+    }
+
+    /// Records a bug at the current instruction of a waiting task (such as a worker queue or budget limit at the call line).
+    pub fn fail_task(&mut self, task: u64, bug: Bug) -> Option<Failure> {
+        let (version, places) = self.task_places(task)?;
+        let failure = Failure { bug, places };
+        self.failed(version, failure.clone());
+        Some(failure)
+    }
+
+    /// Records a failure produced outside the main VM (such as a bug inside a worker thread).
+    pub fn record_failure(&mut self, version: u64, failure: Failure) {
+        self.failed(version, failure);
     }
 
     /// The bugs since the last call of this, each with the number of the version that its places are in. They stay when other tasks end

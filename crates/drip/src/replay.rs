@@ -396,6 +396,26 @@ impl<'a> Run<'a> {
                 let says = format!("the job {}", job.name);
                 (News::Job(job), says)
             }
+            "worked" => {
+                let mut parts = rest.split(' ');
+                let effect = parts.next().unwrap_or("");
+                let nth = parts.next().and_then(|it| it.parse::<usize>().ok());
+                let says = format!("{} finishes", short(effect));
+                let call = nth.and_then(|nth| self.app.call_of(effect, nth));
+                return match call {
+                    Some(call) if self.app.replay_worker(call, &mut self.screen) => {
+                        (What::Quiet, says, None)
+                    }
+                    _ => (
+                        What::Other,
+                        says,
+                        Some(there(format!(
+                            "the app doesn't wait for `{}` here",
+                            short(effect)
+                        ))),
+                    ),
+                };
+            }
             "answer" | "happened" | "wakes" => {
                 let says = match (name, short(rest.split(' ').next().unwrap_or(""))) {
                     ("answer", effect) => format!("{effect} answers"),
