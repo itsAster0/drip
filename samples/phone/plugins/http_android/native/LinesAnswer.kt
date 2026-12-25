@@ -21,6 +21,9 @@ private const val QUIET = 60_000
 /** As many letters can wait for the script. More stay with the server, and one message can't be longer. */
 private const val MOST = 1_000_000
 
+/** What each message counts next to its letters. Without that, a server could send empty ones until the memory is full. */
+private const val EACH = 32
+
 class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
     /** Those that are open, by their numbers. */
     private val all = ConcurrentHashMap<Long, Messages>()
@@ -130,16 +133,16 @@ private class Messages {
 
     /** When too much waits, nothing is read, and then the server can't send any more either. */
     private fun add(message: String) = synchronized(lock) {
-        while (size + message.length > MOST && waiting.isNotEmpty() && over == null) lock.wait()
+        while (size + message.length + EACH > MOST && waiting.isNotEmpty() && over == null) lock.wait()
         waiting += message
-        size += message.length
+        size += message.length + EACH
         asks?.let {
             asks = null
             it.done(take())
         }
     }
 
-    /** `data: ..` is a line of the message, and an empty line ends it. The rest, such as a `:` that only says that the server is there, is left out. */
+    /** `data: ..` is a line of the message, and an empty line ends it. An empty message counts too: a server can say with it that something is new. The rest, such as a `:` that only says that the server is there, is left out. */
     fun read(from: InputStreamReader) {
         val piece = CharArray(8192)
         val line = StringBuilder()

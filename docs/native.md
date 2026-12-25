@@ -139,7 +139,7 @@ pub effect Lines(host: text) {
 - It notices by itself that the other side is gone, because a phone that changes its network hears nothing of it.
 - A function that takes a handle of the same effect needs no `url`: the engine has looked at the address when it was opened.
 
-`http_android` does this with server-sent events, which every web server can send and Android can read. It holds 1 MB, and a server that has said nothing for a minute is gone
+`http_android` does this with server-sent events, which every web server can send and Android can read. It holds 1 MB, in which an empty message counts too, and a server that has said nothing for a minute is gone
 for it. So the server sends a line with `:` more often than that. The kind of an event and its number aren't given to the script. **Android has no web socket of its own**, so that takes a plugin with a library.
 
 ## Pictures

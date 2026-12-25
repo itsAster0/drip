@@ -303,11 +303,11 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("[Größe\ntwo]", script.next())
         // Those that come while nobody asks wait, in their order.
         sends += "data: a\n\ndata: b\n\n"
-        sends += "data: c\n\n"
+        sends += "data\n\ndata: c\n\n"
         until("the messages") { sends.isEmpty() }
         SystemClock.sleep(200)
         next(line)
-        same("[a, b, c]", script.next())
+        same("[a, b, , c]", script.next())
 
         // Far more than may wait. The server can't go on before the script has asked for some.
         val long = "x".repeat(100_000)
@@ -332,6 +332,22 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         next(line)
         same("failed 4 The connection broke off", script.next())
         script.app.cancelled(line)
+
+        // Empty messages take room as well.
+        val empty = open("/events")
+        same("", script.next())
+        val start = sent.get()
+        val many = "data\n\n".repeat(20_000)
+        repeat(170) { sends += many }
+        // Until the server waits, or has sent all of it.
+        var took = -1
+        while (sent.get() - start != took) {
+            took = sent.get() - start
+            SystemClock.sleep(1000)
+        }
+        check(took < 10_000_000) { "it took $took of empty messages" }
+        script.app.cancelled(empty)
+        sends.clear()
 
         // One that nobody needs any more hangs up, and the server notices.
         val other = open("/events")
