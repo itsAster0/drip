@@ -382,5 +382,12 @@ pub mod tests {
             deep.extend([1, 0, 0, 0, 5]);
         }
         assert!(read(&deep).is_err());
+        // A damaged u32::MAX length must not wrap `at + size` on 32-bit targets.
+        let max = u32::MAX.to_le_bytes();
+        assert_eq!(read(&[6, max[0], max[1], max[2], max[3], b'a']), Err(1));
+        assert_eq!(
+            read_parts::<1>(&[max[0], max[1], max[2], max[3], b'a']),
+            None
+        );
     }
 }
