@@ -14,15 +14,17 @@ use std::time::{Duration, Instant};
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// Stops when the upstream branch has a release that is missing here, or another one with the same number. When nobody can be asked, it
-/// says so beside the results and goes on, because a repair has to go out without git too.
-pub fn look(project: &Path) -> Result<()> {
+/// says so beside the results and goes on, because a repair has to go out without git too. When the server was asked, nobody has to hear that.
+pub fn look(project: &Path, asked: bool) -> Result<()> {
     let project = if project.as_os_str().is_empty() {
         Path::new(".")
     } else {
         project
     };
     let not = |why: &str| {
-        eprintln!("Nobody else's releases were looked for, because {why}");
+        if !asked {
+            eprintln!("Nobody else's releases were looked for, because {why}");
+        }
         Ok(())
     };
     let line = |args: &[&str]| {

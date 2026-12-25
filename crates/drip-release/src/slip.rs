@@ -1,0 +1,461 @@
+//! What a developer sends to the release server with each release: a slip that says what belongs to it, signed with the key of the app.
+//! [`take`] decides whether a server takes it, and whoever fetches the releases of others checks them by the same slips.
+//! `docs/server.md` has the bytes.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{self, Write};
+
+use drip_code::{check, decode};
+use drip_engine::release::{
+    Key, List, MAX_SIGNATURE, Name, Signer, Verify, accept, lacks, open, saved_changes, sha256,
+};
+
+use crate::{Build, back, runs, same_content, when};
+
+/// The most bytes of a signed slip. One with a list for each of 200 kinds of builds has less.
+pub const MAX_SLIP: usize = 64 << 10;
+/// The most characters in the name of who sent it.
+const MAX_BY: usize = 60;
+
+/// One release, with everything of it that another developer needs. Only the lines of a bug aren't in it, because the sources are in those.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Slip {
+    pub app: String,
+    pub number: u64,
+    pub version: String,
+    /// When it was made, in seconds since 1970.
+    pub at: u64,
+    /// Who sent it, as they call themselves.
+    pub by: String,
+    /// The SHA-256 of the signed slip before this one. So the newest signature is good for all of them, and nobody can send without
+    /// having seen the newest.
+    pub after: Option<Name>,
+    pub back_to: Option<u64>,
+    pub lists: Vec<Listed>,
+    /// The build for the store that came with it: its number, its list, and what its native halves contain.
+    pub build: Option<(u32, Name, Name)>,
+}
+
+/// A list in `release/sent`, by the SHA-256 of its bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Listed {
+    pub list: Name,
+    pub went: Went,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Went {
+    /// Over the air. The SHA-256 of the list with its signature.
+    Air(Name),
+    /// Only inside the build for the store.
+    Inside,
+    /// Phones that nobody has any more got it, or it had a first key that doesn't count any more. It's only there to compare with, and to
+    /// go back to.
+    Past,
+}
+
+impl Slip {
+    pub fn encode(&self) -> String {
+        let mut out = format!(
+            "drip slip 1\napp {}\nnumber {}\nversion {}\nat {}\nby {}\n",
+            self.app, self.number, self.version, self.at, self.by
+        );
+        if let Some(after) = self.after {
+            let _ = writeln!(out, "after {after}");
+        }
+        if let Some(back) = self.back_to {
+            let _ = writeln!(out, "back to {back}");
+        }
+        for Listed { list, went } in &self.lists {
+            let _ = match went {
+                Went::Air(signed) => writeln!(out, "air {list} {signed}"),
+                Went::Inside => writeln!(out, "inside {list}"),
+                Went::Past => writeln!(out, "past {list}"),
+            };
+        }
+        if let Some((number, list, native)) = &self.build {
+            let _ = writeln!(out, "build {number} {list} {native}");
+        }
+        out
+    }
+
+    /// Never panics. There is one way to write each slip, so one that would be written differently isn't one.
+    pub fn decode(bytes: &[u8]) -> Option<Slip> {
+        let text = str::from_utf8(bytes).ok()?;
+        let mut lines = text.lines();
+        if lines.next()? != "drip slip 1" {
+            return None;
+        }
+        let mut slip = Slip::default();
+        for line in lines {
+            let (what, rest) = line.split_once(' ')?;
+            let mut words = rest.split(' ');
+            let mut name = || Name::read(words.next()?);
+            match what {
+                "app" => slip.app = rest.into(),
+                "number" => slip.number = rest.parse().ok()?,
+                "version" => slip.version = rest.into(),
+                "at" => slip.at = rest.parse().ok()?,
+                "by" => slip.by = rest.into(),
+                "after" => slip.after = Some(name()?),
+                "back" => slip.back_to = Some(rest.strip_prefix("to ")?.parse().ok()?),
+                "air" => slip.lists.push(Listed {
+                    list: name()?,
+                    went: Went::Air(name()?),
+                }),
+                "inside" => slip.lists.push(Listed {
+                    list: name()?,
+                    went: Went::Inside,
+                }),
+                "past" => slip.lists.push(Listed {
+                    list: name()?,
+                    went: Went::Past,
+                }),
+                "build" => {
+                    let number = words.next()?.parse().ok()?;
+                    let mut name = || Name::read(words.next()?);
+                    slip.build = Some((number, name()?, name()?));
+                }
+                _ => return None,
+            }
+        }
+        let shown = |text: &str| !text.is_empty() && !text.contains(char::is_control);
+        let good = shown(&slip.app) && shown(&slip.version) && shown(&slip.by);
+        (good && slip.by.chars().count() <= MAX_BY && slip.encode() == text).then_some(slip)
+    }
+
+    /// Every paper that the server keeps for it, by its SHA-256.
+    pub fn papers(&self) -> BTreeSet<Name> {
+        let lists = self.lists.iter().filter_map(|it| match it.went {
+            Went::Air(signed) => Some(signed),
+            // The same list went over the air too, and has its signature there.
+            Went::Inside if self.air(it.list).is_some() => None,
+            Went::Inside | Went::Past => Some(it.list),
+        });
+        let build = self.build.iter().flat_map(|it| [it.1, it.2]);
+        lists.chain(build).collect()
+    }
+
+    fn air(&self, list: Name) -> Option<Name> {
+        self.lists.iter().find_map(|it| match it.went {
+            Went::Air(signed) if it.list == list => Some(signed),
+            _ => None,
+        })
+    }
+
+    /// The bytes of one of its lists, as they are in `release/sent`. `paper` gives a paper by its name.
+    pub fn list(
+        &self,
+        list: Name,
+        paper: impl Fn(Name) -> Result<Vec<u8>, String>,
+    ) -> Result<Vec<u8>, String> {
+        let bytes = match self.air(list) {
+            Some(signed) => unsigned(&paper(signed)?).map(<[u8]>::to_vec),
+            None => Some(paper(list)?),
+        };
+        let good = bytes.filter(|it| sha256(it) == list);
+        good.ok_or_else(|| format!("The list {list} of release {} is damaged", self.number))
+    }
+}
+
+/// The name to write into a slip: one line that isn't too long.
+pub fn called(name: &str) -> String {
+    let name = name.trim().chars().filter(|it| !it.is_control());
+    let name: String = name.take(MAX_BY).collect();
+    let name = name.trim();
+    if name.is_empty() { "somebody" } else { name }.into()
+}
+
+/// What follows the signature.
+fn unsigned(signed: &[u8]) -> Option<&[u8]> {
+    let (length, rest) = signed.split_first_chunk()?;
+    rest.get(u32::from_le_bytes(*length) as usize..)
+}
+
+/// Which key signed these bytes, and what they are without the signature. Nothing else looks at them before that.
+pub fn signed_by<'a>(
+    signed: &'a [u8],
+    first: &[u8],
+    second: &[u8],
+    verify: &Verify,
+) -> Option<(Signer, &'a [u8])> {
+    let (length, rest) = signed.split_first_chunk()?;
+    let length = u32::from_le_bytes(*length) as usize;
+    if length > MAX_SIGNATURE {
+        return None;
+    }
+    let (signature, bytes) = rest.split_at_checked(length)?;
+    if verify(first, bytes, signature) {
+        Some((Signer::First, bytes))
+    } else if verify(second, bytes, signature) {
+        Some((Signer::Second, bytes))
+    } else {
+        None
+    }
+}
+
+/// What somebody with the key signs to read the releases of an app and to send parts of a new one, until this time.
+pub fn permission(app: &str, until: u64) -> String {
+    format!("drip permission 1\napp {app}\nuntil {until}\n")
+}
+
+/// Whether this list went to a build over the air when it was made. `past` has all lists.
+pub fn went_by_air(builds: &[Build], past: &[List], list: &List) -> bool {
+    let before: Vec<List> = past
+        .iter()
+        .filter(|it| it.number < list.number)
+        .cloned()
+        .collect();
+    builds.iter().any(|build| {
+        let inside = &build.app.list;
+        inside.number < list.number
+            && inside.short_name() == list.made_for
+            && !same_content(runs(build, &before), list)
+    })
+}
+
+/// What a server knows of an app.
+pub struct Known<'a> {
+    pub app: &'a str,
+    /// The first key that counts now.
+    pub key: &'a Key,
+    pub second: &'a [u8],
+    /// Every slip so far, by the number of its release, with the SHA-256 of its signed bytes.
+    pub slips: &'a BTreeMap<u64, (Name, Slip)>,
+}
+
+/// What came of a slip that is right.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Took {
+    pub slip: Slip,
+    /// The first key from now on.
+    pub key: Key,
+    pub air: Vec<Air>,
+    /// The bytes of the modules that no release before had.
+    pub room: u64,
+}
+
+/// A signed list for the builds with this short name, whose first key was replaced so often.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Air {
+    pub short_name: String,
+    pub from: u32,
+    pub to: u32,
+    pub signed: Name,
+}
+
+/// Why a server doesn't take a slip.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Refused {
+    /// Nobody with the key of the app signed it. Nothing more is said.
+    Signature,
+    /// Somebody else was faster. This is the newest release, or the other one with the same number.
+    Later {
+        number: u64,
+        by: String,
+        at: u64,
+    },
+    Wrong(String),
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Refused::Signature => write!(f, "The signature isn't from the key of this app"),
+            Refused::Later { number, by, at } => {
+                write!(
+                    f,
+                    "Release {number} is there already. {by} made it on {}",
+                    when(*at)
+                )
+            }
+            Refused::Wrong(why) => write!(f, "{why}"),
+        }
+    }
+}
+
+fn wrong<T>(why: impl Into<String>) -> Result<T, Refused> {
+    Err(Refused::Wrong(why.into()))
+}
+
+/// Decides whether a release may go to phones, as the developer's computer and each phone do. `paper` and `file` give what was sent before,
+/// by its SHA-256. Without an answer, this very release is there already.
+pub fn take(
+    known: &Known,
+    signed: &[u8],
+    verify: &Verify,
+    paper: impl Fn(Name) -> Result<Vec<u8>, String>,
+    file: impl Fn(Name) -> Result<Vec<u8>, String>,
+) -> Result<Option<Took>, Refused> {
+    let by = signed_by(signed, &known.key.public, known.second, verify);
+    let (signer, text) = by.ok_or(Refused::Signature)?;
+    let Some(slip) = Slip::decode(text) else {
+        return wrong("This isn't the slip of a release");
+    };
+    if slip.app != known.app {
+        return wrong(format!("This is a release of {}", slip.app));
+    }
+    let later = |slip: &Slip| Refused::Later {
+        number: slip.number,
+        by: slip.by.clone(),
+        at: slip.at,
+    };
+    if let Some((_, other)) = known.slips.get(&slip.number) {
+        // Sent again, because nobody heard the answer.
+        return if other.encode().as_bytes() == text {
+            Ok(None)
+        } else {
+            Err(later(other))
+        };
+    }
+    let newest = known.slips.last_key_value().map(|it| it.1);
+    match newest {
+        Some((name, newest)) if slip.after != Some(*name) || slip.number < newest.number => {
+            return Err(later(newest));
+        }
+        None if slip.after.is_some() => {
+            return wrong("It comes after a release that this server doesn't have");
+        }
+        _ => {}
+    }
+
+    let read = |slip: &Slip, name: Name| {
+        let bytes = slip.list(name, &paper).map_err(Refused::Wrong)?;
+        List::decode(&bytes).map_err(|why| Refused::Wrong(format!("The list {name}: {why}")))
+    };
+    let mut lists = vec![];
+    for it in &slip.lists {
+        let list = read(&slip, it.list)?;
+        if list.app != slip.app || list.number != slip.number {
+            return wrong(format!("The list {} is of another release", it.list));
+        }
+        lists.push((it.went, list));
+    }
+    let current = lists.iter().filter(|it| it.0 != Went::Past);
+    let mut keys = current.map(|it| &it.1.key);
+    let key = match (signer, keys.next()) {
+        (Signer::First, _) => known.key.clone(),
+        // One after the other, so that no turn is ever skipped and nobody uses them up.
+        (Signer::Second, Some(new)) if Some(new.turn) == known.key.turn.checked_add(1) => {
+            new.clone()
+        }
+        _ => return wrong("The second key only signs the release that brings the next first key"),
+    };
+    let mut olds = vec![];
+    let mut builds = vec![];
+    for (_, old) in known.slips.values() {
+        for it in &old.lists {
+            olds.push(read(old, it.list)?);
+        }
+        if let Some((number, list, _)) = old.build {
+            builds.push((number, read(old, list)?));
+        }
+    }
+    let mut files = BTreeMap::new();
+    for (_, list) in &lists {
+        files.extend(list.files.iter().map(|it| (it.name, u64::from(it.size))));
+    }
+    for it in olds.iter().flat_map(|it| &it.files) {
+        files.remove(&it.name);
+    }
+    // A phone with a new key has forgotten what came with an older one, and doesn't compare with it either.
+    olds.retain(|it| it.key == key);
+    olds.extend(builds.iter().map(|it| it.1.clone()));
+
+    let mut air = vec![];
+    for (went, list) in &lists {
+        if *went == Went::Past {
+            continue;
+        }
+        // A build from before a new key came along when its app is new on the server.
+        let older = *went == Went::Inside && list.key.turn < key.turn;
+        if list.key != key && !older {
+            return wrong("A list names another first key than the one that counts");
+        }
+        for old in &olds {
+            if let Some(why) = saved_changes(old, list).first() {
+                return wrong(format!(
+                    "saved {why}, unlike in release {}. Phones that have it would refuse this one",
+                    old.number
+                ));
+            }
+        }
+        if let Went::Air(name) = went {
+            let bytes = paper(*name).map_err(Refused::Wrong)?;
+            let opened = open(&bytes, &key.public, known.second, verify);
+            let (signer, ..) = opened.map_err(|why| Refused::Wrong(why.to_string()))?;
+            air.push(air_for(&builds, list, &key, signer, *name)?);
+        }
+    }
+    if let Some((number, name, native)) = slip.build {
+        let build = read(&slip, name)?;
+        let inside = lists.iter().find(|it| it.0 == Went::Inside);
+        let fits = inside.is_some_and(|(_, list)| {
+            list.files == build.files
+                && list.key == build.key
+                && lacks(&build, list).is_empty()
+                && list.saved == build.saved
+        });
+        let own = (&build.app, build.number) == (&slip.app, slip.number)
+            && build.made_for == build.short_name();
+        if !fits || !own || builds.iter().any(|it| it.0 >= number) {
+            return wrong(format!("Build {number} doesn't fit this release"));
+        }
+        paper(native).map_err(Refused::Wrong)?;
+    } else if lists.iter().any(|it| it.0 == Went::Inside) {
+        return wrong("A list is inside a build that isn't named");
+    }
+    if lists.is_empty() {
+        return wrong("Nothing is in this release");
+    }
+    for (_, list) in &lists {
+        for it in &list.files {
+            let bytes = back::whole(it, file(it.name)).map_err(Refused::Wrong)?;
+            let checked = decode(&bytes).and_then(check);
+            checked.map_err(|why| Refused::Wrong(format!("The file {}: {}", it.name, why.why)))?;
+        }
+    }
+    Ok(Some(Took {
+        slip,
+        key,
+        air,
+        room: files.values().sum(),
+    }))
+}
+
+/// Asks each build with this short name, as a phone would.
+fn air_for(
+    builds: &[(u32, List)],
+    list: &List,
+    key: &Key,
+    signer: Signer,
+    signed: Name,
+) -> Result<Air, Refused> {
+    let ours = builds.iter().filter(|(_, inside)| {
+        inside.short_name() == list.made_for
+            && (signer == Signer::First || inside.key.turn < key.turn)
+    });
+    let mut some = false;
+    for (number, inside) in ours {
+        some = true;
+        let counts = match signer {
+            Signer::First => key,
+            Signer::Second => &inside.key,
+        };
+        accept(inside, inside, counts, signer, list)
+            .map_err(|why| Refused::Wrong(format!("Build {number} would refuse it: {why}")))?;
+    }
+    if !some {
+        return wrong(format!("No build has the short name {}", list.made_for));
+    }
+    let (from, to) = match signer {
+        Signer::First => (key.turn, key.turn),
+        Signer::Second => (0, key.turn - 1),
+    };
+    Ok(Air {
+        short_name: list.made_for.clone(),
+        from,
+        to,
+        signed,
+    })
+}

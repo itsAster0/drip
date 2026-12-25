@@ -11,6 +11,7 @@ dependencies = [
  "drip-compiler",
  "drip-engine",
  "drip-release",
+ "drip-server",
  "drip-vm",
 ]
 
@@ -70,6 +71,16 @@ dependencies = [
  "drip-code",
  "drip-engine",
  "drip-fuzz",
+]
+
+[[package]]
+name = "drip-server"
+version = "0.0.0"
+dependencies = [
+ "drip-code",
+ "drip-engine",
+ "drip-fuzz",
+ "drip-release",
 ]
 
 [[package]]

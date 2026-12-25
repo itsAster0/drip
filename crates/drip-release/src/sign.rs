@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use drip_engine::release::join;
+
 /// How every public key with P-256 starts, as X.509 writes it. The point follows, with 64 bytes.
 const P256: [u8; 27] = [
     0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
@@ -82,6 +84,12 @@ impl Keys {
     pub fn make_first(&self) -> Result<(), String> {
         free(&self.first())?;
         generate(&self.first())
+    }
+
+    /// These bytes with a signature before them, as a list is sent. With the file of the second key, that one signs.
+    pub fn signed(&self, second: Option<&Path>, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        let signature = sign(second.unwrap_or(&self.first()), bytes)?;
+        Ok(join(&signature, bytes))
     }
 
     /// The public half of the first key, which goes into the list of each app build: X.509 as DER, which Android's

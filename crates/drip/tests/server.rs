@@ -1,0 +1,655 @@
+//! `drip release --send`, `drip rollback --send`, `drip sync` and `drip channel` with a server that listens on this machine. The keys and
+//! the login are made here.
+
+use drip_engine::release::List;
+use drip_server::{Folder, Logins, Settings, Store, new, open, start};
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const APP: &str = "in.example";
+const MANIFEST: &str = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"in.example\">\n  \
+    <uses-sdk android:minSdkVersion=\"26\" />\n  \
+    <uses-permission android:name=\"android.permission.INTERNET\" />\n</manifest>\n";
+
+fn script(at: i64) -> String {
+    format!("saved a = 1\nfn main() {{ a += {at} }}\n")
+}
+
+/// The files of a folder, by their names in it.
+fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+    let (mut files, mut left) = (BTreeMap::new(), vec![folder.to_path_buf()]);
+    while let Some(next) = left.pop() {
+        for entry in std::fs::read_dir(next).into_iter().flatten() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                left.push(path);
+            } else {
+                let name = path.strip_prefix(folder).unwrap().display().to_string();
+                files.insert(name, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+struct Place {
+    folder: PathBuf,
+    running: drip_server::Running,
+    login: String,
+}
+
+impl Place {
+    fn new(name: &str) -> Self {
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("server-{name}"));
+        let _ = std::fs::remove_dir_all(&folder);
+        let home = folder.join("home");
+        new(&home).unwrap();
+        let mut settings = Settings::read(&home).unwrap();
+        settings.listen = SocketAddr::from(([127, 0, 0, 1], 0));
+        let login = Logins::new(&home).add("owner").unwrap();
+        let keeper = open(&settings).unwrap();
+        let running = start(keeper, Logins::new(&home), settings).unwrap();
+        Place {
+            folder,
+            running,
+            login,
+        }
+    }
+
+    /// An app with its keys and the address of the server.
+    fn project(&self, name: &str) -> Project {
+        let project = Project(self.folder.join(name));
+        project.write("app.drip", &script(1));
+        project.write("AndroidManifest.xml", MANIFEST);
+        assert!(project.drip(&["keys", "app.drip"]).0);
+        project.write(
+            "release/settings",
+            &format!("server http://{}\n", self.running.address),
+        );
+        project
+    }
+
+    fn with_login(&self, name: &str) -> Project {
+        let project = self.project(name);
+        project.write(".keys/login", &self.login);
+        project
+    }
+
+    fn address(&self) -> String {
+        format!("http://{}", self.running.address)
+    }
+
+    /// The number of the release that phones of build 1 find in a channel.
+    fn phones(&self, project: &Project, channel: &str, ending: &str) -> Option<u64> {
+        let short = List::decode(&project.read("release/builds/1.list"))
+            .unwrap()
+            .short_name();
+        let store = Folder::new(&self.folder.join("home/store")).unwrap();
+        let bytes = store
+            .read(&format!("{APP}/{channel}/{short}/0.{ending}"))
+            .unwrap()?;
+        let signed = &bytes[usize::from(ending == "next")..];
+        let length = u32::from_le_bytes(signed[..4].try_into().unwrap()) as usize;
+        Some(List::decode(&signed[4 + length..]).unwrap().number)
+    }
+}
+
+struct Project(PathBuf);
+
+impl Project {
+    fn write(&self, file: &str, text: &str) {
+        let path = self.0.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, file: &str) -> Vec<u8> {
+        std::fs::read(self.0.join(file)).unwrap_or_else(|error| panic!("{file}: {error}"))
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_drip"));
+        command
+            .env("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"))
+            .env("DRIP_NAME", self.0.file_name().unwrap())
+            .env_remove("DRIP_LOGIN")
+            .args(args)
+            .current_dir(&self.0);
+        command
+    }
+
+    fn drip(&self, args: &[&str]) -> (bool, String) {
+        let out = self.command(args).output().unwrap();
+        let text = [out.stdout, out.stderr].map(|it| String::from_utf8(it).unwrap());
+        (out.status.success(), text.concat())
+    }
+
+    #[track_caller]
+    fn good(&self, args: &str) -> String {
+        let (good, text) = self.drip(&args.split(' ').collect::<Vec<_>>());
+        assert!(good, "{args}: {text}");
+        text
+    }
+
+    #[track_caller]
+    fn bad(&self, args: &str) -> String {
+        let (good, text) = self.drip(&args.split(' ').collect::<Vec<_>>());
+        assert!(!good, "{args}: {text}");
+        text
+    }
+
+    fn copy(&self, name: &str) -> Project {
+        let to = self.0.with_file_name(name);
+        let done = Command::new("cp").arg("-R").arg(&self.0).arg(&to).status();
+        assert!(done.unwrap().success());
+        Project(to)
+    }
+}
+
+/// Without a date, and without the address, which is another one each time.
+fn plain(text: &str, place: &Place) -> String {
+    let text = text.replace(&place.address(), "SERVER");
+    let mut out = String::new();
+    for word in text.split_inclusive(' ') {
+        let is_date = word.starts_with("20") && word.contains('-');
+        let is_time = word.len() == 6 && word.as_bytes()[2] == b':';
+        out += if is_date {
+            "DATE "
+        } else if is_time {
+            ""
+        } else {
+            word
+        };
+    }
+    out.replace("DATE UTC", "DATE")
+}
+
+const SEND: &str = "release app.drip AndroidManifest.xml --send --yes";
+const SYNC: &str = "sync app.drip AndroidManifest.xml";
+
+#[test]
+fn a_release_is_sent_and_others_get_it() {
+    let place = Place::new("sent");
+    let ann = place.project("Ann");
+    // Adding an app needs the login once.
+    let text = ann.bad(SEND);
+    assert!(
+        text.contains("doesn't know this app yet, and adding it needs a login"),
+        "{text}"
+    );
+    ann.write(".keys/login", &place.login);
+    // Nothing happens without a yes, and before it, all of it is said.
+    let before = files(&ann.0);
+    let text = ann.bad("release app.drip AndroidManifest.xml --send");
+    assert_eq!(
+        plain(&text, &place),
+        "Release 1, version 1.0\nThe store needs build 1:\n  no build is in the store yet\nNo new web addresses\n\
+         The app is new on SERVER. It's added with its two public keys\n\
+         Release 1 goes to SERVER for the other developers. Phones get it from the store\n\
+         Nothing was done, because nobody is here to say yes\n  Fix: add `--yes`\n"
+    );
+    assert_eq!(files(&ann.0), before);
+    assert!(ann.bad(SYNC).contains("doesn't know in.example yet"));
+    let text = ann.good(SEND);
+    assert!(text.ends_with("Sent release 1, version 1.0\n"), "{text}");
+    assert!(!ann.0.join("release/waiting").exists());
+    let ben = ann.copy("Ben");
+    std::fs::remove_file(ben.0.join(".keys/login")).unwrap();
+
+    ann.write("app.drip", &script(2));
+    let text = plain(&ann.good(SEND), &place);
+    assert!(
+        text.contains("\nRelease 2 goes to SERVER, to all phones of `main`\n"),
+        "{text}"
+    );
+    assert!(text.ends_with("Sent release 2, version 1.1\n"), "{text}");
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
+    assert_eq!(
+        ann.good(SEND),
+        "Nothing has changed since the last release\n"
+    );
+
+    // Ben has only the key. He hears of it before he makes the same number, with and without `--send`, and also when he only tries.
+    ben.write("app.drip", &script(3));
+    let before = files(&ben.0);
+    for args in [
+        SEND,
+        "release app.drip AndroidManifest.xml",
+        "release app.drip AndroidManifest.xml --try",
+        "rollback app.drip AndroidManifest.xml --yes",
+    ] {
+        assert_eq!(
+            plain(&ben.bad(args), &place),
+            "SERVER has release 2, version 1.1, of DATE, by Ann, and that isn't here\n  \
+             Fix: get it first (`drip sync app.drip AndroidManifest.xml`)\n"
+        );
+    }
+    assert_eq!(files(&ben.0), before);
+    let text = plain(&ben.good(SYNC), &place);
+    assert!(
+        text.starts_with("Gets release 2, version 1.1, of DATE, by Ann\n"),
+        "{text}"
+    );
+    // He has all that Ann has, but for the lines.
+    let release = |project: &Project| {
+        let mut all = files(&project.0.join("release"));
+        all.retain(|it, _| {
+            !it.ends_with(".lines") && !it.starts_with("server/") || it.starts_with("server/files")
+        });
+        all
+    };
+    assert_eq!(release(&ben), release(&ann));
+    assert_eq!(ben.good(SYNC), "Everything is here and there\n");
+    ben.good(SEND);
+    assert_eq!(place.phones(&ann, "main", "list"), Some(3));
+
+    // A new build for the store: Ann gets what her next app has to carry.
+    ben.write(
+        "AndroidManifest.xml",
+        &MANIFEST.replace(
+            "INTERNET\" />",
+            "INTERNET\" />\n  <uses-permission android:name=\"android.permission.NFC\" />",
+        ),
+    );
+    ben.good(SEND);
+    let text = ann.good(SYNC);
+    assert!(
+        text.contains("Gets release 3") && text.contains("Gets release 4"),
+        "{text}"
+    );
+    assert_eq!(release(&ann), release(&ben));
+    assert_eq!(ann.read("release/app/version"), b"2.0");
+}
+
+/// A `curl` that stops `drip` before or after the request with this number, or does something before a release arrives.
+fn with_curl(
+    place: &Place,
+    project: &Project,
+    args: &str,
+    vars: &[(&str, &str)],
+) -> (bool, String) {
+    let bin = place.folder.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let real = ["/usr/bin/curl", "/opt/homebrew/bin/curl"];
+    let real = real.iter().find(|it| Path::new(it).exists()).unwrap();
+    let curl = bin.join("curl");
+    let text = format!(
+        "#!/bin/sh\ninput=$(cat)\nn=$(cat \"$COUNT\" 2>/dev/null || echo 0)\necho $((n+1)) > \"$COUNT\"\n\
+         case \"$input\" in *'/releases\"'*) [ -z \"$FIRST\" ] || sh -c \"$FIRST\" >&2;; esac\n\
+         [ \"$BEFORE\" != \"$n\" ] || {{ kill -9 $PPID; exit 1; }}\n\
+         printf '%s\\n' \"$input\" | {real} \"$@\"\ncode=$?\n\
+         [ \"$AFTER\" != \"$n\" ] || {{ kill -9 $PPID; exit 1; }}\nexit $code\n"
+    );
+    if !curl.exists() {
+        std::fs::write(&curl, text).unwrap();
+        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let count = bin.join("count");
+    let _ = std::fs::remove_file(&count);
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let mut command = project.command(&args.split(' ').collect::<Vec<_>>());
+    command.env("PATH", path).env("COUNT", &count);
+    for (name, value) in vars {
+        command.env(name, value);
+    }
+    let out = command.output().unwrap();
+    let text = [out.stdout, out.stderr].map(|it| String::from_utf8(it).unwrap());
+    (out.status.success(), text.concat())
+}
+
+#[test]
+fn of_two_at_once_the_second_hears_whose_it_is() {
+    let place = Place::new("clash");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let ben = ann.copy("Ben");
+    ann.write("app.drip", &script(2));
+    ben.write("app.drip", &script(3));
+    // Ann's arrives after Ben has looked, and right before his.
+    let before = files(&ben.0);
+    let hers = format!(
+        "cd '{}' && PATH=/usr/bin:/bin:/opt/homebrew/bin DRIP_NAME=Ann '{}' {SEND}",
+        ann.0.display(),
+        env!("CARGO_BIN_EXE_drip")
+    );
+    let (good, text) = with_curl(&place, &ben, SEND, &[("FIRST", &hers)]);
+    let text = plain(&text, &place);
+    let why = "Release 2 is there already. Ann made it on DATE\n\
+               Yours wasn't sent, and nothing in `release` has changed\n  \
+               Fix: get theirs (`drip sync`, and `git pull` for the sources), and make yours again. It gets the next number\n";
+    assert!(!good && text.ends_with(why), "{text}");
+    assert_eq!(files(&ben.0), before);
+    ben.good(SYNC);
+    let text = ben.good(SEND);
+    assert!(text.ends_with("Sent release 3, version 1.2\n"), "{text}");
+    assert_eq!(place.phones(&ann, "main", "list"), Some(3));
+
+    // Without `--send` he made one that isn't on the server, and then she sends another with that number.
+    ann.good(SYNC);
+    ann.write("app.drip", &script(4));
+    ben.write("app.drip", &script(5));
+    let text = ben.good("release app.drip AndroidManifest.xml");
+    assert!(text.contains("It isn't on the server"), "{text}");
+    ann.good(SEND);
+    for args in [SEND, SYNC] {
+        let text = plain(&ben.bad(args), &place);
+        assert!(
+            text.starts_with("SERVER has release 4, version 1.3, of DATE, by Ann. The release 4 here is another one, so two people made it\n"),
+            "{text}"
+        );
+    }
+}
+
+/// `drip` ends at each of its requests, before it and after it. The next try finds out what became of it, and in the end everything is there
+/// once.
+#[test]
+fn a_stop_at_any_request_is_made_good() {
+    let place = Place::new("cut");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let mut number = 1;
+    for when in ["BEFORE", "AFTER"] {
+        for at in 0.. {
+            number += 1;
+            ann.write("app.drip", &script(number));
+            let (good, text) = with_curl(&place, &ann, SEND, &[(when, &at.to_string())]);
+            if good {
+                break;
+            }
+            // Half of the time without `--send` first, which must not make another one either.
+            if at % 2 == 0 {
+                ann.good(SYNC);
+            }
+            ann.good(SEND);
+            let sent = files(&ann.0.join("release/sent"));
+            let lists = sent.keys().filter(|it| it.ends_with(".list")).count();
+            assert_eq!(lists, number as usize, "{when} {at}: {text}");
+            assert!(sent.keys().filter(|it| it.ends_with(".lines")).count() == lists);
+            assert_eq!(place.phones(&ann, "main", "list"), Some(number as u64));
+            assert!(!ann.0.join("release/waiting").exists());
+            assert_eq!(ann.good(SYNC), "Everything is here and there\n");
+        }
+    }
+    assert!(number > 8, "{number}");
+}
+
+#[test]
+fn channels_from_the_command_line() {
+    let place = Place::new("channels");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    for number in 2..=3 {
+        ann.write("app.drip", &script(number));
+        ann.good(SEND);
+    }
+    let text = plain(&ann.bad("channel app.drip beta --add"), &place);
+    assert_eq!(
+        text,
+        "`beta` is a new channel, and begins with what `main` has. It has release 3, version 1.2 for all phones\n\
+         It can't be taken away again, because an app build may ask for it\n\
+         Nothing was done, because nobody is here to say yes\n  Fix: add `--yes`\n"
+    );
+    ann.good("channel app.drip beta --add --yes");
+    let text = ann.good("channel app.drip beta --new --yes");
+    assert!(
+        text.starts_with(
+            "New releases go to all phones of `main` now\nAfter this they go to all phones of `beta`."
+        ),
+        "{text}"
+    );
+    ann.write("app.drip", &script(4));
+    let text = plain(&ann.good(SEND), &place);
+    assert!(
+        text.contains("goes to SERVER, to all phones of `beta`\n"),
+        "{text}"
+    );
+    let seen = |channel: &str| {
+        (
+            place.phones(&ann, channel, "list"),
+            place.phones(&ann, channel, "next"),
+        )
+    };
+    assert_eq!(
+        (seen("main"), seen("beta")),
+        ((Some(3), None), (Some(4), None))
+    );
+
+    // To a tenth, then to half, and then a stop.
+    let args = [
+        "channel",
+        "app.drip",
+        "main",
+        "beta@",
+        "--share",
+        "10, 50 after 6h",
+        "--yes",
+    ];
+    let (good, text) = ann.drip(&args);
+    assert!(good);
+    let first = "Now `main` has release 3, version 1.2 for all phones\n\
+                 After this `main` has release 3, version 1.2 for all phones, and release 4, version 1.3 for 10% of them\n    50% 6h later, on ";
+    assert!(text.starts_with(first), "{text}");
+    assert_eq!(seen("main"), (Some(3), Some(4)));
+    ann.good("channel app.drip main --share 100 --yes");
+    assert_eq!(seen("main"), (Some(4), None));
+    let text = ann.good("channel app.drip main --stop --yes");
+    assert_eq!(
+        text,
+        "Now `main` has release 4, version 1.3 for all phones\nAfter this `main` has release 3, version 1.2 for all phones\n  \
+         Phones that have release 4 already keep it, because they never take an older one. `drip rollback .. --send` repairs those\nDone\n"
+    );
+    assert_eq!(seen("main"), (Some(3), None));
+    let text = plain(&ann.good("channel app.drip"), &place);
+    let shown = "beta has release 4, version 1.3 for all phones\nmain has release 3, version 1.2 for all phones\n    stopped: release 4\n\
+                 New releases go to all phones of `beta`\n4 releases, ";
+    assert!(text.starts_with(shown), "{text}");
+    assert!(
+        text.contains("\n  DATE, owner: `main` was stopped\n  DATE, owner: what is on its way goes to all phones of `main`\n  DATE, owner: release 4 goes to 10% of the phones of `main`, 50% after 6h\n"),
+        "{text}"
+    );
+
+    // The names of releases in a channel, also for bugs. Going back is for both channels, because phones in `main` may have release 4.
+    let text = ann.bad("rollback app.drip AndroidManifest.xml --send --to main@-1");
+    assert!(
+        text.contains("brings back release 2, version 1.1"),
+        "{text}"
+    );
+    let text = plain(
+        &ann.bad("rollback app.drip AndroidManifest.xml --send --to beta@-1"),
+        &place,
+    );
+    assert!(
+        text.contains("brings back release 3, version 1.2"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nRelease 5 goes to SERVER, to all phones of `beta` and `main`\n"),
+        "{text}"
+    );
+    ann.good("rollback app.drip AndroidManifest.xml --send --yes --to beta@-1");
+    assert_eq!(
+        (seen("main"), seen("beta")),
+        ((Some(5), None), (Some(5), None))
+    );
+    let (_, text) = ann.drip(&["bug", "beta@", "Range 0:0"]);
+    assert!(text.contains("app.drip"), "{text}");
+
+    for (args, why) in [
+        (
+            "channel app.drip gamma --stop --yes",
+            "There is no channel `gamma`, only beta, main",
+        ),
+        ("channel app.drip main 1.2 --yes", "they take no older one"),
+        (
+            "channel app.drip main --share 20 --yes",
+            "so there is nothing to share out",
+        ),
+        (
+            "channel app.drip main 7.7 --yes",
+            "There is no release `7.7`",
+        ),
+        ("bug gamma@ x", "There is no channel `gamma`"),
+    ] {
+        let text = ann.bad(args);
+        assert!(text.contains(why), "{text}");
+    }
+    // The key alone sees everything and changes nothing.
+    std::fs::remove_file(ann.0.join(".keys/login")).unwrap();
+    ann.good("channel app.drip");
+    let text = ann.bad("channel app.drip main --stop --yes");
+    assert!(text.contains("This needs a login of"), "{text}");
+    ann.write(".keys/login", "owner:0000");
+    assert!(
+        ann.bad("channel app.drip main --stop --yes")
+            .ends_with("This login isn't right\n")
+    );
+    for args in [
+        "channel",
+        "channel app.drip --stop",
+        "channel app.drip main --stop --add",
+        "channel app.drip main 1.2 --stop",
+    ] {
+        assert!(ann.bad(args).contains("drip channel <app.drip>"), "{args}");
+    }
+}
+
+/// An app that had only a folder on a web server until now, also with a first key that was replaced.
+#[test]
+fn an_app_with_a_past_moves_to_the_server() {
+    let place = Place::new("past");
+    let ann = place.with_login("Ann");
+    std::fs::remove_file(ann.0.join("release/settings")).unwrap();
+    let release = "release app.drip AndroidManifest.xml";
+    for number in 1..=3 {
+        ann.write("app.drip", &script(number));
+        ann.good(release);
+    }
+    std::fs::rename(ann.0.join(".keys/release.pem"), ann.0.join("lost.pem")).unwrap();
+    ann.good("keys app.drip");
+    ann.write("app.drip", &script(4));
+    ann.good(&format!("{release} .keys/second.pem"));
+    ann.write("app.drip", &script(5));
+    ann.good(release);
+    assert!(
+        ann.bad(SEND)
+            .contains("Nobody said where to send it\n  Fix: write `server https://..`")
+    );
+
+    ann.write("release/settings", &format!("server {}\n", place.address()));
+    ann.write("app.drip", &script(6));
+    let text = plain(&ann.good(SEND), &place);
+    assert!(
+        text.contains("SERVER doesn't have releases 1, 2, 3, 4, 5 yet, so those go there first\n"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("Sent release 5, version 2.1\nSent release 6, version 2.2\n"),
+        "{text}"
+    );
+    // Phones with the old key find the release that brings the new one, and the others the newest.
+    assert_eq!(place.phones(&ann, "main", "list"), Some(4));
+    let short = List::decode(&ann.read("release/builds/1.list"))
+        .unwrap()
+        .short_name();
+    let new = place
+        .folder
+        .join(format!("home/store/{APP}/main/{short}/1.list"));
+    assert!(new.exists());
+
+    // And a key that is replaced later.
+    std::fs::rename(ann.0.join(".keys/release.pem"), ann.0.join("lost2.pem")).unwrap();
+    ann.good("keys app.drip");
+    ann.write("app.drip", &script(7));
+    // The server doesn't know the new key until the second one vouches for it.
+    let text = ann.bad(SEND);
+    assert!(
+        text.contains("When it was you, give the file of the second key"),
+        "{text}"
+    );
+    let text = ann.good(&format!("{SEND} .keys/second.pem"));
+    assert!(text.ends_with("Sent release 7, version 3.0\n"), "{text}");
+    ann.write("app.drip", &script(8));
+    ann.good(SEND);
+    let has = |turn: u32| {
+        let path = format!("home/store/{APP}/main/{short}/{turn}.list");
+        let bytes = std::fs::read(place.folder.join(path)).unwrap();
+        let length = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        List::decode(&bytes[4 + length..]).unwrap().number
+    };
+    assert_eq!([has(0), has(1), has(2)], [7, 7, 8]);
+}
+
+#[test]
+fn what_the_server_says_is_checked_and_what_it_lost_comes_back() {
+    let place = Place::new("checked");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    ann.write("app.drip", &script(2));
+    ann.good(SEND);
+    let store = place.folder.join("home/store");
+    let whole = files(&store);
+    // Lost and damaged there: whoever still has it brings it back.
+    let module = List::decode(&ann.read("release/builds/1.list"))
+        .unwrap()
+        .files[0]
+        .name;
+    std::fs::remove_file(store.join(format!("files/{module}"))).unwrap();
+    let papers = files(&store.join(format!("apps/{APP}/papers")));
+    std::fs::write(
+        store.join(format!(
+            "apps/{APP}/papers/{}",
+            papers.keys().next().unwrap()
+        )),
+        "x",
+    )
+    .unwrap();
+    let text = plain(&ann.good(SYNC), &place);
+    assert_eq!(text, "SERVER had lost 2 files, and has them again\n");
+    let mut again = files(&store);
+    again.retain(|it, _| !it.starts_with("damaged/"));
+    assert_eq!(again, whole);
+    // Lost here.
+    std::fs::remove_file(ann.0.join(format!("release/server/files/{module}"))).ok();
+    std::fs::remove_dir_all(ann.0.join("release/app")).unwrap();
+    assert!(
+        ann.good(SYNC)
+            .starts_with("Got 1 more module, for going back\n")
+    );
+
+    // Somebody else made an app with this id there: another key signed it, so nothing of it counts.
+    let eve = place.with_login("Eve");
+    let text = eve.bad(SEND);
+    assert!(
+        text.contains("The signature isn't from the key of this app"),
+        "{text}"
+    );
+    // Even when the server gives it away.
+    std::fs::remove_file(eve.0.join(".keys/release.pem")).unwrap();
+    let text = eve.bad(SYNC);
+    assert!(
+        text.contains("isn't signed with a key that is here, so nothing of it is used"),
+        "{text}"
+    );
+
+    // Without the server a repair can still be made, and is sent later.
+    ann.write("release/settings", "server http://127.0.0.1:9\nwait 2s\n");
+    ann.write("app.drip", &script(3));
+    let text = ann.good("release app.drip AndroidManifest.xml");
+    assert!(text.contains("Nobody else's releases were looked for on the server: http://127.0.0.1:9 can't be reached: "), "{text}");
+    assert!(ann.bad(SEND).contains("can't be reached"));
+    ann.write("release/settings", &format!("server {}\n", place.address()));
+    let text = ann.good(SEND);
+    assert!(text.ends_with("Sent release 3, version 1.2\n"), "{text}");
+    assert_eq!(place.phones(&ann, "main", "list"), Some(3));
+    for (line, why) in [
+        ("server http://a.com", "`server` is an address such as"),
+        ("color red", "There is no setting `color red`"),
+        ("wait 5", "`wait` is a time"),
+    ] {
+        ann.write("release/settings", line);
+        assert!(ann.bad(SEND).contains(why));
+    }
+}

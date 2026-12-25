@@ -1,0 +1,17 @@
+[package]
+name = "drip-server"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+drip-engine = { path = "../drip-engine" }
+drip-release = { path = "../drip-release" }
+
+[dev-dependencies]
+drip-code = { path = "../drip-code" }
+drip-fuzz = { path = "../drip-fuzz" }

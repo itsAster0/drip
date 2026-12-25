@@ -1,13 +1,14 @@
 //! `drip rollback`: a new release with the code of an older one. drip-release decides what goes to whom, and what that does to saved
 //! values. This names the releases, asks and keeps the files: "Going back" in `docs/release.md`.
 
-use crate::others;
+use crate::channel;
 use crate::release::{
-    Asked, Kept, Result, asked, folder_of, has_languages, no_key, now, one, read, say,
+    Asked, Kept, Result, asked, folder_of, has_languages, no_key, note, now, one, read, say, serve,
 };
+use crate::send::{self, make_waiting};
 use drip_compiler::Lines;
 use drip_engine::release::{List, file_path};
-use drip_release::{Back, Before, Keys, Manifest, Release, Sent, Way, back};
+use drip_release::{Back, Before, Keys, Manifest, Release, Sent, Way, back, when};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{IsTerminal, Write, stdin, stdout};
@@ -32,11 +33,13 @@ fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let texts = languages(project);
     has_languages(&asked.about, texts.iter().map(String::as_str))?;
-    others::look(project)?;
-    let kept = Kept::read(&project.join("release"))?;
+    let command = format!("{file} {}", manifest_path.display());
+    let (kept, online) = send::begin(project, &manifest.app, &command, asked.send, None)?;
+    let send = online.as_ref().filter(|_| asked.send);
     let history = &kept.history;
-    let to = history.find(asked.to.as_deref().unwrap_or("@-1"));
-    let to = history.code_of(to.map_err(one)?);
+    let state = online.as_ref().and_then(|it| it.book.as_ref());
+    let to = asked.to.as_deref().unwrap_or("@-1");
+    let to = history.code_of(channel::find(to, history, state.map(|it| &it.state))?);
     let last = history.last().expect("one was found");
     if history.code_of(last) == to {
         return Err(one(format!(
@@ -94,22 +97,28 @@ fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
         said += &format!("Files that are as they were then: {}\n", files.join(", "));
     }
     said += &plan.to_string();
-    said +=
-        "The files of the app stay as they are here, so repair them before the next `drip release`";
+    said += "The files of the app stay as they are here, so repair them before the next `drip release`\n";
+    if let Some(online) = send {
+        said += &online.will(Some((plan.plan.number, Some(to), true)))?;
+    }
     if asked.tries {
-        said += "\nThis was only a try: nothing is signed or written\n";
+        said += "This was only a try: nothing is signed or written\n";
         if !keys.has_first() {
             said += &no_key(file);
         }
         return Ok(said);
     }
-    println!("{said}");
+    println!("{}", said.trim_end());
     if !asked.yes {
-        ask()?;
+        ask("Go back?")?;
     }
 
     let signed = plan.plan.sign(&keys, &kept.builds).map_err(one)?;
-    let said = kept.serve(&air, &signed, key.turn..key.turn + 1)?;
+    let folder = match send {
+        Some(_) => make_waiting(project)?,
+        None => project.join("release"),
+    };
+    let mut said = serve(&folder, &air, &signed, key.turn..key.turn + 1)?;
     let sent = Sent {
         version: plan.plan.version.clone(),
         back_to: Some(to),
@@ -117,22 +126,30 @@ fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
     // A bug in the old code has the lines that it had.
     let lines = plan.changes.values().map(|(_, then)| then);
     let lines: Vec<&List> = lines.collect();
-    kept.note(&sent, &air, |module| {
+    note(&folder, &sent, &air, |module| {
         let from = lines
             .iter()
             .find(|it| it.files.iter().any(|it| it.name == *module))?;
         fs::read(kept.lines_of(from)).ok()
     })?;
+    match send {
+        Some(online) => said = online.send(project, &kept, &key, None)?,
+        None if online.is_some() => {
+            said += "It isn't on the server. `drip release .. --send` sends it\n";
+        }
+        None => {}
+    }
     Ok(said)
 }
 
-fn ask() -> Result<()> {
+/// Waits for a yes, after everything that will happen was said.
+pub fn ask(question: &str) -> Result<()> {
     if !stdin().is_terminal() {
         return Err(one(
             "Nothing was done, because nobody is here to say yes\n  Fix: add `--yes`".into(),
         ));
     }
-    print!("Go back? Type `yes`: ");
+    print!("{question} Type `yes`: ");
     let _ = stdout().flush();
     let mut answer = String::new();
     let _ = stdin().read_line(&mut answer);
@@ -184,26 +201,6 @@ fn changed(kept: &Kept, plan: &Back) -> Vec<String> {
     all.into_iter().collect()
 }
 
-/// `2026-12-24 09:30 UTC`, from seconds since 1970. Two releases of one day have to look different.
-fn when(seconds: u64) -> String {
-    let (days, rest) = (seconds / 86_400, seconds % 86_400);
-    // Counted from 1 March of the year 0, so that a leap day is the last of its year. 400 years always have the same days.
-    let days = days + 719_468;
-    let (ages, day) = (days / 146_097, days % 146_097);
-    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let day = day - (153 * month + 2) / 5 + 1;
-    let (month, next) = if month < 10 {
-        (month + 3, 0)
-    } else {
-        (month - 9, 1)
-    };
-    let year = ages * 400 + year + next;
-    let (hour, minute) = (rest / 3_600, rest % 3_600 / 60);
-    format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
-}
-
 /// The file with the lines of a release that is given by its name, such as `@-1`, for `drip bug`.
 pub fn lines_of(name: &str) -> Result<PathBuf, String> {
     let folder = Path::new("release");
@@ -213,7 +210,9 @@ pub fn lines_of(name: &str) -> Result<PathBuf, String> {
         ));
     }
     let kept = Kept::read(folder).map_err(|all| all.join("\n"))?;
-    let number = kept.history.find(name)?;
+    let state = channel::state_for(name, Path::new(""), &kept).map_err(|all| all.join("\n"))?;
+    let number =
+        channel::find(name, &kept.history, state.as_ref()).map_err(|all| all.join("\n"))?;
     let lists = kept.sent.iter().filter(|it| it.number == number);
     let files: Vec<PathBuf> = lists
         .map(|it| kept.lines_of(it))
@@ -236,24 +235,4 @@ pub fn lines_of(name: &str) -> Result<PathBuf, String> {
         "Release {number} isn't the same for all app builds. Give the file with the short name that the phone tells:\n{}",
         files.join("\n")
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_date_is_right_around_leap_days() {
-        for (seconds, shown) in [
-            (0, "1970-01-01 00:00 UTC"),
-            (951_782_399, "2000-02-28 23:59 UTC"),
-            (951_782_400, "2000-02-29 00:00 UTC"),
-            (951_868_800, "2000-03-01 00:00 UTC"),
-            (1_704_067_199, "2023-12-31 23:59 UTC"),
-            (1_798_212_600, "2026-12-25 15:30 UTC"),
-            (4_107_542_400, "2100-03-01 00:00 UTC"),
-        ] {
-            assert_eq!(when(seconds), shown);
-        }
-    }
 }

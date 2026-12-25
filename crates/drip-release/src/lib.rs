@@ -9,6 +9,7 @@ mod manifest;
 mod message;
 mod plugin;
 mod sign;
+mod slip;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +26,10 @@ pub use back::{Back, Before, History, Sent, back};
 pub use manifest::{Manifest, covers, line_for};
 pub use plugin::{Permission, Plugin, asks_user};
 pub use sign::{Keys, verify};
+pub use slip::{
+    Air, Known, Listed, MAX_SLIP, Refused, Slip, Took, Went, called, permission, signed_by, take,
+    went_by_air,
+};
 
 /// What an app build brings from the store.
 #[derive(Clone, Debug)]
@@ -287,6 +292,26 @@ fn runs<'a>(build: &'a Build, past: &'a [List]) -> &'a List {
     let sent = sent.max_by_key(|list| list.number);
     sent.filter(|sent| sent.number > inside.number)
         .unwrap_or(inside)
+}
+
+/// `2026-12-24 09:30 UTC`, from seconds since 1970. Two releases of one day have to look different.
+pub fn when(seconds: u64) -> String {
+    let (days, rest) = (seconds / 86_400, seconds % 86_400);
+    // Counted from 1 March of the year 0, so that a leap day is the last of its year. 400 years always have the same days.
+    let days = days + 719_468;
+    let (ages, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let (month, next) = if month < 10 {
+        (month + 3, 0)
+    } else {
+        (month - 9, 1)
+    };
+    let year = ages * 400 + year + next;
+    let (hour, minute) = (rest / 3_600, rest % 3_600 / 60);
+    format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
 }
 
 /// The builds that get the same release, by their short name.

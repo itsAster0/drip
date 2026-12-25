@@ -7,5 +7,5 @@ idiomatic_version_file_enable_tools = ["rust"]
 _.path = ["{{config_root}}/target/release"]
 
 [tasks.build]
-description = "Build the command drip"
-run = "cargo build --release --locked -p drip"
+description = "Build the commands drip and drip-server"
+run = "cargo build --release --locked -p drip -p drip-server"

@@ -2,6 +2,7 @@
 
 mod app;
 mod built;
+mod channel;
 mod costs;
 mod explain;
 mod guide;
@@ -18,6 +19,9 @@ mod replay;
 mod rollback;
 mod run;
 mod seen;
+mod send;
+mod server;
+mod sync;
 mod targets;
 mod texts;
 
@@ -48,14 +52,19 @@ drip lsp                                   Answers an editor over standard input
 drip docs <file, plugin or name> [--json]  What a file offers to others, such as `drip docs http`, or the language under a name such as `Error`
 drip expand <file> [function]              What was made for the types of an app, such as `'json.decode<Mark>'`
                                            or the `outing` of `use form.of(Outing) as outing`
-drip release <app.drip> <manifest> [--try] [--weight usual|important|urgent] [--note <text>] [--note-in <lang> <text>]
+drip release <app.drip> <manifest> [--send] [--try] [--weight usual|important|urgent] [--note <text>] [--note-in <lang> <text>]
                                            Makes an update for each app build in use, or says why the store is needed.
-                                           Stops when git has a release of somebody else that isn't here yet.
+                                           Stops when git or the server has a release of somebody else that isn't here yet.
+                                           With --send it says where it goes, asks, and brings it to the server in `release/settings`.
                                            With --try it says the same, needs no key and writes nothing.
                                            After a change of the first key, the file of the second one follows
-drip rollback <app.drip> <manifest> [--to <release>] [--yes] [--try] [--weight ..] [--note ..] [--note-in ..]
+drip rollback <app.drip> <manifest> [--to <release>] [--send] [--yes] [--try] [--weight ..] [--note ..] [--note-in ..]
                                            Makes a new release with the code of an older one: `@-1`, or what --to names. It says what that
                                            changes for people and asks first. With --yes it doesn't ask, and with --try it writes nothing
+drip sync <app.drip> <manifest>            Gets the releases that are on the server and not here, and checks them. Gives the server what it has lost
+drip channel <app.drip> [<channel> [<release>] [--share '10, 50 after 6h'] [--stop] [--new] [--add]] [--yes]
+                                           Shows what each channel gives to phones, or changes one: gives it a release such as `beta@`, sends
+                                           that to more phones, stops it, or lets new releases go there. It says what will happen and asks first
 drip built <app.drip> <manifest> <files>   Says whether the finished app is the one that its list promises. The files are each `libdrip.so`
                                            and `classes.dex` that goes into it
 drip keys <app.drip>                       Makes the keys that sign releases
@@ -73,6 +82,7 @@ fn main() -> ExitCode {
     let own = match command {
         "release" => Some(release::command(rest)),
         "rollback" => Some(rollback::command(rest)),
+        "channel" => Some(channel::command(rest)),
         _ => None,
     };
     if let Some(done) = own {
@@ -123,6 +133,7 @@ fn main() -> ExitCode {
         ("built", [file, manifest, files @ ..]) => Some(built::built(file, manifest, files)),
         ("lsp", []) => Some(lsp::serve()),
         ("keys", [file]) => Some(release::keys(file)),
+        ("sync", [file, manifest]) => Some(sync::command(file, manifest)),
         ("run", [file]) => Some(run::run(file)),
         ("show", [file]) => Some(run::show(file, None)),
         ("show", [file, test]) => Some(run::show(file, Some(test))),

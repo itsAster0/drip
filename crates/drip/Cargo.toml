@@ -16,6 +16,8 @@ drip-compiler = { path = "../drip-compiler" }
 drip-engine = { path = "../drip-engine" }
 drip-vm = { path = "../drip-vm", features = ["profile"] }
 drip-release = { path = "../drip-release" }
+# Reads what the server keeps with the code that wrote it.
+drip-server = { path = "../drip-server" }
 
 [build-dependencies]
 drip-engine = { path = "../drip-engine" }
