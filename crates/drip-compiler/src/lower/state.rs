@@ -1574,27 +1574,27 @@ impl<'t> Lower<'t> {
         let mut from = self.is_there(&answer, &Type::maybe(ty.clone()), there, missing);
         self.begin(there);
         from.extend(&inputs);
+        let mut number = vec![];
         if !told {
             // An answer is always a pause here too, so that a test finds what goes wrong when something else runs meanwhile.
-            let mut with = self.read_state(&Hidden::Late(asked.clone()), None);
-            with.extend(shown.clone());
-            self.ask(name.clone(), with, &Type::Nil);
+            number = self.ask_test(asked, &name, &shown);
         }
         let at = self.types.function(&ty);
         let slots = self.call_value_of(at, from, result);
+        self.tell_came(asked, &name, number, &slots);
         self.give(slots);
 
         self.begin(missing);
         match asked {
             Asked::Effect(id, at) if self.app.stand_in(*id, *at).is_some() => {
                 let part = self.app.stand_in(*id, *at).expect("it's there");
+                let mut number = vec![];
                 if !told {
-                    let mut with = self.read_state(&Hidden::Late(asked.clone()), None);
-                    with.extend(shown);
-                    self.ask(name, with, &Type::Nil);
+                    number = self.ask_test(asked, &name, &shown);
                 }
                 let function = self.function(Key::Decl(part, [].into()));
                 let slots = self.call_function(function, inputs, result);
+                self.tell_came(asked, &name, number, &slots);
                 self.give(slots);
             }
             Asked::Effect(..) => match &*self.asked_name(asked) {
@@ -1631,6 +1631,46 @@ impl<'t> Lower<'t> {
         }
     }
 
+    /// Waits for the time of an answer. In an app that is looked into, whoever runs the test gives a number for [`tell_came`](Self::tell_came).
+    fn ask_test(&mut self, asked: &Asked, name: &str, shown: &[Slot]) -> Vec<Slot> {
+        let mut with = self.read_state(&Hidden::Late(asked.clone()), None);
+        with.extend(shown);
+        let gives = match self.app.looked_into {
+            true => Type::Int,
+            false => Type::Nil,
+        };
+        self.ask(name.into(), with, &gives)
+    }
+
+    /// Tells what an answer gave, for `drip look`.
+    fn tell_came(&mut self, asked: &Asked, name: &str, number: Vec<Slot>, slots: &[Slot]) {
+        if number.is_empty() || !self.app.looked_into {
+            return;
+        }
+        let gives = Some(self.exact_result(asked)).filter(|ty| self.types.is_whole(ty));
+        let mut from = number;
+        if gives.is_some() {
+            from.extend(slots);
+        }
+        let answer = self.answers.get_mut(name).expect("it was just asked");
+        answer.gives = gives;
+        let name = drip_code::needs::TELL.to_string() + crate::CAME + name;
+        self.tell(name, from, vec![]);
+    }
+
+    /// What it gives, as it's declared: that says what is private.
+    fn exact_result(&self, asked: &Asked) -> Type {
+        match asked {
+            Asked::Effect(id, at) => self.effect_parts(*id, *at).1.clone(),
+            Asked::Decl(id, of) => match &self.app.decls[*id].kind {
+                DeclKind::Fn(function) | DeclKind::Screen(function) => {
+                    function.result.fill(*id, of)
+                }
+                _ => Type::Nil,
+            },
+        }
+    }
+
     /// The name by which a test tells that this was asked for, and the inputs that go with it.
     fn told_of(&mut self, asked: &Asked, inputs: &[Slot]) -> (String, Vec<Slot>) {
         let app = self.app;
@@ -1650,7 +1690,9 @@ impl<'t> Lower<'t> {
         for ty in types {
             let stored = self.types.stored(&ty);
             let slots = self.types.slots(&stored).len();
-            if self.types.is_plain(&ty, records) {
+            // For somebody who looks into the app, a record is there without its private fields.
+            let whole = self.app.looked_into && records && !matches!(ty, Type::Private(_));
+            if self.types.is_plain(&ty, records) || whole && self.types.is_whole(&ty) {
                 given.extend(&inputs[from..from + slots]);
                 told.push(Ok(ty));
             } else {
@@ -1666,6 +1708,7 @@ impl<'t> Lower<'t> {
         let answer = Answer {
             name: shown,
             inputs: told,
+            gives: None,
         };
         self.answers.insert(name.clone(), answer);
         (name, given)

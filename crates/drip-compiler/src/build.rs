@@ -485,7 +485,7 @@ pub struct Ask {
     pub place: Place,
 }
 
-impl Built<'_> {
+impl<'t> Built<'t> {
     /// Everything that the module asks for, in the order of its functions.
     pub fn asks(&self) -> Vec<Ask> {
         let decls = self.app.decls.iter().enumerate();
@@ -620,6 +620,11 @@ impl Built<'_> {
     pub fn drawn(&self, site: i64) -> Option<(Place, bool)> {
         let drawn = self.made.drawn.get(&site)?;
         Some((drawn.place, drawn.private))
+    }
+
+    /// The app that it was built from.
+    pub fn typed(&self) -> &'t App {
+        self.app
     }
 
     /// Why the code ended with [`drip_code::Bug::Stop`].

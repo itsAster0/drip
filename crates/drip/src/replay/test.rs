@@ -3,8 +3,9 @@
 use super::read::{Recording, saved, values};
 use super::{Went, What, by_of, short};
 use crate::app::App as Files;
+use crate::live::whole;
 use drip_android::replay::values::Kinds;
-use drip_code::border::{Kept, Value};
+use drip_code::border::Value;
 use drip_code::needs::without_hosts;
 use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Built, duration, format, quoted, read_once, tree::ItemKind};
@@ -295,27 +296,4 @@ impl Test<'_, '_> {
 
 fn write_to(text: &str, by: &str) -> String {
     format!("write({}{})", quoted(text), by_of(by))
-}
-
-/// The values with their records in them. Nothing when one leads to itself, which no source can say.
-fn whole(kept: &Kept) -> Option<Vec<Value>> {
-    fn one(kept: &Kept, value: &Value, depth: usize) -> Option<Value> {
-        if depth > 100 {
-            return None;
-        }
-        let all = |items: &[Value]| -> Option<Vec<Value>> {
-            items.iter().map(|it| one(kept, it, depth + 1)).collect()
-        };
-        Some(match value {
-            Value::Kept(at) => Value::Record(all(kept.rows.get(*at as usize)?)?),
-            Value::Record(fields) => Value::Record(all(fields)?),
-            Value::List(items) => Value::List(all(items)?),
-            Value::Map(entries) => {
-                let (names, values): (Vec<Value>, Vec<Value>) = entries.iter().cloned().unzip();
-                Value::Map(names.into_iter().zip(all(&values)?).collect())
-            }
-            value => value.clone(),
-        })
-    }
-    kept.values.iter().map(|it| one(kept, it, 0)).collect()
 }

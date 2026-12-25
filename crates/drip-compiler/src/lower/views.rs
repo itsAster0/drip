@@ -61,6 +61,11 @@ pub(super) fn drawn(app: &App, id: Id) -> Option<&Function> {
     }
 }
 
+/// Whether nobody may see this value in a file. One can have a private type only because of what is around it.
+fn is_private(app: &App, file: usize, value: &Expr) -> bool {
+    matches!(value.ty, Type::Private(_)) && !app.plain.contains(&(file, value.span))
+}
+
 impl<'t> Lower<'t> {
     /// What a screen or view needs a kind of scope for.
     fn has_state(&self, id: Id) -> bool {
@@ -299,10 +304,7 @@ impl<'t> Lower<'t> {
                     };
                     let count = counts.entry(name.clone()).or_default();
                     *count += 1;
-                    let is_private = |it: &Expr| {
-                        let plain = self.app.plain.contains(&(file, it.span));
-                        matches!(it.ty, Type::Private(_)) && !plain
-                    };
+                    let is_private = |it: &Expr| is_private(self.app, file, it);
                     let mut private = call.inputs.iter().flatten().any(is_private);
                     if matches!(call.to, Target::Decl(id) if self.is_language(id, "paragraph")) {
                         // Its pieces are one text.
@@ -441,7 +443,10 @@ impl<'t> Lower<'t> {
                 starts.push(self.call_start(ty));
             }
             values.push(match call.inputs.get(at) {
-                Some(Some(value)) => self.expr_as(value, ty),
+                Some(Some(value)) => {
+                    let slots = self.expr_as(value, ty);
+                    self.veiled(value, slots)
+                }
                 _ => match function.inputs[at].default.get() {
                     Some(body) => self.default(body, id, &of, ty),
                     None => self.zeros(ty),
@@ -553,6 +558,15 @@ impl<'t> Lower<'t> {
             _ => {}
         }
         self.tell("draw.end", vec![], vec![]);
+    }
+
+    /// A private text goes to the screen with a mark, when somebody looks into the app. Only the value of a `text` and of an `input` can be one.
+    fn veiled(&mut self, value: &Expr, slots: Vec<Slot>) -> Vec<Slot> {
+        if !self.app.looked_into || !is_private(self.app, self.f.code.file, value) {
+            return slots;
+        }
+        let veil = self.text_of(&crate::VEIL.to_string());
+        vec![self.act(Op::Join, Raw::Text, &[veil, slots[0]])]
     }
 
     /// `page(source) { value => .. }` is a choice right here: its body when there is something, and otherwise one of the views that the

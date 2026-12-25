@@ -9,6 +9,7 @@ mod guide;
 mod json;
 mod lists;
 mod live;
+mod look;
 mod lsp;
 mod maker;
 mod native;
@@ -39,6 +40,9 @@ drip run <file>                            Calls the `main` of a file and prints
 drip test <files>                          Runs the tests of files
 drip show <file> [test]                    Shows the screen of an app as text: what its `main` opens, or what a test has open at its end.
                                            A part of the test's name is enough
+drip look network|screen|theme <file> [test] [--from <recording> [--step <n>]] [--set <name>=<value>] [--long <n>] [--json]
+                                           Looks into a running app: what it asked for and what came back, why a part of the screen can't be seen
+                                           and what was drawn again, or who says what a colour is. With --from it's a recording of `Replay`
 drip profile <file> [test]                 Says what each step of a test takes, what it draws and fetches and why, and what each line takes
 drip build <file> <module> [--target <t>]  Makes the module of an app, to try it on a phone. With --target only for one target
 drip native <file> <folder> [manifest]     Writes the types and interfaces for the native code of an app's plugins, and its manifest with theirs
@@ -83,6 +87,7 @@ fn main() -> ExitCode {
         "release" => Some(release::command(rest)),
         "rollback" => Some(rollback::command(rest)),
         "channel" => Some(channel::command(rest)),
+        "look" => Some(look::command(rest)),
         _ => None,
     };
     if let Some(done) = own {

@@ -3,7 +3,7 @@
 use crate::app::{App, load};
 use crate::costs;
 use crate::count;
-use crate::live::{self, MadeUp, Outcome, Time};
+use crate::live::{self, AtEnd, MadeUp, Outcome, Time};
 use crate::native::unanswered;
 use crate::needs;
 use crate::rollback::lines_of;
@@ -284,14 +284,23 @@ fn test_named(app: &App, typed: &typed::App, name: &str) -> Result<Id, String> {
 fn one(
     file: &String,
     test: Option<&String>,
+    looked_into: bool,
     then: impl FnOnce(&App, &mut Built, (Id, &str), Want) -> bool,
 ) -> bool {
-    let Some(app) = &only(file) else {
+    only(file).is_some_and(|app| one_of(&app, test, looked_into, then))
+}
+
+/// The same for an app that is read already. With `looked_into`, nothing says how long a private text is.
+pub fn one_of(
+    app: &App,
+    test: Option<&String>,
+    looked_into: bool,
+    then: impl FnOnce(&App, &mut Built, (Id, &str), Want) -> bool,
+) -> bool {
+    let Some(mut typed) = checked(app) else {
         return false;
     };
-    let Some(typed) = checked(app) else {
-        return false;
-    };
+    typed.looked_into = looked_into;
     let id = match test {
         Some(name) => test_named(app, &typed, name),
         None => main_of(app, &typed).map_err(|why| why + ". Or add the name of a test"),
@@ -324,7 +333,7 @@ fn one(
 
 /// `drip show app.drip`: the screen that an app opens, or the one at the end of a test.
 pub fn show(file: &String, test: Option<&String>) -> bool {
-    one(file, test, |app, built, id, want| {
+    one(file, test, true, |app, built, id, want| {
         let (outcome, seen) = run_one(built, 0, want, false);
         let stopped = want == Want::Start && matches!(outcome, Outcome::Stopped);
         let good = stopped || show_wrong(app, built, id, outcome, &seen);
@@ -343,7 +352,7 @@ const LONG: Duration = Duration::from_secs(1);
 
 /// `drip profile app.drip`: what each step of a test took and what it drew, and what each line took.
 pub fn profile(file: &String, test: Option<&String>) -> bool {
-    one(file, test, |app, built, id, want| {
+    one(file, test, false, |app, built, id, want| {
         // Asking for the time at each instruction makes all else slow, so the steps are measured without it.
         let run = |built: &Built, each| {
             drip_vm::profile::start(each);
@@ -398,12 +407,35 @@ fn run_one(built: &Built, at: usize, want: Want, costs: bool) -> (Outcome, Seen)
         LIMITS,
         &mut time,
         &mut seen,
+        None,
+    );
+    (outcome, seen)
+}
+
+/// Runs the start of an app or a test for somebody who looks into it.
+pub fn run_looked(built: &Built, want: Want, end: AtEnd) -> (Outcome, Seen) {
+    drip_vm::profile::start(false);
+    let mut seen = Seen {
+        want,
+        looks: true,
+        costs: Some(vec![]),
+        ..Seen::default()
+    };
+    let run = &built.runs[0];
+    let outcome = live::run_test(
+        &built.module,
+        &run.earlier,
+        &run.start,
+        LIMITS,
+        &mut MadeUp { left: PAUSES },
+        &mut seen,
+        end,
     );
     (outcome, seen)
 }
 
 /// Says why a test failed, and gives whether it passed.
-fn show_wrong(
+pub fn show_wrong(
     app: &App,
     built: &mut Built,
     (id, name): (Id, &str),

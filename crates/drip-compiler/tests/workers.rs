@@ -64,6 +64,7 @@ fn run_tests(code: &str, extras: &[(&str, &str, bool)]) -> Vec<(String, Outcome)
             LIMITS,
             &mut MadeUp { left: 100_000 },
             &mut Seen::default(),
+            None,
         );
         out.push((name, outcome));
     }

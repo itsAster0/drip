@@ -4,7 +4,8 @@ mod read;
 mod test;
 
 use crate::app::App as Files;
-use crate::live::show;
+use crate::live::{Asker, KEPT, fetches, show, told, whole, why_drawn};
+use crate::look::{Sight, wanted};
 use crate::native::can;
 use crate::run::{built_for_phone, only, typed_for_phone};
 use crate::seen;
@@ -15,15 +16,18 @@ use drip_android::replay::{EVENTS, Recorder, Replays};
 use drip_android::values::{Job, News, Say};
 use drip_code::Bug;
 use drip_code::border::Value;
+use drip_code::needs::without_hosts;
+use drip_compiler::typed::App as Typed;
 use drip_compiler::{Built, quoted};
 use drip_engine::layout::{Id, Measure, WINDOW};
-use drip_engine::live::Way;
+use drip_engine::live::{Watch, Way};
 use drip_engine::release::sha256;
 use drip_engine::saved::{Pretend, Reads, Saved, ToyVault};
 use drip_engine::values::put_all;
-use drip_engine::window::{Letters, Seen, Window};
+use drip_engine::window::{Asked, Came, Cost, Letters, Seen, Window};
 use drip_vm::{Failure, Place};
 use read::{Recording, count, read, saved, typed, values};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::time::Duration;
 
@@ -114,6 +118,73 @@ pub fn replay(file: &str, app: &String, until: Option<usize>, as_test: bool) -> 
     true
 }
 
+/// What `drip look` shows: the app with its types, as it was built, what happened, what is there at the end, and what is wrong.
+pub type Shows<'a> =
+    &'a mut dyn FnMut(&Typed, &mut Built, Seen, Option<Sight>, Option<String>) -> bool;
+
+/// Goes through a recording for `drip look`, up to a step or to its end.
+pub fn look(file: &str, app: &Files, until: Option<usize>, shows: Shows) -> bool {
+    let read = std::fs::read_to_string(file).map_err(|error| error.to_string());
+    let recording = match read.and_then(|text| read::read(&text)) {
+        Ok(recording) => recording,
+        Err(why) => {
+            eprintln!("{file}: {why}");
+            return false;
+        }
+    };
+    let steps: usize = recording.rounds.iter().map(|it| it.steps.len()).sum();
+    if until.is_some_and(|it| it == 0 || it > steps) {
+        eprintln!("{file}: It has the steps 1 to {steps}");
+        return false;
+    }
+    let Some((mut typed, main)) = typed_for_phone(app) else {
+        return false;
+    };
+    // The same module as on the phone says whether it is that one.
+    let sha = {
+        let has = |of, part| can(&typed, of, part);
+        let Some(built) = built_for_phone(app, &typed, main, &has) else {
+            return false;
+        };
+        sha256(&drip_code::encode(&built.module)).to_string()
+    };
+    typed.looked_into = true;
+    let has = |of, part| can(&typed, of, part);
+    let Some(mut built) = built_for_phone(app, &typed, main, &has) else {
+        return false;
+    };
+    let mut run = match Run::new(app, &built, &recording) {
+        Ok(run) => run,
+        Err(why) => {
+            eprintln!("{file}: {why}");
+            return false;
+        }
+    };
+    run.is_same = sha == recording.module;
+    run.screen.heard = Some(vec![]);
+    run.notes = Some(Notes {
+        asked: vec![],
+        open: HashMap::new(),
+        steps: vec![],
+        fetches: fetches(&built.module),
+        now: Duration::ZERO,
+        answered: 0,
+    });
+    run.app.live().views.watch = Some(Watch::default());
+    run.goes(&recording, until);
+    let mut seen = run.sees();
+    if let Some(notes) = run.notes.take() {
+        (seen.asked, seen.costs) = (notes.asked, Some(notes.steps));
+    }
+    let sight = Sight::of(run.app.live(), &run.screen.window, &wanted(&typed));
+    let differs = run.differs.take().map(|(number, why)| {
+        format!("From step {number} on it isn't the same as on the phone: {why}")
+    });
+    let wrong = run.ends.take().or(differs);
+    drop(run);
+    shows(&typed, &mut built, seen, Some(sight), wrong)
+}
+
 /// What became of a step.
 struct Went {
     number: usize,
@@ -158,6 +229,14 @@ enum What {
 #[derive(Default)]
 struct Screen {
     window: Window,
+    /// What the app asked for since somebody last looked. Only for `drip look`.
+    heard: Option<Vec<Heard>>,
+}
+
+enum Heard {
+    Call(u64, String, Vec<Value>),
+    Tell(String, Vec<Value>),
+    Cancel(u64),
 }
 
 impl Measure for Screen {
@@ -173,6 +252,20 @@ impl Phone for Screen {
     }
 
     fn say(&mut self, say: &Say) {
+        if let Some(heard) = &mut self.heard {
+            heard.extend(match say {
+                Say::Call {
+                    call,
+                    effect,
+                    inputs,
+                } => Some(Heard::Call(*call, effect.to_string(), inputs.to_vec())),
+                Say::Tell { effect, inputs } => {
+                    Some(Heard::Tell(effect.to_string(), inputs.to_vec()))
+                }
+                Say::Cancel { call } => Some(Heard::Cancel(*call)),
+                _ => None,
+            });
+        }
         if let Say::Renderer = say {
             self.window = Window {
                 height: self.window.height,
@@ -199,6 +292,20 @@ struct Run<'a> {
     differs: Option<(usize, String)>,
     /// Why the app ended.
     ends: Option<String>,
+    /// Only for `drip look`.
+    notes: Option<Notes>,
+}
+
+/// What `drip look` shows of a recording.
+struct Notes {
+    asked: Vec<Asked>,
+    /// The calls that wait, each with its place in `asked`.
+    open: HashMap<u64, usize>,
+    steps: Vec<Cost>,
+    fetches: HashMap<usize, String>,
+    /// The time of the step, and how many answers came.
+    now: Duration,
+    answered: usize,
 }
 
 /// Why a step can't be done.
@@ -268,6 +375,7 @@ impl<'a> Run<'a> {
             went: vec![],
             differs: None,
             ends: None,
+            notes: None,
         })
     }
 
@@ -276,6 +384,9 @@ impl<'a> Run<'a> {
         for (at, round) in recording.rounds.iter().enumerate() {
             let mut theirs = vec![];
             let from = self.went.len();
+            if let Some(notes) = &mut self.notes {
+                notes.now = Duration::from_millis(round.ms - recording.rounds[0].ms);
+            }
             if at > 0 {
                 self.app.at(now(round), &mut self.screen);
             }
@@ -287,6 +398,7 @@ impl<'a> Run<'a> {
                     Not::There(why) => format!("{why} (line {} of the file)", step.line),
                 });
                 let (did, random) = (self.did(), self.app.random());
+                self.note(Some(&says));
                 self.went.push(Went {
                     number: self.went.len() + 1,
                     ms: round.ms - recording.rounds[0].ms,
@@ -308,6 +420,7 @@ impl<'a> Run<'a> {
                 self.app.leaves(&mut self.screen);
             }
             let presented = self.app.present(&mut self.screen);
+            self.note(None);
             let (did, random) = (self.did(), self.app.random());
             let last = self.went.last_mut().expect("a round has a step");
             last.did.extend(did);
@@ -331,10 +444,90 @@ impl<'a> Run<'a> {
 
     /// What the app did since the last look, by its own recording.
     fn did(&mut self) -> Vec<String> {
-        let new = self.app.recorded(self.looked);
+        let new = self.app.recorded(self.looked).to_string();
         self.looked += new.len();
+        if self.notes.is_some() {
+            self.note_kept(&new);
+        }
         let did = new.lines().filter_map(|it| it.strip_prefix("> "));
         did.map(String::from).collect()
+    }
+
+    /// What the app read from the phone, as its own recording has it.
+    fn note_kept(&mut self, new: &str) {
+        let Some(notes) = &mut self.notes else { return };
+        for line in new.lines().filter_map(|it| it.strip_prefix("saved ")) {
+            let (name, text) = line.split_once(' ').unwrap_or((line, ""));
+            // What the engine keeps for a source has a name with a space in it, which is none here.
+            let Some((types, _)) = self.kinds.states.get(name) else {
+                continue;
+            };
+            if let Ok((Some(kept), _)) = saved(&self.kinds, types, text) {
+                notes.asked.push(Asked {
+                    gave: whole(&kept).unwrap_or_default(),
+                    ..told(KEPT.to_string() + name, &[], notes.now)
+                });
+            }
+        }
+    }
+
+    fn note_answer(&mut self, news: &News) {
+        let (Some(notes), News::Answer { call, results }) = (&mut self.notes, news) else {
+            return;
+        };
+        if let Some(at) = notes.open.remove(call) {
+            let asked = &mut notes.asked[at];
+            asked.came = Came::Answered(notes.now, notes.answered);
+            asked.gave.clone_from(results);
+            notes.answered += 1;
+        }
+    }
+
+    /// Notes what the app asked for and drew since the last time. A step has a name, and what is drawn after it belongs to it.
+    fn note(&mut self, step: Option<&str>) {
+        let Some(notes) = &mut self.notes else { return };
+        let heard = self.screen.heard.as_mut().map(std::mem::take);
+        let live = self.app.live();
+        for heard in heard.unwrap_or_default() {
+            match heard {
+                Heard::Call(call, name, inputs) => {
+                    let asker = Asker::of(live, call, &notes.fetches, &mut vec![]);
+                    notes.open.insert(call, notes.asked.len());
+                    notes.asked.push(Asked {
+                        came: Came::Not,
+                        places: asker.places,
+                        fetch: asker.fetch,
+                        ..told(without_hosts(&name).0, &inputs, notes.now)
+                    });
+                }
+                Heard::Tell(name, inputs) => {
+                    let name = without_hosts(&name).0;
+                    notes.asked.push(told(name, &inputs, notes.now));
+                }
+                Heard::Cancel(call) => {
+                    if let Some(at) = notes.open.remove(&call) {
+                        notes.asked[at].came = Came::Dropped(notes.now, None);
+                    }
+                }
+            }
+        }
+        if let Some(what) = step {
+            notes.steps.push(Cost {
+                what: what.into(),
+                time: Duration::ZERO,
+                script: Duration::ZERO,
+                layout: Duration::ZERO,
+                made: 0,
+                drawn: vec![],
+                fetched: vec![],
+            });
+        }
+        let watch = live.views.watch.as_mut();
+        let drawn = watch.map_or(vec![], |it| std::mem::take(&mut it.drawn));
+        let drawn = drawn.into_iter().map(|it| why_drawn(&live.vm, it.0, it.1));
+        if let Some(last) = notes.steps.last_mut() {
+            last.drawn.extend(drawn);
+        }
     }
 
     fn compare(&mut self, at: usize, theirs: &[String]) {
@@ -436,6 +629,7 @@ impl<'a> Run<'a> {
                             },
                             _ => What::Quiet,
                         };
+                        self.note_answer(&news);
                         self.app.hear(news, &mut self.screen);
                         (what, says, (hidden > 0).then_some(Not::Hidden))
                     }

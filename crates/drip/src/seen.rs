@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use drip_compiler::{Built, Half, Looked, duration, place, quoted};
-use drip_engine::window::{Came, PHONES, Seen, Text};
+use drip_engine::window::{Came, PHONES, Part, Seen, Text};
 use std::time::Duration;
 
 /// More texts than this at once help nobody.
@@ -58,6 +58,37 @@ fn lines<'a>(app: &App, built: &Built, texts: &'a [Text]) -> Vec<Line<'a>> {
     texts.iter().map(line).collect()
 }
 
+/// A part as a line has it.
+pub struct Told {
+    /// The line that drew it.
+    pub from: String,
+    /// What it is with what it shows, and then its states. Nothing private is in there.
+    pub what: Vec<String>,
+}
+
+pub fn told(app: &App, built: &Built, (part, own, of_text): &(Part, Vec<i64>, Vec<i64>)) -> Told {
+    let (from, mut private) = drawn(app, built, own);
+    let mut what = vec![part.kind.clone()];
+    let mut shown = "";
+    if let Some((_, text)) = &part.text {
+        private |= drawn(app, built, of_text).1;
+        shown = text;
+        what.push(if private {
+            "a private text".into()
+        } else {
+            quoted(text)
+        });
+    }
+    what.retain(|it| !it.is_empty());
+    let mut what = vec![what.join(" ")];
+    // A state can be a value, such as how far a slider is.
+    what.extend(part.states.iter().filter(|_| !private).cloned());
+    if !private && !part.says.is_empty() && part.says != shown {
+        what.push(format!("says {}", quoted(&part.says)));
+    }
+    Told { from, what }
+}
+
 /// The whole screen, for `drip show`: a line for each part, with where it comes from, its place and what it is.
 pub fn screen(app: &App, built: &Built, seen: &Seen) -> String {
     let mut out = String::new();
@@ -67,26 +98,9 @@ pub fn screen(app: &App, built: &Built, seen: &Seen) -> String {
         out += "The screen is empty\n";
     }
     let mut lines = vec![];
-    for (part, own, of_text) in &seen.parts {
-        let (from, mut private) = drawn(app, built, own);
-        let mut what = vec![part.kind.clone()];
-        let mut shown = "";
-        if let Some((_, text)) = &part.text {
-            private |= drawn(app, built, of_text).1;
-            shown = text;
-            what.push(if private {
-                "a private text".into()
-            } else {
-                quoted(text)
-            });
-        }
-        what.retain(|it| !it.is_empty());
-        let mut what = vec![what.join(" ")];
-        // A state can be a value, such as how far a slider is.
-        what.extend(part.states.iter().filter(|_| !private).cloned());
-        if !private && !part.says.is_empty() && part.says != shown {
-            what.push(format!("says {}", quoted(&part.says)));
-        }
+    for it in &seen.parts {
+        let Told { from, mut what } = told(app, built, it);
+        let part = &it.0;
         let [x, y, width, height] = part.place;
         if width == 0 || height == 0 {
             what.push("has no room".into());

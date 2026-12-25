@@ -109,6 +109,12 @@ pub struct Asked {
     /// The time in the test.
     pub at: Duration,
     pub came: Came,
+    /// Only for somebody who looks into the app, as the next two: the functions that wait for it and where in them, the innermost first.
+    pub places: Vec<(usize, usize)>,
+    /// The source that is fetched with it, and why it's fetched now.
+    pub fetch: Option<(String, String)>,
+    /// What it gave.
+    pub gave: Vec<Value>,
 }
 
 /// What became of it.
@@ -156,6 +162,8 @@ pub struct Seen {
     pub costs: Option<Vec<Cost>>,
     /// What the instruction of a function at a place took in all, and how often it ran.
     pub spent: Vec<(usize, usize, Duration, u64)>,
+    /// Somebody looks into the app, so `asked` has everything that it asked for or read from the phone.
+    pub looks: bool,
     /// The effects without an answer, for [`Want::Start`].
     pub waits: Vec<String>,
     /// Whether to look at the [`PHONES`] at the end, and what doesn't fit them.
@@ -172,6 +180,18 @@ pub struct Missed {
     pub among: Vec<Text>,
 }
 
+/// What a private text begins with in an app that somebody looks into. No text has it, because it stands for no letter.
+pub const VEIL: char = '\u{fdd0}';
+
+/// What stands for a private text. How long it is says nothing about it.
+fn seen(text: &str) -> &str {
+    if text.starts_with(VEIL) {
+        "private"
+    } else {
+        text
+    }
+}
+
 /// Letters of a fixed size. Lines break between words, and inside one that is too long.
 pub struct Letters;
 
@@ -181,24 +201,8 @@ impl Measure for Letters {
             return Vec::new();
         };
         let size = |(width, paragraph): &(i32, Paragraph)| {
-            let size = paragraph
-                .pieces
-                .iter()
-                .map(|it| it.style.size)
-                .fold(paragraph.style.size, f32::max);
-            let (letter, line) = ((size * LETTER).ceil() as i32, (size * LINE).ceil() as i32);
-            let fits = if *width < 0 {
-                usize::MAX
-            } else {
-                (*width / letter.max(1)).max(1) as usize
-            };
-            let text: String = paragraph.pieces.iter().map(|it| &*it.text).collect();
-            let (mut lines, mut widest) = (0, 0);
-            for text in text.split('\n') {
-                let (more, wide) = broken(text, fits);
-                lines += more;
-                widest = widest.max(wide);
-            }
+            let (letter, line) = letter_of(paragraph);
+            let (mut lines, widest) = lines_and_widest(paragraph, *width);
             if paragraph.lines > 0 {
                 lines = lines.min(i32::from(paragraph.lines));
             }
@@ -206,6 +210,35 @@ impl Measure for Letters {
         };
         write_answers(&questions.iter().map(size).collect::<Vec<_>>())
     }
+}
+
+/// How wide a letter of a text is, and how tall a line.
+fn letter_of(paragraph: &Paragraph) -> (i32, i32) {
+    let sizes = paragraph.pieces.iter().map(|it| it.style.size);
+    let size = sizes.fold(paragraph.style.size, f32::max);
+    ((size * LETTER).ceil() as i32, (size * LINE).ceil() as i32)
+}
+
+/// The lines of all of a text, and how many letters the longest has. Less than 0 is no limit for the width.
+fn lines_and_widest(paragraph: &Paragraph, width: i32) -> (i32, usize) {
+    let fits = if width < 0 {
+        usize::MAX
+    } else {
+        (width / letter_of(paragraph).0.max(1)).max(1) as usize
+    };
+    let text: String = paragraph.pieces.iter().map(|it| seen(&it.text)).collect();
+    let (mut lines, mut widest) = (0, 0);
+    for text in text.split('\n') {
+        let (more, wide) = broken(text, fits);
+        lines += more;
+        widest = widest.max(wide);
+    }
+    (lines, widest)
+}
+
+/// How many lines all of a text takes at this width, also when it may only have fewer.
+pub fn lines_of(paragraph: &Paragraph, width: i32) -> i32 {
+    lines_and_widest(paragraph, width).0
 }
 
 /// How many lines a text takes when so many letters fit in one, and how many letters the longest has.
@@ -771,11 +804,14 @@ fn part(node: &Shown) -> Option<(String, Vec<String>)> {
 
 /// What someone can read there. A password can't be read, but its hint can.
 fn text(node: &Shown) -> Option<String> {
+    let bare = |text: &str| text.strip_prefix(VEIL).unwrap_or(text).to_string();
     match node.content.as_ref()? {
-        Content::Text(paragraph) => Some(paragraph.pieces.iter().map(|it| &*it.text).collect()),
-        Content::Input(input) if input.value.is_empty() => Some(input.hint.clone()),
+        Content::Text(paragraph) => {
+            Some(paragraph.pieces.iter().map(|it| bare(&it.text)).collect())
+        }
+        Content::Input(input) if bare(&input.value).is_empty() => Some(input.hint.clone()),
         Content::Input(input) if input.is_hidden() => None,
-        Content::Input(input) => Some(input.value.clone()),
+        Content::Input(input) => Some(bare(&input.value)),
         _ => None,
     }
 }

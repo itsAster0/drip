@@ -64,6 +64,14 @@ pub const EVENT: &str = "event";
 /// One that nobody waits for has no time and is told.
 pub const ANSWERED: &str = "answered ";
 
+/// Before the name of what a test answered, in an app that is looked into. It's told, with the number that the question got as its
+/// answer, and then what [`Built::came`] shows.
+pub const CAME: &str = "came ";
+
+/// What a private text begins with on the screen of an app that is looked into. No text of an app has it, because it stands for no letter.
+/// What measures and shows texts knows by it that nobody may see this one, nor how long it is.
+pub const VEIL: char = '\u{fdd0}';
+
 /// Before the effect's event that a test makes happen. It waits like [`EVENT`].
 pub const HAPPEN: &str = "happen ";
 

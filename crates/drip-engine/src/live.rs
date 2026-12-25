@@ -1846,3 +1846,7 @@ fn forget(notes: &mut Notes, scope: u64, state: &State) {
         notes.forget(Cell::State { scope, value });
     }
 }
+
+// At the end, so that the lines before it keep their numbers, which are in the library of a phone.
+pub use looks::{Found, Looks, Placed};
+pub use views::Laid;
