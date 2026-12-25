@@ -66,8 +66,9 @@ pub(super) struct Scope<'a> {
 }
 
 fn number(key: &[u8], at: &mut usize) -> Option<usize> {
-    let bytes = key.get(*at..*at + 4)?;
-    *at += 4;
+    let end = at.checked_add(4)?;
+    let bytes = key.get(*at..end)?;
+    *at = end;
     Some(u32::from_le_bytes(bytes.try_into().ok()?) as usize)
 }
 
@@ -76,21 +77,23 @@ pub(super) fn scopes_in(key: &[u8]) -> Option<(Vec<Scope<'_>>, usize)> {
     let mut at = 0;
     let mut scopes = vec![];
     while key.get(at) == Some(&1) {
-        at += 1;
+        at = at.checked_add(1)?;
         let size = number(key, &mut at)?;
-        let name = key.get(at..at + size)?;
-        at += size;
+        let end = at.checked_add(size)?;
+        let name = key.get(at..end)?;
+        at = end;
         let start = at;
         let mut kinds = vec![];
         for _ in 0..number(key, &mut at)? {
             let kind = *key.get(at)?;
             kinds.push(kind);
-            at += 1;
-            at += match kind {
+            at = at.checked_add(1)?;
+            let step = match kind {
                 0 => 8,
                 1 => 1,
                 _ => number(key, &mut at)?,
             };
+            at = at.checked_add(step)?;
         }
         let key = key.get(start..at)?;
         scopes.push(Scope { name, key, kinds });
@@ -100,10 +103,10 @@ pub(super) fn scopes_in(key: &[u8]) -> Option<(Vec<Scope<'_>>, usize)> {
 
 fn parts_of(key: &[u8]) -> Option<Parts<'_>> {
     let (scopes, before) = scopes_in(key)?;
-    let mut at = before + 1;
+    let mut at = before.checked_add(1)?;
     let size = number(key, &mut at)?;
-    let name = key.get(at..at + size)?;
-    let end = at + size;
+    let end = at.checked_add(size)?;
+    let name = key.get(at..end)?;
     Some(Parts {
         scopes,
         before,
@@ -479,6 +482,34 @@ mod tests {
             assert!(steps > 1);
             drop(store);
             std::fs::remove_dir_all(&folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn lying_lengths_in_saved_keys_never_panic() {
+        let max = u32::MAX.to_le_bytes();
+        let bad_keys: Vec<Vec<u8>> = vec![
+            // Lying scope name length.
+            [&[1u8][..], &max].concat(),
+            // Lying scope key part count.
+            [&[1u8][..], &1u32.to_le_bytes(), b"S", &max].concat(),
+            // Lying text key part length.
+            [
+                &[1u8][..],
+                &1u32.to_le_bytes(),
+                b"S",
+                &1u32.to_le_bytes(),
+                &[2u8],
+                &max,
+            ]
+            .concat(),
+            // Lying state name length.
+            [&[0u8][..], &max].concat(),
+        ];
+        for key in bad_keys {
+            for cut in 0..=key.len() {
+                assert!(parts_of(&key[..cut]).is_none());
+            }
         }
     }
 }

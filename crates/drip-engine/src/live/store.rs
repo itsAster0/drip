@@ -539,8 +539,13 @@ impl Store {
             let there = !order.is_empty();
             // Its records are others than those in the file.
             let turned = self.turned.remove(&(scope, first));
-            let order = if turned { vec![] } else { order };
             let highest = order.iter().map(|entry| entry.0).max();
+            let order = if turned || highest == Some(u32::MAX) {
+                vec![]
+            } else {
+                order
+            };
+            let highest = (!order.is_empty()).then_some(highest).flatten();
             // What the user set is still theirs after a restart, and the file says which that is.
             let Found { path, name, .. } = self.found(scope, &known);
             let found = key_of(&path, &name);
