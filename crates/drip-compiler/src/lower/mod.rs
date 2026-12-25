@@ -485,7 +485,7 @@ pub(crate) fn lower<'t>(
         .iter()
         .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
     if lower.test {
-        lower.find_answered();
+        lower.find_answered(roots);
     }
     let mut ids: Vec<(FuncId, String)> = roots.iter().map(|&id| lower.root(id)).collect();
     if matches!(tells, Tells::All | Tells::Results) {
@@ -611,6 +611,7 @@ impl<'t> Lower<'t> {
             }
         }
         let error = names["Error"][0];
+        let screen = names.get("Screen").and_then(|it| it.first().copied());
         let code = Code {
             file: 0,
             owner: 0,
@@ -624,7 +625,7 @@ impl<'t> Lower<'t> {
             language,
             names,
             built,
-            types: Types::new(app, error),
+            types: Types::new(app, error, screen),
             known: HashMap::new(),
             versions: HashMap::new(),
             jobs: VecDeque::new(),

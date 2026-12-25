@@ -302,9 +302,11 @@ pub fn native(app: &App, effects: &[Id], views: &[Phone]) -> Result<Native, Vec<
     let is_error = |it: &Decl| it.file == language && it.name == "Error";
     let error = app.decls.iter().position(is_error);
     let error = error.expect("the language has it");
+    let is_screen = |it: &Decl| it.file == language && it.name == "Screen";
+    let screen = app.decls.iter().position(is_screen);
     let mut reads = Reads {
         app,
-        types: Types::new(app, error),
+        types: Types::new(app, error, screen),
         error,
         native: Native::default(),
         known: HashMap::new(),

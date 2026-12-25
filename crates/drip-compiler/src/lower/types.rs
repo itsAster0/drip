@@ -110,13 +110,11 @@ pub struct Types<'t> {
 }
 
 impl<'t> Types<'t> {
-    pub fn new(app: &'t App, error: Id) -> Self {
-        let language = app.files.len() - 1;
-        let screen = |it: &Decl| it.file == language && it.name == "Screen";
+    pub fn new(app: &'t App, error: Id, screen: Option<Id>) -> Self {
         Types {
             app,
             error,
-            screen: app.decls.iter().position(screen),
+            screen,
             // `Int` is always there, because a call may need a register for nothing.
             raw: vec![Raw::Int],
             numbers: HashMap::from([(Raw::Int, 0)]),
