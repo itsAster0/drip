@@ -50,7 +50,7 @@ job Refresh(every: 6h) {
 
 on Notices.pressed { it =>
   // As if it were sent somewhere, so the app has to stay for it.
-  wait(3s)
+  wait(1s)
   pressed = "{pressed}{it.notice}/{it.button} "
 }
 on Desk.used { card => last = card }
@@ -65,7 +65,6 @@ screen SignIn() {
       helps = on
       Replay.record(on)
     }
-    text("Pressed {pressed}")
     input(value: user, hint: "Name") { new => user = new }
     input(value: password, hint: "Password", secret: true) { new => password = new }
     row(gap: 8) {
@@ -102,6 +101,7 @@ screen One(course: Course) {
   column(pad: 16, gap: 8) {
     text("{course.name} has {course.points} points")
     text("Seen: {seen.join(", ")}")
+    text("Pressed {pressed}")
     text("Lucky {lucky}, away {away}, written {written}")
     button("Look") {
       seen.push(course.name)

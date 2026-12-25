@@ -611,3 +611,89 @@ fn a_file_that_someone_changed_never_ends_the_command() {
         }
     }
 }
+
+/// Whether a recording ends here as it did on the phone. `tools/android-replay` asks the same of new ones.
+fn ends_the_same(folder: &PathBuf, text: &str, shown: &str) -> Result<(), String> {
+    fs::write(folder.join("report.txt"), text).unwrap();
+    let replay = |more: &[&str]| {
+        let (code, said) = drip(
+            folder,
+            &[&["replay", "report.txt", "report.drip"], more].concat(),
+        );
+        assert_eq!(code, 0, "{said}");
+        said
+    };
+    let said = replay(&[]);
+    if said.contains("isn't the same") {
+        return Err(said);
+    }
+    let steps = said.lines().filter_map(|it| it.trim().split(' ').next());
+    let last = steps.filter(|it| it.parse::<usize>().is_ok()).last();
+    let end = replay(&[last.unwrap()]);
+    let missing = shown.lines().find(|it| !end.contains(&format!("\"{it}\"")));
+    missing.map_or(Ok(()), |it| Err(format!("{it} is missing:\n{end}")))
+}
+
+/// These came from the emulator, with the app `android/demo/report.drip`. In `used` somebody signs in, scrolls, leaves and comes back, and in
+/// `woken` Android wakes the app for a job and a button of a notice. Whoever changes the format has to be able to read them still. After a
+/// change of the app, `tools/android-replay` makes new ones.
+#[test]
+fn what_a_phone_wrote_down_can_still_be_read() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("replay/phone");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(folder.join("plugins")).unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    fs::write(folder.join("app.drip"), "answer Http with stand_in\n").unwrap();
+    fs::copy(
+        root.join("android/demo/report.drip"),
+        folder.join("report.drip"),
+    )
+    .unwrap();
+    // As `tools/apk` puts them together. The native code of a plugin isn't needed, but what it asks the user for is.
+    for plugin in [
+        "samples/phone/plugins/background.drip",
+        "samples/phone/plugins/background_android",
+        "samples/phone/plugins/notices.drip",
+        "samples/phone/plugins/notices_android",
+        "samples/phone/plugins/downloads.drip",
+        "samples/phone/plugins/downloads_android",
+        "crates/drip-compiler/tests/plugins/http.drip",
+        "crates/drip-compiler/tests/plugins/captcha.drip",
+        "android/demo/plugins/stand_in",
+    ] {
+        let from = root.join(plugin);
+        let to = folder.join("plugins").join(from.file_name().unwrap());
+        if from.is_file() {
+            fs::copy(from, to).unwrap();
+            continue;
+        }
+        fs::create_dir(&to).unwrap();
+        for file in fs::read_dir(from).unwrap().map(Result::unwrap) {
+            if file.path().is_file() {
+                fs::copy(file.path(), to.join(file.file_name())).unwrap();
+            }
+        }
+    }
+    let used = include_str!("replays/used.txt");
+    let woken = include_str!("replays/woken.txt");
+    let [used_shows, woken_shows] = [
+        include_str!("replays/used.shows"),
+        include_str!("replays/woken.shows"),
+    ];
+    ends_the_same(&folder, used, used_shows).unwrap();
+    ends_the_same(&folder, woken, woken_shows).unwrap();
+    assert!(!used.contains(SECRET) && !woken.contains(SECRET));
+    // And it would say so when the end is another one, or the way to it.
+    let points = woken_shows.split(' ').nth(3).unwrap();
+    let other = woken.replace(&format!("Course 2|{points}\\n"), "Course 2|999\\n");
+    assert_ne!(other, woken);
+    let why = ends_the_same(&folder, &other, woken_shows).unwrap_err();
+    assert!(why.contains("Course 2 has 999 points"), "{why}");
+    let lines: Vec<&str> = woken.lines().collect();
+    for gone in [" wakes ", " answer http.Http.get 1 ", " tap "] {
+        let at = lines.iter().position(|it| it.contains(gone)).expect(gone);
+        let left = [&lines[..at], &lines[at + 1..]].concat().join("\n");
+        let same = ends_the_same(&folder, &left, woken_shows);
+        assert!(same.is_err(), "without{gone}");
+    }
+}

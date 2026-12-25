@@ -88,6 +88,7 @@ internal val replayTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Course 2")
         press("Look")
         shows("written true")
+        shows("Pressed news/later")
         check(recording("before").exists()) { "the start before is gone" }
         keeps("report-woken")
         val used = File(shots(), "report-used.replay").readText()
