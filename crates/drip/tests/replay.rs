@@ -29,7 +29,7 @@ screen Home() {
   input(value: name, hint: "Your name") { new => name = new }
   input(value: pin, hint: "PIN") { new => pin = new }
   button("Load") { load() }
-  list(courses) { course => button(course.name) { open(Detail(course)) } }
+  list(courses) { course => button(course.name) { go(Detail(course)) } }
 }
 
 screen Detail(course: campus.Course) {
@@ -93,12 +93,16 @@ struct Runs {
 
 impl Runs {
     fn new(test: &str) -> Runs {
+        Runs::of(test, APP, CAMPUS)
+    }
+
+    fn of(test: &str, app: &str, plugin: &str) -> Runs {
         let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("replay");
         let folder = folder.join(test);
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(folder.join("plugins")).unwrap();
-        fs::write(folder.join("app.drip"), APP).unwrap();
-        fs::write(folder.join("plugins/campus.drip"), CAMPUS).unwrap();
+        fs::write(folder.join("app.drip"), app).unwrap();
+        fs::write(folder.join("plugins/campus.drip"), plugin).unwrap();
         let (code, said) = drip(&folder, &["build", "app.drip", "out/app"]);
         assert_eq!(code, 0, "{said}");
         let bytes = fs::read(folder.join("out/app")).unwrap();
@@ -420,6 +424,88 @@ fn what_the_phone_had_kept() {
     fs::write(runs.folder.join("app.drip"), format!("{APP}\n{test}")).unwrap();
     let (code, said) = drip(&runs.folder, &["test", "app.drip"]);
     assert_eq!(code, 0, "{said}");
+}
+
+/// The phone shows other rows than this computer, because its letters have another size.
+#[test]
+fn a_row_far_down_in_a_list() {
+    let app = r#"
+state shown = ""
+state all = 0..1000
+screen Home() {
+  text("Chosen {shown}")
+  list(all) { at =>
+    row {
+      text("Row {at}")
+      button("Pick") { shown = "{at}" }
+      button("Open") { go(Page(at)) }
+    }
+  }
+}
+screen Page(at: int) { text("Page {at}")  button("Bug") { shown = "{all[at + 1000]}" } }
+fn main() { open(Home()) }
+"#;
+    let mut runs = Runs::of("list", app, "pub fn nothing() { }\n");
+    let nodes = &runs.screen.window.screen.nodes;
+    let list = nodes
+        .iter()
+        .find(|(_, node)| node.scroll.is_some())
+        .unwrap();
+    let list = *list.0;
+    for to in [3_000i32, 9_000, 30_000] {
+        let mut event = vec![4];
+        event.extend(list.to_le_bytes());
+        event.extend(0i32.to_le_bytes());
+        event.extend(to.to_le_bytes());
+        runs.screen
+            .window
+            .screen
+            .nodes
+            .get_mut(&list)
+            .unwrap()
+            .scrolled = [0, to];
+        runs.deliver(&[event]);
+        runs.wait(16);
+    }
+    let texts = runs.screen.window.texts();
+    let mut rows = texts.iter().filter_map(|it| it.1.strip_prefix("Row "));
+    // Not the first one that is there, because that is above what can be seen.
+    let row: usize = rows.nth(6).unwrap().parse().unwrap();
+    assert!(row > 200, "{row}");
+    let press = |runs: &mut Runs, what: &str| {
+        let parent = |node| runs.app.views().parent(node);
+        let by = format!("Row {row}");
+        let tap = runs.screen.window.press(what, &by, parent);
+        let tap = tap.unwrap_or_else(|| panic!("{what} {by} {}", runs.app.recorded(0)));
+        runs.deliver(&[tap]);
+    };
+    press(&mut runs, "Pick");
+    press(&mut runs, "Open");
+    runs.deliver(&[vec![8]]);
+    press(&mut runs, "Open");
+    runs.press("Bug");
+    let text = runs.ends();
+    assert_eq!(text.matches(" scrolled ").count(), 1, "{text}");
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
+    assert!(
+        said.contains(&format!("press(\"Open\", by: \"Row {row}\")")),
+        "{said}"
+    );
+    assert!(
+        said.contains("back()") && said.contains("The bug at step"),
+        "{said}"
+    );
+    let said = runs.replay(&["4"]);
+    assert!(said.contains(&format!("\"Chosen {row}\"")), "{said}");
+    // Also when the file doesn't say that the list was scrolled.
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|it| !it.contains(" scrolled "))
+        .collect();
+    fs::write(runs.folder.join("report.txt"), lines.join("\n")).unwrap();
+    let said = runs.replay(&["3"]);
+    assert!(said.contains(&format!("\"Chosen {row}\"")), "{said}");
 }
 
 #[test]
