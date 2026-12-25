@@ -297,6 +297,8 @@ struct Node {
     dirty: bool,
     /// Has to be looked at by `present`. Then all the ones around it have to be, too.
     stale: bool,
+    /// The room of the phone's bars is in its pads: see `keep_clear`.
+    clear: bool,
     span: [Option<Span>; 2],
     /// -1 when it isn't known.
     size: [i32; 2],
@@ -561,6 +563,7 @@ impl Tree {
             kids: Vec::new(),
             dirty: true,
             stale: true,
+            clear: false,
             span: [None; 2],
             size: [-1; 2],
             at: [0; 2],
@@ -672,6 +675,7 @@ impl Tree {
             // Only there does it keep clear of the bars.
             self.mark_dirty(id);
         }
+        self.keep_clear(id);
         self.mark_regroup(parent);
         Ok(())
     }
@@ -704,6 +708,7 @@ impl Tree {
                 kids.remove(at);
             }
             self.mark_dirty(parent);
+            self.keep_clear(parent);
             self.mark_regroup(parent);
         }
     }
@@ -822,6 +827,36 @@ impl Tree {
         }
     }
 
+    /// After a change of a node, or of what is in it. A page has the room of the bars in its pads, or else the one part that
+    /// fills it has. Each node knows which, because `arrange` takes the children out of a node while it is at work on them.
+    fn keep_clear(&mut self, id: Id) {
+        for around in [self.nodes[slot(id)].parent, id] {
+            if around == NOBODY || around == WINDOW {
+                continue;
+            }
+            self.clear_or_not(around);
+            // Among more there was none before, and there is none now.
+            if self.nodes[slot(around)].kids.len() <= 2 {
+                for at in 0..self.nodes[slot(around)].kids.len() {
+                    self.clear_or_not(self.nodes[slot(around)].kids[at]);
+                }
+            }
+        }
+    }
+
+    fn clear_or_not(&mut self, id: Id) {
+        let node = &self.nodes[slot(id)];
+        let clear = if node.parent == WINDOW {
+            !matches!(node.kids[..], [kid] if self.fills_page(slot(kid)))
+        } else {
+            self.fills_page(slot(id))
+        };
+        if node.clear != clear {
+            self.nodes[slot(id)].clear = clear;
+            self.mark_dirty(id);
+        }
+    }
+
     fn mark_stale(&mut self, id: Id) {
         let mut up = id;
         while up != NOBODY && !self.nodes[slot(up)].stale {
@@ -878,6 +913,7 @@ impl Tree {
         if old != kind {
             self.nodes[n].kind = Some(kind);
             self.mark_dirty(id);
+            self.keep_clear(id);
             self.shown_or_not(id);
         }
         Ok(())
@@ -900,6 +936,7 @@ impl Tree {
         if self.nodes[n].values != values {
             self.nodes[n].values = values;
             self.mark_dirty(id);
+            self.keep_clear(id);
         }
         Ok(())
     }
@@ -1024,6 +1061,10 @@ impl Tree {
                 (Some(now), Some(look)) => **now = look,
                 (now, look) => *now = look.map(Box::new),
             });
+            let page = self.nodes[n].parent;
+            if page != NOBODY && self.nodes[slot(page)].parent == WINDOW {
+                self.keep_clear(id);
+            }
             self.shown_or_not(id);
         }
         Ok(())
@@ -1156,7 +1197,7 @@ impl Tree {
     }
 
     /// What the bars of the phone and the keyboard cover, in pixels: left, top, right, bottom. What lies on the window goes on behind them, and
-    /// what is inside keeps clear of them.
+    /// what is inside keeps clear of them. When a single part with a colour fills it, that part goes on behind them too.
     pub fn set_covered(&mut self, covered: [i32; 4]) {
         let covered = covered.map(|side| side.clamp(0, 1_000_000));
         if self.covered == covered {
@@ -1165,7 +1206,11 @@ impl Tree {
         self.covered = covered;
         self.mark_dirty(WINDOW);
         for at in 0..self.kids(WINDOW).len() {
-            self.mark_dirty(self.kids(WINDOW)[at]);
+            let id = self.kids(WINDOW)[at];
+            self.mark_dirty(id);
+            if let [kid] = self.nodes[slot(id)].kids[..] {
+                self.mark_dirty(kid);
+            }
         }
     }
 
@@ -1177,6 +1222,16 @@ impl Tree {
                 now.extend(colors);
             });
         }
+    }
+
+    /// The colour behind the phone's bar at the top, when a part of the page that is in front gives it.
+    pub fn behind_bars(&self) -> Option<Color> {
+        let mut pages = self.nodes[0].kids.iter().rev();
+        pages.find_map(|&page| {
+            let n = slot(*self.nodes[slot(page)].kids.first()?);
+            let look = self.paint[n].look.now.as_deref()?;
+            self.nodes[n].clear.then_some(look.fill)
+        })
     }
 
     pub fn set_light(&mut self, light: bool) {
