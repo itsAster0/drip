@@ -79,12 +79,14 @@ pub(crate) fn next_round() {
     TREES.with_borrow_mut(Memo::next_round);
 }
 
+/// The next batch of generated code is looked up now.
+pub(crate) fn next_written_round() {
+    WRITTEN.with_borrow_mut(Memo::next_round);
+}
+
 /// What the functions of a plugin wrote for the same question.
 pub(crate) fn written(mark: u64) -> Option<Rc<[String]>> {
-    WRITTEN.with_borrow_mut(|it| {
-        it.next_round();
-        it.get(mark)
-    })
+    WRITTEN.with_borrow_mut(|it| it.get(mark))
 }
 
 pub(crate) fn keep_written<'t>(mark: u64, texts: impl Iterator<Item = &'t String>) {

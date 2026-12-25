@@ -905,6 +905,9 @@ enum Wrong {
     Stopped(Stopped),
 }
 
+/// How many `made by` calls are compiled and run together in one VM start, keeping memory and module size bounded.
+const BATCH: usize = 64;
+
 /// What each function writes for its types. `some` are the files that this takes, and the first one of `around` calls them.
 fn bodies(
     some: &[Source],
@@ -920,16 +923,46 @@ fn bodies(
         all.for_each(|error| wrong(Wrong::Checked(error), first));
         return vec![];
     };
-    let start = |at: usize| {
-        let name = format!("make_{at}");
-        let there = |it: &Decl| it.file == some.len() && it.name == name;
-        alone
-            .decls
-            .iter()
-            .position(there)
-            .expect("it was just written")
+    let own: HashMap<&str, Id> = alone
+        .decls
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| it.file == some.len())
+        .map(|(id, it)| (it.name.as_str(), id))
+        .collect();
+    let unpack = |given: &Value, at: usize, wrong: &mut dyn FnMut(Wrong, usize)| {
+        let text = match given {
+            Value::Text(text) => text.as_str(),
+            _ => "it gave no text",
+        };
+        match text.strip_prefix('=') {
+            Some(body) => Some(body.to_string()),
+            None => {
+                let why = text.trim_start_matches('!').to_string();
+                wrong(Wrong::Refused(why), at);
+                None
+            }
+        }
     };
-    let starts: Vec<Id> = wants.iter().map(|it| start(it.0)).collect();
+    // Happy path: run all wants of this batch in one VM start so we only clone and initialize the module once.
+    if wants.len() > 1
+        && let Some(&all_id) = own.get("make_all")
+        && let Ok(built) = build_to_run(alone, &[all_id])
+        && built.runs[0].func.is_ok()
+        && let Ok(given) = run(&built, &built.runs[0].start)
+        && let [Value::List(items)] = given.as_slice()
+        && items.len() == wants.len()
+    {
+        return wants
+            .iter()
+            .zip(items)
+            .map(|(&(at, _), item)| unpack(item, at, wrong))
+            .collect();
+    }
+    let starts: Vec<Id> = wants
+        .iter()
+        .map(|(at, _)| own[format!("make_{at}").as_str()])
+        .collect();
     let built = match build_to_run(alone, &starts) {
         Ok(built) => built,
         Err(all) => {
@@ -975,6 +1008,7 @@ fn make(
     roots: &[Asked],
     run: Runs,
 ) -> (Vec<Written>, Vec<Error>) {
+    memo::next_written_round();
     let mut done: Vec<Option<Written>> = wants.iter().map(|_| None).collect();
     let mut errors = vec![];
     // What writes a function stands in the same file as that function.
@@ -983,52 +1017,16 @@ fn make(
     homes.sort_unstable();
     homes.dedup();
     for home in homes {
-        let mut shapes = Shapes::new(app, sources, before, home);
-        let here = |it: &(usize, &Want)| home_of(it.1) == home;
-        let here: Vec<(usize, &Want)> = wants.iter().enumerate().filter(here).collect();
-        let mut sees = vec![];
-        for &(at, want) in &here {
-            let mut inputs = vec![];
-            for (n, ty) in want.types.iter().enumerate() {
-                shapes.shape(ty, &format!("{at}_{n}"));
-                inputs.push(format!("shape_{at}_{n}()"));
-            }
-            let maker = &app.decls[want.maker];
-            let fails =
-                matches!(&maker.kind, DeclKind::Fn(it) if matches!(it.result, Type::OrError(..)));
-            let otherwise = if fails {
-                " else err { return \"!{err.message}\" }"
-            } else {
-                ""
-            };
-            shapes.out += &format!(
-                "fn make_{at}() -> text {{\n  let made = {}.{}({}){otherwise}\n  return \"={{made}}\"\n}}\n",
-                sources[home].name,
-                maker.name,
-                inputs.join(", ")
-            );
-        }
+        let all_here: Vec<(usize, &Want)> = wants
+            .iter()
+            .enumerate()
+            .filter(|it| home_of(it.1) == home)
+            .collect();
         let files = used_by(sources, home);
         let alone = files.iter().position(|&at| at == home);
         let alone = alone.expect("it's the first of them");
-        for &(_, want) in &here {
-            sees.push(Seen {
-                module: sources[home].name.to_string(),
-                name: app.decls[want.maker].name.clone(),
-                file: alone,
-            });
-        }
         let some: Vec<Source> = files.iter().map(|&at| sources[at]).collect();
-        let caller = Written {
-            name: "make".into(),
-            text: std::mem::take(&mut shapes.out),
-            home: None,
-            sees,
-            of: String::new(),
-            used_as: vec![],
-        };
-        let mut around = vec![caller];
-        around.extend(names_for(&files, sources.len(), before));
+        let extra = names_for(&files, sources.len(), before);
         // A place in the file that calls it says nothing to anyone.
         let back = |mut error: Error, at: usize| {
             let Some(&file) = files.get(error.file) else {
@@ -1042,78 +1040,135 @@ fn make(
                 .for_each(|note| note.file = files[note.file]);
             error
         };
-        let mark = memo::mark(&(&some, &around));
-        let bodies = match memo::written(mark) {
-            Some(texts) => texts.iter().cloned().map(Some).collect(),
-            None => {
-                let before = errors.len();
-                let bodies = bodies(&some, &around, &here, run, &mut |error, at| {
-                    errors.push(match error {
-                        Wrong::Checked(error) => back(error, at),
-                        Wrong::Refused(why) => not_made(&wants[at], &roots[at], app, &why),
-                        Wrong::Stopped(stopped) => {
-                            let want = &wants[at];
-                            let mut error = not_made(want, &roots[at], app, &stopped.why);
-                            let place = stopped.place.filter(|it| it.file < files.len());
-                            if let Some(place) = place {
-                                let maker = &app.decls[want.maker].name;
-                                let message = format!("`{maker}` stopped here");
-                                error.note(files[place.file], place.span, message);
-                            }
-                            error
-                        }
+        for here in all_here.chunks(BATCH) {
+            let mut shapes = Shapes::new(app, sources, before, home);
+            let mut sees = vec![];
+            let mut seen_makers = HashSet::new();
+            for &(at, want) in here {
+                let mut inputs = vec![];
+                for (n, ty) in want.types.iter().enumerate() {
+                    shapes.shape(ty, &format!("{at}_{n}"));
+                    inputs.push(format!("shape_{at}_{n}()"));
+                }
+                let maker = &app.decls[want.maker];
+                let fails = matches!(&maker.kind, DeclKind::Fn(it) if matches!(it.result, Type::OrError(..)));
+                let otherwise = if fails {
+                    " else err { return \"!{err.message}\" }"
+                } else {
+                    ""
+                };
+                shapes.out += &format!(
+                    "fn make_{at}() -> text {{\n  let made = {}.{}({}){otherwise}\n  return \"={{made}}\"\n}}\n",
+                    sources[home].name,
+                    maker.name,
+                    inputs.join(", ")
+                );
+                if seen_makers.insert(want.maker) {
+                    sees.push(Seen {
+                        module: sources[home].name.to_string(),
+                        name: maker.name.clone(),
+                        file: alone,
                     });
-                });
-                if errors.len() == before {
-                    memo::keep_written(mark, bodies.iter().flatten());
                 }
-                bodies
             }
-        };
-        for (&(at, want), body) in here.iter().zip(bodies) {
-            let Some(body) = body else { continue };
-            let sees = shapes.sees(&want.types);
-            let text = match want.of {
-                Some(of) => {
-                    let header = header(app, of, &want.types, &mut shapes);
-                    format!("{header} {{\n{}\n}}\n", body.trim_end())
+            if here.len() > 1 {
+                shapes.out += "fn make_all() -> [text] {\n  var all: [text] = []\n";
+                for &(at, _) in here {
+                    shapes.out += &format!("  all.push(make_{at}())\n");
                 }
-                None => format!("{}\n", body.trim_end()),
-            };
-            let text = crate::format(&text).unwrap_or(text);
-            let mut items = crate::read(&text).file.items.into_iter();
-            let (more, what, fix) = match want.of {
-                Some(_) => (
-                    items.nth(1),
-                    "more than the body of a function",
-                    "write only what stands between its `{ }`",
-                ),
-                None => (
-                    items.find(|it| !can_be_added(&it.kind)),
-                    "something that can't be added to an app like this",
-                    "write only `fn`, `type`, `enum`, `view` and `let`, and the rest in the plugin's own file",
-                ),
-            };
-            if let Some(more) = more {
-                errors.push(Error {
-                    code: "E058".into(),
-                    file: sources.len() + before.len() + at,
-                    span: more.span,
-                    message: format!("`{}` wrote {what}", app.path(want.maker)),
-                    fix: Some(fix.into()),
-                    ..Error::default()
-                });
+                shapes.out += "  return all\n}\n";
             }
-            done[at] = Some(Written {
-                name: want.name.clone(),
-                text,
-                home: Some(home),
+            let caller = Written {
+                name: "make".into(),
+                text: std::mem::take(&mut shapes.out),
+                home: None,
                 sees,
-                of: want
-                    .of
-                    .map_or(String::new(), |of| app.decls[of].name.clone()),
-                used_as: want.used_as.clone(),
-            });
+                of: String::new(),
+                used_as: vec![],
+            };
+            let mut around = Vec::with_capacity(1 + extra.len());
+            around.push(caller);
+            around.extend(extra.iter().map(|it| Written {
+                name: it.name.clone(),
+                text: it.text.clone(),
+                home: it.home,
+                sees: it.sees.clone(),
+                of: it.of.clone(),
+                used_as: it.used_as.clone(),
+            }));
+            let mark = memo::mark(&(&some, &around));
+            let bodies = match memo::written(mark) {
+                Some(texts) => texts.iter().cloned().map(Some).collect(),
+                None => {
+                    let before_err = errors.len();
+                    let bodies = bodies(&some, &around, here, run, &mut |error, at| {
+                        errors.push(match error {
+                            Wrong::Checked(error) => back(error, at),
+                            Wrong::Refused(why) => not_made(&wants[at], &roots[at], app, &why),
+                            Wrong::Stopped(stopped) => {
+                                let want = &wants[at];
+                                let mut error = not_made(want, &roots[at], app, &stopped.why);
+                                let place = stopped.place.filter(|it| it.file < files.len());
+                                if let Some(place) = place {
+                                    let maker = &app.decls[want.maker].name;
+                                    let message = format!("`{maker}` stopped here");
+                                    error.note(files[place.file], place.span, message);
+                                }
+                                error
+                            }
+                        });
+                    });
+                    if errors.len() == before_err {
+                        memo::keep_written(mark, bodies.iter().flatten());
+                    }
+                    bodies
+                }
+            };
+            for (&(at, want), body) in here.iter().zip(bodies) {
+                let Some(body) = body else { continue };
+                let sees = shapes.sees(&want.types);
+                let text = match want.of {
+                    Some(of) => {
+                        let header = header(app, of, &want.types, &mut shapes);
+                        format!("{header} {{\n{}\n}}\n", body.trim_end())
+                    }
+                    None => format!("{}\n", body.trim_end()),
+                };
+                let text = crate::format(&text).unwrap_or(text);
+                let mut items = crate::read(&text).file.items.into_iter();
+                let (more, what, fix) = match want.of {
+                    Some(_) => (
+                        items.nth(1),
+                        "more than the body of a function",
+                        "write only what stands between its `{ }`",
+                    ),
+                    None => (
+                        items.find(|it| !can_be_added(&it.kind)),
+                        "something that can't be added to an app like this",
+                        "write only `fn`, `type`, `enum`, `view` and `let`, and the rest in the plugin's own file",
+                    ),
+                };
+                if let Some(more) = more {
+                    errors.push(Error {
+                        code: "E058".into(),
+                        file: sources.len() + before.len() + at,
+                        span: more.span,
+                        message: format!("`{}` wrote {what}", app.path(want.maker)),
+                        fix: Some(fix.into()),
+                        ..Error::default()
+                    });
+                }
+                done[at] = Some(Written {
+                    name: want.name.clone(),
+                    text,
+                    home: Some(home),
+                    sees,
+                    of: want
+                        .of
+                        .map_or(String::new(), |of| app.decls[of].name.clone()),
+                    used_as: want.used_as.clone(),
+                });
+            }
         }
     }
     let blank = |want: &Want| Written {

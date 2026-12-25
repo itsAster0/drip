@@ -278,22 +278,40 @@ impl<'a> Asked<'a> {
 
     /// Asks all questions. A function that stopped isn't asked again: one that never ends would take its whole time at each.
     fn answers(&mut self, made: &[Written], run: Runs) -> Vec<Answer> {
+        const BATCH: usize = 64;
         let mut text = std::mem::take(&mut self.shapes.out);
         let module = self.sources[self.home].name;
         let files = used_by(self.sources, self.home);
         let alone = files.iter().position(|&at| at == self.home);
         let alone = alone.expect("it's the first of them");
         let mut sees = vec![];
+        let mut seen_by = HashSet::new();
         for (at, (by, question)) in self.questions.iter().enumerate() {
             let name = &self.app.decls[*by].name;
             text += &format!(
                 "fn check_{at}() -> [UseWarning] {{ return {module}.{name}({question}) }}\n"
             );
-            sees.push(Seen {
-                module: module.to_string(),
-                name: name.clone(),
-                file: alone,
-            });
+            if seen_by.insert(*by) {
+                sees.push(Seen {
+                    module: module.to_string(),
+                    name: name.clone(),
+                    file: alone,
+                });
+            }
+        }
+        let batches = self.questions.len().div_ceil(BATCH);
+        if self.questions.len() > 4 {
+            for batch in 0..batches {
+                let start = batch * BATCH;
+                let end = (start + BATCH).min(self.questions.len());
+                text += &format!(
+                    "fn check_batch_{batch}() -> [[UseWarning]] {{\n  var all: [[UseWarning]] = []\n"
+                );
+                for at in start..end {
+                    text += &format!("  all.push(check_{at}())\n");
+                }
+                text += "  return all\n}\n";
+            }
         }
         let sources: Vec<Source> = files.iter().map(|&at| self.sources[at]).collect();
         let mut around = vec![Written {
@@ -318,15 +336,51 @@ impl<'a> Asked<'a> {
         let Some(app) = &checked.app else {
             return nothing(&checked.errors);
         };
-        let start = |at: usize| {
-            let name = format!("check_{at}");
-            let there = |it: &Decl| it.file == files.len() && it.name == name;
-            app.decls
-                .iter()
-                .position(there)
-                .expect("it's written there")
-        };
-        let starts: Vec<Id> = (0..self.questions.len()).map(start).collect();
+        let own: HashMap<&str, Id> = app
+            .decls
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.file == files.len())
+            .map(|(id, it)| (it.name.as_str(), id))
+            .collect();
+        // Happy path: run each batch in one VM start, falling back to individual runs if anything stops.
+        if self.questions.len() > 4 {
+            let batch_starts: Vec<Id> = (0..batches)
+                .map(|batch| own[format!("check_batch_{batch}").as_str()])
+                .collect();
+            if let Ok(built) = build_to_run(app, &batch_starts)
+                && built.runs.iter().all(|it| it.func.is_ok())
+            {
+                let mut all: Vec<Answer> = Vec::with_capacity(self.questions.len());
+                let mut ok = true;
+                for (batch, start) in built.runs.iter().enumerate() {
+                    let count = ((batch + 1) * BATCH).min(self.questions.len()) - batch * BATCH;
+                    match run(&built, &start.start) {
+                        Ok(given) => match given.as_slice() {
+                            [Value::List(groups)] if groups.len() == count => {
+                                for group in groups {
+                                    all.push(said(std::slice::from_ref(group)));
+                                }
+                            }
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        },
+                        Err(_) => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    return all;
+                }
+            }
+        }
+        let starts: Vec<Id> = (0..self.questions.len())
+            .map(|at| own[format!("check_{at}").as_str()])
+            .collect();
         let built = match build_to_run(app, &starts) {
             Ok(built) => built,
             Err(errors) => return nothing(&errors),
