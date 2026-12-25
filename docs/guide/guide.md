@@ -182,5 +182,4 @@ A call pauses when it waits for something outside, such as `Http.get(url)`, `wai
 | `source stops: [Stop] = fetch_stops()` | As `state`, and is fetched when a screen shows it. `saved source` keeps the answer |
 | `scope Account(key id: text) { }` | Holds the state, saved values and sources of one account |
 
-A source has `.value`, `.loading`, `.error` and `.refresh()`. `page(stops) { all => list(all) { s => StopRow(s) } }` draws loading,
-empty, offline and error by itself. `go(Detail(stop))` opens a screen and `back()` closes it.
+A source has `.value`, `.loading`, `.error` and `.refresh()`. `page(stops) { all => list(all) { s => StopRow(s) } }` draws loading, empty, offline and error by itself. `go(Detail(stop))` opens a screen and `back()` closes it.

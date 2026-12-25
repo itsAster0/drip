@@ -300,6 +300,7 @@ fn each_build_gets_the_release_that_fits() {
         let (mut phone, runs) = project.phone(name, build);
         assert_eq!(runs, None);
         assert_eq!(project.look(&mut phone), Ok(Next::Ready));
+        drop(phone);
         let (mut phone, runs) = project.phone(name, build);
         phone.shown().unwrap();
         assert_eq!(project.look(&mut phone), Ok(Next::Nothing));
@@ -493,6 +494,11 @@ fn what_the_user_can_refuse_has_to_be_able_to_fail() {
 fn a_plugin_that_is_not_right_says_why() {
     let project = Project::new("plugin");
     project.with_camera();
+    // Nobody hears of it as long as the app doesn't use the plugin.
+    project.write("plugins/camera/plugin.drip", "permission: CAMERA\n");
+    let (good, said) = project.tried();
+    assert!(good, "{said}");
+    project.write("app.drip", SCANNER);
     let about = "plugins/camera/plugin.drip";
     project.write(about, &NEEDS_CAMERA.replace("Camera.scan", "Camera.scn"));
     let nothing =
@@ -554,7 +560,7 @@ fn the_plugin_that_was_picked_does_the_work() {
     );
     assert!(project.refused().contains("android.permission.NFC"));
 
-    // The one that wasn't picked does something else too, so its lines for `Http` are only idle.
+    // The one that wasn't picked does something else too that the app uses, so its lines for `Http` are only idle.
     project.write("plugins/clip.drip", "pub effect Clip { copy() -> nil }\n");
     project.write(
         "plugins/http_other/http_other.drip",
@@ -566,7 +572,7 @@ fn the_plugin_that_was_picked_does_the_work() {
     );
     project.write(
         "app.drip",
-        &format!("answer Http with http_android\n{SCRIPT}"),
+        &format!("use clip\nanswer Http with http_android\n{SCRIPT}"),
     );
     project.release();
     project.write(
@@ -783,6 +789,7 @@ fn a_lost_key_is_replaced_with_the_second_one() {
         let (mut phone, _) = project.phone("phone", 1);
         phone.shown().unwrap();
         assert_eq!(project.look(&mut phone), Ok(Next::Ready));
+        drop(phone);
         let runs = project.phone("phone", 1).1.unwrap();
         assert_eq!((runs.number, runs.key.turn), (number, 1));
     }
@@ -858,6 +865,26 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
         why.contains("saved app.weekly: it has another type, unlike in release 1"),
         "{why}"
     );
+}
+
+/// An app that doesn't use a plugin any more loses what the plugin kept, so somebody has to say that this is meant.
+#[test]
+fn what_an_unused_plugin_saved_does_not_go_in_silence() {
+    let project = Project::new("gone-plugin");
+    let does = format!("{HTTP_ANDROID}saved asked = 0\non App.active {{ asked += 1 }}\n");
+    project.write("plugins/http_android/http_android.drip", &does);
+    project.release();
+    project.write(
+        "app.drip",
+        "saved found = \"\"\nfn main() { found = \"a\" }\n",
+    );
+    let why = project.refused();
+    assert!(
+        why.starts_with("saved `http_android.asked` is gone") && why.matches("Fix").count() == 1,
+        "{why}"
+    );
+    project.write("release/gone", "http_android.asked\n");
+    project.release();
 }
 
 /// It's the same for what views and screens keep: by the names of the view and of the value, and by what tells two views apart.

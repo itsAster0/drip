@@ -23,6 +23,13 @@ impl<'a> Checker<'a> {
             .iter()
             .filter_map(|own| own.get(&*first.text).copied())
             .find(|&id| self.decls[id].public && matches!(self.nodes[id], Node::Effect(_)));
+        // An app says it once, and may use the effect only later or not any more. Then no file brings the two.
+        if let (None, Some(with)) = (known, with)
+            && !self.brings(effect, with)
+        {
+            self.decls[id].kind = DeclKind::Idle;
+            return;
+        }
         let found = known.or_else(|| {
             self.within(id, |c| {
                 c.path(effect, "effect")
@@ -89,6 +96,17 @@ impl<'a> Checker<'a> {
             with: plugin,
             parts,
         };
+    }
+
+    /// Whether a file declares this effect, or is the plugin that is picked for it.
+    fn brings(&self, effect: &tree::Path, with: &tree::Path) -> bool {
+        let last = |path: &tree::Path| path.names[path.names.len() - 1].text.clone();
+        let (effect, with) = (last(effect), last(with));
+        let is_effect = |&id: &Id| matches!(self.nodes[id], Node::Effect(_));
+        self.own
+            .iter()
+            .any(|own| own.get(&*effect).is_some_and(is_effect))
+            || self.files.iter().any(|it| it.name == with)
     }
 
     /// `test answer Jobs { .. }`: it stands beside the effect, so every app with the plugin has it.

@@ -367,7 +367,7 @@ A like is shown and saved at the pause, and then the app ends before the server 
   server's answer wins, as always for fields that a fetch gives. A field that belongs to the app stays. Once the scope of the source is
   open, ` old` takes the place of the entry, in one write. So it stays old until the server has answered.
 - A plain `saved` has no server to ask, so nothing changes for it.
-- For something that must not be sent twice, this isn't enough: see [number 7](later.md#plugins-after-the-language).
+- For something that must not be sent twice, this isn't enough: see [what must not be sent twice](arrive.md#what-must-not-be-sent-twice).
 - An event that waits for something else, such as a screen, counts too. The engine can't know which effect tells the server, and one fetch
   too many does no harm.
 

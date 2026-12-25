@@ -1,0 +1,264 @@
+// An app with tables, for tests of `plugins/table.drip` without a phone.
+use json
+use table
+use table_pretend
+use table.of(Course) as courses
+use table.of(Mark) as marks
+
+type CourseId = new int
+enum Level { First, Second as "2nd" }
+enum Seats { Free, Taken(int), Waiting(place: int, since: text) }
+type Room { house: text, number: int, floor: int = 2, plan: text? }
+type Course {
+  key id: CourseId
+  name: text
+  teacher: text? = nil
+  level: Level = .First
+  credits: num = 1.5
+  open: bool = true
+  room: Room? = nil
+  days: [text] = []
+  marks: [text: num] = [:]
+  seats: Seats = .Free
+  begins: date? = nil
+  lasts: duration = 45m
+  changed: time? = nil
+}
+type Mark { key course: text, points: int }
+
+state problem = ""
+
+fn add(course: Course) {
+  table.write([courses.put(course)]) else err {
+    problem = err.message
+    return
+  }
+}
+
+screen Main() {
+  column(width: .fill, height: .fill) {
+    button("Add") { add(Course { id: CourseId(0), name: "Added" }) }
+    button("Drop") { table.write([courses.remove(CourseId(0))]) else { return } }
+    courses.List([courses.is(.Open(true))], by: .Name, empty: "Nothing yet") { it => text(it.name) }
+  }
+}
+fn main() { go(Main()) }
+
+// Why this can't be written.
+fn why(changes: [table.Change]) -> text {
+  table.write(changes) else err { return err.message }
+  return ""
+}
+// Two records are the same only when they are one, so tests look at what is in them.
+fn said(all: [Course]) -> text { json.encode(all) }
+fn numbered(n: int) -> Course { Course { id: CourseId(n), name: "Course {10000 + n}" } }
+
+test "a record comes back as it was" {
+  answer(Table.write, table_pretend.write)
+  answer(Table.read, table_pretend.read)
+  answer(Table.rows, table_pretend.rows)
+  let day = "2026-12-24".date() else fail
+  let at = "2026-12-24T10:00:00.125Z".time() else fail
+  let full = Course {
+    id: CourseId(1)
+    name: "It's \"Ada\""
+    teacher: "Bob"
+    level: .Second
+    credits: -2.25
+    open: false
+    room: Room { house: "A", number: 7, floor: 1, plan: nil }
+    days: ["Mon", ""]
+    marks: ["Ada": 9.5, "Bob": -1]
+    seats: .Waiting(3, "Tuesday")
+    begins: day
+    lasts: 90s
+    changed: at
+  }
+  let bare = numbered(2)
+  table.write([courses.put(full), courses.put(bare)]) else fail
+  let one = courses.get(CourseId(1)) else fail
+  check(json.encode(one) == json.encode(full))
+  let two = courses.get(CourseId(2)) else fail
+  check(json.encode(two) == json.encode(bare))
+  let none = courses.get(CourseId(3)) else fail
+  check(none == nil)
+}
+
+test "a record in a field gets its new fields too" {
+  answer(Table.write, table_pretend.write)
+  answer(Table.read, table_pretend.read)
+  answer(Table.rows, table_pretend.rows)
+  let columns = [
+    table.Column { name: "id", kind: .Whole, first: nil }
+    table.Column { name: "name", kind: .Words, first: nil }
+    table.Column { name: "room", kind: .Parts, first: .Nothing }
+    table.Column { name: "seats", kind: .Parts, first: nil }
+  ]
+  let room: table.Cell = .Parts([
+    .Words("number"),
+    .Whole(7),
+    .Words("gone"),
+    .Nothing,
+    .Words("house"),
+    .Words("A")
+  ])
+  let row: [table.Cell] = [.Whole(1), .Words("Ada"), room, .Parts([.Words("Taken"), .Whole(4)])]
+  table.write([table.Change {
+    plan: table.Plan { name: "Course", key: "id", columns },
+    does: .Put(row)
+  }]) else fail
+  let one = courses.get(CourseId(1)) else fail
+  let now = Course {
+    id: CourseId(1),
+    name: "Ada",
+    room: Room { house: "A", number: 7, plan: nil },
+    seats: .Taken(4)
+  }
+  check(json.encode(one) == json.encode(now))
+}
+
+test "rows are found by their values" {
+  answer(Table.write, table_pretend.write)
+  answer(Table.read, table_pretend.read)
+  answer(Table.rows, table_pretend.rows)
+  let ada = Course { id: CourseId(1), name: "Ada", credits: 3 }
+  let bee = Course { id: CourseId(2), name: "bee", teacher: "Ada", level: .Second }
+  let cat = Course { id: CourseId(3), name: "Cat", teacher: "Bob", credits: 3 }
+  table.write([courses.put(cat), courses.put(ada), courses.put(bee)]) else fail
+  let all = courses.find() else fail
+  check(all.map(it => it.name) == ["Ada", "bee", "Cat"])
+  let named = courses.find(by: .Name, down: true, most: 2) else fail
+  check(named.map(it => it.name) == ["bee", "Cat"])
+  // The same credits, so the key decides.
+  let heavy = courses.find([courses.over(.Credits(2))], by: .Credits, down: true) else fail
+  check(heavy.map(it => it.name) == ["Cat", "Ada"])
+  let taught = courses.find([courses.is_not(.Teacher(nil)), courses.is(.Level(.Second))]) else fail
+  check(said(taught) == said([bee]))
+  let free = courses.count([courses.is(.Teacher(nil))]) else fail
+  check(free == 1)
+  // Nothing is neither over nor under.
+  let early = courses.count([courses.under(.Teacher("Zed"))]) else fail
+  check(early == 2)
+  let greek = Course { id: CourseId(4), name: "ÉTÉ Ωmega Жук" }
+  table.write([courses.put(greek)]) else fail
+  let small = courses.count([courses.holds(.Name("été ωMEGA жУК"))]) else fail
+  check(small == 1)
+  table.write([courses.remove(CourseId(4))]) else fail
+  let some = courses.find([courses.holds(.Name("A"))]) else fail
+  check(some.map(it => it.name) == ["Ada", "Cat"])
+}
+
+test "changes of several tables are one whole" {
+  answer(Table.write, table_pretend.write)
+  answer(Table.read, table_pretend.read)
+  answer(Table.rows, table_pretend.rows)
+  let old = table.Column { name: "points", kind: .Words, first: nil }
+  let key = table.Column { name: "course", kind: .Words, first: nil }
+  let plan = table.Plan { name: "Mark", key: "course", columns: [key, old] }
+  table.write([table.Change { plan, does: .Put([.Words("a"), .Words("many")]) }]) else fail
+  check(
+    why([courses.put(numbered(1)), marks.put(Mark { course: "a", points: 3 })]) ==
+        "`points` of `Mark` was something else before. Give the new one another name"
+  )
+  let many = courses.count() else fail
+  check(many == 0)
+  table.write([courses.put(numbered(1)), courses.put(numbered(2)), courses.remove(CourseId(1))]) else fail
+  let left = courses.find() else fail
+  check(said(left) == said([numbered(2)]))
+  table.write([courses.clear(), courses.put(numbered(3))]) else fail
+  let last = courses.find() else fail
+  check(said(last) == said([numbered(3)]))
+}
+
+// What the release before this one had: no `credits`, and `hall`, which is gone.
+fn older_row(id: int, name: text) -> table.Change {
+  let plan = table.Plan {
+    name: "Course"
+    key: "id"
+    columns: [
+      table.Column { name: "id", kind: .Whole, first: nil }
+      table.Column { name: "name", kind: .Words, first: nil }
+      table.Column { name: "hall", kind: .Words, first: .Words("") }
+    ]
+  }
+  return table.Change { plan, does: .Put([.Whole(id), .Words(name), .Words("North")]) }
+}
+
+// An earlier start has no answers yet, so this asks the stand-in itself.
+fn keep(rows: [table.Change]) {
+  for it in rows { table_pretend.write([it.plan], [table.Step { plan: 0, does: it.does }]) else { return } }
+}
+
+test "a new release has other fields" {
+  earlier { keep([older_row(1, "Old"), older_row(2, "Older")]) }
+  answer(Table.write, table_pretend.write)
+  answer(Table.read, table_pretend.read)
+  answer(Table.rows, table_pretend.rows)
+  let all = courses.find() else fail
+  check(
+    said(all) == said([Course { id: CourseId(1), name: "Old" }, Course { id: CourseId(2), name: "Older" }])
+  )
+  table.write([courses.put(Course { id: CourseId(1), name: "New", credits: 4 })]) else fail
+  // The release that comes back finds what it had, and writes only that.
+  let row = Table.read(
+    older_row(1, "").plan,
+    table.Ask { columns: ["name", "hall"], where: [], by: "id", down: false, most: 1 }
+  ) else fail
+  check(row == [[.Words("New"), .Words("North")]])
+  table.write([older_row(1, "Back")]) else fail
+  let one = courses.get(CourseId(1)) else fail
+  check(json.encode(one) == json.encode(Course { id: CourseId(1), name: "Back", credits: 4 }))
+}
+
+test "a field without a default can't come to rows that are there" {
+  answer(Table.write, table_pretend.write)
+  answer(Table.read, table_pretend.read)
+  answer(Table.rows, table_pretend.rows)
+  let plan = table.Plan {
+    name: "Mark",
+    key: "course",
+    columns: [table.Column { name: "course", kind: .Words, first: nil }]
+  }
+  table.write([table.Change { plan, does: .Put([.Words("a")]) }]) else fail
+  check(
+    why([marks.put(Mark { course: "b", points: 3 })]) ==
+        "rows of `Mark` have no `points`, so it needs a default"
+  )
+  table.write([table.Change { plan, does: .Clear }]) else fail
+  let none = marks.find() else fail
+  check(none == [])
+}
+
+test "a list reads only the rows that are seen" {
+  answer(Table.write, table_pretend.write)
+  answer(Table.read, table_pretend.read)
+  answer(Table.rows, table_pretend.rows)
+  var all: [table.Change] = []
+  for n in 1..1000 { all.push(courses.put(numbered(n))) }
+  table.write(all) else fail
+  open(Main())
+  check(shows("Course 10001") && !shows("Course 10900"))
+  // The keys once, and then blocks of 50 rows: the two on the screen, and the next one.
+  check(calls(Table.read) == 1 && calls(Table.rows) == 3)
+  // Its place stays the same, so only its own block is read again.
+  event { add(Course { ..numbered(5), teacher: "Bob" }) }
+  check(calls(Table.read) == 2 && calls(Table.rows) == 4)
+  // The first row goes, so all of them move up.
+  event { table.write([courses.remove(CourseId(1))]) else { return } }
+  check(!shows("Course 10001") && shows("Course 10002"))
+  check(calls(Table.read) == 3 && calls(Table.rows) == 7)
+}
+
+test "a list shows what was written" {
+  answer(Table.write, table_pretend.write)
+  answer(Table.read, table_pretend.read)
+  answer(Table.rows, table_pretend.rows)
+  open(Main())
+  check(shows("Nothing yet"))
+  press("Add")
+  check(shows("Added") && !shows("Nothing yet"))
+  event { add(Course { id: CourseId(0), name: "Another name" }) }
+  check(shows("Another name") && !shows("Added"))
+  press("Drop")
+  check(shows("Nothing yet") && !shows("Another name"))
+}

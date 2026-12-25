@@ -3,6 +3,7 @@
 
 use crate::Read;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -11,43 +12,47 @@ const ROUNDS: usize = 8;
 
 struct Memo<T> {
     /// The mark of the input, what follows from it, and the round that needed it last.
-    all: Vec<(u64, T, usize)>,
+    all: HashMap<u64, (T, usize)>,
     round: usize,
     /// The round of the last [`rest`].
     rested: usize,
 }
 
 impl<T: Clone> Memo<T> {
-    const fn new() -> Self {
+    fn new() -> Self {
         Memo {
-            all: vec![],
+            all: HashMap::new(),
             round: 0,
             rested: 0,
         }
     }
 
     fn get(&mut self, mark: u64) -> Option<T> {
-        let there = self.all.iter_mut().find(|it| it.0 == mark)?;
-        there.2 = self.round;
-        Some(there.1.clone())
+        let there = self.all.get_mut(&mark)?;
+        there.1 = self.round;
+        Some(there.0.clone())
+    }
+
+    fn insert(&mut self, mark: u64, value: T) {
+        self.all.insert(mark, (value, self.round));
     }
 
     fn next_round(&mut self) {
         self.round += 1;
         let round = self.round;
-        self.all.retain(|it| it.2 + ROUNDS > round);
+        self.all.retain(|_, (_, used)| *used + ROUNDS > round);
     }
 
     fn rest(&mut self) {
         let before = std::mem::take(&mut self.rested);
-        self.all.retain(|it| it.2 > before);
+        self.all.retain(|_, (_, used)| *used > before);
         self.rested = self.round;
     }
 }
 
 thread_local! {
-    static TREES: RefCell<Memo<Rc<Read>>> = const { RefCell::new(Memo::new()) };
-    static WRITTEN: RefCell<Memo<Rc<[String]>>> = const { RefCell::new(Memo::new()) };
+    static TREES: RefCell<Memo<Rc<Read>>> = RefCell::new(Memo::new());
+    static WRITTEN: RefCell<Memo<Rc<[String]>>> = RefCell::new(Memo::new());
 }
 
 /// Drops what no check needed since this was called the last time. An editor does it after each answer: to give a large tree back takes a
@@ -70,7 +75,7 @@ pub fn read_once(text: &str) -> Rc<Read> {
         return read;
     }
     let read = Rc::new(crate::read(text));
-    TREES.with_borrow_mut(|it| it.all.push((mark, read.clone(), it.round)));
+    TREES.with_borrow_mut(|it| it.insert(mark, read.clone()));
     read
 }
 
@@ -79,15 +84,17 @@ pub(crate) fn next_round() {
     TREES.with_borrow_mut(Memo::next_round);
 }
 
+/// The next batch of generated code is looked up now.
+pub(crate) fn next_written_round() {
+    WRITTEN.with_borrow_mut(Memo::next_round);
+}
+
 /// What the functions of a plugin wrote for the same question.
 pub(crate) fn written(mark: u64) -> Option<Rc<[String]>> {
-    WRITTEN.with_borrow_mut(|it| {
-        it.next_round();
-        it.get(mark)
-    })
+    WRITTEN.with_borrow_mut(|it| it.get(mark))
 }
 
 pub(crate) fn keep_written<'t>(mark: u64, texts: impl Iterator<Item = &'t String>) {
     let texts = texts.cloned().collect();
-    WRITTEN.with_borrow_mut(|it| it.all.push((mark, texts, it.round)));
+    WRITTEN.with_borrow_mut(|it| it.insert(mark, texts));
 }

@@ -289,6 +289,27 @@ breaks.drip:1:41: There is no item at this place of a list
     assert_eq!((code, &*text), (1, want));
 }
 
+/// `drip check` can't see this loop, because the change is in another function. A loop without an end still ran too long.
+#[test]
+fn a_run_that_copies_too_much_shows_the_change() {
+    let copies = "state all: [int] = []\nfn add(n: int) {\n  if n >= 0 { all.push(n) }\n}\n\
+                  fn main() { for i in 0..60000 { add(i) } }\n";
+    let turns = "fn main() { var n = 0  while n >= 0 { n = 1 - n } }\n";
+    let files = [("copies.drip", copies), ("turns.drip", turns)];
+    let (_, code, text) = drip("run-copies", &files, &["run", "copies.drip"]);
+    let want = "\
+copies.drip:3:15: It copied a list or map again and again, until an event may copy no more
+  3 |   if n >= 0 { all.push(n) }
+    |               ^^^^^^^^^^^
+  Fix: change a `var`, and put it back once after the loop. `drip explain W08` shows how
+";
+    assert_eq!(code, 1, "{text}");
+    assert!(text.starts_with(want), "{text}");
+    let (_, code, text) = drip("run-copies", &files, &["run", "turns.drip"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("It ran for too long"), "{text}");
+}
+
 /// `deep` stays a call, and `half` is built into it.
 #[test]
 fn a_bug_shows_when_something_else_ends_well_after_it() {
@@ -968,7 +989,9 @@ fn two_plugins_for_one_effect_need_a_pick() {
     assert!(code == 1 && text.contains(says), "{text}");
     files.push(("app.drip", "answer Http with http_other\n"));
     let (_, code, text) = drip("doers-picked", &files, &["check", "stops.drip"]);
-    assert_eq!((code, text.as_str()), (0, "5 files checked, no mistakes\n"));
+    // The other one is out of the app.
+    let says = "4 files checked (also plugins/http.drip, plugins/http_other.drip, app.drip), no mistakes\n";
+    assert_eq!((code, text.as_str()), (0, says));
 }
 
 /// The file for a phone, and the one that shows the lines of its bugs.
@@ -2162,6 +2185,67 @@ pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { nam
     let (_, code, shown) = drip("jobs_bug", &files, &["test", "a.drip"]);
     assert_eq!(code, 1, "{shown}");
     assert!(shown.contains("all[0]"), "{shown}");
+}
+
+#[test]
+fn cannot_run_finds_test_only_and_shared_errors() {
+    // 1) A helper and screen in another file (`b.drip`) only reached from a `test` in `a.drip`
+    //    must still be lowered in pass 2 and report E100, while `Clock.move` in a shared function
+    //    called by both `main` and a `test` is still caught in pass 1.
+    let a = "\
+use b
+fn tick() { Clock.move(1s) }
+fn main() { tick() }
+test \"runs\" {
+  tick()
+  open(b.OnlyFromTest())
+}
+";
+    let b = "\
+pub screen OnlyFromTest() { canvas() }
+";
+    let (_, code, text) = drip(
+        "cannot-both",
+        &[("a.drip", a), ("b.drip", b)],
+        &["check", "a.drip"],
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("`Clock.move` works only in a test"), "{text}");
+    assert!(text.contains("`canvas` can't run yet"), "{text}");
+}
+
+#[test]
+fn batched_multi_file_tests_find_failures_in_later_batches() {
+    let mut files: Vec<(String, String)> = vec![];
+    for i in 0..10 {
+        files.push((
+            format!("f{i}.drip"),
+            format!("pub fn val() -> int {{ {i} }}\ntest \"ok {i}\" {{ check(val() == {i}) }}\n"),
+        ));
+    }
+    files.push((
+        "f10.drip".into(),
+        "test \"fails in batch 2\" { check(1 == 2) }\n".into(),
+    ));
+    files.push((
+        "f11.drip".into(),
+        "screen S() { canvas() }\ntest \"not yet in batch 2\" { open(S()) }\n".into(),
+    ));
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let mut args: Vec<&str> = vec!["test"];
+    let names: Vec<&str> = files.iter().map(|(a, _)| a.as_str()).collect();
+    args.extend(&names);
+    let (_, code, text) = drip("batched-tests", &refs, &args);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("failed: fails in batch 2"), "{text}");
+    assert!(text.contains("can't run yet: not yet in batch 2"), "{text}");
+    assert!(
+        text.contains("12 tests: 10 passed, 1 failed, 1 can't run yet"),
+        "{text}"
+    );
 }
 
 #[test]

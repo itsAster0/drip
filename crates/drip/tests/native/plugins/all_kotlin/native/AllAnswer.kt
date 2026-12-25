@@ -13,6 +13,7 @@ import plugin.all.Shape
 import plugin.all.Tag
 import plugin.all.Tree
 import plugin.all.Way
+import plugin.all.Slots
 import plugin.all.Wide
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -40,6 +41,7 @@ class AllAnswer(private val app: App) : All {
     }
 
     override fun shapes(call: Call<List<Shape>>, shapes: List<Shape>) = call.done(shapes)
+    override fun slots(call: Tries<Slots>, slots: Slots) = call.done(slots)
     override fun wide(call: Tries<Wide>, wide: Wide) = call.done(wide)
     override fun marks(call: Call<Map<Mark, Long>>, marks: Map<Mark, Long>, names: Map<String, Shape>) = call.done(marks.mapValues { it.value + names.size })
     override fun names(call: Tries<Map<String, Shape>>, names: Map<String, Shape>) = call.done(names)

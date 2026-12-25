@@ -1,6 +1,6 @@
 # News
 
-News reader that fetches JSON stories over HTTPS, keeps an offline copy with `saved source`, supports pull-to-refresh and search, and displays offline and timeout errors clearly.
+Hacker News front-page reader over HTTPS (`hn.algolia.com`) using `http_android`, offline copy via `saved source`, pull-to-refresh, case-insensitive search, and clear offline/timeout error banners.
 
 Check, test, and inspect the screen:
 

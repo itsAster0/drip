@@ -404,6 +404,8 @@ pub enum WhyFetched {
     Refresh,
     /// `get()`
     Get,
+    /// It stayed connected before, and that ended.
+    Apart,
 }
 
 pub struct Fetched {

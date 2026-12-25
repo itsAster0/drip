@@ -241,6 +241,14 @@ impl<'a> Checker<'a> {
                 if id == self.known.list_view {
                     self.rows_need_keys(&given);
                 }
+                if id == self.known.connected && self.ctx.fetch != Some(span) {
+                    self.error(
+                        "E089",
+                        span,
+                        "`connected` is only for the whole right side of a source",
+                        "write `source posts: [Post] = connected { to => follow(to) }`",
+                    );
+                }
                 let mut given = given;
                 if self.maker_of(id).is_some() && self.takes_private(id, &given.of) {
                     given.result = private_result(given.result);
@@ -1010,6 +1018,19 @@ impl<'a> Checker<'a> {
             inner => inner.clone(),
         };
         let mut given = self.apply(&sig, Some(value), args, block, hint, span);
+        if self.decls[id].file == self.language
+            && name.text == "get"
+            && let Some(Some(of)) = given.inputs.first()
+            && let ExprKind::Source { of, .. } = of.kind
+            && self.stays_connected(of)
+        {
+            let source = &self.decls[of].name;
+            let message =
+                format!("`{source}` stays connected, so `get()` would wait until that ends");
+            let fix =
+                "use its `value`, or call the function here that asks the server for everything";
+            self.error("E089", span, message, fix);
+        }
         self.known_colors(id, &given.inputs);
         if private {
             given.result = private_result(given.result);

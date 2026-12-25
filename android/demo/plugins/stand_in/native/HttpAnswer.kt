@@ -11,6 +11,10 @@ import plugin.http.Page
 object Vtop {
     val asked = CopyOnWriteArrayList<String>()
 
+    /** The `id` of each note that somebody tried to send, and the text of those that came here. */
+    val tried = CopyOnWriteArrayList<String>()
+    val notes = CopyOnWriteArrayList<String>()
+
     @Volatile
     var online = true
 
@@ -23,6 +27,8 @@ object Vtop {
 
     fun reset() {
         asked.clear()
+        tried.clear()
+        notes.clear()
         online = true
         code = "123456"
     }
@@ -42,8 +48,10 @@ class HttpAnswer(@Suppress("unused") private val app: App) : Http {
         }
     }
 
-    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String) = answer(call, "post", url) { path ->
+    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String) = answer(call, "post", url, form["id"]) { path ->
         when {
+            // For the app in `samples/phone/notes.drip`.
+            path == "https://notes.example.com/notes" -> Page("", 200, "").also { Vtop.notes += form["text"]!! }
             path == "https://campus.example.com/login" -> Page("welcome", 200, "session-$SECRET")
             path == "/vtop/login" && cookies == "a visitor" -> Page("code", 200, "waits for a code")
             cookies != "waits for a code" -> Page("Who are you?", 401, "")
@@ -53,9 +61,10 @@ class HttpAnswer(@Suppress("unused") private val app: App) : Http {
         }
     }
 
-    private fun answer(call: Tries<Page>, what: String, url: String, page: (String) -> Page) {
+    private fun answer(call: Tries<Page>, what: String, url: String, id: String? = null, page: (String) -> Page) {
         val path = url.removePrefix("https://vtop.vitap.ac.in")
         Vtop.asked += "$what $path"
+        if (id != null) Vtop.tried += id
         call.work {
             Thread.sleep(Vtop.delay)
             if (Vtop.online) call.done(page(path)) else call.fail(Error.Offline)

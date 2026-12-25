@@ -78,7 +78,7 @@
 //! All others use none. An instruction uses its steps before it does anything else. When fewer are left than it needs, it is
 //! [`Bug::Time`], before any other bug it would have.
 //!
-//! The interpreter also counts the items it copies because a list or map is shared. Too many are [`Bug::Time`] as well. The
+//! The interpreter also counts the items it copies because a list or map is shared. Too many are [`Bug::Copies`]. The
 //! model has no copies, so the two are compared without this limit.
 //!
 //! # Scopes and states
@@ -775,7 +775,10 @@ pub enum Bug {
     DivZero,
     Range,
     NoRecord,
+    /// No step was left.
     Time,
+    /// It copied too many items of lists and maps, because something else could still have the old ones. See "Steps".
+    Copies,
     Memory,
     Depth,
     Stop(i32),

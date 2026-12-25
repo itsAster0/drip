@@ -378,12 +378,7 @@ impl<'t> Lower<'t> {
 
     /// Whether the app has a look without a name for this view, maybe in a theme.
     fn has_look(&self, id: Id) -> bool {
-        let is = |look: &Look| look.part == Some(id) && look.name.is_none();
-        self.app.decls.iter().any(|decl| match &decl.kind {
-            DeclKind::Look(look) => is(look),
-            DeclKind::Theme { looks, .. } => looks.iter().any(is),
-            _ => false,
-        })
+        self.default_looks.contains(&id)
     }
 
     /// Tells the engine that this view belongs here. It draws it later, or not at all when nothing in it changed.

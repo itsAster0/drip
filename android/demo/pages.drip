@@ -23,7 +23,7 @@ screen Profile() {
       design.detail("Programme", "B.Tech")
       design.detail("Specialisation", "Computer Science and Engineering, networks and security")
       design.detail("Semester", "Fall 2026")
-      design.item("Courses", "7") { go(Courses()) }
+      design.item("Courses", "{courses().len}") { go(Courses()) }
     }
     design.section("On this phone") {
       design.entry { input(value: name, hint: "Your name") { new => name = new } }

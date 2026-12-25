@@ -112,20 +112,24 @@ impl<'a> Checker<'a> {
             message: false,
         };
         // A body can be looked at twice.
-        let known = |it: &&Words| (it.file, it.span) == (words.file, words.span);
-        if self.words.iter().any(|it| known(&it)) {
+        if !self.words_at.insert((words.file, words.span)) {
             return;
         }
-        let same = self.words.iter().find(|it| it.key() == words.key());
-        if let Some(other) = same.filter(|it| it.count.is_some() != words.count.is_some()) {
-            let (file, place) = (other.file, other.span);
-            self.error(
-                CODE,
-                span,
-                "This text is there twice, and only one of them has `one:`",
-                "give both the same `one:`. When they mean different things, one gets an `about:`",
-            )
-            .note(file, place, "the other one");
+        let key = words.key();
+        if let Some(&at) = self.words_key.get(&key) {
+            let other = &self.words[at];
+            if other.count.is_some() != words.count.is_some() {
+                let (file, place) = (other.file, other.span);
+                self.error(
+                    CODE,
+                    span,
+                    "This text is there twice, and only one of them has `one:`",
+                    "give both the same `one:`. When they mean different things, one gets an `about:`",
+                )
+                .note(file, place, "the other one");
+            }
+        } else {
+            self.words_key.insert(key, self.words.len());
         }
         self.words.push(words);
     }

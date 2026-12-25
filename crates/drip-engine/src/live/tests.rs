@@ -664,3 +664,102 @@ fn an_event_that_waits_for_the_network_goes_on() {
         }
     }
 }
+
+#[test]
+fn record_entry_id_u32_max_does_not_panic_on_open() {
+    use crate::live::shape::{Shapes, put, put_number};
+    use crate::saved::{Changes, Value as SavedValue};
+    // Module with one saved record state `r: R` where `type R { x: int }`.
+    let module = check(Module {
+        types: vec![Type::Int, Type::Record(0)],
+        records: vec![drip_code::Record {
+            name: "R".into(),
+            fields: vec![0],
+        }],
+        shapes: vec![
+            Shape {
+                slots: vec![0],
+                is: Is::Plain("int".into()),
+            },
+            Shape {
+                slots: vec![1],
+                is: Is::Record {
+                    name: "R".into(),
+                    fields: vec![drip_code::Field {
+                        name: "x".into(),
+                        shape: 0,
+                        default: None,
+                    }],
+                },
+            },
+        ],
+        funcs: vec![func(
+            0,
+            &[1],
+            &[1, 0],
+            &[
+                ins(Op::Int, 1, 0, 0, 0),
+                ins(Op::New, 0, 1, 0, 0),
+                ins(Op::Ret, 0, 1, 0, 0),
+            ],
+        )],
+        scopes: vec![Scope {
+            name: "app".into(),
+            parent: 0,
+            key: vec![],
+            many: false,
+        }],
+        states: vec![ScopeState {
+            scope: 0,
+            name: "r".into(),
+            means: String::new(),
+            saved: Some(1),
+            private: false,
+            place: Place::Files,
+            first: 0,
+        }],
+        ..Module::default()
+    })
+    .unwrap();
+
+    let disk = Pretend::new(0);
+    let mut saved = Saved::open_on(disk.places(), ToyVault::default()).unwrap();
+    let shapes = Shapes::new(&module);
+    // Key for root state `r`: `\0` + len(1) + `r`
+    let mut key = vec![0u8];
+    put(&mut key, b"r");
+    let mut root = Vec::new();
+    put(&mut root, &shapes.describe(1));
+    put_number(&mut root, u32::MAX as usize);
+    let mut row_key = key.clone();
+    row_key.extend(u32::MAX.to_be_bytes());
+    let row_body = 42_i64.to_le_bytes().to_vec();
+    let mut changes = Changes::new();
+    changes.insert(
+        key.into(),
+        Some(SavedValue {
+            bytes: root.into(),
+            place: Place::Files,
+            private: false,
+        }),
+    );
+    changes.insert(
+        row_key.into(),
+        Some(SavedValue {
+            bytes: row_body.into(),
+            place: Place::Files,
+            private: false,
+        }),
+    );
+    saved.write(changes, false).unwrap();
+    saved.flush().unwrap();
+    drop(saved);
+
+    // Opening must not panic on `u32::MAX + 1`, and the saved field value `42` must be restored.
+    let app = App::start(&disk, &module);
+    let first = app.live.versions[0].states[0].first;
+    let [Value::Row(row)] = &app.live.vm.state_values(APP, first).unwrap()[..] else {
+        panic!("expected restored record");
+    };
+    assert_eq!(app.live.vm.row_values(*row).unwrap(), [Value::Int(42)]);
+}

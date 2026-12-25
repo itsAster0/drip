@@ -103,7 +103,7 @@ fn one_use_brings_all_of_it() {
         );
     }
     day.press("Courses, 0");
-    assert!(day.window.shows("1 ›"));
+    day.place("1");
     let night = phone(PROFILE, &Window::event(true, false));
     assert_eq!(behind(&night, "Profile"), 0x11_1315);
     assert_eq!(behind(&night, "Programme"), 0x1c_1f22);
@@ -132,6 +132,12 @@ fn a_value_goes_below_its_name_without_room() {
     all_is_there(&phone, 400);
     let small = Phone::new(PROFILE, &[DESIGN, LOUD], &window(280, false));
     all_is_there(&small, 280);
+    // A long note keeps its arrow.
+    let note = "with a note that is longer than this window is wide";
+    let long = PROFILE.replace("{typed}", note);
+    let long = Phone::new(&long, &[DESIGN, LOUD], &window(280, false));
+    all_is_there(&long, 280);
+    assert!(below(&long, "Courses", note));
 }
 
 #[test]
@@ -141,6 +147,19 @@ fn from_right_to_left() {
     assert_eq!(name[0] + name[2], 400 - 32);
     assert_eq!(value[0], 32);
     all_is_there(&phone, 400);
+    // The arrow is at the end of its row, also after a note in letters that go from left to right.
+    let words = PROFILE.replace("\"{typed}\"", "\"{typed} classes\"");
+    for mirrored in [false, true] {
+        let phone = Phone::new(&words, &[DESIGN, LOUD], &window(400, mirrored));
+        let (arrow, note) = (phone.place("›"), phone.place("0 classes"));
+        assert_eq!(arrow[0] < note[0], mirrored, "{arrow:?} {note:?}");
+        if mirrored {
+            assert_eq!(arrow[0], 32);
+        } else {
+            assert_eq!(arrow[0] + arrow[2], 400 - 32);
+        }
+        assert_eq!(arrow[1], note[1]);
+    }
 }
 
 /// On a wide window the lines stay short enough to read.
@@ -176,7 +195,7 @@ fn another_one_takes_its_place() {
     let (name, value) = (phone.place("Programme"), phone.place("B.Tech"));
     assert_eq!((name[0], value[0]), (28, 28));
     assert!(value[1] > name[1]);
-    assert!(phone.window.shows("1 ›"));
+    phone.place("1");
     all_is_there(&phone, 400);
 }
 

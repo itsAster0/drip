@@ -1047,6 +1047,189 @@ fn main() -> text {
 }
 
 #[test]
+fn time_of_day_handles_zones_and_summer_time() {
+    let text = r#"
+fn at(from: text) -> time { let it = from.time() else { return Clock.epoch() }  return it }
+fn main() -> [text] {
+  let india = Zone { ahead: [19800000] }
+  let europe = Zone { ahead: [3600000, 1774746000000, 7200000, 1792890000000, 3600000] }
+  return [
+    "{at("2026-12-25T03:30:00Z").time_of_day(in: india)}",
+    "{at("2026-12-25T18:30:00Z").time_of_day(in: india)}",
+    "{at("2026-03-29T00:59:00Z").time_of_day(in: europe)}",
+    "{at("2026-03-29T01:00:00Z").time_of_day(in: europe)}",
+    "{at("2026-10-25T00:59:00Z").time_of_day(in: europe)}",
+    "{at("2026-10-25T01:00:00Z").time_of_day(in: europe)}",
+    "{(Clock.epoch() - 1m).time_of_day(in: Zone { ahead: [0] })}"
+  ]
+}
+"#;
+    assert_eq!(
+        run(text, &[]),
+        "[\"9h\", \"0ms\", \"119m\", \"3h\", \"179m\", \"2h\", \"1439m\"]"
+    );
+}
+
+#[test]
+fn text_lower_upper_and_trim() {
+    let text = r#"
+fn main() -> [text] {
+  return [
+    "already lower 123".lower(),
+    "Café NAÏVE Łódź Ÿ".lower(),
+    "café naïve łódź ÿ".upper(),
+    "ΑΛΦΑ ΆΈΉΊΌΎΏ".lower(),
+    "αλφα άέήίόύώ ς".upper(),
+    "ПРИВЕТ ЁЖ".lower(),
+    "привет ёж".upper(),
+    "नमस्ते 42 × ÷".lower(),
+    "  \t\n hello world \r\n\u{a0}".trim(),
+    "   ".trim(),
+    "plain".trim()
+  ]
+}
+"#;
+    assert_eq!(
+        run(text, &[]),
+        "[\"already lower 123\", \"café naïve łódź ÿ\", \"CAFÉ NAÏVE ŁÓDŹ Ÿ\", \"αλφα άέήίόύώ\", \"ΑΛΦΑ ΆΈΉΊΌΎΏ Σ\", \"привет ёж\", \"ПРИВЕТ ЁЖ\", \"नमस्ते 42 × ÷\", \"hello world\", \"\", \"plain\"]"
+    );
+}
+
+#[test]
+fn lower_and_upper_match_rust_up_to_8191_and_cost_nothing_unused() {
+    let source = r#"
+fn main() -> [int] {
+  var parts: [text] = []
+  for c in 0..8192 { parts.push(character(c)) }
+  let all = parts.join("")
+  let lo = all.lower().codes()
+  let hi = all.upper().codes()
+  var out: [int] = []
+  for c in lo { out.push(c) }
+  for c in hi { out.push(c) }
+  return out
+}
+"#;
+    let raw = run(source, &[]);
+    let nums: Vec<u32> = raw
+        .trim_matches(['[', ']'])
+        .split(',')
+        .map(|s| s.trim().parse::<u32>().unwrap())
+        .collect();
+    assert_eq!(nums.len(), 16384);
+    let (got_lower, got_upper) = nums.split_at(8192);
+
+    let mut stayed_lower = vec![];
+    let mut stayed_upper = vec![];
+    for u in 0u32..8192 {
+        let ch = char::from_u32(u).unwrap();
+        let drip_lo = char::from_u32(got_lower[u as usize]).unwrap();
+        let rust_lo: Vec<char> = ch.to_lowercase().collect();
+        if rust_lo.len() == 1 && rust_lo[0] != ch {
+            assert!(
+                drip_lo == rust_lo[0] || drip_lo == ch,
+                "wrong lower for U+{u:04X} ({ch}): got U+{:04X}, rust U+{:04X}",
+                drip_lo as u32,
+                rust_lo[0] as u32
+            );
+            if drip_lo == ch {
+                stayed_lower.push(u);
+            }
+        } else {
+            assert_eq!(
+                drip_lo, ch,
+                "lower changed U+{u:04X} ({ch}) to U+{:04X}",
+                drip_lo as u32
+            );
+        }
+
+        let drip_hi = char::from_u32(got_upper[u as usize]).unwrap();
+        let rust_hi: Vec<char> = ch.to_uppercase().collect();
+        if rust_hi.len() == 1 && rust_hi[0] != ch {
+            assert!(
+                drip_hi == rust_hi[0] || drip_hi == ch,
+                "wrong upper for U+{u:04X} ({ch}): got U+{:04X}, rust U+{:04X}",
+                drip_hi as u32,
+                rust_hi[0] as u32
+            );
+            if drip_hi == ch {
+                stayed_upper.push(u);
+            }
+        } else {
+            assert_eq!(
+                drip_hi, ch,
+                "upper changed U+{u:04X} ({ch}) to U+{:04X}",
+                drip_hi as u32
+            );
+        }
+    }
+
+    // Scripts and singletons outside ASCII, Latin-1, Latin Ext-A, Vietnamese, basic Greek, and Cyrillic that stay as they are.
+    let allowed_lower = [
+        385..=591,   // Latin Extended-B
+        880..=1023,  // Archaic Greek and Coptic
+        1329..=1366, // Armenian
+        4256..=4301, // Georgian
+        5024..=5109, // Cherokee
+        7305..=7359, // Georgian Mtavruli / historic Cyrillic
+        7838..=7838, // Capital sharp S
+        7944..=8188, // Polytonic Greek
+    ];
+    let allowed_upper = [
+        181..=181,   // Micro sign
+        305..=305,   // Dotless i
+        383..=670,   // Long s, Latin Extended-B and IPA
+        837..=1019,  // Archaic Greek and Coptic
+        1377..=1414, // Armenian
+        4304..=4351, // Georgian
+        5112..=5117, // Cherokee
+        7296..=7566, // Historic Cyrillic and phonetic extensions
+        7835..=7835, // Long s with dot
+        7936..=8165, // Polytonic Greek
+    ];
+    for &c in &stayed_lower {
+        assert!(
+            allowed_lower.iter().any(|r| r.contains(&c)),
+            "unexpected unchanged lower U+{c:04X}"
+        );
+    }
+    for &c in &stayed_upper {
+        assert!(
+            allowed_upper.iter().any(|r| r.contains(&c)),
+            "unexpected unchanged upper U+{c:04X}"
+        );
+    }
+    assert_eq!((stayed_lower.len(), stayed_upper.len()), (439, 335));
+
+    // Unused lower/upper/trim add 0 bytes to a module; measure what using them adds.
+    let module_size = |src: &str| {
+        let app = check(&[Source {
+            name: "app",
+            text: src,
+            plugin: false,
+        }])
+        .app
+        .unwrap();
+        let main = app
+            .decls
+            .iter()
+            .position(|decl| decl.name == "main" && matches!(decl.kind, DeclKind::Fn(_)))
+            .unwrap();
+        let built = build(&app, &[main]).unwrap();
+        (
+            drip_code::encode(&built.module).len(),
+            built.module.funcs.len(),
+        )
+    };
+    let plain = module_size("fn main() -> text { \"hi\" }\n");
+    let with_lower = module_size("fn main() -> text { \"Hi\".lower() }\n");
+    let with_all = module_size("fn main() -> text { \" Hi \".trim().lower().upper() }\n");
+    // Only `main` is in the plain module: no helper of `lower`/`upper`/`trim` was pulled in.
+    assert_eq!(plain.1, 1);
+    assert!(with_lower.0 > plain.0 && with_all.0 > with_lower.0);
+}
+
+#[test]
 fn a_number_from_a_text() {
     let mut seed = 0x1234_5678_9abc_def1u64;
     let mut next = || {

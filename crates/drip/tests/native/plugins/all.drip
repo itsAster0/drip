@@ -15,6 +15,10 @@ pub enum Shape {
 // More slots than an `enum` has on its own, so it's in a record.
 pub enum Wide { None, Many(a: int, b: int, c: int, d: int, e: int, f: int, g: num, h: text), Again(wide: Wide) }
 pub type Session { }
+// Called like what the code that `drip native` writes uses itself.
+pub enum Kind { Shared, Slots(Long) }
+pub type Slots { kind: Kind, int: int }
+pub type Long { value: int }
 
 pub effect All {
   plain(a: int, b: num, c: bool, d: text) -> [text]
@@ -25,6 +29,7 @@ pub effect All {
   shape(shape: Shape) -> Shape!
   shapes(shapes: [Shape]) -> [Shape]
   wide(wide: Wide) -> Wide!
+  slots(slots: Slots) -> Slots!
   marks(marks: [Mark: int], names: [text: Shape]) -> [Mark: int]
   names(names: [text: Shape]) -> [text: Shape]!
   picture(image: Image, small: Image?) -> Image!

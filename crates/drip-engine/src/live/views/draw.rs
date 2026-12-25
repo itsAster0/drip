@@ -342,6 +342,9 @@ impl<I: Interpreter + Draws> Live<I> {
     pub fn hide_all(&mut self, out: &mut impl Outside) {
         self.views.hidden = true;
         self.cover_sources(out);
+        // Nobody sees what one that stays connected would bring.
+        self.disconnect(out);
+        self.settle(out);
     }
 
     /// Whether nothing is there for the user, and nothing runs that could bring it.

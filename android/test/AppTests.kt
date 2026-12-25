@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import drip.demo.DemoActivity
@@ -60,17 +61,35 @@ private fun World.showing(text: String): View? = renderer.view.parts().firstOrNu
 
 internal fun World.shows(text: String) = until("\"$text\"") { renderer.view.words().any { text in it } }
 
-/** Taps the middle of what shows this text. Scrolls there first, as a person would. */
+/** Whether something above this view would get a finger at this place of the window, such as a page that is still leaving. */
+private fun View.isBelowOthers(x: Int, y: Int): Boolean {
+    fun catches(view: View): Boolean {
+        val at = IntArray(2).also(view::getLocationInWindow)
+        if (!view.isShown || x !in at[0] until at[0] + view.width || y !in at[1] until at[1] + view.height) return false
+        return view.isClickable || view is ScrollPart || view is ViewGroup && (0 until view.childCount).any { catches(view.getChildAt(it)) }
+    }
+    val group = parent as? ViewGroup ?: return false
+    return (group.indexOfChild(this) + 1 until group.childCount).any { catches(group.getChildAt(it)) } || group.isBelowOthers(x, y)
+}
+
+/** Taps the middle of what shows this text. Scrolls there first, and waits until it rests with nothing above it, as a person would. */
 internal fun World.press(text: String) {
     until("\"$text\"") { showing(text)?.isShown == true }
     main { showing(text)!!.run { requestRectangleOnScreen(Rect(0, 0, width, height), true) } }
     settle()
-    val (x, y) = main {
-        val view = showing(text)!!
+    var place = 0 to 0
+    var since = 0L
+    until("\"$text\" to rest") {
+        val view = showing(text) ?: return@until false
         val at = IntArray(2).also(view::getLocationInWindow)
-        at[0] + view.width / 2 to at[1] + view.height / 2
+        val now = at[0] + view.width / 2 to at[1] + view.height / 2
+        if (now != place) {
+            place = now
+            since = SystemClock.uptimeMillis()
+        }
+        SystemClock.uptimeMillis() - since >= 100 && !view.isBelowOthers(now.first, now.second)
     }
-    tap(x, y)
+    tap(place.first, place.second)
 }
 
 internal fun World.write(text: String, into: String) {
@@ -105,13 +124,16 @@ private fun World.whole() = main {
     }
 }
 
+/** Where this text begins in the window, on the main thread. */
+private fun World.top(text: String): Int = IntArray(2).also { showing(text)?.getLocationInWindow(it) }[1]
+
 /** The pages of the plugin `design`: what is on them, what a screen reader says, and a picture of each. */
 private fun World.pages(name: String) {
     shows("Profile")
     shot("$name-1")
     val lines = said("$name-1")
     // A row is one thing, with its name and its value.
-    check(lines.any { "\"Programme, B.Tech\"" in it } && lines.any { "\"Courses, 7\" clickable" in it }) { lines.joinToString("\n") }
+    check(lines.any { "\"Programme, B.Tech\"" in it } && lines.any { "\"Courses, 39\" clickable" in it }) { lines.joinToString("\n") }
     named(lines)
     whole()
     press("Courses")
@@ -122,7 +144,8 @@ private fun World.pages(name: String) {
     key(KeyEvent.KEYCODE_BACK)
     shows("Profile")
     press("Another appearance")
-    settle()
+    // Its theme writes a value below its name.
+    until("the other appearance") { top("B.Tech") > top("Programme") }
     shot("$name-3")
     whole()
 }
@@ -199,9 +222,53 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "kit, dark, large: every part, as a person sees it" to { kit("kit-dark-large") },
     "kit, mirrored: every part, as a person sees it" to { kit("kit-mirrored") },
 
-    "pages: the design system" to { pages("pages") },
+    "pages: the design system" to {
+        pages("pages")
+        turn(true)
+        until("the wide window") { renderer.view.width > renderer.view.height && renderer.view.parts().any { it is BoxPart && it.width > renderer.view.height } }
+        shot("pages-wide")
+        whole()
+        turn(false)
+    },
+    "pages, dark: the design system" to { pages("pages-dark") },
     "pages, dark, large: the design system" to { pages("pages-dark-large") },
     "pages, mirrored: the design system" to { pages("pages-mirrored") },
+
+    "courses: ten thousand records, of which the list reads those that are seen" to {
+        /** The line that says how long it took. */
+        fun line(part: String): String {
+            var found: String? = null
+            until("a line with $part") {
+                found = renderer.view.words().firstOrNull { part in it }
+                found != null
+            }
+            return found!!
+        }
+        // The file of an earlier test may still be there.
+        press("Clear")
+        line("Cleared in")
+        shows("No courses")
+        press("Fill")
+        val filled = line("Filled in")
+        shows("Course 1")
+        shows("Teacher 1")
+        press("Count")
+        val counted = line("10000 courses, 20 found in")
+        android.util.Log.i("drip", "courses: $filled, $counted")
+        shot("courses")
+        press("First")
+        shows("Changed")
+        press("New")
+        shows("Above all")
+        restart()
+        shows("Above all")
+        shows("Changed")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "courses: the stand-in for tests does what SQLite does" to {
+        press("Compare")
+        shows("The same 150 times")
+    },
 
     "signin: a person signs in with a code" to {
         shows("Sign in to VTOP")
@@ -984,11 +1051,20 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         fun field() = renderer.view.parts().filterIsInstance<EditText>().firstOrNull()
         /** The one view that the plugin got, for the row with this text. */
         fun held(text: String): View? = generateSequence(showing(text) as View?) { it.parent as? View }.firstOrNull { it is Content }
+        /** While the keyboard comes or goes, a row can be away for a moment. */
+        fun <T> with(text: String, run: (View) -> T): T {
+            var done: List<T> = emptyList()
+            until("\"$text\" on the screen") {
+                done = listOfNotNull(showing(text)).map(run)
+                done.isNotEmpty()
+            }
+            return done.single()
+        }
         fun place(text: String) = IntArray(2).also(showing(text)!!::getLocationInWindow)[1]
-        fun top(text: String) = main { place(text) }
-        fun click(text: String) = main { (showing(text)!!.parent as View).performClick() }
+        fun top(text: String) = with(text) { place(text) }
+        fun click(text: String) = with(text) { (it.parent as View).performClick() }
         fun pull(text: String) {
-            val (x, y) = main { IntArray(2).also(showing(text)!!::getLocationInWindow).let { it[0] + 10 to it[1] + 10 } }
+            val (x, y) = with(text) { row -> IntArray(2).also(row::getLocationInWindow).let { it[0] + 10 to it[1] + 10 } }
             drag(x, y, x, y + 200)
         }
 
@@ -996,7 +1072,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("One has 1")
         write("Ad", "Words")
         shows("pulls, Ad")
-        val before = main { held("One has 1")!! }
+        val before = with("One has 1") { held("One has 1")!! }
         val typed = main { field()!! }
         check(top("One has 1") < top("Two has 0")) { "the first row isn't the first" }
         // With the keyboard open. Neither the view of the plugin nor what is inside is made again.

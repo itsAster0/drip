@@ -6,6 +6,7 @@
 
 mod answers;
 mod calls;
+mod copies;
 mod does;
 mod kept;
 mod looks;
@@ -158,6 +159,8 @@ pub(crate) struct Known {
     pub own_event: Id,
     pub earlier: Id,
     pub older: Id,
+    pub connected: Id,
+    pub connection: Id,
     pub list_view: Id,
     pub phone: Id,
     pub drag: Id,
@@ -197,6 +200,8 @@ pub(crate) struct Ctx {
     pub filling: bool,
     /// Right in `answer(..)` or `calls(..)`, where a function is only named.
     pub asked: bool,
+    /// The whole right side of the source that this is in.
+    pub fetch: Option<Span>,
     /// The `err` of the `else err { }` that this is in.
     pub caught: Option<LocalId>,
 }
@@ -271,6 +276,8 @@ pub(crate) struct Checker<'a> {
     /// Generic views that keep a `saved` value, or call one with a type parameter of theirs.
     pub view_exact: HashSet<Id>,
     pub words: Vec<Words>,
+    pub words_at: HashSet<(usize, Span)>,
+    pub words_key: HashMap<(String, String), usize>,
     pub picks: Vec<(usize, Span, String)>,
     pub fills: bool,
     /// See [`App::plain`].
@@ -355,6 +362,103 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
     Checked {
         errors,
         app: good.then_some(app),
+        made: vec![],
+        open: None,
+    }
+}
+
+/// Checks only newly written `made by` bodies (plus record/screen defaults and non-language generic functions) so intermediate
+/// `made by` rounds don't re-check every file of the app. Returns `None` when any new written file has an error, so the caller
+/// runs a full check.
+pub(crate) fn check_made(
+    sources: &[Source],
+    written: &[Written],
+    from_written: usize,
+) -> Option<App> {
+    let (trees, errors) = read_with(sources, written);
+    let new_start = sources.len() + from_written;
+    if errors.iter().any(|e| !e.warning && e.file >= new_start) {
+        return None;
+    }
+    let mut checker = Checker::new(sources, written, &trees);
+    checker.declare();
+    checker.signatures();
+    checker.what_to_make();
+    for id in 0..checker.decls.len() {
+        if matches!(
+            checker.nodes[id],
+            Node::Let(_) | Node::State(_) | Node::Source(_) | Node::Word(_)
+        ) {
+            checker.value_type(id);
+        }
+    }
+    let language = checker.language;
+    for id in 0..checker.decls.len() {
+        let file = checker.decls[id].file;
+        let in_new = (new_start..language).contains(&file);
+        match checker.nodes[id] {
+            _ if in_new => checker.body(id),
+            Node::Record(_) => checker.body(id),
+            Node::Screen(it) => checker.screen_defaults(id, it),
+            Node::Fn(it) if !it.generics.is_empty() && file != language => checker.body(id),
+            _ => {}
+        }
+    }
+    if checker
+        .errors
+        .iter()
+        .any(|e| !e.warning && (new_start..language).contains(&e.file))
+    {
+        return None;
+    }
+    Some(checker.into_app())
+}
+
+/// Fast check for compiler-generated helper files (`made by` and `checked by`), skipping UI views in `language.drip`
+/// and whole-app post-passes. Falls back to [`check_with`] if any error is found so error output is identical.
+pub(crate) fn check_helper(sources: &[Source], written: &[Written]) -> Checked {
+    let (trees, errors) = read_with(sources, written);
+    if errors.iter().any(|e| !e.warning) {
+        return check_with(sources, written);
+    }
+    let mut checker = Checker::new(sources, written, &trees);
+    checker.declare();
+    checker.signatures();
+    checker.what_to_make();
+    checker.find_looks();
+    for id in 0..checker.decls.len() {
+        if matches!(
+            checker.nodes[id],
+            Node::Let(_) | Node::State(_) | Node::Source(_) | Node::Word(_)
+        ) {
+            checker.value_type(id);
+        }
+    }
+    let language = checker.language;
+    for id in 0..checker.decls.len() {
+        if checker.decls[id].file == language
+            && matches!(
+                checker.nodes[id],
+                Node::View(_)
+                    | Node::Screen(_)
+                    | Node::Behavior(_)
+                    | Node::Theme(_)
+                    | Node::Look(_)
+            )
+        {
+            continue;
+        }
+        checker.body(id);
+    }
+    // Whether each function may pause or change something decides how it's called, and a plugin can break its rules before the app was
+    // checked as a whole.
+    checker.what_it_does();
+    if checker.errors.iter().any(|e| !e.warning) || !checker.missing_names().is_empty() {
+        return check_with(sources, written);
+    }
+    Checked {
+        errors: vec![],
+        app: Some(checker.into_app()),
         made: vec![],
         open: None,
     }
@@ -503,6 +607,8 @@ impl<'a> Checker<'a> {
             view_restarts: HashMap::new(),
             view_exact: HashSet::new(),
             words: vec![],
+            words_at: HashSet::new(),
+            words_key: HashMap::new(),
             picks: vec![],
             checked: vec![],
             checked_by: HashMap::new(),
@@ -535,6 +641,7 @@ impl<'a> Checker<'a> {
         self.what_it_does();
         self.answer_circles();
         self.old_values();
+        self.copies_in_loops();
         self.messages();
         self.what_is_open();
     }
