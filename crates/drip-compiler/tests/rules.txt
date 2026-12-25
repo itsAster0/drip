@@ -3789,6 +3789,24 @@ app:2:38: warning W05: `move_to` takes `from` and then `to`, and `to` and `from`
   2 | fn f(from: text, to: text) { move_to(to, from) }
     |                                      ^^^^^^^^
   Fix: write the names: `from: from, to: to`, or `from: to, to: from` if this is right
+=== Proposal: a loop that copies a list each time
+--- good
+type Day { notes: [int] }
+fn fill(day: Day, n: int) {
+  var now = day.notes
+  for i in 0..n { now.push(i) }
+  day.notes = now
+}
+--- bad
+type Day { notes: [int] }
+fn fill(day: Day, n: int) {
+  for i in 0..n { day.notes.push(i) }
+}
+--- says
+app:3:19: warning W08: The loop copies all of `day.notes` each time it changes it
+  3 |   for i in 0..n { day.notes.push(i) }
+    |                   ^^^^^^^^^^^^^^^^^
+  Fix: change a `var` and put it back after the loop: `var now = day.notes` before it, `now.push(..)` in it, and `day.notes = now` after it
 === Plugins: a name that two of them have
 --- good
 use maps

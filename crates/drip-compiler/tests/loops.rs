@@ -330,7 +330,7 @@ fn try_one(seed: u64, ends: &mut Ends) {
     let _ = same(Limits { steps, ..enough }, &[1, 24]);
     let copies = rng.below(3000) as u64;
     let end = same(Limits { copies, ..enough }, &[1, 24]);
-    ends.copies += usize::from(end == Err(Bug::Time));
+    ends.copies += usize::from(end == Err(Bug::Copies));
     // Little room for an event, so that most of it counts.
     let (bytes, event) = (20_000 + rng.below(120_000), 1 << 10);
     let end = same(

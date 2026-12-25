@@ -36,7 +36,8 @@ pub struct Limits {
     pub steps: u64,
     /// Calls inside each other. The function that `run` starts is the first one.
     pub depth: u32,
-    /// Items that a task copies until it pauses, because a list or map is shared or goes outside. More are `Bug::Time`.
+    /// Items that a task copies until it pauses, because a list or map is shared or goes outside. More are `Bug::Copies`, or `Bug::Time` when what goes
+    /// outside is too large.
     pub copies: u64,
     /// Texts, lists, maps and records that last, together. The registers and the code don't count. A run that
     /// ends with `Bug::Memory` may leave more than this until the next one, but at most what the event had.

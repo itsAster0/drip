@@ -44,6 +44,7 @@ impl Lines {
             "Range" => Bug::Range,
             "NoRecord" => Bug::NoRecord,
             "Time" => Bug::Time,
+            "Copies" => Bug::Copies,
             "Memory" => Bug::Memory,
             "Depth" => Bug::Depth,
             stop => {
@@ -66,6 +67,9 @@ impl Lines {
             Bug::Range => "There is no item at this place of a list",
             Bug::NoRecord => "A record that isn't there was changed",
             Bug::Time => "It ran for too long",
+            Bug::Copies => {
+                "It copied a list or map again and again, until an event may copy no more"
+            }
             Bug::Memory => "It used too much memory",
             Bug::Depth => "Too many functions called each other",
             Bug::Stop(number) => usize::try_from(number)
@@ -79,6 +83,9 @@ impl Lines {
         };
         let files: Vec<(&str, &str)> = self.files.iter().map(|(a, b)| (&**a, &**b)).collect();
         let mut out = show_place(&files, first.file, first.span, why);
+        if bug == Bug::Copies {
+            out += "  Fix: change a `var`, and put it back once after the loop. `drip explain W08` shows how\n";
+        }
         out += &format!("  in `{name}`\n");
         for &(at, name) in lines.iter().skip(1).take(CALLERS) {
             let (file, text) = files[at.file];
