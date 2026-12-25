@@ -121,8 +121,32 @@ On 25 December 2026, on a server with 4 cores, so a phone takes longer. The time
 
 - **Off**, the difference is smaller than the one between two runs of the same version, which is up to 5 µs.
 - The library for a phone with 64 bits is 62 kB larger, 1674 kB instead of 1611, or 31 kB of the download.
-- `cargo test --release -p drip-android -- --ignored --nocapture what_it_costs` measures off and on again. It wasn't measured on a phone, where the
-  storage is slower.
+- `cargo test --release -p drip-android -- --ignored --nocapture what_it_costs` measures off and on again.
+
+On the emulator, which has the storage of Android but the processor of a server:
+
+| | Off | On |
+|---|---|---|
+| The engine for a tap | 26 µs | 30 µs |
+| The engine for a letter | 44 µs | 48 µs |
+| The engine for a step of a scroll, so for a frame | 22 µs | 20 µs |
+| The thread of the engine for a tap in `demo`, with everything around it | 617 µs | 618 µs |
+| The same for a frame of a thrown list | 272 µs | 275 µs |
+
+- The first three are medians of 3 runs, the others of 8, and one run differs from the next by up to a third. The 4 µs for a tap and a letter fit what the server
+  showed. For a frame there is nothing that can be measured: a scroll is written once, with what comes after it.
+- **After ten minutes** of `report` in use without a rest, with 160 taps, 137 scrolls, 72 times back and 13 loaded pages, the file had 46 kB. 28 of them are the pages, and a tap is about 40 bytes. An app that
+  loads larger pages has a larger file, up to the limit of 2 MB.
+
+### Tried on a phone
+
+[tools/android-replay](../tools/android-replay) lets a user do things in two apps on the emulator, brings what was written down to the computer, and goes through it there: with
+[`report`](../android/demo/report.drip), who signs in with a password and a PIN, throws a list, goes to the home screen and comes back, and gets a new activity as after a change of the settings. Then Android wakes
+the closed app for a job, the user presses a button of its notice, and opens the app. The other app is [`samples/phone`](../samples/phone/main.drip), which has pictures and marks from the web. Each step has to do the same as on the phone, the end has to show the
+same texts, and nothing private may be in a file.
+
+Two of these recordings are kept in [crates/drip/tests/replays](../crates/drip/tests/replays), so a change of the format can't break the old ones unseen. The test also takes a line away, or changes an answer, and has to
+see it.
 
 ## Which release it needs
 
@@ -164,5 +188,8 @@ the same step, so a comment is also where there were more. The last line is a `c
 | Inputs of effects aren't written down | They are the largest part and often what a user typed, and the replay has them anyway |
 | 2 MB, and the beginning stays, not the end | A replay from the middle is none. It's a day of taps or some forty large pages |
 | `Replay.record(false)` deletes | Someone who says no doesn't want the old ones there either |
+| Hidden letters and keys after each other are one line, with the time of the last | A real recording had six lines for a password of six letters |
+| `--test` writes events with `happen` | A plugin's event can be repeated in a test, so only a drag, a scroll and a job are left as comments |
+| A line of a wake has the time that Android gives it, as the line of a job | An event that waits for `main` for longer never happens, so a replay without the time could do more than the phone |
 | No list of recordings, only this start and the one before | The app that wants more can save the text |
 | No question to the user in the engine | How an app asks belongs to its design, and `Bugs` does the same |
