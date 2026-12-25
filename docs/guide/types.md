@@ -49,7 +49,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 - Built in: `min` `max` `abs` `round` `floor` `ceil` `div` and `n.is_whole`. `"12.5".num()` and `"12".int()` can fail, as for what people type.
 - `tr("{n} stops", one: "One stop")` is a text in the user's language, and has to stand right there. `drip texts app.drip hi` writes `texts/hi.txt`.
 - For people write `n.show()`, `share.show(.Percent)`, `day.show()` or `t.show()`, as in `1,234`, `76%`, `24 Dec 2026` and `18:45`. A plain `"{n}"` is for servers.
-- `\{` writes a brace, `\"` a quote, `\n` a new line and `\u{915}` a character by its number. Text has `len`, `has`, `find`, `split`, `slice`, `lower`, `upper`, `trim`, `codes`, `int`, `num`, `date` and `time` (`lower` and `upper` cover Latin with accents, Greek and Cyrillic). `"a".codes()` is `[97]`, and `character(97)` is `"a"`.
+- `\{` writes a brace, `\"` a quote, `\n` a new line and `\u{915}` a character by its number. `text.len` counts Unicode characters, so some emoji count as more than one. Text has `has`, `find`, `split`, `slice`, `lower`, `upper`, `trim` and `codes` (`lower`/`upper` cover Latin with accents, Greek and Cyrillic), and `character(97)` is `"a"`.
 
 ## Lists and maps
 
