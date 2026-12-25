@@ -243,7 +243,7 @@ is measured from the first build on, so that a jump is seen.
 - [x] `app.drip` picks who answers an effect
 - [x] [The interface for native halves](native.md), and native views
 - [x] [Words](events.md#what-the-language-becomes) and [behaviours](views.md#behaviours) from plugins
-- [ ] Design systems from plugins
+- [x] [Design systems from plugins](pages.md)
 - [x] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
 - [x] `log` and `span` on the console of `drip`. `timeout` in the library. `Language.fill`
 - [x] [The effects `Log` and `Bugs`](native.md#the-log-and-bugs)

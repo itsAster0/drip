@@ -153,7 +153,12 @@ impl<'a> Checker<'a> {
             for part in &it.parts {
                 if let ThemePart::View(view) = part {
                     // Nobody finds it by its name.
-                    let name = format!("{}.{}", it.name.text, view.name.text);
+                    let own = [&view.name.text];
+                    let names = view.of.as_ref().map_or(own.to_vec(), |of| {
+                        of.names.iter().map(|it| &it.text).collect()
+                    });
+                    let names = names.iter().map(|it| it.as_str()).collect::<Vec<_>>();
+                    let name = format!("{}.{}", it.name.text, names.join("."));
                     let file = self.decls[theme].file;
                     self.add_decl(file, &name, view.name.span, None, Node::Built(view, theme));
                 }

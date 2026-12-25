@@ -178,7 +178,7 @@ wrong. The code here is only an example of how it could look.
 | 11 | Gestures that work together | A week that is swiped while attendance is fetched | [Behaviours](spec.md#behaviours), and the renderer moves what a finger holds | A pager in the renderer's contract that says where it came to rest |
 | 12 | Many reads with a limit | Wrapped, or the attendance history of ten courses | [`together`](spec.md#several-things-at-once), scopes that cancel | A function in the library, in Drip alone |
 | 13 | A field for a code from a message | Signing in: a new code empties the field and its error | [`state .. for ..`](spec.md#state) does the emptying | A plugin with the field and its looks. Reading the message needs a native one |
-| 14 | Pages that read like what they show | `section("Academic") { detail("Programme", student.programme) }` on the profile | Views that take views, looks, themes | A design system with `page`, `section` and `detail` |
+| 14 | Pages that read like what they show | `section("Academic") { detail("Programme", student.programme) }` on the profile | The plugin [`design`](pages.md) with `page`, `section` and `detail` | Nothing new |
 | 15 | Settings | `toggle("Dark mode", bind: dark_mode)` and `choice("Refresh every", bind: refresh_interval, options: [1h, 3h, 6h, 12h])` | `saved` | The parts of 14, and `bind` through a public `Binding<T>`, an [open question](plan.md#decisions-still-needed) |
 
 What each has to get right:
