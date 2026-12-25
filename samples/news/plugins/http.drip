@@ -1,0 +1,10 @@
+// Minimal HTTP effect for the news sample.
+
+pub type Response {
+  status: int = 200
+  body: text
+}
+
+pub effect Http(host: text) {
+  get(url: text) -> Response!
+}

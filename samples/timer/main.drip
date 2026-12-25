@@ -1,0 +1,352 @@
+// Timer: interval timer with rounds that advances accurately even when the app was away.
+
+enum Phase {
+  Idle
+  Work
+  Rest
+  Paused
+  Finished
+}
+
+saved phase = Phase.Idle
+saved paused_phase = Phase.Work
+saved current_round = 1
+saved total_rounds = 4
+saved work_seconds = 30
+saved rest_seconds = 10
+saved phase_end: time? = nil
+saved paused_remaining_ms = 0
+saved completed_sessions = 0
+
+state now_time: time = Clock.epoch()
+
+fn phase_label(p: Phase) -> text {
+  match p {
+    .Idle => "Ready"
+    .Work => "Work"
+    .Rest => "Rest"
+    .Paused => "Paused"
+    .Finished => "Finished"
+  }
+}
+
+fn format_clock(ms: int) -> text {
+  let clamped = if ms < 0 { 0 } else { ms }
+  let total_secs = ceil(clamped / 1000)
+  let mins = div(total_secs, 60)
+  let secs = total_secs % 60
+  let m_str = if mins < 10 { "0{mins}" } else { "{mins}" }
+  let s_str = if secs < 10 { "0{secs}" } else { "{secs}" }
+  return "{m_str}:{s_str}"
+}
+
+fn current_phase_duration_ms(p: Phase) -> int {
+  match p {
+    .Work => work_seconds * 1000
+    .Rest => rest_seconds * 1000
+    .Paused => if paused_phase == .Rest { rest_seconds * 1000 } else { work_seconds * 1000 }
+    _ => work_seconds * 1000
+  }
+}
+
+fn advance_to(now: time) {
+  now_time = now
+  if phase != .Work && phase != .Rest { return }
+  let end_val = phase_end else { return }
+  var end = end_val
+
+  while now >= end {
+    if phase == .Work {
+      if current_round >= total_rounds {
+        phase = .Finished
+        phase_end = nil
+        completed_sessions += 1
+        return
+      }
+      if rest_seconds > 0 {
+        phase = .Rest
+        end = end + rest_seconds * 1s
+      } else {
+        current_round += 1
+        phase = .Work
+        end = end + work_seconds * 1s
+      }
+    } else {
+      current_round += 1
+      phase = .Work
+      end = end + work_seconds * 1s
+    }
+  }
+  phase_end = end
+}
+
+fn ms_left(end_opt: time?, now: time) -> int {
+  let end = end_opt else { return 0 }
+  let left = floor((end - now) / 1ms)
+  return if left < 0 { 0 } else { left }
+}
+
+fn remaining_ms(now: time) -> int {
+  match phase {
+    .Idle => work_seconds * 1000
+    .Finished => 0
+    .Paused => paused_remaining_ms
+    .Work => ms_left(phase_end, now)
+    .Rest => ms_left(phase_end, now)
+  }
+}
+
+fn start_timer() {
+  let now = Clock.now()
+  now_time = now
+  current_round = 1
+  phase = .Work
+  paused_remaining_ms = 0
+  phase_end = now + work_seconds * 1s
+}
+
+fn pause_timer() {
+  let now = Clock.now()
+  advance_to(now)
+  if phase != .Work && phase != .Rest { return }
+  paused_phase = phase
+  paused_remaining_ms = remaining_ms(now)
+  phase = .Paused
+  phase_end = nil
+}
+
+fn resume_timer() {
+  if phase != .Paused { return }
+  let now = Clock.now()
+  now_time = now
+  phase = paused_phase
+  phase_end = now + paused_remaining_ms * 1ms
+}
+
+fn skip_phase() {
+  let now = Clock.now()
+  advance_to(now)
+  if phase == .Work {
+    if current_round >= total_rounds {
+      phase = .Finished
+      phase_end = nil
+      completed_sessions += 1
+    } else if rest_seconds > 0 {
+      phase = .Rest
+      phase_end = now + rest_seconds * 1s
+    } else {
+      current_round += 1
+      phase_end = now + work_seconds * 1s
+    }
+  } else if phase == .Rest {
+    current_round += 1
+    phase = .Work
+    phase_end = now + work_seconds * 1s
+  }
+}
+
+fn reset_timer() {
+  phase = .Idle
+  current_round = 1
+  phase_end = nil
+  paused_remaining_ms = 0
+}
+
+fn apply_preset(rounds: int, work: int, rest: int) {
+  total_rounds = rounds
+  work_seconds = work
+  rest_seconds = rest
+  reset_timer()
+}
+
+fn change_rounds(delta: int) {
+  let next = total_rounds + delta
+  if next >= 1 && next <= 20 { total_rounds = next }
+}
+
+fn change_work(delta: int) {
+  let next = work_seconds + delta
+  if next >= 5 && next <= 3600 { work_seconds = next }
+}
+
+fn change_rest(delta: int) {
+  let next = rest_seconds + delta
+  if next >= 0 && next <= 600 { rest_seconds = next }
+}
+
+on every(1s) { advance_to(Clock.now()) }
+on App.active { advance_to(Clock.now()) }
+
+view RoundDots(total: int, current: int, done: bool) {
+  row(gap: 6, justify: .center) {
+    for i in 0..total {
+      let step = i + 1
+      box(
+        width: 14,
+        height: 14,
+        corners: 7,
+        fill: if done || step < current { .good } else if step == current { .accent } else { .track },
+      ) { }
+    }
+  }
+}
+
+screen Timer() {
+  on open { advance_to(Clock.now()) }
+
+  let left = remaining_ms(now_time)
+  let total_ms = current_phase_duration_ms(phase)
+  let ratio = if total_ms > 0 { 1.0 - (left / total_ms) } else { 1.0 }
+  let clamped_ratio = if ratio < 0.0 { 0.0 } else if ratio > 1.0 { 1.0 } else { ratio }
+
+  column(pad: .large, gap: .medium, height: .fill, fill: .page) {
+    top_bar("Round timer") {
+      text("Sessions: {completed_sessions}", .muted)
+    }
+
+    card {
+      column(gap: .small, align: .center) {
+        badge(phase_label(phase))
+        text(format_clock(left), .clock)
+        text("Round {current_round} of {total_rounds}", .subtitle)
+        RoundDots(total_rounds, current_round, phase == .Finished)
+        progress(clamped_ratio, "Phase progress")
+      }
+    }
+
+    row(gap: .small, justify: .center) {
+      if phase == .Idle || phase == .Finished {
+        button("Start", .main) { start_timer() }
+      } else if phase == .Paused {
+        button("Resume", .main) { resume_timer() }
+        button("Reset", .quiet) { reset_timer() }
+      } else {
+        button("Pause", .main) { pause_timer() }
+        button("Skip", .quiet) { skip_phase() }
+        button("Reset", .quiet) { reset_timer() }
+      }
+    }
+
+    if phase == .Idle || phase == .Finished {
+      card {
+        text("Presets", .label)
+        row(gap: .small) {
+          button("Quick 10/5", .quiet) { apply_preset(3, 10, 5) }
+          button("HIIT 30/10", .quiet) { apply_preset(4, 30, 10) }
+          button("Focus 25/5", .quiet) { apply_preset(4, 1500, 300) }
+        }
+        divider()
+        row(justify: .between, align: .center) {
+          text("Rounds: {total_rounds}", .body)
+          row(gap: .small) {
+            button("-1 round", .quiet) { change_rounds(-1) }
+            button("+1 round", .quiet) { change_rounds(1) }
+          }
+        }
+        row(justify: .between, align: .center) {
+          text("Work: {work_seconds}s", .body)
+          row(gap: .small) {
+            button("-5s work", .quiet) { change_work(-5) }
+            button("+5s work", .quiet) { change_work(5) }
+          }
+        }
+        row(justify: .between, align: .center) {
+          text("Rest: {rest_seconds}s", .body)
+          row(gap: .small) {
+            button("-5s rest", .quiet) { change_rest(-5) }
+            button("+5s rest", .quiet) { change_rest(5) }
+          }
+        }
+      }
+    }
+  }
+}
+
+theme Base {
+  colors {
+    page: #F5F6F8
+    card: #FFFFFF
+    ink: #16181D
+    muted: #5F6673
+    accent: #EA580C
+    on_accent: #FFFFFF
+    good: #16A34A
+    track: #DCE1EB
+    quiet_bg: #E9ECF2
+  }
+  dark {
+    page: #0F1115
+    card: #1A1D24
+    ink: #F2F3F5
+    muted: #9AA0AE
+    track: #2D3340
+    quiet_bg: #242A36
+  }
+  space { small: 8  medium: 12  large: 16 }
+  corners { card: 14 }
+  fonts {
+    body: font("Sans", 15)
+    label: font("Sans", 14, bold: true)
+    subtitle: font("Sans", 17, bold: true)
+    clock: font("Sans", 44, bold: true)
+  }
+}
+
+look card { fill: .card  corners: .card  pad: .large  gap: .small }
+look text.clock { font: .clock  ink: .ink }
+look text.subtitle { font: .subtitle  ink: .ink }
+look text.label { font: .label  ink: .ink }
+look text.body { font: .body  ink: .ink }
+look text.muted { font: .body  ink: .muted }
+look button.main { fill: .accent  ink: .on_accent  corners: 10 }
+look button.quiet { fill: .quiet_bg  ink: .ink  corners: 10 }
+
+fn main() {
+  open(Timer())
+}
+
+test "advances accurately across multiple rounds while app was away" {
+  // 4 rounds of 30s work + 10s rest.
+  // At +75s: R1 work (30) + R1 rest (10) + R2 work (30) = 70s, so 5s left in R2 Rest.
+  earlier {
+    open(Timer())
+    press("Start")
+  }
+  Clock.move(75s)
+  open(Timer())
+  check(phase == Phase.Rest)
+  check(current_round == 2)
+  check(shows("Rest"))
+  check(shows("Round 2 of 4"))
+  check(shows("00:05"))
+}
+
+test "finishes session cleanly when away past the end" {
+  earlier {
+    apply_preset(2, 10, 5)
+    open(Timer())
+    press("Start")
+  }
+  // Total duration is 10 + 5 + 10 = 25s. Away for 5 minutes.
+  Clock.move(5m)
+  open(Timer())
+  check(phase == Phase.Finished)
+  check(completed_sessions == 1)
+  check(shows("Finished"))
+  check(shows("Sessions: 1"))
+}
+
+test "pause holds remaining time and resume continues from there" {
+  open(Timer())
+  press("Start")
+  Clock.move(10s)
+  check(shows("00:20"))
+  press("Pause")
+  Clock.move(1h)
+  check(phase == Phase.Paused)
+  check(shows("00:20"))
+  press("Resume")
+  Clock.move(20s)
+  check(phase == Phase.Rest)
+  check(shows("00:10"))
+}

@@ -1,0 +1,400 @@
+// Expenses: monthly list, categories, summary, and bar chart from plain boxes.
+
+enum Category {
+  Food
+  Transport
+  Housing
+  Fun
+  Other
+}
+
+type Expense {
+  key id: int
+  title: text
+  amount: num
+  category: Category
+  month: text
+  note: text = ""
+}
+
+let all_months = ["2026-10", "2026-11", "2026-12"]
+let all_categories = [
+  Category.Food,
+  Category.Transport,
+  Category.Housing,
+  Category.Fun,
+  Category.Other,
+]
+
+saved expenses: [Expense] = []
+saved next_id = 1
+saved current_month = "2026-12"
+saved filter_index = 0
+
+fn category_name(cat: Category) -> text {
+  match cat {
+    .Food => "Food"
+    .Transport => "Transport"
+    .Housing => "Housing"
+    .Fun => "Fun"
+    .Other => "Other"
+  }
+}
+
+fn month_name(month: text) -> text {
+  if month == "2026-10" { return "Oct 2026" }
+  if month == "2026-11" { return "Nov 2026" }
+  if month == "2026-12" { return "Dec 2026" }
+  return month
+}
+
+fn selected_category(index: int) -> Category? {
+  if index <= 0 { return nil }
+  return all_categories.get(index - 1)
+}
+
+fn month_expenses(all: [Expense], month: text) -> [Expense] {
+  return all.filter(e => e.month == month)
+}
+
+fn visible_expenses(all: [Expense], month: text, cat: Category?) -> [Expense] {
+  let in_month = month_expenses(all, month)
+  if let chosen = cat {
+    return in_month.filter(e => e.category == chosen)
+  }
+  return in_month
+}
+
+fn sum_amount(items: [Expense]) -> num {
+  return items.sum(.amount)
+}
+
+fn category_sum(items: [Expense], cat: Category) -> num {
+  return items.filter(e => e.category == cat).sum(.amount)
+}
+
+fn max_category_sum(items: [Expense]) -> num {
+  var biggest = 0.0
+  for cat in all_categories {
+    let s = category_sum(items, cat)
+    if s > biggest { biggest = s }
+  }
+  return biggest
+}
+
+fn bar_fraction(amount: num, max_amount: num) -> num {
+  if max_amount <= 0 || amount <= 0 { return 0.0 }
+  let ratio = amount / max_amount
+  if ratio < 0.04 { return 0.04 }
+  if ratio > 1.0 { return 1.0 }
+  return ratio
+}
+
+fn money(amount: num) -> text {
+  let cents = round(amount * 100)
+  let whole = div(cents, 100)
+  let rem = cents % 100
+  let frac = if rem < 10 { "0{rem}" } else { "{rem}" }
+  return "${whole.show()}.{frac}"
+}
+
+fn add_expense(title: text, amount_text: text, cat: Category, month: text, note: text) -> Expense! {
+  if title.len == 0 { fail("Enter a title") }
+  let parsed = amount_text.num() else { fail("Enter a valid amount") }
+  if parsed <= 0 { fail("Amount must be more than zero") }
+  let item = Expense { id: next_id, title, amount: parsed, category: cat, month, note }
+  next_id += 1
+  expenses.push(item)
+  return item
+}
+
+fn remove_expense(id: int) {
+  expenses = expenses.filter(e => e.id != id)
+}
+
+fn edit_expense(item: Expense, title: text, amount_text: text, cat: Category, note: text) -> nil! {
+  if title.len == 0 { fail("Enter a title") }
+  let parsed = amount_text.num() else { fail("Enter a valid amount") }
+  if parsed <= 0 { fail("Amount must be more than zero") }
+  item.title = title
+  item.amount = parsed
+  item.category = cat
+  item.note = note
+  return nil
+}
+
+view ChartBar(cat: Category, amount: num, max_amount: num, total: num) {
+  let share = if total > 0 { amount / total } else { 0.0 }
+  let width_part = bar_fraction(amount, max_amount)
+
+  column(gap: 4) {
+    row(justify: .between) {
+      text(category_name(cat), .label)
+      text("{money(amount)} ({share.show(.Percent)})", .muted)
+    }
+    box(height: 12, width: .fill, fill: .track, corners: 6) {
+      if amount > 0 {
+        box(height: 12, width: .part(width_part), fill: .accent, corners: 6) { }
+      }
+    }
+  }
+}
+
+view ExpenseRow(item: Expense) {
+  state open = false
+
+  card {
+    tap { open = !open }
+    row(justify: .between, align: .center) {
+      column(gap: 2) {
+        text(item.title, .item_title)
+        text(category_name(item.category), .muted)
+      }
+      text(money(item.amount), .amount)
+    }
+    if item.note.len > 0 {
+      text(item.note, .muted)
+    }
+    if open {
+      row(gap: .small) {
+        button("Edit") { go(EditExpense(item)) }
+        button("Delete", .danger) {
+          let yes = ask(ConfirmDelete(item.title)) else { return }
+          if yes {
+            remove_expense(item.id)
+            toast("Deleted")
+          }
+        }
+      }
+    }
+  }
+}
+
+screen ConfirmDelete(title: text) -> bool {
+  column(pad: .large, gap: .medium) {
+    text("Delete expense?", .title)
+    text("Remove \"{title}\" from this month?")
+    row(gap: .small) {
+      button("Cancel") { back(false) }
+      button("Delete", .danger) { back(true) }
+    }
+  }
+}
+
+screen AddExpense(month: text) {
+  state title = ""
+  state amount_text = ""
+  state cat = Category.Food
+  state note = ""
+  state error_text = ""
+
+  column(pad: .large, gap: .medium, height: .fill) {
+    top_bar("New expense") {
+      button("Close") { back() }
+    }
+    text("Month: {month_name(month)}", .muted)
+    input(value: title, hint: "Title", autofocus: true) { v => title = v }
+    input(value: amount_text, hint: "Amount") { v => amount_text = v }
+    text("Category", .label)
+    choice(cat, all_categories, category_name) { picked => cat = picked }
+    input(value: note, hint: "Note") { v => note = v }
+    if error_text.len > 0 {
+      text(error_text, .bad)
+    }
+    button("Save", .main) {
+      add_expense(title, amount_text, cat, month, note) else err {
+        error_text = err.message
+        return
+      }
+      toast("Expense saved")
+      back()
+    }
+  }
+}
+
+screen EditExpense(item: Expense) {
+  state title = item.title
+  state amount_text = "{item.amount}"
+  state cat = item.category
+  state note = item.note
+  state error_text = ""
+
+  column(pad: .large, gap: .medium, height: .fill) {
+    top_bar("Edit expense") {
+      button("Close") { back() }
+    }
+    input(value: title, hint: "Title") { v => title = v }
+    input(value: amount_text, hint: "Amount") { v => amount_text = v }
+    choice(cat, all_categories, category_name) { picked => cat = picked }
+    input(value: note, hint: "Note") { v => note = v }
+    if error_text.len > 0 {
+      text(error_text, .bad)
+    }
+    button("Update", .main) {
+      edit_expense(item, title, amount_text, cat, note) else err {
+        error_text = err.message
+        return
+      }
+      toast("Updated")
+      back()
+    }
+  }
+}
+
+screen Expenses() {
+  let in_month = month_expenses(expenses, current_month)
+  let total = sum_amount(in_month)
+  let biggest = max_category_sum(in_month)
+  let chosen = selected_category(filter_index)
+  let shown = visible_expenses(expenses, current_month, chosen)
+  let shown_total = sum_amount(shown)
+  let filter_titles = ["All", "Food", "Ride", "Home", "Fun", "Misc"]
+
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    top_bar("Expenses") {
+      button("Add", .main) { go(AddExpense(current_month)) }
+    }
+    row(gap: .small) {
+      for m in all_months {
+        button(
+          month_name(m),
+          if m == current_month { .main } else { .quiet },
+        ) {
+          current_month = m
+        }
+      }
+    }
+    card {
+      row(justify: .between, align: .center) {
+        column(gap: 2) {
+          text(month_name(current_month), .muted)
+          text(money(total), .big)
+        }
+        text(if in_month.len == 1 { "1 item" } else { "{in_month.len} items" }, .muted)
+      }
+      if in_month.len > 0 {
+        divider()
+        column(gap: .small) {
+          for cat in all_categories {
+            let s = category_sum(in_month, cat)
+            if s > 0 {
+              ChartBar(cat, s, biggest, total)
+            }
+          }
+        }
+      }
+    }
+    tabs(filter_titles, filter_index) { idx => filter_index = idx }
+    if chosen != nil {
+      text("Filtered total: {money(shown_total)}", .muted)
+    }
+    if shown.len == 0 {
+      card {
+        text("No expenses for this view yet.", .muted)
+      }
+    } else {
+      list(shown) { item => ExpenseRow(item) }
+    }
+  }
+}
+
+theme Base {
+  colors {
+    page: #F5F6F8
+    card: #FFFFFF
+    ink: #16181D
+    muted: #5F6673
+    accent: #2563EB
+    on_accent: #FFFFFF
+    track: #E5E8EF
+    bad: #C0322B
+    quiet_bg: #E9ECF2
+  }
+  dark {
+    page: #0F1115
+    card: #1A1D24
+    ink: #F2F3F5
+    muted: #9AA0AE
+    track: #2A303D
+    quiet_bg: #232834
+  }
+  space { small: 8  medium: 12  large: 16 }
+  corners { card: 12 }
+  fonts {
+    body: font("Sans", 15)
+    label: font("Sans", 14, bold: true)
+    item_title: font("Sans", 16, bold: true)
+    title: font("Sans", 20, bold: true)
+    big: font("Sans", 26, bold: true)
+  }
+}
+
+look card { fill: .card  corners: .card  pad: .medium  gap: .small }
+look text.title { font: .title  ink: .ink }
+look text.big { font: .big  ink: .ink }
+look text.item_title { font: .item_title  ink: .ink }
+look text.label { font: .label  ink: .ink }
+look text.amount { font: .item_title  ink: .accent }
+look text.muted { font: .body  ink: .muted }
+look text.bad { font: .label  ink: .bad }
+look button.main { fill: .accent  ink: .on_accent  corners: 8 }
+look button.quiet { fill: .quiet_bg  ink: .ink  corners: 8 }
+look button.danger { fill: .bad  ink: .on_accent  corners: 8 }
+
+fn main() {
+  open(Expenses())
+}
+
+test "sums and bar fractions work across categories" {
+  let a = add_expense("Lunch", "12.50", .Food, "2026-12", "") else fail
+  let b = add_expense("Bus pass", "37.50", .Transport, "2026-12", "Monthly") else fail
+  let c = add_expense("Rent", "900", .Housing, "2026-11", "") else fail
+  let dec = month_expenses(expenses, "2026-12")
+  check(dec.len == 2)
+  check(sum_amount(dec) == 50.0)
+  check(category_sum(dec, .Food) == 12.5)
+  check(max_category_sum(dec) == 37.5)
+  check(bar_fraction(37.5, 37.5) == 1.0)
+  check(a.id != b.id && c.month == "2026-11")
+}
+
+test "invalid expense input is rejected" {
+  add_expense("", "10", .Food, "2026-12", "") else err {
+    check(err.message == "Enter a title")
+    return
+  }
+  check(false)
+}
+
+test "adding, filtering, and deleting expenses in the screen" {
+  open(Expenses())
+  check(shows("No expenses for this view yet."))
+  press("Add")
+  write("Groceries", by: "Title")
+  write("42.50", by: "Amount")
+  press("Save")
+  check(shows("Groceries"))
+  check(shows("$42.50"))
+  check(shows("100%"))
+
+  press("Nov 2026")
+  check(shows("No expenses for this view yet."))
+  press("Dec 2026")
+  check(shows("Groceries"))
+
+  answer(ConfirmDelete, true)
+  press("Groceries")
+  press("Delete")
+  check(!shows("Groceries"))
+}
+
+test "expenses stay saved across restart" {
+  earlier {
+    add_expense("Coffee", "4.25", .Food, "2026-12", "Oat latte") else { return }
+    current_month = "2026-12"
+  }
+  open(Expenses())
+  check(shows("Coffee"))
+  check(shows("$4.25"))
+  check(shows("Oat latte"))
+}
