@@ -9,7 +9,7 @@ use crate::lines::{self, Lines};
 use crate::lower::types::FuncCase;
 use crate::lower::{self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, lower, lower_checked};
 use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
-use drip_code::needs::{ANSWER, is_for_a_plugin, without_hosts};
+use drip_code::needs::{ANSWER, WORKER, WORKER_GAVE, is_for_a_plugin, without_hosts};
 use drip_code::{Checked, Op};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -502,7 +502,17 @@ impl Built<'_> {
                 if ins.op == Op::Ask {
                     let name = &self.module.effects[ins.k as usize].name;
                     // A view of the app and an answer in Drip are in the module itself.
-                    if name.starts_with("view ") || name.starts_with(ANSWER) {
+                    if name.starts_with("view ") || name.starts_with(ANSWER) || name == WORKER_GAVE
+                    {
+                        continue;
+                    }
+                    if name.starts_with(WORKER) {
+                        asks.push(Ask {
+                            name: "worker".into(),
+                            of: None,
+                            hosts: vec![],
+                            place,
+                        });
                         continue;
                     }
                     let (name, hosts) = without_hosts(name);

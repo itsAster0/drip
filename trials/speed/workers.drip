@@ -1,0 +1,64 @@
+// How long a sort, a search and json hold up the screen, without and with a worker. `cargo run --release -p drip --example workers` presses the
+// buttons, after `drip build`.
+use json
+
+type Expense { key id: int, name: text, shop: text, amount: num, paid: bool, day: int }
+
+state all: [Expense] = []
+state raw = ""
+state got = "nothing"
+
+fn many(n: int) -> [Expense] {
+  let names = ["Coffee", "Train", "Lunch", "Books", "Printing", "Cinema", "Laundry", "Phone"]
+  let shops = ["Station", "Harbour", "Market", "Library", "Corner"]
+  var made: [Expense] = []
+  var x = 7
+  for i in 0..n {
+    x = (x * 1103 + 12345) % 65537
+    made.push(Expense {
+      id: i
+      name: "{names[x % 8]} {x}"
+      shop: shops[x % 5]
+      amount: x / 100
+      paid: x % 3 == 0
+      day: x % 365
+    })
+  }
+  return made
+}
+
+fn sorted(all: [Expense]) -> [int] { all.sort(.name).map(e => e.id) }
+fn found(all: [Expense]) -> [int] { all.filter(e => e.name.has("65") || e.shop.has("65")).map(e => e.id) }
+fn read(raw: text) -> [Expense]! { json.decode(raw) }
+
+worker fn sorted_beside(all: [Expense]) -> [int] { sorted(all) }
+worker fn found_beside(all: [Expense]) -> [int] { found(all) }
+worker fn read_beside(raw: text) -> [Expense]! { read(raw) }
+
+screen Home() {
+  text(got)
+  for n in [1000, 10000, 20000, 50000, 100000] {
+    button("make {n}") {
+      all = many(n)
+      got = "made {n}"
+    }
+  }
+  button("write") {
+    raw = json.encode(all)
+    got = "wrote {raw.len}"
+  }
+  button("sort") { got = "sorted {sorted(all).len}" }
+  button("sort beside") { got = "sorted {sorted_beside(all).len}" }
+  button("search") { got = "found {found(all).len}" }
+  button("search beside") { got = "found {found_beside(all).len}" }
+  button("json") {
+    let read = read(raw) else { return }
+    got = "read {read.len}"
+  }
+  button("json beside") {
+    let read = read_beside(raw) else { return }
+    got = "read {read.len}"
+  }
+}
+
+fn main() { open(Home()) }

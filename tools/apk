@@ -45,7 +45,7 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo kit pages courses signin attendance keeps views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report notes spoken/spoken"
+  wanted="demo kit pages courses signin attendance keeps views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
   cp -r plugins/design.drip plugins/json.drip plugins/table* $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins

@@ -184,6 +184,15 @@ impl<'t> Lower<'t> {
                     of
                 };
                 self.single(id, &of, from, &result)
+            } else if function.kind == FnKind::Worker {
+                let exact_of: Rc<[Type]> = call.of.iter().map(|ty| self.filled(ty)).collect();
+                let raw_result = function.result.fill(id, &exact_of);
+                let of = if self.app.exact.contains(&id) {
+                    exact_of
+                } else {
+                    of
+                };
+                self.worker_call(id, &of, from, &result, &raw_result)
             } else {
                 let key = self.called(id, &call.of, of, span);
                 let function = self.function(key);

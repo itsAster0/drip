@@ -9,11 +9,12 @@ use crate::app::Now;
 use crate::values::News;
 use drip_code::border::{Cell, Interpreter, Value};
 use drip_code::needs::{hidden, without_hosts};
-use drip_code::{Checked, Type};
+use drip_code::{Bug, Checked, Type};
 use drip_engine::layout::{Content, Id};
 use drip_engine::live::Live;
 use drip_engine::values::Reader;
 use drip_vm::Vm;
+use drip_vm::workers::Done;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs::{self, File};
@@ -468,6 +469,19 @@ impl Recorder {
 
     pub fn cancels(&mut self, call: u64) {
         self.calls.remove(&call);
+    }
+
+    /// A worker is done. A replay does the same work again, so what came of it isn't here. Only a bug is, when it comes from what else ran:
+    /// too little memory, or too many calls.
+    pub fn worked(&mut self, done: &Done) -> Option<String> {
+        let (effect, nth) = self.calls.remove(&done.call)?;
+        let mut line = format!("worked {} {nth}", without_hosts(&effect).0);
+        if let Err(failure) = &done.result
+            && (failure.bug == Bug::Memory || failure.places.is_empty())
+        {
+            _ = write!(line, " {failure}");
+        }
+        Some(line)
     }
 
     pub fn tells(&mut self, effect: &str) {

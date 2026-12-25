@@ -63,11 +63,10 @@ These are the only borders. Each side can be replaced alone.
 An instruction is 8 bytes: what to do, three registers, and a 32-bit constant or place to jump to. It names its types:
 "add two ints", not "add two values".
 
-**A register has one type for a whole function.** This makes three things simple:
+**A register has one type for a whole function.** This makes two things simple:
 
 - The types of a function are checked in one go. Jumps need no comparing of the types that each path left behind.
 - The phone works out by itself which registers point to memory. It doesn't trust the compiler for that.
-- A JIT can later start from the instructions.
 
 **Only a register that is set can be read.** The check follows the state of each one along every path: not set, owned, or lent
 from another. So nothing has to start as zero, a call copies no inputs, and a list goes into a function without a mark that

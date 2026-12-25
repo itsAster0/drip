@@ -23,12 +23,14 @@ use crate::Arena;
 use crate::find::find;
 use crate::many::{LEAST, Scratch};
 use crate::space::{Block, Pool, Space, block_size};
+use crate::workers::Shared;
 use drip_code::{Bug, Type};
 use std::alloc::Allocator;
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub use order::{of_int, of_num};
 
@@ -180,6 +182,14 @@ struct Budget {
     lasts: Rc<Space>,
     /// The arena or the places for an event ran out. What didn't fit was made to last.
     full: bool,
+    /// What all workers may hold together. Only a worker has it.
+    shared: Option<Arc<Shared>>,
+}
+
+impl Drop for Budget {
+    fn drop(&mut self) {
+        self.gives(self.held);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -196,7 +206,30 @@ const PAUSE: usize = 256 * 1024;
 
 impl Budget {
     fn left(&self) -> usize {
-        self.limit.saturating_sub(self.held)
+        let own = self.limit.saturating_sub(self.held);
+        match &self.shared {
+            // Not for `Heap::unlimited`.
+            Some(shared) if self.limit != usize::MAX => own.min(shared.left()),
+            _ => own,
+        }
+    }
+
+    fn is_over(&self) -> bool {
+        self.held > self.limit || self.shared.as_ref().is_some_and(|it| it.is_over())
+    }
+
+    fn takes(&mut self, bytes: usize) {
+        self.held += bytes;
+        if let Some(shared) = &self.shared {
+            shared.add(bytes);
+        }
+    }
+
+    fn gives(&mut self, bytes: usize) {
+        self.held -= bytes;
+        if let Some(shared) = &self.shared {
+            shared.give(bytes);
+        }
     }
 
     /// Makes room for `more` items in a table, or in a block that lasts. It takes all that the block really has.
@@ -213,7 +246,7 @@ impl Budget {
         }
         list.try_reserve_exact(size / size_of::<T>() - list.len())
             .map_err(|_| Bug::Memory)?;
-        self.held += block_size(list.capacity() * size_of::<T>()) - old;
+        self.takes(block_size(list.capacity() * size_of::<T>()) - old);
         Ok(())
     }
 
@@ -272,7 +305,7 @@ impl Budget {
     /// Gives back a block and leaves an empty one.
     fn free<T>(&mut self, block: &mut Block<T>) {
         if matches!(**block.allocator(), Space::Lasts(_)) {
-            self.held -= block_size(block.capacity() * size_of::<T>());
+            self.gives(block_size(block.capacity() * size_of::<T>()));
         }
         *block = Vec::new_in(self.lasts.clone());
     }
@@ -283,12 +316,12 @@ impl Budget {
         let len = table.len();
         let before = table.capacity() * size_of::<T>();
         let small = if before > self.left() { 0 } else { PAUSE };
-        if self.held > self.limit {
+        if self.is_over() {
             table.shrink_to(len);
         } else if before > small && table.capacity() / 4 > len {
             table.shrink_to((len * 2).max(small / size_of::<T>()));
         }
-        self.held -= block_size(before) - block_size(table.capacity() * size_of::<T>());
+        self.gives(block_size(before) - block_size(table.capacity() * size_of::<T>()));
     }
 
     /// Cleanup ended.
@@ -685,7 +718,7 @@ fn place<T>(
 
 impl Heap {
     /// The event may take `event` bytes, and has places for things of about the size that is usual.
-    pub fn new(limit: usize, event: usize) -> Self {
+    pub fn new(limit: usize, event: usize, shared: Option<Arc<Shared>>) -> Self {
         let mut budget = Budget {
             held: 0,
             limit,
@@ -700,6 +733,7 @@ impl Heap {
             event: Rc::new(Space::Event(Arena::new(event))),
             lasts: Rc::new(Space::Lasts(Pool::new())),
             full: false,
+            shared,
         };
         let marks = Marks {
             takes: Vec::new(),
@@ -859,7 +893,12 @@ impl Heap {
     }
 
     pub fn is_over(&self) -> bool {
-        self.budget.held > self.budget.limit
+        self.budget.is_over()
+    }
+
+    /// The bytes that last.
+    pub fn held(&self) -> usize {
+        self.budget.held
     }
 
     // From outside. All of these last
@@ -1841,7 +1880,7 @@ impl Heap {
             if self.budget.held >= self.budget.next {
                 self.piece(roots.clone(), kept, None)?;
             }
-            if self.budget.held > self.budget.limit {
+            if self.budget.is_over() {
                 self.make_room(roots, kept)?;
             }
         }
@@ -1874,7 +1913,7 @@ impl Heap {
             if whole {
                 self.budget.in_use = self.budget.held;
             }
-            if self.budget.held <= self.budget.limit {
+            if !self.budget.is_over() {
                 return Ok(());
             }
         }

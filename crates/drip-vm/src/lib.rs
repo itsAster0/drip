@@ -19,6 +19,7 @@ mod task;
 mod tests;
 mod value;
 mod views;
+pub mod workers;
 mod world;
 
 pub use arena::Arena;
@@ -28,6 +29,7 @@ use drip_code::{Bug, Checked};
 use heap::{Heap, Kind};
 use std::iter;
 use std::ops::Deref;
+use std::sync::Arc;
 
 // Item numbers and places in memory are used as `usize` without a check that they fit.
 const _: () = assert!(size_of::<usize>() == 8);
@@ -131,6 +133,8 @@ pub struct Vm {
     failures: Vec<(u64, Failure)>,
     /// The types of what a new task gets, only for its room.
     types: Vec<u16>,
+    /// See `in_pieces`.
+    piece: u64,
 }
 
 // SAFETY: the only parts that can't go to another thread by themselves are the `Rc`s in the heap and the blocks that they
@@ -157,15 +161,21 @@ impl Vm {
 
     /// Without any version yet, for an engine.
     pub fn empty(limits: Limits) -> Self {
+        Self::sharing(limits, None)
+    }
+
+    /// The same for a worker, which also stays in what all of them share.
+    fn sharing(limits: Limits, shared: Option<Arc<workers::Shared>>) -> Self {
         Self {
             limits,
             names: load::Names::default(),
-            heap: Heap::new(limits.bytes, limits.event),
+            heap: Heap::new(limits.bytes, limits.event, shared),
             world: world::World::default(),
             spare: Vec::new(),
             epoch: 0,
             failures: Vec::new(),
             types: Vec::new(),
+            piece: u64::MAX,
         }
     }
 
@@ -291,6 +301,12 @@ impl Vm {
     #[doc(hidden)]
     pub fn always_clean(&mut self, work: Option<usize>) {
         self.heap.always(work);
+    }
+
+    /// For tests: a run rests after about so many steps, as that of a worker does, and then goes on.
+    #[doc(hidden)]
+    pub fn in_pieces(&mut self, steps: u64) {
+        self.piece = steps;
     }
 
     /// For tests: a loop takes many rows at a time from so many on, and with `None` always one by one.
