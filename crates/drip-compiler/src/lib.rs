@@ -9,6 +9,7 @@ mod error;
 mod explains;
 mod fix;
 mod format;
+mod growth;
 pub mod improve;
 mod inline;
 mod ir;

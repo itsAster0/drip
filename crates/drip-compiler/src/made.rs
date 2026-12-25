@@ -15,6 +15,7 @@ use crate::check::{
     names_to_make,
 };
 use crate::error::{Error, Note, Span};
+use crate::growth;
 use crate::ir::Place;
 use crate::memo::{self, read_once};
 use crate::texts::escaped;
@@ -24,12 +25,10 @@ use crate::words::reserved;
 use drip_code::border::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::iter::successors;
 
 /// A type with more parts than this, such as `[[[..]]]`, comes only from what asks for a new type each time.
 const MOST_PARTS: usize = 60;
-
-/// So many versions of one function for any type are looked at. The build reports more.
-const MOST_VERSIONS: usize = 1000;
 
 /// A longer text is there once, and isn't put in wherever it's used.
 const MOST_BYTES: usize = 200;
@@ -517,10 +516,14 @@ fn wanted_from(app: &App, known: &HashMap<&str, usize>, from_file: usize) -> (Ma
             && (from_file == 0 || file + 1 < app.files.len())
             && !app.exact.contains(&id)
     });
-    let mut left: VecDeque<(Id, Vec<Type>)> = all.map(|id| (id, vec![])).collect();
+    // Each with its types and the place of the one that calls it.
+    let mut left: Vec<(Id, Vec<Type>, Option<usize>)> = all.map(|id| (id, vec![], None)).collect();
+    let mut at = 0;
     let mut seen: HashSet<(Id, Vec<Type>)> = HashSet::new();
     let mut versions: HashMap<Id, usize> = HashMap::new();
-    while let Some((id, of)) = left.pop_front() {
+    while let Some((id, of, _)) = left.get(at).cloned() {
+        let by = Some(at);
+        at += 1;
         let decl = &app.decls[id];
         each_call(decl, &mut |call, span| {
             let Target::Decl(to) = call.to else { return };
@@ -536,8 +539,12 @@ fn wanted_from(app: &App, known: &HashMap<&str, usize>, from_file: usize) -> (Ma
                 // The build reports one that never ends.
                 let versions = versions.entry(to).or_default();
                 *versions += 1;
-                if *versions <= MOST_VERSIONS {
-                    left.push_back((to, types));
+                left.push((to, types, by));
+                let last = left.len() - 1;
+                let chain = successors(Some(last), |&at| left[at].2).map(|at| &left[at]);
+                let chain = chain.filter(|it| it.0 == to).map(|it| &*it.1);
+                if growth::endless(chain, *versions > growth::MANY).is_some() {
+                    left.pop();
                 }
                 return;
             };
@@ -577,7 +584,7 @@ fn names(app: &App, of: Id, types: &[Of]) -> String {
 }
 
 /// A type as it's written in what is made for this file.
-fn shown(app: &App, ty: &Type, home: usize) -> String {
+pub(crate) fn shown(app: &App, ty: &Type, home: usize) -> String {
     let show = |ty: &Type| shown(app, ty, home);
     match ty {
         Type::Nil | Type::Never => "nil".into(),

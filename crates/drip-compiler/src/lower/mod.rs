@@ -21,11 +21,13 @@ pub(crate) use sources::saved;
 use sources::{Given, Own, Source};
 
 use crate::error::{Error, Span};
+use crate::growth;
 use crate::ir::{BlockId, End, Func, FuncId, Place, Slot, Step, What};
 use crate::typed::*;
 use drip_code::{Op, Type as Raw};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::iter::successors;
 use std::rc::Rc;
 use types::{Shared, Types};
 
@@ -36,8 +38,7 @@ pub(crate) const TOO_LARGE: &str = "E101";
 /// A mistake of the compiler.
 pub(crate) const OWN_MISTAKE: &str = "E102";
 
-/// One function for this many types at most, and types with at most this many parts.
-const MOST_VERSIONS: usize = 1000;
+/// The type of a `saved` leads to types with at most this many parts.
 const MOST_PARTS: usize = 100;
 /// A function gives back more than this many slots in one record.
 pub(crate) const MOST_RESULTS: usize = 8;
@@ -421,7 +422,10 @@ pub(crate) struct Lower<'t> {
     built: HashMap<Id, Vec<Id>>,
     types: Types<'t>,
     known: HashMap<Key, FuncId>,
-    versions: HashMap<Id, usize>,
+    /// For each declaration for any type, how many of its functions are made. Nothing when they would never end.
+    versions: HashMap<Id, Option<usize>>,
+    /// The declaration and the types of a function, if it isn't inside another one.
+    made_for: HashMap<FuncId, (Id, Rc<[Type]>)>,
     jobs: VecDeque<(FuncId, Job<'t>)>,
     funcs: Vec<Option<Func>>,
     /// Who asked for a function first, and where.
@@ -653,6 +657,7 @@ impl<'t> Lower<'t> {
             types: Types::new(app, error, screen, connected),
             known: HashMap::new(),
             versions: HashMap::new(),
+            made_for: HashMap::new(),
             jobs: VecDeque::new(),
             funcs: vec![],
             asked: vec![],
@@ -706,22 +711,14 @@ impl<'t> Lower<'t> {
                 let id = self.reserve();
                 self.known.insert(key.clone(), id);
                 let skipped = self.skip.is_some_and(|skip| skip.contains(&key));
-                let many = match &key {
+                let ends = match &key {
                     Key::Decl(of, types) => {
-                        let versions = self.versions.entry(*of).or_default();
-                        *versions += 1;
-                        *versions > MOST_VERSIONS || types.iter().any(too_many_parts)
+                        self.made_for.insert(id, (*of, types.clone()));
+                        types.is_empty() || self.ends(id, *of)
                     }
-                    _ => false,
+                    _ => true,
                 };
-                if many {
-                    self.error(
-                        TOO_LARGE,
-                        self.f.place.span,
-                        "This function needs itself for a new type each time, which never ends",
-                        "call it with the same types that it was called with",
-                    );
-                } else if !skipped {
+                if ends && !skipped {
                     self.jobs.push_back((id, Job::Key(key)));
                 }
                 id
@@ -731,6 +728,28 @@ impl<'t> Lower<'t> {
             uses.push(id);
         }
         id
+    }
+
+    /// Whether the functions of a declaration for any type come to an end, with this new one. Reports it once when they don't.
+    fn ends(&mut self, id: FuncId, of: Id) -> bool {
+        let versions = self.versions.entry(of).or_insert(Some(0));
+        let Some(count) = versions else { return false };
+        *count += 1;
+        let asked = |id: &FuncId| self.asked.get(*id)?.map(|(by, _)| by);
+        // One without types is only made once, so nothing goes on forever through it.
+        let chain = successors(Some(id), asked)
+            .filter_map(|id| self.made_for.get(&id))
+            .take_while(|(_, types)| !types.is_empty())
+            .filter(|(decl, _)| *decl == of);
+        let types = chain.map(|(_, types)| &**types);
+        let Some(grown) = growth::endless(types, *count > growth::MANY) else {
+            return true;
+        };
+        let message = format!("{}, which never ends", growth::told(self.app, of, &grown));
+        let fix = "call it with the same types that it was called with";
+        *versions = None;
+        self.error(TOO_LARGE, self.f.place.span, message, fix);
+        false
     }
 
     fn make(&mut self, id: FuncId, job: Job<'t>) {

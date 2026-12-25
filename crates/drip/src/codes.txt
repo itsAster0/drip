@@ -832,8 +832,8 @@ fn main() { go(Home()) }
 --- right
 fn main() -> text { "Hi" }
 === E101 This is too large
-A function can have 256 values at once, and a record or an `enum` 256 fields. A function for any type can be used with 1,000 types.
-Split it into smaller ones. In the wrong example each call has a list inside the list of the one before, so the types never end.
+A function can have 256 values at once, and a record or an `enum` 256 fields. Split it into smaller ones.
+A function for any type can be used with thousands of types, but not with ever larger ones. In the wrong example each call has a list inside the list of the one before, so the types never end.
 --- wrong
 fn deep<T>(x: T, n: int) -> int { if n == 0 { 0 } else { deep([x], n - 1) } }
 fn main() -> int { deep(1, 3) }
