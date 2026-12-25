@@ -862,6 +862,7 @@ impl<'t> Scan<'_, '_, 't> {
             | DeclKind::Handle(_)
             | DeclKind::Enum { .. }
             | DeclKind::Answer { .. }
+            | DeclKind::Idle
             | DeclKind::StandIn { .. } => {}
         }
     }

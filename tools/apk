@@ -62,8 +62,15 @@ drip="${CARGO_TARGET_DIR:-target}/debug/drip"
 for app in $wanted; do "$drip" build out/apps/$app.drip out/modules/${app#*/}; done
 cp -r android/demo/assets/* "out/$kind-assets"
 for app in $wanted; do cp out/modules/${app#*/} "out/$kind-assets"; done
-# `views` is the one that uses every plugin with a native view.
-if [ "$kind" = release ]; then all=demo; else all=views; fi
+# One app with its updates, which uses every plugin. So the code of all of them is in the demo, and the list says what this app can do.
+all=out/apps/demo.drip
+if [ "$kind" != release ]; then
+  all=out/updates/main.drip
+  rm -rf out/updates && mkdir -p out/updates
+  cp -r out/apps/*.drip out/apps/plugins out/updates
+  for plugin in out/apps/plugins/*; do echo "use $(basename "$plugin" .drip)"; done >> out/updates/app.drip
+  cp android/demo/updates/1.drip $all
+fi
 manifest=android/demo/AndroidManifest.xml
 if [ "$kind" != release ]; then
   # The server of the tests is on the phone itself, without https. And only this one has plugins that wake an app.
@@ -72,7 +79,7 @@ if [ "$kind" != release ]; then
     -e 's/^\(.*permission\.\)CAMERA\(.*\)$/&\n\1SCHEDULE_EXACT_ALARM\2\n\1POST_NOTIFICATIONS\2/' \
     -e 's/^\(.*permission\.\)INTERNET\(" \)\(.*\)$/&\n\1WRITE_EXTERNAL_STORAGE\2android:maxSdkVersion="28" \3/' android/demo/AndroidManifest.xml > $manifest
 fi
-"$drip" native out/apps/$all.drip out/native $manifest
+"$drip" native $all out/native $manifest
 manifest=out/native/AndroidManifest.xml
 
 if [ "$kind" = release ]; then edits=; else edits=1; fi
@@ -92,13 +99,10 @@ traces() { # apk: which of these are in it. The classes are looked up before R8 
   for name in $brings; do if grep -q "$name" out/traces; then echo "$name"; fi; done
 }
 
-# One app with its updates, signed with keys that are made here. `updates` goes into the demo, and `server/<number>` into the tests: what a
+# The releases of that app, signed with keys that are made here. `updates` goes into the demo, and `server/<number>` into the tests: what a
 # server has after so many releases.
 release_all() {
-  rm -rf out/updates out/test-assets && mkdir -p out/updates out/test-assets/server
-  # All plugins of the demo, so that the list says what this app can do.
-  cp -r out/apps/plugins out/updates
-  cp out/apps/*.drip out/updates
+  rm -rf out/test-assets && mkdir -p out/test-assets/server
   "$drip" keys out/updates/main.drip > /dev/null
   for number in 1 2 3 4 5; do
     cp android/demo/updates/$number.drip out/updates/main.drip

@@ -161,6 +161,8 @@ until one of them changes.
 - `[]` is an empty list and `[:]` an empty map.
 - Only a `var`, a state or a record's field can change: `items.push(x)`. An input can't, so a function that changes a
   list gives the new one back.
+- A change copies the list when it's in a state or a record. So a loop with many changes takes a `var` and puts it back once
+  after it. `drip check` warns about one that doesn't (`W08`).
 - `==` compares what is inside, in order.
 - Built in: `push` `insert` `remove` `clear` `len` `get` `find` `has` `count` `sum` `min` `max` `sort`
   `filter` `map` `slice` `join` `reverse`.
@@ -917,7 +919,7 @@ answer Http
 ```
 
 - **What an effect looks like and who does the work are apart.** The plugin that does it says `answer Http`. So a plugin that
-  needs `Http` works with any of them, and an app can bring its own.
+  needs `Http` works with any of them, and an app can bring its own. It's in the app [when the effect is](native.md#which-plugins-are-in-an-app), without a `use`.
 - Two plugins that do the same effect don't build until the app picks one, with `answer Http with http_android` in its
   `app.drip`.
 - **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep

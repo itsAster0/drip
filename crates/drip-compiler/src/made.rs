@@ -394,6 +394,7 @@ pub(crate) fn each_value<'t>(decl: &'t Decl, f: &mut dyn FnMut(&'t Expr)) {
         | DeclKind::Handle(_)
         | DeclKind::Enum { .. }
         | DeclKind::Answer { .. }
+        | DeclKind::Idle
         | DeclKind::StandIn { .. } => {}
     }
     for body in bodies {
