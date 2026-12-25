@@ -201,6 +201,12 @@ impl Test<'_, '_> {
                     field = Some((self.out.len() - 1, way, by));
                 }
                 What::Back => self.says("back()"),
+                What::Happens { event, inputs } => {
+                    let line = self.happens(event, inputs);
+                    let cannot =
+                        || format!("// Step {}: {}. No test can do that", it.number, it.says);
+                    self.says(line.unwrap_or_else(cannot));
+                }
                 What::Resize(width) if *width != WIDTH => self.says(format!("resize({width})")),
                 What::Resize(_) | What::Quiet => {}
                 What::Other => self.says(format!(
@@ -212,6 +218,14 @@ impl Test<'_, '_> {
         self.says(
             "check(true) // write here what has to be right, such as `shows(\"Attendance\")`",
         );
+    }
+
+    fn happens(&mut self, event: &str, inputs: &[Value]) -> Option<String> {
+        let &(id, part) = self.effects.get(event)?;
+        let with = self.built.event(id, part, inputs)?;
+        self.uses.insert(self.typed.decls[id].file);
+        let comma = if with.is_empty() { "" } else { ", " };
+        Some(format!("happen({}{comma}{with})", short(event)))
     }
 
     /// What the effects give that the app asks for in this step.

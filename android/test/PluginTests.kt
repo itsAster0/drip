@@ -75,7 +75,7 @@ private class Script(world: World) : Outlet {
 private fun World.hills() = activity.assets.open("hills.png").use { it.readBytes() }
 
 /** Presses a button of Android's own question. */
-private fun World.system(button: String) {
+internal fun World.system(button: String) {
     val id = "com.android.permissioncontroller:id/$button"
     // Only then Android tells the names of the views.
     runner.uiAutomation.serviceInfo = runner.uiAutomation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
@@ -87,24 +87,24 @@ private fun World.system(button: String) {
 private val World.scheduler get() = activity.getSystemService(JobScheduler::class.java)
 
 /** What Android has planned for this job. */
-private fun World.planned(name: String) = scheduler.allPendingJobs.filter { it.extras.getString("job") == "wakes.$name" }
+internal fun World.planned(name: String, app: String = "wakes") = scheduler.allPendingJobs.filter { it.extras.getString("job") == "$app.$name" }
 
 /** The bytes of all that the app has saved, for a look without it. */
 private fun World.saved() = File(activity.filesDir, "saved").walk().filter { it.isFile }.joinToString { it.readBytes().decodeToString() }
 
 /** Lets Android begin a job now, without waiting for its time or for the network. */
-private fun World.begins(job: JobInfo) {
+internal fun World.begins(job: JobInfo) {
     val said = runner.uiAutomation.executeShellCommand("cmd jobscheduler run -f drip.demo ${job.id}")
     val words = android.os.ParcelFileDescriptor.AutoCloseInputStream(said).use { it.readBytes().decodeToString() }
     check("Running job" in words) { words }
 }
 
-private const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+internal const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
 
 private val World.notices get() = activity.getSystemService(NotificationManager::class.java)
 
 /** What Android has for this name now, once it's there. */
-private fun World.notice(name: String, title: String = ""): Notification {
+internal fun World.notice(name: String, title: String = ""): Notification {
     fun found() = notices.activeNotifications.firstOrNull { it.tag == name && title in it.notification.extras.getString("drip.title", "") }
     until("the notice $name") { found() != null }
     return found()!!.notification
