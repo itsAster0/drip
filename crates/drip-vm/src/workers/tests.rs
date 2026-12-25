@@ -10,11 +10,18 @@ const LIMITS: Limits = Limits {
     event: 9 << 10,
 };
 
+/// So many threads mean that the phone gives none.
+pub const NO_THREAD: usize = usize::MAX;
+/// The start whose call panics.
+pub const PANICS: &str = "panics";
+
 const TEXT: u16 = 0;
 const TEXTS: u16 = 1;
 const INT: u16 = 2;
+const INTS: u16 = 3;
 
-/// Three starts that take a list of texts and give it back: `same` at once, `loop` never, and `bug` never too.
+/// Four starts that take a list of texts and give it back: `same` at once, and `loop`, `bug` and `sorts` never. `sorts` sorts it before it goes
+/// round and round, which is one instruction with many steps.
 fn works() -> Arc<Checked> {
     let i = |op, a, b, k| Ins { op, a, b, c: 0, k };
     let gives = [i(Op::Ask, 0, 0, 0), i(Op::Ret, 0, 0, 0)];
@@ -22,7 +29,7 @@ fn works() -> Arc<Checked> {
         inputs: 1,
         lent: vec![false],
         results: vec![],
-        regs: vec![TEXTS, INT, INT],
+        regs: vec![TEXTS, INT, INT, INTS],
         code: [code, &gives].concat(),
         pauses: true,
         sets: false,
@@ -35,6 +42,7 @@ fn works() -> Arc<Checked> {
         i(Op::Loop, 1, 2, 0),
         i(Op::Jump, 0, 0, -3),
     ];
+    let sorts = [&[i(Op::SortL, 3, 0, 0)], &forever[..]].concat();
     let start = |(name, func): (&str, u32)| Start {
         name: format!("{WORKER}{name}"),
         func,
@@ -42,15 +50,15 @@ fn works() -> Arc<Checked> {
         every: false,
     };
     let module = Module {
-        types: vec![Type::Text, Type::List(TEXT), Type::Int],
+        types: vec![Type::Text, Type::List(TEXT), Type::Int, Type::List(INT)],
         effects: vec![Effect {
             name: WORKER_GAVE.into(),
             tells: false,
             inputs: vec![TEXTS],
             results: vec![],
         }],
-        starts: [("same", 0), ("loop", 1), ("bug", 2)].map(start).into(),
-        funcs: vec![func(&[]), func(&forever), func(&[i(Op::Stop, 0, 0, 7)])],
+        starts: [("same", 0), ("loop", 1), ("bug", 2), ("sorts", 3)].map(start).into(),
+        funcs: vec![func(&[]), func(&forever), func(&[i(Op::Stop, 0, 0, 7)]), func(&sorts)],
         ..Module::default()
     };
     Arc::new(check(module).unwrap())
@@ -221,4 +229,100 @@ fn a_thread_without_work_ends_and_another_one_begins() {
         assert_eq!(workers.held(), 0);
     }
     end(workers, hears);
+}
+
+/// The pieces after a long instruction are as short as before it.
+#[test]
+fn a_long_instruction_doesnt_hold_up_a_cancel() {
+    let config = Config {
+        piece: 500,
+        ..Config::new(LIMITS)
+    };
+    let mut asked = 0;
+    let texts = vec!["x".repeat(1 << 10); 64];
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let call = call(1, "sorts", &texts);
+    let mut ready = Ready::new(&call, config, Shared::new(LIMITS.bytes));
+    let room = Room(ready.shared.clone(), 0);
+    let done = ready.run(call, room, &mut || {
+        asked += 1;
+        asked < 20
+    });
+    // With all its steps in one piece it would have come to the limit and given a bug.
+    assert!(done.is_none());
+    assert_eq!(asked, 20);
+}
+
+#[test]
+fn a_thread_without_work_holds_little() {
+    let (workers, hears) = workers(|it| {
+        it.threads = 1;
+        it.limits.bytes = 16 << 20;
+    });
+    workers.start(call(1, "same", &["a"]));
+    drop(hears.recv().unwrap());
+    let fresh = workers.held();
+    workers.start(call(2, "same", &[&"x".repeat(4 << 20)]));
+    let done = hears.recv().unwrap();
+    assert!(done.result.is_ok());
+    drop(done);
+    assert!(
+        workers.held() <= fresh + SPARE,
+        "{} after {fresh}",
+        workers.held()
+    );
+    end(workers, hears);
+}
+
+/// It counts once while it goes over, and again only when it comes back.
+#[test]
+fn what_takes_more_than_half_of_the_room_still_goes_there() {
+    let (workers, hears) = workers(|it| it.limits.bytes = 4 << 20);
+    let text = "x".repeat(5 << 19);
+    workers.start(call(1, "same", &[&text]));
+    let done = hears.recv().unwrap();
+    assert!(done.result.is_ok(), "{:?}", done.result.err());
+    drop(done);
+    end(workers, hears);
+}
+
+#[test]
+fn a_panic_is_a_bug_of_its_call_and_the_thread_goes_on() {
+    let (workers, hears) = workers(|it| it.threads = 1);
+    workers.start(call(1, PANICS, &[]));
+    workers.start(call(2, "same", &[]));
+    let done = hears.recv().unwrap();
+    assert_eq!((done.call, bug(&done)), (1, Bug::Stop(0)));
+    drop(done);
+    assert!(hears.recv().unwrap().result.is_ok());
+    end(workers, hears);
+}
+
+#[test]
+fn a_phone_without_a_thread_is_a_bug_and_no_crash() {
+    let (workers, hears) = workers(|it| it.threads = NO_THREAD);
+    workers.start(call(1, "same", &[]));
+    let done = hears.recv().unwrap();
+    assert_eq!((done.call, bug(&done)), (1, Bug::Memory));
+    drop(done);
+    assert_eq!(workers.threads(), 0);
+    end(workers, hears);
+}
+
+#[test]
+fn an_app_that_goes_waits_for_no_thread() {
+    static OPEN: Mutex<bool> = Mutex::new(false);
+    static OPENS: Condvar = Condvar::new();
+    let (workers, hears) = workers(|it| {
+        // The thread stands here until the app is gone. If that waited for the thread, neither would ever end.
+        it.begins = || drop(OPENS.wait_while(OPEN.lock().unwrap(), |it| !*it).unwrap());
+    });
+    workers.start(call(1, "same", &["a"]));
+    let shared = workers.0.shared.clone();
+    drop(workers);
+    *OPEN.lock().unwrap() = true;
+    OPENS.notify_all();
+    assert!(hears.recv().is_err(), "nobody hears of it");
+    thread::sleep(Duration::from_millis(5));
+    assert_eq!(shared.held(), 0);
 }

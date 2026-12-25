@@ -94,8 +94,9 @@ impl Place {
     fn forbids(self, act: Act) -> bool {
         match (self, act) {
             (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait) => false,
-            // The event is on another thread, so `else undo` has nothing here that it could end.
-            (Place::Worker, _) => true,
+            // The event is on another thread, so `else undo` has nothing here that it could end. Its own records may change, and what is
+            // state is also read.
+            (Place::Worker, act) => act != Act::Change,
             (_, Act::Undo) => false,
             (_, Act::Scope) => false,
             (Place::OnChange, act) => act == Act::Change,

@@ -142,8 +142,8 @@ fn body_must_be_pure_and_call_site_may_pause() {
         "worker fn bad() -> int { Random.int(1, 6) }",
         "worker fn bad() -> time { Clock.now() }",
         "worker fn a() -> int { 1 }\nworker fn bad() -> int { a() }",
-        "fn risky() -> int! { fail }\nworker fn bad() -> int { risky() else undo }",
-        "fn risky() -> int! { fail }\nfn ends() -> int { risky() else undo }\nworker fn bad() -> int { ends() }",
+        "fn risky() -> int! { fail(\"no\") }\nworker fn bad() -> int { risky() else undo }",
+        "fn risky() -> int! { fail(\"no\") }\nfn ends() -> int { risky() else undo }\nworker fn bad() -> int { ends() }",
         "scope Account(key id: text) { }\nworker fn bad() { Account.open(\"a\") }",
         "use http\nneeds Http(\"a.com\")\nworker fn bad() -> text! { let p = Http.get(\"/\") else fail\nreturn p.body }",
     ];
@@ -151,6 +151,21 @@ fn body_must_be_pure_and_call_site_may_pause() {
         let (app, _, shown) = check_codes(case, &[http]);
         assert!(app.is_none(), "expected error for:\n{case}\n{shown}");
     }
+
+    let (_, codes, shown) = check_codes(
+        "fn risky() -> int! { fail(\"no\") }\nworker fn bad() -> int { risky() else undo }",
+        &[],
+    );
+    assert_eq!(codes, ["E053"], "{shown}");
+    let (_, codes, shown) = check_codes(
+        "worker fn one() -> int { 1 }\nworker fn bad() -> int { one() }",
+        &[],
+    );
+    assert_eq!(codes, ["E051"], "{shown}");
+    assert!(
+        shown.contains("`one` is a `worker fn`, so whoever calls it waits"),
+        "{shown}"
+    );
 
     // Calling a `worker fn` in draw or file `let` is refused because it pauses.
     let bad_calls = [
@@ -177,6 +192,25 @@ fn body_must_be_pure_and_call_site_may_pause() {
     );
     assert!(app.is_some(), "{shown}");
     assert!(codes.iter().any(|c| c == "W01"), "expected W01: {shown}");
+
+    // A worker may change the records that it made, and its copy of an input.
+    let results = run_tests(
+        r#"
+        type Box { n: int }
+        worker fn good(box: Box) -> int {
+          box.n += 1
+          let own = Box { n: 10 }
+          own.n += box.n
+          return own.n
+        }
+        test "own records" {
+          let box = Box { n: 1 }
+          check(good(box) == 12 && box.n == 1)
+        }
+        "#,
+        &[],
+    );
+    assert!(matches!(results[0].1, Outcome::Gave(_)));
 
     // Top-level `let` constant, pure helper, `log`, and `span` are allowed inside `worker fn`.
     let (app, codes, shown) = check_codes(

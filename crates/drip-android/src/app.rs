@@ -1708,25 +1708,24 @@ pub mod tests {
             ..Config::new(LIMITS)
         };
         let rx = enable_test_workers(&mut runs, cfg);
-        // R0 starts on thread 0; R1 and R2 fill the 2-slot queue; R3 overflows immediately (bug at call line even without `!`).
-        runs.press("R0");
-        std::thread::sleep(Duration::from_millis(5));
-        runs.press("R1");
-        runs.press("R2");
-        runs.press("R3");
-        assert!(
-            runs.phone
-                .troubles
-                .iter()
-                .any(|t| t.starts_with("bug Time ")),
-            "expected bug Time at call line, got {:?}",
-            runs.phone.troubles
-        );
-        // The 3 accepted calls finish cleanly.
-        for _ in 0..3 {
+        // One runs and two wait. The thread may not have taken the first one yet when the third one comes, and then two are too many.
+        for what in ["R0", "R1", "R2", "R3"] {
+            runs.press(what);
+        }
+        // Nothing ends inside of the press: that a call is refused comes as an event too.
+        assert!(runs.phone.troubles.is_empty(), "{:?}", runs.phone.troubles);
+        assert!(!runs.app.is_idle());
+        for _ in 0..4 {
             recv_worker(&mut runs, &rx);
         }
-        assert!(runs.shows("done:3"), "{}", runs.phone.window.screen);
+        assert!(runs.app.is_idle());
+        let refused = &runs.phone.troubles;
+        assert!((1..=2).contains(&refused.len()), "{refused:?}");
+        // It has the place of the call, also without a `!`.
+        let has_place = |it: &String| it.starts_with("bug Time ");
+        assert!(refused.iter().all(has_place), "{refused:?}");
+        let done = format!("done:{}", 4 - refused.len());
+        assert!(runs.shows(&done), "{}", runs.phone.window.screen);
     }
 
     #[test]
@@ -1787,9 +1786,10 @@ pub mod tests {
             runs.phone.window.screen
         );
 
-        // Queued input copy larger than the shared budget fails immediately with Bug::Memory at call line.
+        // An input that is larger than the budget never gets there.
         runs.phone.troubles.clear();
         runs.press("Huge");
+        recv_worker(&mut runs, &rx);
         assert!(
             runs.phone
                 .troubles
@@ -1798,6 +1798,38 @@ pub mod tests {
             "expected queued input Bug::Memory, got {:?}",
             runs.phone.troubles
         );
+    }
+
+    /// One text a hundred times takes little inside, and a hundred copies outside.
+    #[test]
+    fn a_result_that_is_too_large_outside_is_a_bug() {
+        let mut runs = Runs::new(
+            r#"
+            state got = 0
+            worker fn many(n: int) -> [text] {
+              var long = "a"
+              for i in 0..20 { long = "{long}{long}" }
+              var all: [text] = []
+              for i in 0..n { all.push(long) }
+              return all
+            }
+            screen Home() {
+              button("Few") { got = many(3).len }
+              button("Many") { got = many(100).len }
+              text("got {got}")
+            }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
+        runs.press("Few");
+        recv_worker(&mut runs, &rx);
+        assert!(runs.shows("got 3"), "{}", runs.phone.window.screen);
+        runs.press("Many");
+        recv_worker(&mut runs, &rx);
+        assert!(runs.shows("got 3"), "{}", runs.phone.window.screen);
+        let troubles = &runs.phone.troubles;
+        assert!(troubles[0].starts_with("bug Memory"), "{troubles:?}");
     }
 
     #[test]

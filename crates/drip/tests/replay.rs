@@ -724,7 +724,7 @@ worker fn spin() -> int! {
 }
 screen Home() {
   text(shown)
-  button("Grow") { shown = "{grow(100_000)} rows" }
+  button("Grow") { shown = "{grow(100000)} rows" }
   button("Crowd") {
     let a, b, c = together(spin(), spin(), spin()) else { return }
     shown = "{a + b + c}"

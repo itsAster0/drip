@@ -1112,6 +1112,32 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "works: taps go on while a worker does its part, and its bug ends one event" to {
+        press("Rows")
+        shows("got 5001 first 14997")
+        fun workers() = File("/proc/self/task").listFiles().orEmpty().filter { runCatching { File(it, "comm").readText().trim() }.getOrNull() == "drip-worker" }
+        press("Spin")
+        shows("turns true")
+        press("Tap")
+        shows("taps 1")
+        press("Tap")
+        shows("taps 2")
+        // Drawing goes first. The nice value is the 17th after the name, which ends with the last bracket.
+        val nice = workers().map { File(it, "stat").readText().substringAfterLast(") ").split(" ")[16] }
+        check(nice.isNotEmpty() && nice.all { it == "10" }) { "nice $nice" }
+        press("Enough")
+        shows("got over")
+        press("Late")
+        shows("got late")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        press("Boom")
+        until("the bug") { DemoActivity.troubles.any { "bug Range" in it } }
+        shows("got late")
+        press("Tap")
+        shows("taps 3")
+        same(1, DemoActivity.troubles.size, "${DemoActivity.troubles}")
+    },
+
     "native: every type and every end of a call, with a plugin in Kotlin" to {
         until("the end") { renderer.view.words().any { it == "over" } }
         check("all good" in texts()) { "${texts()}" }

@@ -1,0 +1,59 @@
+// Workers on a phone, for the test in android/test/AppTests.kt.
+type Row { key id: int, name: text }
+
+let factor = 3
+
+state taps = 0
+state got = "nothing"
+state spins = false
+state rounds = 0
+
+worker fn rows(from: [Row], n: int) -> [Row] {
+  var all = from
+  for i in 0..n { all.push(Row { id: i * factor, name: "row {i}" }) }
+  return all
+}
+
+// About as long as a frame, so a phone that waits for it would soon be late.
+worker fn spin(n: int) -> int {
+  var i = 0
+  while i < 1000000 { i += 1 }
+  return n + 1
+}
+
+worker fn boom(all: [int]) -> int { all[9] }
+
+worker fn forever() -> int! {
+  while true { }
+  return 1
+}
+
+screen Home() {
+  text("taps {taps}")
+  text("got {got}")
+  text("turns {rounds > 3}")
+  button("Tap") { taps += 1 }
+  button("Rows") {
+    let all = rows([Row { id: -1, name: "first" }], 5000)
+    got = "{all.len} {all[0].name} {all[5000].id}"
+  }
+  button("Spin") {
+    spins = true
+    while spins { rounds = spin(rounds) }
+    got = "over"
+  }
+  button("Enough") { spins = false }
+  button("Boom") {
+    let n = boom([1])
+    got = "{n}"
+  }
+  button("Late") {
+    let n = timeout(200ms) { forever() } else err {
+      got = "late"
+      return
+    }
+    got = "{n}"
+  }
+}
+
+fn main() { open(Home()) }

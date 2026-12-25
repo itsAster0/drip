@@ -8,6 +8,7 @@ use drip_code::needs::{WORKER, WORKER_GAVE};
 use drip_code::views::{Hears, Told};
 use drip_code::{Bug, Checked};
 use std::collections::VecDeque;
+use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -225,10 +226,8 @@ impl Workers {
         }
         state.queue.push_back((call, room));
         if state.queue.len() > state.idle && state.threads < inner.config.threads {
-            let own = inner.clone();
-            let thread = thread::Builder::new().name("drip-worker".into());
-            match thread.spawn(move || work(&own)) {
-                Ok(_) => state.threads += 1,
+            match begin(inner.clone()) {
+                Ok(()) => state.threads += 1,
                 // The phone gives no thread, and no other one will do it.
                 Err(_) if state.threads == 0 => {
                     state.queue.pop_back();
@@ -295,6 +294,15 @@ impl Inner {
     }
 }
 
+fn begin(own: Arc<Inner>) -> io::Result<()> {
+    #[cfg(test)]
+    if own.config.threads == tests::NO_THREAD {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    let thread = thread::Builder::new().name("drip-worker".into());
+    thread.spawn(move || work(&own)).map(drop)
+}
+
 /// What a thread does.
 fn work(inner: &Inner) {
     (inner.config.begins)();
@@ -305,6 +313,8 @@ fn work(inner: &Inner) {
         ready = ready.filter(|it| it.version == call.version);
         // A mistake in the interpreter ends only this call too.
         let done = catch_unwind(AssertUnwindSafe(|| {
+            #[cfg(test)]
+            assert!(!call.start.ends_with(tests::PANICS), "as a test wants it");
             let shared = &inner.shared;
             let mut own =
                 (ready.take()).unwrap_or_else(|| Ready::new(&call, inner.config, shared.clone()));

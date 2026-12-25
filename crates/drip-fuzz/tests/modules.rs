@@ -102,7 +102,7 @@ fn same(module: &Checked, seed: u64) -> Result<Vec<String>, Failure> {
     };
     let tiny = run(module, 9 << 10, Some(work), None, u64::MAX);
     assert_eq!(roomy, tiny, "seed {seed}");
-    let least = Some(1).filter(|_| seed.is_multiple_of(3));
+    let least = seed.is_multiple_of(3).then_some(1);
     let pieces = run(module, 1 << 16, None, least, 1 + seed % 60);
     assert_eq!(roomy, pieces, "seed {seed}, in pieces");
     roomy
