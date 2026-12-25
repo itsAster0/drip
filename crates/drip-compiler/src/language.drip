@@ -386,6 +386,10 @@ fn lower_code(c: int) -> int {
   if c == 910 || c == 911 { return c + 63 }
   if c >= 1040 && c <= 1071 { return c + 32 }
   if c >= 1024 && c <= 1039 { return c + 80 }
+  if ((c >= 1120 && c <= 1152) || (c >= 1162 && c <= 1214) || (c >= 1232 && c <= 1326)) && c % 2 == 0 { return c + 1 }
+  if c >= 1217 && c <= 1229 && c % 2 == 1 { return c + 1 }
+  if c == 1216 { return 1231 }
+  if ((c >= 7680 && c <= 7828) || (c >= 7840 && c <= 7934)) && c % 2 == 0 { return c + 1 }
   return c
 }
 fn upper_code(c: int) -> int {
@@ -403,6 +407,10 @@ fn upper_code(c: int) -> int {
   if c == 973 || c == 974 { return c - 63 }
   if c >= 1072 && c <= 1103 { return c - 32 }
   if c >= 1104 && c <= 1119 { return c - 80 }
+  if ((c >= 1121 && c <= 1153) || (c >= 1163 && c <= 1215) || (c >= 1233 && c <= 1327)) && c % 2 == 1 { return c - 1 }
+  if c >= 1218 && c <= 1230 && c % 2 == 0 { return c - 1 }
+  if c == 1231 { return 1216 }
+  if ((c >= 7681 && c <= 7829) || (c >= 7841 && c <= 7935)) && c % 2 == 1 { return c - 1 }
   return c
 }
 fn is_space(c: int) -> bool {
