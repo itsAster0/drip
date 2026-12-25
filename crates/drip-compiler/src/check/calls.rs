@@ -276,7 +276,7 @@ impl<'a> Checker<'a> {
                 };
                 let value = self.value(&arg.value, &of, Role::Input("", &shown));
                 let ty = Type::named(id, &[]);
-                let ty = if value.ty.open().1 && !of.open().1 {
+                let ty = if value.ty.open().1 || of.open().1 {
                     Type::private(ty)
                 } else {
                     ty

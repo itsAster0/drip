@@ -3355,6 +3355,28 @@ app:1:40: E090: `"{password}!"` is private, but this function gives a plain `tex
   1 | fn f(password: private text) -> text { "{password}!" }
     |                                        ^^^^^^^^^^^^^
   Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: a `new` type of something private is private wherever it stands
+--- good
+type Token = new private text
+type Key = new Token
+type Login { user: text, token: Token }
+fn send(token: Token) { }
+fn inside(token: Token) -> private text { token.raw }
+fn both(a: Token, b: Token) -> private bool { a == b }
+fn f(login: Login, secret: private text) {
+  send(Token(secret))
+  login.token.send()
+  let key = Key(login.token)
+  send(key.raw)
+}
+--- bad
+type Token = new private text
+fn f(secret: private text) { log("{Token(secret)}") }
+--- says
+app:2:34: E090: `"{Token(secret)}"` is private, but the input `message` of `log` takes a plain `text`
+  2 | fn f(secret: private text) { log("{Token(secret)}") }
+    |                                  ^^^^^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
 === Tests: `answer` is for functions that may pause
 --- good
 use bus

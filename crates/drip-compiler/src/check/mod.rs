@@ -251,6 +251,8 @@ pub(crate) struct Checker<'a> {
     pub used_looks: HashSet<(Id, String)>,
     /// Effects with inputs that a file `needs`.
     pub needed: HashSet<(usize, Id)>,
+    /// The types that are `new` for something private, so all of their values are.
+    pub private_new: HashSet<Id>,
     /// What is `checked by` a function, with its name.
     pub checked: Vec<(Id, &'a tree::Name)>,
     /// See [`App::checked_by`].
@@ -484,6 +486,7 @@ impl<'a> Checker<'a> {
             looks: vec![],
             used_looks: HashSet::new(),
             needed: HashSet::new(),
+            private_new: HashSet::new(),
             answered: vec![],
             rows: vec![],
             local_saved: Default::default(),

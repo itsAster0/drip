@@ -1089,6 +1089,7 @@ type Login { user: text, password: private text }
 - **What is made from a private value is private too:** a text, a list, a map or the answer of a comparison. So a form with
   a password in it is private as a whole.
 - A record isn't private because one field is. Only that field is.
+- **`type Token = new private text` makes every `Token` private**, wherever it stands, and what `.raw` gives too. So a field or an input is only `token: Token`.
 - `-> private text!` gives a private text or an error. The error isn't private, so its message may not say the text.
 - It can go to the screen and to an effect that asks for a private value, such as the form of `Http.post`. It can't go
   to `log`, a `span` name or a plain `T`.
