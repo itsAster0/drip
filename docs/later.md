@@ -47,9 +47,9 @@ The owner took these three out of the backlog on 25 December 2026. They come aft
 
 | | What | Begins with |
 |---|---|---|
-| 1 | [Updates from a script](#updates-from-a-script), with a weight and a note for each release | The answers to what is open there. Phone, signed list, tools and script exist, so it adds to all four |
+| 1 | [Updates from a script](#updates-from-a-script), with a weight and a note for each release | A design. What was open is decided there. Phone, signed list, tools and script exist, so it adds to all four |
 | 2 | [Compiled modules](#compiled-modules) | The trial, which decides whether the rest is built |
-| 3 | [Build targets](#targets) | A second thing to choose. With Android alone there is none |
+| 3 | [Build targets](#targets) | The processors of Android phones: arm64, arm32 and x86. The name of iOS is kept free |
 
 ### Compiled modules
 
@@ -91,6 +91,11 @@ Today native code [looks for updates](release.md#the-download) by itself, and th
 - **Look now**, for a button "Check for updates", and hear what came of it: nothing new, one that is ready, or why it failed.
 - **Start the ready one now**, for a bar "Restart to update". `saved` values stay, `state` begins anew. Never by itself while the user does something.
 - **Set it up** in one place of the app: how early to look, how often, and whether a ready release starts when the user leaves the app.
+- **Follow the download**: how much of it is there, for a bar or a loading screen.
+
+**The app draws all of it** (decided by the owner on 25 December 2026). Drip has no dialog, bar or loading screen of its own for updates. It gives a script the
+state of the update, its weight and its note, and the app makes from them what fits: a line "Tap to update", a full screen with its own animation, or nothing.
+While the new release starts, no script runs. So the last picture of the old one stays on the screen until the new one has drawn its first.
 
 **A weight for each release** (also the owner's idea). Whoever makes the release says how much it matters, and the app decides what it does with that:
 
@@ -98,13 +103,16 @@ Today native code [looks for updates](release.md#the-download) by itself, and th
 |---|---|
 | Usual | Nothing. The next start shows it, as today |
 | Important | Show the bar "Restart to update" |
-| Urgent, such as a hole in the safety | Start it as soon as the user is not in the middle of something, or say that the app needs it |
+| Urgent, such as a hole in the safety | Show a full screen that says the app needs the update, with a button |
+
+**No weight restarts the app by itself** (decided by the owner on 25 December 2026), not even an urgent one. The weight only tells the script. The app asks, the user
+taps, or the next start brings it.
 
 It belongs into the signed list, so that a server in the middle can't change it. A release that was skipped still counts: a phone that goes from 3 to 6
 takes the highest weight of 4, 5 and 6. An urgent release that doesn't work is undone like any other.
 
-**A short note for each release**, such as "Fixes sign-in", for the app to show next to the button. It's signed like the weight. To decide: how long it may
-be, how it comes in the user's language, and whether a phone that skipped releases gets all their notes or only the newest.
+**A short note for each release**, such as "Fixes sign-in", for the app to show next to the button. It's signed like the weight. It has at
+most 300 letters, may be there once for each language of the app, and falls back to the app's first language. A phone that skipped releases shows the newest note only.
 
 Whoever makes the release sets both, and a script reads them from the release that is ready. The script that reads them is the one already on the phone. So an
 app needs that code before the first release where it matters, and an older one takes the update at the next start, as today.
@@ -388,11 +396,20 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 
 ### Targets
 
-- **`app.drip` lists what the app is for**, and `drip build` builds all of them. `--target web` builds only one.
+- **For now a target is a processor of an Android phone** (the owner's list of 25 December 2026):
+
+  | Target | For | Today |
+  |---|---|---|
+  | `android-arm64` | Nearly every phone | Built |
+  | `android-arm32` | Old and cheap phones | New. Pointers have 32 bits there, so every `unsafe` and every size has to be tried on such a machine first |
+  | `android-x86` | Emulators and Chromebooks, with 64 bits | Built |
+  | `ios` | Later. The name is kept, and `--target ios` says that it can't be built yet | - |
+
+- **Modules don't know the processor.** One release over the air fits all three, and only the engine and native plugins are built for each.
+- **`app.drip` lists what the app is for**, and `drip build` builds all of them. `--target android-arm64` builds only one.
 - **`needs` and `has` are checked for every target in that list**, from the same [list of what a build can do](release.md) that already
   tells two Android builds apart. So `screen Scanner() needs Camera.scan` needs an `else` when one target has no camera.
 - **The modules stay the same for all targets.** Each target gets its own signed release, because "Made for" names the builds, and what is the same is stored once.
-- Nothing has to be kept free for this now.
 
 ## A release manager
 
