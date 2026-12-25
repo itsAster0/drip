@@ -859,7 +859,7 @@ screen Home() {
     series = next
   }
   canvas("365-point path", width: 360, height: 180) { w, h =>
-    var steps: [Step] = []
+    var steps: [PathStep] = []
     let dx = w / 364.0
     for i in 0..365 {
       let y = h - (series[i] / 120.0) * h
@@ -905,7 +905,10 @@ fn main() { go(Home()) }
 
     for (label, text) in [
         ("365-point path (1 path of 365 steps + axis)", path_chart),
-        ("365-point segments (364 line figures + axis)", segments_chart),
+        (
+            "365-point segments (364 line figures + axis)",
+            segments_chart,
+        ),
     ] {
         let mut phone = Phone::new(text);
         phone.live.views.watch = Some(Watch::default());

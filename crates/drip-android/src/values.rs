@@ -3,7 +3,7 @@
 
 use drip_code::border::Value;
 use drip_engine::live::Word;
-use drip_engine::release::Want;
+use drip_engine::release::{Ready, Want};
 use drip_engine::values::{Reader, put, put_all, put_count, put_text};
 use std::time::Duration;
 
@@ -40,6 +40,8 @@ pub enum News {
     },
     /// The user has left for good. The engine only goes on while it has a job.
     Leaves,
+    /// As `Active`, after the app was in the background, in one that wants a ready release to start then.
+    Returns,
 }
 
 #[derive(Debug, PartialEq)]
@@ -91,15 +93,22 @@ pub enum Say<'a> {
     Words(&'a [Word]),
     /// The user has left, and everything is on the disk. The engine goes on for its jobs, and shows nothing until the next [`Say::Renderer`].
     Left,
+    /// This engine ends for the ready release, which needs another one. The user keeps the last picture until that has one.
+    Restart,
 }
 
 /// What the download needs next.
 #[derive(Debug, PartialEq)]
 pub enum Wants {
-    Get(Want),
+    Get {
+        want: Want,
+        /// How many bytes of all missing files are here, and how many there are. Both are 0 before the list is here.
+        loaded: u64,
+        total: u64,
+    },
     /// The release is whole, for the next start.
-    Ready,
-    /// The phone has the newest one.
+    Ready(Ready),
+    /// The phone runs the newest one.
     Nothing,
 }
 
@@ -148,6 +157,7 @@ pub fn write(say: &Say) -> Vec<u8> {
             put_text(&mut out, why.unwrap_or_default());
         }
         Say::Left => out.push(9),
+        Say::Restart => out.push(12),
         Say::Begins { number } => {
             out.push(11);
             out.extend(number.to_le_bytes());
@@ -193,13 +203,27 @@ pub fn write_wants(wants: &Wants) -> Vec<u8> {
     let mut out = Vec::new();
     match wants {
         Wants::Nothing => out.push(0),
-        Wants::Get(want) => {
+        Wants::Get {
+            want,
+            loaded,
+            total,
+        } => {
             out.push(1);
             out.extend(want.from.to_le_bytes());
             out.extend(want.most.to_le_bytes());
+            out.extend(loaded.to_le_bytes());
+            out.extend(total.to_le_bytes());
             put_text(&mut out, &want.path);
         }
-        Wants::Ready => out.push(2),
+        Wants::Ready(ready) => {
+            out.push(2);
+            out.push(ready.weight as u8);
+            put_count(&mut out, ready.notes.len());
+            for (lang, note) in &ready.notes {
+                put_text(&mut out, lang);
+                put_text(&mut out, note);
+            }
+        }
     }
     out
 }
@@ -238,6 +262,7 @@ pub fn read(bytes: &[u8]) -> Result<News, usize> {
             event: left.text()?,
             inputs: left.all(0)?,
         },
+        13 => News::Returns,
         _ => return Err(0),
     };
     if left.at == bytes.len() {
@@ -318,7 +343,8 @@ pub mod tests {
             inputs: vec![Value::Int(1)],
         };
         assert_eq!(read(&bytes), Ok(news));
-        assert_eq!(read(&[13]), Err(0));
+        assert_eq!(read(&[13]), Ok(News::Returns));
+        assert_eq!(read(&[14]), Err(0));
         assert_eq!(read(&[]), Err(0));
     }
 

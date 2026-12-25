@@ -146,7 +146,9 @@ fn everything() {
   step = "the log"
   All.told("hello")
   log("in {step}")
+  let began = Clock.now()
   span("the wait") { wait(50ms) }
+  if Clock.now() - began < 50ms { wrong.push("the wait was too short") }
   same("log", All.log().join(", "), "open door, close door, open window, close window, cancel, told hello")
   same("heard", heard.join(", "), "empty, round 2.5, named a 7, both b 3 6, tagged one true, hello, done")
   over = true

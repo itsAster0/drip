@@ -503,7 +503,11 @@ fn main() { go(Home()) }
         .lines()
         .filter(|l| l.starts_with("log:") && l.contains("canvas"))
         .collect();
-    assert_eq!(logs.len(), 1, "expected 1 canvas warning log, got:\n{shown}");
+    assert_eq!(
+        logs.len(),
+        1,
+        "expected 1 canvas warning log, got:\n{shown}"
+    );
 }
 
 #[test]

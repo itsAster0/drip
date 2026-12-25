@@ -20,7 +20,7 @@ fn good(args: &[&str]) -> String {
 
 #[test]
 fn the_app_and_its_plugins_pass_their_own_tests() {
-    assert!(good(&["test", "main.drip"]).ends_with("7 tests: 7 passed\n"));
+    assert!(good(&["test", "main.drip"]).ends_with("8 tests: 8 passed\n"));
     assert!(good(&["test", "plugins/links.drip"]).ends_with("2 tests: 2 passed\n"));
     assert!(good(&["test", "plugins/html.drip"]).ends_with("5 tests: 5 passed\n"));
     // Calls that have to arrive, and one that must not be sent twice.

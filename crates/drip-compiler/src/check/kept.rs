@@ -293,7 +293,8 @@ impl Checker<'_> {
         }
         self.view_exact.extend(&exact);
 
-        let mut left: VecDeque<(Id, Vec<Type>, Vec<(Id, usize)>)> = (0..self.decls.len())
+        type Visit = (Id, Vec<Type>, Vec<(Id, usize)>);
+        let mut left: VecDeque<Visit> = (0..self.decls.len())
             .filter(|id| self.generics(*id).is_empty())
             .map(|id| (id, vec![], vec![]))
             .collect();
@@ -537,7 +538,11 @@ fn decl_paths(app: &App, id: Id) -> Vec<String> {
     all
 }
 
-fn join_two(left: Vec<String>, right: Vec<String>, f: impl Fn(&str, &str) -> String) -> Vec<String> {
+fn join_two(
+    left: Vec<String>,
+    right: Vec<String>,
+    f: impl Fn(&str, &str) -> String,
+) -> Vec<String> {
     let mut out = Vec::with_capacity((left.len() * right.len()).min(MOST_OLD_NAMES));
     for a in &left {
         for b in &right {

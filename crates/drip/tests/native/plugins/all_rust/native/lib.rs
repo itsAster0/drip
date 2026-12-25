@@ -133,6 +133,8 @@ impl crate::plugin::language::Log for LogAnswer {
     }
 
     fn took(&mut self, name: String, time: i64) {
-        println!("{name} took {}", (50..5000).contains(&time));
+        // A `wait` counts from the moment that `Clock.now()` gives. What the event did before the `span` is missing here, so only the
+        // script can tell whether the wait was long enough.
+        println!("{name} took {}", (0..5000).contains(&time));
     }
 }

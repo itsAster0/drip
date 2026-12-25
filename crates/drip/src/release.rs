@@ -11,11 +11,14 @@ use crate::run::{checked, main_of};
 use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::native::phones;
 use drip_compiler::typed::{App, From, Id};
-use drip_compiler::{Spot, build_for, saved, show_place};
+use drip_compiler::{ORIGINAL, Spot, build_for, saved, show_place};
 use drip_engine::live::own_effects;
-use drip_engine::release::{Key, Kind, Lack, List, Name, file_path, lacks, list_path, sha256};
+use drip_engine::release::{
+    Key, Kind, Lack, List, Name, Weight, file_path, lacks, list_path, sha256,
+};
 use drip_release::{
-    Build, Keys, Made, Manifest, Release, Way, covers, gone, line_for, lost, plan, stays, swapped,
+    About, Build, Keys, Made, Manifest, Release, Way, covers, gone, line_for, lost, plan, stays,
+    swapped,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -33,14 +36,48 @@ pub fn keys(file: &str) -> bool {
     say(Keys::new(folder_of(file)).make_missing().map_err(one))
 }
 
-/// `tries` only says what would happen.
-pub fn release(file: &str, manifest: &str, second: Option<&String>, tries: bool) -> bool {
-    say(make(
-        file,
-        Path::new(manifest),
-        second.map(Path::new),
-        tries,
-    ))
+/// What follows `drip release`. `None` when it isn't as the help says. Two of its flags have a value, unlike those of all other commands.
+pub fn command(args: &[String]) -> Option<bool> {
+    let (mut tries, mut about, mut files) = (false, About::default(), vec![]);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let (lang, note) = match arg.as_str() {
+            "--try" => {
+                tries = true;
+                continue;
+            }
+            "--weight" => {
+                about.weight = match args.next()?.as_str() {
+                    "usual" => Weight::Usual,
+                    "important" => Weight::Important,
+                    "urgent" => Weight::Urgent,
+                    other => {
+                        let why =
+                            format!("A weight is `usual`, `important` or `urgent`, not `{other}`");
+                        return Some(say(Err(one(why))));
+                    }
+                };
+                continue;
+            }
+            "--note" => (ORIGINAL.to_string(), args.next()?),
+            "--note-in" => (args.next()?.clone(), args.next()?),
+            flag if flag.starts_with('-') => return None,
+            _ => {
+                files.push(arg);
+                continue;
+            }
+        };
+        if about.notes.contains_key(&lang) {
+            return Some(say(Err(one(format!("There are two notes for `{lang}`")))));
+        }
+        about.notes.insert(lang, note.clone());
+    }
+    let (file, manifest, second) = match files[..] {
+        [file, manifest] => (file, manifest, None),
+        [file, manifest, second] => (file, manifest, Some(Path::new(second))),
+        _ => return None,
+    };
+    Some(say(make(file, Path::new(manifest), second, tries, &about)))
 }
 
 pub fn say(result: Result<String>) -> bool {
@@ -61,11 +98,25 @@ pub fn folder_of(file: &str) -> &Path {
     Path::new(file).parent().unwrap_or(Path::new(""))
 }
 
-fn make(file: &str, manifest_path: &Path, second: Option<&Path>, tries: bool) -> Result<String> {
+fn make(
+    file: &str,
+    manifest_path: &Path,
+    second: Option<&Path>,
+    tries: bool,
+    about: &About,
+) -> Result<String> {
     let (apps, problems) = load(&[&file.to_string()]);
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Err(problems);
     };
+    let mut known = vec![ORIGINAL];
+    known.extend(app.texts.iter().map(|it| it.name.as_str()));
+    if let Some(lang) = about.notes.keys().find(|it| !known.contains(&it.as_str())) {
+        let known = known.join(", ");
+        return Err(one(format!(
+            "The app has no language `{lang}`, only {known}"
+        )));
+    }
     // It has shown the mistakes.
     let mut typed = checked(app).ok_or(vec![])?;
     typed.asks_user = needs::asked(app, &typed)?;
@@ -103,7 +154,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, tries: bool) ->
     add_saved(&mut in_source, &typed, &all_saved);
     let there = in_source.saved.keys().cloned().chain(all_sources(&typed));
     let gone = gone(&there.collect(), old(), &kept.gone);
-    let plan = plan(&kept.builds, &now, &kept.sent, time, |can, who| {
+    let plan = plan(&kept.builds, &now, &kept.sent, time, about, |can, who| {
         let mut made = match scripts.take_cached(can) {
             Some(made) => made,
             None => scripts.compile(can, who)?.0,

@@ -768,7 +768,11 @@ impl Reader<'_> {
     fn no_type_turn(&mut self, was: &[Was]) {
         if let Some(turn) = was.iter().find_map(|was| was.turn.as_ref()) {
             let fix = "write only its old name here";
-            self.error_at(turn.inputs[0].ty.span, "A type has no value of its own", fix);
+            self.error_at(
+                turn.inputs[0].ty.span,
+                "A type has no value of its own",
+                fix,
+            );
         }
     }
 

@@ -77,6 +77,7 @@ class Runner : Instrumentation() {
                 if (Build.VERSION.SDK_INT >= 33) targetContext.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.getEmptyLocaleList()
                 drip.demo.DemoActivity.troubles.clear()
                 drip.demo.DemoActivity.looks.clear()
+                drip.engine.Server.forget()
                 drip.demo.DemoActivity.server = null
                 drip.demo.DemoActivity.watch = null
                 drip.demo.DemoActivity.settings = settingsOf(name)

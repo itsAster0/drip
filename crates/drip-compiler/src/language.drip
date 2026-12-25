@@ -1300,6 +1300,44 @@ pub effect Replay {
   /// The same for the start before this one, which may have ended with a crash.
   before() -> text?
 }
+/// How much an update matters, as `drip release --weight` says. No weight starts it by itself.
+pub enum UpdateWeight { Usual, Important, Urgent }
+/// How far an update is.
+pub enum Update {
+  /// The app is the newest one.
+  Nothing
+  /// `done` goes from 0 to 1.
+  Loading(done: num)
+  /// It's whole, and the next start of the app shows it. The weight is the highest of all releases that were skipped, and the note is
+  /// that of the newest, in the app's language, or "".
+  Ready(weight: UpdateWeight, note: text)
+  Failed(why: Error)
+}
+/// When the phone looks for updates. It can only look earlier and more often than by itself, never later or less.
+pub type UpdateSetup {
+  /// The first look waits for the first screen, but no longer than this. At most 3s
+  after: duration = 3s
+  /// The time between two looks while the app is open. From 1m to 30m
+  every: duration = 30m
+  /// Whether a ready update starts when the user comes back to the app. Not while a call waits, such as `Permission.open_settings()`.
+  /// All `state` begins anew then, also a form that was half full.
+  on_leave: bool = false
+}
+/// Updates over the air. The phone looks for them by itself, and the app shows what it wants of `Updates.state`.
+pub effect Updates {
+  /// Looks for an update now, and goes on when it's `.Ready`, `.Failed` or `.Nothing`. The server is asked at most once a minute, and what
+  /// came of the last look is the answer until then.
+  check() -> Update
+  /// Starts the ready update. `saved` stays, and `state` begins anew. It goes on only when nothing was started: no update is ready, or
+  /// there is no space to save something first.
+  restart() -> nil
+  /// Only the first call counts.
+  setup(how: UpdateSetup)
+  /// Something about `Updates.state` is new.
+  on changed: Update
+}
+state updates_state: Update = .Nothing
+on Updates.changed { next => updates_state = next }
 
 // Tests.
 

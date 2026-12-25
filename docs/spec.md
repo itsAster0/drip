@@ -609,6 +609,8 @@ on open { wait(350ms)  warm = true }          // only in a screen or a view
   shown, and what it waits for is cancelled after that.
 - A tap runs to its end, also when its screen has closed. Changes to state that is gone are dropped.
 - `on open` runs once, when the screen or view first shows.
+- `wait` counts from the moment that `Clock.now()` gives, and that stays the same until the script waits. So after work that took 30 ms,
+  `wait(50ms)` needs only 20 more.
 - **`on change` can't change state.** It only brings something outside in step, such as a notification or
   the calendar. So one change never sets off a row of others. It runs once after the event, not while
   drawing.
@@ -882,8 +884,9 @@ account.balance = left                   // warning: worked out before the pause
 - `if has Camera.scan { } else { }` checks for it. Without one of these two, the build fails when a
   supported engine lacks the feature. `if has maps.map { }` does the same for a view of a plugin that shows a
   [native one](native.md#native-views).
-- The language brings only `App`, `Clock` and `Random`, `Permission` and `Reason` for [what the user has to allow](design.md#asking-the-user), and
-  `Log`, `Bugs` and [`Replay`](replay.md) for [what the developer wants to hear](native.md#the-log-and-bugs). `Http`, `Camera` and the rest come from [plugins](#plugins).
+- The language brings only `App`, `Clock` and `Random`, `Permission` and `Reason` for [what the user has to allow](design.md#asking-the-user),
+  `Log`, `Bugs` and [`Replay`](replay.md) for [what the developer wants to hear](native.md#the-log-and-bugs), and [`Updates`](release.md#updates-from-a-script). `Http`, `Camera` and
+  the rest come from [plugins](#plugins).
 
 ## Plugins
 

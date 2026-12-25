@@ -1,8 +1,17 @@
+# Cargo joins all of these that fit, but only when RUSTFLAGS isn't in the environment. So whoever sets that loses them all.
+
 # Without these, the compiler gives all instructions of the interpreter one shared jump to the next one, and a processor
 # guesses that one badly. With them, each instruction has its own. Measured with `drip-vm/examples/speed.rs`: 1.2 to 1.8 times
-# as fast, for a few kB of code. RUSTFLAGS in the environment replaces them.
-[build]
+# as fast, for a few kB of code. Not for ARM: there the compiler never copies such a jump, and these change nothing.
+[target.'cfg(target_arch = "x86_64")']
 rustflags = [
   "-Cllvm-args=-tail-dup-pred-size=10000",
   "-Cllvm-args=-tail-dup-succ-size=10000",
+]
+
+[target.'cfg(target_os = "android")']
+rustflags = [
+  # Android 15 can have pages of 16 kB.
+  "-Clink-arg=-Wl,-z,max-page-size=16384",
+  "-Clink-arg=-Wl,--build-id=none",
 ]

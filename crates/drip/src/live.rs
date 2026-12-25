@@ -653,6 +653,20 @@ fn once(
                     ("Phone.language" | "Phone.zone", _) => {
                         live.answer(&mut said, call, vec![Value::List(vec![])]);
                     }
+                    // `.Nothing`, and the places of what the others hold.
+                    ("Updates.check", _) => {
+                        let empty = Value::Text(String::new());
+                        let nothing = vec![
+                            Value::Int(0),
+                            Value::Num(0.0),
+                            Value::Int(0),
+                            empty,
+                            Value::Nil,
+                        ];
+                        live.answer(&mut said, call, nothing);
+                    }
+                    // On a phone the next release would run now.
+                    ("Updates.restart", _) => {}
                     (name, [Value::Int(time), inputs @ ..]) if name.starts_with(ANSWERED) => {
                         timers.after(call, *time, *now);
                         answers.insert(call, seen.asked.len());

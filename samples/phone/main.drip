@@ -18,6 +18,7 @@ type Mark { key course: text, points: text }
 source marks: [Mark] = fetch_marks() fresh for 1h
 source photo: Image? = fetch_photo() fresh for 1d
 state problem = ""
+state restarting = false
 saved quiet_until: time? = nil
 
 fn fetch_marks() -> [Mark]! {
@@ -105,13 +106,50 @@ view Sheet() {
   }
 }
 
+/// Only if the user taps does a ready update start now. Otherwise the next start shows it.
+view UpdateBanner() {
+  match Updates.state {
+    .Loading(done) => column(gap: 4) {
+      text("Downloading an update")
+      progress(done, "How much is here")
+    }
+    .Ready(.Urgent, note) => UpdateCard("This version isn't safe any more", note)
+    .Ready(.Important, note) => UpdateCard("An update is ready", note)
+    .Failed(why) => text(why.message, .bad)
+    _ => { }
+  }
+}
+
+view UpdateCard(what: text, note: text) {
+  card {
+    text(what, .title)
+    if note != "" { text(note) }
+    button("Restart to update") {
+      restarting = true
+      Updates.restart()
+      // Nothing was started.
+      restarting = false
+    }
+  }
+}
+
 screen Marks() {
-  column(pad: 16, gap: 12, height: .fill) {
-    if let picture = photo.value { image(picture, .photo, about: "Your photo") }
-    if problem != "" { text(problem, .bad) }
-    Sheet()
-    button("Charts") { go(Charts()) }
-    page(marks) { all => list(all, gap: 12) { mark => MarkRow(mark) } }
+  if restarting {
+    column(pad: 16, gap: 12, height: .fill) { text("Starting the new version...", .title) }
+  } else {
+    column(pad: 16, gap: 12, height: .fill) {
+      if let picture = photo.value { image(picture, .photo, about: "Your photo") }
+      if problem != "" { text(problem, .bad) }
+      UpdateBanner()
+      Sheet()
+      row(gap: 8) {
+        button("Charts") { go(Charts()) }
+        button("Check for updates") {
+          if let .Nothing = Updates.check() { toast("Up to date") }
+        }
+      }
+      page(marks) { all => list(all, gap: 12) { mark => MarkRow(mark) } }
+    }
   }
 }
 
@@ -215,7 +253,10 @@ screen OneMark(course: text) {
 
 look image.photo { width: 96  height: 96 }
 
-fn main() { open(Marks()) }
+fn main() {
+  Updates.setup(UpdateSetup { every: 15m })
+  open(Marks())
+}
 
 let sample = "<table id=marks><tr><th>Course<th>Points<tr><td>Compilers<td>9 / 10<tr><td>Physics &amp; more<td>7 / 10</table>"
 
@@ -293,4 +334,18 @@ test "a server that is down is an error, and no empty list" {
   answer(Http.get, http.Page { body: "", status: 500 })
   let all = fetch_marks() else err { return check(err.message == "The server says 500") }
   check(all.len < 0)
+}
+
+test "an important update shows its note and starts with a tap" {
+  answer(Http.get, http.Page { body: sample, status: 200 })
+  answer(Pictures.load, picture("photo.png"))
+  open(Marks())
+  press("Check for updates")
+  check(shows("Up to date") && calls(Updates.check) == 1)
+  happen(Updates.changed, .Loading(0.5))
+  check(shows("Downloading an update"))
+  happen(Updates.changed, .Ready(.Important, "Fixes mark totals"))
+  check(shows("Fixes mark totals"))
+  press("Restart to update")
+  check(shows("Starting the new version...") && calls(Updates.restart) == 1)
 }

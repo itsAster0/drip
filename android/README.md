@@ -24,6 +24,8 @@ and `close` for the engine, and `look`, `piece` and `came` for [updates](../docs
 - **An app with updates** gives `Updates(context, "https://..")` to `Engine.start`: what `drip release` left in `release/app` is in the folder `release` of
   its assets, and what is in `release/server` is at that address.
   In `Phone.failed`, ask `engine.goesBack` first. When it's true, a new release has failed before anyone saw it, and another engine begins at once.
+  In `Phone.restart`, an update starts now: close the renderer, begin with the engine of `AppEngine.restart`, and keep the view of the old renderer on top
+  until the first `present`. An activity without it closes, and the next start shows the update.
 - **`run` takes a module and three folders.** `drip build app.drip out/app` makes the module, and next to it `out/app.lines`, which shows the line
   of a bug with `drip bug`. That file has the sources in it, so it stays off the phone. The folders hold what is [`saved`](../docs/saved.md#where-a-value-is-kept). `Engine(context)` picks those of Android.
 - The library reads the clock itself, and sleeps until a [`wait`, an `every` or the end of a motion](../docs/events.md) needs it.
