@@ -1333,6 +1333,12 @@ pub effect Updates {
   restart() -> nil
   /// Only the first call counts.
   setup(how: UpdateSetup)
+  /// The channel that the user joined, such as "beta". `nil` is the one that the app was built for.
+  channel() -> text?
+  /// Asks for the releases of this channel too, from now on, and goes on when the phone keeps that. `nil` goes back to the app's own
+  /// channel. A phone never takes an older release, so who leaves keeps this one until a newer one is there for everybody.
+  /// A name that no channel can have, such as one with a space, changes nothing.
+  join(channel: text?) -> nil
   /// Something about `Updates.state` is new.
   on changed: Update
 }

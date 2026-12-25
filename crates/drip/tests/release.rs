@@ -1897,6 +1897,18 @@ test "default check answers nothing and setup counts" {
   check(seen == "nothing")
 }
 
+test "who joins a channel stays in it" {
+  earlier {
+    check(Updates.channel() == nil)
+    Updates.join("beta")
+  }
+  check(Updates.channel() == "beta")
+  Updates.join(nil)
+  check(Updates.channel() == nil && calls(Updates.join) == 1)
+  answer(Updates.channel, "nightly")
+  check(Updates.channel() == "nightly")
+}
+
 test "answered check and changed events drive the screen" {
   answer(Updates.check, .Ready(.Important, "Fixes sign-in"))
   open(Home())

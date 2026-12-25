@@ -3,7 +3,9 @@
 
 use crate::engine::lock;
 use crate::values::{Say, Wants};
-use drip_engine::release::{Download, Error, List, Next, Release, Releases, Verify, sha256};
+use drip_engine::release::{
+    Channels, Download, Error, List, Next, Release, Releases, Verify, sha256,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -293,14 +295,32 @@ impl Running {
     }
 }
 
+/// What `Channels.kt` gives: the channel of the app build, the one that the user joined and the phone's number, each in a line and maybe empty.
+/// No bytes are an app without channels.
+pub fn channels(bytes: &[u8]) -> Result<Option<Channels>, String> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let text = str::from_utf8(bytes).map_err(|_| "channels that aren't text")?;
+    let lines: Vec<&str> = text.split('\n').collect();
+    let [own, joined, chance] = lines[..] else {
+        return Err("channels without three lines".into());
+    };
+    Ok(Some(Channels {
+        own: own.into(),
+        joined: Some(joined.into()).filter(|it: &String| !it.is_empty()),
+        chance: chance.into(),
+    }))
+}
+
 /// Begins to look for an update, and gives its number and the first thing to ask for.
-pub fn look(folder: &Path) -> Result<(i64, Wants), String> {
+pub fn look(folder: &Path, channels: Option<&Channels>) -> Result<(i64, Wants), String> {
     static LAST: AtomicI64 = AtomicI64::new(0);
     let updates = find(folder);
     let mut held = lock(&updates);
     let updates = held.as_mut().ok_or(NOBODY)?;
     let number = LAST.fetch_add(1, Ordering::Relaxed) + 1;
-    let (download, want) = Download::new(&updates.releases, None);
+    let (download, want) = Download::new(&updates.releases, channels);
     updates.look = Some((number, download));
     Ok((
         number,
@@ -335,8 +355,9 @@ pub fn piece(folder: &Path, look: i64, at: u64, bytes: &[u8]) -> Result<(), Stri
     })
 }
 
-/// The server has sent all of them. Gives what to ask for next. Without a look, which is 0, it only says what waits for the next start.
-pub fn came(folder: &Path, look: i64) -> Result<Wants, String> {
+/// The server has sent all of them, or it hasn't what was asked for and nothing is `there`. Gives what to ask for next. Without a look, which
+/// is 0, it only says what waits for the next start.
+pub fn came(folder: &Path, look: i64, there: bool) -> Result<Wants, String> {
     if look == 0 {
         let updates = find(folder);
         let held = lock(&updates);
@@ -344,7 +365,12 @@ pub fn came(folder: &Path, look: i64) -> Result<Wants, String> {
         return Ok(ready.map_or(Wants::Nothing, Wants::Ready));
     }
     with(folder, look, |download, releases| {
-        Ok(match download.ended(releases)? {
+        let next = if there {
+            download.ended(releases)?
+        } else {
+            download.missing(releases)?
+        };
+        Ok(match next {
             Next::Get(want) => {
                 let (loaded, total) = download.progress();
                 Wants::Get {
@@ -566,7 +592,7 @@ mod tests {
         fn brings(&self, new: &Made) -> Result<Wants, String> {
             let bytes = new.0.encode().unwrap();
             let bytes = join(&sign(&bytes), &bytes);
-            let (look, mut wants) = look(&self.releases())?;
+            let (look, mut wants) = look(&self.releases(), None)?;
             let mut asked = vec![];
             while let Wants::Get {
                 want: Want { path, from, .. },
@@ -581,7 +607,7 @@ mod tests {
                 piece(&self.releases(), look, from as u64, &all[from..half])?;
                 piece(&self.releases(), look, half as u64, &all[half..])?;
                 asked.push(path.clone());
-                wants = came(&self.releases(), look)?;
+                wants = came(&self.releases(), look, true)?;
             }
             Ok(wants)
         }
@@ -600,6 +626,38 @@ mod tests {
             let next = screens.recv_timeout(Duration::from_secs(20));
             last = next.unwrap_or_else(|_| panic!("no \"{text}\" but {last}"));
         }
+    }
+
+    #[test]
+    fn channels_come_as_three_lines() {
+        assert_eq!(channels(b""), Ok(None));
+        let read = |text: &str| channels(text.as_bytes()).map(Option::unwrap);
+        let all = read("main\nbeta\n0f3c").unwrap();
+        assert_eq!(all.joined.as_deref(), Some("beta"));
+        assert_eq!((&*all.own, &*all.chance), ("main", &b"0f3c"[..]));
+        let bare = read("main\n\n").unwrap();
+        assert_eq!((bare.joined, bare.chance), (None, vec![]));
+        for bad in ["main", "main\nbeta", "a\nb\nc\nd"] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+
+        // The share isn't there, and the list is.
+        let place = Place::new("channels");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        let (number, wants) = look(&place.releases(), Some(&all)).unwrap();
+        let path = |wants: &Wants| match wants {
+            Wants::Get { want, .. } => (want.path.clone(), want.spare),
+            other => panic!("{other:?}"),
+        };
+        let short = &app.0.made_for;
+        let at = |list: &str| format!("in.example/{list}").replace('S', short);
+        assert_eq!(path(&wants), (at("beta/S/0.next"), true));
+        let next = |there| came(&place.releases(), number, there).unwrap();
+        assert_eq!(path(&next(false)), (at("beta/S/0.list"), true));
+        assert_eq!(path(&next(false)), (at("main/S/0.next"), true));
+        assert_eq!(path(&next(false)), (at("main/S/0.list"), false));
+        assert_eq!(next(false), Wants::Nothing);
     }
 
     const COUNTS: &str = r#"
@@ -637,7 +695,7 @@ mod tests {
                 Ok(Wants::Ready(ready.clone()))
             );
             assert_eq!(place.brings(&app), Ok(Wants::Ready(ready.clone())));
-            assert_eq!(came(&place.releases(), 0), Ok(Wants::Ready(ready)));
+            assert_eq!(came(&place.releases(), 0, true), Ok(Wants::Ready(ready)));
         });
         assert_eq!((ended, test.troubles), (Ok(()), vec![]));
         assert_eq!(test.releases, [(1, false); 2], "nothing is new about it");
@@ -953,19 +1011,23 @@ mod tests {
     fn only_the_newest_look_counts() {
         let place = Place::new("looks");
         let app = release(1, COUNTS);
-        assert!(look(&place.releases()).unwrap_err().contains("no engine"));
+        assert!(
+            look(&place.releases(), None)
+                .unwrap_err()
+                .contains("no engine")
+        );
         place.shows(&app, "one 0");
-        let (first, _) = look(&place.releases()).unwrap();
-        let (second, _) = look(&place.releases()).unwrap();
+        let (first, _) = look(&place.releases(), None).unwrap();
+        let (second, _) = look(&place.releases(), None).unwrap();
         assert!(piece(&place.releases(), first, 0, b"a").is_err());
         piece(&place.releases(), second, 0, b"a").unwrap();
         // Another start picks anew.
         place.shows(&app, "one 0");
-        assert!(came(&place.releases(), second).is_err());
+        assert!(came(&place.releases(), second, true).is_err());
         // One with a mistake is over too.
-        let (third, _) = look(&place.releases()).unwrap();
+        let (third, _) = look(&place.releases(), None).unwrap();
         assert!(
-            came(&place.releases(), third)
+            came(&place.releases(), third, true)
                 .unwrap_err()
                 .contains("signature")
         );
@@ -1232,7 +1294,7 @@ mod tests {
             inbox.send(Came::Event(Window::begins()));
             sees(screens, "one 1");
             // `came(folder, 0)` reports release 2 immediately as Ready with weight and note.
-            let ready = came(&place.releases(), 0).unwrap();
+            let ready = came(&place.releases(), 0, true).unwrap();
             match ready {
                 Wants::Ready(it) => {
                     assert_eq!(it.number, 2);

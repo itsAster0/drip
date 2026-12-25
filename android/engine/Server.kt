@@ -17,7 +17,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * Looks for updates at [address], a folder of files that docs/release.md describes. It goes on when the engine has failed: a broken
+ * Looks for updates at [address], a folder of files that docs/release.md describes, or a server with channels. It goes on when the engine has failed: a broken
  * release must not stop its repair. So a script can ask for more looks, with [check] and [setup], but it can't stop, delay or hide one.
  *
  * When: at the start of an engine, after the first screen, each time that the user comes back, and while the app is open. But not within
@@ -42,7 +42,13 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     private var tried = 0L
 
     /** What a script may ask for depends on this. */
-    private class Last(@Volatile var began: Long = 0, @Volatile var state: UpdateState = UpdateState.Nothing)
+    private class Last(@Volatile var began: Long = 0, @Volatile var state: UpdateState = UpdateState.Nothing) {
+        /** The channel that the last look asked first, and when a change of it brought a look. */
+        @Volatile
+        var channel: String? = null
+        @Volatile
+        var changed = 0L
+    }
     private val last = lasts.getOrPut(folder.path) { Last() }
 
     /** Changes when the user sees the first screen, and with [setup]. The next three are only for whoever holds it. */
@@ -51,6 +57,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     private var seen = false
     private var busy = false
     private val waiting = ArrayList<(UpdateState) -> Unit>()
+
+    private val channels = updates.channels
 
     @Volatile
     private var begun = false
@@ -147,7 +155,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     /** The next look while the app stays open. */
     private fun plan() {
         main.removeCallbacks(again)
-        val left = looked + every - System.currentTimeMillis()
+        val next = if (isElsewhere()) last.changed + AGAIN else looked + every
+        val left = next - System.currentTimeMillis()
         if (visible && !over) main.postDelayed(again, if (left in 1..every) left else every)
     }
 
@@ -163,6 +172,51 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         }
         plan()
     }
+
+    /** `Updates.channel`: what the user joined in place of the app's own channel. */
+    val joined get() = channels?.joined
+
+    /**
+     * `Updates.join`. With null it's the app's own channel again. What a release does that is still [isNew] only counts for this start until
+     * [settles], as all that it saves. The next look comes at once, but after a change only once a minute.
+     */
+    fun join(channel: String?, isNew: Boolean) {
+        if (channels == null || channel != null && !Channels.isName(channel)) {
+            told(if (channels == null) "this app has no channels to join" else "`$channel` can't be the name of a channel")
+            return
+        }
+        // This process may not have looked yet, because the one before it did.
+        if (last.channel == null) last.channel = channels.asks
+        channels.join(channel)
+        if (!isNew) settles()
+        if (!isElsewhere()) return
+        if (!begun) {
+            // A job without a screen has no time for it, so the next start does it.
+            note.delete()
+            return
+        }
+        // Also when the app is closed before that.
+        looked = 0
+        // Another engine of this process may have looked for the same reason.
+        tried = maxOf(tried, last.changed)
+        look()
+        plan()
+    }
+
+    /** The release that runs is good, and so is the channel that it joined. */
+    fun settles() {
+        try {
+            channels?.keep()
+        } catch (error: IOException) {
+            told("the channel isn't kept: ${error.message}")
+        }
+    }
+
+    /** Whether the last look asked another channel. */
+    private fun isElsewhere() = channels != null && (last.channel ?: channels.asks) != channels.asks
+
+    /** So that a look after a change of the channel doesn't wait. A script can change it in a loop, so this too is once a minute. */
+    private fun isChanged(now: Long) = (isElsewhere() && now - last.changed !in 0 until AGAIN).also { if (it) last.changed = now }
 
     /** `Updates.check`. [done] hears what came of it, at once when the server was asked a moment ago. */
     fun check(done: (UpdateState) -> Unit) {
@@ -180,7 +234,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     /** So a loop in a script can't ask the server all the time. Without a connection nobody was asked, and the user may have one by now. */
     private fun isEarly(): Boolean {
         val rest = if (last.state == OFFLINE) SOON else AGAIN
-        return System.currentTimeMillis() - last.began in 0 until rest
+        val now = System.currentTimeMillis()
+        return now - last.began in 0 until rest && !isChanged(now)
     }
 
     private fun look(patient: Boolean = false) = thread {
@@ -188,7 +243,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         val isDue = lock.withLock {
             val now = System.currentTimeMillis()
             // One at a time. The user can change the clock, so a time that is still to come says nothing.
-            val isDue = !busy && now - looked !in 0 until every && now - tried !in 0 until AGAIN
+            val isDue = !busy && (isChanged(now) || now - looked !in 0 until every && now - tried !in 0 until AGAIN)
             if (isDue) {
                 busy = true
                 tried = now
@@ -216,6 +271,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     private fun now(asked: Boolean) {
         val now = System.currentTimeMillis()
         last.began = now
+        val asks = channels?.asks
+        last.channel = asks
         var percent = -1
         val (state, line) = try {
             val new = updates.look(::get) { done ->
@@ -224,7 +281,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
                 if (next > percent) tell(UpdateState.Loading(done))
                 percent = maxOf(percent, next)
             }
-            looked = now
+            // Not when the user has joined another one meanwhile.
+            if (channels?.asks == asks) looked = now
             waits = new
             if (new != null) new to "an update is here for the next start" else UpdateState.Nothing to "there is no update"
         } catch (error: Exception) {
@@ -242,6 +300,10 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         if (state !is UpdateState.Failed || asked || all.isNotEmpty()) tell(state) else if (heard is UpdateState.Loading) tell(UpdateState.Nothing)
         for (done in all) done(state)
         told(line)
+        if (isElsewhere()) {
+            look()
+            plan()
+        }
     }
 
     private fun tell(state: UpdateState) {
@@ -277,7 +339,12 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             var at = when {
                 code == 200 -> 0
                 code == 206 && connection.getHeaderField("Content-Range").orEmpty().startsWith("bytes ${want.from}-") -> want.from
-                code == 404 && want.path.endsWith(".list") -> return false
+                // A bucket says 403 when it hasn't something, unless one may ask it for all names.
+                want.spare && code in 400..599 || code == 404 && !want.path.startsWith("files/") -> {
+                    // A connection is only used again when all of its answer was read, and the next question comes at once.
+                    connection.errorStream?.use { page -> repeat(4) { if (page.read(ByteArray(1024)) < 0) return false } }
+                    return false
+                }
                 else -> throw IOException("the server said $code")
             }
             val end = want.from + want.most
@@ -319,6 +386,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         fun forget() = lasts.values.forEach {
             it.began = 0
             it.state = UpdateState.Nothing
+            it.channel = null
+            it.changed = 0
         }
     }
 }

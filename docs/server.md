@@ -3,8 +3,8 @@
 It keeps every release of all your apps, sends one to a few phones first, and stops one that goes wrong. [Releases](release.md) also work with a plain folder on any web
 server, and that stays one way to do it.
 
-Built so far: the program `drip-server` with a folder or a bucket as its store, `drip release --send`, `drip rollback --send`, `drip sync` and `drip channel`. Not yet: the
-dashboard, and what a phone needs for shares. A phone of today takes what its channel has for all phones.
+Built so far: the program `drip-server` with a folder or a bucket as its store, `drip release --send`, `drip rollback --send`, `drip sync` and `drip channel`, and what a
+[phone](release.md#channels-and-shares) needs for channels and shares. Not yet: the dashboard.
 
 ## Begin
 
@@ -30,7 +30,7 @@ Send it? Type `yes`: yes
 Sent release 2, version 1.1
 ```
 
-The app asks `https://releases.example.com/<app id>/main`: that goes into [`Updates(context, "..")`](release.md#the-download).
+The app gets the address and its channel: [`Updates(context, "https://releases.example.com", channel = "main")`](release.md#the-download).
 
 ## What is where
 
@@ -125,9 +125,11 @@ out. The program and `drip-server check` warn when it's open. A policy for the b
   "Resource": ["arn:aws:s3:::our-releases/files/*", "arn:aws:s3:::our-releases/in.example/*"]}]}
 ```
 
-A phone of today asks for modules below the address of its channel, and in the bucket they are in `files/`. So something in front has to change that path. It's a good place for a
-cache too, and for HTTPS. This was tried with nginx 1.24 in front of MinIO, with the
-program ended and with the bucket away:
+Phones ask for the same paths that the bucket has, so its own address can be the one in the app. Then nothing is in front, and `drip` needs another address, that of the
+program. A bucket that doesn't let everybody list its names says 403 for a file that isn't there. A phone takes that as "there is none" for a share and for a channel that
+somebody joined. For its own channel it's an error, which only the developer hears of, until the first release over the air for that build is there.
+
+Something in front is better: it's one address, a cache, and the place for HTTPS. This was tried with nginx 1.24 in front of MinIO, with the program ended and with the bucket away:
 
 ```nginx
 proxy_cache_path /var/cache/nginx/drip keys_zone=drip:1m max_size=1g inactive=30d;
@@ -136,7 +138,7 @@ server {
   proxy_cache_use_stale error timeout updating http_500 http_502 http_503;
   # `^~`, or a module that a developer sends would go to the rule after it.
   location ^~ /api/ { proxy_pass http://127.0.0.1:8087; proxy_cache off; client_max_body_size 5m; }
-  location ~ ^/(?:[^/]+/[^/]+/)?(files/[0-9a-f]+)$ { proxy_pass https://our-releases.s3.amazonaws.com/$1; }
+  location ~ ^/files/[0-9a-f]+$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
   location ~ ^/[^/]+\.[^/]+/[^/]+/[0-9a-f]+/[0-9]+\.(list|next)$ {
     proxy_pass https://our-releases.s3.amazonaws.com$uri;
     proxy_ignore_headers Cache-Control;
@@ -198,7 +200,7 @@ build 42 <SHA-256 of its list> <SHA-256 of what its native halves contain>
 
 ## Channels, shares and stopping
 
-A **channel** has its own newest release. Every app has `main`. An app build asks for one channel, by its address.
+A **channel** has its own newest release. Every app has `main`. An app build names its channel, and a user can [join another](guide/channels.md).
 
 | Command | Does |
 |---|---|
@@ -228,12 +230,12 @@ Do it? Type `yes`:
 | A share can go down, but not within a plan | Phones keep what they have, so fewer only means that no more get it |
 | Stopping can go on, one release after the other, until nothing is left | Only a person knows which one was good |
 | A channel can't be removed | An app build may ask for it for years |
-| `beta` doesn't follow `main` by itself | It may stay on something that is tried for longer. `drip channel` shows both |
+| `beta` doesn't follow `main` by itself | It may stay on something that is tried for longer. `drip channel` shows both. Phones that joined it still take what `main` has when that is newer, so nobody is left behind in it |
 
 **The share isn't signed.** Whoever has the server can send a signed release to more or fewer phones, and can hold it back anyway.
 
-A phone will decide itself whether it's among them: it makes a random number once, mixes it with the number of the release, and never tells it. So it isn't always the same
-phones that try things first, and the server doesn't know which they are. Phones that leave `beta` keep the higher number until `main` has passed it.
+[A phone decides itself](release.md#channels-and-shares) whether it's among them: it makes a random number once, mixes it with the number of the release, and never tells it. So it
+isn't always the same phones that try things first. Phones that leave `beta` keep the higher number until `main` has passed it.
 
 ## Who can do what
 
@@ -338,8 +340,6 @@ The sizes were measured on 25 December 2026 on Linux, as what an empty program g
 
 ### Still open
 
-- **The new parts on the phone**: `<turn>.next`, the random number, and a channel that a script may set. They belong in native code with [the rest](release.md#the-download).
 - **Which other buckets keep the promise.** It has to be tried with each one that the guide names.
-- **A module is served with its app and channel in the path**, because a phone of today asks below one address. Phones that read straight from a bucket have to ask for `files/..`.
 - **Old versions cost space.** Whether one may be removed, and who says that no phone can need it.
 - **A new version of the program reads the log of an older one.** Once somebody uses it, what a line of the log means must not change any more.

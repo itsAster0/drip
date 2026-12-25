@@ -293,9 +293,7 @@ impl Server {
         );
         match (&path[..], head.method.as_str()) {
             // What phones ask for. Everybody may.
-            (["files", name] | [_, _, "files", name], _) if gets && path[0] != "api" => {
-                self.file(head, name)
-            }
+            (["files", name], _) if gets => self.file(head, name),
             ([app, channel, short_name, list], _) if gets && path[0] != "api" => {
                 self.list(app, channel, short_name, list)
             }

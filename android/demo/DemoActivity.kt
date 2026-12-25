@@ -23,7 +23,7 @@ import java.util.concurrent.CountDownLatch
 
 /**
  * Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. One that `drip release`
- * made is a folder there, and gets updates, from the address in the extra `server`.
+ * made is a folder there, and gets updates from the address in the extra `server`. When that is `drip-server`, `channel` says which it asks for.
  * With the extra `edits`, the app comes from `tools/android-edit` instead, and again after each edit.
  */
 class DemoActivity : Activity(), Phone {
@@ -73,6 +73,7 @@ class DemoActivity : Activity(), Phone {
         left = false
         over = CountDownLatch(1)
         intent.getStringExtra("server")?.let { if (server == null) server = it }
+        intent.getStringExtra("channel")?.let { if (channel == null) channel = it }
         // One that is edited gets its app from the computer, and has no jobs.
         val edited = intent.hasExtra("edits")
         val appName = intent.getStringExtra("app") ?: "demo"
@@ -202,7 +203,7 @@ class DemoActivity : Activity(), Phone {
                 // What `drip native` wrote for this app.
                 AppEngine({ Engine(all, Plugins(App(all))) }, { Log.w("drip", it); troubles += it }) { engine, phone ->
                     if (all.assets.list(app)!!.isNotEmpty()) {
-                        engine.start(Updates(all, server, app) { Log.i("drip", it); looks += it }, phone)
+                        engine.start(Updates(all, server, channel, app) { Log.i("drip", it); looks += it }, phone)
                     } else {
                         engine.start(all.assets.open(app).use { it.readBytes() }, phone)
                     }
@@ -219,6 +220,9 @@ class DemoActivity : Activity(), Phone {
 
         /** Where the app looks for updates. */
         var server: String? = null
+
+        /** The one of the app build, for a server that has channels. */
+        var channel: String? = null
 
         /** What became of each look. */
         val looks = java.util.concurrent.CopyOnWriteArrayList<String>()
