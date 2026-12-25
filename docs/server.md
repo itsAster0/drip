@@ -1,95 +1,266 @@
 # The release server
 
-Only a design: nothing of it is built. [Releases](release.md) work today with a plain folder on any web server, and that stays one way to do it. This server comes in
-its place for whoever wants to see all versions, send to a few phones first, and stop a release that goes wrong.
+It keeps every release of all your apps, sends one to a few phones first, and stops one that goes wrong. [Releases](release.md) also work with a plain folder on any web
+server, and that stays one way to do it.
 
-Decided by the owner on 25 December 2026: a program of our own with a bucket beside it that keeps every version, one server for all apps, and one login for the
-dashboard. Everything around a release can be set, and what can be a plugin is one.
+Built so far: the program `drip-server` with a folder as its store, `drip release --send`, `drip rollback --send`, `drip sync` and `drip channel`. Not yet: a bucket, the
+dashboard, and what a phone needs for shares. A phone of today takes what its channel has for all phones.
+
+## Begin
+
+```text
+drip-server new /srv/drip              makes a folder with its settings
+drip-server login /srv/drip ann        shows a login once. It goes into the file .keys/login of the app
+drip-server run /srv/drip              runs on 127.0.0.1:8087
+```
+
+It speaks HTTP and only to its own machine. Put something that does HTTPS in front, such as Caddy or nginx. Then write one line into `release/settings` of the app, and
+send the first release. That one also adds the app.
+
+```text
+$ cat release/settings
+server https://releases.example.com
+$ drip release app.drip AndroidManifest.xml --send --note "Fixes sign-in"
+Release 2, version 1.1
+Note (en): Fixes sign-in
+Over the air to build 1: 1 file, 13156 bytes
+No new web addresses
+Release 2 goes to https://releases.example.com, to all phones of `main`
+Send it? Type `yes`: yes
+Sent release 2, version 1.1
+```
+
+The app asks `https://releases.example.com/<app id>/main`: that goes into [`Updates(context, "..")`](release.md#the-download).
 
 ## What is where
 
 | Part | Does | Without it |
 |---|---|---|
-| The bucket | Keeps every file, list and change. Phones read from it, or from a cache in front | No updates. The apps go on with what they have |
-| The server program | Takes releases, changes channels and shares, stops releases | Updates go on. Nobody can change what goes out until it's back |
-| The dashboard | Shows it and has buttons. It's a part of the program that can be left out | `drip` does the same from the command line |
-| The developer's computer | Plans and signs, as today | Nobody can make a release |
+| The store | Keeps every file, list and change. Phones read from it, through the program or a cache in front | No updates. The apps go on with what they have |
+| The program | Takes releases, changes channels and shares, stops releases | Nobody can change what goes out until it's back. With a cache or a web server on the store, updates go on |
+| The dashboard, later | Shows it and has buttons. It's a part of the program that can be left out | `drip` does the same from the command line |
+| The developer's computer | Plans and signs, as without a server | Nobody can make a release |
 
-**The signing keys never go to the server.** So whoever takes it over can hold a release back, but not make or change one: see
-[who can do what](release.md#who-can-do-what). For the same reason the dashboard can't go back by itself. It shows the line `drip rollback .. --to 42.7` to run.
+**The signing keys never go to the server.** So whoever takes it over can hold a release back, but not make or change one. For the same reason the dashboard can't go
+back by itself. It shows the line `drip rollback .. --to 42.7` to run.
 
-## The bucket
-
-Anything that speaks S3, or a folder on the disk for tests and for a single machine.
+## The store
 
 | Path | Holds | Changes |
 |---|---|---|
 | `files/<SHA-256>` | A module | Never |
-| `lists/<SHA-256>` | A signed list | Never |
-| `apps/<app id>/state` | All releases with their numbers, versions, dates and what they went back to, the channels with their shares, and what is stopped or planned | Only as below |
-| `apps/<app id>/log/<number>` | Who changed what and when, one file for each change | Never |
-| `<app id>/<channel>/<short name>/<turn>.list` | What a phone asks for: a copy of a list | Follows from `state` |
+| `apps/<app id>/log/<number>` | One change: who, when and what | Never |
+| `apps/<app id>/state` | All of the log joined | With each change |
+| `apps/<app id>/papers/<SHA-256>` | Lists with and without a signature, and what a build is made of | Never |
+| `<app id>/<channel>/<short name>/<turn>.list` | What a phone asks for: a copy of a signed list | Follows from the log |
+| `<app id>/<channel>/<short name>/<turn>.next` | One byte with a share from 0 to 100, then the signed list that goes to so many phones | The same |
+| `damaged/..` | What a file held before it was mended | Never |
 
-- **`state` is written only "if nobody changed it since"**: S3 has `If-Match` for that, and the folder a lock. When somebody did, the program reads it again and
-  decides anew. So there is no database, and the program can be started anywhere, also twice.
-- First the files and lists, then `state`, then what phones ask for. If the program stops in between, the next start writes what is missing from `state`.
-- When it starts, it tries on a file of its own whether the bucket keeps this promise, and doesn't run with one that doesn't.
-- Nothing is removed by itself, because [going back](release.md#going-back) needs the old modules.
+**One file in the log is the one step that counts.** It's written only if there is none with this number, and all else follows from it. So nothing is kept in memory, the
+program can stop at any moment, and two can use the same store. The order is: the parts of a release, the log, `state`, what phones ask for. Whatever is missing after a stop
+is made at the next start, and every minute.
+
+| Decision | Reason |
+|---|---|
+| The log decides, and `state` is a copy of it | The design had it the other way round. Then a change was two writes, and a stop between them left a change without its line in the log, or a line without its change. Now either one can be made again from the other |
+| The store needs one promise: of several that make the same file, one does | "Write if nobody changed it since" isn't needed any more, and fewer buckets can do that. A folder does it with a second name for a file (`link`), so it needs no lock |
+| The program tries that promise at each start, and doesn't run without it | Two changes at once would lose one |
+| Each change has its own SHA-256 and that of the one before | A file that somebody edited by hand is found, and the last one proves all the others |
+| When both `state` and the log are damaged, that app is closed for changes | Nobody guesses. Phones keep what they get, other apps go on, and the message names the file |
+| Papers belong to an app, modules to all | A module is known to everybody who has the app. A list says who made it and what people save |
+| Nothing is removed by itself | [Going back](release.md#going-back) needs the old modules. `drip channel` says how much room an app takes |
 
 ## Sending a release
 
-1. `drip release --send` asks for `state` and compares it with `release/sent`, as it does with git today. One that is missing here stops it.
-2. It plans, signs, and sends the lists and the files that the server hasn't yet.
-3. The server checks the signature with the key of the app, each SHA-256, and that the number is free. **It uses drip-release for that, and has no rules of its own.**
-4. Of two people with the same number the second hears whose it is. This is what git [can't promise](release.md#two-developers).
+1. `drip` asks for the log, and compares the releases there with `release/sent`. One that is missing here stops it.
+2. It plans, says what goes where, and asks. `--yes` doesn't ask.
+3. It signs, and puts everything into `release/waiting`.
+4. It sends the parts that the server hasn't, and last a **slip**: what belongs to the release, signed with the key of the app.
+5. The server asks [drip-release](../crates/drip-release/src/slip.rs) whether it's right, as each phone would. It has no rules of its own for that.
+6. Only now the release gets its place in `release/sent`.
 
-**The signature is the permission to send**, so there is no other secret for that. An app is added once, with its public keys, by whoever has the login.
-The sources and the lines of a bug stay with the developer.
+**The slip is the permission to send**, so a developer needs no login. It has the SHA-256 of the slip before it. That does three things: nobody can send without having seen
+the newest release, one signature proves the whole history, and of two people with the same number the second hears whose it is:
+
+```text
+Release 2 is there already. Ann made it on 2026-12-25 18:44 UTC
+Yours wasn't sent, and nothing in `release` has changed
+  Fix: get theirs (`drip sync`, and `git pull` for the sources), and make yours again. It gets the next number
+```
+
+| Decision | Reason |
+|---|---|
+| A slip, and not only the signed lists | A release that only goes to the store takes a number too, and its list has no signature |
+| When the network ends before the answer, the next command finds out | Both are likely then. `release/waiting` has the release, with its lines for `drip bug` |
+| Releases that are only here go first | An app with a past moves to the server this way, and so do repairs that were made while the server was away |
+| `drip release` without `--send` also looks at the server, when one is set | The number has to be right. When nobody can be reached it says so and goes on, because a repair can't wait |
+| The server is told nothing about sources and lines | They stay with the developer, in git |
+
+`drip sync` gets what is missing here: the lists, the modules, and `release/app` for the next app for the store. It checks the newest slip with the key that is here, and all
+else by its SHA-256. It never replaces a release that is here. What the server has lost or damaged, and somebody still has, comes back to it.
+
+A slip is text, one line for each part, and there is only one way to write each. In front of it are the length of the signature as `u32` and the signature, as for a list:
+
+```text
+drip slip 1
+app in.example
+number 9
+version 42.7
+at 1798224250
+by Ann
+after <SHA-256 of the signed slip before>
+back to 7
+air <SHA-256 of the list> <SHA-256 of it with its signature>
+inside <SHA-256 of a list that is only in the app for the store>
+past <SHA-256 of a list from before the app came here, without a signature>
+build 42 <SHA-256 of its list> <SHA-256 of what its native halves contain>
+```
+
+`after`, `back to`, `inside`, `past` and `build` are only there when they say something.
 
 ## Channels, shares and stopping
 
-- **A channel** is a name with its own newest release, such as `main` and `beta`. To move a release from one to the next is a change in `state`, and the signed list stays
-  the same. `beta@-1` is the good one before the newest in that channel. A phone has one channel, which comes with the app or which the app sets.
-- **A share** sends a release to some of the phones first. Phones read plain files, so each one decides itself: beside the list for all lies `<turn>.next`, with the
-  share from 0 to 100 and the new list. The phone makes a random number once, mixes it with the number of the release, and never tells it. So it isn't always the same phones
-  that try things first, and the server doesn't know which they are.
-- **Stopping** puts the list from before back, and the share to 0. Phones that have the release keep it, because they never take an older number. They need a repair or
-  `drip rollback`, and the dashboard says so.
-- **A plan** such as "10 today, 100 tomorrow at 9" is in `state`, and the program does it. When it was away, it does it late, one step at a time.
+A **channel** has its own newest release. Every app has `main`. An app build asks for one channel, by its address.
 
-The share isn't signed. Whoever has the server can send a signed release to more or fewer phones, and can hold it back already today.
+| Command | Does |
+|---|---|
+| `drip channel app.drip` | Shows what each channel has, how much room it takes, and the last changes |
+| `.. beta --add` | Makes a channel. It begins with what `main` has |
+| `.. beta --new --share "10, 100 after 1d"` | New releases go there, first to 10% of its phones |
+| `.. main beta@` | `main` gets the newest of `beta`. `beta@-1` is the good one before that, and `42.7` a version. With `--share` too |
+| `.. main --share "50, 100 after 6h"` | The release on its way goes to more phones |
+| `.. main --stop` | The one on its way stops, or else the channel has what it had before |
 
-## What is a plugin, what is a setting, and what is neither
+Each says what will happen and asks. When somebody changed something meanwhile, nothing is done, because the yes was for something else.
+
+```text
+$ drip channel app.drip main --stop
+Now `main` has release 4, version 1.3 for all phones
+After this `main` has release 3, version 1.2 for all phones
+  Phones that have release 4 already keep it, because they never take an older one. `drip rollback .. --send` repairs those
+Do it? Type `yes`:
+```
+
+| Decision | Reason |
+|---|---|
+| **Going back goes to all phones at once**, in each channel where phones may have what is undone | It's a repair. If it went to a tenth first, or only to `beta`, the others would stay broken |
+| A channel only gets a newer release | Phones take no older one, so it would look as if something had happened |
+| A build for which a release has nothing new keeps the newest that there is for it | As without channels |
+| **Each step of a plan waits from the one before**, also when the program was away | Somebody wants to see what the first step did. Two steps at once would show nothing |
+| A share can go down, but not within a plan | Phones keep what they have, so fewer only means that no more get it |
+| Stopping can go on, one release after the other, until nothing is left | Only a person knows which one was good |
+| A channel can't be removed | An app build may ask for it for years |
+| `beta` doesn't follow `main` by itself | It may stay on something that is tried for longer. `drip channel` shows both |
+
+**The share isn't signed.** Whoever has the server can send a signed release to more or fewer phones, and can hold it back anyway.
+
+A phone will decide itself whether it's among them: it makes a random number once, mixes it with the number of the release, and never tells it. So it isn't always the same
+phones that try things first, and the server doesn't know which they are. Phones that leave `beta` keep the higher number until `main` has passed it.
+
+## Who can do what
+
+| | Read modules and what phones ask for | See releases and who made them | Send parts | Send a release | Channels, shares, stopping, adding an app | Change a key | Logins and settings |
+|---|---|---|---|---|---|---|---|
+| Everybody | Yes | No | No | No | No | No | No |
+| The first key of an app | Yes | Its app | Its app | Its app, to the channel that is set | No | No | No |
+| The second key | Yes | Its app | Its app | One that brings the next first key | No | The first one | No |
+| A login | Yes | All apps | All apps | No | All apps | No | No |
+| The files of the server | Yes | Yes | Yes | No | Yes, also without a trace | No phone takes another one | Yes |
+
+- Somebody with the key signs a permission for five minutes to read and to send parts. It's for one app, and changes nothing that phones get.
+- **A login is a secret of 256 random bits that the program makes**, and it's kept as its SHA-256. A password would need a hash that is slow to try, such as Argon2, and that needs
+  [a crate](#what-the-bucket-needs). With so many random bits a quick hash is as good, because nobody can try them. A wrong name and a wrong secret get the same answer.
+- Each person can have a login of their own, so the log says who did what. The name in a slip is only what somebody calls themselves: whoever has the key can write any.
+- Whoever takes over the server can leave out the newest releases when a developer asks. A developer who has them hears that they aren't there. They can't invent one.
+- `log changes` writes down each change with its name. No setting writes a secret, a header, an address of a phone, or what a request held.
+
+**On the internet.** Each connection has one request, and whatever could be read in two ways is refused: a `%` or `..` in a path, two lengths, a length in pieces. A path is put
+together from names that were checked, never taken from the request. Who asks is clear before a body is read. The first limit that is reached ends it:
+
+| Most | |
+|---|---|
+| The head of a request | 8 KB, 64 headers, 10 seconds |
+| A module or a paper | 4 MB, 60 seconds |
+| A slip | 64 KB |
+| A change, or the names of parts | 256 KB |
+| An answer | 60 seconds |
+| At once | 64 requests, 4 checks of a signature. More get 503 and come again |
+
+Many who only want to be in the way can take all 64 places. That is for what stands in front to stop, and phones look again by themselves.
+
+## Settings
+
+For the server, in the file `settings` of its folder. It's read when the program starts:
+
+| Setting | At first | Means |
+|---|---|---|
+| `listen` | `127.0.0.1:8087` | Where it answers. On another address than its own machine it warns, because a login would go there without HTTPS |
+| `store` | `store` | The folder of the store, from the folder of the server |
+| `connections` | `64` | Requests at once, up to 1000 |
+| `checks` | `4` | Signatures that are checked at once, up to 64. Each takes a process of `openssl` |
+| `head` | `10s` | How long the head of a request may take, up to 60s |
+| `body` | `60s` | How long the rest may take, and the answer, up to 600s |
+| `look` | `60s` | How often it does the steps of plans, and mends what phones ask for, up to 3600s |
+| `log` | `changes` | `all` is each request too, and `off` nothing |
+
+For an app, with `drip channel`:
+
+| Setting | At first |
+|---|---|
+| Its channels | Only `main` |
+| Where new releases go, and to which share | All phones of `main` |
+
+For a developer:
+
+| Setting | At first | Where |
+|---|---|---|
+| `server` | None | `release/settings`, in git. Only `https`, or the same machine |
+| `wait` | `60s` | The same. How long one request may take, up to 10m |
+| The login | None | `.keys/login`, never in git, or `DRIP_LOGIN` |
+| Your name | `user.name` of git | `DRIP_NAME` |
+
+**Never a setting**, because it decides whether a release is safe: signatures and SHA-256, the types of saved values, what a build can do, that numbers only go up, and that
+the phone undoes a release that shows nothing. A server with other settings can only be slower or send less.
+
+## When something is wrong
+
+`drip-server check <folder>` reads everything and changes nothing. A copy of the folder of the store is a whole backup, also while the program runs: what is only half in it is
+mended from the log. After going back to an old copy, `drip release .. --send` sends the releases that it lacks. Channels and shares changed since then have to be set again.
+
+## Later
 
 **Plugins** that an app chooses, through the public interface. An app without them sends nothing and has no byte of them:
 
 | Plugin | Does |
 |---|---|
-| Counting | Tells how many phones run a release, and how many of its starts and events had a bug: only the release, the short name of the build, the channel and the kind of bug. No name or number of a phone or user, and never a value |
+| Counting | Tells how many starts and events of a release had a bug: only the release, the short name of the build, the channel and the kind of bug. No name or number of a phone or user, and never a value. So it counts starts and not phones |
 | Switches | Reads values that the developer changes without a release, such as "show the new list". They are data, so the app needs a value of its own for when there is none |
 
-**Settings**, for the server or for each app and channel:
+**Stopping by itself** comes with counting. It's off until somebody sets it. Then: when 2 of 100 starts of a release end with a bug, and twice as many as before it, from 200
+starts on. These numbers are a guess until there are real ones.
 
-| Setting | At first |
-|---|---|
-| The bucket, or a folder | A folder beside the program |
-| The address that phones ask | That of the program. An app build has its own in it, as today |
-| The dashboard | On, with one login. Off means that it isn't there at all |
-| Channels, and which one new releases go to | Only `main` |
-| Shares and their plan | 100, at once |
-| Stopping by itself | Off. With counting: when 2 of 100 starts of a release end with a bug, and twice as many as before it, from 200 starts on |
-| How long the log is kept | For ever |
+### What the bucket needs
 
-**Never a setting**, because it decides whether a release is safe: signatures and SHA-256, the types of saved values, what a build can do, that numbers only go up, and that
-the phone undoes a release that shows nothing. A server with other settings can only be slower or send less.
+[`Store`](../crates/drip-server/src/store.rs) has five functions, and a bucket can do each: read, make if there is none (`If-None-Match: *`), replace, remove, list. Two ways:
 
-## Still open
+| Way | Brings | For and against |
+|---|---|---|
+| `curl` as a program of its own, as `openssl` is used | No crate. It signs for S3 since 7.75 (`--aws-sigv4`) | A process for each request. Phones should then read from the bucket or a cache |
+| The crate `ureq` 3 with `rustls` | 20 crates, 3.9 MB in the program. MIT or Apache-2.0, and in it ISC, BSD-3-Clause and CDLA-Permissive-2.0 | Quick, and HTTPS without another program. It needs a C compiler to build. The signature for S3 is still our own code |
 
-- **How a phone learns its channel**: only from its app build, or also from a script, for a page "Try new versions". A user who leaves `beta` keeps the higher number until `main` has passed it.
-- **The new parts on the phone**: `<turn>.next`, the random number and the channel in the path. They belong in native code with [the rest](release.md#the-download). A phone of today finds only the first list.
-- **Crates.** A server for HTTP and requests signed for S3 need some, or code of our own. The first needs the owner's yes. HTTPS could be left to what stands in front.
-- **Which stores keep "if nobody changed it since".** It has to be tried with each one that is named in the guide.
-- **Counting without a number for each phone** counts starts, not phones. Whether "how many phones" is worth more than that is for the owner.
-- **The numbers for stopping by itself** are a guess until there are real ones.
+Two others would each take something away that is slow or missing now. Neither is needed for the bucket:
+
+| Crate | Instead of | Brings |
+|---|---|---|
+| `p256` 0.13 | A process of `openssl` for each check of a signature | 27 crates, 72 KB. MIT or Apache-2.0, one BSD-3-Clause |
+| `argon2` 0.5 | Logins that the program makes. People could choose a password for the dashboard | 11 crates, 34 KB. MIT or Apache-2.0, one BSD-3-Clause |
+
+The sizes were measured on 25 December 2026 on Linux, as what an empty program grows by.
+
+### Still open
+
+- **The new parts on the phone**: `<turn>.next`, the random number, and a channel that a script may set. They belong in native code with [the rest](release.md#the-download).
+- **Which buckets keep the promise.** It has to be tried with each one that is named in the guide.
+- **A module is served with its app and channel in the path**, because a phone of today asks below one address. Phones that read straight from a bucket have to ask for `files/..`.
 - **Old versions cost space.** Whether one may be removed, and who says that no phone can need it.
-- **One login** says nothing about who did what. The log would only have a name that each person gives.
+- **A new version of the program reads the log of an older one.** Once somebody uses it, what a line of the log means must not change any more.

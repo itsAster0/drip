@@ -1,0 +1,397 @@
+//! As much of HTTP/1.1 as this server needs, behind something that does HTTPS. Whatever could be read in two ways is refused, and each
+//! connection has one request, so nothing can hide behind another one.
+
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::time::{Duration, Instant};
+
+use crate::store::is_plain;
+
+/// The most bytes of the line of a request with its headers.
+const MAX_HEAD: usize = 8 << 10;
+const MAX_HEADERS: usize = 64;
+const MAX_PATH: usize = 700;
+
+/// The line of a request and its headers.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Head {
+    pub method: String,
+    /// The names between the `/`, each of them [plain](is_plain).
+    pub path: Vec<String>,
+    /// What follows `Authorization: `.
+    pub permission: Option<String>,
+    /// The first byte that is wanted.
+    pub from: usize,
+    pub length: usize,
+    /// It waits for a word before it sends the rest.
+    waits: bool,
+}
+
+pub struct Answer {
+    pub status: u16,
+    pub body: Vec<u8>,
+    /// For a file whose name says what is in it, so that every copy stays right.
+    pub forever: bool,
+    pub from: usize,
+}
+
+impl Answer {
+    pub fn new(status: u16, body: impl Into<Vec<u8>>) -> Self {
+        Answer {
+            status,
+            body: body.into(),
+            forever: false,
+            from: 0,
+        }
+    }
+}
+
+/// `None` when it isn't a request that this server reads.
+fn parse(head: &[u8]) -> Option<Head> {
+    let text = str::from_utf8(head).ok()?;
+    let mut lines = text.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    let (method, target, version) = (first.next()?, first.next()?, first.next()?);
+    let known = matches!(method, "GET" | "HEAD" | "PUT" | "POST");
+    if !known || first.next().is_some() || !matches!(version, "HTTP/1.1" | "HTTP/1.0") {
+        return None;
+    }
+    // No `%`, no `?` and no `..`: nothing here needs them.
+    let path: Vec<String> = target
+        .strip_prefix('/')?
+        .split('/')
+        .map(Into::into)
+        .collect();
+    if target.len() > MAX_PATH || !path.iter().all(|it| is_plain(it)) {
+        return None;
+    }
+    let mut head = Head {
+        method: method.into(),
+        path,
+        permission: None,
+        from: 0,
+        length: 0,
+        waits: false,
+    };
+    let (mut length, mut range) = (None, None);
+    for (at, line) in lines.enumerate() {
+        let (name, value) = line.split_once(':')?;
+        let is_name = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_');
+        if at == MAX_HEADERS || name.is_empty() || !name.bytes().all(is_name) {
+            return None;
+        }
+        let value = value.trim_matches([' ', '\t']);
+        if value.contains(|c: char| c.is_control() && c != '\t') {
+            return None;
+        }
+        let one = match name.to_ascii_lowercase().as_str() {
+            "content-length" => &mut length,
+            "range" => &mut range,
+            "authorization" => &mut head.permission,
+            "expect" if value.eq_ignore_ascii_case("100-continue") => {
+                head.waits = true;
+                continue;
+            }
+            "transfer-encoding" | "expect" => return None,
+            _ => continue,
+        };
+        if one.replace(value.to_string()).is_some() {
+            return None;
+        }
+    }
+    let number = |text: &str| {
+        let digits = !text.is_empty() && text.bytes().all(|it| it.is_ascii_digit());
+        text.parse().ok().filter(|_| digits)
+    };
+    if let Some(length) = length {
+        head.length = number(&length)?;
+    }
+    // Another kind of range gets the whole file, as a server may always do.
+    let from = range.as_deref().and_then(|it| it.strip_prefix("bytes="));
+    let from = from.and_then(|it| number(it.strip_suffix('-')?));
+    head.from = from.unwrap_or(0);
+    Some(head)
+}
+
+/// One connection, with an end for each part of it. So whoever sends a byte every now and then holds it no longer than anybody else.
+pub struct Connection {
+    stream: TcpStream,
+    /// What came with the head and belongs to the rest.
+    early: Vec<u8>,
+}
+
+impl Connection {
+    pub fn new(stream: TcpStream) -> Self {
+        Connection {
+            stream,
+            early: vec![],
+        }
+    }
+
+    fn read(&mut self, into: &mut [u8], end: Instant) -> io::Result<usize> {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        match self.stream.read(into) {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => Err(ErrorKind::TimedOut.into()),
+            Err(error) if error.kind() == ErrorKind::Interrupted => self.read(into, end),
+            read => read,
+        }
+    }
+
+    /// The status to answer with when it isn't a request.
+    pub fn head(&mut self, patience: Duration) -> Result<Head, u16> {
+        let end = Instant::now() + patience;
+        let mut bytes = vec![];
+        let mut chunk = [0; 1024];
+        loop {
+            let read = self.read(&mut chunk, end);
+            let read = read.map_err(|it| {
+                if it.kind() == ErrorKind::TimedOut {
+                    408
+                } else {
+                    0u16
+                }
+            })?;
+            if read == 0 {
+                return Err(0);
+            }
+            // The end can lie across two pieces.
+            let look = bytes.len().saturating_sub(3);
+            bytes.extend(&chunk[..read]);
+            let found = bytes[look..].windows(4).position(|it| it == b"\r\n\r\n");
+            if let Some(at) = found {
+                self.early = bytes.split_off(look + at + 4);
+                bytes.truncate(look + at);
+                return parse(&bytes).ok_or(400);
+            }
+            if bytes.len() > MAX_HEAD {
+                return Err(431);
+            }
+        }
+    }
+
+    /// The bytes after the head. Nobody calls this before it's clear who asks.
+    pub fn body(&mut self, head: &Head, most: usize, patience: Duration) -> Result<Vec<u8>, u16> {
+        if head.length > most {
+            return Err(413);
+        }
+        let end = Instant::now() + patience;
+        if head.waits && self.early.is_empty() {
+            let word = self.stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+            word.map_err(|_| 0u16)?;
+        }
+        let mut body = std::mem::take(&mut self.early);
+        // More than it said would be a second request.
+        if body.len() > head.length {
+            return Err(400);
+        }
+        let mut chunk = vec![0; 64 << 10];
+        while body.len() < head.length {
+            let want = chunk.len().min(head.length - body.len());
+            match self.read(&mut chunk[..want], end) {
+                Ok(0) => return Err(0),
+                Ok(read) => body.extend(&chunk[..read]),
+                Err(error) if error.kind() == ErrorKind::TimedOut => return Err(408),
+                Err(_) => return Err(0),
+            }
+        }
+        Ok(body)
+    }
+
+    pub fn answer(
+        mut self,
+        answer: &Answer,
+        only_head: bool,
+        patience: Duration,
+    ) -> io::Result<()> {
+        let all = answer.body.len();
+        let (status, from) = match answer.from {
+            from if answer.status != 200 || from == 0 => (answer.status, 0),
+            from if from < all => (206, from),
+            _ => (416, all),
+        };
+        let mut head = format!(
+            "HTTP/1.1 {status} {}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n",
+            reason(status),
+            all - from
+        );
+        head += &match status {
+            206 => format!("Content-Range: bytes {from}-{}/{all}\r\n", all - 1),
+            416 => format!("Content-Range: bytes */{all}\r\n"),
+            _ => String::new(),
+        };
+        head += match (status, answer.forever) {
+            (200 | 206, true) => {
+                "Cache-Control: public, max-age=31536000, immutable\r\nAccept-Ranges: bytes\r\n"
+            }
+            _ => "Cache-Control: no-cache\r\n",
+        };
+        head += match status {
+            200 | 206 => "Content-Type: application/octet-stream\r\n\r\n",
+            _ => "Content-Type: text/plain; charset=utf-8\r\n\r\n",
+        };
+        let end = Instant::now() + patience;
+        self.write(head.as_bytes(), end)?;
+        if !only_head {
+            self.write(&answer.body[from..], end)?;
+        }
+        self.stream.shutdown(Shutdown::Write)?;
+        // Closing with bytes that nobody read would take the answer away from whoever is still sending.
+        let end = end.min(Instant::now() + Duration::from_secs(2));
+        let mut chunk = [0; 16 << 10];
+        for _ in 0..512 {
+            if self.read(&mut chunk, end)? == 0 {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, mut bytes: &[u8], end: Instant) -> io::Result<()> {
+        while !bytes.is_empty() {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(ErrorKind::TimedOut.into());
+            }
+            self.stream.set_write_timeout(Some(left))?;
+            match self.stream.write(bytes) {
+                Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                Ok(written) => bytes = &bytes[written..],
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// When too many are here already. It mustn't take long, because the next one waits.
+pub fn turn_away(mut stream: TcpStream) {
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
+    let _ = stream.write_all(
+        b"HTTP/1.1 503 Too Busy\r\nContent-Length: 0\r\nRetry-After: 5\r\nConnection: close\r\n\r\n",
+    );
+    let _ = stream.shutdown(Shutdown::Write);
+    // What has come already, so that closing takes the answer away less often. It never waits for more.
+    let _ = stream.set_nonblocking(true);
+    let _ = stream.read(&mut [0; 8 << 10]);
+}
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        206 => "Partial Content",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        413 => "Content Too Large",
+        416 => "Range Not Satisfiable",
+        422 => "Unprocessable Content",
+        431 => "Request Header Fields Too Large",
+        503 => "Too Busy",
+        _ => "Server Error",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(target: &str) -> Option<Vec<String>> {
+        parse(format!("GET {target} HTTP/1.1\r\nHost: x").as_bytes()).map(|it| it.path)
+    }
+
+    #[test]
+    fn only_plain_paths_are_read() {
+        assert_eq!(path("/files/ab").unwrap(), ["files", "ab"]);
+        for bad in [
+            "/",
+            "",
+            "files",
+            "//",
+            "/a//b",
+            "/a/",
+            "/..",
+            "/a/../b",
+            "/.env",
+            "/a%2f..",
+            "/a?b",
+            "/a#b",
+            "/a\\b",
+            "http://x/a",
+            "/a;b",
+            "/ä",
+            "*",
+        ] {
+            assert_eq!(path(bad), None, "{bad}");
+        }
+        assert_eq!(path(&format!("/{}", "a/".repeat(400) + "a")), None);
+    }
+
+    #[test]
+    fn what_can_be_read_in_two_ways_is_refused() {
+        let head = |rest: &str| parse(format!("POST /a HTTP/1.1\r\n{rest}").as_bytes());
+        assert_eq!(head("Content-Length: 5").unwrap().length, 5);
+        assert_eq!(head("content-length:5").unwrap().length, 5);
+        assert_eq!(head("Range: bytes=7-").unwrap().from, 7);
+        // A part in the middle isn't given, so it gets all.
+        assert_eq!(head("Range: bytes=7-9").unwrap().from, 0);
+        for bad in [
+            "Content-Length: 5\r\nContent-Length: 5",
+            "Content-Length: 5\r\ncontent-length: 6",
+            "Content-Length: +5",
+            "Content-Length: -1",
+            "Content-Length: 5, 5",
+            "Content-Length: 99999999999999999999999",
+            "Content-Length:",
+            "Transfer-Encoding: chunked",
+            "Transfer-Encoding: identity",
+            "Content-Length : 5",
+            "Authorization: a\r\nAuthorization: b",
+            "A: b\nContent-Length: 5",
+            "A: b\rC: d",
+            " folded: x",
+            "no colon",
+            "Expect: something",
+        ] {
+            assert_eq!(head(bad), None, "{bad}");
+        }
+        let many = "A: b\r\n".repeat(MAX_HEADERS + 1);
+        assert_eq!(head(many.trim_end()), None);
+        for first in [
+            "GET /a",
+            "GET  /a HTTP/1.1",
+            "GET /a HTTP/2",
+            "DELETE /a HTTP/1.1",
+            "GET /a HTTP/1.1 x",
+        ] {
+            assert_eq!(
+                parse(format!("{first}\r\nHost: x").as_bytes()),
+                None,
+                "{first}"
+            );
+        }
+    }
+
+    #[test]
+    fn random_bytes_are_no_request_and_no_panic() {
+        let mut rng = drip_fuzz::Rng::new(7);
+        let good = b"PUT /api/in.example/files/00 HTTP/1.1\r\nHost: a\r\nContent-Length: 12\r\nRange: bytes=1-";
+        for _ in 0..100_000 {
+            let mut bytes = good.to_vec();
+            for _ in 0..1 + rng.below(4) {
+                let at = rng.below(bytes.len());
+                bytes[at] = rng.below(256) as u8;
+            }
+            if let Some(head) = parse(&bytes) {
+                assert!(head.path.iter().all(|it| is_plain(it)));
+            }
+        }
+    }
+}

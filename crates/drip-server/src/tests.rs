@@ -1,0 +1,1399 @@
+//! Releases with signatures by `openssl`, two servers on one store, stops at every step, and requests over a real connection.
+
+use super::*;
+use crate::keeper::Keeper;
+use crate::state::{Change, Shares};
+use crate::store::{Folder, Store, tests::Temp};
+use drip_code::{Module, encode};
+use drip_engine::release::{
+    Download, Feature, File, Kind, List, Look, Next, Releases, Type, join, sha256,
+};
+use drip_release::{Keys, Listed, Slip, Went};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::Path;
+use std::sync::atomic::AtomicU64;
+
+const APP: &str = "in.example";
+const NOW: u64 = 1_800_000_000;
+
+/// Checks no signature: the tests of stops do thousands of steps, and each would start `openssl`. The first byte says who signed.
+fn quick() -> Arc<Check> {
+    Arc::new(|key, _, signature| signature.first() == key.first())
+}
+
+fn quick_sign(key: u8, bytes: &[u8]) -> Vec<u8> {
+    join(&[key, 7, 7], bytes)
+}
+
+type Sign = Box<dyn Fn(&[u8]) -> Vec<u8>>;
+
+/// A developer's computer, without a compiler.
+struct Developer {
+    sign: Sign,
+    key: Key,
+    second: Vec<u8>,
+    name: &'static str,
+}
+
+/// All that is sent of one release.
+#[derive(Clone)]
+struct Parcel {
+    parts: BTreeMap<Part, Vec<u8>>,
+    signed: Vec<u8>,
+    list: List,
+}
+
+fn quick_dev(name: &'static str) -> Developer {
+    Developer {
+        sign: Box::new(|it| quick_sign(1, it)),
+        key: Key {
+            turn: 0,
+            public: vec![1, 0, 0],
+        },
+        second: vec![2, 0, 0],
+        name,
+    }
+}
+
+fn module(number: i64) -> Vec<u8> {
+    encode(&Module {
+        ints: vec![number],
+        ..Module::default()
+    })
+}
+
+/// What build 1 can do.
+fn can(key: &Key) -> List {
+    let feature = Feature {
+        kind: Kind::Effect,
+        name: "Http.get".into(),
+    };
+    let look = Look {
+        inputs: vec![],
+        result: Type::Text,
+    };
+    let mut list = List {
+        app: APP.into(),
+        number: 1,
+        key: key.clone(),
+        features: BTreeMap::from([(feature, look)]),
+        ..List::default()
+    };
+    list.made_for = list.short_name();
+    list
+}
+
+impl Developer {
+    /// Release `number` after what the state says. The first one is build 1 for the store, and all others go to it over the air.
+    fn release(&self, state: &State, number: u64, code: i64) -> Parcel {
+        self.changed(state, number, code, |_| {}, |_| {})
+    }
+
+    fn changed(
+        &self,
+        state: &State,
+        number: u64,
+        code: i64,
+        list_too: impl FnOnce(&mut List),
+        slip_too: impl FnOnce(&mut Slip),
+    ) -> Parcel {
+        let module = module(code);
+        let file = File {
+            name: sha256(&module),
+            size: module.len() as u32,
+        };
+        let mut list = List {
+            number,
+            made_at: NOW,
+            files: vec![file],
+            ..can(&self.key)
+        };
+        list_too(&mut list);
+        let bytes = list.encode().unwrap();
+        let name = sha256(&bytes);
+        let mut parts = BTreeMap::from([(Part::File(file.name), module)]);
+        let mut paper = |bytes: Vec<u8>| {
+            let name = sha256(&bytes);
+            parts.insert(Part::Paper(name), bytes);
+            name
+        };
+        let mut slip = Slip {
+            app: APP.into(),
+            number,
+            version: format!("1.{}", number - 1),
+            at: NOW,
+            by: self.name.into(),
+            after: state.slips.last_key_value().map(|it| it.1.0),
+            ..Slip::default()
+        };
+        if number == 1 {
+            slip.build = Some((1, paper(bytes), paper(b"engine\n".to_vec())));
+            slip.lists.push(Listed {
+                list: name,
+                went: Went::Inside,
+            });
+        } else {
+            let signed = paper((self.sign)(&bytes));
+            slip.lists.push(Listed {
+                list: name,
+                went: Went::Air(signed),
+            });
+        }
+        slip_too(&mut slip);
+        Parcel {
+            parts,
+            signed: (self.sign)(slip.encode().as_bytes()),
+            list,
+        }
+    }
+
+    fn send(&self, keeper: &Keeper, parcel: &Parcel) -> Result<Done, Trouble> {
+        for (part, bytes) in &parcel.parts {
+            keeper.put(APP, *part, bytes)?;
+        }
+        keeper.take(APP, &parcel.signed)
+    }
+}
+
+fn keeper(folder: &Path) -> Keeper {
+    Keeper {
+        store: Box::new(Folder::new(folder).unwrap()),
+        now: Box::new(|| NOW),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    }
+}
+
+fn state(keeper: &Keeper) -> State {
+    keeper.book(APP).unwrap().state
+}
+
+/// An app with releases 1 to `last`, each with another module.
+fn with_releases(folder: &Path, last: u64) -> Keeper {
+    let keeper = keeper(folder);
+    let dev = quick_dev("Ann");
+    let made = keeper.add_app(APP, dev.key.clone(), dev.second.clone(), "owner");
+    made.unwrap();
+    for number in 1..=last {
+        let parcel = dev.release(&state(&keeper), number, number as i64);
+        let done = dev.send(&keeper, &parcel).unwrap();
+        assert_eq!(done.late, None);
+    }
+    keeper
+}
+
+fn ask(keeper: &Keeper, change: &str) -> Result<Done, Trouble> {
+    let change = Change::decode(&format!("{change}\n")).unwrap();
+    keeper.ask(APP, keeper.book(APP).unwrap().count(), &change, "owner")
+}
+
+/// The number of the release that a file for phones has, and its share.
+fn shown(keeper: &Keeper, channel: &str, ending: &str) -> Option<(u64, Option<u8>)> {
+    let short = can(&quick_dev("").key).short_name();
+    let path = format!("{APP}/{channel}/{short}/0.{ending}");
+    let bytes = keeper.store.read(&path).unwrap()?;
+    let (share, signed) = match ending {
+        "next" => (Some(bytes[0]), &bytes[1..]),
+        _ => (None, &bytes[..]),
+    };
+    let list = List::decode(&signed[4 + 3..]).unwrap();
+    Some((list.number, share))
+}
+
+fn main_has(keeper: &Keeper) -> Option<u64> {
+    shown(keeper, "main", "list").map(|it| it.0)
+}
+
+/// Copies all of a store, so that each try begins with the same.
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+/// Every file with what is in it, without halves and what was put aside.
+fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn add(folder: &Path, name: &str, all: &mut BTreeMap<String, Vec<u8>>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let entry = entry.unwrap();
+            let name = format!("{name}/{}", entry.file_name().to_str().unwrap());
+            if name == "/tmp" || name == "/damaged" {
+                continue;
+            }
+            if entry.path().is_dir() {
+                add(&entry.path(), &name, all);
+            } else {
+                all.insert(name, std::fs::read(entry.path()).unwrap());
+            }
+        }
+    }
+    let mut all = BTreeMap::new();
+    add(folder, "", &mut all);
+    all
+}
+
+/// Names only the files that differ, because their bytes would fill the screen.
+#[track_caller]
+fn same(a: &BTreeMap<String, Vec<u8>>, b: &BTreeMap<String, Vec<u8>>, when: &str) {
+    let names = a.keys().chain(b.keys());
+    let other: BTreeSet<&String> = names.filter(|it| a.get(*it) != b.get(*it)).collect();
+    assert!(other.is_empty(), "{when}: {other:?}");
+}
+
+/// The heart of it: a stop at each step of each kind of change, before it and right after it. The next start has either all of the change or
+/// nothing, never says that something else happened, and doing it again leads to the very same files.
+#[test]
+fn a_stop_at_any_step_loses_nothing() {
+    let temp = Temp::new("every-step");
+    let begin = temp.0.join("begin");
+    drop(with_releases(&begin, 3));
+    let dev = quick_dev("Ann");
+    let parcel = dev.release(&state(&keeper(&begin)), 4, 4);
+    type Do<'a> = &'a dyn Fn(&Keeper) -> Result<Done, Trouble>;
+    let give = |keeper: &Keeper| {
+        let all = keeper.book(APP)?;
+        let change = Change::decode("channel beta\n").unwrap();
+        // Who didn't hear the answer asks with the same number again.
+        if all.count() == 4 {
+            keeper.ask(APP, 4, &change, "owner")
+        } else {
+            Ok(Done {
+                book: all,
+                late: None,
+            })
+        }
+    };
+    let stop = |keeper: &Keeper| {
+        let all = keeper.book(APP)?;
+        if all.count() == 4 {
+            keeper.ask(APP, 4, &Change::Stop("main".into()), "owner")
+        } else {
+            Ok(Done {
+                book: all,
+                late: None,
+            })
+        }
+    };
+    let all: [(&str, Do); 3] = [
+        ("send", &|keeper| dev.send(keeper, &parcel)),
+        ("channel", &give),
+        ("stop", &stop),
+    ];
+    let mut steps = 0;
+    for (name, act) in all {
+        let good = temp.0.join(format!("{name}-good"));
+        copy(&begin, &good);
+        act(&keeper(&good)).unwrap();
+        let (before, after) = (files(&begin), files(&good));
+        assert_ne!(before, after);
+        for stop_after in [false, true] {
+            for step in 0.. {
+                let path = temp.0.join(format!("{name}-{stop_after}-{step}"));
+                copy(&begin, &path);
+                let folder = Arc::new(Folder::new(&path).unwrap());
+                let broken = Keeper {
+                    store: Box::new(Shared(folder.clone())),
+                    ..keeper(&path)
+                };
+                folder.stops.at(step, stop_after);
+                let heard = act(&broken);
+                let (stopped, _) = folder.stops.end();
+                steps += 1;
+
+                // It starts again, on what is there.
+                let again = keeper(&path);
+                again.tick().unwrap();
+                let book = again.book(APP).unwrap();
+                assert!([4, 5].contains(&book.count()), "{name} {step}");
+                if let Ok(done) = &heard {
+                    // Whoever heard yes can rely on it.
+                    assert_eq!(done.book.count(), book.count(), "{name} {step}");
+                    assert!(done.late.is_some() || !stopped);
+                }
+                // Phones have what fits the state, whichever it is.
+                let expected = if book.count() == 4 { &before } else { &after };
+                let phones = |all: &BTreeMap<String, Vec<u8>>| {
+                    let mut all = all.clone();
+                    all.retain(|it, _| it.starts_with("/in.example/"));
+                    all
+                };
+                let when = format!("{name}, step {step}");
+                same(&phones(&files(&path)), &phones(expected), &when);
+                act(&again).unwrap();
+                same(&files(&path), &after, &when);
+                std::fs::remove_dir_all(&path).unwrap();
+                if !stopped {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(steps > 100, "{steps}");
+}
+
+struct Shared(Arc<Folder>);
+
+impl Store for Shared {
+    fn read(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
+        self.0.read(path)
+    }
+    fn create(&self, path: &str, bytes: &[u8]) -> io::Result<bool> {
+        self.0.create(path, bytes)
+    }
+    fn replace(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.0.replace(path, bytes)
+    }
+    fn remove(&self, path: &str) -> io::Result<()> {
+        self.0.remove(path)
+    }
+    fn list(&self, folder: &str) -> io::Result<Vec<String>> {
+        self.0.list(folder)
+    }
+}
+
+#[test]
+fn of_two_with_the_same_number_the_second_hears_whose_it_is() {
+    let temp = Temp::new("two");
+    let first = with_releases(&temp.0, 2);
+    let (ann, ben) = (quick_dev("Ann"), quick_dev("Ben"));
+    let both = [
+        ann.release(&state(&first), 3, 30),
+        ben.release(&state(&first), 3, 31),
+    ];
+    // Two programs, each with one of them, many times at once.
+    for round in 0..20 {
+        let path = temp.0.join(format!("round-{round}"));
+        copy(&temp.0.join("apps"), &path.join("apps"));
+        let heard = thread::scope(|scope| {
+            let all = [(&ann, &both[0]), (&ben, &both[1])].map(|(dev, parcel)| {
+                let keeper = keeper(&path);
+                // `Sign` can't go to another thread, and sending signs nothing.
+                let _ = dev;
+                scope.spawn(move || {
+                    for (part, bytes) in &parcel.parts {
+                        keeper.put(APP, *part, bytes).unwrap();
+                    }
+                    // What the releases before brought isn't in this copy.
+                    for number in 1..=2 {
+                        let bytes = module(number);
+                        keeper.put(APP, Part::File(sha256(&bytes)), &bytes).unwrap();
+                    }
+                    keeper.take(APP, &parcel.signed).map(|it| it.book)
+                })
+            });
+            all.map(|it| it.join().unwrap())
+        });
+        let good = heard.iter().position(Result::is_ok).unwrap();
+        let why = heard[1 - good].as_ref().unwrap_err();
+        let name = ["Ann", "Ben"][good];
+        assert_eq!(
+            why.to_string(),
+            format!("Release 3 is there already. {name} made it on 2027-01-15 08:00 UTC")
+        );
+        assert!(matches!(why, Trouble::Changed(_)));
+        let keeper = keeper(&path);
+        assert_eq!(state(&keeper).slips[&3].1.by, name);
+        assert_eq!(main_has(&keeper), Some(3));
+        // Sending the one that was taken again says yes, and changes nothing.
+        let count = keeper.book(APP).unwrap().count();
+        assert_eq!(
+            keeper.take(APP, &both[good].signed).unwrap().book.count(),
+            count
+        );
+    }
+}
+
+#[test]
+fn many_changes_at_once_all_count() {
+    let temp = Temp::new("many-changes");
+    drop(with_releases(&temp.0, 2));
+    thread::scope(|scope| {
+        for who in 0..6 {
+            let keeper = keeper(&temp.0);
+            scope.spawn(move || {
+                for at in 0..8 {
+                    let change = Change::Channel(format!("c-{who}-{at}"));
+                    while let Err(why) =
+                        keeper.ask(APP, keeper.book(APP).unwrap().count(), &change, "owner")
+                    {
+                        assert!(matches!(why, Trouble::Changed(_)), "{why}");
+                    }
+                }
+            });
+        }
+    });
+    let keeper = keeper(&temp.0);
+    assert_eq!(state(&keeper).channels.len(), 1 + 48);
+    // And phones of each of them have what they should.
+    for who in 0..6 {
+        assert_eq!(
+            shown(&keeper, &format!("c-{who}-7"), "list"),
+            Some((2, None))
+        );
+    }
+}
+
+/// What a person or a broken disk does to the files.
+#[test]
+fn damaged_and_missing_files_are_found_and_mended() {
+    let temp = Temp::new("damaged");
+    let begin = temp.0.join("begin");
+    drop(with_releases(&begin, 3));
+    let whole = files(&begin);
+    let last = format!("apps/{APP}/log/4");
+    let first = format!("apps/{APP}/log/2");
+    let state_file = format!("apps/{APP}/state");
+    let edit = |bytes: &[u8]| {
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        text.replace("by Ann", "by Eve").into_bytes()
+    };
+    let cut = |bytes: &[u8]| bytes[..bytes.len() / 2].to_vec();
+    let empty = |_: &[u8]| vec![];
+    let zeros = |bytes: &[u8]| vec![0; bytes.len()];
+    type Way<'a> = &'a dyn Fn(&[u8]) -> Vec<u8>;
+    let ways: [Way; 4] = [&edit, &cut, &empty, &zeros];
+    let path = temp.0.join("try");
+    let begin_again = || {
+        let _ = std::fs::remove_dir_all(&path);
+        copy(&begin, &path);
+    };
+    // One of them, in each way, and gone. Everything comes back as it was, and what was found there is kept.
+    for name in [&last, &first, &state_file] {
+        for way in ways {
+            begin_again();
+            let was = way(&std::fs::read(path.join(name)).unwrap());
+            std::fs::write(path.join(name), &was).unwrap();
+            let keeper = keeper(&path);
+            keeper.tick().unwrap();
+            if *name == first {
+                // The last change has the SHA-256 of this one, and `state` has it whole. So it's only looked at when it's needed.
+                std::fs::remove_file(path.join(&state_file)).unwrap();
+                let why = keeper.tick_app_for_test(APP).unwrap_err();
+                assert!(
+                    why.contains(&format!("{name} on the server is damaged")),
+                    "{why}"
+                );
+                assert_eq!(main_has(&keeper), Some(3));
+                continue;
+            }
+            same(&files(&path), &whole, name);
+            let aside = std::fs::read_dir(path.join("damaged")).unwrap();
+            let aside: Vec<Vec<u8>> = aside
+                .map(|it| std::fs::read(it.unwrap().path()).unwrap())
+                .collect();
+            assert_eq!(aside, [was]);
+        }
+        if *name != first {
+            begin_again();
+            std::fs::remove_file(path.join(name)).unwrap();
+            keeper(&path).tick().unwrap();
+            same(&files(&path), &whole, "mended");
+        }
+    }
+    // Both at once. Nothing is guessed: no change goes through, phones keep what they have, and all of it stays as it is.
+    begin_again();
+    std::fs::write(path.join(&state_file), "x").unwrap();
+    std::fs::write(path.join(&last), "x").unwrap();
+    let before = files(&path);
+    let broken = keeper(&path);
+    let dev = quick_dev("Ann");
+    let parcel = dev.release(&state(&keeper(&begin)), 4, 4);
+    let why = broken.take(APP, &parcel.signed).unwrap_err();
+    assert!(matches!(why, Trouble::Damaged(_)), "{why}");
+    broken.tick().unwrap();
+    same(&files(&path), &before, "both damaged");
+    assert_eq!(main_has(&broken), Some(3));
+
+    // A `state` that somebody made right by hand, with all its sums, but the log says something else.
+    begin_again();
+    let mut book = Book::read(&std::fs::read(path.join(&state_file)).unwrap()).unwrap();
+    let text = book.next(Change::Stop("main".into()), "Eve", NOW);
+    book.add(&text).unwrap();
+    let mut texts = book.texts().to_vec();
+    texts.remove(3);
+    let forged: String = texts.iter().map(|it| format!("{it}\n")).collect();
+    std::fs::write(path.join(&state_file), forged).unwrap();
+    keeper(&path).tick().unwrap();
+    same(&files(&path), &whole, "mended");
+
+    // Files for phones, and one that nothing here wrote.
+    begin_again();
+    let short = can(&dev.key).short_name();
+    let list = path.join(format!("{APP}/main/{short}/0.list"));
+    std::fs::write(&list, "x").unwrap();
+    std::fs::write(list.with_file_name("9.list"), "x").unwrap();
+    keeper(&path).tick().unwrap();
+    same(&files(&path), &whole, "mended");
+}
+
+#[test]
+fn a_damaged_part_is_never_given_out_and_can_be_sent_again() {
+    let temp = Temp::new("part");
+    let keeper = with_releases(&temp.0, 2);
+    let name = sha256(&module(2));
+    std::fs::write(temp.0.join(format!("files/{name}")), "x").unwrap();
+    assert!(matches!(
+        keeper.part(APP, Part::File(name)),
+        Err(Trouble::Damaged(_))
+    ));
+    let asked = BTreeSet::from([Part::File(name), Part::File(sha256(&module(1)))]);
+    assert_eq!(keeper.lacks(APP, &asked).unwrap(), [Part::File(name)]);
+    assert!(keeper.put(APP, Part::File(name), b"other").is_err());
+    keeper.put(APP, Part::File(name), &module(2)).unwrap();
+    assert_eq!(keeper.part(APP, Part::File(name)).unwrap(), module(2));
+}
+
+#[test]
+fn only_what_a_phone_would_take_is_taken() {
+    let temp = Temp::new("refused");
+    let keeper = with_releases(&temp.0, 2);
+    let dev = quick_dev("Ann");
+    let now = state(&keeper);
+    let before = files(&temp.0);
+    let refused = |parcel: &Parcel| {
+        for (part, bytes) in &parcel.parts {
+            keeper.put(APP, *part, bytes).unwrap();
+        }
+        let why = keeper.take(APP, &parcel.signed).unwrap_err();
+        assert_eq!(keeper.book(APP).unwrap().count(), 3);
+        why
+    };
+    // Another key signed it, or nobody.
+    let mut thief = quick_dev("Eve");
+    thief.sign = Box::new(|it| quick_sign(9, it));
+    let why = refused(&thief.release(&now, 3, 3));
+    assert!(matches!(why, Trouble::Signature), "{why}");
+    for bytes in [
+        &b""[..],
+        b"\0\0\0\0",
+        b"\xff\xff\xff\xffx",
+        &[1, 0, 0, 0, 1],
+    ] {
+        let why = keeper.take(APP, bytes).unwrap_err();
+        assert!(!matches!(why, Trouble::Disk(_)), "{why}");
+    }
+    // The slip is good, and the list in it is from the thief.
+    let mut parcel = dev.release(&now, 3, 3);
+    let (part, signed) = parcel.parts.iter().next_back().unwrap();
+    let forged = join(&[9, 7, 7], &signed[7..]);
+    assert!(matches!(part, Part::Paper(_)));
+    let name = sha256(&forged);
+    parcel.parts.insert(Part::Paper(name), forged);
+    let text = Slip::decode(&parcel.signed[7..]).unwrap();
+    let text = Slip {
+        lists: vec![Listed {
+            went: Went::Air(name),
+            ..text.lists[0]
+        }],
+        ..text
+    };
+    parcel.signed = quick_sign(1, text.encode().as_bytes());
+    assert_eq!(refused(&parcel).to_string(), "the signature is wrong");
+
+    let feature = |name: &str| Feature {
+        kind: Kind::Effect,
+        name: name.into(),
+    };
+    let look = Look {
+        inputs: vec![],
+        result: Type::Text,
+    };
+    let camera = |it: &mut List| {
+        it.features.insert(feature("Camera.scan"), look.clone());
+    };
+    let nothing = |_: &mut Slip| {};
+    for (parcel, why) in [
+        (
+            dev.changed(&now, 3, 3, camera, nothing),
+            "Build 1 would refuse it: this app build can't run it: the effect Camera.scan is missing",
+        ),
+        (
+            dev.changed(&now, 3, 3, |it| it.app = "in.other".into(), nothing),
+            "is of another release",
+        ),
+        (
+            dev.changed(&now, 3, 3, |it| it.number = 4, nothing),
+            "is of another release",
+        ),
+        (
+            dev.changed(&now, 3, 3, |it| it.made_for = "0".repeat(16), nothing),
+            "No build has the short name 0000000000000000",
+        ),
+        (
+            dev.changed(&now, 3, 3, |it| it.files[0].size += 1, nothing),
+            "is damaged",
+        ),
+        (
+            dev.changed(&now, 3, 3, |it| it.key.turn = 1, nothing),
+            "A list names another first key than the one that counts",
+        ),
+        (
+            dev.changed(&now, 3, 3, |_| {}, |it| it.lists.clear()),
+            "Nothing is in this release",
+        ),
+        (
+            dev.changed(&now, 3, 3, |_| {}, |it| it.app = "in.other".into()),
+            "This is a release of in.other",
+        ),
+        (
+            dev.changed(&now, 3, 3, |_| {}, |it| it.after = None),
+            "Release 2 is there already. Ann made it on",
+        ),
+        (
+            dev.release(&now, 2, 5),
+            "Release 2 is there already. Ann made it on",
+        ),
+    ] {
+        let said = refused(&parcel).to_string();
+        assert!(said.contains(why), "{said}");
+    }
+    // A file that isn't a module, and one that never came.
+    let mut parcel = dev.changed(
+        &now,
+        3,
+        3,
+        |it| {
+            it.files[0] = File {
+                name: sha256(b"no module"),
+                size: 9,
+            }
+        },
+        nothing,
+    );
+    assert!(refused(&parcel).to_string().contains("isn't here"));
+    parcel
+        .parts
+        .insert(Part::File(sha256(b"no module")), b"no module".to_vec());
+    assert!(refused(&parcel).to_string().contains("The file "));
+
+    // Saved values: a release that would change a type.
+    let saved = |ty: Type| {
+        move |it: &mut List| {
+            it.saved.insert("app.a".into(), ty);
+        }
+    };
+    let good = dev.changed(&now, 3, 3, saved(Type::Int), nothing);
+    dev.send(&keeper, &good).unwrap();
+    let bad = dev.changed(&state(&keeper), 4, 4, saved(Type::Text), nothing);
+    let why = dev.send(&keeper, &bad).unwrap_err().to_string();
+    assert!(
+        why.contains("saved app.a") && why.contains("unlike in release 3"),
+        "{why}"
+    );
+    assert_ne!(files(&temp.0), before);
+    assert_eq!(good.list.number, 3);
+}
+
+/// The second key puts a new first one in place. Phones with the old one find the release that brings it, and later ones are for the new key.
+#[test]
+fn a_new_first_key_comes_with_the_second_one_only() {
+    let temp = Temp::new("new-key");
+    let keeper = with_releases(&temp.0, 2);
+    let short = can(&quick_dev("").key).short_name();
+    let mut dev = quick_dev("Ann");
+    dev.key = Key {
+        turn: 1,
+        public: vec![3, 0, 0],
+    };
+    // The old first key can't name another one, and neither can the new one itself.
+    let why = dev.send(&keeper, &dev.release(&state(&keeper), 3, 3));
+    assert!(matches!(why, Err(Trouble::Refused(_))));
+    dev.sign = Box::new(|it| quick_sign(3, it));
+    let why = dev.send(&keeper, &dev.release(&state(&keeper), 3, 3));
+    assert!(matches!(why, Err(Trouble::Signature)));
+    // No turn is left out.
+    dev.sign = Box::new(|it| quick_sign(2, it));
+    dev.key.turn = 2;
+    let why = dev.send(&keeper, &dev.release(&state(&keeper), 3, 3));
+    assert!(matches!(why, Err(Trouble::Refused(_))));
+    dev.key.turn = 1;
+    dev.send(&keeper, &dev.release(&state(&keeper), 3, 3))
+        .unwrap();
+    dev.sign = Box::new(|it| quick_sign(3, it));
+    dev.send(&keeper, &dev.release(&state(&keeper), 4, 4))
+        .unwrap();
+    let list = |turn: u32| {
+        let path = format!("{APP}/main/{short}/{turn}.list");
+        let bytes = keeper.store.read(&path).unwrap().unwrap();
+        List::decode(&bytes[7..]).unwrap().number
+    };
+    assert_eq!((list(0), list(1)), (3, 4));
+    // The old key is worth nothing any more.
+    let old = quick_dev("Eve");
+    let why = old.send(&keeper, &old.release(&state(&keeper), 5, 5));
+    assert!(matches!(why, Err(Trouble::Signature)));
+}
+
+#[test]
+fn channels_shares_and_stops_do_what_they_say() {
+    let temp = Temp::new("channels");
+    let keeper = with_releases(&temp.0, 3);
+    let dev = quick_dev("Ann");
+    assert_eq!(main_has(&keeper), Some(3));
+    ask(&keeper, "channel beta").unwrap();
+    assert_eq!(shown(&keeper, "beta", "list"), Some((3, None)));
+
+    // New ones go to beta first, and main gets one later, to a tenth of the phones.
+    ask(&keeper, "new beta 100").unwrap();
+    dev.send(&keeper, &dev.release(&state(&keeper), 4, 4))
+        .unwrap();
+    assert_eq!(shown(&keeper, "beta", "list"), Some((4, None)));
+    assert_eq!(main_has(&keeper), Some(3));
+    ask(&keeper, "give main 4 10").unwrap();
+    assert_eq!(main_has(&keeper), Some(3));
+    assert_eq!(shown(&keeper, "main", "next"), Some((4, Some(10))));
+    ask(&keeper, "share main 50").unwrap();
+    assert_eq!(shown(&keeper, "main", "next"), Some((4, Some(50))));
+    // It's the same signed list everywhere.
+    let short = can(&dev.key).short_name();
+    let read = |path: &str| {
+        let path = format!("{APP}/{path}");
+        keeper.store.read(&path.replace('S', &short)).unwrap()
+    };
+    assert_eq!(
+        read("main/S/0.next").unwrap()[1..],
+        read("beta/S/0.list").unwrap()
+    );
+
+    // Stopping it before all have it: nobody else gets it.
+    ask(&keeper, "stop main").unwrap();
+    assert_eq!((main_has(&keeper), read("main/S/0.next")), (Some(3), None));
+    ask(&keeper, "give main 4 100").unwrap();
+    assert_eq!(main_has(&keeper), Some(4));
+    // And after that: the one before is back.
+    ask(&keeper, "stop main").unwrap();
+    assert_eq!(main_has(&keeper), Some(3));
+    assert_eq!(shown(&keeper, "beta", "list"), Some((4, None)));
+
+    for (change, why) in [
+        (
+            "give main 3 100",
+            "has release 3 for all phones, and they take no older one",
+        ),
+        ("give main 9 100", "There is no release 9 here"),
+        (
+            "give gamma 4 100",
+            "There is no channel `gamma`, only beta, main",
+        ),
+        ("share main 50", "has release 3 for all phones already"),
+        ("channel beta", "There is a channel `beta` already"),
+        ("channel ../x", "can't be a channel"),
+    ] {
+        let count = keeper.book(APP).unwrap().count();
+        let said = ask(&keeper, change).unwrap_err().to_string();
+        assert!(said.contains(why), "{said}");
+        assert_eq!(keeper.book(APP).unwrap().count(), count);
+    }
+    // Going back is for each channel where phones may have the bad one, also the stopped one, and for all of them at once.
+    ask(&keeper, "new beta 10").unwrap();
+    let back = dev.changed(&state(&keeper), 5, 3, |_| {}, |it| it.back_to = Some(3));
+    dev.send(&keeper, &back).unwrap();
+    assert_eq!(
+        (main_has(&keeper), shown(&keeper, "beta", "list")),
+        (Some(5), Some((5, None)))
+    );
+    // The next one is only for beta again.
+    dev.send(&keeper, &dev.release(&state(&keeper), 6, 6))
+        .unwrap();
+    assert_eq!(shown(&keeper, "beta", "next"), Some((6, Some(10))));
+    let back = dev.changed(&state(&keeper), 7, 3, |_| {}, |it| it.back_to = Some(3));
+    dev.send(&keeper, &back).unwrap();
+    // `main` has the old code already.
+    assert_eq!(
+        (main_has(&keeper), shown(&keeper, "beta", "list")),
+        (Some(5), Some((7, None)))
+    );
+
+    // Stopping goes on until nothing is left, and then a phone finds nothing.
+    for left in [Some(3), Some(2), None] {
+        ask(&keeper, "stop main").unwrap();
+        assert_eq!(main_has(&keeper), left);
+    }
+    // Release 1 was only in the app for the store.
+    ask(&keeper, "stop main").unwrap();
+    assert!(ask(&keeper, "stop main").is_err());
+}
+
+#[test]
+fn nobody_changes_what_they_have_not_seen() {
+    let temp = Temp::new("seen");
+    let keeper = with_releases(&temp.0, 3);
+    let seen = keeper.book(APP).unwrap().count();
+    let dev = quick_dev("Ann");
+    dev.send(&keeper, &dev.release(&state(&keeper), 4, 4))
+        .unwrap();
+    // They wanted to stop release 3, and not the repair that came meanwhile.
+    let why = keeper
+        .ask(APP, seen, &Change::Stop("main".into()), "owner")
+        .unwrap_err();
+    assert_eq!(
+        why.to_string(),
+        "Meanwhile Ann has changed something else. Nothing was done. Look again"
+    );
+    assert_eq!(main_has(&keeper), Some(4));
+    for change in [
+        Change::Step("main".into()),
+        new_app(APP, dev.key.clone(), vec![5]),
+    ] {
+        assert!(keeper.ask(APP, seen + 1, &change, "owner").is_err());
+    }
+}
+
+#[test]
+fn a_plan_goes_on_by_itself_and_never_two_steps_at_once() {
+    let temp = Temp::new("plan");
+    drop(with_releases(&temp.0, 2));
+    let time = Arc::new(AtomicU64::new(NOW));
+    let clocked = || {
+        let time = time.clone();
+        Keeper {
+            now: Box::new(move || time.load(Ordering::SeqCst)),
+            ..keeper(&temp.0)
+        }
+    };
+    // Two programs do the steps of the same plan.
+    let both = [clocked(), clocked()];
+    let dev = quick_dev("Ann");
+    ask(&both[0], "new main 10, 50 after 6h, 100 after 1d").unwrap();
+    dev.send(&both[0], &dev.release(&state(&both[0]), 3, 3))
+        .unwrap();
+    let share = || shown(&both[1], "main", "next").and_then(|it| it.1);
+    let at = |hours: u64| {
+        time.store(NOW + hours * 3600, Ordering::SeqCst);
+        both.iter().for_each(|it| it.tick().unwrap());
+    };
+    at(5);
+    assert_eq!(share(), Some(10));
+    at(6);
+    assert_eq!(share(), Some(50));
+    at(29);
+    assert_eq!((share(), main_has(&both[0])), (Some(50), Some(2)));
+    at(30);
+    assert_eq!((share(), main_has(&both[0])), (None, Some(3)));
+    let book = both[0].book(APP).unwrap();
+    let steps = book.entries().filter(|it| it.by == PLAN);
+    assert_eq!(steps.count(), 2);
+
+    // It was away for a week. The step that is late is done, and the next one still waits a day.
+    dev.send(&both[0], &dev.release(&state(&both[0]), 4, 4))
+        .unwrap();
+    at(30 + 7 * 24);
+    assert_eq!(share(), Some(50));
+    at(30 + 7 * 24 + 23);
+    assert_eq!(share(), Some(50));
+    at(30 + 8 * 24);
+    assert_eq!((share(), main_has(&both[0])), (None, Some(4)));
+
+    // A stop ends the plan too.
+    dev.send(&both[0], &dev.release(&state(&both[0]), 5, 5))
+        .unwrap();
+    ask(&both[0], "stop main").unwrap();
+    at(3000);
+    assert_eq!((share(), main_has(&both[0])), (None, Some(4)));
+}
+
+#[test]
+fn shares_and_times_are_read_as_they_are_written() {
+    for text in [
+        "100",
+        "0",
+        "10, 50 after 6h, 100 after 1d",
+        "1, 2 after 90s",
+    ] {
+        assert_eq!(Shares::read(text).unwrap().to_string(), text);
+    }
+    for bad in [
+        "",
+        "101",
+        "-1",
+        "+5",
+        "ten",
+        "10 after 5m",
+        "10, 5 after 1h",
+        "10, 10 after 1h",
+        "10, 20",
+        "10, 20 after 5",
+        "10, 20 after 1s",
+        "10, 20 after 91d",
+        "10,, 20 after 1h",
+        "10, 20 after 99999999999999999999d",
+    ] {
+        assert!(Shares::read(bad).is_err(), "{bad}");
+    }
+}
+
+/// Whatever a file holds, reading it never panics, and what is read is written the same way again.
+#[test]
+fn random_changes_of_the_files_are_no_panic() {
+    let temp = Temp::new("random");
+    let keeper = with_releases(&temp.0, 3);
+    let good = keeper.book(APP).unwrap().bytes();
+    let slip = state(&keeper).slips[&3].1.encode();
+    for seed in 0..20_000 {
+        let bytes = drip_fuzz::damage(&good, seed);
+        if let Some(book) = Book::read(&bytes) {
+            assert_eq!(book.bytes(), bytes);
+        }
+        let bytes = drip_fuzz::damage(slip.as_bytes(), seed);
+        if let Some(slip) = Slip::decode(&bytes) {
+            assert_eq!(slip.encode().as_bytes(), bytes);
+        }
+    }
+}
+
+// From here on over a real connection, with real keys.
+
+struct Real {
+    _temp: Temp,
+    keys: Keys,
+    dev: Developer,
+    running: Running,
+    login: String,
+    said: Arc<Mutex<Vec<String>>>,
+}
+
+fn real(name: &str, change: impl FnOnce(&mut Settings)) -> Real {
+    let temp = Temp::new(name);
+    let keys = Keys::new(&temp.0);
+    keys.make().unwrap();
+    let signs = Keys::new(&temp.0);
+    let dev = Developer {
+        sign: Box::new(move |it| signs.signed(None, it).unwrap()),
+        key: Key {
+            turn: 0,
+            public: keys.first_public().unwrap(),
+        },
+        second: keys.second_public().unwrap(),
+        name: "Ann",
+    };
+    let home = temp.0.join("home");
+    new(&home).unwrap();
+    assert!(new(&home).is_err());
+    let login = Logins::new(&home).add("owner").unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = SocketAddr::from(([127, 0, 0, 1], 0));
+    settings.log = Log::All;
+    change(&mut settings);
+    let said = Arc::new(Mutex::new(vec![]));
+    let tells = said.clone();
+    let keeper = Keeper {
+        tell: Box::new(move |line| tells.lock().unwrap().push(line.into())),
+        ..open(&settings).unwrap()
+    };
+    let running = start(keeper, Logins::new(&home), settings).unwrap();
+    Real {
+        _temp: temp,
+        keys,
+        dev,
+        running,
+        login,
+        said,
+    }
+}
+
+impl Real {
+    /// Sends these bytes, and gives the status and the body.
+    fn raw(&self, bytes: &[u8]) -> (u16, Vec<u8>) {
+        let mut stream = TcpStream::connect(self.running.address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let _ = stream.write_all(bytes);
+        let mut all = vec![];
+        let _ = stream.read_to_end(&mut all);
+        let Some(end) = all.windows(4).position(|it| it == b"\r\n\r\n") else {
+            return (0, all);
+        };
+        let status = str::from_utf8(&all[9..12]).unwrap().parse().unwrap();
+        (status, all[end + 4..].to_vec())
+    }
+
+    fn ask(&self, what: &str, permission: &str, body: &[u8]) -> (u16, Vec<u8>) {
+        let head = format!(
+            "{what} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n{permission}\r\n",
+            body.len()
+        );
+        self.raw(&[head.as_bytes(), body].concat())
+    }
+
+    fn text(&self, what: &str, permission: &str, body: &[u8]) -> (u16, String) {
+        let (status, body) = self.ask(what, permission, body);
+        (status, String::from_utf8(body).unwrap())
+    }
+
+    fn owner(&self) -> String {
+        format!("Authorization: Drip-Login {}\r\n", self.login)
+    }
+
+    /// As somebody with the key.
+    fn key_for(&self, app: &str, until: u64) -> String {
+        let text = permission(app, until);
+        let signed = self.keys.signed(None, text.as_bytes()).unwrap();
+        let signature = &signed[4..signed.len() - text.len()];
+        format!("Authorization: Drip-Key {until}.{}\r\n", hex(signature))
+    }
+
+    fn key(&self) -> String {
+        self.key_for(APP, clock() + 60)
+    }
+
+    fn add(&self) {
+        let change = new_app(APP, self.dev.key.clone(), self.dev.second.clone()).encode();
+        let what = format!("POST /api/{APP}");
+        assert_eq!(
+            self.text(&what, &self.owner(), change.as_bytes()),
+            (200, String::new())
+        );
+    }
+
+    fn state(&self) -> State {
+        let (status, body) = self.ask(&format!("GET /api/{APP}"), &self.key(), b"");
+        assert_eq!(status, 200);
+        Book::read(&body).unwrap().state
+    }
+
+    fn send(&self, parcel: &Parcel) -> (u16, String) {
+        let parts: Vec<Part> = parcel.parts.keys().copied().collect();
+        let what = format!("POST /api/{APP}/lacks");
+        let (status, lacks) = self.ask(&what, &self.key(), shown_parts(&parts).as_bytes());
+        assert_eq!(status, 200);
+        for part in read_parts(&lacks).unwrap() {
+            let (kind, name) = match part {
+                Part::File(name) => ("files", name),
+                Part::Paper(name) => ("papers", name),
+            };
+            let what = format!("PUT /api/{APP}/{kind}/{name}");
+            let sent = self.text(&what, &self.key(), &parcel.parts[&part]);
+            assert_eq!(sent, (200, String::new()));
+        }
+        self.text(&format!("POST /api/{APP}/releases"), "", &parcel.signed)
+    }
+}
+
+/// A phone of today with the address `<server>/in.example/main` takes the release, also when the network ends in the middle.
+#[test]
+fn a_phone_takes_what_the_server_has() {
+    let real = real("phone", |_| {});
+    real.add();
+    for number in 1..=3 {
+        let parcel = real.dev.release(&real.state(), number, number as i64);
+        assert_eq!(real.send(&parcel), (200, String::new()));
+    }
+    let phone = real._temp.0.join("phone");
+    let inside = List {
+        files: vec![],
+        ..can(&real.dev.key)
+    };
+    let verify = Box::new(drip_release::verify);
+    let begins = Releases::start(&phone, inside, real.dev.second.clone(), verify);
+    let (mut releases, runs) = begins.unwrap();
+    assert!(runs.is_none());
+    let (mut download, mut want) = Download::new(&releases);
+    let ready = loop {
+        let path = format!("GET /{APP}/main/{}", want.path);
+        // The first half, and then the rest with `Range`.
+        let (status, all) = real.ask(&path, "", b"");
+        assert_eq!(status, 200);
+        let half = all.len() / 2;
+        if want.path.starts_with("files/") {
+            download.piece(&mut releases, 0, &all[..half]).unwrap();
+            let range = format!("Range: bytes={half}-\r\n");
+            let (status, rest) = real.ask(&path, &range, b"");
+            assert_eq!((status, &rest[..]), (206, &all[half..]));
+            download.piece(&mut releases, half as u64, &rest).unwrap();
+        } else {
+            download.piece(&mut releases, 0, &all).unwrap();
+        }
+        match download.ended(&mut releases).unwrap() {
+            Next::Get(next) => want = next,
+            done => break done,
+        }
+    };
+    assert_eq!(ready, Next::Ready);
+}
+
+/// The table "Who can do what" in `docs/server.md`, line by line.
+#[test]
+fn who_can_do_what() {
+    let real = real("who", |_| {});
+    let change = new_app(APP, real.dev.key.clone(), real.dev.second.clone()).encode();
+    let app = format!("/api/{APP}");
+    let add = |permission: &str| {
+        real.text(&format!("POST {app}"), permission, change.as_bytes())
+            .0
+    };
+    assert_eq!(add(""), 401);
+    assert_eq!(add(&real.key()), 401);
+    assert_eq!(add(&real.owner()), 200);
+    // The same again changes nothing, and other keys never take their place.
+    assert_eq!(add(&real.owner()), 200);
+    let other = new_app(APP, real.dev.key.clone(), real.dev.key.public.clone()).encode();
+    let said = real.text(&format!("POST {app}"), &real.owner(), other.as_bytes());
+    assert_eq!(
+        said,
+        (422, "in.example is here already, with other keys\n".into())
+    );
+
+    let first = real.dev.release(&real.state(), 1, 1);
+    let (file, bytes) = first.parts.iter().next().unwrap();
+    let Part::File(file) = file else { panic!() };
+    let put = format!("PUT {app}/files/{file}");
+    assert_eq!(real.text(&put, "", bytes).0, 401);
+    assert_eq!(real.send(&first), (200, String::new()));
+    let second = real.dev.release(&real.state(), 2, 2);
+    assert_eq!(real.send(&second), (200, String::new()));
+    let stop = shown_ask(3, &Change::Stop("main".into()));
+    let paper = second.parts.keys().last().unwrap();
+    let Part::Paper(paper) = paper else { panic!() };
+    let short = can(&real.dev.key).short_name();
+
+    let everybody = String::new();
+    let (with_key, with_login) = (real.key(), real.owner());
+    // Everybody, the key, the login.
+    for (what, body, wanted) in [
+        (format!("GET /files/{file}"), "", [200, 200, 200]),
+        (
+            format!("GET /{APP}/main/{short}/0.list"),
+            "",
+            [200, 200, 200],
+        ),
+        (format!("GET {app}"), "", [401, 200, 200]),
+        (format!("GET {app}/papers/{paper}"), "", [401, 200, 200]),
+        (format!("POST {app}/lacks"), "", [401, 200, 200]),
+        (format!("POST {app}/releases"), "x", [401, 401, 401]),
+        // The key alone changes no channel.
+        (format!("POST {app}/changes"), &stop, [401, 401, 200]),
+    ] {
+        let had: Vec<u16> = [&everybody, &with_key, &with_login]
+            .map(|it| real.ask(&what, it, body.as_bytes()).0)
+            .to_vec();
+        assert_eq!(had, wanted, "{what}");
+    }
+
+    // The key of another app, one that isn't valid any more or for too long, and the signature of something else.
+    let get = format!("GET {app}");
+    let now = clock();
+    for bad in [
+        real.key_for("in.other", now + 60),
+        real.key_for(APP, now - 1),
+        real.key_for(APP, now + 3600),
+        "Authorization: Drip-Key 1.2\r\n".into(),
+        "Authorization: Drip-Key\r\n".into(),
+        "Authorization: Basic b3duZXI6eA==\r\n".into(),
+    ] {
+        assert_eq!(real.ask(&get, &bad, b"").0, 401, "{bad}");
+    }
+
+    // A wrong name and a wrong secret hear the same, to the letter.
+    let (name, secret) = real.login.split_once(':').unwrap();
+    let whole = |login: &str| {
+        let mut stream = TcpStream::connect(real.running.address).unwrap();
+        let head = format!("{get} HTTP/1.1\r\nAuthorization: Drip-Login {login}\r\n\r\n");
+        stream.write_all(head.as_bytes()).unwrap();
+        let mut all = String::new();
+        stream.read_to_string(&mut all).unwrap();
+        all
+    };
+    let wrong = whole(&format!("{name}:{}", "0".repeat(64)));
+    assert!(wrong.starts_with("HTTP/1.1 401 "));
+    for login in [
+        format!("nobody:{secret}"),
+        format!("nobody:{}", "0".repeat(64)),
+        format!(":{secret}"),
+        secret.into(),
+        name.into(),
+        String::new(),
+    ] {
+        assert_eq!(whole(&login), wrong, "{login}");
+    }
+    // One that was taken away counts no more, without a new start.
+    let logins = Logins::new(&real._temp.0.join("home"));
+    logins.remove("owner").unwrap();
+    assert_eq!(real.ask(&get, &with_login, b"").0, 401);
+
+    // Nothing secret is in what it wrote down, in what it keeps, or in a file that everybody can read.
+    let said = real.said.lock().unwrap().join("\n");
+    assert!(
+        said.contains("release 2 1.1 by Ann") && said.contains("stop main by owner"),
+        "{said}"
+    );
+    let key = with_key.trim().rsplit('.').next().unwrap().to_string();
+    for hidden in [secret, &key, "Authorization", "Drip-"] {
+        assert!(!said.contains(hidden), "{said}");
+    }
+    let again = logins.add("owner").unwrap();
+    let path = real._temp.0.join("home/logins");
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains(again.split_once(':').unwrap().1)
+    );
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_request_has_limits() {
+    let real = real("limits", |it| {
+        it.head = Duration::from_secs(1);
+        it.body = Duration::from_secs(1);
+        it.connections = 16;
+    });
+    real.add();
+    let key = real.key();
+    let put = format!("PUT /api/{APP}/files/{} HTTP/1.1\r\n", sha256(b"x"));
+    // It's refused by what it says, before any of it comes.
+    let large = format!("{put}{key}Content-Length: 5000000\r\n\r\n");
+    assert_eq!(real.raw(large.as_bytes()).0, 413);
+    // One without a permission doesn't get that far.
+    let large = format!("{put}Content-Length: 5000000\r\n\r\n");
+    assert_eq!(real.raw(large.as_bytes()).0, 401);
+    let long = format!("GET /a HTTP/1.1\r\nA: {}\r\n\r\n", "a".repeat(20_000));
+    assert_eq!(real.raw(long.as_bytes()).0, 431);
+    assert_eq!(real.raw(b"\x16\x03\x01\r\n\r\n").0, 400);
+    // A second request behind the first one is never looked at.
+    let two = format!("{put}{key}Content-Length: 1\r\n\r\nxGET /api/{APP} HTTP/1.1\r\n\r\n");
+    assert_eq!(real.raw(two.as_bytes()).0, 400);
+
+    // Some that send a byte now and then, or say that more comes. They take all places, and then the places are free again.
+    let begin = Instant::now();
+    let full = Arc::new(AtomicBool::new(false));
+    let slow = |first: String| {
+        let (address, full) = (real.running.address, full.clone());
+        thread::spawn(move || {
+            // The question below can take the last place, and then this one comes again.
+            while !full.load(Ordering::SeqCst) {
+                let mut stream = TcpStream::connect(address).unwrap();
+                let mut open = stream.write_all(first.as_bytes()).is_ok();
+                while open {
+                    thread::sleep(Duration::from_millis(50));
+                    open = stream.write_all(b"a").is_ok();
+                }
+            }
+        })
+    };
+    let all: Vec<_> = (0..16)
+        .map(|at| match at % 2 {
+            0 => slow("GET /".into()),
+            _ => slow(format!("{put}{key}Content-Length: 1000\r\n\r\n")),
+        })
+        .collect();
+    // Once all of them are here, others are turned away. That answer can get lost, when a question comes after the door was closed.
+    while real.ask("GET /a", "", b"").0 == 404 {
+        assert!(
+            begin.elapsed() < Duration::from_secs(15),
+            "nobody was turned away"
+        );
+    }
+    full.store(true, Ordering::SeqCst);
+    while real.ask("GET /a", "", b"").0 != 404 {
+        assert!(
+            begin.elapsed() < Duration::from_secs(25),
+            "no place got free"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    all.into_iter().for_each(|it| it.join().unwrap());
+
+    // Paths that lead somewhere else.
+    std::fs::write(real._temp.0.join("home/store/secret"), "secret").unwrap();
+    for path in [
+        "/../logins",
+        "/files/../../logins",
+        "/files/..%2f..%2flogins",
+        "/secret",
+        "/files/secret",
+        "/apps/in.example/state",
+        "//etc/passwd",
+        "/in.example/main/../../apps/in.example/state",
+        "/tmp",
+        "/files/",
+        "/in.example/main/x/0.list",
+        "/api/../apps",
+        "/api/in.example/papers/../state",
+        "/in.example/apps/0000000000000000/0.list",
+    ] {
+        let (status, body) = real.ask(&format!("GET {path}"), &key, b"");
+        assert!(
+            matches!(status, 400 | 404),
+            "{path}: {status} {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+}
+
+/// Whoever can't be checked hears that, and not that something is wrong with them.
+#[test]
+fn only_so_many_signatures_are_checked_at_once() {
+    let gate = Gate {
+        free: Mutex::new(2),
+        more: Condvar::new(),
+    };
+    let first = gate.enter().unwrap();
+    let second = gate.enter().unwrap();
+    thread::scope(|scope| {
+        let third = scope.spawn(|| gate.enter().is_some());
+        thread::sleep(Duration::from_millis(50));
+        assert!(!third.is_finished());
+        drop(first);
+        assert!(third.join().unwrap());
+    });
+    let _third = gate.enter().unwrap();
+    assert!(gate.enter().is_none());
+    drop(second);
+    assert!(gate.enter().is_some());
+}
+
+#[test]
+fn settings_are_read_or_say_what_is_wrong() {
+    let temp = Temp::new("settings");
+    let home = temp.0.join("home");
+    let why = Settings::read(&home).unwrap_err();
+    assert!(
+        why.contains("isn't the folder of a server\n  Fix: `drip-server new "),
+        "{why}"
+    );
+    new(&home).unwrap();
+    // The comments in the new file say what counts without it.
+    let first = std::fs::read_to_string(home.join("settings")).unwrap();
+    let written: String = first
+        .lines()
+        .skip(1)
+        .map(|it| format!("{}\n", &it[2..]))
+        .collect();
+    let plain = format!("{:?}", Settings::read(&home).unwrap());
+    std::fs::write(home.join("settings"), written).unwrap();
+    assert_eq!(format!("{:?}", Settings::read(&home).unwrap()), plain);
+    // And so does the table in the document.
+    let table = include_str!("../../../docs/server.md");
+    for line in first.lines().skip(1) {
+        let (name, value) = line[2..].split_once(' ').unwrap();
+        assert!(
+            table.contains(&format!("| `{name}` | `{value}` |")),
+            "{line}"
+        );
+    }
+    for bad in [
+        "listen",
+        "listen 80",
+        "connections 0",
+        "connections x",
+        "head 5",
+        "log yes",
+        "color red",
+        "store",
+    ] {
+        std::fs::write(home.join("settings"), format!("\n{bad}\n")).unwrap();
+        let why = Settings::read(&home).unwrap_err();
+        assert!(why.contains("settings:2: "), "{bad}: {why}");
+    }
+}
