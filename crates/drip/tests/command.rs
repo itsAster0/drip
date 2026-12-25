@@ -289,6 +289,27 @@ breaks.drip:1:41: There is no item at this place of a list
     assert_eq!((code, &*text), (1, want));
 }
 
+/// `drip check` can't see this loop, because the change is in another function. A loop without an end still ran too long.
+#[test]
+fn a_run_that_copies_too_much_shows_the_change() {
+    let copies = "state all: [int] = []\nfn add(n: int) {\n  if n >= 0 { all.push(n) }\n}\n\
+                  fn main() { for i in 0..60000 { add(i) } }\n";
+    let turns = "fn main() { var n = 0  while n >= 0 { n = 1 - n } }\n";
+    let files = [("copies.drip", copies), ("turns.drip", turns)];
+    let (_, code, text) = drip("run-copies", &files, &["run", "copies.drip"]);
+    let want = "\
+copies.drip:3:15: It copied a list or map again and again, until an event may copy no more
+  3 |   if n >= 0 { all.push(n) }
+    |               ^^^^^^^^^^^
+  Fix: change a `var`, and put it back once after the loop. `drip explain W08` shows how
+";
+    assert_eq!(code, 1, "{text}");
+    assert!(text.starts_with(want), "{text}");
+    let (_, code, text) = drip("run-copies", &files, &["run", "turns.drip"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("It ran for too long"), "{text}");
+}
+
 /// `deep` stays a call, and `half` is built into it.
 #[test]
 fn a_bug_shows_when_something_else_ends_well_after_it() {
