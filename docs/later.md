@@ -14,7 +14,6 @@ later breaks no code.
 | Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
 | A promise that a function only works things out | `pure fn percent(..)`. The compiler knows it already without the word, so this only stops a later change | A public function where that matters |
 | Types with a limit | `type Percent = new int where 0..100`, checked once where the value is made | Someone who needs it. It's the same idea as a [`rule`](spec.md#rules) in a type |
-| Looking into something that can be `nil` | `student.mentor?.name ?? "None"` | See [next](#next) |
 | Taking a record apart | `let { attended, total } = course` | See [next](#next) |
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
 | JIT on Android | | Measurements on a phone that show the interpreter is too slow |

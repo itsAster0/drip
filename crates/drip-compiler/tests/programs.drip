@@ -251,6 +251,19 @@ fn main() -> [int] {
 fn show(t: text?) -> text { if let there = t { "some {there}" } else { "none" } }
 fn main() -> [text] { [show(nil), show("x"), show("")] }
 
+// = ["Ada!", "nobody", "Ada?", "nobody", "!?"]
+type Student { name: text, mentor: Student? }
+state said = ""
+fn say(sign: text) -> text { said += sign  return sign }
+fn call(it: Student, sign: text) -> text { "{it.name}{sign}" }
+fn main() -> [text] {
+  let ada = Student { name: "Ada" }
+  let ben = Student { name: "Ben", mentor: ada }
+  let called = [ben, ada].map(it => it.mentor?.call(say("!")) ?? "nobody")
+  let far = [ben, ada].map(it => it.mentor?.name.replace("a", with: "a{say("?")}") ?? "nobody")
+  return [..called, ..far, said]
+}
+
 // = [true, true, false, true]
 fn same(a: int?, b: int?) -> bool { a == b }
 fn main() -> [bool] { [same(nil, nil), same(1, 1), same(0, nil), same(nil, 2) == false] }

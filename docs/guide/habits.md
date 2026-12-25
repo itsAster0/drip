@@ -26,7 +26,7 @@ Left is what people write out of habit, right is what to write here.
 | `for (let i = 0; i < 10; i++) { }` | `for i in 0..10 { }` | Goes from 0 to 9 |
 | `x = null` | `x = nil` | |
 | `var counts = {}` | `var counts: [text: int] = [:]` | What starts empty says its type |
-| `let n = a?.name` | `if let b = a { text(b.name) }` | Look inside only when it's there |
+| `a?.name = "x"` | `if let b = a { b.name = "x" }` | `?.` is for reading. A change that may not happen shows it |
 | `let n = a!` | `let n = a else { return }` | Nothing can be forced open |
 | `let x = f() else return` | `let x = f() else { return }` | The block has braces |
 | `let page = await Http.get(url)` | `let page = Http.get(url) else fail` | A call waits by itself, and it can fail |

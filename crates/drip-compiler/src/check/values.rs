@@ -613,6 +613,11 @@ impl<'a> Checker<'a> {
             Tree::Name(name) => self.name(name, span, inner),
             Tree::Dot(name) => self.dot(name, &[], inner, span),
             Tree::Member { of, name } => self.member(of, name, span, inner),
+            Tree::IfThere { of, then } => self.if_there(of, then, inner, span),
+            Tree::There => match self.ctx.looked_into.last() {
+                Some(&id) => self.local(id, span),
+                None => wrong(span),
+            },
             Tree::Index { of, index } => self.index(of, index, span),
             Tree::Call { of, inputs, block } => {
                 self.call(of, inputs, block.as_ref(), hint.as_ref(), span)
@@ -659,6 +664,96 @@ impl<'a> Checker<'a> {
                 Expr { span, ..value }
             }
         }
+    }
+
+    /// `a?.b` is what `if let x = a { x.b } else { nil }` is. When `b` gives nothing, there is no `else`.
+    fn if_there(
+        &mut self,
+        of: &'a tree::Expr,
+        then: &'a tree::Expr,
+        hint: Option<&Type>,
+        span: Span,
+    ) -> Expr {
+        let of = self.infer(of, None);
+        let ty = self.known(&of.ty);
+        let (source, rest) = (self.source(of.span), self.source(span));
+        // From the dot on
+        let rest = rest[of.span.end - span.start..].trim_start().trim_start_matches('?');
+        let handler = match self.ctx.result {
+            Some(Type::OrError(..)) => "else fail",
+            _ => "else err { return }",
+        };
+        let asks = matches!(ty.open().0, Type::Maybe(_));
+        match ty.open().0 {
+            ty if asks || ty.is_wrong() => {}
+            Type::OrError(..) => {
+                let message =
+                    format!("`{source}` can fail, and `?.` only looks into what can be `nil`");
+                let fix = format!("write `let x = {source} {handler}` before it, and then `x{rest}`");
+                self.error("E014", of.span, message, fix);
+            }
+            _ => {
+                let message = format!("`{source}` is never `nil`, so `?.` asks nothing");
+                let fix = format!("write `{source}{rest}`");
+                let place = Span {
+                    start: of.span.end,
+                    end: then_dot(self.texts[self.ctx.file], of.span.end),
+                };
+                self.error("E015", of.span, message, fix).edit(place, "");
+            }
+        }
+        self.ctx.locals.push(Local {
+            name: "_".into(),
+            span: of.span,
+            ty: super::statements::inside(&ty),
+            kind: LocalKind::Let,
+            depth: self.ctx.depth,
+        });
+        let local = self.ctx.locals.len() - 1;
+        self.ctx.looked_into.push(local);
+        let there = self.infer(then, hint);
+        self.ctx.looked_into.pop();
+        let got = self.known(&there.ty);
+        if let Type::OrError(..) = got {
+            let message = format!("`{}` can fail, and nothing after a `?.` handles that", self.source(span));
+            let fix = format!("write `if let x = {source} {{ x{rest} {handler} }}`");
+            self.error("E014", span, message, fix);
+            return wrong(span);
+        }
+        if !asks || got.is_wrong() {
+            return wrong(span);
+        }
+        let condition = Condition::Let(local, of);
+        let (body, otherwise, ty) = if matches!(got.open().0, Type::Nil | Type::View) {
+            self.unused(&there);
+            let kind = StmtKind::Expr {
+                value: there,
+                handler: None,
+            };
+            let body = Block {
+                statements: vec![Stmt { kind, span }],
+                value: None,
+                span,
+            };
+            (body, None, Type::Nil)
+        } else {
+            let gives = |value| Block {
+                statements: vec![],
+                value: Some(Box::new(value)),
+                span,
+            };
+            let nil = expr(ExprKind::Nil, Type::Nil, span);
+            let mut both = self.join(vec![there, nil], Role::Branch).into_iter().map(gives);
+            let body = both.next().unwrap_or_default();
+            let ty = body.value.as_ref().map_or(Type::Wrong, |value| value.ty.clone());
+            (body, both.next(), ty)
+        };
+        let branches = vec![Branch { condition, body }];
+        let kind = ExprKind::If {
+            branches,
+            otherwise,
+        };
+        expr(kind, ty, span)
     }
 
     fn text(&mut self, pieces: &'a [tree::Piece], span: Span) -> Expr {
@@ -2079,6 +2174,11 @@ pub(crate) fn capital(text: &str) -> String {
     letters.next().map_or(String::new(), |first| {
         first.to_uppercase().chain(letters).collect()
     })
+}
+
+/// Where the `.` of the next `?.` is.
+fn then_dot(text: &str, from: usize) -> usize {
+    text[from..].find('.').map_or(from, |at| from + at)
 }
 
 /// `SpaceBetween` as `space_between`.

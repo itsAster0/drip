@@ -703,16 +703,20 @@ app:1:30: E035: `Item` has two keys
   Fix: leave out one `key`. To tell them apart by both, make one field from the two
 === Names: a `let` of a file can't need itself
 --- good
-let a = 1
-let b = a + 1
+let rows = [1, size()]
+let more = [rows.len]
+fn size() -> int { 2 }
 --- bad
-let a = b + 1
-let b = a + 1
+let rows = [1, size()]
+fn size() -> int { rows.len }
 --- says
-app:1:5: E011: The value of `a` needs `a` itself
-  1 | let a = b + 1
-    |     ^
-  Fix: start it with something else
+app:1:16: E056: The value of `rows` needs `rows` itself
+  1 | let rows = [1, size()]
+    |                ^^^^^^
+  app:2:20: `size` uses `rows` here
+  2 | fn size() -> int { rows.len }
+    |                    ^^^^
+  Fix: work one of them out without the other
 === Records: two fields can't have the same name outside
 --- good
 type Item { as: int as "as", id: text as "itemId", item_id: text = "" }
@@ -1314,6 +1318,218 @@ app:3:3: E023: This `match` doesn't cover `.Waiting` and `.Failed`
   3 |   match load {
     |   ^^^^^
   Fix: add `.Waiting => ..`, or `_ => ..` for every other case
+=== Nothing: `?.` looks inside only when it's there, and gives a `T?`
+--- good
+type Mentor { name: text }
+type Student { mentor: Mentor? }
+fn f(it: Student) -> text { it.mentor?.name.upper() ?? "None" }
+--- bad
+type Mentor { name: text }
+type Student { mentor: Mentor? }
+fn f(it: Student) -> text { it.mentor?.name.upper() }
+--- says
+app:3:29: E013: `it.mentor?.name.upper()` can be `nil`, but this function gives a `text`
+  3 | fn f(it: Student) -> text { it.mentor?.name.upper() }
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: use `??` for another value, `if let` to look inside, or `else { return }` after a `let`
+=== Nothing: a number after `?.` can be `nil` too
+--- good
+fn f(all: [int]?) -> int { (all?.len ?? 0) + 1 }
+--- bad
+fn f(all: [int]?) -> int { all?.len + 1 }
+--- says
+app:1:28: E013: `all?.len` can be `nil`, and `+` needs a value
+  1 | fn f(all: [int]?) -> int { all?.len + 1 }
+    |                            ^^^^^^^^
+  Fix: write `(all?.len ?? 0)` for another value, or look inside with `if let`
+=== Nothing: `?.` on something that is always there
+--- good
+type Student { name: text }
+fn f(it: Student) -> int { it.name.len }
+--- bad
+type Student { name: text }
+fn f(it: Student) -> int { it?.name.len }
+--- says
+app:2:28: E015: `it` is never `nil`, so `?.` asks nothing
+  2 | fn f(it: Student) -> int { it?.name.len }
+    |                            ^^
+  Fix: write `it.name.len`
+=== Nothing: `?.` after a test that showed that it's there
+--- good
+fn f(note: text?) -> int { if note != nil { note.len } else { 0 } }
+--- bad
+fn f(note: text?) -> int { if note != nil { note?.len } else { 0 } }
+--- says
+app:1:45: E015: `note` is never `nil`, so `?.` asks nothing
+  1 | fn f(note: text?) -> int { if note != nil { note?.len } else { 0 } }
+    |                                             ^^^^
+  Fix: write `note.len`
+=== Nothing: `?.` doesn't look into what can fail
+--- good
+type Page { body: text }
+fn load() -> Page! { fail("no") }
+fn f() -> int! {
+  let x = load() else fail
+  return x.body.len
+}
+--- bad
+type Page { body: text }
+fn load() -> Page! { fail("no") }
+fn f() -> int! {
+  return load()?.body.len
+}
+--- says
+app:4:10: E014: `load()` can fail, and `?.` only looks into what can be `nil`
+  4 |   return load()?.body.len
+    |          ^^^^^^
+  Fix: write `let x = load() else fail` before it, and then `x.body.len`
+=== Nothing: a call after `?.` that can fail
+--- good
+type Page { body: text }
+fn save(page: Page) -> nil! { fail(page.body) }
+fn f(page: Page?) {
+  if let x = page { x.save() else err { return } }
+}
+--- bad
+type Page { body: text }
+fn save(page: Page) -> nil! { fail(page.body) }
+fn f(page: Page?) {
+  page?.save()
+}
+--- says
+app:4:3: E014: `page?.save()` can fail, and nothing after a `?.` handles that
+  4 |   page?.save()
+    |   ^^^^^^^^^^^^
+  Fix: write `if let x = page { x.save() else err { return } }`
+=== Nothing: a name after `?.` that isn't there
+--- good
+type Mentor { name: text }
+fn f(it: Mentor?) -> text? { it?.name }
+--- bad
+type Mentor { name: text }
+fn f(it: Mentor?) -> text? { it?.nmae }
+--- says
+app:2:34: E008: A `Mentor` has no `nmae`
+  2 | fn f(it: Mentor?) -> text? { it?.nmae }
+    |                                  ^^^^
+  Fix: write `it?.name`
+=== Nothing: brackets end what `?.` leaves out
+--- good
+type Mentor { name: text }
+fn f(it: Mentor?) -> int? { it?.name.len }
+--- bad
+type Mentor { name: text }
+fn f(it: Mentor?) -> int? { (it?.name).len }
+--- says
+app:2:29: E013: `(it?.name)` can be `nil`, so it may have no `len`
+  2 | fn f(it: Mentor?) -> int? { (it?.name).len }
+    |                             ^^^^^^^^^^
+  Fix: write `if let x = (it?.name) { x.len }`, or `let x = (it?.name) else { return }` before it
+=== Nothing: a value after `?.` that goes nowhere
+--- good
+type Mentor { name: text }
+fn f(it: Mentor?) -> text? { return it?.name }
+--- bad
+type Mentor { name: text }
+fn f(it: Mentor?) { it?.name }
+--- says
+app:2:21: E082: `it?.name` is worked out here, but nothing uses it
+  2 | fn f(it: Mentor?) { it?.name }
+    |                     ^^^^^^^^
+  Fix: give it a name with `let`, or leave it out
+=== Nothing: a call after `?.` pauses like any other
+--- good
+type Bus { name: text }
+fn call(bus: Bus) -> text { bus.name }
+view Row(bus: Bus?) { text(bus?.call() ?? "None") }
+--- bad
+type Bus { name: text }
+fn call(bus: Bus) -> text { wait(1s)  return bus.name }
+view Row(bus: Bus?) { text(bus?.call() ?? "None") }
+--- says
+app:3:28: E050: `bus?.call` may pause, so it can't be used while drawing
+  3 | view Row(bus: Bus?) { text(bus?.call() ?? "None") }
+    |                            ^^^^^^^^^^^
+  app:2:29: `call` pauses here, at `wait`
+  2 | fn call(bus: Bus) -> text { wait(1s)  return bus.name }
+    |                             ^^^^^^^^
+  Fix: keep the answer in a `source` or a `state`, and show that
+=== Nothing: a call after `?.` changes state like any other
+--- good
+type Bus { name: text }
+state called = 0
+fn call(bus: Bus) { called += bus.name.len }
+view Row(bus: Bus?) { button("Call") { bus?.call() } }
+--- bad
+type Bus { name: text }
+state called = 0
+fn call(bus: Bus) { called += bus.name.len }
+view Row(bus: Bus?) { bus?.call() }
+--- says
+app:4:23: E052: `bus?.call` changes state, so it can't be used while drawing
+  4 | view Row(bus: Bus?) { bus?.call() }
+    |                       ^^^^^^^^^^^
+  app:3:21: `call` changes state here, at `called`
+  3 | fn call(bus: Bus) { called += bus.name.len }
+    |                     ^^^^^^
+  Fix: do it in an event, such as `button(..) { }` or `on open { }`
+=== Nothing: what is private stays private after `?.`
+--- good
+type Login { code: private text }
+fn f(it: Login?) -> private text? { it?.code }
+--- bad
+type Login { code: private text }
+fn f(it: Login?) -> text? { it?.code }
+--- says
+app:2:29: E090: `it?.code` is private, but this function gives a plain `text?`
+  2 | fn f(it: Login?) -> text? { it?.code }
+    |                             ^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text?`
+=== Nothing: a field of something private after `?.`
+--- good
+type Login { name: text }
+fn f(it: private Login?) -> private text? { it?.name }
+--- bad
+type Login { name: text }
+fn f(it: private Login?) -> text? { it?.name }
+--- says
+app:2:37: E090: `it?.name` is private, but this function gives a plain `text?`
+  2 | fn f(it: private Login?) -> text? { it?.name }
+    |                                     ^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text?`
+=== Nothing: only the file of a type changes it, also after `?.`
+--- good
+use shop
+fn f(cart: shop.Cart?) { cart?.add(1) }
+>>> shop
+pub type Cart { items: [int] = [] }
+pub fn add(cart: Cart, n: int) { cart.items.push(n) }
+--- bad
+use shop
+fn f(cart: shop.Cart?) { cart?.items.push(1) }
+>>> shop
+pub type Cart { items: [int] = [] }
+--- says
+app:2:26: E032: Only `shop.drip` can set the fields of `shop.Cart`
+  2 | fn f(cart: shop.Cart?) { cart?.items.push(1) }
+    |                          ^^^^^^^^^^^^^^^^^^^
+  shop:1:17: `items` is declared here
+  1 | pub type Cart { items: [int] = [] }
+    |                 ^^^^^
+  Fix: write a `pub fn` in `shop.drip` that does it, and call that
+=== Nothing: a list after `?.` is a `let`
+--- good
+fn f(all: [int]?) { if let x = all { var copy = x  copy.push(1)  log("{copy.len}") } }
+--- bad
+fn f(all: [int]?) { all?.push(1) }
+--- says
+app:1:21: E030: `_` is a `let`, and that never changes
+  1 | fn f(all: [int]?) { all?.push(1) }
+    |                     ^^^^^^^^^^^^
+  app:1:21: it's declared here
+  1 | fn f(all: [int]?) { all?.push(1) }
+    |                     ^^^
+  Fix: copy it first: `var copy = _`
 === Calls: `name:` alone takes the value with this name
 --- good
 fn area(w: int, h: int = 1) -> int { w * h }

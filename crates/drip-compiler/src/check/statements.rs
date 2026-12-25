@@ -1561,6 +1561,16 @@ impl<'a> Checker<'a> {
     /// Reports a value that goes nowhere, and a part that isn't drawn.
     pub fn unused(&mut self, value: &Expr) {
         let ty = self.known(&value.ty);
+        // `a?.b` is an `if` with the same place as what it gives.
+        if let ExprKind::If { branches, .. } = &value.kind
+            && let Some(mut given) = branches[0].body.value.as_deref()
+            && given.span == value.span
+        {
+            if let ExprKind::Some(of) = &given.kind {
+                given = of;
+            }
+            return self.unused(given);
+        }
         if ty.is_wrong() || matches!(value.kind, ExprKind::If { .. } | ExprKind::Match { .. }) {
             return;
         }
@@ -2080,6 +2090,17 @@ impl<'a> Checker<'a> {
                         );
                         false
                     }
+                    // What a `?.` looks into has no name to say.
+                    LocalKind::Let if name == "_" => {
+                        let of = self.texts[file][place.start..place.end].to_string();
+                        self.error(
+                            "E030",
+                            span,
+                            format!("What `{of}?.` looks into never changes, as with `if let`"),
+                            format!("copy it first: `if let x = {of} {{ var copy = x  .. }}`"),
+                        );
+                        false
+                    }
                     LocalKind::Let => {
                         // The word before the name, when it's really a `let` and not a `for`.
                         let text = &self.texts[file][..place.start];
@@ -2464,7 +2485,7 @@ impl<'a> Checker<'a> {
 }
 
 /// The value inside a `T!` or a `T?`.
-fn inside(ty: &Type) -> Type {
+pub(super) fn inside(ty: &Type) -> Type {
     match ty {
         Type::OrError(of, _) | Type::Maybe(of) => (**of).clone(),
         Type::Private(of) => match &**of {

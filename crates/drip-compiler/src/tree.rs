@@ -499,6 +499,13 @@ pub enum ExprKind {
         of: Box<Expr>,
         name: Name,
     },
+    /// `a?.b.c`: `then` is all that comes after the `?`, and is worked out only when `of` is there.
+    IfThere {
+        of: Box<Expr>,
+        then: Box<Expr>,
+    },
+    /// What is there: where the `then` of the closest `IfThere` around this begins.
+    There,
     Index {
         of: Box<Expr>,
         index: Box<Expr>,

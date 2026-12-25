@@ -3,7 +3,7 @@
 use drip_compiler::{format, read};
 
 /// Source with one mistake, where and what the error is, and how to fix it.
-const MISTAKES: [(&str, &str, &str); 91] = [
+const MISTAKES: [(&str, &str, &str); 94] = [
     (
         "fn (a: int) { }",
         "1:4 Expected the name of a function, but found `(`",
@@ -201,9 +201,24 @@ const MISTAKES: [(&str, &str, &str); 91] = [
         "write `{ }` around what it does",
     ),
     (
-        "let x = a?.b",
-        "1:10 There is no `?.`",
-        "use `if let` to look inside something that can be `nil`",
+        "let x = a ? .Full : .Empty",
+        "1:11 There is no `a ? b : c`",
+        "write `if a { b } else { c }`",
+    ),
+    (
+        "fn f() {\n  a?.b = 1\n}",
+        "2:3 What comes after `?.` can't be set, because it may not be there",
+        "write `if let x = a { x.b = .. }`",
+    ),
+    (
+        "fn f() {\n  a.b?.c?.d[0].e += 1\n}",
+        "2:3 What comes after `?.` can't be set, because it may not be there",
+        "write `if let x = a.b?.c { x.d[0].e += .. }`",
+    ),
+    (
+        "let x = a?.[0]",
+        "1:12 Expected a name after the dot, but found `[`",
+        "",
     ),
     (
         "fn f() -> int { return x else fail }",

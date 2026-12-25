@@ -406,12 +406,17 @@ Both use `else`:
 let note = item.note else { return }          // T?
 let page = Http.get(url) else err { return }  // T!
 let name = item.nickname ?? item.name
+let mentor = student.mentor?.name ?? "None"
 
 if let note = item.note { text(note) }        // in a view
 ```
 
 - `else` comes after the value of a `let` or an `=`, or after a call on its own line. Its block has to leave
   with `return`, `break`, `continue` or `fail`.
+- `student.mentor?.name` looks inside only when it's there, and gives a `T?`. It's short for `if let x = student.mentor { x.name } else { nil }`.
+  What comes after the `?.` is left out when there is no mentor, also the inputs of a call: `student.mentor?.name.upper()`. A field that is a `T?` itself
+  doesn't become a `T??`.
+- `?.` is for reading and calling. It can't be set, a value that is always there doesn't take it, and what can fail is handled before it.
 - `fail("why")` ends a function that gives a `T!`. When its errors have a kind, that is `Other(.Failed("why"))`.
 - `let page = Http.get(url) else fail` hands the error to the caller as it is. After `else err { }`, `fail(err)` does the
   same, so being offline stays `.Offline`. `fail(err, "Couldn't load your marks")` keeps the kind and changes the message. A new text alone, as in

@@ -102,3 +102,83 @@ fn the_formatter_writes_the_short_input() {
         assert_eq!(format(want).unwrap(), want);
     }
 }
+
+#[test]
+fn what_may_not_be_there_is_an_if_let() {
+    are_the_same(
+        "type Room { name: text, floor: int?, seats: [int] = [], sure: bool = true }\n\
+         type Mentor { name: text, room: Room?, age: int = 40 }\n\
+         type Student { name: text, mentor: Mentor? }\n\
+         state greeted: [text] = []\n\
+         fn label(it: Mentor, end: text = \".\") -> text { \"{it.name}{end}\" }\n\
+         fn greet(it: Mentor, how: text) { greeted.push(\"{how} {it.name}\") }\n\
+         fn seat(it: Room, n: int) -> int? { it.seats.get(n) }\n\
+         fn number(n: int) -> int { greeted.push(\"n\")  return n }\n",
+        &[
+            (
+                "fn f(it: Student) -> text? { it.mentor?.name }",
+                "fn f(it: Student) -> text? { if let x = it.mentor { x.name } else { nil } }",
+            ),
+            (
+                "fn f(it: Student) -> text { it.mentor?.name ?? \"None\" }",
+                "fn f(it: Student) -> text { (if let x = it.mentor { x.name } else { nil }) ?? \"None\" }",
+            ),
+            // The rest is left out too.
+            (
+                "fn f(it: Student) -> int? { it.mentor?.name.upper().len }",
+                "fn f(it: Student) -> int? { if let x = it.mentor { x.name.upper().len } else { nil } }",
+            ),
+            // A `T?` stays one.
+            (
+                "fn f(it: Mentor) -> int? { it.room?.floor }",
+                "fn f(it: Mentor) -> int? { if let x = it.room { x.floor } else { nil } }",
+            ),
+            (
+                "fn f(it: Student) -> int? { it.mentor?.room?.floor }",
+                "fn f(it: Student) -> int? {\n  return if let x = it.mentor { if let y = x.room { y.floor } else { nil } } else { nil }\n}",
+            ),
+            // Its inputs are only worked out when it's called.
+            (
+                "fn f(it: Room?) -> int? { it?.seat(number(1)) }",
+                "fn f(it: Room?) -> int? { if let x = it { x.seat(number(1)) } else { nil } }",
+            ),
+            (
+                "fn f(it: Mentor?, end: text?) -> text? { it?.label(end?.trim() ?? \"!\") }",
+                "fn f(it: Mentor?, end: text?) -> text? {\n  return if let x = it { x.label((if let y = end { y.trim() } else { nil }) ?? \"!\") } else { nil }\n}",
+            ),
+            (
+                "fn f(it: Room?) -> int? { it?.seats[0] }",
+                "fn f(it: Room?) -> int? { if let x = it { x.seats[0] } else { nil } }",
+            ),
+            (
+                "fn f(it: Student) { it.mentor?.greet(\"Hi\") }",
+                "fn f(it: Student) { if let x = it.mentor { x.greet(\"Hi\") } }",
+            ),
+            (
+                "fn f(it: Room?) { it?.seats.push(1) }",
+                "fn f(it: Room?) { if let x = it { x.seats.push(1) } }",
+            ),
+            (
+                "fn f(it: Room?) -> int { let floor = it?.floor else { return 0 }  return floor }",
+                "fn f(it: Room?) -> int {\n  let floor = if let x = it { x.floor } else { nil } else { return 0 }\n  return floor\n}",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_formatter_keeps_the_question_at_its_dot() {
+    for (written, want) in [
+        ("a ?. b", "a?.b"),
+        ("a?.b?.c(1)?.d", "a?.b?.c(1)?.d"),
+        ("(a?.b).c", "(a?.b).c"),
+    ] {
+        let line = |code: &str| format!("fn f() {{\n  let x = {code}\n}}\n");
+        assert_eq!(format(&line(written)).unwrap(), line(want));
+    }
+    let broken = "let x = all.first()\n  ?.trim()\n  .upper()\n";
+    assert_eq!(format(broken).unwrap(), broken);
+    // In a `match` such a line can't be the next case, but one that starts with a dot is. So neither goes on.
+    let arms = "fn f() {\n  match a {\n    .B => c\n      ?.d\n    _ => e\n  }\n}\n";
+    assert!(format(arms).is_err());
+}

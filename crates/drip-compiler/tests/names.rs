@@ -123,6 +123,10 @@ fn it_says_what_a_name_is() {
             "Tue | a case of `Day`",
         ),
         (
+            "use bus\nfn f(it: bus.Stop?) -> text? { it?.@name }",
+            "name: text | a field of `bus.Stop`, from `bus`",
+        ),
+        (
             "use http\nfn f() -> text { let page = http.Http.@get(\"a\") else { return \"\" }  return page.text }",
             "may pause, may fail",
         ),
@@ -195,6 +199,10 @@ fn it_finds_who_uses_a_name() {
         (
             "type A { id: int }\nfn f(id: int) -> int { A { @id }.id }",
             "type A { id: int }\nfn f([=id]: int) -> int { A { [id] }.id }",
+        ),
+        (
+            "type A { @id: int }\nfn f(a: A?) -> int { a?.id ?? 0 }",
+            "type A { [=id]: int }\nfn f(a: A?) -> int { a?.[id] ?? 0 }",
         ),
         (
             "use bus\nfn f(it: bus.@Stop) { }",

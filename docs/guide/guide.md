@@ -155,7 +155,7 @@ fn show_first(stops: [Stop]) {
 ```
 
 - The block after `else` has to leave: `return`, `break`, `continue` or `fail`. `else fail` alone hands the error on as it is.
-- Other ways into a `T?`: `item.note ?? "None"` and `if let note = item.note { text(note) }`.
+- Other ways into a `T?`: `item.note ?? "None"`, `if let note = item.note { text(note) }` and `item.note?.len ?? 0`. After `?.` everything is left out when it isn't there.
 - A plain `T!` has the kinds `.Offline` `.TimedOut` `.Denied` `.Full` and `.Failed(message)`, which `fail("why")` makes. After `.Offline`, `.Denied` and `.Full` the call surely had no effect. After the others it may have had one.
 - `Http.post(url) else undo` takes back what this event changed in state when the call fails, and ends the event.
 - A bug, such as `xs[99]`, stops the event and undoes its changes since the last pause. What it said with `log("text")` stays.

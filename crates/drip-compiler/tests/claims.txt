@@ -116,6 +116,15 @@ fn area(w: int, h: int) -> int { w * h }
 ---
 let w = 2
 check(area(w:, h: 3) == 6)
+=== spec.md: What comes after the `?.` is left out when there is no mentor, also the inputs of a call
+type Student { name: text, mentor: Student? }
+state said = 0
+fn say(n: int) -> int { said += n  return n }
+---
+let ada = Student { name: "Ada" }
+let ben = Student { name: "Ben", mentor: ada }
+check(ben.mentor?.name.upper() == "ADA" && ada.mentor?.name.upper() == nil)
+check(ben.mentor?.mentor?.name.char(say(1)) == nil && said == 0)
 === spec.md: `courses.find("AP1")` then looks it up directly
 type Course { key id: text, name: text }
 ---

@@ -104,6 +104,10 @@ fn it_offers_the_functions_that_a_dot_reaches() {
             "label(..): text function"
         ]
     );
+    // What is behind a `?.` is no `T?`.
+    assert_eq!(after("all.get(0)?.@"), after("stop.@"));
+    assert_eq!(after("all.get(0)?.na@"), after("stop.@"));
+    assert_eq!(after("all.get(0)?.name.@"), after("stop.name.@"));
     let all = after("all.@");
     assert!(
         all.contains(&"largest(..): bus.Stop? function".into()),

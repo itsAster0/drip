@@ -185,6 +185,8 @@ pub(crate) struct Ctx {
     pub visible: Vec<LocalId>,
     /// Locals of the type `T?` that are known to be there.
     pub there: Vec<LocalId>,
+    /// What each `?.` around this place looks into, and the closest one last.
+    pub looked_into: Vec<LocalId>,
     pub depth: usize,
     /// What `return` takes. Nothing outside of a function.
     pub result: Option<Type>,

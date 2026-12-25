@@ -398,6 +398,13 @@ fn it_offers_changes_and_names() {
     let many = find(&editor.ask("textDocument/completion", &place), "many(..)").expect("no many");
     assert_eq!(many.get("textEdit").get("newText").text(), Some("many($0)"));
 
+    let code = "type Room { name: text }\nfn f(it: Room?) -> text? { it?.@ }\n";
+    editor.change("main.drip", None, &code.replace('@', ""));
+    let place = editor.at("main.drip", code, "");
+    let name = find(&editor.ask("textDocument/completion", &place), "name").expect("no name");
+    let edit = Json::List(vec![name.get("textEdit").clone()]);
+    assert_eq!(changed(&code.replace('@', ""), &edit, ""), code.replace('@', "name"));
+
     editor.change("main.drip", None, "use \n");
     let place = editor.at("main.drip", "use @\n", "");
     let items = editor.ask("textDocument/completion", &place);

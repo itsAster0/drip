@@ -120,6 +120,9 @@ impl Reader<'_> {
                 });
             }
         };
+        if let ExprKind::IfThere { .. } = &value.kind {
+            return Err(self.sets_if_there(&value));
+        }
         if !matches!(
             value.kind,
             ExprKind::Name(_) | ExprKind::Member { .. } | ExprKind::Index { .. }
@@ -670,22 +673,40 @@ impl Reader<'_> {
         let start = self.at;
         let mut left = self.first()?;
         let (mut dots, mut calls) = (vec![], vec![]);
+        // What stands before each `?.`
+        let mut asked = vec![];
         loop {
             let ended = matches!(&left.kind, ExprKind::Call { block: Some(_), .. });
+            let asks = self.asks_if_there();
             let kind = match self.kind() {
                 // A line that starts with a dot goes on with the one before.
-                Kind::Line if self.raw() == Kind::Dot && !self.limits.dot_line => Kind::Dot,
+                Kind::Line if (self.raw() == Kind::Dot || asks) && !self.limits.dot_line => {
+                    Kind::Dot
+                }
+                Kind::Question if asks => Kind::Dot,
                 kind => kind,
             };
             let of = match kind {
                 Kind::Dot => {
                     self.join();
                     self.tighten();
-                    dots.push(self.bump());
+                    let dot = self.at;
+                    if asks {
+                        self.bump();
+                        self.tighten();
+                        let there = Expr {
+                            kind: ExprKind::There,
+                            span: self.span(start),
+                        };
+                        asked.push(std::mem::replace(&mut left, there));
+                        self.wrap()?;
+                    }
+                    self.bump();
+                    dots.push(dot);
                     self.tighten();
                     let name = self.name("a name after the dot")?;
                     if self.kind() == Kind::ParenOpen {
-                        calls.push(self.at - 2);
+                        calls.push(dot);
                     }
                     ExprKind::Member {
                         of: Box::new(left),
@@ -734,12 +755,6 @@ impl Reader<'_> {
                         _ => break,
                     },
                 },
-                Kind::Question if self.ahead(1) == Kind::Dot => {
-                    return Err(self.error(
-                        "There is no `?.`",
-                        "use `if let` to look inside something that can be `nil`",
-                    ));
-                }
                 Kind::Question => {
                     return Err(
                         self.error("There is no `a ? b : c`", "write `if a { b } else { c }`")
@@ -767,7 +782,42 @@ impl Reader<'_> {
                 self.part(PartKind::Dots, start, points);
             }
         }
+        for of in asked.into_iter().rev() {
+            let (of, then) = (Box::new(of), Box::new(left));
+            left = Expr {
+                kind: ExprKind::IfThere { of, then },
+                span: self.span(start),
+            };
+        }
         Ok(left)
+    }
+
+    /// Whether `?.` comes next. With a space in it, it's the habit `a ? .Full : .Empty`.
+    fn asks_if_there(&self) -> bool {
+        let dot = self.words.get(self.at + 1);
+        self.raw() == Kind::Question
+            && dot.is_some_and(|it| it.kind == Kind::Dot && it.start == self.words[self.at].end)
+    }
+
+    /// `a?.b = c`, which could do nothing in silence.
+    fn sets_if_there(&mut self, to: &Expr) -> Stop {
+        let mut last = to;
+        while let ExprKind::IfThere { then, .. } = &last.kind
+            && let ExprKind::IfThere { .. } = &then.kind
+        {
+            last = then;
+        }
+        let ExprKind::IfThere { of, .. } = &last.kind else {
+            return Stop;
+        };
+        let text = |from: usize, to: usize| &self.source[from..to];
+        let (before, after) = (
+            text(of.span.start, of.span.end),
+            text(of.span.end, to.span.end).trim_start().trim_start_matches('?'),
+        );
+        let sign = self.text(self.at);
+        let fix = format!("write `if let x = {before} {{ x{after} {sign} .. }}`");
+        self.error_at(to.span, "What comes after `?.` can't be set, because it may not be there", &fix)
     }
 
     /// `(a, name: b, id:)`. A line that ends with the `:` doesn't go on, so the short form never takes what is below it.
