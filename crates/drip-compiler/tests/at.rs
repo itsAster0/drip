@@ -115,9 +115,7 @@ fn it_offers_the_functions_that_a_dot_reaches() {
         ("let { id, na@ } = stop", vec!["name: text"]),
         ("let { @ } = all[0]", vec!["id: bus.StopId", "name: text"]),
     ] {
-        let code = format!(
-            "use bus\nfn f(stop: bus.Stop, all: [bus.Stop]) {{\n  {code}\n}}\n"
-        );
+        let code = format!("use bus\nfn f(stop: bus.Stop, all: [bus.Stop]) {{\n  {code}\n}}\n");
         assert_eq!(fits(&code), want, "{code}");
         let name = |it: &&str| format!("{}*", it.split(':').next().unwrap());
         let names: Vec<String> = want.iter().map(name).collect();

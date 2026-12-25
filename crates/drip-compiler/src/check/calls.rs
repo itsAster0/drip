@@ -331,11 +331,16 @@ impl<'a> Checker<'a> {
                 let named = args.iter().all(|arg| arg.name.is_some()) && block.is_none();
                 let source = self.source(span);
                 // `Item(id:)` is `Item { id }`.
-                let short = args.iter().filter_map(|arg| arg.name.as_ref().filter(|it| it.is_all(&arg.value)));
+                let short = args
+                    .iter()
+                    .filter_map(|arg| arg.name.as_ref().filter(|it| it.is_all(&arg.value)));
                 let text = self.texts[self.ctx.file];
                 let colons: Vec<Span> = short
                     .filter_map(|name| Some(name.span.end + text[name.span.end..].find(':')?))
-                    .map(|start| Span { start, end: start + 1 })
+                    .map(|start| Span {
+                        start,
+                        end: start + 1,
+                    })
                     .collect();
                 // Values without a name are meant for the fields in their order.
                 let fields = match &it.kind {

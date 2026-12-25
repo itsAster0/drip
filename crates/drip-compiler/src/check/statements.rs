@@ -1486,7 +1486,10 @@ impl<'a> Checker<'a> {
                 self.error(
                     "E010",
                     of,
-                    format!("`{source}` is {}, and only a record can be taken apart", a(&shown)),
+                    format!(
+                        "`{source}` is {}, and only a record can be taken apart",
+                        a(&shown)
+                    ),
                     "write one `let` for each value",
                 );
                 self.ctx.locals[local].ty = Type::Wrong;
@@ -1509,7 +1512,10 @@ impl<'a> Checker<'a> {
             let before = self.errors.len();
             let local = self.place(name, ty, LocalKind::Let);
             if let Some(error) = self.errors[before..].first_mut() {
-                let fix = format!("write `let other = {source}.{}` on a line of its own", name.text);
+                let fix = format!(
+                    "write `let other = {source}.{}` on a line of its own",
+                    name.text
+                );
                 error.fix = Some(fix);
             }
             into.push(Stmt {
@@ -1538,7 +1544,11 @@ impl<'a> Checker<'a> {
 
     /// The fields that a `let { }` can still take at one of its names.
     fn fields_left(&self, id: Id, it: &tree::Let, at: &tree::Name) -> Vec<Fit> {
-        let taken = |name: &str| it.names.iter().any(|it| it.text == name && it.span != at.span);
+        let taken = |name: &str| {
+            it.names
+                .iter()
+                .any(|it| it.text == name && it.span != at.span)
+        };
         let fields = self.fields(id);
         let left = fields.iter().filter(|field| !taken(&field.name));
         left.map(|field| Fit {

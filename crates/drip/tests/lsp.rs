@@ -403,7 +403,10 @@ fn it_offers_changes_and_names() {
     let place = editor.at("main.drip", code, "");
     let name = find(&editor.ask("textDocument/completion", &place), "name").expect("no name");
     let edit = Json::List(vec![name.get("textEdit").clone()]);
-    assert_eq!(changed(&code.replace('@', ""), &edit, ""), code.replace('@', "name"));
+    assert_eq!(
+        changed(&code.replace('@', ""), &edit, ""),
+        code.replace('@', "name")
+    );
 
     editor.change("main.drip", None, "use \n");
     let place = editor.at("main.drip", "use @\n", "");

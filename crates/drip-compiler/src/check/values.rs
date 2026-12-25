@@ -678,7 +678,9 @@ impl<'a> Checker<'a> {
         let ty = self.known(&of.ty);
         let (source, rest) = (self.source(of.span), self.source(span));
         // From the dot on
-        let rest = rest[of.span.end - span.start..].trim_start().trim_start_matches('?');
+        let rest = rest[of.span.end - span.start..]
+            .trim_start()
+            .trim_start_matches('?');
         let handler = match self.ctx.result {
             Some(Type::OrError(..)) => "else fail",
             _ => "else err { return }",
@@ -689,7 +691,8 @@ impl<'a> Checker<'a> {
             Type::OrError(..) => {
                 let message =
                     format!("`{source}` can fail, and `?.` only looks into what can be `nil`");
-                let fix = format!("write `let x = {source} {handler}` before it, and then `x{rest}`");
+                let fix =
+                    format!("write `let x = {source} {handler}` before it, and then `x{rest}`");
                 self.error("E014", of.span, message, fix);
             }
             _ => {
@@ -715,7 +718,10 @@ impl<'a> Checker<'a> {
         self.ctx.looked_into.pop();
         let got = self.known(&there.ty);
         if let Type::OrError(..) = got {
-            let message = format!("`{}` can fail, and nothing after a `?.` handles that", self.source(span));
+            let message = format!(
+                "`{}` can fail, and nothing after a `?.` handles that",
+                self.source(span)
+            );
             let fix = format!("write `if let x = {source} {{ x{rest} {handler} }}`");
             self.error("E014", span, message, fix);
             return wrong(span);
@@ -743,9 +749,15 @@ impl<'a> Checker<'a> {
                 span,
             };
             let nil = expr(ExprKind::Nil, Type::Nil, span);
-            let mut both = self.join(vec![there, nil], Role::Branch).into_iter().map(gives);
+            let mut both = self
+                .join(vec![there, nil], Role::Branch)
+                .into_iter()
+                .map(gives);
             let body = both.next().unwrap_or_default();
-            let ty = body.value.as_ref().map_or(Type::Wrong, |value| value.ty.clone());
+            let ty = body
+                .value
+                .as_ref()
+                .map_or(Type::Wrong, |value| value.ty.clone());
             (body, both.next(), ty)
         };
         let branches = vec![Branch { condition, body }];
@@ -1947,12 +1959,7 @@ impl<'a> Checker<'a> {
     }
 
     /// A record has no field with this name. Gives the nearest one that isn't given yet.
-    pub(super) fn no_field(
-        &mut self,
-        id: Id,
-        name: &tree::Name,
-        given: &[&str],
-    ) -> Option<String> {
+    pub(super) fn no_field(&mut self, id: Id, name: &tree::Name, given: &[&str]) -> Option<String> {
         let names: Vec<String> = self.fields(id).iter().map(|it| it.name.clone()).collect();
         let left = names.iter().map(String::as_str);
         let left: Vec<&str> = left.filter(|it| !given.contains(it)).collect();

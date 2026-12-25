@@ -180,7 +180,9 @@ impl Renames<'_> {
         let is_it = |it: &Named| match alias {
             true => it.file == target.file && it.means == target.means,
             // What a plugin made from this has the same name there, and gets the new one too.
-            false => it.place == target.place || with.contains(&it.place) || self.follows(asked, it),
+            false => {
+                it.place == target.place || with.contains(&it.place) || self.follows(asked, it)
+            }
         };
         let mut edits: Vec<Edit> = vec![];
         for (at, named) in asked.names.iter().enumerate() {

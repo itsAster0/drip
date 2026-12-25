@@ -295,7 +295,10 @@ impl Reader<'_> {
             let fix = match other {
                 Some(other) if other.text == name => format!("write only `{name}`"),
                 Some(other) => {
-                    format!("write `let {} = {of}.{name}` on a line of its own", other.text)
+                    format!(
+                        "write `let {} = {of}.{name}` on a line of its own",
+                        other.text
+                    )
                 }
                 None => format!("write `let {{ .. }} = {of}.{name}` on a line of its own"),
             };
@@ -900,11 +903,17 @@ impl Reader<'_> {
         let text = |from: usize, to: usize| &self.source[from..to];
         let (before, after) = (
             text(of.span.start, of.span.end),
-            text(of.span.end, to.span.end).trim_start().trim_start_matches('?'),
+            text(of.span.end, to.span.end)
+                .trim_start()
+                .trim_start_matches('?'),
         );
         let sign = self.text(self.at);
         let fix = format!("write `if let x = {before} {{ x{after} {sign} .. }}`");
-        self.error_at(to.span, "What comes after `?.` can't be set, because it may not be there", &fix)
+        self.error_at(
+            to.span,
+            "What comes after `?.` can't be set, because it may not be there",
+            &fix,
+        )
     }
 
     /// `(a, name: b, id:)`. A line that ends with the `:` doesn't go on, so the short form never takes what is below it.
@@ -1057,7 +1066,11 @@ impl Reader<'_> {
             if r.kind() == Kind::Comma || super::closes(r.raw()) {
                 let span = r.word_span(colon);
                 let fix = format!("write only `{}`", name.text);
-                r.error_at(span, "A field that is named like its value has no `:`", &fix);
+                r.error_at(
+                    span,
+                    "A field that is named like its value has no `:`",
+                    &fix,
+                );
                 if let Some(error) = r.errors.last_mut() {
                     error.edit(span, "");
                 }
