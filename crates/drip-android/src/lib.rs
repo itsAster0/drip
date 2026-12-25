@@ -12,6 +12,9 @@
 //!
 //! Kotlin only has numbers and no addresses, so a wrong one does nothing. A panic or a mistake becomes an exception in Java.
 
+#[cfg(not(panic = "unwind"))]
+compile_error!("drip-android needs panic = \"unwind\" so panics cannot cross JNI");
+
 #[forbid(unsafe_code)]
 mod app;
 #[forbid(unsafe_code)]

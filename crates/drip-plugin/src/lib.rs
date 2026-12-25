@@ -3,6 +3,9 @@
 
 mod kinds;
 
+#[cfg(not(panic = "unwind"))]
+compile_error!("drip-plugin needs panic = \"unwind\" so catch_unwind can catch plugin panics");
+
 pub use drip_code::border::Value;
 pub use kinds::{Image, Kind, Map, Shared, Slots, wrong, zeros};
 use std::collections::BTreeMap;
