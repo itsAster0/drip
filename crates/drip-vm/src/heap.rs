@@ -21,6 +21,8 @@ mod tests;
 
 use crate::Arena;
 use crate::budget::SharedBudget;
+use crate::find::find;
+use crate::many::{LEAST, Scratch};
 use crate::space::{Block, Pool, Space, block_size};
 use drip_code::{Bug, Type};
 use std::alloc::Allocator;
@@ -126,6 +128,11 @@ pub struct Heap {
     pub phase: Phase,
     /// Items that this run may still copy because a list or map is shared.
     pub copies: u64,
+    /// So many rows of a loop go one by one before it tries many at a time.
+    pub wait: usize,
+    /// How many rows there have to be for that.
+    pub least: usize,
+    pub many: Option<Box<Scratch>>,
     budget: Budget,
     hasher: RandomState,
     /// Bytes that were there from the start.
@@ -745,6 +752,9 @@ impl Heap {
             epoch: 0,
             phase: Phase::Idle,
             copies: 0,
+            wait: 0,
+            least: LEAST,
+            many: None,
             budget,
             hasher: RandomState::new(),
             #[cfg(test)]
@@ -1163,7 +1173,7 @@ impl Heap {
     #[inline(never)]
     pub fn find_text(&self, text: u64, part: u64) -> i64 {
         let text = self.str(text);
-        match text.find(self.str(part)) {
+        match find(text, self.str(part)) {
             Some(at) => count_chars(&text.as_bytes()[..at]) as i64,
             None => -1,
         }
@@ -1412,6 +1422,13 @@ impl Heap {
         self.budget.grow_block(&mut to.items, 1)?;
         to.items.push(item);
         Ok(list)
+    }
+
+    /// How many items go into the list as they are, without a copy, a mark or a larger block. None when an item always needs one of these.
+    pub fn room(&self, list: u64) -> Option<usize> {
+        let list = &self.lists[list as usize];
+        let free = list.code == 0 || list.code == ROW && self.phase != Phase::Mark;
+        (free && !list.shared).then(|| list.items.capacity() - list.items.len())
     }
 
     /// Gives back the list to use from now on.

@@ -4,8 +4,10 @@ mod arena;
 mod budget;
 #[cfg(test)]
 mod dangers;
+mod find;
 mod heap;
 mod load;
+mod many;
 #[cfg(feature = "profile")]
 pub mod profile;
 mod run;
@@ -295,5 +297,11 @@ impl Vm {
     #[doc(hidden)]
     pub fn always_clean(&mut self, work: Option<usize>) {
         self.heap.always(work);
+    }
+
+    /// For tests: a loop takes many rows at a time from so many on, and with `None` always one by one.
+    #[doc(hidden)]
+    pub fn many_from(&mut self, least: Option<usize>) {
+        self.heap.least = least.unwrap_or(usize::MAX);
     }
 }
