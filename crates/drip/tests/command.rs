@@ -571,6 +571,33 @@ fn waiting_in_a_test_takes_no_time() {
 }
 
 /// A bug in an event of a test is shown with its line and what called it. An `else undo` outside of one says what to do.
+/// A phone draws after a press, so what comes to the screen then has begun when time goes on, also when the test doesn't look.
+#[test]
+fn what_a_press_brings_begins_before_time_goes_on() {
+    let text = "state turns = 0
+state is_open = false
+view Turns() { on every(1s) { turns += 1 } }
+screen Home() {
+  if is_open { Turns() }
+  button(\"Go\") { is_open = !is_open }
+}
+test \"a wait\" {
+  open(Home())
+  press(\"Go\")
+  wait(10s)
+  check(turns == 10)
+  press(\"Go\")
+  Clock.move(10s)
+  check(turns == 10)
+  press(\"Go\")
+  Clock.move(5s)
+  check(turns == 15)
+}
+";
+    let (_, code, text) = drip("turns", &[("app.drip", text)], &["test", "app.drip"]);
+    assert_eq!((code, &*text), (0, "passed: a wait\n1 test: 1 passed\n"));
+}
+
 #[test]
 fn events_of_a_test() {
     let text = r#"state n = 0

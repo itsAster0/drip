@@ -4,9 +4,9 @@
 
 use sky
 
-let UNIT = 20.4
-pub let HIGH = 410.0
-let GROUND = 180.0
+let UNIT = 18.4
+pub let HIGH = 370.0
+let GROUND = 162.0
 
 let STONE: Color = #EADFCB
 let ROAD: Color = #69708A
@@ -538,7 +538,7 @@ pub view Town() {
       move_down: over(6s, at => 4 * sky.wave(at), repeat: true)
     ) {
       canvas(width: .fill, height: HIGH) { w, h => ground(w) }
-      box(width: .fill, opacity: 0.2 * (1 - sky.light.night)) {
+      box(width: .fill, opacity: 0.2 * (1 - sky.light.night) * (1 - 0.8 * sky.cloud)) {
         canvas(width: .fill, height: HIGH) { w, h => shadows(w) }
       }
       if sky.light.night > 0 { Glow() }

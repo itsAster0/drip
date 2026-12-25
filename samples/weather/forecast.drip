@@ -1,0 +1,201 @@
+// The weather where the phone is, hour by hour. It comes from open-meteo.com, which needs no key.
+
+use http
+use json
+use place
+use sky
+
+needs Http("api.open-meteo.com")
+
+/// Without a yes to the location, the page shows the weather of the town that is drawn.
+let LISBON = place.Place { name: "Lisbon", latitude: 38.72, longitude: 0 - 9.14 }
+
+type Hours {
+  time: [int]
+  temperature_2m: [num]
+  apparent_temperature: [num]
+  precipitation_probability: [num]
+  wind_speed_10m: [num]
+  weather_code: [int]
+}
+type Days { sunrise: [int], sunset: [int] }
+type Answer { hourly: Hours, daily: Days }
+
+/// Each list has one value for each hour, from `start` on: midnight at the place, yesterday. Times are seconds since 1970.
+pub type Report {
+  place: text
+  mine: bool
+  start: int
+  warm: [num]
+  feels: [num]
+  wet: [num]
+  wind: [num]
+  codes: [int]
+  rises: [int]
+  sets: [int]
+}
+
+/// The user wants no location here.
+pub saved refused = false
+pub saved source weather: Report? = load() fresh for 30m keep for 2d
+
+/// What there is before the first answer.
+let NONE = Report {
+  place: "Weather",
+  mine: true,
+  start: 0,
+  warm: [],
+  feels: [],
+  wet: [],
+  wind: [],
+  codes: [1],
+  rises: [],
+  sets: []
+}
+
+pub fn report() -> Report { weather.value ?? NONE }
+
+/// The page shows a day from 5 to 5. This says which one of the report.
+pub state day = 1
+
+fn own_place() -> place.Place? {
+  let at = Location.here() else err {
+    if err == .Denied { refused = true }
+    return nil
+  }
+  return at
+}
+
+fn load() -> Report! {
+  let own = if refused { nil } else { own_place() }
+  let mine = own != nil
+  let at = own ?? LISBON
+  let page = Http.get(
+    "/v1/forecast?latitude={at.latitude}&longitude={at.longitude}&hourly=temperature_2m,apparent_temperature,precipitation_probability,wind_speed_10m,weather_code&daily=sunrise,sunset&timezone=auto&timeformat=unixtime&past_days=1&forecast_days=3"
+  ) else fail
+  if page.status != 200 { fail("The weather service answered {page.status}") }
+  let all: Answer = json.decode(page.body) else { fail("The weather service sent something else") }
+  let hours = all.hourly
+  if hours.time.len < 48 || all.daily.sunrise.len < 2 || all.daily.sunset.len < 2 {
+    fail("The weather service sent too little")
+  }
+  return Report {
+    place: if at.name.len > 0 { at.name } else { "Your place" }
+    mine
+    start: hours.time[0]
+    warm: hours.temperature_2m
+    feels: hours.apparent_temperature
+    wet: hours.precipitation_probability
+    wind: hours.wind_speed_10m
+    codes: hours.weather_code
+    rises: all.daily.sunrise
+    sets: all.daily.sunset
+  }
+}
+
+/// Asks for the location again, in Android's settings when it doesn't ask any more.
+pub fn use_mine() {
+  if Permission.state(Location.here) == .Blocked { Permission.open_settings() }
+  refused = false
+  weather.refresh()
+}
+
+/// The time at the place, in minutes of the day that the page shows. It also picks that day.
+pub fn minute_now() -> num {
+  let now = Clock.now()
+  let all = if let one = weather.value {
+    (now - (Clock.epoch() + one.start * 1s)) / 1m
+  } else {
+    1440 + now.time_of_day(in: Clock.zone()) / 1m
+  }
+  // A phone whose clock is wrong can be outside of the report.
+  day = max(0, min(2, floor((all - 300) / 1440)))
+  return max(300.0, min(1739.0, all - day * 1440))
+}
+
+fn between(list: [num], minute: num, or: num) -> num {
+  if list.len == 0 { return or }
+  let at = max(0.0, min(list.len - 1.0, day * 24 + minute / 60))
+  let hour = floor(at)
+  let next = min(list.len - 1, hour + 1)
+  return list[hour] + (list[next] - list[hour]) * (at - hour)
+}
+
+pub fn warm(at: num) -> num { between(report().warm, at, 20) }
+pub fn feels(at: num) -> num { between(report().feels, at, 20) }
+pub fn wet(at: num) -> num { between(report().wet, at, 0) }
+pub fn wind(at: num) -> num { between(report().wind, at, 0) }
+
+/// What the numbers of the service mean for the picture. Each goes from 0 to 1.
+pub type Air { cloud: num, rain: num, snow: num, fog: num, storm: num }
+
+fn air_of(code: int) -> Air {
+  let cloud = if code == 0 { 0 }
+    else if code == 1 { 0.15 }
+    else if code == 2 { 0.45 }
+    else if code < 58 { 0.88 }
+    else { 1 }
+  let rain = if code < 51 || code > 70 && code < 80 || code > 84 && code < 95 { 0 }
+    else if code < 58 { 0.35 }
+    else if code == 61 || code == 80 { 0.55 }
+    else { 1 }
+  let snow = if code >= 71 && code <= 77 || code == 85 || code == 86 {
+    if code == 71 || code == 85 { 0.55 } else { 1 }
+  } else {
+    0
+  }
+  return Air {
+    cloud,
+    rain,
+    snow,
+    fog: if code == 45 || code == 48 { 1 } else { 0 },
+    storm: if code >= 95 { 1 } else { 0 }
+  }
+}
+
+/// It goes over from one hour to the next.
+pub fn air(minute: num) -> Air {
+  let codes = report().codes
+  let at = max(0.0, min(codes.len - 1.0, day * 24 + minute / 60))
+  let hour = floor(at)
+  let one = air_of(codes[hour])
+  let two = air_of(codes[min(codes.len - 1, hour + 1)])
+  let share = at - hour
+  return Air {
+    cloud: one.cloud + (two.cloud - one.cloud) * share
+    rain: one.rain + (two.rain - one.rain) * share
+    snow: one.snow + (two.snow - one.snow) * share
+    fog: one.fog + (two.fog - one.fog) * share
+    storm: one.storm + (two.storm - one.storm) * share
+  }
+}
+
+fn sun_at(times: [int], or: num, from: num, to: num) -> num {
+  let one = weather.value else { return or }
+  let time = times.get(day) ?? 0
+  return max(from, min(to, (time - one.start) / 60 - day * 1440))
+}
+
+type Sun { rise: num, set: num }
+
+fn sun() -> Sun {
+  let rise = sun_at(report().rises, 390, 310, 690)
+  return Sun { rise, set: sun_at(report().sets, 1110, 750, 1700) }
+}
+
+/// The picture is painted for a sun that comes at 6:30 and goes at 18:30. This says which of its minutes belongs to one of the real day.
+pub fn painted_minute(minute: num) -> num {
+  let sun = sun()
+  if minute < sun.rise { return 300 + (minute - 300) / (sun.rise - 300) * 90 }
+  if minute < sun.set { return 390 + (minute - sun.rise) / (sun.set - sun.rise) * 720 }
+  return 1110 + (minute - sun.set) / (1740 - sun.set) * 630
+}
+
+/// How high the line of the day is, from about -1 to 1. A long day is higher than a short night is low, so the line has no corner at the
+/// horizon.
+pub fn height(minute: num) -> num {
+  let sun = sun()
+  let day = sun.set - sun.rise
+  let up = sky.wave((painted_minute(minute) - 390) / 1440)
+  return up * (if up >= 0 { day } else { 1440 - day }) / 720
+}
