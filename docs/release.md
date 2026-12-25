@@ -435,7 +435,21 @@ A [recording](replay.md) ends at `restart`, because the next release begins its 
 
 ### What it costs
 
-FIRSTSCREEN
+Measured on 25 December 2026 with the release build on the emulator, 40 cold starts of each in a random order. All had a look that was due, and the server
+had no update. The time runs from the window's event until the first screen is there:
+
+| | Median | 90% under |
+|---|---|---|
+| Before, an app without a word about updates | 549 ms | 753 ms |
+| Now, the same app | 573 ms | 723 ms |
+| Now, with a bar, `check` and `restart` | 549 ms | 684 ms |
+| The same with `after: 0ms` | 538 ms | 778 ms |
+
+- **No difference shows, but the emulator is noisy.** From start to start the time changes by more than 100 ms. So this only rules out a difference of about
+  90 ms and more, not a small one. A phone has to show that.
+- What is new on the engine's thread at the start took 0.04 ms in the middle, and 9 of 10 times less than 0.13 ms.
+- **`after: 0ms` stays**, because nobody can feel what was measured. It isn't the default: then the look always ended before the first screen, so on a slow
+  phone it would compete with what the app itself fetches.
 
 ## Still open
 
