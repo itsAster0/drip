@@ -81,6 +81,8 @@ const TOAST: i64 = 4_000;
 /// The most views at once, and the most inside each other. One that draws itself would never end.
 const MOST_VIEWS: usize = 20_000;
 const DEEPEST: u16 = 100;
+/// The most lines that all of them can tell, so that a phone has room for the parts. What a view tells after that is left out.
+const MOST_LINES: usize = 100_000;
 
 /// A view keeps so many cells of one column before it keeps the column.
 const MOST_CELLS: usize = 64;
@@ -407,6 +409,10 @@ pub struct Views {
     pub(super) hidden: bool,
     all: Vec<Option<View>>,
     free: Vec<u32>,
+    /// How many lines all views told together, and how many the one that is drawn may tell.
+    lines: usize,
+    pub(super) room: usize,
+    /// One in the row of another list comes after that, also when many are gone.
     lists: Vec<Option<Rows>>,
     ons: Vec<Option<On>>,
     free_ons: Vec<u32>,
@@ -508,6 +514,8 @@ impl Views {
             set: None,
             all: Vec::new(),
             free: Vec::new(),
+            lines: 0,
+            room: MOST_LINES,
             lists: Vec::new(),
             ons: Vec::new(),
             free_ons: Vec::new(),
@@ -564,6 +572,11 @@ impl Views {
             open: Vec::new(),
             gone: Vec::new(),
         }
+    }
+
+    /// How many places there are for lists, for a test: those that are gone don't stay.
+    pub fn lists(&self) -> usize {
+        self.lists.len()
     }
 
     /// The node around this one.
@@ -800,6 +813,33 @@ impl Views {
 
     fn view_mut(&mut self, v: u32) -> &mut View {
         self.all[v as usize].as_mut().expect("a view that is there")
+    }
+
+    /// Takes out the places of lists that are gone, when those are most of them. The others stay in their order.
+    fn close_up(&mut self) {
+        let there = self.lists.iter().flatten().count();
+        if self.lists.len() < 16 + 2 * there {
+            return;
+        }
+        let mut owners: Vec<u32> = self.lists.iter().flatten().map(|it| it.owner).collect();
+        owners.sort_unstable();
+        owners.dedup();
+        let mut next = 0;
+        let mut places = vec![NONE; self.lists.len()];
+        for (place, list) in places.iter_mut().zip(&self.lists) {
+            if list.is_some() {
+                *place = next;
+                next += 1;
+            }
+        }
+        for v in owners {
+            for part in &mut self.view_mut(v).parts {
+                if part.means == Means::List && part.of != NONE {
+                    part.of = places[part.of as usize];
+                }
+            }
+        }
+        self.lists.retain(Option::is_some);
     }
 
     fn rows(&self, list: u32) -> &Rows {
