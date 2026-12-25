@@ -2,9 +2,10 @@
 //! through that asks for something nobody there can do.
 
 use crate::release::{Kept, Result, at, folder_of, one, read, say};
+use crate::targets;
 use drip_engine::release::{List, file_path, sha256};
-use drip_release::{Manifest, mark};
-use std::collections::BTreeSet;
+use drip_release::{Manifest, Plugin, mark};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// `files` are the finished native code: each `libdrip.so`, and each `classes.dex`.
@@ -84,6 +85,24 @@ fn compare(project: &Path, manifest_path: &Path, files: &[&String]) -> Result<St
     }
     // Each library is for another kind of phone. Of the classes, only one file has it.
     others.retain(|(at, _)| *at == 0 || !seen[1]);
+    // The scripts inside use every plugin of the build, so a library for a processor on which one of them doesn't run has no place here.
+    let plugins = native_plugins(project, &build.app.native)?;
+    for path in files.iter().map(Path::new) {
+        let abi = path.parent().and_then(Path::file_name);
+        let target = abi.and_then(|abi| targets::of_folder(abi.to_str()?));
+        let Some(target) = target.filter(|_| path.extension().is_some_and(|it| it == "so")) else {
+            continue;
+        };
+        for (name, _) in plugins.iter().filter(|it| !it.1.runs_on(target)) {
+            problems.extend(wrong(
+                path,
+                &format!(
+                    "it's for `{}`, and the plugin `{name}` of build {} doesn't run there",
+                    target, build.number
+                ),
+            ));
+        }
+    }
     for (_, path) in &others {
         problems.extend(wrong(
             path,
@@ -112,4 +131,21 @@ fn compare(project: &Path, manifest_path: &Path, files: &[&String]) -> Result<St
         list.permissions.len(),
         list.number
     ))
+}
+
+/// Reads `plugin.drip` for each native plugin named by this build (excluding `engine`).
+fn native_plugins(
+    project: &Path,
+    native: &BTreeMap<String, drip_engine::release::Name>,
+) -> Result<BTreeMap<String, Plugin>> {
+    let mut out = BTreeMap::new();
+    for name in native.keys() {
+        if name == "engine" {
+            continue;
+        }
+        let native_dir = project.join("plugins").join(name).join("native");
+        let (_, plugin) = crate::needs::read(&native_dir).map_err(one)?;
+        out.insert(name.clone(), plugin);
+    }
+    Ok(out)
 }

@@ -4,7 +4,7 @@ use crate::app::{App, load};
 use crate::costs;
 use crate::count;
 use crate::live::{self, MadeUp, Outcome, Time};
-use crate::native::{can, unanswered};
+use crate::native::unanswered;
 use crate::needs;
 use crate::seen;
 use drip_code::Bug;
@@ -12,7 +12,6 @@ use drip_compiler::typed::{self, DeclKind, Id};
 use drip_compiler::{Built, Error, Lines, Looked, Spot, Why, build_for, build_to_run, show_place};
 use drip_engine::window::{Seen, Want};
 use drip_vm::{Failure, Limits};
-use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 /// Enough for a test that works hard for about a second. A script that never ends stops here.
@@ -171,33 +170,6 @@ pub fn built_for_phone<'t>(
         }
     }
     good.then_some(built)
-}
-
-/// `drip build app.drip out/app`: the module that a phone runs, for trying the app. Next to it is a file for `drip bug`, which stays on
-/// this computer because the sources are in it.
-pub fn build(file: &String, to: &str) -> bool {
-    let Some(app) = &only(file) else {
-        return false;
-    };
-    let Some((typed, main)) = typed_for_phone(app) else {
-        return false;
-    };
-    let has = |of, part| can(&typed, of, part);
-    let Some(built) = built_for_phone(app, &typed, main, &has) else {
-        return false;
-    };
-    let module = drip_code::encode(&built.module);
-    let lines = built.lines(&app.shown()).encode();
-    let to = Path::new(to);
-    let folder = to.parent().unwrap_or(Path::new(""));
-    let written = std::fs::create_dir_all(folder)
-        .and_then(|()| std::fs::write(to, &module))
-        .and_then(|()| std::fs::write(to.with_added_extension("lines"), lines));
-    match &written {
-        Ok(()) => println!("{}: {}", to.display(), count(module.len(), "byte")),
-        Err(error) => eprintln!("{}: {error}", to.display()),
-    }
-    written.is_ok()
 }
 
 /// `drip run app.drip`: calls its `main` and prints what that gives.

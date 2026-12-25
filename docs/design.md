@@ -277,6 +277,8 @@ android {
 }
 ```
 
+A line `targets: android-arm64` says that the plugin doesn't run on the [other targets](spec.md#targets).
+
 `up_to` is the last version of Android that wants it. The line for the manifest has the same as `android:maxSdkVersion`, and newer phones ask the user nothing.
 
 `drip release` puts together what the app's scripts really use, and compares it with the finished `AndroidManifest.xml`, after

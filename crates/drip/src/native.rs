@@ -332,7 +332,7 @@ pub fn unanswered(app: &app::App, typed: &App, built: &Built) -> Vec<String> {
         .into_iter()
         .filter_map(|ask| Some((ask.of?, ask.place)));
     let mut all = vec![];
-    for ((effect, part), place) in asks.chain(built.events()) {
+    for ((effect, part), place) in asks.chain(built.events()).chain(built.screen_needs()) {
         if is_answered(typed, effect) {
             continue;
         }

@@ -469,6 +469,8 @@ pub struct Function {
     pub result: Type,
     /// The first locals are the inputs.
     pub body: Option<Body>,
+    /// For a screen: `needs Camera.scan`, checked per target during builds.
+    pub needs: Option<(Id, Option<usize>, Span)>,
     /// What it does itself. What it does with the functions it gets is up to each call.
     pub does: Does,
 }

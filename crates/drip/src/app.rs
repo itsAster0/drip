@@ -2,7 +2,7 @@
 
 use drip_compiler::{
     Checked, Error, IN_TEXTS, Source, Texts, Written, brings_effect, cannot_run, check_and_make,
-    ignored, read_once, translate,
+    ignored, read_once, targets, translate,
     tree::{self, ItemKind},
     typed,
 };
@@ -43,6 +43,8 @@ pub struct App {
     pub texts: Vec<File>,
     /// The warnings that a file of the app or `app.drip` turns off.
     pub ignored: Vec<String>,
+    /// What a file of the app or `app.drip` lists after `targets`.
+    pub targets: Vec<String>,
     /// What the check had made for types, which counts as files after the others.
     pub made: OnceCell<Vec<Written>>,
 }
@@ -122,13 +124,15 @@ impl App {
     }
 
     /// `app.drip` counts also when no file uses it. It isn't checked then.
-    fn add_ignored(&mut self, folder: &Path, open: &Open) {
+    fn add_settings(&mut self, folder: &Path, open: &Open) {
         let own = self.files.iter().filter(|it| !it.plugin);
-        self.ignored = own.flat_map(|it| ignored(&it.text)).collect();
+        self.ignored = own.clone().flat_map(|it| ignored(&it.text)).collect();
+        self.targets = own.flat_map(|it| targets(&it.text)).collect();
         if !self.files.iter().any(|it| it.name == "app")
             && let Ok(text) = text_of(&folder.join("app.drip"), open)
         {
             self.ignored.extend(ignored(&text));
+            self.targets.extend(targets(&text));
         }
     }
 
@@ -330,7 +334,7 @@ pub fn load_open(paths: &[PathBuf], open: &Open) -> (Vec<App>, Vec<String>) {
         app.given = app.files.len();
         problems.extend(app.add_reached(folder, open).err());
         problems.extend(app.add_texts(folder, open).err());
-        app.add_ignored(folder, open);
+        app.add_settings(folder, open);
     }
     let apps = apps.into_values().filter(|app| !app.files.is_empty());
     (apps.collect(), problems)

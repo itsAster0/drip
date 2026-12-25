@@ -1,5 +1,7 @@
 #!/bin/sh
-# Builds the library in Rust for phones and for the emulator, as small as it gets, into out/lib. Needs the Android NDK.
+# Builds the library in Rust, as small as it gets, into out/lib. Needs the Android NDK.
+#   tools/android-library                  for phones and for the emulator
+#   tools/android-library android-x86      only for these targets
 # EDITS=1 is for developing: the app also takes edits while it runs. Never for the store.
 set -eu
 cd "$(dirname "$0")/.."
@@ -17,25 +19,36 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tools/aarch64-linux-android$m
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$tools/x86_64-linux-android$min-clang"
 
 build() {
-  arch=$1
-  target=${arch%:*}-linux-android
-  folder=out/lib/${arch#*:}
+  target=${1%:*}-linux-android
+  abi=${1#*:}
+  folder=out/lib/$abi
   "$tools/$target$min-clang" -Wall -Werror -fsyntax-only crates/drip-android/src/jni.c
-  # A folder for each, so that the two don't wait for each other.
-  CARGO_TARGET_DIR="$CARGO_TARGET_DIR/${arch#*:}" cargo rustc --release --quiet -p drip-android --lib --crate-type cdylib ${EDITS:+--features edits} --target "$target"
+  # A folder for each, so that they don't wait for each other.
+  CARGO_TARGET_DIR="$CARGO_TARGET_DIR/$abi" cargo rustc --release --quiet -p drip-android --lib --crate-type cdylib ${EDITS:+--features edits} --target "$target"
   mkdir -p "$folder"
-  cp "$CARGO_TARGET_DIR/${arch#*:}/$target/release/libdrip.so" "$folder/"
+  cp "$CARGO_TARGET_DIR/$abi/$target/release/libdrip.so" "$folder/"
   # The border and nothing else.
   names=$("$tools/llvm-nm" -D --defined-only --format=just-symbols "$folder/libdrip.so" | sort | tr '\n' ' ')
   [ "$names" = "Java_drip_engine_Engine_close Java_drip_engine_Engine_open Java_drip_engine_Engine_run Java_drip_engine_Engine_send Java_drip_engine_Engine_tell Java_drip_engine_Updates_came Java_drip_engine_Updates_look Java_drip_engine_Updates_piece " ] ||
     { echo "The library shows other names: $names"; exit 1; }
 }
 
-build aarch64:arm64-v8a &
-arm=$!
-build x86_64:x86_64
-wait $arm
+[ $# -gt 0 ] || set -- android-arm64 android-x86
+all=
+for target; do
+  case $target in
+    android-arm64) all="$all aarch64:arm64-v8a" ;;
+    android-x86) all="$all x86_64:x86_64" ;;
+    *) echo "The target \`$target\` can't be built. There are android-arm64 and android-x86"; exit 1 ;;
+  esac
+done
+# An app gets everything that is in there.
+rm -rf out/lib
+builds=
+for one in $all; do build "$one" & builds="$builds $!"; done
+for one in $builds; do wait "$one"; done
 wc -c out/lib/*/libdrip.so
+[ -d out/lib/x86_64 ] || exit 0
 # The flags of .cargo/config.toml give the interpreter about 200 more jumps to a place that is only known then: 834 instead of 608.
 jumps=$("$tools/llvm-objdump" -d --no-show-raw-insn out/lib/x86_64/libdrip.so | grep -cE 'jmpq?[[:space:]]+\*')
 [ "$jumps" -ge 720 ] || { echo "The library has only $jumps jumps. The flags of .cargo/config.toml got lost."; exit 1; }

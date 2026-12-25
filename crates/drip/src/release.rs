@@ -8,6 +8,7 @@ use crate::lists::{
 use crate::native;
 use crate::needs::{self, Needs, parts_of};
 use crate::run::{checked, main_of};
+use crate::targets;
 use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::native::phones;
 use drip_compiler::typed::{App, From, Id};
@@ -120,6 +121,7 @@ fn make(
     // It has shown the mistakes.
     let mut typed = checked(app).ok_or(vec![])?;
     typed.asks_user = needs::asked(app, &typed)?;
+    targets::one_release(app)?;
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let scripts = Scripts::new(app, &typed, &manifest)?;
@@ -458,6 +460,13 @@ impl<'a> Scripts<'a> {
             }
             list.hosts.extend(ask.hosts);
             uses.push((part, ask.place));
+        }
+        for (part, place) in built.screen_needs() {
+            if !has(part.0, part.1) {
+                lost.push(self.lacks(part, place, who));
+                continue;
+            }
+            uses.push((part, place));
         }
         let mut all = vec![];
         for (view, place) in built.phones() {
