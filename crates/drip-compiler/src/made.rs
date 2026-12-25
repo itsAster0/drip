@@ -10,7 +10,9 @@
 
 use crate::build::{Built, build_let, build_to_run};
 use crate::check::walk::{Part, each_expr};
-use crate::check::{Ask, Checked, LANGUAGE, Of, Seen, Source, Written, check_with, names_to_make};
+use crate::check::{
+    Ask, Checked, LANGUAGE, Of, Seen, Source, Written, check_made, check_with, names_to_make,
+};
 use crate::error::{Error, Note, Span};
 use crate::ir::Place;
 use crate::memo::{self, read_once};
@@ -180,18 +182,70 @@ fn one_round(
         if let Some(at) = endless {
             errors.push(never_ends(&wants[at], &roots[at], app));
         } else {
+            let prev = written.len();
             let (new, wrong) = make(app, sources, written, &wants, &roots, run);
             asked.extend(roots);
             written.extend(new);
             if wrong.is_empty() {
-                return None;
+                errors = more_made(sources, written, asked, prev, run);
+                if errors.is_empty() {
+                    return None;
+                }
+            } else {
+                errors = wrong;
             }
-            errors = wrong;
         }
     } else if let Some(app) = &mut checked.app {
         errors = work_out(app, run);
     }
     Some(errors)
+}
+
+/// Discovers and generates further rounds of `made by` bodies without re-checking every file of the app on each round.
+fn more_made(
+    sources: &[Source],
+    written: &mut Vec<Written>,
+    asked: &mut Vec<Asked>,
+    mut prev: usize,
+    run: Runs,
+) -> Vec<Error> {
+    loop {
+        let Some(mut app) = check_made(sources, written, prev) else {
+            return vec![];
+        };
+        app.exact = exact(&app);
+        let known: HashMap<&str, usize> = written
+            .iter()
+            .enumerate()
+            .map(|(at, it)| (&*it.name, sources.len() + at))
+            .collect();
+        let (_, wants) = wanted_from(&app, &known, sources.len() + prev);
+        if wants.is_empty() {
+            return vec![];
+        }
+        let roots: Vec<Asked> = wants
+            .iter()
+            .map(|want| match want.file.checked_sub(sources.len()) {
+                Some(at) if at < asked.len() => asked[at].clone(),
+                _ => Asked::by(want),
+            })
+            .collect();
+        let endless = wants.iter().position(|it| {
+            it.types
+                .iter()
+                .any(|it| matches!(it, Of::Type(ty) if has_many_parts(ty)))
+        });
+        if let Some(at) = endless {
+            return vec![never_ends(&wants[at], &roots[at], &app)];
+        }
+        prev = written.len();
+        let (new, wrong) = make(&app, sources, written, &wants, &roots, run);
+        asked.extend(roots);
+        written.extend(new);
+        if !wrong.is_empty() {
+            return wrong;
+        }
+    }
 }
 
 /// A mistake in what was made says what it was made for.
@@ -437,10 +491,20 @@ type Made = HashMap<(Id, Vec<Type>), Id>;
 
 /// What was made for each function and its types, and what is missing. `known` are the files with what was made, by their names.
 fn wanted(app: &App, known: &HashMap<&str, usize>) -> (Made, Vec<Want>) {
+    wanted_from(app, known, 0)
+}
+
+/// Same as [`wanted`], starting only from declarations in files at or after `from_file`.
+fn wanted_from(app: &App, known: &HashMap<&str, usize>, from_file: usize) -> (Made, Vec<Want>) {
     let (mut made, mut wants) = (HashMap::new(), vec![]);
     let own = app.decls.iter().enumerate();
     let own: HashMap<usize, Id> = own.map(|(id, decl)| (decl.file, id)).collect();
-    let all = (0..app.decls.len()).filter(|id| !app.exact.contains(id));
+    let all = (0..app.decls.len()).filter(|&id| {
+        let file = app.decls[id].file;
+        file >= from_file
+            && (from_file == 0 || file + 1 < app.files.len())
+            && !app.exact.contains(&id)
+    });
     let mut left: VecDeque<(Id, Vec<Type>)> = all.map(|id| (id, vec![])).collect();
     let mut seen: HashSet<(Id, Vec<Type>)> = HashSet::new();
     let mut versions: HashMap<Id, usize> = HashMap::new();

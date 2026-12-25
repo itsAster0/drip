@@ -349,6 +349,50 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
     }
 }
 
+/// Checks only newly written `made by` bodies (plus record/screen defaults and generic functions) so intermediate `made by` rounds
+/// don't re-check every file of the app. Returns `None` when any new written file has an error, so the caller runs a full check.
+pub(crate) fn check_made(
+    sources: &[Source],
+    written: &[Written],
+    from_written: usize,
+) -> Option<App> {
+    let (trees, errors) = read_with(sources, written);
+    let new_start = sources.len() + from_written;
+    if errors.iter().any(|e| !e.warning && e.file >= new_start) {
+        return None;
+    }
+    let mut checker = Checker::new(sources, written, &trees);
+    checker.names();
+    for id in 0..checker.decls.len() {
+        if matches!(
+            checker.nodes[id],
+            Node::Let(_) | Node::State(_) | Node::Source(_) | Node::Word(_)
+        ) {
+            checker.value_type(id);
+        }
+    }
+    let language = checker.language;
+    for id in 0..checker.decls.len() {
+        let file = checker.decls[id].file;
+        let in_new = (new_start..language).contains(&file);
+        match checker.nodes[id] {
+            _ if in_new => checker.body(id),
+            Node::Record(_) => checker.body(id),
+            Node::Screen(it) => checker.screen_defaults(id, it),
+            Node::Fn(it) if !it.generics.is_empty() => checker.body(id),
+            _ => {}
+        }
+    }
+    if checker
+        .errors
+        .iter()
+        .any(|e| !e.warning && (new_start..language).contains(&e.file))
+    {
+        return None;
+    }
+    Some(checker.into_app())
+}
+
 /// What still has to be made for a `use form.of(Outing) as outing`, and an app that has only what this follows from: the types of
 /// declarations and the first values of fields. That takes a small part of a whole check.
 pub(crate) fn names_to_make(sources: &[Source], written: &[Written]) -> Option<(App, Vec<Ask>)> {
