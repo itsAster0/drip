@@ -69,6 +69,8 @@ pub(crate) const ANSWER: &str =
     "Says what a function of an effect, or a source, gives in this test";
 pub(crate) const AFTER: &str = "How long the answer takes, on the clock of the test";
 pub(crate) const CALLS: &str = "How often this was called in this test";
+pub(crate) const HAPPEN: &str =
+    "Makes the event of an effect happen in this test, as when a plugin sends it";
 pub(crate) const ON_OPEN: &str = "Happens once, when this is shown for the first time";
 
 pub(crate) fn about_ability(name: &str) -> &'static str {

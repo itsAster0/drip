@@ -51,8 +51,9 @@ pub enum ShapeKind {
   Map(key: text, of: text)
   Maybe(of: text)
   Private(of: text)
-  /// Only in `use links.to(Course) as course_link`, because it's no type. `answer` is the type that `ask` gives, or `nil`.
-  Screen(inputs: [ShapeField], answer: text)
+  /// Only in `use links.to(Course) as course_link`, because it's no type. `answer` is the type that `ask` gives, or `nil`. `scope` is
+  /// what comes after `in`, such as `app.Account`.
+  Screen(inputs: [ShapeField], answer: text, scope: text?)
   /// A function, a view or something that the engine owns
   Other
 }
@@ -549,7 +550,7 @@ fn language_code(written: text) -> int {
 }
 // The phone says which of these fits best. With a `pick` it keeps that one from now on. A test has no phone, so it gets an empty list.
 // What it says after that is how it writes numbers and dates in this language, as in `phone_table` below.
-effect Phone { language(pick: text, of: [text]) -> [text]  zone() -> [int] }
+effect Phone { language(pick: text, of: [text]) -> [text]  zone() -> [int]  has_screen() -> bool }
 fn language_hear(pick: text) {
   let said = Phone.language(pick, language_all())
   let best = said.get(0) else { return }
@@ -1076,6 +1077,9 @@ pub effect Clock {
   now() -> time
   /// Only for tests: moves the time on. Everything that is due until then happens.
   move(by: duration) -> nil
+  /// Only for the stand-in of a plugin that wakes the app: at this moment the test runs what a word made, such as `Sync.name`. A new moment
+  /// takes the place of the one before, and `nil` takes it away. One that fails is tried again after 30 seconds, then after twice as long.
+  wake(word: text, at: time?)
 }
 pub effect Random {
   /// From `from` to before `to`, as in `for i in from..to`.
@@ -1109,6 +1113,8 @@ fn permission_for(of: text, name: text) -> nil! {
 single fn permission_from_user(of: text, name: text) -> nil! {
   let before = Permission.state(of)
   if before == .Allowed { return }
+  // A job runs while the app is closed. Nobody would see a question there, or the screen that explains it.
+  if !Phone.has_screen() { fail(.Denied) }
   if !Reason.explain(Want { name, blocked: before == .Blocked }) { fail(.Denied) }
   // The user may have been in the settings.
   if Permission.state(of) != .Allowed && !Permission.ask(of) { fail(.Denied) }

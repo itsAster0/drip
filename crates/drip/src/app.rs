@@ -172,7 +172,7 @@ impl App {
             };
             let read = read_once(&text);
             let mut items = read.file.items.iter();
-            if items.any(|item| matches!(item.kind, ItemKind::Answer { .. })) {
+            if items.any(|item| matches!(item.kind, ItemKind::Answer { test: false, .. })) {
                 self.add(&path, true, open)?;
                 let picks = folder.join("app.drip");
                 if is_there(&picks, open) {

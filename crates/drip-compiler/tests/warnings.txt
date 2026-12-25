@@ -98,7 +98,7 @@ app:10:3: warning careful/9: Chart<>(height num 20)
 app:12:5: warning careful/9: Shake<>(far int 3)
   12 |     careful.Shake(3)
      |     ^^^^^^^^^^^^^^^^
-app:16:1: warning careful/9: job<>(name text Sync, every 7200000ms, run ?)
+app:16:1: warning careful/9: job<>(name text app.Sync, every 7200000ms, run ?)
   16 | job Sync(every: 2h) { log("a") }
      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

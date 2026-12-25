@@ -83,17 +83,38 @@ impl<'t> Lower<'t> {
         let fields = self.word_fields(decl).map_or(&[][..], |it| it.2);
         for (at, field) in fields.iter().enumerate() {
             // A private value stays inside the scripts.
-            let plain = matches!(
-                field.ty,
-                Type::Int | Type::Num | Type::Bool | Type::Text | Type::Duration
-            );
-            if plain && let Some((_, slots)) = self.word_field(decl, at) {
-                let mut from = vec![self.text_of(&field.name)];
-                from.extend(slots);
-                self.tell("word.field", from, vec![]);
+            let plain = |ty: &Type| {
+                matches!(
+                    ty,
+                    Type::Int | Type::Num | Type::Bool | Type::Text | Type::Duration
+                )
+            };
+            let maybe = matches!(&field.ty, Type::Maybe(of) if plain(of));
+            if !maybe && !plain(&field.ty) {
+                continue;
+            }
+            let Some((ty, slots)) = self.word_field(decl, at) else {
+                continue;
+            };
+            if maybe {
+                // Nobody hears of a `nil`.
+                let (there, done) = (self.block(), self.block());
+                let slots = self.is_there(&slots, &ty, there, done);
+                self.begin(there);
+                self.tell_field(&field.name, slots);
+                self.jump(done);
+                self.begin(done);
+            } else {
+                self.tell_field(&field.name, slots);
             }
         }
         self.give(vec![]);
+    }
+
+    fn tell_field(&mut self, name: &str, slots: Vec<Slot>) {
+        let mut from = vec![self.text_of(name)];
+        from.extend(slots);
+        self.tell("word.field", from, vec![]);
     }
 
     /// Runs the function, and says how it ended to whoever asked for it: a message when it failed.

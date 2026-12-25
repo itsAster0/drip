@@ -195,6 +195,14 @@ impl App {
         self.doer(effect)?.parts.get(part).copied()
     }
 
+    /// The function that does it in a test that gives no answer itself.
+    pub fn stand_in(&self, effect: Id, part: usize) -> Option<Id> {
+        self.decls.iter().find_map(|decl| match &decl.kind {
+            DeclKind::StandIn { effect: of, parts } if *of == effect => parts[part],
+            _ => None,
+        })
+    }
+
     /// What the module calls a part of an effect, without the addresses that it may reach.
     pub fn effect_name(&self, effect: Id, part: usize) -> String {
         match &self.decls[effect].kind {
@@ -217,6 +225,8 @@ pub enum From {
 pub struct File {
     pub name: String,
     pub from: From,
+    /// The file that says what this one needs. It's another one for what was made for a type: the plugin that made it.
+    pub home: usize,
 }
 
 pub struct Decl {
@@ -320,6 +330,11 @@ pub enum DeclKind {
         with: usize,
         /// A function for each one of the effect, in its order. None when native code does it.
         parts: Vec<Id>,
+    },
+    /// `test answer Jobs { .. }`: what a test gets that says nothing itself, for each part of the effect. An event has none.
+    StandIn {
+        effect: Id,
+        parts: Vec<Option<Id>>,
     },
 }
 
@@ -834,6 +849,8 @@ pub enum Target {
     Answer,
     /// `calls(what)`
     Calls,
+    /// `happen(Push.opened, note)`: an effect, one of its events, and what comes with it.
+    Happen(Id, usize),
     /// `back()` or `back(answer)`
     Back,
 }

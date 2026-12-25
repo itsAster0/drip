@@ -366,6 +366,7 @@ impl<'a> Checker<'a> {
             Node::Word(it) => self.word(id, it),
             Node::Needs(it) => self.needs(id, it),
             Node::Answer(effect, with, parts) => self.answer_with(id, effect, with, parts),
+            Node::StandIn(effect, parts) => self.stand_in(id, effect, parts),
             Node::New(_) | Node::Enum(_) => {}
         }
     }
@@ -456,6 +457,14 @@ impl<'a> Checker<'a> {
                 );
                 return;
             }
+        }
+    }
+
+    /// The same for one in a screen or a view.
+    fn can_be_saved_here(&mut self, name: &str, ty: &Type, span: Span) {
+        match self.ctx.owner {
+            Some(owner) => self.can_be_saved_there(owner, name, ty, span),
+            None => self.can_be_saved(name, ty, span),
         }
     }
 
@@ -829,6 +838,11 @@ impl<'a> Checker<'a> {
         match &**inputs {
             [] => return,
             [host] if is(host, "host") => {
+                if host.has_default {
+                    let message = "The `host` of an effect can't have a default".to_string();
+                    let fix = "leave it out, so that each file that needs it says which addresses it may ask";
+                    wrong.push((host.span, message, fix));
+                }
                 for call in calls {
                     if let EffectKind::Call { inputs, .. } = &call.kind
                         && !inputs.first().is_some_and(|input| is(input, "url"))
@@ -1210,7 +1224,7 @@ impl<'a> Checker<'a> {
                 let ty = self.can_be_kept(ty, it.value.span);
                 if it.saved.is_some() {
                     let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
-                    self.can_be_saved(name, &ty, span);
+                    self.can_be_saved_here(name, &ty, span);
                 }
                 let local = self.place(&it.name, ty.clone(), LocalKind::State);
                 if let (Some(place), Some(owner)) = (it.saved, self.ctx.owner) {
@@ -1282,7 +1296,7 @@ impl<'a> Checker<'a> {
         };
         if it.saved {
             let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
-            self.can_be_saved(name, &ty, span);
+            self.can_be_saved_here(name, &ty, span);
         }
         let ty = Type::named(self.known.source, &[ty]);
         let local = self.place(&it.name, ty, LocalKind::Source);
@@ -1779,7 +1793,7 @@ impl<'a> Checker<'a> {
         };
         let types = match inner {
             Type::List(item) => [hide(item), Type::Int],
-            Type::Map(key, value) => [(**key).clone(), hide(value)],
+            Type::Map(key, value) => [hide(key), hide(value)],
             ty if ty.is_wrong() => [Type::Wrong, Type::Wrong],
             _ => {
                 let (source, shown) = (self.source(over.span), self.show(&ty));
@@ -1925,7 +1939,12 @@ impl<'a> Checker<'a> {
                 }
                 return right;
             }
-            (Type::Duration, r) if number(r) && !adds => return right,
+            (Type::Duration, r) if number(r) && !adds => {
+                if right.ty.open().1 && !left.open().1 {
+                    return self.fit(right, r, Role::Set(shown));
+                }
+                return right;
+            }
             _ => {}
         }
         let source = self.source(right.span).to_string();
@@ -2262,7 +2281,7 @@ impl<'a> Checker<'a> {
         (event, names, body)
     }
 
-    fn event(&mut self, tree: &'a tree::Expr) -> (Event, Type) {
+    pub(super) fn event(&mut self, tree: &'a tree::Expr) -> (Event, Type) {
         let nothing = |c: &Self| (Event::Value(wrong(tree.span)), c.known(&Type::Wrong));
         if let Tree::Name(name) = &tree.kind
             && name == "open"

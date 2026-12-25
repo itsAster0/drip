@@ -112,6 +112,9 @@ pub fn replay(file: &str, app: &String, until: Option<usize>, as_test: bool) -> 
     true
 }
 
+/// How long an app may work for an event that woke it, as `Wakes.LONGEST` in Kotlin.
+const LONGEST: Duration = Duration::from_secs(9 * 60);
+
 /// What became of a step.
 struct Went {
     number: usize,
@@ -393,7 +396,7 @@ impl<'a> Run<'a> {
                 let says = format!("the job {}", job.name);
                 (News::Job(job), says)
             }
-            "answer" | "happened" => {
+            "answer" | "happened" | "wakes" => {
                 let says = match (name, short(rest.split(' ').next().unwrap_or(""))) {
                     ("answer", effect) => format!("{effect} answers"),
                     (_, event) => format!("{event} comes"),
@@ -425,17 +428,26 @@ impl<'a> Run<'a> {
     /// An answer or an event of a plugin, and how many values in it were hidden.
     fn told(&self, name: &str, rest: &str) -> Result<(News, usize), String> {
         let (of, rest) = rest.split_once(' ').unwrap_or((rest, ""));
-        if name == "happened" {
+        if name != "answer" {
             let event = of.to_string();
+            let news = |event, inputs| match name {
+                // Whoever asked for it on the phone isn't here.
+                "wakes" => News::Wakes {
+                    number: 0,
+                    most: LONGEST,
+                    event,
+                    inputs,
+                },
+                _ => News::Happened { event, inputs },
+            };
             let slots = self.kinds.event(self.app.views(), of, count(rest));
             // Nothing waited for it on the phone either, or its values would be there.
             if slots.is_none() && rest.split(' ').all(|it| it == "hidden") {
-                let inputs = vec![];
-                return Ok((News::Happened { event, inputs }, 0));
+                return Ok((news(event, vec![]), 0));
             }
             let (types, _) = slots.ok_or("nothing in this version of the app waits for it")?;
             let (inputs, hidden) = values(&self.kinds, &types, rest)?;
-            return Ok((News::Happened { event, inputs }, hidden));
+            return Ok((news(event, inputs), hidden));
         }
         let (nth, rest) = rest.split_once(' ').unwrap_or((rest, ""));
         let nth = nth

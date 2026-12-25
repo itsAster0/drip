@@ -277,3 +277,59 @@ fn a_start_only_takes_kept_values_of_its_types() {
     assert!(!vm.begin_held(8, 1, row, border::APP, &[screen.kept[0]], vec![]));
     assert!(!vm.begin_held(8, 1, row, border::APP, &[], vec![]));
 }
+
+/// A function can take along a record that takes it along again. Its number has an end, and two such rows are apart when they differ
+/// near the start.
+#[test]
+fn a_row_that_leads_to_itself_has_a_number() {
+    const NODE: u16 = 1;
+    const NODES: u16 = 2;
+    let mut module = module();
+    module.types = vec![Type::Int, Type::Record(0), Type::List(NODE)];
+    module.records = vec![Record {
+        name: "() -> nil".into(),
+        fields: vec![INT, NODE],
+    }];
+    (module.states, module.texts) = (vec![], vec![]);
+    module.effects = vec![Effect {
+        name: "list".into(),
+        tells: true,
+        inputs: vec![NODES],
+        results: vec![],
+    }];
+    module.starts.truncate(1);
+    module.starts[0].func = 0;
+    let node = |n| {
+        [
+            i(Op::Int, 2, 0, 0, n),
+            i(Op::NoRow, 3, 0, 0, 0),
+            i(Op::New, 4, 2, 0, 0),
+            i(Op::SetF, 4, 4, 0, 1),
+            i(Op::Push, 1, 4, 0, 0),
+        ]
+    };
+    let ask = [i(Op::Ask, 0, 0, 0, 0), i(Op::Ret, 0, 0, 0, 0)];
+    let code = [&[i(Op::NewL, 1, 0, 0, 0)][..], &node(1), &node(2), &ask].concat();
+    let tells = func(0, &[], &[INT, NODES, INT, NODE, NODE], &code);
+    module.funcs = vec![Func {
+        sets: true,
+        ..tells
+    }];
+    let limits = Limits {
+        steps: 1000,
+        depth: 10,
+        copies: 1000,
+        bytes: 1 << 20,
+        event: 1 << 16,
+    };
+    let (mut vm, mut screen) = (Vm::empty(limits), Screen::default());
+    vm.load(1, check(module).unwrap());
+    assert!(vm.open(border::APP, 0, 0, 0, &mut screen));
+    draw(&mut vm, &mut screen, "list", &[]);
+    let mut numbers = vec![];
+    for _ in 0..2 {
+        vm.items(screen.kept[0], &mut |_, number| numbers.push(number));
+    }
+    assert_eq!(numbers[..2], numbers[2..]);
+    assert_ne!(numbers[0], numbers[1]);
+}

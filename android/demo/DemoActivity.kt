@@ -63,6 +63,7 @@ class DemoActivity : Activity(), Phone {
         intent.getStringExtra("server")?.let { if (server == null) server = it }
         // One that is edited gets its app from the computer, and has no jobs.
         val edited = intent.hasExtra("edits")
+        (application as? DemoApp)?.opens(intent.getStringExtra("app") ?: "demo")
         val engine = old ?: if (edited) Engine(this, Plugins(App(this))) else engine(this, intent.getStringExtra("app") ?: "demo").open(this, this)
         this.engine = engine
         val plugins = engine.plugins!!

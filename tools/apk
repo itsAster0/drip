@@ -38,7 +38,7 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo kit signin attendance keeps views holds rows native broken moves phone asks links days map jobs spoken/spoken"
+  wanted="demo kit signin attendance keeps views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads spoken/spoken"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
   cp -r $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
@@ -46,6 +46,10 @@ if [ "$kind" != release ]; then
   # Its own plugin for the web fetches its picture, and `stand_in` its page, as the other apps have it.
   cp samples/phone/main.drip out/apps/phone.drip
   cp -r samples/phone/plugins/html.drip samples/phone/plugins/pictures.drip samples/phone/plugins/share.drip samples/phone/plugins/lines.drip \
+    samples/phone/plugins/background.drip samples/phone/plugins/background_android \
+    samples/phone/plugins/notices.drip samples/phone/plugins/notices_android \
+    samples/phone/plugins/links.drip samples/phone/plugins/links_android \
+    samples/phone/plugins/downloads.drip samples/phone/plugins/downloads_android \
     samples/phone/plugins/http_android samples/phone/plugins/share_android out/apps/plugins
   echo 'answer Http with stand_in' > out/apps/app.drip
   # In a folder of its own, because it has translations next to it.
@@ -59,7 +63,15 @@ cp -r android/demo/assets/* "out/$kind-assets"
 for app in $wanted; do cp out/modules/${app#*/} "out/$kind-assets"; done
 # `views` is the one that uses every plugin with a native view.
 if [ "$kind" = release ]; then all=demo; else all=views; fi
-"$drip" native out/apps/$all.drip out/native
+manifest=android/demo/AndroidManifest.xml
+if [ "$kind" != release ]; then
+  # The server of the tests is on the phone itself, without https. And only this one has plugins that wake an app.
+  manifest=out/AndroidManifest.xml
+  sed -e '/<\/activity>/r android/demo/web.xml' -e 's/<application /<application android:usesCleartextTraffic="true" android:name=".DemoApp" /' \
+    -e 's/^\(.*permission\.\)CAMERA\(.*\)$/&\n\1SCHEDULE_EXACT_ALARM\2\n\1POST_NOTIFICATIONS\2/' android/demo/AndroidManifest.xml > $manifest
+fi
+"$drip" native out/apps/$all.drip out/native $manifest
+manifest=out/native/AndroidManifest.xml
 
 if [ "$kind" = release ]; then edits=; else edits=1; fi
 EDITS=$edits DRIP_PLUGINS="$PWD/out/native/rust/plugins.rs" tools/android-library > out/library.txt &
@@ -71,15 +83,15 @@ compile demo "$android/android.jar" android/renderer/*.kt android/plugin/*.kt an
 wait $library
 cat out/library.txt
 
+# The plugins that bring something into the manifest, and what: nothing of it may be in an app that doesn't use them. The APK of the tests uses all.
+brings="plugin.background_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM plugin.notices_android permission.POST_NOTIFICATIONS plugin.links_android plugin.downloads_android"
+traces() { # apk: which of these are in it. The classes are looked up before R8 gives them other names
+  { "$tools/aapt2" dump xmltree --file AndroidManifest.xml "out/$1.apk"; unzip -l out/demo.jar | tr / .; } > out/traces
+  for name in $brings; do if grep -q "$name" out/traces; then echo "$name"; fi; done
+}
+
 # One app with its updates, signed with keys that are made here. `updates` goes into the demo, and `server/<number>` into the tests: what a
 # server has after so many releases.
-# As the app's own for the store, but the server of the tests is on the phone itself, without https.
-manifest=android/demo/AndroidManifest.xml
-if [ "$kind" != release ]; then
-  manifest=out/AndroidManifest.xml
-  sed 's/<application /<application android:usesCleartextTraffic="true" /' \
-    android/demo/AndroidManifest.xml > $manifest
-fi
 release_all() {
   rm -rf out/updates out/test-assets && mkdir -p out/updates out/test-assets/server
   # All plugins of the demo, so that the list says what this app can do.
@@ -99,14 +111,16 @@ if [ "$kind" = release ]; then
   java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api $min --lib "$android/android.jar" \
     --pg-conf android/demo/keep.pro --output out/release-dex out/demo.jar "$stdlib"
   rm -rf out/phone && mkdir -p out/phone/lib && cp -r out/lib/arm64-v8a out/phone/lib
-  pack release android/demo/AndroidManifest.xml out/release-dex "out/$kind-assets" out
-  pack phone android/demo/AndroidManifest.xml out/release-dex "out/$kind-assets" out/phone
+  pack release $manifest out/release-dex "out/$kind-assets" out
+  pack phone $manifest out/release-dex "out/$kind-assets" out/phone
+  [ -z "$(traces release)" ] || { echo "nobody uses these, and they are in the release:" $(traces release); exit 1; }
   wc -c out/release-dex/classes.dex out/release.apk out/phone.apk
 else
   "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --output out/debug-dex out/demo.jar "$stdlib"
   "$drip" built out/updates/main.drip $manifest out/lib/*/libdrip.so out/debug-dex/classes*.dex
   # Not `debuggable`: Android would never compile it, and the tests would see a list that lags as on no phone.
   pack demo $manifest out/debug-dex "out/$kind-assets" out
+  [ "$(echo $(traces demo))" = "$brings" ] || { echo "of $brings the demo only has" $(traces demo); exit 1; }
   # The tests may use what is `internal` in the renderer.
   friends="-Xfriend-paths=out/demo.jar"
   compile test "$android/android.jar:out/demo.jar" $friends android/test/*.kt

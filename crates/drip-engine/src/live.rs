@@ -339,7 +339,10 @@ impl Hears for Here<'_> {
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
         let Lines { log, begins, ends } = self.lines;
         if ![log, begins, ends].contains(&effect) {
-            return self.views.told.add(effect, inputs);
+            if self.views.told.len() < self.views.room {
+                self.views.told.add(effect, inputs);
+            }
+            return;
         }
         let text = match inputs.next() {
             Some(Told::Text(text)) => text.to_owned(),
@@ -487,6 +490,12 @@ impl<I: Interpreter> Live<I> {
     pub fn on(&mut self, out: &mut impl Outside, scope: u64, start: u32, inputs: Vec<Value>) {
         self.queue.push(Event::new(scope, start, inputs));
         self.settle(out);
+    }
+
+    /// Whether an `on` with this start still runs, or something waits for its turn there.
+    pub fn is_on(&self, scope: u64, start: u32) -> bool {
+        let runs = self.tasks.iter().any(|t| t.is(Job::On, scope, start));
+        runs || (self.queue.iter()).any(|it| (it.scope, it.start) == (scope, start))
     }
 
     /// Ends an event that waits, as when its screen closes. What it changed before stays.
