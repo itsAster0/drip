@@ -454,6 +454,21 @@ impl Keeper {
         .map(|(book, _)| self.done(book))
     }
 
+    /// What a start does first. An older file of the log can be damaged for long before anybody needs it, and as long as `state` still has it
+    /// whole it can be made again. So all of them are read once.
+    pub fn begin(&self) -> Result<()> {
+        for app in self.apps()? {
+            let mended = self.book(&app).and_then(|book| {
+                let mut all = book.texts().iter().zip(1..);
+                all.try_for_each(|(text, at)| self.right(&log_path(&app, at), text.as_bytes()))
+            });
+            if let Err(why) = mended {
+                (self.tell)(&format!("{app}: {why}"));
+            }
+        }
+        self.tick()
+    }
+
     /// Does the steps of plans that are due, one for each channel, and mends what phones ask for. An app with trouble doesn't stop the others.
     pub fn tick(&self) -> Result<()> {
         for app in self.apps()? {
@@ -491,11 +506,4 @@ fn damaged(path: &str) -> Trouble {
     Trouble::Damaged(format!(
         "{path} on the server is damaged. Phones keep getting what they got, and nothing changes until somebody puts a good copy there"
     ))
-}
-
-#[cfg(test)]
-impl Keeper {
-    pub fn tick_app_for_test(&self, app: &str) -> Result<(), String> {
-        self.tick_app(app).map_err(|why| why.to_string())
-    }
 }

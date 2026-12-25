@@ -471,19 +471,7 @@ fn damaged_and_missing_files_are_found_and_mended() {
             begin_again();
             let was = way(&std::fs::read(path.join(name)).unwrap());
             std::fs::write(path.join(name), &was).unwrap();
-            let keeper = keeper(&path);
-            keeper.tick().unwrap();
-            if *name == first {
-                // The last change has the SHA-256 of this one, and `state` has it whole. So it's only looked at when it's needed.
-                std::fs::remove_file(path.join(&state_file)).unwrap();
-                let why = keeper.tick_app_for_test(APP).unwrap_err();
-                assert!(
-                    why.contains(&format!("{name} on the server is damaged")),
-                    "{why}"
-                );
-                assert_eq!(main_has(&keeper), Some(3));
-                continue;
-            }
+            keeper(&path).begin().unwrap();
             same(&files(&path), &whole, name);
             let aside = std::fs::read_dir(path.join("damaged")).unwrap();
             let aside: Vec<Vec<u8>> = aside
@@ -491,13 +479,22 @@ fn damaged_and_missing_files_are_found_and_mended() {
                 .collect();
             assert_eq!(aside, [was]);
         }
-        if *name != first {
-            begin_again();
-            std::fs::remove_file(path.join(name)).unwrap();
-            keeper(&path).tick().unwrap();
-            same(&files(&path), &whole, "mended");
-        }
+        begin_again();
+        std::fs::remove_file(path.join(name)).unwrap();
+        keeper(&path).begin().unwrap();
+        same(&files(&path), &whole, name);
     }
+    // An older change is damaged while the server runs. Nobody needs it, until `state` is gone too: then nothing is guessed either.
+    begin_again();
+    std::fs::write(path.join(&first), "x").unwrap();
+    keeper(&path).tick().unwrap();
+    std::fs::remove_file(path.join(&state_file)).unwrap();
+    let why = keeper(&path).book(APP).unwrap_err().to_string();
+    assert!(
+        why.contains(&format!("{first} on the server is damaged")),
+        "{why}"
+    );
+    assert_eq!(main_has(&keeper(&path)), Some(3));
     // Both at once. Nothing is guessed: no change goes through, phones keep what they have, and all of it stays as it is.
     begin_again();
     std::fs::write(path.join(&state_file), "x").unwrap();
@@ -512,17 +509,20 @@ fn damaged_and_missing_files_are_found_and_mended() {
     same(&files(&path), &before, "both damaged");
     assert_eq!(main_has(&broken), Some(3));
 
-    // A `state` that somebody made right by hand, with all its sums, but the log says something else.
+    // A `state` that somebody wrote with all its sums right, and another last change than the log has. The log decides.
     begin_again();
-    let mut book = Book::read(&std::fs::read(path.join(&state_file)).unwrap()).unwrap();
-    let text = book.next(Change::Stop("main".into()), "Eve", NOW);
-    book.add(&text).unwrap();
-    let mut texts = book.texts().to_vec();
-    texts.remove(3);
-    let forged: String = texts.iter().map(|it| format!("{it}\n")).collect();
-    std::fs::write(path.join(&state_file), forged).unwrap();
+    let texts = keeper(&path).book(APP).unwrap().texts().to_vec();
+    let mut forged = Book::new(&texts[0]).unwrap();
+    for text in &texts[1..3] {
+        forged.add(text).unwrap();
+    }
+    let text = forged.next(Change::Stop("main".into()), "Eve", NOW);
+    forged.add(&text).unwrap();
+    assert_eq!(forged.count(), texts.len() as u64);
+    assert_eq!(Book::read(&forged.bytes()).as_ref(), Some(&forged));
+    std::fs::write(path.join(&state_file), forged.bytes()).unwrap();
     keeper(&path).tick().unwrap();
-    same(&files(&path), &whole, "mended");
+    same(&files(&path), &whole, "forged");
 
     // Files for phones, and one that nothing here wrote.
     begin_again();

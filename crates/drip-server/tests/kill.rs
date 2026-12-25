@@ -59,6 +59,14 @@ fn ask(address: &str, what: &str, login: &str, body: &str) -> Option<(u16, Strin
     let mut all = String::new();
     stream.read_to_string(&mut all).ok()?;
     let (head, body) = all.split_once("\r\n\r\n")?;
+    let length = head
+        .split_once("Content-Length: ")?
+        .1
+        .split("\r\n")
+        .next()?;
+    if length.parse() != Ok(body.len()) {
+        return None;
+    }
     Some((head[9..12].parse().ok()?, body.into()))
 }
 

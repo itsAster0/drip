@@ -110,7 +110,7 @@ impl Drop for Inside<'_> {
 /// Starts it. Everything that a stop left half done is made right before the first request.
 pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Running, String> {
     try_out(&*keeper.store).map_err(|error| format!("The store can't be used: {error}"))?;
-    keeper.tick().map_err(|why| why.to_string())?;
+    keeper.begin().map_err(|why| why.to_string())?;
     let listener = TcpListener::bind(settings.listen);
     let listener = listener.map_err(|error| format!("{}: {error}", settings.listen))?;
     let address = listener.local_addr().map_err(|error| error.to_string())?;

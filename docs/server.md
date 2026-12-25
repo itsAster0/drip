@@ -58,7 +58,7 @@ back by itself. It shows the line `drip rollback .. --to 42.7` to run.
 
 **One file in the log is the one step that counts.** It's written only if there is none with this number, and all else follows from it. So nothing is kept in memory, the
 program can stop at any moment, and two can use the same store. The order is: the parts of a release, the log, `state`, what phones ask for. Whatever is missing after a stop
-is made at the next start, and every minute.
+is made at the next start, and every minute. Each start also reads all of the log, and mends a file in it that was damaged long ago.
 
 | Decision | Reason |
 |---|---|
