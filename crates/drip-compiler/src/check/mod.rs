@@ -421,7 +421,9 @@ impl<'a> Checker<'a> {
     pub fn new(sources: &[Source<'a>], written: &'a [Written], trees: &'a [Rc<Read>]) -> Self {
         let mut files: Vec<File> = sources
             .iter()
-            .map(|source| File {
+            .enumerate()
+            .map(|(home, source)| File {
+                home,
                 name: source.name.to_string(),
                 from: if source.plugin {
                     From::Plugin
@@ -430,11 +432,15 @@ impl<'a> Checker<'a> {
                 },
             })
             .collect();
-        files.extend(written.iter().map(|it| File {
-            name: it.name.clone(),
-            from: From::Plugin,
-        }));
+        for it in written {
+            files.push(File {
+                home: it.home.unwrap_or(files.len()),
+                name: it.name.clone(),
+                from: From::Plugin,
+            });
+        }
         files.push(File {
+            home: files.len(),
             name: "language".into(),
             from: From::Language,
         });

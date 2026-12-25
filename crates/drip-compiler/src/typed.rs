@@ -217,6 +217,8 @@ pub enum From {
 pub struct File {
     pub name: String,
     pub from: From,
+    /// The file that says what this one needs. It's another one for what was made for a type: the plugin that made it.
+    pub home: usize,
 }
 
 pub struct Decl {

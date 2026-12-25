@@ -992,6 +992,7 @@ fn line(mark: Mark) -> text { table.row(mark).join(" | ") }
 - With `<A, B>` the function gets two shapes.
 - **What was made is checked like code by hand:** its types, private values, what it `needs` and whether it may pause. It sees what the plugin's file sees, and the type,
   also one without `pub`. It can call `row` for the types inside, also for its own.
+- It may ask the addresses that the plugin's file `needs`, and no others.
 - The result is private when something in an input can be, such as a field, and in a function for any type always. Only a result with the same `T` in it, such as `-> T` or
   `-> Draft<T>`, isn't: there the fields say it themselves.
 - `cells` has no effects and no state, and a limit on steps and memory. So the same source always gives the same app. `fail` says at the call why a type doesn't fit.
