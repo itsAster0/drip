@@ -33,7 +33,12 @@ impl Outside for Said {
 
 /// The module, and the start of each function without inputs.
 pub fn module(text: &str) -> (Checked, HashMap<String, String>) {
-    let net = "pub effect Net { get(path: text) -> text }";
+    let net = "pub effect Net { get(path: text) -> text }
+pub type Wire { }
+pub effect Wires {
+  open<T>(path: text, run: (Wire) -> T!) -> T!
+  next(wire: Wire) -> [text]!
+}";
     let source = |name, text, plugin| Source { name, text, plugin };
     let checked = check(&[source("main", text, false), source("net", net, true)]);
     let files = [("main", text), ("net", net)];
@@ -113,6 +118,13 @@ impl App {
                         self.asked.push((call, path.clone()));
                         self.count += 1;
                     }
+                    (name, [Value::Text(path)]) if name.starts_with("net.Wires.open") => {
+                        self.asked.push((call, format!("open {path}")));
+                        self.count += 1;
+                    }
+                    ("net.Wires.next", [Value::Int(wire)]) => {
+                        self.asked.push((call, format!("next {wire}")));
+                    }
                     (name, _) => panic!("{name}"),
                 },
                 Out::Cancel { call } => {
@@ -185,10 +197,52 @@ impl App {
         self.does(|live, out| live.answer(out, call, vec![Value::Text(body.into())]));
     }
 
+    /// The server takes the connection with this path. Gives its number.
+    pub fn connects(&mut self, path: &str) -> u64 {
+        let path = format!("open {path}");
+        let at = self.asked.iter().position(|it| it.1 == path);
+        let (call, _) = self
+            .asked
+            .remove(at.unwrap_or_else(|| panic!("nobody wants {path}")));
+        self.does(|live, out| live.answer(out, call, went_well(None)));
+        call
+    }
+
+    /// The call that waits for the next message of this connection.
+    pub fn next_of(&self, wire: u64) -> Option<u64> {
+        let next = format!("next {wire}");
+        self.asked.iter().find(|it| it.1 == next).map(|it| it.0)
+    }
+
+    /// The server sends these, or breaks the connection when there are none.
+    pub fn sends(&mut self, wire: u64, messages: &[&str]) {
+        let call = self.next_of(wire).expect("it waits for a message");
+        self.asked.retain(|it| it.0 != call);
+        self.sends_late(call, messages);
+    }
+
+    /// The same for a call from before.
+    pub fn sends_late(&mut self, call: u64, messages: &[&str]) {
+        let all = messages.iter().map(|it| Value::Text((*it).into()));
+        let mut results = went_well(Some(Value::List(all.collect())));
+        if messages.is_empty() {
+            // `.TimedOut`
+            (results[0], results[1]) = (Value::Bool(true), Value::Int(1));
+        }
+        self.does(|live, out| live.answer(out, call, results));
+    }
+
     /// The scope of the inputs that were opened last.
     pub fn last_place(&self) -> u64 {
         self.live.scopes().last().unwrap().0
     }
+}
+
+/// The results of a `T!`: whether it failed, why, and the value.
+fn went_well(value: Option<Value>) -> Vec<Value> {
+    let why = [Value::Int(0), Value::Nil, Value::Text(String::new())];
+    let all = std::iter::once(Value::Bool(false)).chain(why);
+    all.chain(value).collect()
 }
 
 /// The folder of each place

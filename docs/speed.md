@@ -71,6 +71,16 @@ compare only within a table.
 | Attendance for one of 6,000 classes | 6,687 | 2,924 |
 | Another name for a course with them | 905 | 368 |
 
+Since then a row that moves stays the same row, for which the engine looks for the most rows that can stay where they are. After a sort of a long list these
+are only rows by chance that nobody sees, and the engine changed the list around each of them. Now only rows that are in the tree count then. When a few rows move,
+all others stay as before. The middle one of twelve runs, which took turns:
+
+| Until the bytes for the renderer, in µs | Before | After |
+|---|---|---|
+| Sort by day | 1,790 | 1,394 |
+| Sort by amount | 1,834 | 1,740 |
+| Sort by name | 2,812 | 2,804 |
+
 ### Answers that a view keeps
 
 [How it works](views.md#answers-that-a-view-keeps). Both columns are from one run:
@@ -131,6 +141,63 @@ Each number is the average of two runs, which took turns on one machine:
 | Sort by name | 12,236 | 6,294 |
 | Emptying the search, which sorts all rows again | 10,224 | 3,410 |
 
+### Many rows at a time
+
+A loop over a list or a range ran each instruction of its body for one row, and for each one the interpreter had to find out what comes next. Now it does that once for
+up to 256 rows. [many.rs](../crates/drip-vm/src/many.rs) runs an instruction of the body for all of them, and then the next one. After an `if`, a byte for each row
+says whether it goes there.
+
+- **A script can't notice it.** Nothing is changed until it's clear how many rows go through. The first row that needs anything else runs one by one: a call, a new
+  record, a `break`, a sum that is too large, a new largest value. So a bug has the same line, and a script that runs out of steps ends at the same row.
+- It is only in the interpreter. The module, its format, its check and the model stay as they are.
+- The fields of items that stand one after the other in memory are copied in one go. That is so in most lists that were filled once.
+- When a row often needs something else, the next try comes later each time, up to 512 rows, and is a small one. So a loop that gains nothing also
+  loses little.
+- Decimals are added in their order, one after the other. Whole numbers of 2^48 and more go one by one.
+- **One rule for what happens at the end:** sums, pushes and the notes of what was read use what a register held when their instruction ran. When a later one
+  sets it, they have a copy.
+- [loops.rs](../crates/drip-compiler/tests/loops.rs) runs random loops over records, numbers and ranges both ways. Also with too few steps, too few
+  copies and too little memory. It was tried with 16 faults put in on purpose, and finds each.
+- With fewer than 24 rows left they go one by one. A loop with another loop in it always does: the inner one can take many.
+- The profiler also counts one by one, so it shows more time for such a loop than an app takes.
+- A view hears of a column that such a run read a lot of as a whole. Noting each cell took longer than the counting itself.
+
+The middle one of four runs of each, which took turns:
+
+| 10,000 rows | One by one µs | Many at a time µs | Rust µs | Now against Rust |
+|---|---|---|---|---|
+| Filter, then sum | 75 | 35 | 22 | 1.6 |
+| Count | 59 | 14 | 8 | 1.7 |
+| Count with two conditions | 79 | 28 | 9 | 3.0 |
+| The largest | 95 | 38 | 8 | 4.8 |
+| `t += i % 7` for a range | 61 | 27 | 17 | 1.6 |
+| Search in two texts | 630 | 430 | 174 | 2.5 |
+| Sort by a whole number | 298 | 225 | 169 | 1.3 |
+| Sort by a decimal | 387 | 324 | 277 | 1.2 |
+| Sort by a text | 1,425 | 1,426 | 1,563 | 0.9 |
+
+| Until the bytes for the renderer, in µs | One by one | Many at a time |
+|---|---|---|
+| Attendance for one of 6,000 classes | 2,111 | 535 |
+| Typing "Coffee" | 2,907 | 2,437 |
+| Sort by amount | 3,529 | 3,061 |
+
+**What gains nothing.** Each of these runs 10,000 times, the middle one of five runs:
+
+| | One by one µs | With many at a time µs |
+|---|---|---|
+| A loop over 5 items | 306 | 316 |
+| A loop over 17 items | 866 | 846 |
+| `for j in 0..4` | 232 | 240 |
+| Every third row changes a map | 220 | 238 |
+| Every 40th row changes a map | 112 | 114 |
+
+The goal of 1.5 times Rust is reached for sorting, and nearly for sums and counts. Each further condition costs a pass over all rows, and to find the largest
+number a run stops at each new one.
+
+**Searching a text** for a short part, up to 32 bytes, now looks at 8 places at a time for its first and its last byte
+([find.rs](../crates/drip-vm/src/find.rs)). `str::find` first works something out about the part, which took longer than to look through a name.
+
 ### A layout of one's own
 
 A view with 1,000 boxes in 4 columns, once in the `grid` of the engine and once in [the same as a plugin](../crates/drip-compiler/tests/boxes.drip). The best of 60 frames in µs, on a server:
@@ -145,3 +212,23 @@ So a question about 1,000 parts takes about 0.3 ms, and most of that is giving t
 of 8 parts took 1.43 ms to lay out, before 1.45, and with known texts 0.58 both times. The best of 16 runs each, in turns.
 
 `cargo test --release -p drip-compiler --test layouts -- --ignored --nocapture speed` measures it.
+
+## What isn't built, and why
+
+The [design](design.md#from-source-to-instructions) names three more improvements. Before building one, a copy of the interpreter counted what each could save at most, in
+all tests of both examples, of the ten tasks and of [views.drip](../trials/speed/views.drip). These are the 11 tests that draw a screen:
+
+| | Of all instructions, at most |
+|---|---|
+| Work out constants: everything that is worked out has only constants as inputs | 0.3% to 2.4% |
+| Move repeated work out of loops: an instruction gets the same inputs as the last time | 1.3% to 3.6%, and 22% in views.drip |
+| Drop a constant that its register holds already | 1.6% to 13% |
+| Join steps: the most frequent pair, two whole numbers put into registers one after the other | 8% are such a pair, in all tests |
+
+- The script takes 8% to 30% of the time of such a test, and layout takes the rest. Even all of these together would change little that can be
+  felt, and none of them alone gains 10%.
+- views.drip goes over 6,000 classes. Its loops now run for many rows at a time, except in the profiler that counted this, so moving something out of them
+  would save less than the 22%.
+- Tests without a screen run up to 200 instructions. There up to 13% of them have only constants as inputs, which takes less than a millionth of a second.
+
+So they wait until a real script shows that it needs them. What can be felt now is layout, and a new order of many rows.

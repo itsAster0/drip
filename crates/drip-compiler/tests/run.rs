@@ -557,3 +557,97 @@ fn main() -> int {
     assert_eq!(run(program), "17");
     assert_eq!(without(&ALL, || run(program)), "17");
 }
+
+/// Loops over so many items that the interpreter takes up to 256 at a time.
+#[test]
+fn many_rows_at_a_time_give_what_one_by_one_gives() {
+    // The lines of the loop, and what `n`, `m` and the length of `kept` are after it for the numbers from -1 to 598.
+    let loops = [
+        ("n += x", "[179100, 0, 0]"),
+        ("if x < 0 { n -= x } else { m += 1 }", "[1, 599, 0]"),
+        ("if x > 300 { kept.push(x) }", "[0, 0, 298]"),
+        ("if x == 400 { break }\n n += 1", "[401, 0, 0]"),
+        (
+            "if x % 7 == 3 { continue }\n n += 1\n m = x",
+            "[514, 597, 0]",
+        ),
+        ("if x > 590 { n = n * 2 + 1 }", "[255, 0, 0]"),
+        ("m = x\n if x > n { n = x }", "[598, 598, 0]"),
+        // One register after the other holds what is added, and then something else.
+        (
+            "n += x % 5\n m -= x % 3\n if x % 11 == 4 { kept.push(x * 2) }\n if x % 2 == 0 { n += 1 }",
+            "[1500, -600, 55]",
+        ),
+        (
+            "let row = rows[x + 1]\n if row.name.has(\"e 59\") { n += row.id }",
+            "[6004, 0, 0]",
+        ),
+    ];
+    for (body, want) in loops {
+        let program = format!(
+            "\
+type Row {{ id: int, name: text }}
+
+fn main() -> [int] {{
+  var xs: [int] = []
+  var rows: [Row] = []
+  for i in 0..600 {{
+    xs.push(i - 1)
+    rows.push(Row {{ id: i, name: \"The one {{i}}\" }})
+  }}
+  var n = 0
+  var m = 0
+  var kept: [int] = []
+  for x in xs {{
+    {body}
+  }}
+  return [n, m, kept.len]
+}}"
+        );
+        assert_eq!(run(&program), want, "{body}");
+    }
+    let kept = "\
+fn main() -> int {
+  var xs: [int] = []
+  for i in 0..600 { xs.push(i) }
+  var kept: [int] = []
+  var n = 0
+  for x in xs {
+    kept.push(x * 3)
+    n += x * 5 + 1
+  }
+  for x in kept { n -= x }
+  return n
+}";
+    assert_eq!(run(kept), "360000");
+    // Over the numbers themselves: up to the largest one, none at all, and with the number after the loop as its end.
+    let ranges = [
+        ("for i in 0..600 { n += i % 7 }", "1795"),
+        (
+            "for i in 0..600 { if i * i > 90000 { break }\n n = i }",
+            "300",
+        ),
+        (
+            "for i in 9223372036854775000..9223372036854775807 { n = i }",
+            "9223372036854775806",
+        ),
+        ("for i in 0..9 - 600 { n = i }", "0"),
+        (
+            "for i in 0..600 { for j in i..i + 9 { n += j - i } }",
+            "21600",
+        ),
+    ];
+    for (body, want) in ranges {
+        let program = format!("fn main() -> int {{\n var n = 0\n {body}\n return n\n}}");
+        assert_eq!(run(&program), want, "{body}");
+    }
+    let too_large = "\
+fn main() -> int {
+  var xs: [int] = []
+  for i in 0..600 { xs.push(i * 10000000000000000) }
+  var n = 0
+  for x in xs { n += x }
+  return n
+}";
+    assert_eq!(run(too_large), "bug Overflow");
+}

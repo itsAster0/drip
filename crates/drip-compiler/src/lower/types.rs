@@ -81,6 +81,8 @@ pub struct Types<'t> {
     pub error: Id,
     /// `Screen`, which is kept as a function that tells its view.
     screen: Option<Id>,
+    /// `Connected<T>`, which is kept as a function that takes a `T`.
+    connected: Option<Id>,
     pub raw: Vec<Raw>,
     numbers: HashMap<Raw, u16>,
     pub records: Vec<Vec<u16>>,
@@ -111,11 +113,15 @@ pub struct Types<'t> {
 impl<'t> Types<'t> {
     pub fn new(app: &'t App, error: Id) -> Self {
         let language = app.files.len() - 1;
-        let screen = |it: &Decl| it.file == language && it.name == "Screen";
+        let named = |name: &str| {
+            let mut decls = app.decls.iter();
+            decls.position(|it| it.file == language && it.name == name)
+        };
         Types {
             app,
             error,
-            screen: app.decls.iter().position(screen),
+            screen: named("Screen"),
+            connected: named("Connected"),
             // `Int` is always there, because a call may need a register for nothing.
             raw: vec![Raw::Int],
             numbers: HashMap::from([(Raw::Int, 0)]),
@@ -209,6 +215,10 @@ impl<'t> Types<'t> {
             ),
             Type::View => Type::Fn([].into(), Type::Nil.into()),
             Type::Named(id, _) if Some(*id) == self.screen => Type::Fn([].into(), Type::Nil.into()),
+            Type::Named(id, of) if Some(*id) == self.connected => {
+                let takes = of.iter().map(|ty| self.stored(ty)).collect();
+                Type::Fn(takes, Type::Nil.into())
+            }
             Type::Named(id, of) => Type::Named(*id, of.iter().map(|ty| self.stored(ty)).collect()),
             Type::Wrong => Type::Never,
             ty => ty.clone(),

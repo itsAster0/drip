@@ -92,6 +92,8 @@ enum Key {
     Hears(Id),
     /// Fetches a source.
     Fetch(Id),
+    /// Takes one more answer of a source that stays connected.
+    Give(Id),
     /// Sets how long a source is fresh or kept, when that is worked out.
     Age(Id, Own),
     /// Puts the fields of a new record of this type into an old one, for this source.
@@ -774,6 +776,10 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Changed(decl)) => self.changed(id, decl),
             Job::Key(Key::Hears(decl)) => self.hears(id, decl),
             Job::Key(Key::Fetch(decl)) => self.fetch(id, decl),
+            Job::Key(Key::Give(decl)) => {
+                self.start_own(id);
+                self.give_body(decl);
+            }
             Job::Key(Key::Age(decl, own)) => self.age(id, decl, own),
             Job::Key(Key::Word(decl)) => self.word_body(id, decl),
             Job::Key(Key::Runs(decl)) => self.runs_body(id, decl),

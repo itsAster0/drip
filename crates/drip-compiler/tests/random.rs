@@ -49,6 +49,11 @@ fn grow(all: [int], n: int) -> [int] {
   return new
 }
 fn list(all: [int]) -> [int] { all }
+fn long(n: int) -> [int] {
+  var all: [int] = []
+  for i in 0..600 { all.push(i % 13 * n % 11) }
+  return all
+}
 fn maybe(n: int?) -> int? { n }
 fn careful(n: int) -> int! { if n % 3 == 0 { fail(\"no {n}\") } else { n * 2 } }
 fn size(shape: Shape) -> int {
@@ -765,7 +770,21 @@ impl Make {
                     });
                 }
                 3..=5 => {
-                    let add = |n| vec![Stmt::Set(count, "+=", Expr::Const(V::Int(n)))];
+                    // A constant, or something that is worked out in each round and that nobody needs after that.
+                    let times = self.random.below(3) as i64;
+                    let with = ["+=", "-="][self.random.below(2)];
+                    let add = |n| {
+                        let n = Expr::Const(V::Int(n));
+                        let value = match times {
+                            0 => n,
+                            _ => Expr::Of(
+                                &["(", " * ", ")"],
+                                |_, v| Ok(V::Int(int(&v[0]) * int(&v[1]))),
+                                vec![Expr::Name(by), n],
+                            ),
+                        };
+                        vec![Stmt::Set(count, with, value)]
+                    };
                     let other = match self.random.below(2) {
                         0 => add(100),
                         _ => vec![],
@@ -789,7 +808,20 @@ impl Make {
                 let over = (0..to).map(|_| self.random.below(5) as i64).collect();
                 let place = self.new_name(Type::Int, false);
                 self.names[place].2 = false;
-                Stmt::Each(by, place, Expr::Const(V::List(over)), body)
+                let over = match self.random.below(2) {
+                    0 => Expr::Const(V::List(over)),
+                    // Enough for the interpreter to take many rows at a time.
+                    _ => Expr::Of(
+                        &["long(", ")"],
+                        |_, v| {
+                            let n = int(&v[0]);
+                            let all = (0..600).map(|i| i % 13 * n % 11);
+                            Ok(V::List(all.collect()))
+                        },
+                        vec![Expr::Const(V::Int(to))],
+                    ),
+                };
+                Stmt::Each(by, place, over, body)
             }
         });
         for var in vars {
@@ -868,7 +900,14 @@ impl Make {
             }
             11 => {
                 let from = self.random.below(3) as i64;
-                let to = from + self.random.below(5) as i64;
+                // At times enough rounds for many at once, where no other loop is in it.
+                let long = deep == 1 && self.random.below(8) == 0;
+                let to = from
+                    + if long {
+                        300
+                    } else {
+                        self.random.below(5) as i64
+                    };
                 let seen = self.names.len();
                 let name = self.new_name(Type::Int, false);
                 let body = self.body(deep - 1);
@@ -1474,11 +1513,12 @@ fn give(
     let Some(want) = want else {
         return 0;
     };
-    let run = |event, clean_always| {
+    let run = |steps, event, clean_always, many_from| {
         let limits = Limits {
-            steps: 10_000_000,
+            steps,
             depth: 1000,
-            copies: 10_000_000,
+            // The second way has no such limit. A loop that pushes into a list of a record copies it each time.
+            copies: 2_000_000_000,
             bytes: 1 << 26,
             event,
         };
@@ -1486,6 +1526,7 @@ fn give(
         if clean_always {
             vm.always_clean(Some(1));
         }
+        vm.many_from(many_from);
         match vm.run(func, &[]) {
             Ok(values) => {
                 let hex = vm.show(values[0], built.module.funcs[func].results[0]);
@@ -1495,16 +1536,30 @@ fn give(
                     .collect();
                 Ok(String::from_utf8(bytes).unwrap())
             }
-            Err(failure) => Err(format!("{:?}", failure.bug)),
+            Err(failure) => Err(failure),
         }
     };
-    let got = run(1 << 20, false);
+    const STEPS: u64 = 10_000_000;
+    let got = run(STEPS, 1 << 20, false, None);
+    // Many rows at a time also have to end with the same bug at the same place, when the steps run out too.
+    for (steps, least) in [(STEPS, 1), (STEPS, 8), (700, 1), (3000, 8)] {
+        let one = match steps {
+            STEPS => got.clone(),
+            _ => run(steps, 1 << 20, false, None),
+        };
+        let many = run(steps, 1 << 20, false, Some(least));
+        assert!(
+            one == many,
+            "{text}\nwithout {off:?}, {steps} steps\ngave {one:?}\nand with rows from {least} on at a time {many:?}"
+        );
+    }
     // Room for 18 texts, 4 lists and 1 map, and the smallest pieces of cleanup at every chance.
-    let cleaned = run(9216, true);
+    let cleaned = run(STEPS, 9216, true, None);
     assert!(
         got == cleaned,
         "{text}\nwithout {off:?}\ngave {got:?}\nand with cleanup {cleaned:?}"
     );
+    let got = got.map_err(|failure| format!("{:?}", failure.bug));
     assert!(
         got == *want,
         "{text}\nwithout {off:?}\ngave {got:?}\nnot  {want:?}"
