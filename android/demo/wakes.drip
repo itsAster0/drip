@@ -1,8 +1,14 @@
 // Jobs that Android wakes the app for. `tools/android-wakes` restarts the phone under them.
 use background
+use pictures
+// The computer that the emulator runs on.
+needs Pictures("10.0.2.2:8443")
+needs Pictures("10.0.2.2:8444")
 
 saved done = ""
 saved tries = 0
+saved left = 0
+saved right = 0
 state problem = ""
 
 fn did(what: text) {
@@ -22,22 +28,50 @@ job Stubborn() {
   did("stubborn")
 }
 
+// For ten seconds there is always something to save. Both numbers change at once, so they are the same whenever the phone stops the app.
+job Long() {
+  did("begins")
+  for i in 0..200 {
+    left += 1
+    right += 1
+    wait(50ms)
+  }
+  did("ends")
+}
+// Nobody sends a picture there. The computer sees whether it's asked, so whether a job has the network while the phone sleeps.
+job Asks() { ask("8443") }
+job AsksWeb(network: true) { ask("8444") }
+
+fn ask(port: text) {
+  Pictures.load("https://10.0.2.2:{port}/") else { return did("asked") }
+}
+
 fn soon(name: text, time: duration) { Jobs.plan(name, at: Clock.now() + time) }
 
 screen Home() {
   text("done{done}")
   text("problem {problem}")
+  text("both {left} {right}")
   button("Later") { soon(Later.name, 2s) }
   button("In 30 seconds") { soon(Later.name, 30s) }
   button("Never") { Jobs.plan(Later.name, at: nil) }
   button("Slow") { soon(Slow.name, 0s) }
   button("Stubborn") { soon(Stubborn.name, 0s) }
-  button("Exactly") {
-    problem = ""
-    Jobs.plan_exactly(Later.name, at: Clock.now() + 2s) else err {
-      problem = err.message
-      return
-    }
+  button("Exactly") { exactly(2s) }
+  button("Exactly in 30 seconds") { exactly(30s) }
+  button("In 2 minutes") { soon(Slow.name, 2m) }
+  button("Ask in 30 seconds") {
+    soon(Asks.name, 30s)
+    soon(AsksWeb.name, 30s)
+  }
+  button("Long in 10 seconds") { soon(Long.name, 10s) }
+}
+
+fn exactly(time: duration) {
+  problem = ""
+  Jobs.plan_exactly(Later.name, at: Clock.now() + time) else err {
+    problem = err.message
+    return
   }
 }
 
