@@ -573,6 +573,11 @@ fn many_rows_at_a_time_give_what_one_by_one_gives() {
         ),
         ("if x > 590 { n = n * 2 + 1 }", "[255, 0, 0]"),
         ("m = x\n if x > n { n = x }", "[598, 598, 0]"),
+        // One register after the other holds what is added, and then something else.
+        (
+            "n += x % 5\n m -= x % 3\n if x % 11 == 4 { kept.push(x * 2) }\n if x % 2 == 0 { n += 1 }",
+            "[1500, -600, 55]",
+        ),
         (
             "let row = rows[x + 1]\n if row.name.has(\"e 59\") { n += row.id }",
             "[6004, 0, 0]",
@@ -601,6 +606,20 @@ fn main() -> [int] {{
         );
         assert_eq!(run(&program), want, "{body}");
     }
+    let kept = "\
+fn main() -> int {
+  var xs: [int] = []
+  for i in 0..600 { xs.push(i) }
+  var kept: [int] = []
+  var n = 0
+  for x in xs {
+    kept.push(x * 3)
+    n += x * 5 + 1
+  }
+  for x in kept { n -= x }
+  return n
+}";
+    assert_eq!(run(kept), "360000");
     // Over the numbers themselves: up to the largest one, none at all, and with the number after the loop as its end.
     let ranges = [
         ("for i in 0..600 { n += i % 7 }", "1795"),

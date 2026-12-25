@@ -73,6 +73,9 @@ struct One {
     to: usize,
     /// Nothing else sets `a`, so it doesn't matter what other rows get there.
     alone: bool,
+    /// For a sum, a push and a `GetF`: where the rows of `b` are at the end, when all of these are done. It's a place of its own when a later
+    /// instruction sets `b` too, because a register is used again as soon as nobody needs it.
+    late: u8,
 }
 
 /// What `Do::EachMany` or `Do::LoopMany` does for the loop that it ends.
@@ -340,6 +343,7 @@ pub fn many(body: &[Step], each: Step, regs: usize, is: impl Fn(&Step) -> u64) -
             is: is(step),
             to: 0,
             alone: false,
+            late: 0,
         };
         if there.contains(&at) {
             match one.part {
@@ -368,6 +372,24 @@ pub fn many(body: &[Step], each: Step, regs: usize, is: impl Fn(&Step) -> u64) -
         }
         ones.push(one);
     }
+    let mut rows = places.len();
+    for at in 0..ones.len() {
+        let one = &ones[at];
+        let (is_get, b) = (one.op == Do::GetF, one.b);
+        // A `GetF` can set the register that it reads.
+        let later = &ones[if is_get { at } else { at + 1 }..];
+        let again = later.iter().any(|it| it.part == Part::Value && it.a == b);
+        let is_late = is_get || matches!(one.part, Part::Add | Part::Sub | Part::Push);
+        if is_late && again {
+            ones[at].late = rows as u8;
+            rows += 1;
+        } else {
+            ones[at].late = b;
+        }
+    }
+    if rows > 256 {
+        return None;
+    }
     let is_set = |reg: u8| {
         let by_row = |&at: &usize| parts[at] == Part::Value && body[at].a == reg;
         reg == each.a || there.iter().any(by_row)
@@ -390,7 +412,7 @@ pub fn many(body: &[Step], each: Step, regs: usize, is: impl Fn(&Step) -> u64) -
             .filter(|&(at, reg)| at > 1 && !is_set(reg))
             .collect(),
         set: all.filter(|&(at, reg)| at != 1 && is_set(reg)).collect(),
-        rows: places.len(),
+        rows,
     })
 }
 
@@ -505,12 +527,12 @@ impl Scratch {
             let goes = |&(_, is): &(&u64, &u8)| *is != 0;
             match one.part {
                 Part::Push => {
-                    let items = self.rows[usize::from(one.b)][..through].iter();
+                    let items = self.rows[usize::from(one.late)][..through].iter();
                     let list = &mut heap.lists[regs[usize::from(one.a)] as usize].items;
                     (items.zip(&way.is).filter(goes)).for_each(|(&item, _)| list.push(item));
                 }
                 Part::Value if E::READS && one.op == Do::GetF => {
-                    let from = self.rows[usize::from(one.b)][..through].iter();
+                    let from = self.rows[usize::from(one.late)][..through].iter();
                     let rows = from.zip(&way.is).filter(goes).map(|(&row, _)| row as u32);
                     engine.reads_rows(one.k as u32, way.count, rows);
                 }
@@ -597,6 +619,12 @@ impl Scratch {
             self.at.push(now);
             if now == NONE {
                 continue;
+            }
+            if one.late != one.b {
+                let [from, to] = [one.b, one.late].map(usize::from);
+                // Every place of this kind comes after those of the registers.
+                let (registers, late) = self.rows.split_at_mut(to);
+                late[0][..wide].copy_from_slice(&registers[from][..wide]);
             }
             let stops = match one.part {
                 Part::Stop => {
@@ -815,7 +843,7 @@ impl Scratch {
                 continue;
             };
             let (is, all) = (&way.is[..rows], way.count == rows);
-            let with = &self.rows[usize::from(one.b)][..rows];
+            let with = &self.rows[usize::from(one.late)][..rows];
             let place = self.sums.iter().position(|it| it.0 == one.a);
             let place = place.unwrap_or_else(|| {
                 self.sums.push((one.a, regs[usize::from(one.a)]));

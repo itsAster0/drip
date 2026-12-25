@@ -770,7 +770,21 @@ impl Make {
                     });
                 }
                 3..=5 => {
-                    let add = |n| vec![Stmt::Set(count, "+=", Expr::Const(V::Int(n)))];
+                    // A constant, or something that is worked out in each round and that nobody needs after that.
+                    let times = self.random.below(3) as i64;
+                    let with = ["+=", "-="][self.random.below(2)];
+                    let add = |n| {
+                        let n = Expr::Const(V::Int(n));
+                        let value = match times {
+                            0 => n,
+                            _ => Expr::Of(
+                                &["(", " * ", ")"],
+                                |_, v| Ok(V::Int(int(&v[0]) * int(&v[1]))),
+                                vec![Expr::Name(by), n],
+                            ),
+                        };
+                        vec![Stmt::Set(count, with, value)]
+                    };
                     let other = match self.random.below(2) {
                         0 => add(100),
                         _ => vec![],
