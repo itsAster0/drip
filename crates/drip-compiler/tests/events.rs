@@ -166,7 +166,9 @@ fn text(module: &Module) -> String {
         for ins in &func.code {
             let k = ins.k as usize;
             line += &match ins.op {
-                Op::GetS | Op::SetS => format!(" {:?} {}", ins.op, module.states[k].name),
+                Op::GetS | Op::SetS | Op::AddS => {
+                    format!(" {:?} {}", ins.op, module.states[k].name)
+                }
                 Op::Ask => format!(" Ask {}", module.effects[k].name),
                 Op::Single => format!(" Single {}", module.starts[k].name),
                 Op::Open | Op::Forget | Op::Current => {

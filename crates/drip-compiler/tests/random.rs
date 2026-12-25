@@ -1257,11 +1257,11 @@ impl Run {
                     self.set(*name, value);
                 }
                 Stmt::Set(name, with, value) => {
-                    let before = self.names[*name].clone();
                     let value = self.expr(value)?;
+                    let before = &self.names[*name];
                     let value = match *with {
-                        "+=" => whole(int(&before).checked_add(int(&value)))?,
-                        "-=" => whole(int(&before).checked_sub(int(&value)))?,
+                        "+=" => whole(int(before).checked_add(int(&value)))?,
+                        "-=" => whole(int(before).checked_sub(int(&value)))?,
                         _ => value,
                     };
                     self.set(*name, value);
@@ -1277,10 +1277,9 @@ impl Run {
                     let V::Item(at) = self.names[*name] else {
                         unreachable!()
                     };
-                    // From left to right: what the value does to the field in between is written over.
-                    let before = self.items[at].0;
+                    // What the value does to the field in between counts.
                     let value = int(&self.expr(value)?);
-                    let sum = before.checked_add(value);
+                    let sum = self.items[at].0.checked_add(value);
                     self.items[at].0 = sum.ok_or("Overflow")?;
                 }
                 Stmt::PushField(name, value) => {

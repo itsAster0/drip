@@ -25,7 +25,7 @@ fn f() -> int {
 state main.count: int in the app = 1
 state main.last: text? in the app = 2
 start main.f() = 0
-0: sets | GetS main.count AddIK SetS main.count Some SetS main.last GetS main.count Ret 1
+0: sets | AddS main.count Some SetS main.last GetS main.count Ret 1
 1: | Ret 1
 2: | Ret 1
 === A state with two values, and one with nine
@@ -80,7 +80,7 @@ effect wait 1 -> 0
 start main.f(main.A) = 0
 0: pauses sets | SetS main.x Call 2 Ret 0
 1: inside | Ret 1
-2: inside pauses sets | Ask wait GetS main.x AddI SetS main.x Ret 0
+2: inside pauses sets | Ask wait AddS main.x Ret 0
 === Open, close and the one that is open
 scope A(key n: int) { state x = 1 }
 scope B(key m: int) in A { state y = 1 }
@@ -139,7 +139,7 @@ fn f() {
 state main.n: int in the app = 1
 effect http.Http.get a.com ~ 2 -> 5
 start main.f() = 0
-0: pauses sets | GetS main.n AddIK SetS main.n Ask http.Http.get a.com ~ JumpNot Undo Quit Ret 0
+0: pauses sets | AddS main.n Ask http.Http.get a.com ~ JumpNot Undo Quit Ret 0
 1: | Ret 1
 === `single fn`
 use http
@@ -201,8 +201,8 @@ state main.x: int in main.A = 2
 state main.active: int in the app = 3
 start main.on 0 App.active(nil) = 0
 start main.on 1 App.active(nil) = 1
-0: inside sets | GetS main.x AddIK SetS main.x Ret 0
-1: sets | GetS main.active AddIK SetS main.active Ret 0
+0: inside sets | AddS main.x Ret 0
+1: sets | AddS main.active Ret 0
 2: inside | Ret 1
 3: | Ret 1
 === A state that starts again
@@ -215,7 +215,7 @@ state main.row: int in the app = 1
 state main.row last: int in the app = 4
 start main.f() = 0
 after start main.row for = 2
-0: sets | GetS main.row AddIK SetS main.row Ret 0
+0: sets | AddS main.row Ret 0
 1: | GetS main.page MulIK Ret 1
 2: sets | GetS main.page GetS main.row last EqI JumpNot Ret 0 SetS main.row last GetS main.page MulIK SetS main.row Ret 0
 3: | Ret 1
@@ -287,7 +287,7 @@ effect every 3 -> 0
 effect every 2 -> 0
 every start main.on 0 every = 0
 every start main.on 1 every = 1
-0: inside pauses sets | GetS main.time Ask every GetS main.n AddIK SetS main.n Ret 0
+0: inside pauses sets | GetS main.time Ask every AddS main.n Ret 0
 1: pauses sets | Ask every SetS main.n Ret 0
 2: inside | Ret 1
 3: | Ret 1
@@ -317,7 +317,7 @@ fn f() -> [int] {
 state main.all: [int] in the app = 1
 state main.n: int in the app = 2
 start main.f() = 0
-0: sets | NewL Push NewL Jump GetS main.n AddIK SetS main.n Push Each LenL JumpLtIK GetS main.all Ret 1 Ret 1
+0: sets | NewL Push NewL Jump AddS main.n Push Each LenL JumpLtIK GetS main.all Ret 1 Ret 1
 1: | NewL Push NewL Jump AddIK Push Each Ret 1
 2: | Ret 1
 === A comparison that goes right to a `return`

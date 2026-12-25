@@ -236,7 +236,7 @@ impl Tables {
     /// The functions that something in these tables needs.
     pub fn funcs(&self, op: Op, at: usize) -> Vec<FuncId> {
         match op {
-            Op::GetS | Op::SetS => {
+            Op::GetS | Op::SetS | Op::AddS => {
                 let own = |state: &State| {
                     let after = state.after.map(|at| self.starts[at].func);
                     let own = [Some(state.first), after].into_iter().flatten();

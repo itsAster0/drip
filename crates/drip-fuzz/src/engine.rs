@@ -2,7 +2,7 @@
 //! `docs/events.md`, in the plainest way, without `after`.
 
 use crate::Rng;
-use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Kept, Rest, Row, Value};
+use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Kept, More, Rest, Row, Value};
 use drip_code::{Checked, Module, Type};
 
 struct Note {
@@ -45,7 +45,7 @@ impl Answers {
 impl drip_code::views::Hears for Answers {}
 
 impl Engine for Answers {
-    fn changes(&mut self, cell: Cell, old: u64) {
+    fn changes(&mut self, cell: Cell, old: u64, _: Option<More>) {
         self.changes += 1;
         let newest = self.newest(cell).map(|at| self.notes[at].part);
         if newest != Some(self.part) {

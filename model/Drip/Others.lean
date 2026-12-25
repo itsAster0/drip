@@ -197,6 +197,14 @@ theorem bind_ok {x : Run α} {f : α → Run β} (h : (x >>= f) = .ok b) : ∃ a
   | ok a => exact ⟨a, rfl, h⟩
   | error e => cases h
 
+theorem sum_plain (h : sum old more less = .ok new) : ∃ x, new = .plain x := by
+  unfold sum at h
+  split at h
+  · obtain ⟨x, _, h⟩ := bind_ok h
+    cases h
+    exact ⟨x, rfl⟩
+  · cases h
+
 theorem get_ok {o : State} (h : o.get r = .ok v) : v ∈ o.regs := by
   unfold State.get at h
   split at h <;> cases h
@@ -401,6 +409,25 @@ theorem step_rel (h : step m o = .ok o') : Rel o o' := by
           · exact known_share (known_field (Array.mem_of_getElem? h1) hw)
           · exact known_share hv
         · exact known_share (known_field (Array.mem_of_getElem? hj) hw)
+  case AddF =>
+    obtain ⟨v, _, h⟩ := bind_ok h
+    obtain ⟨n, _, h⟩ := bind_ok h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · obtain ⟨new, hnew, h⟩ := bind_ok h
+        obtain ⟨x, rfl⟩ := sum_plain hnew
+        cases h
+        refine (rel_rows fun row hr w hw => ?_).trans (.move rfl rfl rfl rfl)
+        obtain ⟨j, hj⟩ := Array.mem_iff_getElem?.mp hr
+        rw [Array.getElem?_modify] at hj
+        split at hj
+        · obtain ⟨old, h1, rfl⟩ := Option.map_eq_some_iff.mp hj
+          rcases mem_put hw with hw | rfl
+          · exact known_field (Array.mem_of_getElem? h1) hw
+          · exact known_plain
+        · exact known_field (Array.mem_of_getElem? hj) hw
   case NewL | NewM => exact rel_new (by simp) h
   case GetL =>
     obtain ⟨⟨p, c⟩, hc, h⟩ := bind_ok h

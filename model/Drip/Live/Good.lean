@@ -731,6 +731,7 @@ theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
   | read r up name => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _ _ _
   | peek r up kind key name => simp only [exec]; split <;> exact go .rfl rfl
   | write up name a => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _ _ _
+  | more => simp only [exec]; (repeat' split) <;> first | exact go .rfl rfl | exact over _ _ _
   | make r => exact go .rfl rfl
   | get r a name => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _ _ _
   | set a name r => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _ _ _
@@ -1078,6 +1079,7 @@ theorem exec_code (k : Control) (m : Mem) (t : Task) (i : Ins) : (exec k m t i).
     · rfl
     · split <;> rfl
   cases i <;> simp only [exec] <;> try first | rfl | exact over_code ..
+  case more => (repeat' split) <;> first | rfl | exact over_code ..
   all_goals try (split <;> first | rfl | exact over_code ..)
   · exact pause _ _ _
   · split

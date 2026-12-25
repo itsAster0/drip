@@ -272,7 +272,7 @@ impl Vm {
 mod tests {
     use super::*;
     use crate::Limits;
-    use drip_code::border::{Interpreter, Kept, Rest, Row};
+    use drip_code::border::{Interpreter, Kept, More, Rest, Row};
     use drip_code::views::Hears;
     use drip_code::{Effect, Func, Ins, Module, Op, Scope, Start, check};
 
@@ -306,7 +306,7 @@ mod tests {
     }
 
     impl Engine for Screen {
-        fn changes(&mut self, _: Cell, _: u64) {}
+        fn changes(&mut self, _: Cell, _: u64, _: Option<More>) {}
         fn current(&self, _: u64, _: u32) -> Option<u64> {
             None
         }

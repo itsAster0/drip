@@ -68,7 +68,7 @@ impl Interpreter for Fields {
         for n in 0..writes {
             let row = n % cells;
             let value = &mut self.values[row as usize];
-            engine.changes(Cell::Field { column: 0, row }, *value);
+            engine.changes(Cell::Field { column: 0, row }, *value, None);
             *value = task + u64::from(n);
         }
         match *func {

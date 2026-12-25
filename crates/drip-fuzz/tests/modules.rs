@@ -261,7 +261,7 @@ fn random_apps(part: u64) {
             second.states.pop();
             let names = second.states.len() as i32;
             for ins in second.funcs.iter_mut().flat_map(|f| &mut f.code) {
-                if matches!(ins.op, Op::GetS | Op::SetS) && ins.k == names {
+                if matches!(ins.op, Op::GetS | Op::SetS | Op::AddS) && ins.k == names {
                     // Without that state, its code ends there.
                     *ins = drip_code::Ins {
                         op: Op::Stop,

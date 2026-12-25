@@ -85,6 +85,8 @@ impl Low {
                     | Op::JumpLeI
                     | Op::JumpLtIK
                     | Op::SetF
+                    | Op::AddF
+                    | Op::AddS
                     | Op::Close
             )
         });
@@ -102,6 +104,8 @@ impl Low {
                 | Op::JumpLtIK
                 | Op::Loop
                 | Op::SetF
+                | Op::AddF
+                | Op::AddS
                 | Op::Close
                 | Op::SetL
                 | Op::Push
@@ -511,6 +515,19 @@ impl Select<'_> {
                 a: Some(self.read(from[0], place)),
                 b: Some(self.read(from[1], place)),
                 ..one(Op::SetF, i32::from(*at))
+            },
+            What::AddField { at, less } => Low {
+                a: Some(self.read(from[0], place)),
+                b: Some(self.read(from[1], place)),
+                small: u8::from(*less),
+                ..one(Op::AddF, i32::from(*at))
+            },
+            What::AddState { at, less } => Low {
+                a: Some(self.read(from[0], place)),
+                b: from.get(1).map(|&scope| self.read(scope, place)),
+                small: u8::from(*less),
+                k: K::Number(*at as i32),
+                ..Low::new(Op::AddS, place)
             },
             What::State(at) => {
                 // One value needs no row.

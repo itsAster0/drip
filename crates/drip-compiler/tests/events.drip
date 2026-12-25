@@ -351,14 +351,162 @@ test "late answers in another order" {
   Clock.move(2s)
   check(card.likes == 1)
 }
-test "the newest like stays when the first one fails" {
+// `else undo` takes back what `+=` added, whoever wrote since.
+test "the first of two likes fails" {
   let card = cards[0]
+  card.likes = 10
   answer(send, fail("no"), after: 1s)
+  event { like(card) }
+  answer(send, nil, after: 2s)
+  event { like(card) }
+  check(card.likes == 12)
+  Clock.move(1s)
+  check(card.likes == 11)
+  Clock.move(1s)
+  check(card.likes == 11)
+}
+test "the first of two likes fails last" {
+  let card = cards[0]
+  card.likes = 10
+  answer(send, fail("no"), after: 2s)
   event { like(card) }
   answer(send, nil, after: 1s)
   event { like(card) }
+  check(card.likes == 12)
+  Clock.move(1s)
+  check(card.likes == 12)
+  Clock.move(1s)
+  check(card.likes == 11)
+}
+test "two of three likes fail" {
+  let card = cards[0]
+  answer(send, fail("no"), after: 3s)
+  event { like(card) }
+  answer(send, nil, after: 1s)
+  event { like(card) }
+  answer(send, fail("no"), after: 2s)
+  event { like(card) }
+  check(card.likes == 3)
+  Clock.move(1s)
+  check(card.likes == 3)
   Clock.move(1s)
   check(card.likes == 2)
+  Clock.move(1s)
+  check(card.likes == 1)
+}
+state likes = 10
+state weight = 0.1
+state left = 1h
+fn change_all(by: int) {
+  likes -= by
+  weight += 0.2
+  left -= 5m
+  send("all") else undo
+}
+test "what is taken away comes back" {
+  answer(send, fail("no"), after: 2s)
+  event { change_all(3) }
+  answer(send, nil, after: 1s)
+  event { change_all(4) }
+  // Without any call.
+  event { likes += 100 }
+  check(likes == 103)
+  check(left == 50m)
+  Clock.move(3s)
+  check(likes == 106)
+  check(weight == 0.1 + 0.2)
+  check(left == 55m)
+}
+test "a value that was set since stays" {
+  answer(send, fail("no"), after: 1s)
+  event { change_all(3) }
+  event { likes = 5 }
+  event { likes += 1 }
+  Clock.move(1s)
+  check(likes == 6)
+}
+test "below what was added comes back what was there before it was set" {
+  answer(send, fail("no"), after: 1s)
+  event {
+    likes = 5
+    likes += 1
+    send("set") else undo
+  }
+  event { likes += 1 }
+  check(likes == 7)
+  Clock.move(1s)
+  check(likes == 11)
+}
+fn no_later(n: int) -> int! {
+  likes += n
+  send("part") else fail
+  return n
+}
+test "parts, and others in between" {
+  answer(send, fail("no"), after: 1s)
+  event {
+    likes += 1
+    let a, b = together(no_later(10), no_later(100)) else undo
+    check(a + b == 0)
+  }
+  event { likes += 1000 }
+  check(likes == 1121)
+  Clock.move(1s)
+  check(likes == 1010)
+}
+// It waits, and others add in between.
+fn slow_five() -> int {
+  wait(1s)
+  return 5
+}
+single fn add_once(n: int) -> int! {
+  likes += n
+  send("once") else undo
+  return n
+}
+test "a single fn that added once, for two that wait" {
+  answer(send, fail("no"), after: 1s)
+  event { add_once(100) else { likes += 1  return } }
+  event { add_once(100) else { likes += 1  return } }
+  event { likes += 1000 }
+  check(likes == 1110)
+  Clock.move(1s)
+  check(likes == 1012)
+}
+scope Desk(key n: int) {
+  on every(2s) {
+    likes += 1
+    send("sold") else undo
+  }
+}
+test "a scope that closes stops its event, and what that added elsewhere stays" {
+  Desk.open(1)
+  answer(send, fail("no"), after: 1s)
+  Clock.move(2s)
+  check(likes == 11)
+  event { likes += 10 }
+  Desk.close()
+  Clock.move(1s)
+  check(likes == 21)
+}
+test "an event outside of the closed scope takes back what is still there" {
+  let a = Account.open("me")
+  answer(send, fail("no"), after: 1s)
+  event {
+    a.count += 1
+    likes += 1
+    send("outside") else undo
+  }
+  event { likes += 10 }
+  Account.close()
+  Clock.move(1s)
+  check(likes == 20)
+}
+test "nothing is lost while the other side of += waits" {
+  event { likes += slow_five() }
+  event { likes += 1 }
+  Clock.move(1s)
+  check(likes == 16)
 }
 test "events in a loop and each other" {
   let card = cards[0]

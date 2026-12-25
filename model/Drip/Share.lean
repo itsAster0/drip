@@ -68,6 +68,12 @@ def lift : Drip.Run α → Run α
   | .error (.bug b) => .error (.bug b)
   | .error _ => .error .wrong
 
+/-- What `AddF` puts in place of `old` -/
+def sum (old more : Val) (less : Bool) : Run Val :=
+  match old, more with
+  | .plain x, .plain y => do .ok (.plain (← lift (Drip.sum x y less)))
+  | _, _ => .error .wrong
+
 /-- Sets the mark on a list or map. What is in an optional value has it already. -/
 def share (cells : Cells) : Val → Cells
   | .ref p => cells.modify p fun c => { c with marked := true }
@@ -296,6 +302,16 @@ def step (m : Module) (s : State) : Run State :=
         | none => .error .wrong
         | some _ => State.next
           { s with cells := share s.cells v, rows := s.rows.modify n (·.setIfInBounds i.at v) })
+    | .AddF => do
+      let v ← s.get i.b
+      (match ← s.record i.a with
+      | 0 => .error (.bug .NoRecord)
+      | n + 1 =>
+        match s.rows[n]?.bind (·[i.at]?) with
+        | none => .error .wrong
+        | some old => do
+          let new ← sum old v (i.c == 1)
+          State.next { s with rows := s.rows.modify n (·.setIfInBounds i.at new) })
 
     | .NewL => { s with cells := s.cells.push { marked := false, items := #[] } }.put i.a (.ref s.cells.size)
     | .GetL => do

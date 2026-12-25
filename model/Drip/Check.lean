@@ -193,6 +193,7 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   | .NoRow => (a matches some (.record _)) || (a matches some (.scope _)) || (a matches some (.func _))
   | .GetF => 0 ≤ i.k && m.is f i.a (m.fieldOf b i.at)
   | .SetF => 0 ≤ i.k && m.is f i.b (m.fieldOf a i.at) && f.sets
+  | .AddF => 0 ≤ i.k && m.is f i.b (m.fieldOf a i.at) && (b == some .int || b == some .num) && i.c ≤ 1 && f.sets
   | .NewL => (a matches some (.list _))
   | .LenL => a == some .int && (b matches some (.list _))
   | .GetL => m.is f i.a (m.itemOf b) && c == some .int
@@ -247,6 +248,9 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   | .GetS | .SetS => 0 ≤ i.k && (i.op != .SetS || f.sets) && (match m.stateAt i.at with
     | some (state, types) => m.ofKind f i.b state.scope && m.checkSpan f i.a.toNat types types.size
     | none => false)
+  | .AddS => 0 ≤ i.k && f.sets && i.c ≤ 1 && (a == some .int || a == some .num) && (match m.stateAt i.at with
+    | some (state, types) => types.size == 1 && m.ofKind f i.b state.scope && m.checkSpan f i.a.toNat types types.size
+    | none => false)
   | .KeyS => 0 ≤ i.k && (match b with
     | some (.scope kind) => m.is f i.a (((m.kind? kind.toNat).bind (·.key[i.at]?)).bind m.ty)
     | _ => false)
@@ -274,7 +278,7 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
 def Ins.keeps (i : Ins) : Bool :=
   match i.op with
   | .Jump | .Back | .JumpIf | .JumpNot | .JumpLtI | .JumpLeI | .JumpLtIK | .Loop | .MulAddN | .SetF | .Ret | .Stop
-  | .SetS | .Close | .Undo | .Quit => true
+  | .SetS | .AddF | .AddS | .Close | .Undo | .Quit => true
   | .Take => i.a != 0 && i.b != 0
   | _ => i.a != 0
 
@@ -316,7 +320,7 @@ def Module.waysOn (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : O
   | .New => match m.recordOf (m.reg f a) with
     | some (_, fields) => if Nat.all fields.size fun j _ => isSet st (b + j) then some [put] else none
     | none => none
-  | .SetF => if isSet st a && isSet st b then some [next] else none
+  | .SetF | .AddF => if isSet st a && isSet st b then some [next] else none
   | .NewF => match m.caseOf (m.reg f a) i.at with
     | some (_, types) => if Nat.all types.size fun j _ => isSet st (b + j) then some [put] else none
     | none => none
@@ -333,7 +337,7 @@ def Module.waysOn (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : O
     | some (state, types) =>
       if state.scope = 0 || isSet st b then some [(pc + 1, rowState st a types.size)] else none
     | none => none
-  | .SetS => match m.stateAt i.at with
+  | .SetS | .AddS => match m.stateAt i.at with
     | some (state, types) =>
       if (state.scope = 0 || isSet st b) && Nat.all types.size fun j _ => isSet st (a + j) then some [next] else none
     | none => none

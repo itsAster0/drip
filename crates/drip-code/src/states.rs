@@ -123,7 +123,7 @@ impl<'a> Flow<'a> {
             Op::Jump | Op::Back | Op::Stop | Op::Undo | Op::Quit => {}
             Op::JumpIf | Op::JumpNot | Op::JumpLtIK | Op::Close => read(regs, &[a])?,
             // `Loop` also sets a, but an Int that is set stays `Owned`.
-            Op::JumpLtI | Op::JumpLeI | Op::Loop | Op::SetF => read(regs, &[a, b])?,
+            Op::JumpLtI | Op::JumpLeI | Op::Loop | Op::SetF | Op::AddF => read(regs, &[a, b])?,
 
             Op::Int
             | Op::IntK
@@ -258,13 +258,13 @@ impl<'a> Flow<'a> {
                 read_row(regs, b.into(), case.takes.map_or(0, takes))?;
                 self.set(regs, a, State::Owned)?;
             }
-            Op::GetS | Op::SetS => {
+            Op::GetS | Op::SetS | Op::AddS => {
                 let state = &self.m.states[k as usize];
                 if state.scope != 0 {
                     read(regs, &[b])?;
                 }
                 let values = self.m.holds(state).len();
-                if op == Op::SetS {
+                if op != Op::GetS {
                     read_row(regs, a.into(), values)?;
                 } else {
                     for i in 0..values as u8 {
@@ -482,16 +482,18 @@ mod tests {
                 key: vec![0],
                 many: false,
             }],
-            // Two lists
-            states: vec![ScopeState {
-                scope: 1,
-                name: "seen".into(),
-                means: "".into(),
-                saved: None,
-                private: false,
-                place: Place::Files,
-                first: 6,
-            }],
+            // Two lists, and a number
+            states: [("seen", 6), ("count", 8)]
+                .map(|(name, first)| ScopeState {
+                    scope: 1,
+                    name: name.into(),
+                    means: "".into(),
+                    saved: None,
+                    private: false,
+                    place: Place::Files,
+                    first,
+                })
+                .to_vec(),
             effects: vec![Effect {
                 name: "sort".into(),
                 tells: false,
@@ -545,6 +547,14 @@ mod tests {
                     lent: vec![],
                     results: vec![2],
                     regs: vec![],
+                    code: vec![ins(Op::Stop, 0, 0, 0, 0)],
+                    ..two([false, false])
+                },
+                Func {
+                    inputs: 1,
+                    lent: vec![false],
+                    results: vec![0],
+                    regs: vec![9],
                     code: vec![ins(Op::Stop, 0, 0, 0, 0)],
                     ..two([false, false])
                 },
@@ -629,6 +639,7 @@ mod tests {
             (ins(New, REC, 5, 0, 0), &[5, INT]),
             (ins(GetF, 3, REC, 0, 0), &[REC]),
             (ins(SetF, REC, 2, 0, 0), &[REC, 2]),
+            (ins(AddF, REC, INT, 0, 1), &[REC, INT]),
             (ins(LenL, INT, 2, 0, 0), &[2]),
             (ins(GetL, 13, 2, INT, 0), &[2, INT]),
             (ins(TryL, 13, 2, INT, next), &[2, INT]),
@@ -655,6 +666,7 @@ mod tests {
             (ins(Ret, 2, 0, 0, 0), &[2]),
             (ins(GetS, 2, SCOPE, 0, 0), &[SCOPE]),
             (ins(SetS, 2, SCOPE, 0, 0), &[SCOPE, 2, 3]),
+            (ins(AddS, INT, SCOPE, 0, 1), &[SCOPE, INT]),
             (ins(KeyS, INT, SCOPE, 0, 0), &[SCOPE]),
             (ins(Close, SCOPE, 0, 0, 0), &[SCOPE]),
             (ins(Open, SCOPE, 0, 0, 1), &[SCOPE + 1]),
@@ -1036,10 +1048,10 @@ mod tests {
             ins(Op::TryL, 0, 3, 4, 6),
             ins(Op::Each, 0, 3, 4, 5),
             ins(Op::TryM, 0, 6, 4, 6),
-            ins(Op::Call, 0, 0, 0, 8),
+            ins(Op::Call, 0, 0, 0, 9),
             ins(Op::Ask, 0, 0, 0, 1),
         ] {
-            // Function 8 takes a scope, which is in 1 for a call at 0.
+            // Function 9 takes a scope, which is in 1 for a call at 0.
             assert_eq!(run(one, false), None, "{one:?}");
             assert_eq!(run(one, true), Some((5, OWN_SCOPE)), "{one:?}");
         }

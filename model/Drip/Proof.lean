@@ -81,6 +81,16 @@ theorem Ok.whole : Ok m last (whole n) fun _ => True := by
 theorem Ok.floor : Ok m last (floor x) fun _ => True := by
   unfold Drip.floor; dsimp only; split <;> trivial
 
+theorem sum_ok (ho : Has m w old type) (hv : Has m w v type) (ht : type = .int ∨ type = .num) :
+    Ok m last (sum old v less) (Has m w · type) := by
+  rcases ht with rfl | rfl <;> cases ho <;> cases hv
+  · dsimp only [sum]
+    generalize (if less then _ else _ : Int) = n
+    unfold Drip.whole
+    dsimp only
+    split <;> first | exact Has.int | trivial
+  · exact Has.num
+
 /-- Steps are used, or it's `Bug.Time`. Nothing else changes. -/
 theorem Ok.useSteps {k : State → Run β} (h : ∀ steps, Ok m last (k { s with steps }) Q) :
     Ok m last (s.useSteps n >>= k) Q := by
@@ -1050,6 +1060,26 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
         exact hv.same hs.symm
       simp only [hn, Option.bind_some, hold]
       exact (g.grow gr good).next hw.2
+  case AddF =>
+    obtain ⟨type, hfield, hb⟩ := is_some hc.1.1.1.2
+    obtain ⟨r, types, t, hr, ht, hty⟩ := field_some hfield
+    obtain ⟨ha, hrec⟩ := record_some hr
+    have number : type = .int ∨ type = .num := by rcases hc.1.1.2 with h | h <;> (rw [hb] at h; cases h; simp)
+    refine (g.get hw.1.2 hb).bind fun v hv => (g.record hw.1.1 ha).bind fun row hrow => ?_
+    cases hrow with
+    | zeroRow => trivial
+    | @row n row _ hn hs =>
+      obtain ⟨_, types', hr', hf⟩ := g.world.rows n row hn
+      obtain ⟨u, type', hu, hty', hs⟩ := same_field hs hr' hrec ht hty
+      have hlt := hf.1 ▸ (Array.getElem?_eq_some_iff.mp hu).1
+      have hold := Array.getElem?_eq_getElem hlt
+      simp only [hn, Option.bind_some, hold]
+      refine (sum_ok ((hf.2 _ u type' _ hu hty' hold).same hs) hv number).bind fun v hv => ?_
+      obtain ⟨good, gr⟩ := setField_good g.world hn hr' hold (v := v) fun t'' type'' h1 h2 => by
+        rw [hu] at h1; cases h1
+        rw [hty'] at h2; cases h2
+        exact hv.same hs.symm
+      exact (g.grow gr good).next hw.2
   case NewL =>
     split at hc
     · next ha => exact g.put hw ha (.list (by simp))
@@ -1330,6 +1360,35 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       have h := state_read (n := x.1) g.world g.places hs hp (known_state hm hs).2.1
       obtain ⟨good, gr⟩ := setState_good (n := x.1) g.world (state_write g.places hs hp h) (state_write g.places hs hp hnew)
       simp only [hx.2, ite_true]
+      exact (g.grow gr good).next hw.2
+    · cases hc
+  case AddS =>
+    obtain ⟨⟨_, number⟩, hc⟩ := hc
+    split at hc
+    · next state types hs =>
+      simp only [hs, leads_if, leads_one] at hw
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨⟨one, kind⟩, hspan⟩ := hc
+      obtain ⟨p, old, j, hp, hold, hsame⟩ := g.places _ _ _ hs
+      refine (Ok.need hs).bind fun _ e => ?_
+      subst e
+      refine (g.useIn hw.1.1 kind).bind fun x hx => (Ok.need hp).bind fun q e => ?_
+      subst e
+      obtain ⟨type, ha, hty⟩ := span_each hspan 0 (by omega)
+      have number : type = .int ∨ type = .num := by
+        rcases number with h | h <;> (rw [show m.reg s.func i.a.toNat = _ from ha] at h; cases h; simp)
+      refine (g.get (all_true hw.1.2 0 (by omega)) ha).bind fun v hv => ?_
+      have h := state_read (n := x.1) g.world g.places hs hp (known_state hm hs).2.1
+      have h0 := Array.getElem?_eq_getElem (show 0 < (m.held s.world x.1 q types).size by rw [h.1]; omega)
+      obtain ⟨type', hty', ho⟩ := h.2 0 _ h0
+      rw [hty] at hty'; cases hty'
+      simp only [hx.2, ite_true, h0]
+      refine (sum_ok ho hv number).bind fun new hnew => ?_
+      have hnew : Results m s.world types #[new] := ⟨by simp [one], fun j v hv => by
+        cases j with
+        | zero => cases hv; exact ⟨type, hty, hnew⟩
+        | succ j => simp at hv⟩
+      obtain ⟨good, gr⟩ := setState_good (n := x.1) g.world (state_write g.places hs hp h) (state_write g.places hs hp hnew)
       exact (g.grow gr good).next hw.2
     · cases hc
   case KeyS =>

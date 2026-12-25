@@ -117,7 +117,10 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
         let mut results: Vec<u16> = (0..1 + rng.below(3))
             .map(|_| (4 + rng.below(any - 4)) as u16)
             .collect();
-        if rng.percent(40) {
+        if rng.percent(20) {
+            // What `AddS` adds to
+            results = vec![rng.pick(&[INT, NUM])];
+        } else if rng.percent(40) {
             // As an `enum` or a `T?` has it
             results.insert(0, rng.pick(&[INT, BOOL]));
         }
@@ -724,7 +727,15 @@ impl<'a> Body<'a> {
         self.code.push(Ins { op, a, b, c, k });
         match op {
             Op::Back | Op::Ret | Op::Stop | Op::Quit => self.over = true,
-            Op::Loop | Op::Each | Op::SetF | Op::MulAddN | Op::SetS | Op::Close | Op::Undo => {}
+            Op::Loop
+            | Op::Each
+            | Op::SetF
+            | Op::AddF
+            | Op::MulAddN
+            | Op::SetS
+            | Op::AddS
+            | Op::Close
+            | Op::Undo => {}
             Op::Take => {
                 self.set(b, State::Unset);
                 self.set(a, State::Owned);
@@ -1441,7 +1452,12 @@ impl<'a> Body<'a> {
             } else {
                 b
             };
-            self.emit(Op::SetF, a, b, 0, k as i32);
+            if matches!(fields[k], INT | NUM) && self.rng.percent(50) {
+                let less = self.rng.below(2) as u8;
+                self.emit(Op::AddF, a, b, less, k as i32);
+            } else {
+                self.emit(Op::SetF, a, b, 0, k as i32);
+            }
         }
     }
 
@@ -1695,7 +1711,12 @@ impl<'a> Body<'a> {
                 self.complete(row, self.holds(state).len(), |me, r| {
                     me.state(r) != State::Unset
                 });
-                self.emit(Op::SetS, row, scope, 0, state as i32);
+                if matches!(self.holds(state), [INT | NUM]) && self.rng.percent(60) {
+                    let less = self.rng.below(2) as u8;
+                    self.emit(Op::AddS, row, scope, less, state as i32);
+                } else {
+                    self.emit(Op::SetS, row, scope, 0, state as i32);
+                }
                 skips.into_iter().for_each(|skip| self.land(skip));
             }
             64..73 => self.ask(Op::Open, some.into()),

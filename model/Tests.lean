@@ -134,7 +134,7 @@ def ready (f : Func) : Func :=
     | .Jump | .Back | .JumpIf | .JumpNot | .JumpLtI | .JumpLeI | .JumpLtIK | .Loop | .JumpNil | .TryL | .TryM | .Each =>
       { x with k := x.k + first.size.toInt32 }
     | _ => x
-  { f with code := first ++ f.code.map moved, sets := f.sets || f.code.any (·.op == .SetF) }
+  { f with code := first ++ f.code.map moved, sets := f.sets || f.code.any fun i => i.op == .SetF || i.op == .AddF }
 
 /-- Function 0 with these registers, which start as zero. -/
 def one (results : Array UInt16) (regs : Array UInt16) (code : Array Ins) : ByteArray :=
@@ -364,6 +364,17 @@ def tests : Array (String × ByteArray) := #[
   ("bug NoRecord", one #[] #[6, 0] #[i .SetF 0 1 (k := 0), ret]),
   ("(5 \"\")", one #[6] #[6, 0, 3, 6] #[
     i .New 0 1, i .Move 3 0, i .Int 1 (k := 5), i .SetF 3 1 (k := 0), ret 0]),
+  -- Adding to a field, and taking away
+  ("(12 \"\")", one #[6] #[6, 0, 3] #[i .Int 1 (k := 7), i .New 0 1, i .Int 1 (k := 5), i .AddF 0 1, ret 0]),
+  ("(2 \"\")", one #[6] #[6, 0, 3] #[i .Int 1 (k := 7), i .New 0 1, i .Int 1 (k := 5), i .AddF 0 1 1, ret 0]),
+  ("bug Overflow", one #[6] #[6, 0, 3] #[i .Int 1 (k := -2147483648), i .MulI 1 1 1, i .AddI 1 1 1, i .New 0 1, i .AddF 0 1, ret 0]),
+  ("bug NoRecord", one #[] #[6, 0] #[i .AddF 0 1, ret]),
+  ("refused", one #[] #[6, 0] #[i .AddF 0 1 2, ret]),
+  ("refused", one #[] #[6, 3] #[i .AddF 0 1 (k := 1), ret]),
+  ("refused", one #[] #[6, 0] #[i .AddF 0 1 (k := 2), ret]),
+  ("refused", one #[] #[6, 0] #[i .AddF 0 1 (k := -1), ret]),
+  ("refused", one #[] #[6, 1] #[i .AddF 0 1, ret]),
+  ("refused", one #[] #[6, 0, 0] #[i .Lend 1 2, i .Take 2 1, i .AddF 0 1, ret]),
   ("false", one #[2] #[6, 0, 3, 6, 2] #[i .New 0 1, i .New 3 1, i .EqR 4 0 3, ret 4]),
   ("true", one #[2] #[6, 0, 3, 6, 2] #[i .New 0 1, i .Move 3 0, i .EqR 4 0 3, ret 4]),
   ("(1 (1 (1 (1 (..)))))", one #[7] #[7, 0, 7] #[
@@ -890,6 +901,17 @@ def asking : List (String × ByteArray) := [
   ("asks", does #[i .NoRow 4, i .GetS 0 4 (k := 1)]),
   ("refused", does #[i .Int 1, i .GetS 0 1 (k := 1)]),
   ("refused", does #[i .GetS 0, i .SetS 0] (sets := false)),
+  ("asks", does #[i .Int 0, i .AddS 0]),
+  ("asks", does #[i .Int 0, i .AddS 0 0 1]),
+  ("refused", does #[i .Int 0, i .AddS 0 0 2]),
+  ("refused", does #[i .AddS 0]),
+  ("refused", does #[i .Int 0, i .AddS 0 (k := 2)]),
+  ("refused", does #[i .Int 0, i .AddS 0 (k := -1)]),
+  ("refused", does #[i .Int 0, i .AddS 0 4 (k := 1)]),
+  ("refused", does #[i .Int 0, i .NoRow 4, i .AddS 0 4 (k := 1)]),
+  ("refused", does #[i .Bool 2, i .NoRow 4, i .AddS 2 4 (k := 1)]),
+  ("refused", does #[i .Bool 2, i .AddS 2]),
+  ("refused", does #[i .Int 0, i .AddS 0] (sets := false)),
   -- Asking takes its inputs, gives its results, and unsets what is after them
   ("asks", does #[i .Int 1, i .Ask 0, i .Move 1 0]),
   ("refused", does #[i .Ask 0]),

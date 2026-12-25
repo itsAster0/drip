@@ -325,21 +325,26 @@ theorem act_notes {P : Nat → Cell → Prop} {m : Mem} {op : Op} (h : ∀ n ∈
   | write task part c v =>
     simp only [Mem.act, Mem.write] at hn
     split at hn
-    · exact h n hn
+    · obtain ⟨x, hx, ht, hc, _⟩ := again_mem hn
+      exact ht ▸ hc ▸ h x hx
     · rcases List.mem_cons.mp hn with rfl | hn
       · exact ho
       · exact h n hn
   | make => exact h n hn
   | back task part =>
-    obtain ⟨x, hx, ht, hc⟩ := relink_mem hn
+    obtain ⟨x, hx, ht, hc⟩ := relink_mem (sift_mem hn)
     exact ht ▸ hc ▸ h x hx
-  | settle task => exact h n (settle_mem hn)
+  | settle task =>
+    obtain ⟨x, hx, ht, hc, _⟩ := settle_mem (sift_mem hn)
+    exact ht ▸ hc ▸ h x hx
   | give task to part =>
     obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hn
     rw [Note.give_cell]
     unfold Note.give
     split
-    · next he => exact ho _ (he ▸ h x hx)
+    · next he =>
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at he
+      exact ho _ (he.2 ▸ h x hx)
     · exact h x hx
   | keep q => exact h n (List.mem_filter.mp hn).1
   | first scope name v =>
@@ -369,7 +374,7 @@ theorem act_other {m : Mem} {op : Op} (one : ∀ x ∈ all, ∀ y ∈ all, x.id 
       refine under_not fun n hm ht hc => ?_
       simp only [Bool.and_eq_true, decide_eq_true_eq] at ht
       obtain ⟨x, hx, hxt, hs⟩ := ho
-      exact other (hs ▸ hn n hm x hx (hxt.trans ht.1.symm) scope name hc)
+      exact other (hs ▸ hn n hm x hx (hxt.trans ht.1.2.symm) scope name hc)
     | settle task => rfl
     | give task to part => rfl
     | keep q => exact ho.elim
@@ -523,6 +528,15 @@ theorem exec_ops {k : Control} {t : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.i
     · next hs =>
       simp only [List.mem_singleton, forall_eq]
       exact ⟨rfl, fun s x hc => by cases hc; exact List.mem_of_getElem? hs⟩
+    · exact bug
+  | more up name a =>
+    simp only [exec]
+    split
+    · next hs =>
+      split
+      · simp only [List.mem_singleton, forall_eq]
+        exact ⟨rfl, fun s x hc => by cases hc; exact List.mem_of_getElem? hs⟩
+      · exact bug
     · exact bug
   | make => simp [exec, Op.isOf]
   | get => simp only [exec]; split <;> first | exact bug | simp
@@ -961,6 +975,11 @@ theorem reads_own (k : Control) (t : Task) (i : Ins) (m m' : Mem) (rows : m.rows
     exec k m t i = exec k m' t i := by
   cases i with
   | read r up name =>
+    simp only [exec]
+    split
+    · next hs => rw [own _ (List.mem_of_getElem? hs)]
+    · rfl
+  | more up name a =>
     simp only [exec]
     split
     · next hs => rw [own _ (List.mem_of_getElem? hs)]

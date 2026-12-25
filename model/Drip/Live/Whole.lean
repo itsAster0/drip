@@ -414,7 +414,7 @@ theorem go_owned (hl : Owned (k.with t) log) (hp : Placed t t') : Owned (k.with 
     · exact ⟨t', List.mem_cons_self, hp.1.symm, hp.root.symm⟩
     · exact ⟨x, List.mem_cons_of_mem _ hx, rfl, rfl⟩
 
-theorem write_owned (hg : Good (k.with t)) (hr : Runs k.tasks k.next t) (hl : Owned (k.with t) log) (part : Nat) (c : Cell) (v : Val) :
+theorem write_owned (hg : Good (k.with t)) (hr : Runs k.tasks k.next t) (hl : Owned (k.with t) log) (part : Nat) (c : Cell) (v : What) :
     Owned (k.with t) (Op.log t.root log (.write t.id part c v)) := by
   refine ⟨?_, ?_, ?_⟩
   · intro w hw x p ho
@@ -513,7 +513,7 @@ theorem exec_owned (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs
   have over (a : Answer) (out : Out) := over_owned hg.tasks h hr a [] out t.root hl
   have bug : Owned (endBug k t).control ((endBug k t).ops.foldl (Op.log t.root) log) :=
     over_owned hg.tasks h hr _ _ _ _ (hl.filter _)
-  have wrote (c : Cell) (v : Val) : Owned (k.with { t with place := t.place + 1 })
+  have wrote (c : Cell) (v : What) : Owned (k.with { t with place := t.place + 1 })
       (Op.log t.root log (.write t.id t.part c v)) := go_owned (write_owned hg hr hl _ c v) .rfl
   -- Pausing without new tasks
   have pauses {t' : Task} (hp : Placed t t') (hg' : Good (k.with t')) (outs : List Out) :
@@ -525,6 +525,7 @@ theorem exec_owned (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs
   | read => simp only [exec]; split <;> first | exact go .rfl | exact bug
   | peek => simp only [exec]; split <;> exact go .rfl
   | write => simp only [exec]; split <;> first | exact wrote _ _ | exact bug
+  | more => simp only [exec]; (repeat' split) <;> first | exact wrote _ _ | exact bug
   | make => exact go .rfl
   | get => simp only [exec]; split <;> first | exact go .rfl | exact bug
   | set => simp only [exec]; split <;> first | exact wrote _ _ | exact bug

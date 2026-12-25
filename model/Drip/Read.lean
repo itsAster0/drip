@@ -115,7 +115,7 @@ def module : Read Module := do
   -- `DRIP`
   if (← u32) ≠ 0x50495244 then failure
   -- The version
-  if (← u32) ≠ 9 then failure
+  if (← u32) ≠ 10 then failure
   let m : Module := {
     types := ← list ty
     records := ← list (return { name := ← text, fields := ← list u16 })

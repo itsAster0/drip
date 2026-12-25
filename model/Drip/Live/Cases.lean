@@ -21,7 +21,7 @@ def x : Cell := .slot 1 0
 /-- The rule here, with the notes -/
 def ours (acts : List Act) : Val :=
   look x (acts.foldl (fun m a => match a with
-    | .write task v => m.act (.write task 0 x (.num v))
+    | .write task v => m.act (.write task 0 x (.set (.num v)))
     | .undo task => (m.act (.back task 0)).act (.settle task)
     | .done task => m.act (.settle task)) ({} : Mem)).cells
 
@@ -73,20 +73,43 @@ theorem many_notes : let acts := [.write 1 1, .write 2 2, .write 1 3]
 
 /-- A note for the event's first change only isn't enough either. It writes 1, waits, writes 2 and has a bug: back to 1,
 which was there when it waited. -/
-theorem bug_after_pause : look x ((((({} : Mem).act (.write 1 0 x (.num 1))).act (.write 1 1 x (.num 2))).act (.back 1 1))).cells
+theorem bug_after_pause : look x ((((({} : Mem).act (.write 1 0 x (.set (.num 1)))).act (.write 1 1 x (.set (.num 2)))).act (.back 1 1))).cells
     = .num 1 := by decide
 
-/-- What a value was worked out from isn't followed. Two likes with `+= 1`, only the first fails: 2 stays, not 1. -/
+/-- What a value was worked out from isn't followed. Two likes with `likes = likes + 1`, only the first fails: 2 stays, not 1. -/
 theorem not_followed : ours [.write 1 1, .write 2 2, .undo 1, .done 2] = .num 2 := by decide
+
+/-- A step of a like: `+= 1`, `= 5`, and how it ends -/
+inductive Like where
+  | like (task : Nat)
+  | set (task : Nat)
+  | fails (task : Nat)
+  | works (task : Nat)
+  deriving DecidableEq, Repr
+
+def counted (steps : List Like) : Mem :=
+  steps.foldl (fun m a => match a with
+    | .like task => m.act (.write task 0 x (.add 1))
+    | .set task => m.act (.write task 0 x (.set (.num 5)))
+    | .fails task => (m.act (.back task 0)).act (.settle task)
+    | .works task => m.act (.settle task)) { cells := [(x, .num 10)] }
+
+/-- Two likes from 10, and one fails: 11, whichever it was and whoever hears first. A note is left only while a task can go back. -/
+theorem one_like_stays : ∀ ends ∈ [[Like.fails 1, .works 2], [.works 2, .fails 1], [.works 1, .fails 2], [.fails 2, .works 1]],
+    look x (counted ([.like 1, .like 2] ++ ends)).cells = .num 11 ∧ (counted ([.like 1, .like 2] ++ ends)).notes = [] := by decide
+
+/-- With what was set in between, that stays. Below what was set and then added to, what others added stays. -/
+theorem set_and_added : look x (counted [.like 1, .set 2, .like 3, .fails 1]).cells = .num 6 ∧
+    look x (counted [.set 1, .like 1, .like 2, .fails 1]).cells = .num 11 := by decide
 
 /-- A record that only a note still knows. Cutting it off would leave the note with somebody else's record. -/
 theorem notes_are_roots :
-    let m := ((({ rows := 1 } : Mem).act (.write 1 0 x (.row 0))).act (.settle 1)).act (.write 2 0 x (.num 0))
+    let m := ((({ rows := 1 } : Mem).act (.write 1 0 x (.set (.row 0)))).act (.settle 1)).act (.write 2 0 x (.set (.num 0)))
     m.canCut 0 = false ∧ (m.act (.settle 2)).canCut 0 = true := by decide
 
 /-- What a part changed isn't final when the part ends. Task 1 sets 1, and its part 2 sets 2 and ends. If the notes of 2 went
 with it, `else undo` of 1 would leave the 2 for good. -/
-theorem part_settles : let m := (({} : Mem).act (.write 1 0 x (.num 1))).act (.write 2 0 x (.num 2))
+theorem part_settles : let m := (({} : Mem).act (.write 1 0 x (.set (.num 1)))).act (.write 2 0 x (.set (.num 2)))
     look x ((m.act (.settle 2)).act (.back 1 0)).cells = .num 2 ∧ look x ((m.act (.give 2 1 0)).act (.back 1 0)).cells = .num 0
     := by decide
 

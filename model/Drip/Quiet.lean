@@ -182,7 +182,7 @@ theorem quiet_step (g : Good m last s) (hq : Quiet s) :
     · split
       · exact reads_use.bind fun _ _ => ⟨_, _, rfl⟩
       · trivial
-  case SetS | Close | Undo | Quit | Single | Together | Forget => simp [hpauses, hsets] at hc
+  case SetS | AddF | AddS | Close | Undo | Quit | Single | Together | Forget => simp [hpauses, hsets] at hc
   all_goals exact near (by stays)
 
 /-- **A quiet run of a module that passes the check never pauses but to open a scope, and changes no state.** -/

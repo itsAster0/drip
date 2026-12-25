@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::{Failure, Limits, Vm};
-use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, Rest, Row, Value};
+use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, More, Rest, Row, Value};
 use drip_code::needs::{WORKER, WORKER_GAVE};
 use drip_code::views::{Hears, Told};
 use drip_code::{Bug, Checked};
@@ -503,7 +503,7 @@ impl Hears for Log {
 }
 
 impl Engine for Log {
-    fn changes(&mut self, _: Cell, _: u64) {
+    fn changes(&mut self, _: Cell, _: u64, _: Option<More>) {
         self.changed = true;
     }
     fn current(&self, _: u64, _: u32) -> Option<u64> {

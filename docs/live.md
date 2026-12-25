@@ -42,14 +42,16 @@ task waits for that call, it's dropped. Nothing else has to be compared.
 - **While developing, the tasks are stopped. In a released app, the new version waits for the next start.**
 - A refresh joins a fetch of the same version, and replaces an older one. A `single fn` of an older version is waited for.
 
-**Undo.** One rule: **a cell holds what the newest write left that wasn't taken back.** `else undo` takes back all writes of
-its event, a bug those since the last pause.
-- Notes are one list, newest first: task, part, cell, old value. A part ends at each pause.
+**Undo.** One rule: **a cell holds what it would hold if the writes that were taken back had never been.** `else undo` takes back all writes of
+its event, a bug those since the last pause. [Below](#what-a-note-holds) is what a note holds, and what happens to `+=`.
+- Notes are one list, newest first: task, part, cell, old value, and what a `+=` added. A part ends at each pause.
 - Before a write, a note is made, unless the newest note for that cell is from the same part of the same task.
-- Taking back a note: if a newer one for the cell exists, that one gets its old value. Otherwise the cell does.
+- Taking back a note: the next newer one for the cell gets its old value. If that one is a `+=`, the one after it gets the new sum, and so on up to
+  a `=`, which stays as it is. When there was none, the cell gets the last sum.
 - `undo` goes on after it. What comes later in the event stays (`undo_goes_on`). `quit` ends the whole event and takes nothing back, so
   `else undo` is both (`undo_from_part` `quit_stays`).
-- When an event ends, its notes go, and all older notes for the same cells with them.
+- When an event ends, its notes go. A `=` takes all older notes for the same cell with it. A `+=` stays as a note of nobody while an older one is
+  there, because that one can still go back below it (`undo_leaves_others`).
 - An answer from the server counts as a write for each field it brings, also when the value is the same (`same_forgets`).
 
 **Several things at once.** One rule: **an event stays one event, however many parts it has.** For each part of `together`, a task
@@ -110,6 +112,33 @@ a `single fn` of a scope that is closed. What comes after an `undo` counts again
 **Cleanup.** It starts from state, registers and answers of all tasks, inputs of `single fn`, **and the notes**: their cells and
 their old values. Otherwise an undo brings back somebody else's record (`notes_are_roots`).
 
+## What a note holds
+
+Two quick likes from 10 show 12. When the first fails, 11 is right, whatever comes first. So a `+=` or `-=` notes what it added, and taking
+back works the rest out again, without what is taken back:
+
+| Order | Without the first like |
+|---|---|
+| 10, `+= 1`, `+= 1` | 10, `+= 1`: 11 |
+| 10, `+= 1`, `= 5` | 5. A `=` says what it is now, whatever was there |
+| 10, `= 5`, `+= 1` | 10, `+= 1`: 11 |
+
+| Question | Decision | Why |
+|---|---|---|
+| What counts as an addition? | `+=` and `-=` on an `int`, `num`, `duration` or `time` that is a state or a field of a record | `x = x + 1` says what `x` is now. `*=` is rare, and can't be put in another order. An item, as in `counts["a"] += 1`, is a change of the whole list or map, which is one value |
+| `x += f()`, and `f` waits | `x` is read after `f`, in the same step as it is set | Read before, the sum would lose what others added in between, also without any `undo` |
+| Several changes of one event to one field between two pauses | One note. Additions are added up. With a `=` among them, the note is one of a `=` | Nothing takes back only a part of them |
+| Events that ended well | Those next to each other, for one cell, become one note. It goes with the last older one | So a like that waits for an hour keeps no more notes than there are events that wait |
+| A sum that is too large while taking back | It stops at the largest or smallest `int` | The event that is taken back can do nothing about it, and neither can the others. A bug would belong to nobody |
+| `num` | It's added up again, never subtracted, so 0.1 `+= 0.2` goes back to 0.1 and not to 0.10000000000000003. Only when several additions became one note can the last digit differ | a + b - b isn't always a |
+| A source brings an answer in between | It stays, and `undo` doesn't touch the fields that it brought | The server knows whether it counted the like. Taking 1 from its answer could be wrong, and the next refresh would show it |
+| A bug | The same rule for what the event changed since its last pause | One rule |
+| `together`, and a part that ends | Its notes go to the event around it as they are | `else undo` takes back the whole event |
+| `single fn` | As an event. Its additions are its own, also when several wait for it | It runs once, so it added once |
+| A scope closes | An event that waits in it is stopped, and what it added elsewhere stays. The cells of the scope are gone, and nothing goes back to them | As before |
+
+**What it costs.** An addition is one instruction in place of a read, a sum and a write. A note is as large as before.
+
 ## An edit on the phone
 
 `tools/android-edit app.drip` shows an app on the emulator and looks at the files in its folder. After each edit it builds the app and sends the module to the
@@ -135,7 +164,7 @@ what is typed stay, and tasks that wait are stopped.
 | A task goes on in the version it began in, and that code is there | `same_code` `code_there` |
 | At most two versions. Between events, the older one has a task. Both give each state the same type | `two_versions` `old_code_is_used` `versions_agree` |
 | Never two fetches of one source, or two runs of one `single fn`, in one scope | `one_run` |
-| The rule for undo | `state_is_history` `undo_leaves_others` |
+| The rule for undo, also for what was added. Two likes from 10 of which one fails make 11, in every order | `state_is_history` `undo_leaves_others` `one_like_stays` `set_and_added` |
 | While a part is there, the task around it waits for its parts, in the same scopes and version. When a task goes on, none is left | `waits_for_parts` `parts_are_over` |
 | `else undo` leaves nothing that the event or any of its parts ever wrote. One in a part goes outwards | `undo_is_whole` `undo_goes_out` |
 | After `undo` nothing of the event is left, and the task goes on | `undo_goes_on` |
@@ -210,7 +239,6 @@ stands above its orders in [Orders.lean](../model/Orders.lean). `drip-live rules
 
 | Question | Proposal |
 |---|---|
-| Two likes, only the first fails: 2 stays, not 1 (`not_followed`) | Accept it, as in [later](later.md). A refresh repairs it |
 | A scope closes while a like waits that changed state of the app. Nobody hears whether it worked (`stopped_stays`) | The change stays. A warning when an event changes outer state and then waits with `else undo` |
 | A `single fn` calls itself, also through others, and waits for ever (`waits_for_itself`) | Doesn't build |
 | A `single fn` has a bug, or uses `else undo`. What do its callers get? | A bug stops them too. `else undo` takes back its own changes, counts as a failure, and builds only in a `T!` |

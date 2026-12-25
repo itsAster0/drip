@@ -1,7 +1,7 @@
 //! `Undo` leaves the fields of a record alone that the task made itself since its last pause. The first values of a scope that it
 //! opens in between make records too, and these must not hide which ones are its own.
 
-use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, Rest, Row};
+use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, More, Rest, Row};
 use drip_code::{Func, Ins, Module, Op, Place, Record, Scope, ScopeState, Start, Type, check};
 use drip_vm::{Limits, Vm};
 
@@ -11,7 +11,7 @@ struct Counts(usize);
 impl drip_code::views::Hears for Counts {}
 
 impl Engine for Counts {
-    fn changes(&mut self, _: Cell, _: u64) {
+    fn changes(&mut self, _: Cell, _: u64, _: Option<More>) {
         self.0 += 1;
     }
     fn current(&self, _: u64, _: u32) -> Option<u64> {

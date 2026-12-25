@@ -4,7 +4,7 @@
 #![allow(dead_code, reason = "the example and the tests each use a part of it")]
 
 use drip_code::border::{
-    Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Source, Start, State, Value,
+    Cell, Code, Engine, Interpreter, Kept, Kind, More, Rest, Row, Source, Start, State, Value,
 };
 use drip_code::views::{Draws, Held, Told};
 use drip_code::{
@@ -56,6 +56,8 @@ pub enum Ins {
     Read(usize, usize, u32),
     /// up, name of the state, a
     Write(usize, u32, usize),
+    /// up, name of the state, a: adds it, as `+=` does
+    More(usize, u32, usize),
     /// r, up, kind, key, name: state of the source with these inputs right inside that scope, or 0
     Peek(usize, usize, u32, u64, u32),
     /// r = a new record
@@ -93,18 +95,18 @@ pub enum Ins {
 }
 
 /// The mark of a slot with a row. All others are numbers, as the engine writes them too.
-const ROW: u64 = 1 << 63;
+const ROW: u64 = 1 << 62;
 
 pub fn number(n: i64) -> u64 {
-    n as u64 & !ROW
+    n.cast_unsigned()
 }
 
 fn as_row(value: u64) -> Option<u32> {
-    (value & ROW != 0).then_some(value as u32)
+    (value >> 32 == ROW >> 32).then_some(value as u32)
 }
 
 fn as_number(value: u64) -> Option<i64> {
-    (value & ROW == 0).then_some((value << 1) as i64 >> 1)
+    as_row(value).is_none().then_some(value.cast_signed())
 }
 
 fn shown(value: u64) -> String {
@@ -244,8 +246,6 @@ pub struct Toy {
     frames: BTreeMap<u64, Frame>,
     /// How each task ended that was ever done
     results: BTreeMap<u64, Result>,
-    /// How many notes there were at the last cleanup
-    notes: usize,
     drawing: BTreeMap<u64, Draw>,
     /// The numbers that drawing took. The model has none for it.
     drawn: BTreeSet<u64>,
@@ -265,7 +265,7 @@ impl Toy {
     }
 
     fn write(&mut self, engine: &mut impl Engine, cell: Cell, value: u64) {
-        engine.changes(cell, self.get(cell));
+        engine.changes(cell, self.get(cell), None);
         self.set(cell, value);
     }
 
@@ -376,6 +376,18 @@ impl Toy {
                 Ins::Write(up, name, a) => {
                     let cell = self.cell(frame.version, self.up(frame, up), name);
                     self.write(engine, cell.expect("the state is there"), frame.regs[a]);
+                }
+                Ins::More(up, name, a) => {
+                    let cell = self.cell(frame.version, self.up(frame, up), name);
+                    let cell = cell.expect("the state is there");
+                    // Only numbers can be added.
+                    let (old, more) = (self.get(cell), as_number(frame.regs[a]));
+                    let (Some(_), Some(more)) = (as_number(old), more) else {
+                        return Rest::Bug;
+                    };
+                    let more = More::Int(more);
+                    engine.changes(cell, old, Some(more));
+                    self.set(cell, more.on(old));
                 }
                 Ins::Make(r) => {
                     frame.regs[r] = self.rows.len() as u64 | ROW;
@@ -876,20 +888,15 @@ impl Interpreter for Toy {
         self.frame(caller).got(good.then_some(number(1)));
     }
 
-    /// Without work it only counts the notes. Otherwise it frees every row that nothing needs.
-    fn clean(&mut self, work: usize, engine: &impl Engine) -> bool {
+    /// Frees every row that nothing needs.
+    fn clean(&mut self, _: usize, engine: &impl Engine) -> bool {
         let mut found: Vec<u32> = Vec::new();
-        self.notes = 0;
         engine.notes(&mut |cell, old| {
-            self.notes += 1;
             found.extend(as_row(old));
             if let Cell::Field { row, .. } = cell {
                 found.push(row);
             }
         });
-        if work == 0 {
-            return true;
-        }
         engine.rows(&mut |row| found.push(row.row));
         found.extend(self.state.values().copied().filter_map(as_row));
         // The result of a part that is done takes the place of what its register held.
@@ -1183,9 +1190,8 @@ impl App {
     }
 
     /// How many old values something can still go back to.
-    pub fn notes(&mut self) -> usize {
-        self.live.clean(0);
-        self.live.vm.notes
+    pub fn notes(&self) -> usize {
+        self.live.notes_held()
     }
 
     /// What the outside heard since the last time.

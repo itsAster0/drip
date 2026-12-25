@@ -3,9 +3,9 @@ use crate::load::{Do, Step};
 use crate::many;
 use crate::task::Task;
 use crate::views::tell;
-use crate::world::{Spot, World, caller, way_back};
+use crate::world::{Spot, StateAt, World, caller, way_back};
 use drip_code::Bug;
-use drip_code::border::{APP, Cell, Engine};
+use drip_code::border::{APP, Cell, Engine, More};
 use drip_code::views::open_in;
 use std::ptr;
 
@@ -606,13 +606,34 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                             };
                             let old = heap.columns.get_unchecked(column);
                             let old = *old.get_unchecked(row as usize);
-                            engine.changes(cell, old);
+                            engine.changes(cell, old, None);
                             if old != value {
                                 engine.differs(cell);
                             }
                         }
                         let column = heap.columns.get_unchecked_mut(column);
                         *column.get_unchecked_mut(row as usize) = value;
+                    }
+                    Do::AddF => {
+                        let (row, column) = (a!(), (*i).k as usize);
+                        if row == 0 {
+                            break Halt::Bug(Bug::NoRecord);
+                        }
+                        let old = heap.columns.get_unchecked(column);
+                        let old = *old.get_unchecked(row as usize);
+                        let (new, more) = make!(added(old, b!(), (*i).c));
+                        if !heap.is_fresh(column, row) {
+                            let cell = Cell::Field {
+                                column: column as u32,
+                                row: row as u32,
+                            };
+                            engine.changes(cell, old, Some(more));
+                            if old != new {
+                                engine.differs(cell);
+                            }
+                        }
+                        let column = heap.columns.get_unchecked_mut(column);
+                        *column.get_unchecked_mut(row as usize) = new;
                     }
 
                     Do::LenL => a!() = heap.lists.get_unchecked(b!() as usize).items.len() as u64,
@@ -805,6 +826,13 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         }
                         made!();
                     }
+                    Do::AddS => {
+                        let scope = if (*i).c & 4 != 0 { APP } else { b!() };
+                        let state = world.versions[version].states[(*i).k as usize];
+                        if !make!(add_state(world, engine, state, scope, a!(), (*i).c)) {
+                            break Halt::Gone;
+                        }
+                    }
                     Do::KeyS => {
                         let Some(scope) = world.open(b!()) else {
                             break Halt::Gone;
@@ -919,12 +947,58 @@ unsafe fn set_state(
     }
     for ((value, slot), new) in (state.first..).zip(values).zip(new) {
         let cell = Cell::State { scope, value };
-        engine.changes(cell, slot.value);
+        engine.changes(cell, slot.value, None);
         if slot.value != new {
             engine.differs(cell);
         }
         slot.value = new;
     }
+    Ok(true)
+}
+
+/// The sum of an `AddF` or `AddS`, and what the engine keeps of it. In `how`, 1 takes `by` away, and 2 says that both are Num.
+#[inline(always)]
+fn added(old: u64, by: u64, how: u8) -> Result<(u64, More), Bug> {
+    let less = how & 1 != 0;
+    if how & 2 != 0 {
+        let by = f64::from_bits(by);
+        let by = if less { -by } else { by };
+        return Ok(((f64::from_bits(old) + by).to_bits(), More::Num(by)));
+    }
+    let (old, by) = (old.cast_signed(), by.cast_signed());
+    let (new, more) = if less {
+        // Without its sign, the smallest one is 1 too large. That only counts for an `Undo` below it.
+        (old.checked_sub(by), by.saturating_neg())
+    } else {
+        (old.checked_add(by), by)
+    };
+    Ok((new.ok_or(Bug::Overflow)?.cast_unsigned(), More::Int(more)))
+}
+
+/// Adds to the one value of a state, or gives `false` when its scope is closed.
+#[inline(never)]
+fn add_state(
+    world: &mut World,
+    engine: &mut impl Engine,
+    state: StateAt,
+    scope: u64,
+    by: u64,
+    how: u8,
+) -> Result<bool, Bug> {
+    let Some(open) = world.open_mut(scope) else {
+        return Ok(false);
+    };
+    let slot = &mut open.values[state.slot as usize];
+    let (new, more) = added(slot.value, by, how)?;
+    let cell = Cell::State {
+        scope,
+        value: state.first,
+    };
+    engine.changes(cell, slot.value, Some(more));
+    if slot.value != new {
+        engine.differs(cell);
+    }
+    slot.value = new;
     Ok(true)
 }
 

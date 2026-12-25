@@ -174,10 +174,7 @@ impl<'t> Lower<'t> {
         };
         let slots = match (with, handler) {
             (Some(with), _) => {
-                let mut before = self.at_spot(&spot, &ty);
-                if later {
-                    before = self.fixed(before);
-                }
+                // What is there is read last, so that nothing is lost that others changed while the value was worked out.
                 let right = self.ty(&value.ty);
                 let slots = self.expr(value);
                 let slots = if slots.is_empty() {
@@ -185,6 +182,10 @@ impl<'t> Lower<'t> {
                 } else {
                     slots
                 };
+                if self.added(&spot, with, &ty, &slots) {
+                    return;
+                }
+                let before = self.at_spot(&spot, &ty);
                 self.sign(with, (before, &ty), (slots, &right), &ty)
             }
             (None, Some(handler)) => {
@@ -194,6 +195,25 @@ impl<'t> Lower<'t> {
             (None, None) => self.expr_as(value, &ty),
         };
         self.put(&spot, &ty, slots);
+    }
+
+    /// `+=` or `-=` of a number that others can see. One instruction does it, so that `else undo` can take back just that.
+    fn added(&mut self, spot: &Spot, with: Binary, ty: &Type, by: &[Slot]) -> bool {
+        let less = with == Binary::Sub;
+        let numbers = [self.raw(Raw::Int), self.raw(Raw::Num)];
+        let is_number = matches!(*self.slots(ty), [raw] if numbers.contains(&raw));
+        if !is_number || !less && with != Binary::Add {
+            return false;
+        }
+        match spot {
+            Spot::State(state, scope) => self.add_state(state, *scope, by[0], less),
+            Spot::Field { record, fields } => {
+                let at = fields[0];
+                self.step(What::AddField { at, less }, None, vec![*record, by[0]]);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// `push`, `insert`, `remove` and `clear`.

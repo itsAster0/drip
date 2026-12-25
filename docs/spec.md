@@ -485,8 +485,10 @@ fn like(card: Card) {
 The screen shows the like at once. If the request fails, `undo` reverses what this event did to state and
 ends the event. It only works where an effect can fail.
 
-- **It takes out what this event wrote, and nothing else.** What another event or the server wrote since stays. When two likes
-  both fail, in any order, both are gone.
+- **Everything is as if this event had never written, and what others wrote stays.** Two quick likes make 12 out of 10. When one of them
+  fails, it's 11, whichever it was and whenever it hears of it.
+- `+=` and `-=` say how much more or less, so the others count on without this one. `=` says what it is now: what another event or the server
+  set since stays as it is.
 - It reverses everything this event changed since it started, also before an earlier pause.
 - In a function that the event calls, or in one part of `together`, it does the same: the whole event is taken back and over.
 - A `single fn` may have several callers. So there it takes back only its own changes, and the callers get the error. It needs a
@@ -1348,7 +1350,8 @@ which can change without a new language: `text` `button` `list` `sheet` `tap` `g
 From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
 `||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.
 
-Everything is worked out from left to right. So `x.count += f()` reads `x.count` before it calls `f`.
+Everything is worked out from left to right. Only `x.count += f()` calls `f` first, and then changes what `x.count` holds by now. So nothing is
+lost that others added while `f` waited.
 
 ## Left out
 

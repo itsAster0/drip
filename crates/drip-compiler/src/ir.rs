@@ -100,12 +100,22 @@ pub enum What {
     Sum(u16),
     /// The record, and what goes into its field.
     Set(u16),
+    /// Adds the second slot to this field of the record in the first one, or takes it away when `less`.
+    AddField {
+        at: u16,
+        less: bool,
+    },
 
     // These name a place in one of the lists of `lower::Tables`.
     /// The values of a state. `from` is its scope, or nothing for the app.
     State(usize),
     /// Sets a state. `from` are the values, and then its scope.
     SetState(usize),
+    /// Adds to the one number of a state, or takes away when `less`. `from` is what, and then its scope.
+    AddState {
+        at: usize,
+        less: bool,
+    },
     /// This part of the key of a scope.
     Key(u16),
     /// Whether a scope of this kind is open in the one in `from`, and which.
@@ -137,6 +147,7 @@ impl What {
         Some(match *self {
             What::State(at) => (Op::GetS, at),
             What::SetState(at) => (Op::SetS, at),
+            What::AddState { at, .. } => (Op::AddS, at),
             What::Ask(at) | What::Tell(at) => (Op::Ask, at),
             What::Single(at) => (Op::Single, at),
             What::Together(at) => (Op::Together, at),
@@ -150,6 +161,8 @@ impl What {
             self,
             What::Set(_)
                 | What::SetState(_)
+                | What::AddField { .. }
+                | What::AddState { .. }
                 | What::Open(_)
                 | What::Forget(_)
                 | What::Close
