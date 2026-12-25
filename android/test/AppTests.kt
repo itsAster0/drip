@@ -227,7 +227,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("kept")
         close()
         // The key can't be read, but it isn't gone.
-        val key = File(runner.targetContext.filesDir, "vault")
+        val key = File(runner.targetContext.noBackupFilesDir, "vault")
         val aside = File(key.path + ".aside")
         check(key.renameTo(aside) && key.mkdir()) { "the key can't be moved" }
         try {

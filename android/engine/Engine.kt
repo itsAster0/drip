@@ -55,7 +55,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private val number = open()
     private val folders = listOf(files, device, cache).map { File(it, "saved").path.encodeToByteArray() }
     private val permissions = plugins?.let { Permissions(it.app, ::answer) }
-    private val vault = Vault(File(files, "vault"))
+    private val vault = Vault(File(device, "vault"), File(files, "vault"))
     private val languages = plugins?.app?.context?.let(::Languages)
 
     /** What a new renderer begins with, as `Renderer.mirrored`. */

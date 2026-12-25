@@ -529,6 +529,35 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("new", value(other.open(other.seal(direct(*"new".encodeToByteArray()))!!)))
     },
 
+    "library: two vaults of one app leave each other's key alone" to {
+        val folder = scratch()
+        val files = listOf("one", "two").map { File(folder, it) }
+        val sealed = files.map { Vault(it).seal(direct(*it.name.encodeToByteArray()))!! }
+        for ((file, value) in files zip sealed) {
+            val opened = Vault(file).open(value)!!
+            same("${file.name}\u0001", ByteArray(opened.remaining()).also { opened.get(it) }.decodeToString())
+        }
+    },
+
+    "library: a vault from before is found, and opens what it sealed" to {
+        // As it was: in the backup, and by a key that all of them had together.
+        val outer = KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
+            val purposes = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            init(KeyGenParameterSpec.Builder("drip", purposes).setBlockModes("GCM").setEncryptionPaddings("NoPadding").setKeySize(256).build())
+            generateKey()
+        }
+        fun sealed(key: SecretKey, value: ByteArray) = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, key)
+            iv + doFinal(value)
+        }
+        val key = ByteArray(32) { it.toByte() }
+        val old = File(scratch(), "old").apply { writeBytes(sealed(outer, key)) }
+        val value = sealed(SecretKeySpec(key, "AES"), byteArrayOf(5))
+        val file = File(old.parentFile, "vault")
+        same(listOf<Byte>(5, 1), Vault(file, old).open(direct(*value))!!.let { listOf(it.get(), it.get()) })
+        check(!old.exists() && file.exists()) { "it's where a backup takes it" }
+    },
+
     "library: a permission's name is never the name of a file" to {
         val folder = activity.noBackupFilesDir
         val file = File(folder, "not-a-permission").apply { writeText("of the app") }
