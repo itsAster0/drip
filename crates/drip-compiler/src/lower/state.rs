@@ -857,16 +857,29 @@ impl<'t> Lower<'t> {
         parts.all(|at| (self.has)(id, at))
     }
 
-    /// The addresses that this file may reach with an effect.
+    /// The name of an effect with the addresses that this file may reach with it. For what was made, its plugin says them.
+    fn with_hosts(&mut self, name: &str, effect: Id, span: Span) -> String {
+        let hosts = self.hosts(effect);
+        let web = matches!(&self.app.decls[effect].kind, DeclKind::Effect { inputs, .. } if !inputs.is_empty());
+        if web && hosts.is_empty() {
+            // The engine takes a name without an address for an effect that has nothing to do with the web, and lets it through.
+            self.cannot(
+                span,
+                "Nothing says which addresses this may reach",
+                "write them with `needs` at the top of the file",
+            );
+        }
+        drip_code::needs::with_hosts(name, &hosts)
+    }
+
     fn hosts(&self, effect: Id) -> Vec<&'t str> {
         let of = |decl: &'t Decl| match &decl.kind {
             DeclKind::Needs { effect: of, inputs } if *of == effect => inputs.first(),
             _ => None,
         };
+        let home = self.app.files[self.f.code.file].home;
         let here = self.app.decls.iter();
-        let here = here
-            .filter(|decl| decl.file == self.f.code.file)
-            .filter_map(of);
+        let here = here.filter(|decl| decl.file == home).filter_map(of);
         let values = here.flatten().filter_map(|body| body.block.value.as_ref());
         let mut hosts: Vec<&str> = values.filter_map(|value| written(value)).collect();
         hosts.sort_unstable();
@@ -901,7 +914,7 @@ impl<'t> Lower<'t> {
     ) -> (Vec<Slot>, Type) {
         let (inputs, result) = self.effect_parts(id, at);
         if opens(inputs) {
-            return self.open_call(id, at, call);
+            return self.open_call(id, at, call, span);
         }
         let types = self.input_types(id, inputs, &[].into());
         let given = self.given(id, inputs, &call.inputs, &types, &[].into());
@@ -929,7 +942,7 @@ impl<'t> Lower<'t> {
                 }
                 None => {
                     let name = drip_code::needs::TELL.to_string() + &name;
-                    (drip_code::needs::with_hosts(&name, &self.hosts(id)), vec![])
+                    (self.with_hosts(&name, id, span), vec![])
                 }
             };
             self.tell(name, given.concat(), starts);
@@ -940,7 +953,7 @@ impl<'t> Lower<'t> {
             return (slots, result);
         }
         let marks = self.types.marks(self.effect_parts(id, at).1);
-        let name = drip_code::needs::with_hosts(&name, &self.hosts(id)) + &marks;
+        let name = self.with_hosts(&name, id, span) + &marks;
         let slots = self.when_allowed(id, at, &result, |lower| {
             lower.ask(name, given.concat(), &result)
         });
@@ -987,7 +1000,7 @@ impl<'t> Lower<'t> {
     }
 
     /// `Camera.open() { camera => .. }`. The engine closes it when it's told `close`, or when the task ends before that.
-    fn open_call(&mut self, id: Id, at: usize, call: &'t Call) -> (Vec<Slot>, Type) {
+    fn open_call(&mut self, id: Id, at: usize, call: &'t Call, span: Span) -> (Vec<Slot>, Type) {
         let (inputs, result) = self.effect_parts(id, at);
         let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
         let types = self.input_types(id, inputs, &of);
@@ -1010,7 +1023,7 @@ impl<'t> Lower<'t> {
             slots
         } else {
             let name = drip_code::needs::with_block(&self.effect_name(id, at));
-            let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
+            let name = self.with_hosts(&name, id, span);
             let opened = Type::OrError(opened[0].clone().into(), *kind);
             self.when_allowed(id, at, &opened, |lower| {
                 lower.ask(name, given.concat(), &opened)
