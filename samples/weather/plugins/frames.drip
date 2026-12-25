@@ -1,0 +1,22 @@
+// How smooth the screen moves, as the phone itself measures it. `frames_android` does the work, on a thread of its own.
+
+/// The last second. Times are in milliseconds.
+pub type Measured {
+  /// Pictures that came to the screen, and how many this screen shows at most.
+  shown: int
+  most: int
+  /// How long the phone worked on one: the middle one of all, and the slowest.
+  usual: num
+  slowest: num
+  /// Pictures that came too late for their turn.
+  late: int
+}
+
+pub effect Frames {
+  /// It begins to measure with the first call, and stops when nobody has asked for 3 seconds.
+  last_second() -> Measured
+}
+
+test answer Frames {
+  last_second() -> Measured { Measured { shown: 60, most: 60, usual: 4.2, slowest: 7.9, late: 0 } }
+}

@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.widget.EdgeEffect
@@ -510,6 +511,15 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     override fun getAccessibilityClassName(): CharSequence =
         access.className ?: if (across) "android.widget.HorizontalScrollView" else "android.widget.ScrollView"
+
+    override fun onInitializeAccessibilityEvent(event: AccessibilityEvent) {
+        super.onInitializeAccessibilityEvent(event)
+        event.isScrollable = range > 0
+        event.scrollX = scrollX
+        event.scrollY = scrollY
+        event.maxScrollX = if (across) range else 0
+        event.maxScrollY = if (across) 0 else range
+    }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)

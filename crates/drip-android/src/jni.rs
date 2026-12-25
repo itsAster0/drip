@@ -162,14 +162,17 @@ impl Env {
         }
         let table = self.table();
         // SAFETY: the object isn't null, and Kotlin's types say that it's a `ByteBuffer`. For one that isn't direct the
-        // answers are null and -1.
+        // address is null (and on Android 8 the capacity is still the buffer's size, not -1).
         let (start, most) = unsafe {
             (
                 (table.get_direct_buffer_address)(self, buffer),
                 (table.get_direct_buffer_capacity)(self, buffer),
             )
         };
-        if start.is_null() || !usize::try_from(most).is_ok_and(|most| size <= most) {
+        if start.is_null() {
+            return Err("not a direct buffer".into());
+        }
+        if !usize::try_from(most).is_ok_and(|most| size <= most) {
             return Err(format!("a buffer with {most} bytes and not {size}"));
         }
         // SAFETY: the buffer has at least `size` bytes from `start`. It lives until the border's function returns, because Java

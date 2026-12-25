@@ -179,7 +179,8 @@ class DemoActivity : Activity(), Phone {
     }
 
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION", "GestureBackNavigation")
-    override fun onBackPressed() = if (!left) renderer.back() else super.onBackPressed()
+    override fun onBackPressed() =
+        if (!left || intent.hasExtra("empty") && ::renderer.isInitialized) renderer.back() else super.onBackPressed()
 
     override fun onDestroy() {
         if (!left) {

@@ -324,6 +324,13 @@ class World(val runner: Runner, private val app: String?) {
 
     val finishing get() = activity.isFinishing
 
+    /** Whether the phone's keyboard is open. Call on the main thread. */
+    fun keyboardOpen(): Boolean {
+        val insets = renderer.view.rootWindowInsets ?: return false
+        return if (android.os.Build.VERSION.SDK_INT >= 30) insets.isVisible(android.view.WindowInsets.Type.ime())
+        else @Suppress("DEPRECATION") (insets.systemWindowInsetBottom > insets.stableInsetBottom)
+    }
+
     /** Turns the phone on its side, or back. */
     fun turn(side: Boolean) {
         runner.uiAutomation.setRotation(
