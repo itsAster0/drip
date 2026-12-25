@@ -365,8 +365,7 @@ impl<'t> Lower<'t> {
             slots.extend(self.expr_as(value, &takes[0]));
             let at = self.types.function(&to);
             self.report_type();
-            let apply = self.function(Key::Apply(at));
-            self.call_function(apply, slots, &Type::Nil);
+            self.call_value_of(at, slots, &Type::Nil);
             return Some((vec![], Type::Nil));
         }
         let Type::Named(kind, _) = &of.ty else {
@@ -486,8 +485,7 @@ impl<'t> Lower<'t> {
         {
             let value = self.expr(with);
             let at = self.types.function(&own);
-            let apply = self.function(Key::Apply(at));
-            let slots = self.call_function(apply, value, gives);
+            let slots = self.call_value_of(at, value, gives);
             self.adapt(slots, gives, &result)
         } else {
             // `fail` ends only the function that gives the answer.
@@ -766,8 +764,7 @@ impl<'t> Lower<'t> {
         let own = self.ty(&run.ty);
         let at = self.types.function(&own);
         self.report_type();
-        let apply = self.function(Key::Apply(at));
-        let given = self.call_function(apply, slots, &Type::OrError(Type::Nil.into(), error));
+        let given = self.call_value_of(at, slots, &Type::OrError(Type::Nil.into(), error));
         let (failed, why, _) = self.parts(given, error);
         let (yes, no) = (self.block(), self.block());
         self.end(End::If {

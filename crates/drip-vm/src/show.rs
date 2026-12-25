@@ -1,5 +1,5 @@
 use crate::Vm;
-use crate::heap::SOME_ZERO;
+use crate::heap::{SOME_ZERO, func_parts};
 use drip_code::Type;
 use std::fmt::Write;
 
@@ -83,18 +83,16 @@ impl Vm {
                 }
                 close(parts, start, "}");
             }
-            Type::Record(_) if depth == 4 => out.push_str("(..)"),
-            Type::Record(record) => {
-                out.push('(');
-                let table = &self.heap.tables[usize::from(record)];
-                let first = table.first;
-                let fields = &self.heap.field_types[first..][..table.width];
-                for (&ty, column) in fields.iter().zip(&self.heap.columns[first..]) {
-                    let value = column.get(at).copied().unwrap_or(0);
-                    parts.push(Part::Value(value, ty, depth + 1));
-                    parts.push(Part::Word(" "));
+            Type::Record(record) => self.write_row(record, at, depth, out, parts),
+            Type::Func(of) => {
+                out.push('#');
+                if let Some((case, _)) = func_parts(value) {
+                    let first = self.heap.cases[usize::from(of)].start as usize;
+                    _ = write!(out, "{}", case.wrapping_sub(first));
                 }
-                close(parts, start, ")");
+                if let Some((record, row)) = self.heap.taken(value) {
+                    self.write_row(record, row, depth, out, parts);
+                }
             }
             Type::Opt(_) if value == 0 => out.push_str("nil"),
             Type::Opt(inner) => {
@@ -102,6 +100,30 @@ impl Vm {
                 parts.push(Part::Value(value, inner, depth));
             }
         }
+    }
+
+    fn write_row(
+        &self,
+        record: u16,
+        row: usize,
+        depth: u32,
+        out: &mut String,
+        parts: &mut Vec<Part>,
+    ) {
+        if depth == 4 {
+            return out.push_str("(..)");
+        }
+        out.push('(');
+        let start = parts.len();
+        let table = &self.heap.tables[usize::from(record)];
+        let first = table.first;
+        let fields = &self.heap.field_types[first..][..table.width];
+        for (&ty, column) in fields.iter().zip(&self.heap.columns[first..]) {
+            let value = column.get(row).copied().unwrap_or(0);
+            parts.push(Part::Value(value, ty, depth + 1));
+            parts.push(Part::Word(" "));
+        }
+        close(parts, start, ")");
     }
 }
 

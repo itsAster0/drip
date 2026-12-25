@@ -16,6 +16,9 @@ inductive Val where
   | ref (p : Nat)
   /-- An optional value that is there. What is in it has the mark. -/
   | some (v : Val)
+  /-- A function, and the place of what it took along. That is a list which always has the mark, as its items do, and nobody
+  changes it. -/
+  | func (k p : Nat)
   /-- What was never written -/
   | junk
   deriving Inhabited
@@ -143,6 +146,12 @@ end State
 
 def fill (values : Array Val) (size : Nat) : Array Val := values ++ Array.replicate (size - values.size) .junk
 
+def State.enter (s : State) (a : Nat) (g : Func) (inputs : Array Val) : State :=
+  { s with
+    func := g, pc := 0, depth := s.depth + 1
+    regs := fill inputs g.regs.size
+    stack := { func := s.func, pc := s.pc, regs := s.regs.extract 0 a } :: s.stack }
+
 def State.leave (s : State) (results : Array Val) : Run State :=
   match s.stack with
   | [] => .error (.done results s.cells s.rows)
@@ -244,10 +253,24 @@ def step (m : Module) (s : State) : Run State :=
         | none => .error .wrong
         | some g => do
           let inputs ← s.span (i.a.toNat + g.beforeInputs) g.inputs.toNat
-          .ok { s with
-            func := g, pc := 0, depth := s.depth + 1
-            regs := fill inputs g.regs.size
-            stack := { func := s.func, pc := s.pc, regs := s.regs.extract 0 i.a.toNat } :: s.stack }
+          .ok (s.enter i.a.toNat g inputs)
+    | .NewF => do
+      let (_, types) ← lift (need (m.caseOf (m.reg s.func i.a.toNat) i.at))
+      let along ← s.span i.b.toNat types.size
+      { s with cells := (along.foldl share s.cells).push { marked := true, items := along } }.put i.a (.func i.at s.cells.size)
+    | .CallF => do
+      let of ← lift (need m.values[i.at]?)
+      (match s.regs[i.a.toNat + of.beforeInputs]? with
+      | some (.plain .noFunc) => .error (.bug .NoRecord)
+      | some (.func k p) => do
+        let g ← lift (need (of.cases[k]?.bind (m.funcs[·.func.toNat]?)))
+        let c ← lift (need s.cells[p]?)
+        let s ← s.useSteps 1
+        if maxDepth ≤ s.depth then .error (.bug .Depth)
+        else
+          let inputs ← s.span (i.a.toNat + of.beforeInputs + 1) of.inputs.size
+          .ok (s.enter i.a.toNat g (c.items ++ inputs))
+      | _ => .error .wrong)
     | .Ret => do s.leave (← s.span i.a.toNat s.func.results.size)
     | .Stop => .error (.bug (.Stop i.k))
 
@@ -258,6 +281,7 @@ def step (m : Module) (s : State) : Run State :=
       s.set i.a (.record s.rows.size)
     | .NoRow => match m.reg s.func i.a.toNat with
       | some (.scope _) => s.set i.a (.scope 0)
+      | some (.func _) => s.set i.a .noFunc
       | _ => s.set i.a (.record 0)
     | .GetF => do
       let (_, types) ← lift (need (m.recordOf (m.reg s.func i.b.toNat)))

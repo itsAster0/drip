@@ -515,6 +515,66 @@ theorem func_entry (h : m.checkFunc f = true) : fits (m.known f) 0 f.entry = tru
   simp only [Module.checkFunc, Module.checkKnown, Bool.and_eq_true] at h
   exact h.2.1.2
 
+/-- What is true at the start of a function that another one calls -/
+theorem Fine.enter (g : Fine m last st s) {f : Func} (hf : m.checkFunc f = true) (ha : a < s.func.regs.size)
+    (hres : m.checkSpan s.func a f.results f.results.size = true)
+    (hk : fits (m.known s.func) (s.pc + 1) (callState st a f.results.size) = true) (hsize : inputs.size = f.inputs.toNat)
+    (hin : ∀ (j : Nat) v, inputs[j]? = some v → ∃ type, m.reg f j = some type ∧ Has m s.world v type) :
+    Good m last (s.enter a f inputs) := by
+  have hregs := func_regs hf
+  have hlt := g.regs.1 ▸ ha
+  have hkept : (s.regs.extract 0 a).size = a := by rw [Array.size_extract]; omega
+  refine Fine.goOn (st := f.entry) ⟨hf, ⟨?_, fun j type v hj ht hv => ?_⟩, ⟨g.func, ?_, ?_, ⟨st, ?_, ?_⟩, g.stack⟩,
+    g.world, g.places, g.grows⟩ (func_entry hf)
+  · simp only [State.enter, fill, Array.size_append, Array.size_replicate]; omega
+  · dsimp only [State.enter] at ht hv
+    by_cases h1 : j < f.inputs.toNat
+    · simp only [fill, Array.getElem?_append, hsize, h1, ite_true] at hv
+      obtain ⟨type', hty, h⟩ := hin j v hv
+      rw [hty] at ht
+      cases ht; exact h
+    · exact absurd (by
+        simp only [stateOf, Func.entry, Array.getD_eq_getD_getElem?, Array.getElem?_mapIdx]
+        cases f.regs[j]? <;> simp [h1]) hj
+  · rw [hkept]; exact ha
+  · rw [hkept]; exact hres
+  · rw [hkept]; exact hk
+  · intro j type v hj ht hv
+    rw [Array.getElem?_extract] at hv
+    split at hv
+    · rw [Nat.zero_add] at hv; exact g.regs.2 j type v hj ht hv
+    · cases hv
+
+/-- Two rows of the same types, by their places -/
+theorem same_row (h : m.sameTypes a b = true) : a.size = b.size ∧ ∀ (j : Nat), a[j]?.bind m.ty = b[j]?.bind m.ty := by
+  have h : a.map m.ty = b.map m.ty := by simpa [Module.sameTypes] using h
+  refine ⟨by simpa using congrArg Array.size h, fun j => ?_⟩
+  have := congrArg (·[j]?) h
+  simp only [Array.getElem?_map] at this
+  cases ha : a[j]? <;> cases hb : b[j]? <;> simp_all
+
+theorem along_there (hm : m.check = true) (h : m.along case = some types) : ∀ t ∈ types, (m.ty t).isSome = true := by
+  unfold Module.along at h
+  split at h
+  · cases h; exact fun t ht => by simp at ht
+  · obtain ⟨x, hx, e⟩ := Option.map_eq_some_iff.mp h
+    exact e ▸ (tables_good hm).fields hx
+
+/-- What the check says of each function that a value can be -/
+theorem case_good (hm : m.check = true) {k n : Nat} {of : Values} (hv : m.values[k]? = some of) (hc : of.cases[n]? = some case) :
+    ∃ f types, m.funcs[case.func.toNat]? = some f ∧ m.along case = some types ∧ f.inputs.toNat = types.size + of.inputs.size ∧
+      m.sameTypes (f.regs.extract 0 f.inputs.toNat) (types ++ of.inputs) = true ∧ m.sameTypes f.results of.results = true ∧
+      ∀ j, j < of.inputs.size → of.lent.getD j false = true → f.lent.getD (types.size + j) false = true := by
+  simp only [Module.check, Module.checkFunctions, Bool.and_eq_true] at hm
+  have := Array.all_eq_true_iff_forall_mem.mp hm.1.2.1 _ (Array.mem_of_getElem? hv)
+  simp only [Module.checkValues, Bool.and_eq_true] at this
+  have := Array.all_eq_true_iff_forall_mem.mp this.2 _ (Array.mem_of_getElem? hc)
+  obtain ⟨f, hf, h⟩ := (Option.any_eq_true _ _).mp this
+  obtain ⟨types, ht, h⟩ := (Option.any_eq_true _ _).mp h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  refine ⟨f, types, hf, ht, h.1.1.1.2, h.1.1.2, h.1.2, fun j hj hl => ?_⟩
+  simpa [hl] using all_true h.2 j hj
+
 /-- These ways are there, and what is known fits each of them. -/
 def Leads (known : Known) (ways : Option (List (Nat × States))) : Prop :=
   ∃ list, ways = some list ∧ ∀ way ∈ list, fits known way.1 way.2 = true
@@ -708,7 +768,7 @@ theorem answer_good (g : Good m last s) (h : s.answer m results = some s')
 theorem tells_nothing {k : Nat} {e : Effect} (hm : m.check = true) (h : (m.effects[k]?).any (·.tells) = true) (hr : m.effects[k]? = some e) :
     e.results.size = 0 := by
   simp only [Module.check, Module.checkTables, Bool.and_eq_true] at hm
-  have := Array.all_eq_true_iff_forall_mem.mp hm.1.2.1.1.1.2 _ (Array.mem_of_getElem? hr)
+  have := Array.all_eq_true_iff_forall_mem.mp hm.1.1.2.1.1.1.2 _ (Array.mem_of_getElem? hr)
   simp only [hr, Option.any_some] at h
   simp only [Bool.and_eq_true] at this
   simpa [h] using this.2
@@ -852,31 +912,83 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
           rw [isSet_iff]
           intro e
           simp [e, mayGive] at this
-        have hgood := func_good hm hf
-        have hregs := func_regs hgood
-        have hlt := g.regs.1 ▸ reg_lt ha
-        have hkept : (s.regs.extract 0 i.a.toNat).size = i.a.toNat := by rw [Array.size_extract]; omega
-        refine Fine.goOn (st := f.entry) ⟨hgood, ⟨?_, fun j type v hj ht hv => ?_⟩, ⟨g.func, ?_, ?_, ⟨st, ?_, ?_⟩, g.stack⟩,
-          g.world, g.places, g.grows⟩ (func_entry hgood)
-        · simp only [fill, Array.size_append, Array.size_replicate]; omega
-        · dsimp only at ht hv
-          by_cases h1 : j < f.inputs.toNat
-          · simp only [fill, Array.getElem?_append, hsize, h1, ite_true] at hv
-            obtain ⟨type', hty, h⟩ := hxs j v hv
-            rw [show m.reg f j = f.regs[j]?.bind m.ty from rfl, hty] at ht
-            cases ht; exact h
-          · exact absurd (by
-              simp only [stateOf, Func.entry, Array.getD_eq_getD_getElem?, Array.getElem?_mapIdx]
-              cases f.regs[j]? <;> simp [h1]) hj
-        · rw [hkept]; exact reg_lt ha
-        · rw [hkept]; exact hres
-        · rw [hkept]; exact hw.2
-        · intro j type v hj ht hv
-          rw [Array.getElem?_extract] at hv
-          split at hv
-          · rw [Nat.zero_add] at hv; exact g.regs.2 j type v hj ht hv
-          · cases hv
+        exact (g.steps n).enter (func_good hm hf) (reg_lt ha) hres hw.2 hsize hxs
     · cases hc
+  case NewF =>
+    split at hc
+    · next case types hcase =>
+      simp only [hcase, leads_if, leads_one] at hw
+      obtain ⟨of, _, ha, _⟩ := case_some hcase
+      refine (Ok.need hcase).bind fun _ e => ?_
+      subst e
+      refine (g.span hc.2 (all_true hw.1)).bind fun xs ⟨hsize, hxs⟩ => g.put hw.2 ha ?_
+      refine .func (ha ▸ hcase) hsize.symm fun j t type v ht hty hv => ?_
+      obtain ⟨type', hty', h⟩ := hxs j v hv
+      simp only [ht, Option.bind_some, hty, Option.some.injEq] at hty'
+      exact hty' ▸ h
+    · simp at hc
+  case CallF =>
+    split at hc
+    · next of hof =>
+      simp only [hof, leads_if, leads_one] at hw
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨_, ⟨hres, hfunc⟩, hspan⟩ := hc
+      obtain ⟨⟨hset, hgive⟩, hk⟩ := hw
+      split at hfunc
+      · next at_ hreg =>
+        have hat : at_.toNat = i.at := by simpa using hfunc
+        have ha : i.a.toNat < s.func.regs.size := by have := reg_lt hreg; omega
+        refine (Ok.need hof).bind fun _ e => ?_
+        rw [e]
+        obtain ⟨v, hv, hty⟩ := g.regs.get hset hreg
+        rw [hv]
+        cases hty with
+        | noFunc => trivial
+        | @func _ k case types along hcase hsize hall =>
+          obtain ⟨_, x, e, hx, hc', ht⟩ := case_some hcase
+          cases e
+          rw [hat, hof] at hx; cases hx
+          obtain ⟨f, types', hf, ht', hn, hin, hout, _⟩ := case_good hm hof hc'
+          rw [ht] at ht'; cases ht'
+          obtain ⟨hs1, hs2⟩ := same_row hin
+          obtain ⟨hr1, hr2⟩ := same_row hout
+          have hgood := func_good hm hf
+          refine (Ok.need (a := f) (by rw [hc', Option.bind_some, hf])).bind fun _ e => ?_
+          rw [e]
+          split
+          · trivial
+          · refine Ok.useSteps fun n => ?_
+            split
+            · trivial
+            · refine ((g.steps n).span hspan fun j hj => ?_).bind fun xs ⟨hxsize, hxs⟩ => ?_
+              · have := all_true hgive j hj
+                rw [isSet_iff]
+                intro e
+                simp [e, mayGive] at this
+              refine (g.steps n).enter hgood ha ?_ (by rw [hr1]; exact hk) (by simp [hxsize, ← hsize, hn]) fun j v hv => ?_
+              · simp only [Module.checkSpan] at hres ⊢; rw [hr1]; simp only [hr2]; exact hres
+              · have hlt : j < f.inputs.toNat := by
+                  have := (Array.getElem?_eq_some_iff.mp hv).1
+                  simp only [Array.size_append, hxsize, ← hsize] at this; omega
+                have hreg : m.reg f j = (types ++ of.inputs)[j]?.bind m.ty := by
+                  rw [← hs2 j, Array.getElem?_extract]
+                  have := (func_regs hgood).2
+                  simp only [Module.reg, Nat.zero_add]
+                  rw [ite_eq_left (by omega)]
+                rw [hreg]
+                rw [Array.getElem?_append] at hv ⊢
+                rw [← hsize] at hv
+                split at hv
+                · next h1 =>
+                  simp only [h1, ite_true]
+                  have h2 := Array.getElem?_eq_getElem h1
+                  obtain ⟨type, hty⟩ := Option.isSome_iff_exists.mp (along_there hm ht _ (Array.mem_of_getElem? h2))
+                  exact ⟨type, by rw [h2]; exact hty, hall j _ type v h2 hty hv⟩
+                · next h1 =>
+                  simp only [h1, ite_false]
+                  exact hxs _ v hv
+      · cases hfunc
+    · simp at hc
   case Ret =>
     exact (g.span hc fun j hj => owned_set (all_true hw.1 j hj)).bind fun _ h => g.leave h
   case Stop => trivial
@@ -901,12 +1013,15 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
   case NoRow =>
     split
     · next ha => exact g.put hw ha .noScope
-    · next ha =>
+    · next ha => exact g.put hw ha .noFunc
+    · next ha hb =>
       have : ∃ r, m.reg s.func i.a.toNat = some (.record r) := by
-        rcases hc with hc | hc <;> split at hc
+        rcases hc with (hc | hc) | hc <;> split at hc
         · next h => exact ⟨_, h⟩
         · cases hc
         · next h => exact absurd h (ha _)
+        · cases hc
+        · next h => exact absurd h (hb _)
         · cases hc
       obtain ⟨r, hr⟩ := this
       exact g.put hw hr .zeroRow

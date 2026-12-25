@@ -54,7 +54,7 @@ impl Shapes {
             Type::List(_) => Value::List(Vec::new()),
             Type::Map(..) => Value::Map(Vec::new()),
             Type::Record(_) | Type::Opt(_) => Value::Nil,
-            Type::Scope(_) => unreachable!("a shape has no scope"),
+            Type::Scope(_) | Type::Func(_) => unreachable!("nothing saves one"),
         };
         slots.iter().map(zero).collect()
     }

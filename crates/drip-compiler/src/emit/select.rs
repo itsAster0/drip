@@ -27,7 +27,12 @@ pub struct Low {
 pub enum K {
     Number(i32),
     Block(BlockId),
+    /// What it calls.
     Func(FuncId),
+    /// What it makes a value of.
+    Made(FuncId),
+    /// The type of the value that it calls, by its place in `Types::functions`.
+    Values(usize),
 }
 
 pub struct Selected {
@@ -55,7 +60,7 @@ impl Low {
     pub fn is_call(&self) -> bool {
         matches!(
             self.op,
-            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget
+            Op::Call | Op::CallF | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget
         )
     }
 
@@ -237,6 +242,7 @@ fn is_pure(op: Op) -> bool {
             | Op::Some
             | Op::Nil
             | Op::New
+            | Op::NewF
             | Op::NoRow
             | Op::GetF
             | Op::NewL
@@ -291,7 +297,7 @@ impl Select<'_> {
             Raw::List(_) => (Op::NewL, 0),
             Raw::Map(..) => (Op::NewM, 0),
             Raw::Opt(_) => (Op::Nil, 0),
-            Raw::Record(_) | Raw::Scope(_) => (Op::NoRow, 0),
+            Raw::Record(_) | Raw::Scope(_) | Raw::Func(_) => (Op::NoRow, 0),
         };
         self.push(Low {
             a: Some(out),
@@ -477,6 +483,17 @@ impl Select<'_> {
                 row: from.iter().map(|&it| self.read(it, place)).collect(),
                 outs: step.out.clone(),
                 ..Low::new(Op::Call, place)
+            },
+            What::Value(id) => Low {
+                k: K::Made(*id),
+                row: from.iter().map(|&it| self.read(it, place)).collect(),
+                ..one(Op::NewF, 0)
+            },
+            What::CallValue(at) => Low {
+                k: K::Values(*at),
+                row: from.iter().map(|&it| self.read(it, place)).collect(),
+                outs: step.out.clone(),
+                ..Low::new(Op::CallF, place)
             },
             What::New(places) => Low {
                 row: self.whole_row(places, from, out, place),

@@ -26,6 +26,11 @@ inductive Has (m : Module) (w : World) : Value → Ty → Prop where
   | some : (∀ value, m.ty t = some value → Has m w x value) → Has m w (.some x) (.opt t)
   | noScope : Has m w (.scope 0) (.scope k)
   | scope : w.scopes[n]? = some x → m.path k.toNat = some x.path → Has m w (.scope n) (.scope k)
+  /-- What it took along are the fields of that case. -/
+  | func : m.caseOf (some (.func of)) k = some (case, types) → types.size = along.size →
+      (∀ (j : Nat) t type v, types[j]? = some t → m.ty t = some type → along[j]? = some v → Has m w v type) →
+      Has m w (.func k along) (.func of)
+  | noFunc : Has m w .noFunc (.func of)
 
 /-- The fields of a row: as many as there are types, and each of its type. -/
 def Fields (m : Module) (w : World) (types : Array UInt16) (values : Array Value) : Prop :=
@@ -52,6 +57,47 @@ theorem Fit.results (h : Fit m w (types.map m.ty) values) : Results m w types va
   obtain ⟨type, ht, hv⟩ := h.2 j v hv
   obtain ⟨t, ht, hty⟩ := by simpa [Array.getElem?_map] using ht
   exact ⟨type, by simp [ht, hty], hv⟩
+
+theorem case_some (h : m.caseOf t k = some (case, types)) : ∃ of x, t = some (.func of) ∧ m.values[of.toNat]? = some x ∧
+    x.cases[k]? = some case ∧ m.along case = some types := by
+  unfold Module.caseOf at h
+  split at h
+  · next of =>
+    simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+    obtain ⟨case', ⟨x, hx, hc⟩, types', ht, e⟩ := h
+    cases e
+    exact ⟨of, x, rfl, hx, hc, ht⟩
+  · cases h
+
+/-- The same case of a type that looks the same takes the same along. -/
+theorem same_case {m m' : Module} (hr : ∀ a b, R a b → AlikeParts m m' R a b) (h : R (.func f) (.func g))
+    (hc : m.caseOf (some (.func f)) k = some (case, types)) :
+    ∃ case' types', m'.caseOf (some (.func g)) k = some (case', types') ∧ AlikeRow m m' R types types' := by
+  obtain ⟨_, x, e, hx, hc, ht⟩ := case_some hc
+  cases e
+  obtain ⟨x', y, hx', hy, _, _, _, hsize, hall⟩ := hr _ _ h
+  rw [hx] at hx'; cases hx'
+  have hlt : k < y.cases.size := hsize ▸ (Array.getElem?_eq_some_iff.mp hc).1
+  have hd := Array.getElem?_eq_getElem hlt
+  have ha := hall k _ _ hc hd
+  suffices ∃ types', m'.along y.cases[k] = some types' ∧ AlikeRow m m' R types types' by
+    obtain ⟨types', h1, h2⟩ := this
+    exact ⟨y.cases[k], types', by simp only [Module.caseOf, hy, hd, h1, Option.bind_some, Option.map_some], h2⟩
+  unfold Module.along at ht ⊢
+  cases h1 : case.takes with
+  | none =>
+    cases h2 : y.cases[k].takes with
+    | none => rw [h1] at ht; cases ht; exact ⟨_, rfl, rfl, fun j t u ht => by simp at ht⟩
+    | some s => rw [h1, h2] at ha; exact ha.elim
+  | some r =>
+    cases h2 : y.cases[k].takes with
+    | none => rw [h1, h2] at ha; exact ha.elim
+    | some s =>
+      rw [h1, h2] at ha
+      obtain ⟨p, q, hp, hq, _, hf⟩ := hr _ _ ha
+      simp only [h1, Module.fieldsOf, hp, Option.map_some, Option.some.injEq] at ht
+      subst ht
+      exact ⟨q.fields, by simp only [Module.fieldsOf, hq, Option.map_some], hf⟩
 
 /-- A value of a type is one of each type that looks the same, in whatever version. -/
 theorem Has.same (h : Has m w v type) (hs : Same m m' type type') : Has m' w v type' := by
@@ -85,10 +131,21 @@ theorem Has.same (h : Has m w v type) (hs : Same m m' type type') : Has m' w v t
     obtain ⟨_, _, h⟩ := hs
     cases h with
     | scope h1 h2 => rw [hp] at h1; cases h1; exact .scope hn h2
+  | func hc hsize _ ih =>
+    obtain ⟨R, hr, h⟩ := hs
+    cases h with
+    | func h =>
+      obtain ⟨case', types', hc', hs, hall⟩ := same_case hr h hc
+      refine .func hc' (hs.symm.trans hsize) fun j u type v hu hty hv => ?_
+      have ht := Array.getElem?_eq_getElem (hs.symm ▸ (Array.getElem?_eq_some_iff.mp hu).1)
+      obtain ⟨a, b, ha, hb, hab⟩ := hall j _ u ht hu
+      rw [hty] at hb; cases hb
+      exact ih j _ a v ht ha hv ⟨R, hr, hab⟩
+  | noFunc => obtain ⟨_, _, h⟩ := hs; cases h; exact .noFunc
 
 theorem zero_has {t : UInt16} (h : m.ty t = some type) : Has m w (m.zero t) type := by
   simp only [Module.zero, h, Option.map_some, Option.getD_some]
-  cases type <;> simp only [Ty.zero] <;> first | exact .noScope | (constructor <;> simp)
+  cases type <;> simp only [Ty.zero] <;> first | exact .noScope | exact .noFunc | (constructor <;> simp)
 
 /-- A value of a key has its type in every version. -/
 inductive Plain : Value → Ty → Prop where
@@ -162,6 +219,8 @@ theorem Has.grow (g : Grows w w') (h : Has m w v type) : Has m w' v type := by
   | some _ ih => exact .some ih
   | noScope => exact .noScope
   | scope h hp => obtain ⟨x', h', e⟩ := g.scopes _ _ h; exact .scope h' (hp.trans (congrArg _ e.symm))
+  | func h h' _ ih => exact .func h h' ih
+  | noFunc => exact .noFunc
 
 theorem Fields.grow (g : Grows w w') (h : Fields m w types values) : Fields m w' types values :=
   ⟨h.1, fun j t type v ht hty hv => (h.2 j t type v ht hty hv).grow g⟩
@@ -201,8 +260,8 @@ theorem PlacesGood.grow (g : Grows w w') (h : PlacesGood m w places) : PlacesGoo
 /-- **What a state holds has the types that this version knows,** also when another version set it. -/
 theorem state_read (hw : WorldGood w) (hp : PlacesGood m w places)
     (hk : m.stateAt k = some (state, types)) (hg : places[k]? = some g)
-    (ht : ∀ t ∈ types, (m.ty t).isSome = true) : Results m w types (m.values w n g types) := by
-  unfold Module.values
+    (ht : ∀ t ∈ types, (m.ty t).isSome = true) : Results m w types (m.held w n g types) := by
+  unfold Module.held
   cases hv : w.states[(n, g)]? with
   | none =>
     refine ⟨by simp, fun j v hv => ?_⟩
@@ -250,7 +309,7 @@ theorem known_state (hm : m.check = true) (hk : m.stateAt k = some (state, types
   subst e
   have hm' := hm
   simp only [Module.check, Module.checkTables, Bool.and_eq_true] at hm
-  have hs := Array.all_eq_true_iff_forall_mem.mp hm.1.2.1.1.1.1.1.2 _ (Array.mem_of_getElem? hx)
+  have hs := Array.all_eq_true_iff_forall_mem.mp hm.1.1.2.1.1.1.1.1.2 _ (Array.mem_of_getElem? hx)
   simp only [Module.checkState, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, hf, Option.any_some, bne_iff_ne] at hs
   refine ⟨path_some (tables_good hm') _ (hs.1.imp (fun e => by rw [e]; rfl) id), ?_, Nat.pos_of_ne_zero hs.2.1.2⟩
   · have := Array.all_eq_true_iff_forall_mem.mp hm.2 f (Array.mem_of_getElem? hf)

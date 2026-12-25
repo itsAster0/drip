@@ -29,6 +29,7 @@ def Drip.Ty.bytes (t : Ty) : ByteArray :=
     | .record r => (6, r, 0)
     | .opt t => (7, t, 0)
     | .scope kind => (8, kind, 0)
+    | .func of => (9, of, 0)
   number 1 case ++ number 2 x.toNat ++ number 2 y.toNat
 
 def Drip.Ins.bytes (i : Ins) : ByteArray :=
@@ -56,7 +57,9 @@ def Drip.Of.bytes : Of → ByteArray
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
-  "DRIP".toUTF8 ++ number 4 8 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+  "DRIP".toUTF8 ++ number 4 9 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+    ++ many m.values (fun of => text of.name ++ ids of.inputs ++ many of.lent flag ++ ids of.results
+      ++ many of.cases fun c => number 4 c.func.toNat ++ given c.takes (number 2 ·.toNat))
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
     ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means
       ++ given s.saved (number 2 ·.toNat) ++ flag s.private ++ number 1 s.place.toNat
@@ -122,7 +125,7 @@ def zero (type r : Nat) : Ins :=
   | .map _ _ => i .NewM r
   | .record _ => i .NoRow r
   | .opt _ => i .Nil r
-  | .scope _ => i .NoRow r
+  | .scope _ | .func _ => i .NoRow r
 
 /-- Starts with a zero in each register that isn't an input. The jumps in `code` count from its own start. -/
 def ready (f : Func) : Func :=
@@ -208,6 +211,32 @@ def mapped (result : UInt16) (n : Int32) (code : Array Ins) : ByteArray :=
     i .Text 1 (k := 1), i .Int 2 (k := 1), i .SetM 0 1 2, i .Int 2 (k := 2), i .SetM 0 3 2,
     i .Int 2 (k := n)] ++ code)
 
+/-- Function values take an Int and give one. Function 1 adds 1. Function 2 took a number and a list along, and adds the number and
+the length of the list. Function 0 has a result, a function value, its input, and what function 2 wants. -/
+def calls (code : Array Ins) (results : Array UInt16 := #[0]) (change : Module → Module := id) : ByteArray :=
+  (change { base with
+    types := types ++ #[.func 0, .list 19]
+    records := base.records.push { fields := #[0, 4] }
+    values := #[{ name := "add", inputs := #[0], lent := #[false], results := #[0], cases := #[{ func := 1 }, { func := 2, takes := some 3 }] }]
+    funcs := #[
+      { results, regs := #[0, 19, 0, 0, 4, 20], code },
+      { inputs := 1, lent := #[false], results := #[0], regs := #[0], code := #[i .AddIK 0 0 (k := 1), ret] },
+      { inputs := 3, lent := #[false, false, false], results := #[0], regs := #[0, 4, 0], code := #[
+        i .AddI 0 0 2, i .LenL 2 1, i .AddI 0 0 2, ret] }] }).bytes
+
+/-- The type of the functions is changed. -/
+def otherType (change : Values → Values) : ByteArray :=
+  calls #[i .Int 0, ret] (change := fun m => { m with values := m.values.map change })
+
+/-- A function value that is lent a list, for a function that has this in its table. -/
+def lending (lent : Array Bool) : ByteArray :=
+  { base with
+    types := types.push (.func 0)
+    values := #[{ name := "count", inputs := #[4], lent := #[true], results := #[0], cases := #[{ func := 1 }] }]
+    funcs := #[
+      { results := #[0], regs := #[0, 19, 4, 0], code := #[i .NewF 1, i .NewL 2, i .Int 3, i .Push 2 3, i .CallF 0, ret] },
+      { inputs := 1, lent, results := #[0], regs := #[4, 0], code := #[i .LenL 1 0, ret 1] }] }.bytes
+
 def good : Module := { base with funcs := #[{ code := #[ret] }] }
 
 /-- `good` with other types or records. -/
@@ -217,7 +246,7 @@ def shaped (types : Array Ty) (records : Array (Array UInt16) := #[]) : ByteArra
 /-- A module whose one text has these bytes. -/
 def encoded (text : Array UInt8) : ByteArray :=
   let bytes := { funcs := good.funcs, texts := #["".pushn 'x' text.size] : Module }.bytes
-  text.size.fold (fun j _ bytes => bytes.set! (64 + j) text[j]!) bytes
+  text.size.fold (fun j _ bytes => bytes.set! (68 + j) text[j]!) bytes
 
 def tests : Array (String × ByteArray) := #[
   -- Whole numbers
@@ -638,7 +667,61 @@ def tests : Array (String × ByteArray) := #[
   -- An owned and a lent input meet
   ("refused", input #[true, false] #[4, 2, 4, 0] #[
     i .JumpIf 1 (k := 3), i .Lend 2 0, i .Jump (k := 4), i .Move 2 0, i .LenL 3 2, ret]),
-  ("refused", input #[true] #[5, 3] #[i .Text 1, i .RemoveM 0 1, ret])]
+  ("refused", input #[true] #[5, 3] #[i .Text 1, i .RemoveM 0 1, ret]),
+  -- Function values: with nothing taken along, with something, and one that is there but isn't a function
+  ("42", calls #[i .NewF 1, i .Int 2 (k := 41), i .CallF 0, ret]),
+  ("8", calls #[i .Int 3 (k := 5), i .NewL 4, i .Push 4 3, i .NewF 1 3 (k := 1), i .Int 2 (k := 2), i .CallF 0, ret]),
+  ("bug NoRecord", calls #[i .NoRow 1, i .Int 2, i .CallF 0, ret]),
+  -- It keeps the list as it was.
+  ("#1(5 [5]) [5 5]", calls (results := #[19, 4]) (change := fun m =>
+      { m with funcs := m.funcs.modify 0 ({ · with regs := #[19, 4, 0, 0, 4] }) }) #[
+    i .Int 3 (k := 5), i .NewL 4, i .Push 4 3, i .NewF 0 3 (k := 1), i .Push 4 3, i .Move 1 4, ret]),
+  -- In a list
+  ("[# #0 #1(5 [])]", calls (results := #[20]) #[i .NewL 5, i .NoRow 1, i .Push 5 1, i .NewF 1, i .Push 5 1,
+    i .Int 3 (k := 5), i .NewL 4, i .NewF 1 3 (k := 1), i .Push 5 1, ret 5]),
+  -- What isn't set, or isn't such a function
+  ("refused", calls #[i .NewF 1, i .CallF 0, ret]),
+  ("refused", calls #[i .Int 2, i .CallF 0, ret]),
+  ("refused", calls #[i .NewF 1 3 (k := 1), i .Int 2, i .CallF 0, ret]),
+  ("refused", calls #[i .NewF 1 (k := 2), i .Int 2, i .CallF 0, ret]),
+  ("refused", calls #[i .NewF 1 (k := -1), i .Int 2, i .CallF 0, ret]),
+  ("refused", calls #[i .NewF 2, ret 2]),
+  ("refused", calls #[i .NewF 1, i .Int 2, i .CallF 0 (k := 1), ret]),
+  ("refused", calls #[i .NewF 1, i .Int 2, i .CallF 0 (k := -1), ret]),
+  ("refused", calls #[i .NewF 1, i .Int 2, i .Int 3, i .CallF 1, ret 1]),
+  -- Its input and all after it are gone.
+  ("refused", calls #[i .NewF 1, i .Int 2, i .CallF 0, ret 2]),
+  ("refused", calls #[i .NewF 1, i .Int 2, i .Int 3, i .CallF 0, ret 3]),
+  -- Such a function that calls itself
+  ("bug Depth", { base with
+    types := types.push (.func 0)
+    values := #[{ name := "again", inputs := #[19], lent := #[false], cases := #[{ func := 1 }] }]
+    funcs := #[
+      { regs := #[0, 19, 19], code := #[i .NewF 1, i .NewF 2, i .CallF 0, ret] },
+      { inputs := 1, lent := #[false], regs := #[19, 0, 19, 19], code := #[i .Move 2 0, i .Move 3 0, i .CallF 1, ret] }] }.bytes),
+  -- The table of a type of functions
+  ("0", otherType id),
+  ("0", otherType ({ · with cases := #[] })),
+  ("refused", otherType ({ · with cases := #[{ func := 0 }] })),
+  ("refused", otherType ({ · with cases := #[{ func := 2 }] })),
+  ("refused", otherType ({ · with cases := #[{ func := 3 }] })),
+  ("refused", otherType ({ · with cases := #[{ func := 1, takes := some 3 }] })),
+  ("refused", otherType ({ · with cases := #[{ func := 2, takes := some 4 }] })),
+  ("refused", otherType ({ · with cases := #[{ func := 2, takes := some 0 }] })),
+  ("refused", otherType ({ · with inputs := #[4] })),
+  ("refused", otherType ({ · with inputs := #[21] })),
+  ("refused", otherType ({ · with results := #[3] })),
+  ("refused", otherType ({ · with results := #[] })),
+  ("refused", otherType ({ · with lent := #[true] })),
+  ("refused", otherType ({ · with lent := #[] })),
+  ("refused", calls #[i .Int 0, ret] (change := fun m => { m with types := m.types.push (.func 1) })),
+  -- Two types with one name: the interpreter would take one for the other.
+  ("refused", calls #[i .Int 0, ret] (change := fun m => { m with values := m.values ++ m.values })),
+  ("0", calls #[i .Int 0, ret] (change := fun m => { m with values := m.values ++ m.values.map ({ · with name := "other" }) })),
+  ("0", calls #[i .Int 0, ret] (change := fun m => { m with values := m.values ++ m.values.map ({ · with cases := #[] }) })),
+  -- What a function value only reads, a function of its type may not change.
+  ("1", lending #[true]),
+  ("refused", lending #[false])]
 
 /-! ## Tasks and states
 

@@ -428,7 +428,7 @@ impl<'t> Lower<'t> {
         }
     }
 
-    // Functions as values. Each is a record: which one it is, and what it takes along.
+    // Functions as values. Each knows which one it is, and what it takes along.
 
     fn call_value(&mut self, value: &'t Expr, call: &'t Call) -> (Vec<Slot>, Type) {
         let ty = self.ty(&value.ty);
@@ -446,8 +446,7 @@ impl<'t> Lower<'t> {
         slots.extend(self.in_order(&call.inputs, inputs).concat());
         let at = self.types.function(&ty);
         self.report_type();
-        let apply = self.function(Key::Apply(at));
-        (self.call_function(apply, slots, result), (**result).clone())
+        (self.call_value_of(at, slots, result), (**result).clone())
     }
 
     /// A value for this function, which takes these slots along.
@@ -461,25 +460,18 @@ impl<'t> Lower<'t> {
     ) -> Slot {
         let at = self.types.function(ty);
         self.report_type();
-        let types: Vec<u16> = takes.iter().map(|&slot| self.f.func.slots[slot]).collect();
-        let functions = &mut self.types.functions[at];
-        let places = functions.shared.place(&types, &mut vec![0]);
-        let known = functions
-            .cases
-            .iter()
-            .position(|(function, _)| *function == id);
-        let number = known.unwrap_or_else(|| {
-            functions.cases.push((id, places.clone()));
-            functions.called.push(called);
-            functions.cases.len() - 1
-        });
-        let record = functions.record;
-        let mut fields = vec![0];
-        fields.extend(places);
-        let mut slots = vec![self.int(number as i64)];
-        slots.extend(takes);
-        let raw = self.raw(Raw::Record(record));
-        self.fresh(What::New(fields), raw, slots)
+        if self.types.functions[at].case(id).is_none() {
+            let types: Vec<u16> = takes.iter().map(|&slot| self.f.func.slots[slot]).collect();
+            let record = (!types.is_empty()).then(|| self.types.tuple(&types));
+            self.report_type();
+            self.types.functions[at].cases.push(types::FuncCase {
+                func: id,
+                takes: record,
+                called,
+            });
+        }
+        let raw = self.raw(Raw::Func(at as u16));
+        self.fresh(What::Value(id), raw, takes)
     }
 
     pub(super) fn small(
@@ -523,7 +515,7 @@ impl<'t> Lower<'t> {
     pub(super) fn function_value(&mut self, id: Id, ty: &Type, span: Span) -> Slot {
         let want = self.ty(ty);
         let at = self.types.function(&want);
-        let raw = Raw::Record(self.types.functions[at].record);
+        let raw = Raw::Func(at as u16);
         self.report_type();
         let decl = &self.app.decls[id];
         let DeclKind::Fn(function) = &decl.kind else {

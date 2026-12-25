@@ -1,13 +1,13 @@
 //! A module as bytes, by `docs/module.md`.
 
 use crate::{
-    Case, Effect, Field, Func, Ins, Is, Module, Of, Op, Part, Place, Record, Refused, Scope,
-    ScopeState, Shape, Source, Start, Turn, Type, Was,
+    Case, Effect, Field, Func, FuncCase, Ins, Is, Module, Of, Op, Part, Place, Record, Refused,
+    Scope, ScopeState, Shape, Source, Start, Turn, Type, Values, Was,
 };
 
 const START: &[u8; 4] = b"DRIP";
 /// Of the instructions and their bytes.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -107,6 +107,8 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::Undo,
     Op::Quit,
     Op::Forget,
+    Op::NewF,
+    Op::CallF,
 ];
 
 const _: () = {
@@ -133,6 +135,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
             Type::Record(r) => (6, r, 0),
             Type::Opt(t) => (7, t, 0),
             Type::Scope(kind) => (8, kind, 0),
+            Type::Func(of) => (9, of, 0),
         };
         out.push(case);
         u16_out(out, &x);
@@ -141,6 +144,16 @@ pub fn encode(module: &Module) -> Vec<u8> {
     list(&mut out, &module.records, |out, r| {
         text(out, &r.name);
         list(out, &r.fields, u16_out);
+    });
+    list(&mut out, &module.values, |out, it| {
+        text(out, &it.name);
+        list(out, &it.inputs, u16_out);
+        list(out, &it.lent, |out, lent| out.push(u8::from(*lent)));
+        list(out, &it.results, u16_out);
+        list(out, &it.cases, |out, case| {
+            u32_out(out, &case.func);
+            maybe(out, case.takes.as_ref(), u16_out);
+        });
     });
     list(&mut out, &module.scopes, |out, scope| {
         text(out, &scope.name);
@@ -303,6 +316,20 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 fields: r.list(2, Reader::u16)?,
             })
         })?,
+        values: r.list(20, |r| {
+            Ok(Values {
+                name: r.text()?,
+                inputs: r.list(2, Reader::u16)?,
+                lent: r.list(1, Reader::bool)?,
+                results: r.list(2, Reader::u16)?,
+                cases: r.list(5, |r| {
+                    Ok(FuncCase {
+                        func: r.u32()?,
+                        takes: r.maybe(Reader::u16)?,
+                    })
+                })?,
+            })
+        })?,
         scopes: r.list(11, |r| {
             Ok(Scope {
                 name: r.text()?,
@@ -451,7 +478,8 @@ impl Reader<'_> {
             (6, r, 0) => Type::Record(r),
             (7, t, 0) => Type::Opt(t),
             (8, kind, 0) => Type::Scope(kind),
-            (0..=8, ..) => return Err(self.refused("an unused part of a type isn't 0")),
+            (9, of, 0) => Type::Func(of),
+            (0..=9, ..) => return Err(self.refused("an unused part of a type isn't 0")),
             _ => return Err(self.refused("a type is unknown")),
         })
     }
@@ -562,6 +590,7 @@ mod tests {
                 Type::Record(1),
                 Type::Opt(3),
                 Type::Scope(0x0203),
+                Type::Func(0x0102),
             ],
             records: vec![
                 Record {
@@ -573,6 +602,22 @@ mod tests {
                     fields: vec![0, 6],
                 },
             ],
+            values: vec![Values {
+                name: "() -> nil a 1()".into(),
+                inputs: vec![0, 4],
+                lent: vec![false, true],
+                results: vec![3],
+                cases: vec![
+                    FuncCase {
+                        func: 0x0102_0304,
+                        takes: Some(0x0102),
+                    },
+                    FuncCase {
+                        func: 1,
+                        takes: None,
+                    },
+                ],
+            }],
             scopes: vec![Scope {
                 name: "Account".into(),
                 parent: 7,
@@ -748,6 +793,22 @@ mod tests {
                 name: "R".into(),
                 fields: vec![5],
             }],
+            values: vec![Values {
+                name: "f".into(),
+                inputs: vec![0x0102],
+                lent: vec![true],
+                results: vec![3],
+                cases: vec![
+                    FuncCase {
+                        func: 0x0102_0304,
+                        takes: Some(0x0506),
+                    },
+                    FuncCase {
+                        func: 7,
+                        takes: None,
+                    },
+                ],
+            }],
             scopes: vec![Scope {
                 name: "A".into(),
                 parent: 0x0102,
@@ -821,9 +882,11 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x08\0\0\0",
+            b"DRIP\x09\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
+            b"\x01\0\0\0\x01\0\0\0f\x01\0\0\0\x02\x01\x01\0\0\0\x01\x01\0\0\0\x03\0",
+            b"\x02\0\0\0\x04\x03\x02\x01\x01\x06\x05\x07\0\0\0\0",
             b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0\x01",
             b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x02\x01\x01\x02\x03\0\0\0",
             b"\x06\0\0\0",
@@ -895,7 +958,7 @@ mod tests {
             );
         }
         assert_eq!(
-            why(&set(8, &[1, 0, 0, 0, 9, 0, 0, 0, 0])),
+            why(&set(8, &[1, 0, 0, 0, 10, 0, 0, 0, 0])),
             "a type is unknown"
         );
         for unused in [
@@ -903,12 +966,13 @@ mod tests {
             [3, 0, 0, 1, 0],
             [4, 0, 0, 0, 1],
             [8, 0, 0, 1, 0],
+            [9, 0, 0, 1, 0],
         ] {
             let one = [&[1, 0, 0, 0][..], &unused].concat();
             assert_eq!(why(&set(8, &one)), "an unused part of a type isn't 0");
         }
         let text = [1, 0, 0, 0, 1, 0, 0, 0, 0xff];
-        assert_eq!(why(&set(56, &text)), "a text isn't UTF-8");
+        assert_eq!(why(&set(60, &text)), "a text isn't UTF-8");
         // pauses, sets, inside and the first of `lent`
         for wrong in [1, 2, 3, 8] {
             let mut func = [0; 21];
@@ -916,7 +980,7 @@ mod tests {
             func[4] = 1;
             func[wrong] = 2;
             let one = [&[1, 0, 0, 0][..], &func].concat();
-            assert_eq!(why(&set(60, &one)), "a yes or no isn't 1 or 0", "{wrong}");
+            assert_eq!(why(&set(64, &one)), "a yes or no isn't 1 or 0", "{wrong}");
         }
         let mut code = encode(&Module {
             funcs: vec![Func {
@@ -949,7 +1013,7 @@ mod tests {
             }],
             ..Module::default()
         });
-        let scope_at = 8 + 9 * 4 + 4 + 1;
+        let scope_at = 8 + 10 * 4 + 4 + 1;
         was[scope_at..scope_at + 4].copy_from_slice(&65536u32.to_le_bytes());
         assert_eq!(why(&was), "there is no such kind of scope");
     }

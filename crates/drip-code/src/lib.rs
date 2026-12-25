@@ -5,7 +5,7 @@
 //! # Values
 //!
 //! A register is a raw 64-bit slot with one type for the whole function. Every type has a value whose bits are all zero:
-//! `0`, `0.0`, `false`, an empty text, list or map, `nil`, and for a record the row that nobody may write. That row's
+//! `0`, `0.0`, `false`, an empty text, list or map, `nil`, no function, and for a record the row that nobody may write. That row's
 //! fields read as zero, and setting one is [`Bug::NoRecord`].
 //!
 //! Two types are the same when their entries in [`Module::types`] are equal. Types of two versions of a module are the same when
@@ -22,7 +22,7 @@
 //! so the lists and maps in it get the mark too. The mark never goes away, and a script can't see it.
 //!
 //! "Shares" below means that a list or map, also one in an `Opt`, gets the mark. Only [`Op::Take`], [`Op::Lend`],
-//! [`Op::Call`] and [`Op::Ret`] pass one on without it.
+//! [`Op::Call`], [`Op::CallF`] and [`Op::Ret`] pass one on without it.
 //!
 //! # States of registers
 //!
@@ -68,7 +68,7 @@
 //!
 //! | Instruction | Steps |
 //! |---|---|
-//! | `Back`, `Loop`, `Each`, `Call`, `Ask`, `Single`, `Together`, `Open`, `Forget` | 1, also when a `Loop` or `Each` doesn't jump |
+//! | `Back`, `Loop`, `Each`, `Call`, `CallF`, `Ask`, `Single`, `Together`, `Open`, `Forget` | 1, also when a `Loop` or `Each` doesn't jump |
 //! | `SumF`, `Append`, `JoinL` | The length of the list `b` / 64, rounded down |
 //! | `SortL` | With n items: n · log₂(n), rounded down before and after that, / 64, rounded down. For texts, their bytes · log₂(n) / 512 more, the same way |
 //! | `Insert`, `RemoveL`, `RemoveM` | The length of `a` before it / 64, rounded down |
@@ -107,10 +107,22 @@
 //! [`Func::pauses`] and [`Func::sets`] say what it may do, also through others. `Call`, `Single` and `Together` of a function
 //! that may do more are refused. What draws, and what gives a state its first value, may do neither.
 //!
+//! A `CallF` doesn't count, because nobody knows which function it calls. So a run that may do nothing, such as one for a first value, looks
+//! at each function that it calls this way. One that may pause or set is [`Bug::NoRecord`] there.
+//!
 //! | Needs | Instructions |
 //! |---|---|
 //! | `pauses` | `Ask` of an effect that doesn't [tell](Effect::tells), `Single`, `Together` |
 //! | `sets` | `SetF`, `SetS`, `Open` of a kind without [`Scope::many`], `Close`, `Forget`, `Undo`, `Quit` |
+//!
+//! # Functions that are values
+//!
+//! A register of the type [`Type::Func`] holds one of the cases in its [`Values`], and what that takes along. `NewF` puts that into a
+//! record of its own, which nothing can change later or look into. A case that takes nothing makes none, so it needs no memory.
+//!
+//! `CallF` finds the function by the case. Its first inputs are what the value took along, and the ones in the row come after them. So its
+//! frame starts at the register that holds the value, as in a `Call`, and the inputs in the row move to where the function wants them.
+//! What was taken along has the mark, like everything in a record.
 //!
 //! # Asking the engine
 //!
@@ -153,10 +165,12 @@ pub enum Type {
     Map(u16, u16),
     /// Index in [`Module::records`].
     Record(u16),
-    /// `nil` or a value. Only of `Text`, `List`, `Map` or `Record`; the others use a second register.
+    /// `nil` or a value. Only of `Text`, `List`, `Map`, `Record` or `Func`; the others use a second register.
     Opt(u16),
     /// An open scope of this kind, or one that has closed since. Never of the app, which is kind 0.
     Scope(u16),
+    /// A function that is a value. Index in [`Module::values`].
+    Func(u16),
 }
 
 /// An instruction is 8 bytes.
@@ -287,7 +301,7 @@ pub enum Op {
     // Records
     /// a: Record = a new one, with its fields from b, b + 1, .. Shares lists and maps
     New,
-    /// a: Record = the row that nobody may write. Or a: Scope = 0, which is no scope
+    /// a: Record = the row that nobody may write. Or a: Scope = 0, which is no scope. Or a: Func = no function
     NoRow,
     /// a = b.field k. Shares a list or map
     GetF,
@@ -404,10 +418,17 @@ pub enum Op {
     /// Removes everything saved in scopes of kind k with this key, and in those inside them. The inputs are those of `Open`, and
     /// there are no results. One that is open closes first. `Undo` doesn't bring any of it back
     Forget,
+
+    // Functions that are values. See "Functions that are values" above
+    /// a: Func = case k of its type, with what that takes along from b, b + 1, .. Shares lists and maps
+    NewF,
+    /// Calls the function in a + r, whose type is values[k], with its inputs from a + r + 1 on. The results come to a, a + 1, .., and r
+    /// is their number, but at least 1. No function is `Bug::NoRecord`, and after that it's like a `Call`
+    CallF,
 }
 
 impl Op {
-    pub const COUNT: u8 = Op::Forget as u8 + 1;
+    pub const COUNT: u8 = Op::CallF as u8 + 1;
 }
 
 /// At most 256 registers. The first `inputs` ones are the inputs.
@@ -432,6 +453,11 @@ pub struct Func {
 }
 
 impl Func {
+    /// Whether it may do something that others notice.
+    pub fn does(&self) -> bool {
+        self.pauses || self.sets
+    }
+
     /// How far the first input is after `a` of a [`Op::Call`]: the number of results, but at least 1.
     pub fn before_inputs(&self) -> usize {
         self.results.len().max(1)
@@ -445,6 +471,43 @@ pub struct Record {
     pub name: String,
     /// The type of each field. At most 256.
     pub fields: Vec<u16>,
+}
+
+/// The functions of one type that something makes a value of.
+///
+/// A value of it is one of `cases` and what it takes along. Two are the same when both are. The one whose bits are all zero is no function,
+/// and calling it is [`Bug::NoRecord`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Values {
+    /// All that makes two of different versions the same besides the types below, as for a [`Record`]: what the language calls the type,
+    /// and what tells each case apart.
+    pub name: String,
+    /// The types of what a [`Op::CallF`] gives it. What it takes along isn't in here.
+    pub inputs: Vec<u16>,
+    /// Whether every case only reads this input, so that a caller may lend it.
+    pub lent: Vec<bool>,
+    pub results: Vec<u16>,
+    pub cases: Vec<FuncCase>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FuncCase {
+    /// Its first inputs are what it takes along, and the others those of the type.
+    pub func: u32,
+    /// The record whose fields are what it takes along, at least one. One that takes nothing has none.
+    pub takes: Option<u16>,
+}
+
+impl Values {
+    /// The case that `k` of a [`Op::NewF`] names.
+    pub fn case(&self, k: i32) -> Option<FuncCase> {
+        self.cases.get(usize::try_from(k).ok()?).copied()
+    }
+
+    /// How far the function is after `a` of a [`Op::CallF`]. Its inputs come right after it.
+    pub fn before_inputs(&self) -> usize {
+        self.results.len().max(1)
+    }
 }
 
 /// A kind of scope. Its number is its place in [`Module::scopes`] plus 1.
@@ -640,6 +703,8 @@ pub struct Module {
     /// A type only names ones before it, except through a record.
     pub types: Vec<Type>,
     pub records: Vec<Record>,
+    /// The types of functions that are values.
+    pub values: Vec<Values>,
     pub scopes: Vec<Scope>,
     pub states: Vec<ScopeState>,
     pub shapes: Vec<Shape>,
@@ -655,7 +720,7 @@ pub struct Module {
     pub funcs: Vec<Func>,
 }
 
-/// The registers of a `Call`, `Ask`, `Single`, `Together`, `Open` or `Forget`, from its `a` on.
+/// The registers of a `Call`, `CallF`, `Ask`, `Single`, `Together`, `Open` or `Forget`, from its `a` on.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Row {
     pub results: Vec<Type>,
@@ -680,6 +745,15 @@ impl Module {
         };
         Some(match ins.op {
             Op::Call => of(self.funcs.get(k)?),
+            Op::CallF => {
+                let of = self.values.get(k)?;
+                let mut inputs = types(&of.inputs);
+                inputs.insert(0, Type::Func(u16::try_from(k).ok()?));
+                Row {
+                    results: types(&of.results),
+                    inputs,
+                }
+            }
             Op::Single => of(&self.funcs[self.starts.get(k)?.func as usize]),
             Op::Ask => {
                 let effect = self.effects.get(k)?;
@@ -732,6 +806,14 @@ impl Module {
             for ins in &self.funcs[func].code {
                 let next = match ins.op {
                     Op::Call => ins.k as usize,
+                    Op::CallF => {
+                        // It never calls one that may do something.
+                        let cases = self.values[ins.k as usize].cases.iter();
+                        let cases = cases.map(|case| case.func as usize);
+                        let cases = cases.filter(|&func| !self.funcs[func].does());
+                        funcs.extend(cases.filter(|&func| seen.insert(func)));
+                        continue;
+                    }
                     Op::GetS => {
                         let other = ins.k as usize;
                         if self.states[other].saved.is_some() && other != state {
@@ -753,7 +835,7 @@ impl Module {
     fn can_be_nil(&self, t: u16) -> bool {
         matches!(
             self.types.get(usize::from(t)),
-            Some(Type::Text | Type::List(_) | Type::Map(..) | Type::Record(_))
+            Some(Type::Text | Type::List(_) | Type::Map(..) | Type::Record(_) | Type::Func(_))
         )
     }
 

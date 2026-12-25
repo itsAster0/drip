@@ -2,7 +2,9 @@
 
 use drip_code::border::{self, Cell, Engine, Interpreter, Rest};
 use drip_code::views::{Draws, Hears, Held, Told};
-use drip_code::{Effect, Func, Ins, Module, Op, Place, Record, ScopeState, Start, Type, check};
+use drip_code::{
+    Effect, Func, FuncCase, Ins, Module, Op, Place, Record, ScopeState, Start, Type, Values, check,
+};
 use drip_vm::{Limits, Vm};
 
 const INT: u16 = 0;
@@ -52,14 +54,34 @@ fn module() -> Module {
             Type::Int,
             Type::Text,
             Type::Record(0),
-            Type::Record(1),
+            Type::Func(0),
             Type::List(COURSE),
             Type::List(TEXT),
         ],
         records: vec![
             record("Course { name: text, total: int }", &[TEXT, INT]),
-            record("() -> nil pin", &[INT, COURSE]),
+            record("", &[INT, COURSE]),
         ],
+        values: vec![Values {
+            name: "() -> nil".into(),
+            inputs: vec![],
+            lent: vec![],
+            results: vec![],
+            cases: vec![
+                FuncCase {
+                    func: 4,
+                    takes: Some(1),
+                },
+                FuncCase {
+                    func: 5,
+                    takes: None,
+                },
+                FuncCase {
+                    func: 4,
+                    takes: Some(1),
+                },
+            ],
+        }],
         states: vec![ScopeState {
             scope: 0,
             name: "courses".into(),
@@ -75,7 +97,12 @@ fn module() -> Module {
             effect("list", &[COURSES]),
             effect("names", &[NAMES]),
         ],
-        starts: vec![start("list", 1), start("row", 2), start("words", 3)],
+        starts: vec![
+            start("list", 1),
+            start("row", 2),
+            start("words", 3),
+            start("others", 6),
+        ],
         texts: vec!["Physics".into(), "Maths".into(), "!".into()],
         funcs: vec![
             // Two courses
@@ -119,7 +146,7 @@ fn module() -> Module {
                     i(Op::Ask, 1, 0, 0, 0),
                     i(Op::Int, 7, 0, 0, 9),
                     i(Op::Move, 8, 0, 0, 0),
-                    i(Op::New, 6, 7, 0, 1),
+                    i(Op::NewF, 6, 7, 0, 0),
                     i(Op::Ask, 5, 0, 0, 1),
                     i(Op::Ret, 0, 0, 0, 0),
                 ],
@@ -136,6 +163,23 @@ fn module() -> Module {
                     i(Op::Join, 2, 2, 3, 0),
                     i(Op::Push, 1, 2, 0, 0),
                     i(Op::Ask, 0, 0, 0, 3),
+                    i(Op::Ret, 0, 0, 0, 0),
+                ],
+            ),
+            func(2, &[], &[INT, COURSE], &[i(Op::Ret, 0, 0, 0, 0)]),
+            func(0, &[], &[], &[i(Op::Ret, 0, 0, 0, 0)]),
+            // The same course for another function, and then one that takes nothing
+            func(
+                1,
+                &[],
+                &[COURSE, INT, FUNCTION, INT, COURSE],
+                &[
+                    i(Op::Int, 3, 0, 0, 9),
+                    i(Op::Move, 4, 0, 0, 0),
+                    i(Op::NewF, 2, 3, 0, 2),
+                    i(Op::Ask, 1, 0, 0, 1),
+                    i(Op::NewF, 2, 0, 0, 1),
+                    i(Op::Ask, 1, 0, 0, 1),
                     i(Op::Ret, 0, 0, 0, 0),
                 ],
             ),
@@ -238,6 +282,17 @@ fn what_took_the_same_along_is_alike() {
     assert_ne!(first.value, again.value);
     assert!(vm.alike(first, again));
     assert!(!vm.alike(first, other));
+    draw(&mut vm, &mut screen, "others", &[rows[0]]);
+    draw(&mut vm, &mut screen, "others", &[rows[0]]);
+    let [another, nothing, _, again] = screen.kept.split_off(4)[..] else {
+        panic!("twice two buttons")
+    };
+    for (a, b) in [(first, another), (first, nothing), (nothing, first)] {
+        assert!(!vm.alike(a, b));
+    }
+    // What takes nothing is the number of the function and nothing more.
+    assert_eq!(nothing.value, again.value);
+    assert!(vm.alike(nothing, again));
     // Both have fields that say the same or not, but these are records of the source.
     assert!(!vm.alike(rows[0], rows[1]));
 
@@ -278,7 +333,7 @@ fn a_start_only_takes_kept_values_of_its_types() {
     assert!(!vm.begin_held(8, 1, row, border::APP, &[], vec![]));
 }
 
-/// A function can take along a record that takes it along again. Its number has an end, and two such rows are apart when they differ
+/// A record that the compiler made can hold itself. Its number has an end, and two such rows are apart when they differ
 /// near the start.
 #[test]
 fn a_row_that_leads_to_itself_has_a_number() {
@@ -287,10 +342,10 @@ fn a_row_that_leads_to_itself_has_a_number() {
     let mut module = module();
     module.types = vec![Type::Int, Type::Record(0), Type::List(NODE)];
     module.records = vec![Record {
-        name: "() -> nil".into(),
+        name: String::new(),
         fields: vec![INT, NODE],
     }];
-    (module.states, module.texts) = (vec![], vec![]);
+    (module.states, module.texts, module.values) = (vec![], vec![], vec![]);
     module.effects = vec![Effect {
         name: "list".into(),
         tells: true,

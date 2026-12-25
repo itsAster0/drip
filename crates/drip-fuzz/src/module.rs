@@ -1,5 +1,6 @@
 use drip_code::{
-    Effect, Func, Ins, Module, Op, Place, Record, Scope, ScopeState, Source, Start, State, Type,
+    Effect, Func, FuncCase, Ins, Module, Op, Place, Record, Scope, ScopeState, Source, Start,
+    State, Type, Values,
 };
 
 use crate::Rng;
@@ -45,6 +46,8 @@ pub fn random_module(seed: u64) -> Module {
         inside: None,
         first: false,
     };
+    cases(&mut rng, &mut m, &mut sigs, false);
+    cases(&mut rng, &mut m, &mut sigs, true);
     for me in 0..sigs.len() {
         let func = Body::new(&mut rng, &m, &sigs, me, false).build();
         m.funcs.push(func);
@@ -69,7 +72,8 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
         scope("Account", 0, vec![TEXT]),
         scope("Term", ACCOUNT, vec![INT, TEXT]),
     ];
-    let scoped = |kind: u16| m.types.len() as u16 - 3 + kind;
+    let app = m.types.len() as u16 - 3;
+    let scoped = |kind: u16| app + kind;
     let any = m.types.len();
 
     // Most of the time in Miri goes to making and checking the module.
@@ -95,6 +99,8 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
         sig.results.insert(0, BOOL);
     }
     let tasks = sigs.len();
+    cases(&mut rng, &mut m, &mut sigs, false);
+    cases(&mut rng, &mut m, &mut sigs, true);
     for at in 0..3 + rng.below(more) {
         let kind = if at < 3 { at } else { rng.below(3) } as u16;
         m.states.push(ScopeState {
@@ -253,8 +259,18 @@ pub fn moved(mut m: Module) -> Module {
                 ty(value);
             }
             Type::Record(record) => *record += 1,
+            Type::Func(of) => *of += 1,
             _ => {}
         }
+    }
+    for of in &mut m.values {
+        of.inputs.iter_mut().chain(&mut of.results).for_each(ty);
+        let takes = of.cases.iter_mut().flat_map(|case| &mut case.takes);
+        takes.for_each(|record| *record += 1);
+    }
+    m.values.insert(0, no_values("new".into()));
+    for ins in m.funcs.iter_mut().flat_map(|func| &mut func.code) {
+        ins.k += i32::from(ins.op == Op::CallF);
     }
     m.types.splice(0..0, [Type::Record(0), Type::List(0)]);
     let funcs = m.funcs.iter_mut();
@@ -321,6 +337,48 @@ fn random_sig(rng: &mut Rng, m: &Module) -> Sig {
     }
 }
 
+/// Gives each type of functions one or two that something can make a value of. The `quiet` ones only work something out, like those for
+/// first values. A run for a first value may only call these.
+fn cases(rng: &mut Rng, m: &mut Module, sigs: &mut Vec<Sig>, quiet: bool) {
+    for at in 0..m.values.len() {
+        for _ in 0..1 + rng.below(2) {
+            let record = rng.below(m.records.len());
+            let fields = &m.records[record].fields;
+            let takes = !fields.is_empty() && rng.percent(70);
+            let mut inputs = if takes { fields.clone() } else { vec![] };
+            let mut lent: Vec<bool> = inputs
+                .iter()
+                .map(|&t| can_lend(m, t) && rng.percent(60))
+                .collect();
+            let of = &mut m.values[at];
+            inputs.extend(&of.inputs);
+            // One that only reads an input fits, whatever its type says.
+            lent.extend(&of.lent);
+            of.cases.push(FuncCase {
+                func: sigs.len() as u32,
+                takes: takes.then_some(record as u16),
+            });
+            sigs.push(Sig {
+                inputs,
+                lent,
+                results: of.results.clone(),
+                inside: None,
+                first: quiet,
+            });
+        }
+    }
+}
+
+fn no_values(name: String) -> Values {
+    Values {
+        name,
+        inputs: vec![],
+        lent: vec![],
+        results: vec![],
+        cases: vec![],
+    }
+}
+
 struct Sig {
     inputs: Vec<u16>,
     lent: Vec<bool>,
@@ -344,6 +402,8 @@ fn tables(rng: &mut Rng, m: &mut Module) {
     let records = 1 + rng.below(3);
     m.types = vec![Type::Int, Type::Num, Type::Bool, Type::Text];
     m.types.extend((0..records).map(|r| Type::Record(r as u16)));
+    let values = 1 + rng.below(2);
+    m.types.extend((0..values).map(|at| Type::Func(at as u16)));
     // How many lists and maps are inside each other, which decides how long a value can get.
     let mut depth = vec![0; m.types.len()];
     m.types
@@ -383,6 +443,24 @@ fn tables(rng: &mut Rng, m: &mut Module) {
             Record {
                 name: String::new(),
                 fields: (0..len).map(|_| rng.below(any) as u16).collect(),
+            }
+        })
+        .collect();
+    m.values = (0..values)
+        .map(|at| {
+            let mut some = |most| -> Vec<u16> {
+                let types = 0..rng.below(most);
+                types.map(|_| rng.below(any) as u16).collect()
+            };
+            let (inputs, results) = (some(3), some(4));
+            Values {
+                lent: inputs
+                    .iter()
+                    .map(|&t| can_lend(m, t) && rng.percent(60))
+                    .collect(),
+                inputs,
+                results,
+                ..no_values(format!("values {at}"))
             }
         })
         .collect();
@@ -658,7 +736,7 @@ impl<'a> Body<'a> {
                 };
                 self.set(a, state);
             }
-            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
+            Op::Call | Op::CallF | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
                 let results = self.results(op, k as usize).len() as u8;
                 for r in a..=255 {
                     self.set(r, State::Unset);
@@ -755,7 +833,7 @@ impl<'a> Body<'a> {
             Type::Map(..) => Op::NewM,
             Type::Record(_) => Op::NoRow,
             Type::Opt(_) => Op::Nil,
-            Type::Scope(_) => Op::NoRow,
+            Type::Scope(_) | Type::Func(_) => Op::NoRow,
         };
         self.emit(op, r, 0, 0, 0);
     }
@@ -768,6 +846,22 @@ impl<'a> Body<'a> {
     fn fill(&mut self, r: u8, depth: u32) {
         let t = self.ty(r);
         match self.m.types[usize::from(t)] {
+            // One that nobody gave a value.
+            Type::Func(_) if self.rng.percent(4) => self.emit(Op::NoRow, r, 0, 0, 0),
+            Type::Func(of) => {
+                let (m, sigs) = (self.m, self.sigs);
+                let cases = &m.values[usize::from(of)].cases;
+                // A first value needs one that does nothing. Now and then it gets another one, which ends it.
+                let quiet = sigs[self.me].first && self.rng.percent(95);
+                let fits = |case: &FuncCase| !quiet || sigs[case.func as usize].first;
+                let all: Vec<_> = (0..cases.len()).filter(|&k| fits(&cases[k])).collect();
+                let k = self.rng.pick(&all);
+                let fields = |record| &m.records[usize::from(record)].fields;
+                let b = cases[k]
+                    .takes
+                    .map_or(0, |it| self.row(fields(it), depth, false));
+                self.emit(Op::NewF, r, b, 0, k as i32);
+            }
             Type::Scope(_) if self.rng.percent(40) => self.emit(Op::NoRow, r, 0, 0, 0),
             Type::Scope(kind) => {
                 let (found, skips) = self.current(kind);
@@ -922,7 +1016,7 @@ impl<'a> Body<'a> {
         if self.asks && self.rng.percent(35) {
             return self.scoped();
         }
-        match self.rng.below(46) {
+        match self.rng.below(48) {
             0..=5 => self.int(),
             6..=8 => self.num(),
             9..=11 => self.compare(),
@@ -941,7 +1035,8 @@ impl<'a> Body<'a> {
                 let r = self.dst(t);
                 self.fill(r, 0);
             }
-            32..=34 => self.call(),
+            32..=33 => self.call(),
+            34 => self.call_value(),
             35..=36 if self.blocks < 3 => self.choice(),
             37..=38 if self.blocks < 3 => self.repeat(),
             39 if self.blocks > 0 && self.rng.percent(15) => {
@@ -957,6 +1052,7 @@ impl<'a> Body<'a> {
                 let a = self.dst(t);
                 self.pass(a, t, true);
             }
+            45..=46 => self.call_value(),
             44 => {
                 // One that is lent from a register for calls, until the next call.
                 let t = self.a_lendable();
@@ -1377,10 +1473,22 @@ impl<'a> Body<'a> {
         self.ask(Op::Call, k);
     }
 
+    fn call_value(&mut self) {
+        // What a value calls has none itself, or few would end. Sometimes one does, which can be `Bug::Depth`.
+        let mut cases = self.m.values.iter().flat_map(|of| &of.cases);
+        let one = cases.any(|case| case.func as usize == self.me);
+        let deep = self.loops > 1 && self.rng.percent(80);
+        if !deep && (!one || self.rng.percent(1)) {
+            let k = self.rng.below(self.m.values.len());
+            self.ask(Op::CallF, k);
+        }
+    }
+
     /// The types of what a row like that of a call gives.
     fn results(&self, op: Op, k: usize) -> Vec<u16> {
         match op {
             Op::Call => self.sigs[k].results.clone(),
+            Op::CallF => self.m.values[k].results.clone(),
             Op::Ask => self.m.effects[k].results.clone(),
             Op::Single => self.sigs[self.m.starts[k].func as usize].results.clone(),
             Op::Together => {
@@ -1397,6 +1505,14 @@ impl<'a> Body<'a> {
     /// The types of what it takes, and which of them are lent.
     fn takes(&self, op: Op, k: usize) -> (Vec<u16>, Vec<bool>) {
         let inputs = match op {
+            Op::CallF => {
+                let of = &self.m.values[k];
+                let own = self.a_type_of(Type::Func(k as u16));
+                return (
+                    [&[own], &of.inputs[..]].concat(),
+                    [&[false], &of.lent[..]].concat(),
+                );
+            }
             Op::Call => return (self.sigs[k].inputs.clone(), self.sigs[k].lent.clone()),
             Op::Ask => self.m.effects[k].inputs.clone(),
             Op::Single => self.sigs[self.m.starts[k].func as usize].inputs.clone(),
@@ -1442,7 +1558,12 @@ impl<'a> Body<'a> {
         let inputs = a + results.len().max(1) as u8;
         // Lent to a row that isn't a call, it may also be lent from the row itself.
         for ((r, &t), &lent) in (inputs..).zip(&takes).zip(&lends) {
-            if self.rng.percent(20) && !matches!(self.m.types[usize::from(t)], Type::Scope(_)) {
+            let new = match self.m.types[usize::from(t)] {
+                Type::Scope(_) => 0,
+                Type::Func(_) => 60,
+                _ => 20,
+            };
+            if self.rng.percent(new) {
                 self.fill(r, 1);
             } else {
                 self.pass(r, t, lent);
@@ -1470,8 +1591,11 @@ impl<'a> Body<'a> {
     // Scopes, states and asking the engine
 
     fn scope_type(&self, kind: u16) -> u16 {
-        let is = |t: &Type| *t == Type::Scope(kind);
-        let at = self.m.types.iter().position(is);
+        self.a_type_of(Type::Scope(kind))
+    }
+
+    fn a_type_of(&self, ty: Type) -> u16 {
+        let at = self.m.types.iter().position(|t| *t == ty);
         at.expect("each kind has its type") as u16
     }
 

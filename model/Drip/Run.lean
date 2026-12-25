@@ -29,6 +29,9 @@ inductive Value where
   | some (v : Value)
   /-- The number that the engine gave it. 0 is no scope, and 1 is the app, which is never a value. -/
   | scope (n : Nat)
+  /-- Case `k` of its type, with what it took along. Nobody can change or look into that, so it's a plain value. -/
+  | func (k : Nat) (along : Array Value)
+  | noFunc
   /-- A register that holds nothing. Reading it is wrong. -/
   | unset
   deriving Inhabited
@@ -118,6 +121,9 @@ structure State where
   world : World := {}
   /-- The number of each state of this version, as a place in `World.known` -/
   places : Array Nat := #[]
+  /-- It gives something its first value, so it may do nothing that others notice. Of a `Call` the check knows that, but not
+  of a `CallF`. -/
+  quiet : Bool := false
 
 /-- What a task asks of the engine -/
 inductive Rest where
@@ -149,6 +155,7 @@ def Ty.zero : Ty → Value
   | .record _ => .record 0
   | .opt _ => .nil
   | .scope _ => .scope 0
+  | .func _ => .noFunc
 
 /-- The zero of the type at `t`. The check refuses a `t` that isn't there. -/
 def Module.zero (m : Module) (t : UInt16) : Value := ((m.ty t).map Ty.zero).getD .nil
@@ -257,6 +264,13 @@ end State
 /-- These values, and then registers that hold nothing, up to `size`. -/
 def fill (values : Array Value) (size : Nat) : Array Value := values ++ Array.replicate (size - values.size) .unset
 
+/-- Begins function `g`. The one that calls it keeps its registers before `a`. -/
+@[inline] def State.enter (s : State) (a : Nat) (g : Func) (inputs : Array Value) : State :=
+  { s with
+    func := g, pc := 0, depth := s.depth + 1
+    regs := fill inputs g.regs.size
+    stack := { func := s.func, pc := s.pc, regs := s.regs.extract 0 a } :: s.stack }
+
 /-- Ends this function and gives the results to the one that called it. They come after what that one kept. -/
 @[inline] def State.leave (s : State) (results : Array Value) : Run State :=
   match s.stack with
@@ -311,7 +325,7 @@ def sortSteps (keys : Array SortKey) : Nat :=
   keys.size * turns / 64 + bytes * turns / 512
 
 /-- The values of a state. One that isn't there reads as zero. -/
-def Module.values (m : Module) (w : World) (scope place : Nat) (types : Array UInt16) : Array Value :=
+def Module.held (m : Module) (w : World) (scope place : Nat) (types : Array UInt16) : Array Value :=
   w.states[(scope, place)]?.getD (types.map m.zero)
 
 /-- At most this many functions inside each other, the first one too. -/
@@ -409,10 +423,24 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
       else
         let g ← need m.funcs[i.at]?
         let inputs ← s.span (i.a.toNat + g.beforeInputs) g.inputs.toNat
-        .ok { s with
-          func := g, pc := 0, depth := s.depth + 1
-          regs := fill inputs g.regs.size
-          stack := { func := s.func, pc := s.pc, regs := s.regs.extract 0 i.a.toNat } :: s.stack }
+        .ok (s.enter i.a.toNat g inputs)
+    | .NewF => do
+      let (_, types) ← need (m.caseOf (m.reg s.func i.a.toNat) i.at)
+      s.put i.a (.func i.at (← s.span i.b.toNat types.size))
+    | .CallF => do
+      let of ← need m.values[i.at]?
+      (match s.regs[i.a.toNat + of.beforeInputs]? with
+      | some .noFunc => bug .NoRecord
+      | some (.func k along) => do
+        let g ← need (of.cases[k]?.bind (m.funcs[·.func.toNat]?))
+        if s.quiet && g.does then bug .NoRecord
+        else
+          let s ← s.useSteps 1
+          if maxDepth ≤ s.depth then bug .Depth
+          else
+            let inputs ← s.span (i.a.toNat + of.beforeInputs + 1) of.inputs.size
+            .ok (s.enter i.a.toNat g (along ++ inputs))
+      | _ => wrong)
     | .Ret => do s.leave (← s.span i.a.toNat s.func.results.size)
     | .Stop => bug (.Stop i.k)
 
@@ -423,6 +451,7 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
       s.put i.a (.record s.world.rows.size)
     | .NoRow => match m.reg s.func i.a.toNat with
       | some (.scope _) => s.put i.a (.scope 0)
+      | some (.func _) => s.put i.a .noFunc
       | _ => s.put i.a (.record 0)
     | .GetF => do
       let (_, types) ← need (m.recordOf (m.reg s.func i.b.toNat))
@@ -594,14 +623,14 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
       let (state, types) ← need (m.stateAt i.at)
       let (n, x) ← s.useIn state.scope i.b
       let place ← need s.places[i.at]?
-      if m.path state.scope.toNat = some x.path then s.putRow i.a.toNat (m.values s.world n place types) else wrong
+      if m.path state.scope.toNat = some x.path then s.putRow i.a.toNat (m.held s.world n place types) else wrong
     | .SetS => do
       let (state, types) ← need (m.stateAt i.at)
       let (n, x) ← s.useIn state.scope i.b
       let place ← need s.places[i.at]?
       let new ← s.span i.a.toNat types.size
       if m.path state.scope.toNat = some x.path then
-        State.next { s with world := s.world.setState n place (m.values s.world n place types) new }
+        State.next { s with world := s.world.setState n place (m.held s.world n place types) new }
       else wrong
     | .KeyS => do
       let x ← s.use (← s.scope i.b)

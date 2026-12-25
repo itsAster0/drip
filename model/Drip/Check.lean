@@ -20,7 +20,7 @@ def Ty.isKey : Ty → Bool
 
 /-- The types that can be `nil`. -/
 def Ty.canBeNil : Ty → Bool
-  | .text | .list _ | .map _ _ | .record _ => true
+  | .text | .list _ | .map _ _ | .record _ | .func _ => true
   | _ => false
 
 /-- Nothing for the app, which is kind 0 -/
@@ -35,6 +35,7 @@ def Module.checkType (m : Module) (place : Nat) : Ty → Bool
   | .record r => r.toNat < m.records.size
   | .opt t => t.toNat < place && (m.ty t).any Ty.canBeNil
   | .scope kind => (m.kind? kind.toNat).isSome
+  | .func of => of.toNat < m.values.size
 
 /-- A list, a map or an `Opt` of one. -/
 def Module.canLend (m : Module) : Option Ty → Bool
@@ -53,6 +54,18 @@ def Module.canLend (m : Module) : Option Ty → Bool
 /-- A record type, and the types of its fields. -/
 @[inline] def Module.recordOf (m : Module) : Option Ty → Option (UInt16 × Array UInt16)
   | some (.record r) => (m.fieldsOf r).map (r, ·)
+  | _ => none
+
+/-- The types of what a function takes along when it's a value -/
+def Module.along (m : Module) (case : FuncCase) : Option (Array UInt16) :=
+  match case.takes with
+  | none => some #[]
+  | some r => m.fieldsOf r
+
+/-- Case `k` of a type of functions, and the types of what it takes along -/
+def Module.caseOf (m : Module) (t : Option Ty) (k : Nat) : Option (FuncCase × Array UInt16) :=
+  match t with
+  | some (.func of) => (m.values[of.toNat]?.bind (·.cases[k]?)).bind fun case => (m.along case).map (case, ·)
   | _ => none
 
 /-- The type of field `k` of a record type. -/
@@ -177,7 +190,7 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   | .New => (match m.recordOf a with
     | some (_, fields) => m.checkSpan f i.b.toNat fields fields.size
     | none => false)
-  | .NoRow => (a matches some (.record _)) || (a matches some (.scope _))
+  | .NoRow => (a matches some (.record _)) || (a matches some (.scope _)) || (a matches some (.func _))
   | .GetF => 0 ≤ i.k && m.is f i.a (m.fieldOf b i.at)
   | .SetF => 0 ≤ i.k && m.is f i.b (m.fieldOf a i.at) && f.sets
   | .NewL => (a matches some (.list _))
@@ -219,6 +232,17 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   | .CharT => a == some .text && b == some .int
   | .CodesT => m.itemOf a == some .int && b == some .text
   | .ReadN => a == some .num && b == some .text
+
+  | .NewF => 0 ≤ i.k && (match m.caseOf a i.at with
+    | some (_, types) => m.checkSpan f i.b.toNat types types.size
+    | none => false)
+  | .CallF => 0 ≤ i.k && (match m.values[i.at]? with
+    | some of => m.checkSpan f i.a.toNat of.results of.results.size &&
+        (match m.reg f (i.a.toNat + of.beforeInputs) with
+          | some (.func at_) => at_.toNat == i.at
+          | _ => false) &&
+        m.checkSpan f (i.a.toNat + of.beforeInputs + 1) of.inputs of.inputs.size
+    | none => false)
 
   | .GetS | .SetS => 0 ≤ i.k && (i.op != .SetS || f.sets) && (match m.stateAt i.at with
     | some (state, types) => m.ofKind f i.b state.scope && m.checkSpan f i.a.toNat types types.size
@@ -293,6 +317,15 @@ def Module.waysOn (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : O
     | some (_, fields) => if Nat.all fields.size fun j _ => isSet st (b + j) then some [put] else none
     | none => none
   | .SetF => if isSet st a && isSet st b then some [next] else none
+  | .NewF => match m.caseOf (m.reg f a) i.at with
+    | some (_, types) => if Nat.all types.size fun j _ => isSet st (b + j) then some [put] else none
+    | none => none
+  | .CallF => match m.values[i.at]? with
+    | some of =>
+      if isSet st (a + of.beforeInputs) && Nat.all of.inputs.size fun j _ =>
+        mayGive a (of.lent.getD j false) (stateOf st (a + of.beforeInputs + 1 + j))
+      then some [(pc + 1, callState st a of.results.size)] else none
+    | none => none
   | .Push | .RemoveL | .RemoveM => if isSet st b && isOwned st a then some [put] else none
   | .SetL | .SetM | .Insert => if isSet st b && isSet st c && isOwned st a then some [put] else none
   | .Append => if isSet st b && a != b && stateOf st b != .lent a && isOwned st a then some [put] else none
@@ -383,6 +416,20 @@ def Module.slotsOf (m : Module) (shape : UInt16) : Option (Array UInt16) := m.sh
 
 /-- Two rows of the same types -/
 def Module.sameTypes (m : Module) (a b : Array UInt16) : Bool := a.map m.ty == b.map m.ty
+
+/-- `CallF` calls whatever function is in the value, so each of them has to take and give what the type says. -/
+def Module.checkValues (m : Module) (of : Values) : Bool :=
+  of.inputs.all (fun t => (m.ty t).isSome) && of.results.all (fun t => (m.ty t).isSome) && of.results.size ≤ 8 &&
+  of.lent.size == of.inputs.size && Nat.all of.lent.size (fun j _ => !of.lent[j] || m.canLend (of.inputs[j]?.bind m.ty)) &&
+  of.cases.all fun case => (m.funcs[case.func.toNat]?).any fun f => (m.along case).any fun types =>
+    (case.takes.isNone || types.size != 0) && f.inputs.toNat == types.size + of.inputs.size &&
+    m.sameTypes (f.regs.extract 0 f.inputs.toNat) (types ++ of.inputs) && m.sameTypes f.results of.results &&
+    Nat.all of.inputs.size fun j _ => !of.lent.getD j false || f.lent.getD (types.size + j) false
+
+/-- The interpreter takes two types of functions with the same look for one, and calls the functions of one of them. So those
+that have a function have their own names. -/
+def Module.checkFunctions (m : Module) : Bool :=
+  m.values.all m.checkValues && apart ((m.values.filter fun of => of.cases.size != 0).map (·.name))
 
 /-- An item of the type `item` holds a value with these slots. Several are the fields of a record that nobody sees. -/
 def Module.isItem (m : Module) (item : UInt16) (slots : Array UInt16) : Bool :=
@@ -498,7 +545,7 @@ def Module.checkTables (m : Module) : Bool :=
 def Module.check (m : Module) : Bool :=
   Nat.all m.types.size (fun place _ => m.checkType place m.types[place]) &&
   m.records.all (fun r => r.fields.size ≤ 256 && r.fields.all fun t => (m.ty t).isSome) &&
-  m.checkTables &&
+  m.checkTables && m.checkFunctions &&
   m.funcs.all m.checkFunc
 
 end Drip

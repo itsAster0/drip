@@ -128,8 +128,7 @@ impl<'t> Lower<'t> {
         };
         let at = self.types.function(&ty);
         self.report_type();
-        let apply = self.function(Key::Apply(at));
-        let given = self.call_function(apply, from, result);
+        let given = self.call_value_of(at, from, result);
         if let Type::OrError(_, kind) = &**result {
             let (failed, error, _) = self.parts(given, *kind);
             let (yes, no) = (self.block(), self.block());

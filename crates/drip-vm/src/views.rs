@@ -1,7 +1,7 @@
 //! For screens: what a run tells the engine, and the values that the engine keeps.
 
 use crate::Vm;
-use crate::heap::{Heap, SOME_ZERO};
+use crate::heap::{Heap, SOME_ZERO, func_parts};
 use crate::value::Records;
 use crate::world::{Spot, World, frames};
 use drip_code::border::{APP, Cell, Engine, Value};
@@ -166,11 +166,11 @@ impl Vm {
         }
     }
 
-    /// Whether a value of this type can lead to a record. Of numbers and texts nobody has to look at each.
+    /// Whether a value of this type can lead to a record that `Heap::value` shows. Of numbers and texts nobody has to look at each.
     fn has_fields(&self, ty: u16) -> bool {
         !matches!(
             self.heap.types[usize::from(ty)],
-            Type::Int | Type::Num | Type::Bool | Type::Text | Type::Scope(_)
+            Type::Int | Type::Num | Type::Bool | Type::Text | Type::Scope(_) | Type::Func(_)
         )
     }
 
@@ -196,22 +196,48 @@ impl Vm {
                     && one.len() <= MOST_ITEMS
                     && both.all(|(&a, &b)| self.same_parts(item, a, b, depth + 1))
             }
-            // Nobody can change one that the compiler made, such as a function with what it took along.
+            // Nobody can change one that the compiler made.
             Type::Record(record) if self.is_hidden(record) => {
-                let (a, b) = (one as usize, other as usize);
-                let mut both = self.heap.fields(record, a).zip(self.heap.fields(record, b));
-                a != 0
-                    && b != 0
-                    && both.all(|((a, ty), (b, _))| self.same_parts(ty, a, b, depth + 1))
+                one != 0 && other != 0 && self.same_rows(record, [one, other], depth)
+            }
+            // The same function, and it took the same along.
+            Type::Func(_) => {
+                let (Some((case, a)), Some((of, b))) = (func_parts(one), func_parts(other)) else {
+                    return false;
+                };
+                let takes = self.heap.takes(case).filter(|_| case == of);
+                takes.is_some_and(|record| self.same_rows(record, [a, b], depth))
             }
             _ => false,
         }
     }
 
-    /// Whether no source has this record: it has no name, or that of a function.
+    fn same_rows(&self, record: u16, rows: [u64; 2], depth: usize) -> bool {
+        let [one, other] = rows.map(|row| self.heap.fields(record, row as usize));
+        let mut both = one.zip(other);
+        both.all(|((a, ty), (b, _))| self.same_parts(ty, a, b, depth + 1))
+    }
+
+    /// Whether no source has this record.
     fn is_hidden(&self, record: u16) -> bool {
-        let name = self.names.record(record);
-        name.is_empty() || name.starts_with('(')
+        self.names.record(record).is_empty()
+    }
+
+    fn found_by_fields(
+        &self,
+        start: u64,
+        record: u16,
+        row: usize,
+        depth: usize,
+        mix: impl Fn(u64, &[u8]) -> u64,
+    ) -> u64 {
+        if depth == DEEPEST {
+            return start;
+        }
+        let fields = self.heap.fields(record, row);
+        fields.fold(start, |hash, (value, ty)| {
+            mix(hash, &self.found_by(ty, value, depth + 1).to_le_bytes())
+        })
     }
 
     /// A number for a value, the same for equal ones. Two others can have the same by chance, or because they only differ far inside, and
@@ -227,14 +253,15 @@ impl Vm {
         match self.heap.types[usize::from(ty)] {
             Type::Text => mix(START, self.heap.str(value).as_bytes()),
             Type::Record(record) if value != 0 && self.is_hidden(record) => {
-                if depth == DEEPEST {
-                    return START;
-                }
-                let fields = self.heap.fields(record, value as usize);
-                fields.fold(START, |hash, (value, ty)| {
-                    mix(hash, &self.found_by(ty, value, depth + 1).to_le_bytes())
-                })
+                self.found_by_fields(START, record, value as usize, depth, mix)
             }
+            Type::Func(_) => match (func_parts(value), self.heap.taken(value)) {
+                (Some((case, _)), Some((record, row))) => {
+                    let start = mix(START, &(case as u64).to_le_bytes());
+                    self.found_by_fields(start, record, row, depth, mix)
+                }
+                _ => value,
+            },
             _ => value,
         }
     }

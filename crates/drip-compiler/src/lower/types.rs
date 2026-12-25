@@ -3,17 +3,18 @@
 //! A `T?` that isn't one reference and an `enum` with values take several slots. A list, a map and the result of a function hold
 //! only one value, so there these go into a record that nobody sees.
 
+use crate::growth;
+use crate::ir::FuncId;
 use crate::typed::*;
 use drip_code::Type as Raw;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::iter::successors;
 use std::rc::Rc;
 
 /// An `enum` with more slots than this is kept in a record. So a `T?` of one still fits into the 8 results of a function.
 const WIDEST: usize = 7;
 /// So many types can be inside each other before an `enum` is kept in a record.
 const DEEPEST: usize = 32;
-/// Types that need themselves with another `T` never end.
-const MOST: usize = 5000;
 
 type Key = (Id, Rc<[Type]>);
 
@@ -57,16 +58,29 @@ pub struct Cases {
     pub values: Vec<Vec<(Type, Vec<u16>)>>,
 }
 
-/// Every small function of one type, and every other one that is used as a value. Calling one asks which it is.
+/// Every small function of one type, and every other one that is used as a value.
 pub struct Functions {
     pub inputs: Vec<Type>,
     pub result: Type,
-    pub record: u16,
-    pub shared: Shared,
-    /// The function, and where what it uses from outside is.
-    pub cases: Vec<(crate::ir::FuncId, Vec<u16>)>,
-    /// What tells each function apart, also in another version.
-    pub called: Vec<String>,
+    pub cases: Vec<FuncCase>,
+    /// What the type is called, and the types of the inputs and results in the module. There after `finish`.
+    pub name: String,
+    pub takes: Vec<u16>,
+    pub gives: Vec<u16>,
+}
+
+pub struct FuncCase {
+    pub func: FuncId,
+    /// The record with what it uses from outside, when there is something. These are its first inputs.
+    pub takes: Option<u16>,
+    /// What tells it apart, also in another version.
+    pub called: String,
+}
+
+impl Functions {
+    pub fn case(&self, id: FuncId) -> Option<usize> {
+        self.cases.iter().position(|case| case.func == id)
+    }
 }
 
 /// Slots that a function gives as one result or as one each.
@@ -104,6 +118,12 @@ pub struct Types<'t> {
     /// What still has to get its fields.
     waiting: Vec<Key>,
     busy: Vec<Key>,
+    /// What gets its fields right now.
+    filling: Vec<Key>,
+    /// Who had each type for any type first.
+    asked: HashMap<Key, Option<Key>>,
+    /// Those that would go on forever. Only while no code is made any more, because that could still name one of their types.
+    ended: Option<HashSet<Id>>,
     slots: HashMap<Type, Rc<[u16]>>,
     pub functions: Vec<Functions>,
     by_type: HashMap<Type, usize>,
@@ -133,6 +153,9 @@ impl<'t> Types<'t> {
             cases: HashMap::new(),
             waiting: vec![],
             busy: vec![],
+            filling: vec![],
+            asked: HashMap::new(),
+            ended: None,
             slots: HashMap::new(),
             functions: vec![],
             by_type: HashMap::new(),
@@ -259,8 +282,7 @@ impl<'t> Types<'t> {
             }
             Type::Fn(..) => {
                 let at = self.function(ty);
-                let record = self.functions[at].record;
-                [self.number(Raw::Record(record))].into()
+                [self.number(Raw::Func(at as u16))].into()
             }
             Type::Named(id, _) if *id >= self.app.decls.len() => {
                 let kind = self.scope(*id);
@@ -678,7 +700,7 @@ impl<'t> Types<'t> {
     fn is_reference(&self, ty: u16) -> bool {
         matches!(
             self.raw[usize::from(ty)],
-            Raw::Text | Raw::List(_) | Raw::Map(..) | Raw::Record(_)
+            Raw::Text | Raw::List(_) | Raw::Map(..) | Raw::Record(_) | Raw::Func(_)
         )
     }
 
@@ -700,17 +722,52 @@ impl<'t> Types<'t> {
         if let Some(&record) = self.named.get(&key) {
             return record;
         }
-        if self.named.len() >= MOST {
-            self.cannot = Some(format!(
-                "`{}` needs itself for a new type each time",
-                self.app.decls[id].name
-            ));
+        self.ask(&key);
+        if self.ends_here(&key) {
+            // Nothing makes one or looks into it.
+            return self.tuple(&[0]);
+        }
+        if self.records.len() > usize::from(u16::MAX) {
+            self.cannot = Some("The app has too many types".into());
             return 0;
         }
         let record = self.new_record();
         self.named.insert(key.clone(), record);
         self.waiting.push(key);
         record
+    }
+
+    /// Notes who has this type first. That one was noted before, so nobody leads back to itself.
+    fn ask(&mut self, key: &Key) {
+        if !key.1.is_empty() && !self.asked.contains_key(key) {
+            self.asked.insert(key.clone(), self.filling.last().cloned());
+        }
+    }
+
+    /// How the types grow when this is one that never ends.
+    fn endless<'a>(&'a self, key: &'a Key) -> Option<Vec<&'a [Type]>> {
+        let chain = successors(Some(key), |key| self.asked.get(*key)?.as_ref());
+        let chain = chain.filter(|(id, _)| *id == key.0).map(|(_, of)| &**of);
+        growth::endless(chain, false)
+    }
+
+    /// Whether the fields of this type are left out. `type Box<T> { next: Box<[T]>? }` is fine, because code only gets as far as the types
+    /// that it names. It's only reported when code names one that far.
+    fn ends_here(&mut self, key: &Key) -> bool {
+        let ended = self.ended.as_ref();
+        if ended.is_some_and(|ended| ended.contains(&key.0)) {
+            return true;
+        }
+        let Some(grown) = self.endless(key) else {
+            return false;
+        };
+        let told = growth::told(self.app, key.0, &grown);
+        if let Some(ended) = &mut self.ended {
+            ended.insert(key.0);
+        } else if self.filling.is_empty() {
+            self.cannot = Some(told);
+        }
+        true
     }
 
     /// The fields of a record type.
@@ -720,6 +777,7 @@ impl<'t> Types<'t> {
             return row.clone();
         }
         let record = self.record(id, of);
+        self.filling.push(key.clone());
         let app = self.app;
         let (mut fields, mut all) = (vec![], vec![]);
         if let DeclKind::Record { fields: inputs, .. } = &app.decls[id].kind {
@@ -733,6 +791,7 @@ impl<'t> Types<'t> {
         if let Some(own) = self.records.get_mut(usize::from(record)) {
             *own = all;
         }
+        self.filling.pop();
         let row = Rc::new(Row { record, fields });
         self.rows.insert(key, row.clone());
         row
@@ -765,6 +824,7 @@ impl<'t> Types<'t> {
             unreachable!("only an `enum` has cases");
         };
         self.busy.push(key.clone());
+        self.filling.push(key.clone());
         let mut shared = Shared::default();
         shared.slots.push(self.number(Raw::Int));
         if self.can_fail(id) {
@@ -784,6 +844,7 @@ impl<'t> Types<'t> {
             values.push(own);
         }
         self.busy.pop();
+        self.filling.pop();
         if shared.slots.len() > WIDEST {
             self.record(id, of);
         }
@@ -827,6 +888,12 @@ impl<'t> Types<'t> {
             })
     }
 
+    /// How many slots this one takes along.
+    pub fn taken(&self, case: &FuncCase) -> usize {
+        case.takes
+            .map_or(0, |record| self.records[usize::from(record)].len())
+    }
+
     /// The place of a function type in `functions`.
     pub fn function(&mut self, ty: &Type) -> usize {
         if let Some(&at) = self.by_type.get(ty) {
@@ -835,17 +902,17 @@ impl<'t> Types<'t> {
         let Type::Fn(inputs, result) = ty else {
             unreachable!("only for the types of functions");
         };
-        let record = self.new_record();
-        let number = self.number(Raw::Int);
+        if self.functions.len() > usize::from(u16::MAX) {
+            self.cannot = Some("The app has too many types".into());
+            return 0;
+        }
         self.functions.push(Functions {
             inputs: inputs.to_vec(),
             result: (**result).clone(),
-            record,
-            shared: Shared {
-                slots: vec![number],
-            },
             cases: vec![],
-            called: vec![],
+            name: String::new(),
+            takes: vec![],
+            gives: vec![],
         });
         self.by_type.insert(ty.clone(), self.functions.len() - 1);
         self.functions.len() - 1
@@ -853,18 +920,27 @@ impl<'t> Types<'t> {
 
     /// Fills in the records that were only named so far. After this no type is new.
     pub fn finish(&mut self) {
-        while let Some((id, of)) = self.waiting.pop() {
-            match self.app.decls[id].kind {
-                DeclKind::Enum { .. } => drop(self.cases(id, &of)),
-                _ => drop(self.row(id, &of)),
+        self.ended = Some(HashSet::new());
+        let mut functions = 0;
+        loop {
+            while let Some((id, of)) = self.waiting.pop() {
+                match self.app.decls[id].kind {
+                    DeclKind::Enum { .. } => drop(self.cases(id, &of)),
+                    _ => drop(self.row(id, &of)),
+                }
             }
-        }
-        for at in 0..self.functions.len() {
-            let functions = &self.functions[at];
-            let (record, slots) = (functions.record, functions.shared.slots.clone());
-            if let Some(own) = self.records.get_mut(usize::from(record)) {
-                *own = slots;
-            }
+            let Some(of) = self.functions.get(functions) else {
+                break;
+            };
+            let (inputs, result) = (of.inputs.clone(), of.result.clone());
+            let name = Type::Fn(inputs.clone().into(), result.clone().into());
+            let name = self.means(&name, &mut vec![]);
+            let takes = inputs.iter().flat_map(|ty| self.slots(ty).to_vec());
+            let takes = takes.collect();
+            let gives = self.results(&result);
+            let of = &mut self.functions[functions];
+            (of.name, of.takes, of.gives) = (name, takes, gives);
+            functions += 1;
         }
         for scope in self.scopes.clone() {
             let app = self.app;
@@ -895,15 +971,6 @@ impl<'t> Types<'t> {
                 }
             }
             if let Some(own) = self.names.get_mut(usize::from(record)) {
-                *own = name;
-            }
-        }
-        for functions in &self.functions {
-            // The number of a function in an old value has to mean the same one.
-            let inputs = functions.inputs.clone().into();
-            let ty = Type::Fn(inputs, functions.result.clone().into());
-            let name = self.means(&ty, &mut vec![]) + " " + &functions.called.join(", ");
-            if let Some(own) = self.names.get_mut(usize::from(functions.record)) {
                 *own = name;
             }
         }

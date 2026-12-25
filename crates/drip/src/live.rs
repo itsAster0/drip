@@ -847,6 +847,28 @@ fn once(
         };
         let due = jobs.next(*now, next.max(*now));
         let next = due.unwrap_or(next);
+        // A phone draws before time goes on. What is new then may begin something, such as a fetch.
+        if next > *now && seen.want != Want::Start && !live.is_blank() {
+            draw(&mut live, &mut said, &mut window, &mut meter);
+            if !said.outs.is_empty() {
+                continue;
+            }
+        }
+        // What the engine does by itself comes first, such as an `on every` in a view, or a source that is old now.
+        let clock = time.now(*now);
+        let tick = live.next_tick().filter(|&at| at > clock);
+        let tick = tick.map(|at| *now + Duration::from_millis((at - clock) as u64));
+        if let Some(tick) = tick.filter(|&at| at <= next) {
+            if !time.sleep(tick - *now) {
+                return Outcome::TooLong;
+            }
+            *now = tick;
+            said.made_up = time.made_up(*now);
+            live.tick(&mut said, time.now(*now));
+            // An `on` of a view runs while it's drawn.
+            draw(&mut live, &mut said, &mut window, &mut meter);
+            continue;
+        }
         if !time.sleep(next.saturating_sub(*now)) {
             return Outcome::TooLong;
         }

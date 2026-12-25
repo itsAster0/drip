@@ -3,7 +3,7 @@
 namespace Drip
 
 /-- What a register, field, item or key holds. The numbers are places in `Module.types` and `Module.records`, and the
-number of a kind of scope. -/
+number of a kind of scope. Of a function it's the place in `Module.values`. -/
 inductive Ty where
   | int
   | num
@@ -14,6 +14,7 @@ inductive Ty where
   | record (record : UInt16)
   | opt (value : UInt16)
   | scope (kind : UInt16)
+  | func (of : UInt16)
   deriving DecidableEq, Repr, Inhabited
 
 inductive Op where
@@ -31,6 +32,7 @@ inductive Op where
   | Join | JoinL | LenT | IntT | NumT | FindT | CutT | SplitT | CharT | CodesT | ReadN
   | GetS | SetS | KeyS | Outer | Current | Open | Close
   | Ask | Single | Together | Undo | Quit | Forget
+  | NewF | CallF
   deriving DecidableEq, Repr, Inhabited
 
 /-- Each operation at its number in the module file. -/
@@ -48,7 +50,8 @@ def Op.all : Array Op := #[
   .NewM, .LenM, .TryM, .SetM, .RemoveM, .KeyM,
   .Join, .JoinL, .LenT, .IntT, .NumT, .FindT, .CutT, .SplitT, .CharT, .CodesT, .ReadN,
   .GetS, .SetS, .KeyS, .Outer, .Current, .Open, .Close,
-  .Ask, .Single, .Together, .Undo, .Quit, .Forget]
+  .Ask, .Single, .Together, .Undo, .Quit, .Forget,
+  .NewF, .CallF]
 
 structure Ins where
   op : Op
@@ -76,6 +79,9 @@ structure Func where
   inside : Bool := false
   deriving Inhabited
 
+/-- It may do something that others notice. -/
+@[inline] def Func.does (f : Func) : Bool := f.pauses || f.sets
+
 /-- How far the first input is after `a` of a `Call`. -/
 @[inline] def Func.beforeInputs (f : Func) : Nat := max f.results.size 1
 
@@ -84,6 +90,26 @@ structure Record where
   /-- The type of each field -/
   fields : Array UInt16 := #[]
   deriving Inhabited
+
+/-- A function that is a value: its first inputs are what it takes along, the fields of the record `takes`. -/
+structure FuncCase where
+  func : UInt32 := 0
+  takes : Option UInt16 := none
+  deriving Inhabited
+
+/-- The functions of one type that something makes a value of -/
+structure Values where
+  name : String := ""
+  /-- The types of what a `CallF` gives. What a function takes along isn't here. -/
+  inputs : Array UInt16 := #[]
+  /-- One for each input: whether all of them only read it. -/
+  lent : Array Bool := #[]
+  results : Array UInt16 := #[]
+  cases : Array FuncCase := #[]
+  deriving Inhabited
+
+/-- How far the function is after `a` of a `CallF`. Its inputs come right after it. -/
+@[inline] def Values.beforeInputs (of : Values) : Nat := max of.results.size 1
 
 /-- A kind of scope. Its number is its place in `Module.scopes` plus 1, and 0 is the app. -/
 structure Kind where
@@ -200,6 +226,8 @@ structure Was where
 structure Module where
   types : Array Ty := #[]
   records : Array Record := #[]
+  /-- The types of functions that are values -/
+  values : Array Values := #[]
   scopes : Array Kind := #[]
   states : Array ScopeState := #[]
   shapes : Array Shape := #[]
