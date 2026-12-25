@@ -307,6 +307,25 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         folder.deleteRecursively()
     },
 
+    "http_android makes room for pictures, but keeps those that the app has got" to {
+        val script = Script(this)
+        val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }
+        val size = hills().size.toLong()
+        fun load(pictures: PicturesAnswer, name: String) = File(script.ask(Kinds.image) { pictures.load(it, "https://a.example.com/$name.png") }!!)
+        Web.answer = { Reply(200, hills()) }
+        val before = PicturesAnswer(script.app, 2 * size)
+        val old = listOf("a", "b").map { load(before, it) }
+        old.forEachIndexed { at, file -> file.setLastModified(System.currentTimeMillis() - 10_000 + 1000 * at) }
+        // The app begins again. There is room for two, and it shows three new ones.
+        val now = PicturesAnswer(script.app, 2 * size)
+        val first = load(now, "c")
+        same(listOf(false, true, true), (old + first).map { it.exists() }, "the oldest one goes")
+        val all = listOf(first, load(now, "d"), load(now, "e"))
+        same(listOf(false, false), old.map { it.exists() }, "those of the last run")
+        check(all.all { it.exists() }) { "a picture is gone that the app shows" }
+        folder.deleteRecursively()
+    },
+
     "phone: a picture from the web, a table of a page, and a text for another app" to {
         // The app has begun already, and its first request may have come before the test. So it's asked again.
         File(activity.cacheDir, "pictures").deleteRecursively()

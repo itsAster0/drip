@@ -16,10 +16,13 @@ private const val ROOM = 64_000_000L
  * Keeps each picture in a file, in the folder that Android may clear. The start of its name is made from the address, and its time says when
  * the server was asked last. A new picture gets a new name, because the screen may still show the old one.
  */
-class PicturesAnswer(app: App) : Pictures {
+class PicturesAnswer(app: App, private val room: Long = ROOM) : Pictures {
     private val folder = File(app.context.cacheDir, "pictures")
     private val lock = Any()
     private val writing = HashSet<File>()
+
+    /** What the app has got since it began. The screen may still show it, and reads it again when it comes back. */
+    private val given = HashSet<File>()
 
     /** Cleans leftovers from earlier runs before the first picture. */
     private val tidied by lazy { makeRoom(cleanHalf = true) }
@@ -27,7 +30,9 @@ class PicturesAnswer(app: App) : Pictures {
     override fun load(call: Tries<Image>, url: String) = call.work {
         tidied
         val name = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
-        val old = folder.listFiles { file -> file.name.startsWith(name) }?.maxByOrNull { it.lastModified() }
+        val old = synchronized(lock) {
+            folder.listFiles { file -> file.name.startsWith(name) }?.maxByOrNull { it.lastModified() }?.also { given += it }
+        }
         val now = System.currentTimeMillis()
         if (old != null && now - old.lastModified() in 0 until DAY) return@work call.done(Image(old))
         folder.mkdirs()
@@ -50,9 +55,10 @@ class PicturesAnswer(app: App) : Pictures {
             }
             var new = File(folder, "$name-$now")
             if (new == old) new = File(folder, "$name-${now + 1}")
+            synchronized(lock) { given += new }
             if (!half.renameTo(new)) return@work call.fail(Error.Full)
             kept = true
-            makeRoom(keep = new)
+            makeRoom()
             call.done(Image(new))
         } finally {
             synchronized(lock) { writing -= half }
@@ -81,17 +87,17 @@ class PicturesAnswer(app: App) : Pictures {
         }
     }
 
-    /** Those asked for longest ago go first. */
-    private fun makeRoom(keep: File? = null, cleanHalf: Boolean = false) = synchronized(lock) {
-        var room = ROOM - (keep?.length() ?: 0L)
+    /** Those asked for longest ago go first, but none that the app has got. When these alone are too many, the next run clears them. */
+    private fun makeRoom(cleanHalf: Boolean = false) = synchronized(lock) {
+        var left = room - given.sumOf { it.length() }
         for (file in folder.listFiles().orEmpty().sortedByDescending { it.lastModified() }) {
-            if (file == keep || file in writing) continue
+            if (file in given || file in writing) continue
             if (file.name.startsWith("half")) {
                 if (cleanHalf) file.delete()
                 continue
             }
-            room -= file.length()
-            if (room < 0) file.delete()
+            left -= file.length()
+            if (left < 0) file.delete()
         }
     }
 }
