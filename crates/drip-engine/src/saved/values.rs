@@ -180,14 +180,17 @@ impl Values {
         }
     }
 
-    pub fn size_after(&self, changes: &Changes) -> usize {
-        let mut size = self.size();
+    pub fn size_after(&self, changes: &Changes) -> [usize; 3] {
+        let mut sizes = Place::ALL.map(|place| self.side(place).size);
         for (key, change) in changes {
-            size += change.as_ref().map_or(0, |v| size_of(key, &v.bytes));
-            let old = self.0.iter().filter_map(|side| side.map.get(key));
-            size -= old.map(|old| size_of(key, old)).sum::<usize>();
+            if let Some(new) = change {
+                sizes[new.place as usize] += size_of(key, &new.bytes);
+            }
+            for (side, size) in self.0.iter().zip(&mut sizes) {
+                *size -= side.map.get(key).map_or(0, |old| size_of(key, old));
+            }
         }
-        size
+        sizes
     }
 
     /// A key that goes to another place leaves the one where it was.

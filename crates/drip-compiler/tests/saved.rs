@@ -1045,6 +1045,86 @@ fn plain_text() -> text { plain }
     assert_eq!(app.does("plain_text"), "\"in-sight\"");
 }
 
+/// Each start of a release where something became private seals it in the end, whatever else happens.
+#[test]
+fn what_became_private_never_stays_readable() {
+    let old = "\
+saved other = \"\"
+saved token = \"\"
+scope User(key id: text) { saved pin = \"\" }
+fn set() {
+  token = \"the-token\"
+  User.open(\"a\").pin = \"the-pin\"
+  User.open(\"b\").pin = \"another-pin\"
+  User.close()
+}
+fn all() -> text { \"{token} {User.open(\"a\").pin} {User.open(\"b\").pin}\" }
+";
+    let text = "\
+saved other = \"\"
+saved pass: private text = \"\" was token
+scope Account(key id: text) was User { saved code: private text = \"\" was pin }
+fn both() {
+  Account.open(\"a\")
+  for n in 0..14 { other = \"{other}{other}more\" }
+}
+fn is_code() -> private bool { Account.open(\"a\").code == \"the-pin\" }
+fn is_pass() -> private bool { pass == \"the-token\" }
+";
+    let plain = |disk: &Disk| ["the-token", "the-pin", "another-pin"].map(|it| disk.has(it));
+    let start = || {
+        let disk = Disk::new();
+        let mut app = App::start(old, &disk);
+        app.does("set");
+        app.stop();
+        assert_eq!(plain(&disk), [true; 3]);
+        disk
+    };
+    // The event that opens the account also sets something for which there is no room.
+    let disk = start();
+    let mut app = App::start(text, &disk);
+    app.live.saved().unwrap().set_most(20_000);
+    let run = app
+        .built
+        .borrow()
+        .runs
+        .iter()
+        .position(|run| app.app.decls[run.decl].name == "both");
+    let name = app.built.borrow().runs[run.unwrap()].start.clone();
+    let name = app.live.vm.name(&name);
+    let mut said = Said::default();
+    app.live.event(&mut said, APP, name, vec![]);
+    assert!(
+        said.0.iter().any(|out| matches!(out, Out::NotSaved(_))),
+        "{:?}",
+        said.0
+    );
+    app.stop();
+    assert_eq!(plain(&disk), [false, false, true]);
+
+    // An account that nobody opens
+    let disk = start();
+    let mut app = App::start(text, &disk);
+    while app.live.clean(1000) {}
+    app.stop();
+    assert_eq!(plain(&disk), [false; 3]);
+    // The old release can still read all of it.
+    let mut app = App::start(old, &disk);
+    assert_eq!(app.does("all"), "\"the-token the-pin another-pin\"");
+    app.stop();
+
+    // A name from before that something has taken the place of in between
+    let disk = start();
+    let between = "saved pass = \"\" was token\nfn is_pass() -> bool { pass == \"the-token\" }\n";
+    let mut app = App::start(between, &disk);
+    assert_eq!(app.does("is_pass"), "true");
+    app.stop();
+    let mut app = App::start(text, &disk);
+    while app.live.clean(1000) {}
+    app.stop();
+    assert_eq!(plain(&disk), [false; 3]);
+}
+
 /// The phone's secure store during a bad moment. It seals again soon, but it opens nothing in this start.
 struct Shut(ToyVault);
 

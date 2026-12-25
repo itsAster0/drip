@@ -20,7 +20,7 @@ import plugin.hears.Heard
 import plugin.stand_in.Vtop
 
 /** The folder that `tools/android-test` copies from. */
-private fun World.shots() = File(runner.targetContext.getExternalFilesDir(null), "shots").apply { mkdirs() }
+internal fun World.shots() = File(runner.targetContext.getExternalFilesDir(null), "shots").apply { mkdirs() }
 
 /** Writes what the app shows into that folder. */
 internal fun World.shot(name: String) {
