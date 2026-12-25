@@ -641,13 +641,14 @@ impl Store {
     /// The same while drawing. A view only gives what is `saved` in it a first value, and that isn't written: a later release can begin
     /// with something else. When `saved .. for` resets or adopts one that was already saved, that change stays.
     pub fn begins(&mut self, cell: Cell) {
-        let keep = match cell {
-            Cell::State { scope, value } => self
-                .open
-                .get(&(scope, value))
-                .is_some_and(|open| open.set || self.saved.get(&open.key).is_some()),
-            Cell::Field { .. } => true,
-        };
+        let keep = matches!(
+            cell,
+            Cell::State { scope, value }
+                if self
+                    .open
+                    .get(&(scope, value))
+                    .is_some_and(|open| open.set || self.saved.get(&open.key).is_some())
+        );
         if !keep {
             if self.touched.last().is_some_and(|it| it.cell == cell) {
                 self.touched.pop();

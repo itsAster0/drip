@@ -1711,7 +1711,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
     }
 
-    /// Paints every visible `canvas` whose function, size, scale, direction or reads changed.
+    /// Paints every `canvas` attached to the window (including list rows made ahead of the scroll) whose function, size, scale, direction or reads changed.
     fn paint_canvases(&mut self, out: &mut impl Outside, tree: &mut Tree) {
         let unit = tree.unit().max(f32::MIN_POSITIVE);
         let rtl = tree.right_to_left();
@@ -1869,8 +1869,25 @@ impl<I: Interpreter + Draws> Live<I> {
 /// The limits checked both in Drip and here for a damaged module.
 const MOST_FIGURES: usize = 10_000;
 const MOST_STEPS: usize = 50_000;
+/// Largest coordinate, radius or stroke in pixels that may reach the renderer (matches Android's `100_000f` limit).
+const MOST_PX: f64 = 100_000.0;
+
+fn ok_px(v: f64, unit: f64) -> Option<f32> {
+    if !v.is_finite() {
+        return None;
+    }
+    let p = v * unit;
+    (p.is_finite() && p.abs() <= MOST_PX).then_some(p as f32)
+}
+
+fn ok_x(x: f64, unit: f64, width_px: f64, rtl: bool) -> Option<f32> {
+    let p = f64::from(ok_px(x, unit)?);
+    let out = if rtl { width_px - p } else { p };
+    (out.is_finite() && out.abs() <= MOST_PX).then_some(out as f32)
+}
 
 /// Turns `[Figure]` from the VM into shapes in pixels, mirroring across `width_px` when reading goes from right to left.
+/// Any figure with a non-finite or out-of-range coordinate, radius, dimension or stroke is skipped so nothing undrawable reaches the renderer.
 fn canvas_shapes(
     value: &Value,
     looks: &mut Looks,
@@ -1887,14 +1904,11 @@ fn canvas_shapes(
     }
     let unit = f64::from(unit);
     let width_px = f64::from(width_px);
-    let px = |v: f64| (v * unit) as f32;
-    let px_x = |x: f64| {
-        let p = x * unit;
-        (if rtl { width_px - p } else { p }) as f32
-    };
+    let px = |v: f64| ok_px(v, unit);
+    let px_x = |x: f64| ok_x(x, unit, width_px, rtl);
     let mut out = Vec::with_capacity(items.len());
     let mut total_steps = 0usize;
-    for item in items {
+    'figures: for item in items {
         let Value::Record(fields) = item else {
             return None;
         };
@@ -1916,18 +1930,45 @@ fn canvas_shapes(
         else {
             return None;
         };
+        let Some(width) = px(*stroke).filter(|&w| w >= 0.0) else {
+            continue;
+        };
         let form = match *tag {
-            0 => Form::Line([px_x(*a), px(*b), px_x(*c), px(*d)]),
-            1 => {
-                let w = (*c * unit).max(0.0);
-                let x = if rtl {
-                    width_px - *a * unit - w
-                } else {
-                    *a * unit
+            0 => {
+                let (Some(x1), Some(y1), Some(x2), Some(y2)) = (px_x(*a), px(*b), px_x(*c), px(*d))
+                else {
+                    continue;
                 };
-                Form::Rectangle([x as f32, px(*b), w as f32, px(*d).max(0.0), px(*e).max(0.0)])
+                Form::Line([x1, y1, x2, y2])
             }
-            2 => Form::Circle([px_x(*a), px(*b), px(*c).max(0.0)]),
+            1 => {
+                let (Some(x0), Some(y), Some(w), Some(h), Some(corners)) =
+                    (px(*a), px(*b), px(*c), px(*d), px(*e))
+                else {
+                    continue;
+                };
+                if w < 0.0 || h < 0.0 || corners < 0.0 {
+                    continue;
+                }
+                let x = if rtl {
+                    width_px - f64::from(x0) - f64::from(w)
+                } else {
+                    f64::from(x0)
+                };
+                if !x.is_finite() || x.abs() > MOST_PX {
+                    continue;
+                }
+                Form::Rectangle([x as f32, y, w, h, corners])
+            }
+            2 => {
+                let (Some(cx), Some(cy), Some(r)) = (px_x(*a), px(*b), px(*c)) else {
+                    continue;
+                };
+                if r <= 0.0 {
+                    continue;
+                }
+                Form::Circle([cx, cy, r])
+            }
             3 => {
                 let Some(arc) = arc_steps(*a, *b, *c, *d, *e, unit, width_px, rtl) else {
                     continue;
@@ -1958,16 +1999,26 @@ fn canvas_shapes(
                         return None;
                     };
                     match *kind {
-                        0 => path.push(Step::Move([px_x(*x1), px(*y1)])),
-                        1 => path.push(Step::Line([px_x(*x1), px(*y1)])),
-                        2 => path.push(Step::Curve([
-                            px_x(*x1),
-                            px(*y1),
-                            px_x(*x2),
-                            px(*y2),
-                            px_x(*x3),
-                            px(*y3),
-                        ])),
+                        0 => {
+                            let (Some(x), Some(y)) = (px_x(*x1), px(*y1)) else {
+                                continue 'figures;
+                            };
+                            path.push(Step::Move([x, y]));
+                        }
+                        1 => {
+                            let (Some(x), Some(y)) = (px_x(*x1), px(*y1)) else {
+                                continue 'figures;
+                            };
+                            path.push(Step::Line([x, y]));
+                        }
+                        2 => {
+                            let (Some(a1), Some(b1), Some(a2), Some(b2), Some(a3), Some(b3)) =
+                                (px_x(*x1), px(*y1), px_x(*x2), px(*y2), px_x(*x3), px(*y3))
+                            else {
+                                continue 'figures;
+                            };
+                            path.push(Step::Curve([a1, b1, a2, b2, a3, b3]));
+                        }
                         3 => path.push(Step::Close),
                         _ => return None,
                     }
@@ -1990,7 +2041,7 @@ fn canvas_shapes(
             form,
             fill,
             line,
-            width: px(*stroke).max(0.0),
+            width,
             round: *round,
         });
     }
@@ -2014,22 +2065,25 @@ fn arc_steps(
         .all(f64::is_finite)
         || r <= 0.0
         || by_deg == 0.0
+        || from_deg.abs() > 1e6
+        || by_deg.abs() > 1e6
     {
         return None;
     }
+    // Check center and radius bounds before generating curves.
+    ok_x(cx, unit, width_px, rtl)?;
+    ok_px(cy, unit)?;
+    ok_px(r, unit)?;
     let sweep = by_deg.clamp(-360.0, 360.0);
     let count = (sweep.abs() / 45.0).ceil().clamp(1.0, 8.0) as usize;
     let a0 = from_deg.to_radians();
     let step = sweep.to_radians() / count as f64;
     let k = (4.0 / 3.0) * (step / 4.0).tan();
-    let px = |v: f64| (v * unit) as f32;
-    let px_x = |x: f64| {
-        let p = x * unit;
-        (if rtl { width_px - p } else { p }) as f32
-    };
+    let px = |v: f64| ok_px(v, unit);
+    let px_x = |x: f64| ok_x(x, unit, width_px, rtl);
     let mut out = Vec::with_capacity(count + 2);
     let (sin0, cos0) = a0.sin_cos();
-    out.push(Step::Move([px_x(cx + r * cos0), px(cy + r * sin0)]));
+    out.push(Step::Move([px_x(cx + r * cos0)?, px(cy + r * sin0)?]));
     for i in 0..count {
         let a1 = a0 + i as f64 * step;
         let a2 = a1 + step;
@@ -2040,12 +2094,12 @@ fn arc_steps(
         let (x1, y1) = (x0 - k * r * sin1, y0 + k * r * cos1);
         let (x2, y2) = (x3 + k * r * sin2, y3 - k * r * cos2);
         out.push(Step::Curve([
-            px_x(x1),
-            px(y1),
-            px_x(x2),
-            px(y2),
-            px_x(x3),
-            px(y3),
+            px_x(x1)?,
+            px(y1)?,
+            px_x(x2)?,
+            px(y2)?,
+            px_x(x3)?,
+            px(y3)?,
         ]));
     }
     if sweep.abs() >= 360.0 {

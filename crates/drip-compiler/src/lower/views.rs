@@ -1187,12 +1187,20 @@ impl<'t> Lower<'t> {
 
         // An older release had `InView` without `for`, so `last` defaulted to `nil`: keep `value` and note `new_key`.
         self.begin(adopt);
+        let ty = self.ty(&self.f.code.locals[local].ty);
+        let old_types = self.slots(&ty);
+        let old_val = self.fields(rec[0], &value_fields, &old_types);
         let kv_raw = self.raw(Raw::Record(kv_record));
         let kv = self.fresh(What::New(kv_fields.clone()), kv_raw, new_key.clone());
         let kv_opt = self.adapt(vec![kv], &in_view_k, &last_maybe);
-        for (slot, at) in kv_opt.into_iter().zip(&last_fields) {
-            self.step(What::Set(*at), None, vec![rec[0], slot]);
-        }
+        let mut adopt_fields = value_fields.clone();
+        adopt_fields.extend(&last_fields);
+        let mut adopt_slots = old_val;
+        adopt_slots.extend(kv_opt);
+        let rec_raw = self.raw(Raw::Record(rec_record));
+        let adopted = self.fresh(What::New(adopt_fields), rec_raw, adopt_slots);
+        let adopted = self.adapt(vec![adopted], &record, &maybe);
+        self.write_state(&state, Some(scope), adopted);
         self.jump(done);
 
         self.begin(has_last);

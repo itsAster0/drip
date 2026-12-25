@@ -538,3 +538,103 @@ screen Home() { Box(Plain { name: "a" }) }
         checked.errors
     );
 }
+
+#[test]
+fn drawing_usual_saved_states_and_records_writes_nothing() {
+    use drip_engine::saved::{Batch, Saved, Store, ToyVault, Values};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingStore {
+        values: Values,
+        calls: Arc<AtomicUsize>,
+        entries: Arc<AtomicUsize>,
+    }
+    impl Store for CountingStore {
+        fn values(&self) -> &Values {
+            &self.values
+        }
+        fn write(&mut self, batch: &Batch) -> std::io::Result<()> {
+            if !batch.changes.is_empty() || batch.forget || batch.clear_cache {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                self.entries
+                    .fetch_add(batch.changes.len(), Ordering::SeqCst);
+            }
+            Ok(())
+        }
+        fn sync(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let text = r#"
+type Draft { text: text, stars: int = 0 }
+type Stop { key id: text, name: text }
+scope Account(key id: text) { saved acc_draft = Draft { text: "acc" } }
+saved top_count = 0
+saved top_draft = Draft { text: "top" }
+
+view Row(stop: Stop, tick: int) in Account {
+  saved open = false
+  saved draft = Draft { text: stop.name }
+  text("{stop.name}:{open}:{draft.stars}:{tick}:{top_count}:{top_draft.stars}:{acc_draft.stars}")
+  button("Star {stop.name}") { draft.stars += 1 }
+}
+
+state tick = 0
+screen Home() in Account {
+  button("Redraw") { tick += 1 }
+  Row(Stop { id: "a", name: "Ada" }, tick)
+  Row(Stop { id: "b", name: "Bay" }, tick)
+}
+fn open_home() in Account { go(Home()) }
+fn start() { Account.open("u1").open_home() }
+"#;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let entries = Arc::new(AtomicUsize::new(0));
+    let saved = Saved::with(
+        CountingStore {
+            values: Values::default(),
+            calls: calls.clone(),
+            entries: entries.clone(),
+        },
+        ToyVault::new(1),
+    )
+    .unwrap();
+    let mut app = App::new(text, Some(saved), BEGIN);
+    app.does(|live, out| live.deliver(out, &Window::begins()).unwrap());
+    app.call("start");
+    let mut phone = Phone {
+        app,
+        window: Window::default(),
+    };
+    // First draw writes nothing to storage.
+    phone.draw();
+    phone.app.live.saved().unwrap().flush().unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "first draw wrote");
+    assert_eq!(entries.load(Ordering::SeqCst), 0, "first draw entries");
+
+    // Repeated redraws write nothing to storage.
+    for _ in 0..3 {
+        phone.press("Redraw");
+    }
+    phone.app.live.saved().unwrap().flush().unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "redraws wrote");
+    assert_eq!(entries.load(Ordering::SeqCst), 0, "redraw entries");
+
+    // Mutating a saved record in an event writes once, and later redraws write nothing more.
+    phone.press("Star Ada");
+    phone.app.live.saved().unwrap().flush().unwrap();
+    let after_star = calls.load(Ordering::SeqCst);
+    assert_eq!(after_star, 1, "expected 1 write after user edit");
+    for _ in 0..3 {
+        phone.press("Redraw");
+    }
+    phone.app.live.saved().unwrap().flush().unwrap();
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        after_star,
+        "redraws after user edit should not write"
+    );
+}

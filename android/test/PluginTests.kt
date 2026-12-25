@@ -25,7 +25,9 @@ import drip.plugin.Kinds
 import drip.plugin.Outlet
 import drip.plugin.Record
 import drip.plugin.Tries
+import drip.renderer.CanvasPart
 import drip.renderer.ImagePart
+import drip.renderer.ScrollPart
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -151,6 +153,99 @@ private fun World.follows(link: String) {
     val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage("drip.demo")
     runner.targetContext.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     runner.waitForIdleSync()
+}
+
+private fun World.canvasCharts(shotName: String, dark: Boolean, mirrored: Boolean, checkList: Boolean = false) {
+    shows("Charts")
+    press("Charts")
+    shows("Marks over the term")
+    until("canvases painted") {
+        renderer.view.parts().filterIsInstance<CanvasPart>().count { it.width > 0 && it.shapes.isNotEmpty() } == 4
+    }
+    settle()
+
+    // TalkBack: named canvases appear as ImageView with their `about`; the decorative canvas with empty `about` is skipped.
+    val lines = said(shotName)
+    for (label in listOf("Marks chart", "75% done", "Wave path")) {
+        check("ImageView \"$label\"" in lines) { "missing ImageView \"$label\" in:\n${lines.joinToString("\n")}" }
+    }
+    same(3, lines.count { it.startsWith("ImageView ") }, "decorative canvas must be skipped by TalkBack:\n${lines.joinToString("\n")}")
+
+    // Check actual rendered pixels on Android's Canvas.
+    val bmp = pixels()
+    fun rectOf(label: String): IntArray = main {
+        val view = renderer.view.parts().filterIsInstance<CanvasPart>().first { it.contentDescription == label }
+        val at = IntArray(2).also(view::getLocationInWindow)
+        intArrayOf(at[0], at[1], view.width, view.height)
+    }
+
+    // Progress ring (from -90 deg by 270 deg): center is background, 12 o'clock is accent,
+    // 1:30 (top-right) is accent in LTR & track in RTL, 10:30 (top-left) is track in LTR & accent in RTL.
+    val ring = rectOf("75% done")
+    val cx = ring[0] + ring[2] / 2
+    val cy = ring[1] + ring[3] / 2
+    val rPx = (48 * activity.resources.displayMetrics.density).roundToInt()
+    val diag = (rPx * 0.7071).roundToInt()
+    val bgPx = bmp.getPixel(cx, cy)
+    val topPx = bmp.getPixel(cx, cy - rPx)
+    val topRightPx = bmp.getPixel(cx + diag, cy - diag)
+    val topLeftPx = bmp.getPixel(cx - diag, cy - diag)
+    val lum = (android.graphics.Color.red(bgPx) + android.graphics.Color.green(bgPx) + android.graphics.Color.blue(bgPx)) / 3
+    if (dark) check(lum < 80) { "expected dark background, got lum=$lum" } else check(lum > 180) { "expected light background, got lum=$lum" }
+    check(topPx != bgPx) { "ring top arc not drawn: top=$topPx bg=$bgPx" }
+    if (!mirrored) {
+        same(topPx, topRightPx, "LTR ring 1:30 should be accent")
+        check(topLeftPx != topPx && topLeftPx != bgPx) { "LTR ring 10:30 should be track, not accent or bg" }
+    } else {
+        same(topPx, topLeftPx, "RTL ring 10:30 should be accent")
+        check(topRightPx != topPx && topRightPx != bgPx) { "RTL ring 1:30 should be track, not accent or bg" }
+    }
+
+    // Line chart: accent pixels are drawn inside its bounds.
+    val chart = rectOf("Marks chart")
+    var accentInChart = 0
+    for (y in chart[1] until chart[1] + chart[3] step 2) {
+        for (x in chart[0] until chart[0] + chart[2] step 2) {
+            if (bmp.getPixel(x, y) == topPx) accentInChart++
+        }
+    }
+    check(accentInChart >= 40) { "too few accent pixels in line chart: $accentInChart" }
+
+    // Curved path: interior of filled cubic wave has accent color on the active side (right in LTR, left in RTL).
+    val wave = rectOf("Wave path")
+    val wx = wave[0] + if (!mirrored) wave[2] * 3 / 4 else wave[2] / 4
+    val wy = wave[1] + wave[3] * 2 / 3
+    same(topPx, bmp.getPixel(wx, wy), "curved path interior should be filled with accent")
+
+    shot(shotName)
+
+    if (checkList) {
+        press("Rows")
+        shows("Chart row 0")
+        until("list charts painted") {
+            renderer.view.parts().filterIsInstance<CanvasPart>().count { it.width > 0 && it.shapes.isNotEmpty() } >= 5
+        }
+        val scroll = main { renderer.view.parts().filterIsInstance<ScrollPart>().first() }
+        val (sx, sy) = main {
+            val at = IntArray(2).also(scroll::getLocationInWindow)
+            at[0] + scroll.width / 2 to at[1] + scroll.height * 3 / 4
+        }
+        down(sx, sy)
+        move(sx, sy, sx, sy - 600, 8, rest = false)
+        up(sx, sy - 600)
+        until("list scrolled") { scroll.scrollY > 300 }
+        settle()
+        // No visible chart in the list may be empty after a fling.
+        val emptyVisible = main {
+            val winH = renderer.view.height
+            renderer.view.parts().filterIsInstance<CanvasPart>().filter { v ->
+                val at = IntArray(2).also(v::getLocationInWindow)
+                v.isShown && at[1] < winH && at[1] + v.height > 0 && v.shapes.isEmpty()
+            }.size
+        }
+        same(0, emptyVisible, "visible charts in list must not be empty after fling")
+    }
+    same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
 }
 
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
@@ -369,6 +464,18 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             runner.removeMonitor(monitor)
         }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "phone: canvas draws a line chart, a ring, a path and a list" to {
+        canvasCharts("gviews-light", dark = false, mirrored = false, checkList = true)
+    },
+
+    "phone, dark: canvas draws in dark mode" to {
+        canvasCharts("gviews-dark", dark = true, mirrored = false)
+    },
+
+    "phone, mirrored: canvas mirrors from right to left" to {
+        canvasCharts("gviews-rtl", dark = false, mirrored = true)
     },
 
     "asks: a no, a last no and then a yes in Android's settings" to {

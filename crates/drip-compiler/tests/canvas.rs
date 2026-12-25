@@ -528,3 +528,238 @@ fn main() { go(Home()) }
         "1,000-point line chart frame median: redraw {redraw:.0} µs, unrelated tap {skip:.0} µs"
     );
 }
+
+#[test]
+fn canvas_in_list_rows_painted_ahead_of_scroll_and_during_fling() {
+    let text = r#"
+type Row { key id: int, peak: num }
+fn make_rows() -> [Row] {
+  var out: [Row] = []
+  for i in 0..40 { out.push(Row { id: i, peak: 10.0 + (i % 5) * 8.0 }) }
+  return out
+}
+state rows = make_rows()
+screen Home() {
+  list(rows, height: .fill) { r =>
+    column(height: 80) {
+      text("Row {r.id}")
+      canvas("Chart {r.id}", width: .fill, height: 50) { w, h =>
+        [
+          line(0, h - 1, w, h - 1, .line)
+          path([.Move(0, h), .Line(w / 2, h - r.peak), .Line(w, h / 2)], line: .accent, stroke: 2)
+        ]
+      }
+    }
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    assert_eq!(phone.bugs(), [""; 0]);
+    let scroll = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find_map(|(&id, node)| node.scroll.is_some().then_some(id))
+        .expect("list scroll node");
+
+    let check_all_painted = |phone: &Phone, scroll_y: i32| {
+        let mut visible = 0usize;
+        let mut ahead = 0usize;
+        for (&id, node) in &phone.window.screen.nodes {
+            let Some(Content::Canvas(shapes)) = &node.content else {
+                continue;
+            };
+            assert_eq!(
+                shapes.len(),
+                2,
+                "canvas node {id} at scroll_y={scroll_y} is empty or incomplete"
+            );
+            // Compute y in window by walking parents up to root.
+            let mut y = node.place[1];
+            let mut cur = phone.live.views.parent(id);
+            while let Some(p) = cur {
+                if let Some(pn) = phone.window.screen.nodes.get(&p) {
+                    y += pn.place[1];
+                    if pn.scroll.is_some() {
+                        y -= scroll_y;
+                    }
+                }
+                cur = phone.live.views.parent(p);
+            }
+            if y < 800 && y + node.place[3] > 0 {
+                visible += 1;
+            } else if y >= 800 {
+                ahead += 1;
+            }
+        }
+        (visible, ahead)
+    };
+
+    // Before any scroll event, rows made ahead of the viewport are already painted.
+    let (vis0, ahead0) = check_all_painted(&phone, 0);
+    assert!(vis0 >= 8, "visible={vis0}");
+    assert!(
+        ahead0 >= 1,
+        "expected rows made ahead of scroll to be painted before scrolling (ahead={ahead0})"
+    );
+
+    // Simulate a fling across the list and back: no visible (or made-ahead) chart is ever empty.
+    for scroll_y in [250i32, 750, 1500, 2100, 1200, 0] {
+        let mut ev = vec![4u8];
+        ev.extend(scroll.to_le_bytes());
+        ev.extend(0i32.to_le_bytes());
+        ev.extend(scroll_y.to_le_bytes());
+        phone.send(&ev);
+        assert_eq!(phone.bugs(), [""; 0]);
+        let (vis, _) = check_all_painted(&phone, scroll_y);
+        assert!(vis >= 8, "scroll_y={scroll_y} visible={vis}");
+    }
+}
+
+#[test]
+fn undrawable_numbers_never_reach_shapes() {
+    let text = r#"
+screen Home() {
+  canvas("Safe", width: 100, height: 100) { w, h =>
+    let nan = 0.0 / 0.0
+    let inf = 1.0 / 0.0
+    let ninf = -1.0 / 0.0
+    var huge = 1.0
+    for i in 0..300 { huge = huge * 10.0 }
+    return [
+      line(nan, 0, 10, 10, .accent)
+      line(0, inf, 10, 10, .accent)
+      line(0, 0, huge, 10, .accent)
+      line(0, 0, 10, 10, .accent, stroke: nan)
+      line(0, 0, 10, 10, .accent, stroke: inf)
+      line(0, 0, 10, 10, .accent, stroke: huge)
+      rect(nan, 0, 10, 10, fill: .accent)
+      rect(0, 0, huge, 10, fill: .accent)
+      rect(0, 0, 10, 10, corners: inf, fill: .accent)
+      circle(ninf, 10, 5, fill: .accent)
+      circle(10, 10, nan, fill: .accent)
+      circle(10, 10, huge, fill: .accent)
+      arc(10, 10, 20, from: nan, by: 90, line: .accent)
+      arc(10, 10, huge, from: 0, by: 90, line: .accent)
+      arc(10, 10, 20, from: 0, by: huge, line: .accent)
+      path([.Move(0, 0), .Line(nan, 10)], line: .accent)
+      path([.Move(0, 0), .Line(inf, 10)], line: .accent)
+      path([.Move(0, 0), .Curve(0, 0, huge, 10, 20, 20)], line: .accent)
+      path([.Move(0, 0), .Line(10, 10)], line: .accent, stroke: huge)
+      circle(20, 20, 10, fill: .accent)
+    ]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    assert_eq!(phone.bugs(), [""; 0]);
+    let all = phone.canvases();
+    assert_eq!(all.len(), 1);
+    let shapes = &all[0].0;
+    // Every bad figure is dropped; only the one valid circle reaches the phone.
+    assert_eq!(shapes.len(), 1, "{shapes:?}");
+    assert_eq!(shapes[0].form, Form::Circle([20.0, 20.0, 10.0]));
+    assert!(shapes[0].width.is_finite() && shapes[0].width <= 100_000.0);
+}
+
+#[test]
+fn talkback_about_and_empty_about() {
+    let text = r#"
+state note = "Live chart"
+screen Home() {
+  button("Clear") { note = "" }
+  button("Restore") { note = "Live chart" }
+  canvas("75% done", width: 80, height: 80) { w, h => [circle(w / 2, h / 2, 20, fill: .accent)] }
+  canvas(width: 80, height: 80) { w, h => [circle(w / 2, h / 2, 20, fill: .line)] }
+  canvas(note, width: 80, height: 80) { w, h => [circle(w / 2, h / 2, 20, fill: .accent)] }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    let labels = |phone: &Phone| -> Vec<(Role, String)> {
+        let mut v: Vec<_> = phone
+            .canvases()
+            .into_iter()
+            .map(|(_, _, role, label)| (role, label))
+            .collect();
+        v.sort_by(|a, b| a.1.cmp(&b.1));
+        v
+    };
+    assert_eq!(
+        labels(&phone),
+        vec![
+            (Role::None, "".into()),
+            (Role::Image, "75% done".into()),
+            (Role::Image, "Live chart".into()),
+        ]
+    );
+    phone.press("Clear");
+    assert_eq!(
+        labels(&phone),
+        vec![
+            (Role::None, "".into()),
+            (Role::None, "".into()),
+            (Role::Image, "75% done".into()),
+        ]
+    );
+    phone.press("Restore");
+    assert_eq!(
+        labels(&phone),
+        vec![
+            (Role::None, "".into()),
+            (Role::Image, "75% done".into()),
+            (Role::Image, "Live chart".into()),
+        ]
+    );
+}
+
+/// `cargo test --release -p drip-compiler --test canvas -- --ignored --nocapture animation_frames`
+#[test]
+#[ignore = "a measurement"]
+fn animation_frames() {
+    use std::time::Instant;
+    for count in [10usize, 100, 1000] {
+        let text = format!(
+            r#"
+state step = 0
+screen Home() {{
+  button("Tick") {{ step += 1 }}
+  canvas("Ring", width: 200, height: 200) {{ w, h =>
+    let done = ((step % 18) + 1) / 18.0
+    let r = min(w, h) / 2 - 8
+    var out: [Figure] = [
+      circle(w / 2, h / 2, r, line: .line, stroke: 6)
+      arc(w / 2, h / 2, r, from: -90, by: 360 * done, line: .accent, stroke: 6, round: true)
+    ]
+    for i in 2..{count} {{
+      let x = (i % 50) * 3.5 + done * 4.0
+      let y = (i / 50) * 8.0 + 4.0
+      out.push(line(x, y, x + 2.0, y, .accent, stroke: 1))
+    }}
+    return out
+  }}
+}}
+fn main() {{ go(Home()) }}
+"#
+        );
+        let mut phone = Phone::new(&text);
+        let mut times = Vec::new();
+        let mut wire_bytes = 0usize;
+        for _ in 0..18 {
+            let parent = |node| phone.live.views.parent(node);
+            let tap = phone.window.press("Tick", "", parent).unwrap();
+            phone.live.deliver(&mut phone.said, &tap).unwrap();
+            let start = Instant::now();
+            let bytes = phone.live.present(&mut phone.said, &mut Letters).unwrap();
+            times.push(start.elapsed().as_secs_f64() * 1e6);
+            wire_bytes = bytes.len();
+            phone.window.apply(&bytes).unwrap();
+        }
+        times.sort_by(f64::total_cmp);
+        let med = times[times.len() / 2];
+        println!("animation {count} figures: median {med:.0} µs/frame, wire {wire_bytes} bytes");
+    }
+}

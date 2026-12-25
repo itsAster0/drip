@@ -193,7 +193,8 @@ size. Without a fixed `width` or `height` it fills the room that is there, as `p
   text on a chart is a `text` with `move` over a `canvas` in a `stack`, so the engine measures it, scales letters, and a screen reader finds it.
 - **`about` is for screen readers**, as `Role.Image`, matching `image` and `icon`. Empty leaves it out.
 - **Limits:** at most 10,000 figures and 50,000 path steps at once. Going over stops the canvas with a clear message and shows an empty
-  place without breaking the rest of the screen.
+  place without breaking the rest of the screen. Figures with `NaN`, infinity, or coordinates, radii or strokes beyond 100,000 pixels
+  are skipped so nothing undrawable reaches the renderer.
 - **Measured** on a cloud machine (`drip-compiler/tests/canvas.rs`): a frame with a 1,000-point line chart takes 275 µs when its data
   changes and 8 µs after an unrelated tap.
 
