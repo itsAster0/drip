@@ -2,6 +2,7 @@
 //! the same place, whatever the body does. `random.rs` compares whole programs with a second way to work them out, but its loops only have
 //! whole numbers in them.
 
+use drip_code::Bug;
 use drip_compiler::{Source, build, check};
 use drip_fuzz::Rng;
 use drip_vm::{Failure, Limits, Vm};
@@ -174,6 +175,14 @@ impl Bodies {
             7 => format!("{} = {}", self.rng.pick(&["x", "z"]), self.num(1)),
             8 => format!("f = {}", self.bool(1)),
             9 if row => "t = r.name".into(),
+            // A second place for the list, so the next change copies it.
+            10 if self.rng.percent(40) => {
+                format!(
+                    "ints.push({})
+held = ints",
+                    self.int(1)
+                )
+            }
             10 => format!("ints.push({})", self.int(1)),
             11 => format!("nums.push({})", self.num(1)),
             12 if row => "picked.push(r)".into(),
@@ -246,19 +255,28 @@ fn main() -> text {{
   var f = false
   var t = \"tea\"
   var ints: [int] = []
+  var held: [int] = []
   var nums: [num] = []
   var names: [text] = []
   var picked: [Row] = []
 {loops}
   let last = \"{{some.map(n => \"{{n}}\").join(\",\")}} {{names.join(\",\")}} {{picked.map(r => \"{{r.id}}\").join(\",\")}}\"
-  return \"{{a}} {{b}} {{most}} {{x}} {{z}} {{f}} {{t}} {{ints.map(n => \"{{n}}\").join(\",\")}} {{nums.map(n => \"{{n}}\").join(\",\")}} {{last}}\"
+  return \"{{held.len}} {{a}} {{b}} {{most}} {{x}} {{z}} {{f}} {{t}} {{ints.map(n => \"{{n}}\").join(\",\")}} {{nums.map(n => \"{{n}}\").join(\",\")}} {{last}}\"
 }}
 "
     )
 }
 
-/// Whether the program ended without a bug.
-fn try_one(seed: u64) -> bool {
+/// How a program ended with all steps and memory, and what stopped it with less.
+#[derive(Default)]
+struct Ends {
+    good: usize,
+    /// It copied too many items.
+    copies: usize,
+    memory: usize,
+}
+
+fn try_one(seed: u64, ends: &mut Ends) {
     let text = program(seed);
     let checked = check(&[Source {
         name: "main",
@@ -275,43 +293,70 @@ fn try_one(seed: u64) -> bool {
         .as_ref()
         .unwrap_or_else(|_| panic!("{text}\ndoesn't build"));
     let result = built.module.funcs[func].results[0];
-    let run = |steps, least| -> Result<String, Failure> {
-        let limits = Limits {
-            steps,
-            depth: 100,
-            copies: 100_000_000,
-            bytes: 1 << 26,
-            event: 1 << 20,
+    // The same with `least` rows on at a time as one by one, or it says how both ended.
+    let same = |limits: Limits, all: &[usize]| {
+        let run = |least| -> Result<String, Failure> {
+            let mut vm = Vm::new(built.module.clone(), limits);
+            vm.many_from(least);
+            vm.run(func, &[]).map(|values| vm.show(values[0], result))
         };
-        let mut vm = Vm::new(built.module.clone(), limits);
-        vm.many_from(least);
-        vm.run(func, &[]).map(|values| vm.show(values[0], result))
+        let want = run(None);
+        for &least in all {
+            let got = run(Some(least));
+            let Limits {
+                steps,
+                copies,
+                bytes,
+                ..
+            } = limits;
+            assert!(
+                got == want,
+                "{text}\nseed {seed}, {steps} steps, {copies} copies, {bytes} bytes, from {least} rows on\none by one {want:?}\nmany       {got:?}"
+            );
+        }
+        want.map_err(|failure| failure.bug)
     };
-    let all = 10_000_000;
-    let want = run(all, None);
-    // It can run out of steps at every row.
-    let some = 200 + Rng::new(seed).below(6000) as u64;
-    for (steps, least) in [(all, 1), (all, 2), (all, 24), (some, 1), (some, 24)] {
-        let want = if steps == all {
-            &want
-        } else {
-            &run(steps, None)
-        };
-        let got = run(steps, Some(least));
-        assert!(
-            got == *want,
-            "{text}\nseed {seed}, {steps} steps, from {least} rows on\none by one {want:?}\nmany       {got:?}"
-        );
-    }
-    want.is_ok()
+    let enough = Limits {
+        steps: 10_000_000,
+        depth: 100,
+        copies: 100_000_000,
+        bytes: 1 << 26,
+        event: 1 << 20,
+    };
+    ends.good += usize::from(same(enough, &[1, 2, 24]).is_ok());
+    // It can run out of each of these at every row.
+    let mut rng = Rng::new(seed);
+    let steps = 200 + rng.below(6000) as u64;
+    let _ = same(Limits { steps, ..enough }, &[1, 24]);
+    let copies = rng.below(3000) as u64;
+    let end = same(Limits { copies, ..enough }, &[1, 24]);
+    ends.copies += usize::from(end == Err(Bug::Time));
+    // Little room for an event, so that most of it counts.
+    let (bytes, event) = (20_000 + rng.below(120_000), 1 << 10);
+    let end = same(
+        Limits {
+            bytes,
+            event,
+            ..enough
+        },
+        &[1, 24],
+    );
+    ends.memory += usize::from(end == Err(Bug::Memory));
 }
 
 fn try_many(first: u64) {
-    let good = (first..first + 700).filter(|&seed| try_one(seed)).count();
-    assert!(
-        (350..690).contains(&good),
-        "{good} of 700 end without a bug"
+    let mut ends = Ends::default();
+    (first..first + 700).for_each(|seed| try_one(seed, &mut ends));
+    let Ends {
+        good,
+        copies,
+        memory,
+    } = ends;
+    println!(
+        "{good} of 700 end without a bug, {copies} copy too much, {memory} need too much memory"
     );
+    assert!((350..690).contains(&good));
+    assert!(copies > 20 && memory > 50);
 }
 
 #[test]
@@ -333,7 +378,7 @@ fn many_more() {
     let tries = |at: u64| {
         let first = 10_000_000 + at * each;
         let wrong = (first..first + each).filter_map(|seed| {
-            let wrong = std::panic::catch_unwind(|| try_one(seed)).err()?;
+            let wrong = std::panic::catch_unwind(|| try_one(seed, &mut Ends::default())).err()?;
             Some(wrong.downcast().map_or("?".into(), |it: Box<String>| *it))
         });
         wrong.collect::<Vec<String>>()
