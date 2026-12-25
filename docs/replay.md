@@ -105,7 +105,20 @@ What isn't `private` is in the file, such as the name in an answer. So a type th
 - **Off**, it costs a look at one file at the start and one comparison for each event and each changed value. **On**, it costs one short write for each event.
   A drag or a scroll that changed nothing is only written once.
 
-Numbers are in [Measured](#measured).
+### Measured
+
+On 25 December 2026, on a server with 4 cores, so a phone takes longer. The time of the engine for one event, without what Android does with it. Each number is a median of 10 to 25 runs.
+
+| | Before | Off | On |
+|---|---|---|---|
+| A tap that changes a text | 19.0 µs | 19.4 µs | 3 µs more |
+| A letter in a field | 55.5 µs | 53.5 µs | 6 µs more |
+| A step of a scroll | 17.2 µs | 16.4 µs | less than 1 µs more |
+
+- **Off**, the difference is smaller than the one between two runs of the same version, which is up to 5 µs.
+- The library for a phone with 64 bits is 62 kB larger, 1674 kB instead of 1611, or 31 kB of the download.
+- `cargo test --release -p drip-android -- --ignored --nocapture what_it_costs` measures off and on again. It wasn't measured on a phone, where the
+  storage is slower.
 
 ## Which release it needs
 
