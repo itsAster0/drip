@@ -446,12 +446,13 @@ mod tests {
     }
 
     /// They mean something only where they stand, so elsewhere they can be names.
-    const WORDS: [&str; 46] = [
+    const WORDS: [&str; 47] = [
         "_", "answer", "as", "behavior", "by", "cache", "checked", "colors", "corners", "dark",
         "device", "effect", "enum", "fonts", "fresh", "from", "has", "ignore", "keep", "key",
         "look", "made", "needs", "new", "on", "private", "pub", "rule", "saved", "scope", "screen",
         "single", "source", "space", "state", "targets", "test", "theme", "together", "type",
         "undo", "use", "view", "was", "with", "word",
+        "worker",
     ];
 
     const NET: &str = "\

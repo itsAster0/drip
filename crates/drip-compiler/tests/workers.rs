@@ -90,6 +90,16 @@ fn main() {
 }
 
 #[test]
+fn a_bracket_without_an_end_ends_before_the_worker() {
+    let shown = |word: &str| {
+        let code = format!("fn first() {{ log(\"a\"\n{word} fn next() -> int {{ 1 }}\n");
+        let (_, _, shown) = check_codes(&code, &[]);
+        shown.replace(word, "WORD")
+    };
+    assert_eq!(shown("worker"), shown("single"));
+}
+
+#[test]
 fn refuses_scope_and_uncopyable_types() {
     // `in Scope` and nested inside `scope { }` are both refused on a `worker fn`.
     for case in [
