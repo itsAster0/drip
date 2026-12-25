@@ -104,7 +104,10 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, tries: bool) ->
     let there = in_source.saved.keys().cloned().chain(all_sources(&typed));
     let gone = gone(&there.collect(), old(), &kept.gone);
     let plan = plan(&kept.builds, &now, &kept.sent, time, |can, who| {
-        let (mut made, _) = scripts.compile(can, who)?;
+        let mut made = match scripts.take_cached(can) {
+            Some(made) => made,
+            None => scripts.compile(can, who)?.0,
+        };
         // It has those already that it reads under a new name itself.
         made.list.gone.extend(gone.iter().cloned());
         Ok(made)
@@ -239,6 +242,8 @@ struct Scripts<'a> {
     native: BTreeMap<String, Name>,
     /// Which line each instruction comes from, for each module that was made.
     lines: RefCell<BTreeMap<Name, Vec<u8>>>,
+    /// Cached compilation from `permissions()`, keyed by capability `short_name()`, so `plan()` doesn't compile the same build twice.
+    cached: RefCell<Option<(String, Made)>>,
 }
 
 /// Something in the scripts that needs a permission.
@@ -268,6 +273,7 @@ impl<'a> Scripts<'a> {
             brought: BTreeSet::new(),
             native: BTreeMap::from([("engine".into(), engine)]),
             lines: RefCell::default(),
+            cached: RefCell::default(),
         };
         let mut problems = vec![];
         for (file, native) in &code.folders {
@@ -476,10 +482,24 @@ impl<'a> Scripts<'a> {
         format!("{}\n  Fix: {fix}", shown.trim_end())
     }
 
+    /// Reuses the module compiled during `permissions()` when `can` has the same capabilities.
+    fn take_cached(&self, can: &List) -> Option<Made> {
+        let mut cached = self.cached.borrow_mut();
+        if cached
+            .as_ref()
+            .is_some_and(|(key, _)| *key == can.short_name())
+        {
+            cached.take().map(|(_, made)| made)
+        } else {
+            None
+        }
+    }
+
     /// Compares what the scripts need with the finished manifest. One that is missing stops everything, and one too many is a
     /// warning.
     fn permissions(&self, now: &List, manifest: &Manifest) -> Result<String> {
-        let (_, needs) = self.compile(now, "the new build").map_err(one)?;
+        let (made, needs) = self.compile(now, "the new build").map_err(one)?;
+        *self.cached.borrow_mut() = Some((now.short_name(), made));
         let mut missing: BTreeMap<&str, String> = BTreeMap::new();
         for need in &needs {
             let (name, permission) = (&need.name, &*need.permission);
@@ -616,28 +636,37 @@ impl Kept {
     /// nothing.
     fn moved(&self) -> BTreeMap<String, BTreeMap<String, u64>> {
         let mut all = BTreeMap::<String, BTreeMap<String, u64>>::new();
+        // A build list and its matching sent list reference the same module hash; decode and check each once.
+        let mut seen: HashMap<Name, Vec<(String, String)>> = HashMap::new();
         let builds = self.builds.iter().map(|build| &build.app.list);
         for list in builds.chain(&self.sent) {
             for file in &list.files {
-                let read = |of| fs::read(self.folder.join(of).join(file_path(file.name)));
-                let bytes = read("server").or_else(|_| read("app"));
-                let module = bytes.ok().and_then(|it| check(decode(&it).ok()?).ok());
-                let Some(module) = module else {
-                    continue;
-                };
-                for (at, state) in module.states.iter().enumerate() {
-                    if state.saved.is_none() {
-                        continue;
+                let pairs = seen.entry(file.name).or_insert_with(|| {
+                    let read = |of| fs::read(self.folder.join(of).join(file_path(file.name)));
+                    let bytes = read("server").or_else(|_| read("app"));
+                    let Some(module) = bytes.ok().and_then(|it| check(decode(&it).ok()?).ok())
+                    else {
+                        return vec![];
+                    };
+                    let mut pairs = vec![];
+                    for (at, state) in module.states.iter().enumerate() {
+                        if state.saved.is_none() {
+                            continue;
+                        }
+                        let mut names = names_in(&module, at).into_iter();
+                        let new = names.next().expect("it has a name now");
+                        let from = module.starts_with(at).into_iter();
+                        let from = from.map(|old| names_in(&module, old).swap_remove(0));
+                        for old in from.chain(names) {
+                            pairs.push((old, new.clone()));
+                        }
                     }
-                    let mut names = names_in(&module, at).into_iter();
-                    let new = names.next().expect("it has a name now");
-                    let from = module.starts_with(at).into_iter();
-                    let from = from.map(|old| names_in(&module, old).swap_remove(0));
-                    for old in from.chain(names) {
-                        let since = all.entry(old).or_default().entry(new.clone());
-                        let since = since.or_insert(list.number);
-                        *since = list.number.min(*since);
-                    }
+                    pairs
+                });
+                for (old, new) in pairs {
+                    let since = all.entry(old.clone()).or_default().entry(new.clone());
+                    let since = since.or_insert(list.number);
+                    *since = list.number.min(*since);
                 }
             }
         }

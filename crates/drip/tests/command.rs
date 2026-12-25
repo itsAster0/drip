@@ -2188,6 +2188,67 @@ pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { nam
 }
 
 #[test]
+fn cannot_run_finds_test_only_and_shared_errors() {
+    // 1) A helper and screen in another file (`b.drip`) only reached from a `test` in `a.drip`
+    //    must still be lowered in pass 2 and report E100, while `Clock.move` in a shared function
+    //    called by both `main` and a `test` is still caught in pass 1.
+    let a = "\
+use b
+fn tick() { Clock.move(1s) }
+fn main() { tick() }
+test \"runs\" {
+  tick()
+  open(b.OnlyFromTest())
+}
+";
+    let b = "\
+pub screen OnlyFromTest() { canvas() }
+";
+    let (_, code, text) = drip(
+        "cannot-both",
+        &[("a.drip", a), ("b.drip", b)],
+        &["check", "a.drip"],
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("`Clock.move` works only in a test"), "{text}");
+    assert!(text.contains("`canvas` can't run yet"), "{text}");
+}
+
+#[test]
+fn batched_multi_file_tests_find_failures_in_later_batches() {
+    let mut files: Vec<(String, String)> = vec![];
+    for i in 0..10 {
+        files.push((
+            format!("f{i}.drip"),
+            format!("pub fn val() -> int {{ {i} }}\ntest \"ok {i}\" {{ check(val() == {i}) }}\n"),
+        ));
+    }
+    files.push((
+        "f10.drip".into(),
+        "test \"fails in batch 2\" { check(1 == 2) }\n".into(),
+    ));
+    files.push((
+        "f11.drip".into(),
+        "screen S() { canvas() }\ntest \"not yet in batch 2\" { open(S()) }\n".into(),
+    ));
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let mut args: Vec<&str> = vec!["test"];
+    let names: Vec<&str> = files.iter().map(|(a, _)| a.as_str()).collect();
+    args.extend(&names);
+    let (_, code, text) = drip("batched-tests", &refs, &args);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("failed: fails in batch 2"), "{text}");
+    assert!(text.contains("can't run yet: not yet in batch 2"), "{text}");
+    assert!(
+        text.contains("12 tests: 10 passed, 1 failed, 1 can't run yet"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_link_is_for_one_account() {
     const APP: &str = r#"
 use links

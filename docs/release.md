@@ -95,6 +95,7 @@ Decided here:
 | The files are in `noBackupFilesDir` | A backup may come to a phone with another app build |
 | The list in the app has to name the module in the app, or the engine doesn't start | Someone put the wrong files together. That shows at the first try, and not on the phone of a user who never gets an update |
 | When the disk can't be read, the release inside the app runs and the app is told | The app works, although it's older |
+| When another process still has the folder after two seconds, the engine doesn't start, and the page with a button to try again comes | Older code must not read what a newer release saved. A process that was killed gives its folders back within milliseconds |
 
 `Engine.release` says what runs, for [the line of a bug](#the-line-of-a-bug). The releases outlive the engine, so an app whose engine has failed can
 still get the repair.

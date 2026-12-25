@@ -1254,11 +1254,11 @@ impl<'t> Lower<'t> {
 
     // Tests: an effect is a function that counts, and gives what the test said.
 
-    /// Looks through all tests for functions that one of them answers or counts.
-    pub(super) fn find_answered(&mut self) {
+    /// Looks through the tests being built for functions that one of them answers or counts.
+    pub(super) fn find_answered(&mut self, roots: &[Id]) {
         let mut found = HashSet::new();
-        for decl in &self.app.decls {
-            let DeclKind::Test(body) = &decl.kind else {
+        for &id in roots {
+            let DeclKind::Test(body) = &self.app.decls[id].kind else {
                 continue;
             };
             each_expr(Part::Block(&body.block), &mut |value| {
