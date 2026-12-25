@@ -1562,3 +1562,59 @@ fn the_finished_app_can_do_what_its_list_says() {
     std::fs::write(project.0.join("release/app/release.list"), old).unwrap();
     wrong("release/app: this isn't the list of build 2, the newest one");
 }
+
+#[test]
+fn saved_in_generic_view_is_checked_by_release() {
+    let project = Project::new("generic-view-saved");
+    let v1 = r#"
+type Stop { key id: text, name: text }
+view Pick<T: Save>(key name: text, all: [T]) {
+  saved chosen: T? = nil
+  text("{name}")
+}
+view Row<T>(item: T) {
+  saved open = false
+  text("{open}")
+}
+screen Home() {
+  Pick("a", [1, 2])
+  Pick("b", ["x", "y"])
+  Row(Stop { id: "s1", name: "One" })
+}
+fn main() { go(Home()) }
+"#;
+    project.write("app.drip", v1);
+    project.release();
+
+    // Adding a field with a default to `Stop` keeps `Row<app.Stop>.open`.
+    let v2 = v1.replace(
+        "type Stop { key id: text, name: text }",
+        "type Stop { key id: text, name: text, note: text = \"\" }",
+    );
+    project.write("app.drip", &v2);
+    let ok = project.release();
+    assert!(ok.contains("Over the air"), "{ok}");
+
+    // Dropping `Pick<int>` stops the release and names its exact key.
+    let dropped = v2.replace("  Pick(\"a\", [1, 2])\n", "");
+    project.write("app.drip", &dropped);
+    let (ok, text) = project.tried();
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("app.Pick<int>.chosen in app.Pick<int> saved(text)"),
+        "{text}"
+    );
+
+    // Renaming `chosen` with `was chosen` passes for both `Pick<int>` and `Pick<text>`.
+    let renamed = v2.replace(
+        "saved chosen: T? = nil",
+        "saved picked: T? = nil was chosen",
+    );
+    project.write("app.drip", &renamed);
+    let (ok, text) = project.tried();
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("app.Pick<int>.chosen") && text.contains("app.Pick<text>.chosen"),
+        "{text}"
+    );
+}

@@ -286,8 +286,14 @@ impl Checker<'_> {
             (Type::Generic(id, at), _) => {
                 let own = self.generics(*id).get(*at).and_then(|g| g.ability);
                 own == Some(ability)
-                    // What can be a key or put in order can also be compared.
-                    || ability == Ability::Equal && matches!(own, Some(Ability::Key | Ability::Order | Ability::Number))
+                    // What can be saved, be a key or put in order can also be compared.
+                    || ability == Ability::Equal
+                        && matches!(
+                            own,
+                            Some(Ability::Key | Ability::Order | Ability::Number | Ability::Save)
+                        )
+                    || ability == Ability::Save
+                        && matches!(own, Some(Ability::Key | Ability::Order | Ability::Number))
                     || ability == Ability::Order && own == Some(Ability::Number)
             }
             (Type::Private(of), _) => inside(of),

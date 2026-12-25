@@ -159,7 +159,7 @@ fn one_round(
     if let Some(app) = &mut checked.app
         && app.has_makers()
     {
-        app.exact = exact(app);
+        app.exact.extend(exact(app));
         let known = written.iter().enumerate();
         let known = known.map(|(at, it)| (&*it.name, sources.len() + at));
         (app.made, wants) = wanted(app, &known.collect());

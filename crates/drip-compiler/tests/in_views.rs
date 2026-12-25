@@ -233,3 +233,278 @@ fn a_view_for_any_type_keeps_its_state() {
     phone.draw();
     phone.shows(&["1 of 2 changes 2", "two of two changes 1"]);
 }
+
+const GENERIC_AND_FOR: &str = r#"
+type Stop { key id: text, name: text }
+type Draft { text: text, stars: int = 0 }
+
+scope Account(key id: text) { }
+
+view Pick<T: Save>(key name: text, all: [T], show: (T) -> text) in Account {
+  saved chosen: T? = nil
+  let label = if let it = chosen { show(it) } else { "none" }
+  text("{name}={label}")
+  button("Pick {name}") { chosen = all.get(1) }
+}
+
+view Row<T>(item: T, show: (T) -> text) in Account {
+  saved open = false
+  text("{show(item)}:{open}")
+  button("Open {show(item)}") { open = !open }
+}
+
+view Boxed<T: Save>(key name: text, ver: int, first: T, next: T, show: (T) -> text) in Account {
+  saved val = first for ver
+  text("box-{name}={show(val)}")
+  button("Box {name}") { val = next }
+}
+
+saved box_ver = 1
+
+screen Board(stops: [Stop], today: date) in Account {
+  Pick("num", [10, 20], it => "{it}")
+  Pick("word", ["one", "two"], it => it)
+  Pick("day", [today, today], it => "{it}")
+  Boxed("n", box_ver, 1, 9, it => "{it}")
+  button("Next box") { box_ver += 1 }
+  list(stops) { stop => Row(stop, s => s.name) }
+}
+
+state stops = [Stop { id: "a", name: "Ada" }, Stop { id: "b", name: "Bay" }]
+
+fn show_board(day: date) in Account {
+  go(Board(stops, day))
+}
+
+fn open_board(id: text) {
+  let acc = Account.open(id)
+  let day = "2026-12-25".date() else { return }
+  acc.show_board(day)
+}
+fn open_a() { open_board("a") }
+fn forget_a() { Account.forget("a") }
+"#;
+
+#[test]
+fn saved_in_a_generic_view_persists_per_type_renames_and_forgets() {
+    let folder = Folder::new("in-views-generic");
+    let mut phone = Phone::start(GENERIC_AND_FOR, &folder, "open_a");
+    phone.shows(&["num=none", "word=none", "day=none", "box-n=1", "Ada:false", "Bay:false"]);
+    phone.press("Pick num");
+    phone.press("Pick word");
+    phone.press("Pick day");
+    phone.press("Box n");
+    phone.press("Open Bay");
+    phone.shows(&["num=20", "word=two", "day=2026-12-25", "box-n=9", "Ada:false", "Bay:true"]);
+    drop(phone);
+
+    // Persists across restart, and adding a field with a default to `Stop` keeps `Row<Stop>`'s key!
+    let with_field = GENERIC_AND_FOR.replace(
+        "type Stop { key id: text, name: text }",
+        "type Stop { key id: text, name: text, note: text = \"\" }",
+    );
+    let mut phone = Phone::start(&with_field, &folder, "open_a");
+    phone.shows(&["num=20", "word=two", "day=2026-12-25", "box-n=9", "Ada:false", "Bay:true"]);
+    // `saved .. for` inside a generic view resets when `box_ver` changes.
+    phone.press("Next box");
+    phone.shows(&["box-n=1"]);
+    drop(phone);
+
+    // `was` renames `chosen` across every concrete type of `Pick<T>`.
+    let renamed = with_field
+        .replace("chosen", "picked")
+        .replace(
+            "saved picked: T? = nil",
+            "saved picked: T? = nil was chosen",
+        );
+    let mut phone = Phone::start(&renamed, &folder, "open_a");
+    phone.shows(&["num=20", "word=two", "day=2026-12-25", "box-n=1", "Ada:false", "Bay:true"]);
+    // `Account.forget` removes all saved values of generic views inside it.
+    phone.does("forget_a");
+    drop(phone);
+    let phone = Phone::start(&renamed, &folder, "open_a");
+    phone.shows(&["num=none", "word=none", "day=none", "box-n=1", "Ada:false", "Bay:false"]);
+}
+
+#[test]
+fn saved_in_a_generic_view_without_key_is_refused_in_list() {
+    let bad = r#"
+view Item<T>(value: T) {
+  saved open = false
+  text("{open}")
+}
+screen Home() { list([1, 2]) { n => Item(n) } }
+"#;
+    let checked = drip_compiler::check(&[drip_compiler::Source {
+        name: "main",
+        text: bad,
+        plugin: false,
+    }]);
+    assert!(
+        checked.errors.iter().any(|e| e.code == "E073"),
+        "{:?}",
+        checked.errors
+    );
+}
+
+const SAVED_FOR: &str = r#"
+type Stop { key id: text, name: text }
+type Draft { text: text, stars: int = 0 }
+
+saved version = 1
+saved tag: text? = nil
+saved current = Stop { id: "s1", name: "First" }
+
+view Row(stop: Stop, ver: int, maybe: text?) {
+  saved note = "init-{ver}-{stop.name}" for ver
+  saved tagged = "empty" for maybe
+  saved by_stop = "fresh" for current
+  saved draft = Draft { text: "start" } for ver
+
+  text("{stop.name}: {note} | {tagged} | {by_stop} | {draft.text} {draft.stars}")
+  button("Set {stop.name}") {
+    note = "kept"
+    tagged = "yes"
+    by_stop = "mine"
+    draft.stars += 1
+  }
+}
+
+saved top_ver = 1
+saved top_note = "top-{top_ver}" for top_ver
+
+screen Home() {
+  text("top={top_note}")
+  button("Set top") { top_note = "saved-top" }
+  button("Bump top") { top_ver += 1 }
+  button("Bump ver") { version += 1 }
+  button("Back ver") { version = 1 }
+  button("Set tag") { tag = "t1" }
+  button("Next stop") { current = Stop { id: "s2", name: "Second" } }
+  Row(Stop { id: "a", name: "Ada" }, version, tag)
+  Row(Stop { id: "b", name: "Bay" }, version, tag)
+}
+
+fn start() { go(Home()) }
+fn bump_ver() { version += 1 }
+fn bump_top() { top_ver += 1 }
+"#;
+
+#[test]
+fn saved_for_persists_resets_and_upgrades() {
+    let folder = Folder::new("in-views-for");
+    let phone = Phone::start(SAVED_FOR, &folder, "start");
+    phone.shows(&[
+        "top=top-1",
+        "Ada: init-1-Ada | empty | fresh | start 0",
+        "Bay: init-1-Bay | empty | fresh | start 0",
+    ]);
+    drop(phone);
+    // Untouched rows write nothing to disk.
+    assert!(!folder.has("init-1-Ada"));
+    assert!(!folder.has("init-1-Bay"));
+
+    // Set Ada and top_note, then restart with same `for` values: everything persists (including `by_stop` by key!).
+    let mut phone = Phone::start(SAVED_FOR, &folder, "start");
+    phone.press("Set Ada");
+    phone.press("Set top");
+    phone.shows(&[
+        "top=saved-top",
+        "Ada: kept | yes | mine | start 1",
+        "Bay: init-1-Bay | empty | fresh | start 0",
+    ]);
+    drop(phone);
+
+    let mut phone = Phone::start(SAVED_FOR, &folder, "start");
+    phone.shows(&[
+        "top=saved-top",
+        "Ada: kept | yes | mine | start 1",
+        "Bay: init-1-Bay | empty | fresh | start 0",
+    ]);
+
+    // Changing `ver`, `tag` (`T?`), `current` (keyed record), and `top_ver` resets their saved values live.
+    phone.press("Bump ver");
+    phone.shows(&[
+        "Ada: init-2-Ada | yes | mine | start 0",
+        "Bay: init-2-Bay | empty | fresh | start 0",
+    ]);
+    phone.press("Set tag");
+    phone.press("Next stop");
+    phone.press("Bump top");
+    phone.shows(&[
+        "top=top-2",
+        "Ada: init-2-Ada | empty | fresh | start 0",
+    ]);
+    drop(phone);
+
+    // Even if `version` goes back to 1 after a restart, the reset persisted so old "kept" does not return!
+    let mut phone = Phone::start(SAVED_FOR, &folder, "start");
+    phone.shows(&[
+        "top=top-2",
+        "Ada: init-2-Ada | empty | fresh | start 0",
+    ]);
+    phone.press("Back ver");
+    phone.shows(&["Ada: init-1-Ada | empty | fresh | start 0"]);
+
+    // Adding `for` in a new release keeps a previously saved value; removing `for` also keeps it!
+    let folder2 = Folder::new("in-views-for-upgrade");
+    let plain = r#"
+type Stop { key id: text, name: text }
+saved ver = 1
+view Row(stop: Stop, v: int) {
+  saved note = "init-{v}"
+  text("{note}")
+  button("Save") { note = "user-note" }
+}
+screen Home() {
+  button("Bump") { ver += 1 }
+  Row(Stop { id: "a", name: "Ada" }, ver)
+}
+fn start() { go(Home()) }
+"#;
+    let mut phone = Phone::start(plain, &folder2, "start");
+    phone.press("Save");
+    phone.shows(&["user-note"]);
+    drop(phone);
+
+    // Release 2 adds `for v`: keeps "user-note" and adopts `v = 1`, then resets when `v` becomes 2.
+    let with_for = plain.replace("saved note = \"init-{v}\"", "saved note = \"init-{v}\" for v");
+    let phone = Phone::start(&with_for, &folder2, "start");
+    phone.shows(&["user-note"]);
+    drop(phone);
+    // Restart again at v=1: still "user-note".
+    let phone = Phone::start(&with_for, &folder2, "start");
+    phone.shows(&["user-note"]);
+    // Release 3 removes `for v`: still keeps "user-note"!
+    drop(phone);
+    let phone = Phone::start(plain, &folder2, "start");
+    phone.shows(&["user-note"]);
+    drop(phone);
+
+    // Back to release 2 and bump `ver` to 2 -> resets!
+    let mut phone = Phone::start(&with_for, &folder2, "start");
+    phone.press("Bump");
+    phone.shows(&["init-2"]);
+}
+
+#[test]
+fn saved_for_refuses_record_without_key() {
+    let bad = r#"
+type Plain { name: text }
+view Box(p: Plain) {
+  saved note = "" for p
+  text(note)
+}
+screen Home() { Box(Plain { name: "a" }) }
+"#;
+    let checked = drip_compiler::check(&[drip_compiler::Source {
+        name: "main",
+        text: bad,
+        plugin: false,
+    }]);
+    assert!(
+        checked.errors.iter().any(|e| e.code == "E073"),
+        "{:?}",
+        checked.errors
+    );
+}

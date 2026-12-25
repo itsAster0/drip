@@ -335,12 +335,6 @@ impl Reader<'_> {
         self.join();
         let value = self.value()?;
         let restart = if self.kind() == Kind::For {
-            if saved.is_some() {
-                self.error(
-                    "A `saved` value can't start again with `for`",
-                    "use `state`, or leave out the `for`",
-                );
-            }
             self.bump();
             Some(self.value()?)
         } else {

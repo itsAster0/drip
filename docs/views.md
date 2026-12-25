@@ -658,7 +658,3 @@ the last one, the app is left.
 - **The engine keeps the view of a screen, not the function that `go` got.** Functions are numbered in each version, so an old one can't be
   called in a new one. When old code still opens a screen, that function runs in its own version, and the new version draws the view.
 - A button does nothing between a new version and the next frame, because its function is an old one.
-
-## What is still missing
-
-- **Views:** `saved` in a view with a type to fill in, and `saved .. for`.

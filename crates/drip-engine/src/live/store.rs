@@ -607,16 +607,38 @@ impl Store {
         self.touched.push(Touch { cell, by });
     }
 
+    /// Whether a `saved` state with this name is open in this scope.
+    pub fn has_saved(&self, scope: u64, name: &str) -> bool {
+        let bytes = name.as_bytes();
+        self.open
+            .iter()
+            .any(|(&(s, _), open)| s == scope && &*open.known.name == bytes)
+    }
+
+    /// Whether drawing left a reset or adoption of `saved .. for` to write.
+    pub fn has_touched(&self) -> bool {
+        !self.touched.is_empty()
+    }
+
     /// The same while drawing. A view only gives what is `saved` in it a first value, and that isn't written: a later release can begin
-    /// with something else.
+    /// with something else. When `saved .. for` resets or adopts one that was already saved, that change stays.
     pub fn begins(&mut self, cell: Cell) {
-        if self.touched.last().is_some_and(|it| it.cell == cell) {
-            self.touched.pop();
-        }
-        if let Cell::State { scope, value } = cell
-            && self.open.contains_key(&(scope, value))
-        {
-            self.begun.push((scope, value));
+        let keep = match cell {
+            Cell::State { scope, value } => self
+                .open
+                .get(&(scope, value))
+                .is_some_and(|open| open.set || self.saved.get(&open.key).is_some()),
+            Cell::Field { .. } => true,
+        };
+        if !keep {
+            if self.touched.last().is_some_and(|it| it.cell == cell) {
+                self.touched.pop();
+            }
+            if let Cell::State { scope, value } = cell
+                && self.open.contains_key(&(scope, value))
+            {
+                self.begun.push((scope, value));
+            }
         }
     }
 

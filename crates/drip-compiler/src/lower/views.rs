@@ -385,12 +385,21 @@ impl<'t> Lower<'t> {
 
     /// Tells the engine that this view belongs here. It draws it later, or not at all when nothing in it changed.
     fn view_told(&mut self, id: Id, function: &'t Function, call: &'t Call, site: Slot) {
-        let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
+        let of: Rc<[Type]> = call.of.iter().map(|ty| self.view_type(id, ty)).collect();
         let types = self.input_types(id, &function.inputs, &of);
         let given = self.given(id, &function.inputs, &call.inputs, &types, &of);
         let (starts, name) = self.view_start(id, &of);
         let from = std::iter::once(site).chain(given.concat()).collect();
         self.tell(name, from, starts);
+    }
+
+    /// A view that holds `saved` values, or calls one with a type of its own, keeps its exact types (`date` vs `int`).
+    fn view_type(&self, id: Id, ty: &Type) -> Type {
+        if self.app.exact.contains(&id) {
+            self.filled(ty)
+        } else {
+            self.ty(ty)
+        }
     }
 
     /// A part that the engine draws.
@@ -862,7 +871,7 @@ impl<'t> Lower<'t> {
         let Some(function) = drawn(self.app, id) else {
             unreachable!("only a screen is opened");
         };
-        let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
+        let of: Rc<[Type]> = call.of.iter().map(|ty| self.view_type(id, ty)).collect();
         let types = self.input_types(id, &function.inputs, &of);
         let given = self.given(id, &function.inputs, &call.inputs, &types, &of);
         self.screen_of(id, &of, given.concat())
@@ -1025,21 +1034,28 @@ impl<'t> Lower<'t> {
         state.then(|| Hidden::View(self.own_kind(), local, Keeps::Value))
     }
 
+    /// Where this view (for its concrete types) keeps its `saved` values.
+    fn view_in_views(&self) -> Option<&'t InView> {
+        self.app
+            .in_views
+            .get(&(self.f.code.owner, self.f.code.of.clone()))
+    }
+
     /// The declaration behind a `saved` of a view.
     fn saved_state(&self, local: LocalId) -> Option<Id> {
         if self.f.code.locals.get(local)?.kind != LocalKind::State {
             return None;
         }
-        let place = self.app.in_views.get(&self.f.code.owner)?;
+        let place = self.view_in_views()?;
         place.states.get(&local).copied()
     }
 
     /// The record that holds a `saved` of a view, and where its value is in there.
     pub(super) fn saved_record(&mut self, local: LocalId) -> Option<(Slot, Vec<u16>)> {
         let state = self.saved_state(local)?;
-        let place = self.app.in_views[&self.f.code.owner].place;
+        let place = self.view_in_views()?.place;
         let around = self.f.code.scope.map(|(_, slot)| slot);
-        let own = Hidden::View(self.f.code.owner, 0, Keeps::Place(place));
+        let own = Hidden::View(self.own_kind(), 0, Keeps::Place(place));
         let scope = self.state_in(&own, around)[1];
         let kept = self.state_in(&Hidden::Own(state), Some(scope));
         let ty = self.kept_record(state);
@@ -1067,11 +1083,11 @@ impl<'t> Lower<'t> {
     }
 
     /// `saved filter = Filter.All`, which has its first value until the phone or an event gives it another one. That it begins isn't
-    /// written to the phone, so a later release can begin with something else.
-    fn view_saved(&mut self, local: LocalId, value: &'t Expr) {
+    /// written to the phone, so a later release can begin with something else. With `for`, it starts again when that value changes.
+    fn view_saved(&mut self, local: LocalId, value: &'t Expr, restart: Option<&'t Expr>) {
         let state = self.saved_state(local).expect("the checker made one");
         let app = self.app;
-        let view = &app.in_views[&self.f.code.owner];
+        let view = self.view_in_views().expect("the checker made one");
         let kind = self.types.scope(view.place);
         let DeclKind::Scope { inputs, within } = &app.decls[view.place].kind else {
             unreachable!("it was made as one");
@@ -1095,7 +1111,7 @@ impl<'t> Lower<'t> {
         let scope = self.fresh(What::Place(kind), ty, from);
         let around = self.f.code.scope.map(|(_, slot)| slot);
         let yes = self.bool(true);
-        let place = Hidden::View(self.f.code.owner, 0, Keeps::Place(view.place));
+        let place = Hidden::View(self.own_kind(), 0, Keeps::Place(view.place));
         self.write_state(&place, around, vec![yes, scope]);
 
         let state = Hidden::Own(state);
@@ -1105,18 +1121,98 @@ impl<'t> Lower<'t> {
         };
         let record = self.kept_record(id);
         let maybe = Type::Maybe(record.clone().into());
-        let (done, begin) = (self.block(), self.block());
-        self.is_there(&kept, &maybe, done, begin);
+        let Some(restart) = restart else {
+            let (done, begin) = (self.block(), self.block());
+            self.is_there(&kept, &maybe, done, begin);
+            self.begin(begin);
+            let ty = self.ty(&self.f.code.locals[local].ty);
+            let slots = self.expr_as(value, &ty);
+            let Type::Named(id, of) = &record else {
+                unreachable!("it's a record");
+            };
+            let row = self.types.row(*id, of);
+            self.report_type();
+            let raw = self.raw(Raw::Record(row.record));
+            let new = self.fresh(What::New(row.fields[0].1.clone()), raw, slots);
+            let new = self.adapt(vec![new], &record, &maybe);
+            self.write_state(&state, Some(scope), new);
+            self.jump(done);
+            self.begin(done);
+            return;
+        };
+
+        // `saved x = first for y`: kept in `InViewFor<T, K> { value: T, last: InView<K>? }`.
+        let (for_ty_raw, key_field) = view.restart[&local].clone();
+        let for_ty = self.types.stored(&for_ty_raw);
+        let new_key = match key_field {
+            Some(field) => {
+                let raw_ty = self.ty(&restart.ty);
+                let slots = self.expr(restart);
+                let Type::Named(rec_id, rec_of) = self.types.core(&raw_ty).clone() else {
+                    unreachable!("checked as a record with a key");
+                };
+                let row = self.types.row(rec_id, &rec_of);
+                let types = self.slots(&for_ty);
+                self.fields(slots[0], &row.fields[field].1.clone(), &types)
+            }
+            None => self.expr_as(restart, &for_ty),
+        };
+        let Type::Named(rec_id, rec_of) = &record else {
+            unreachable!("it's `InViewFor`");
+        };
+        let rec_row = self.types.row(*rec_id, rec_of);
+        let value_fields = rec_row.fields[0].1.clone();
+        let last_fields = rec_row.fields[1].1.clone();
+        let rec_record = rec_row.record;
+        let in_view_id = self.names["InView"][0];
+        let in_view_k = Type::named(in_view_id, std::slice::from_ref(&for_ty));
+        let last_maybe = Type::Maybe(in_view_k.clone().into());
+        let kv_row = self.types.row(in_view_id, &[for_ty.clone()].into());
+        let kv_fields = kv_row.fields[0].1.clone();
+        let kv_record = kv_row.record;
+        self.report_type();
+
+        let (has_rec, begin, done) = (self.block(), self.block(), self.block());
+        let rec = self.is_there(&kept, &maybe, has_rec, begin);
+
+        self.begin(has_rec);
+        let last_types = self.slots(&last_maybe);
+        let last_opt = self.fields(rec[0], &last_fields, &last_types);
+        let (has_last, adopt) = (self.block(), self.block());
+        let last_rec = self.is_there(&last_opt, &last_maybe, has_last, adopt);
+
+        // An older release had `InView` without `for`, so `last` defaulted to `nil`: keep `value` and note `new_key`.
+        self.begin(adopt);
+        let kv_raw = self.raw(Raw::Record(kv_record));
+        let kv = self.fresh(What::New(kv_fields.clone()), kv_raw, new_key.clone());
+        let kv_opt = self.adapt(vec![kv], &in_view_k, &last_maybe);
+        for (slot, at) in kv_opt.into_iter().zip(&last_fields) {
+            self.step(What::Set(*at), None, vec![rec[0], slot]);
+        }
+        self.jump(done);
+
+        self.begin(has_last);
+        let key_types = self.slots(&for_ty);
+        let old_key = self.fields(last_rec[0], &kv_fields, &key_types);
+        let same = self.same(&new_key, &for_ty, &old_key, &for_ty);
+        self.end(End::If {
+            test: same,
+            yes: done,
+            no: begin,
+        });
+
         self.begin(begin);
         let ty = self.ty(&self.f.code.locals[local].ty);
         let slots = self.expr_as(value, &ty);
-        let Type::Named(id, of) = &record else {
-            unreachable!("it's a record");
-        };
-        let row = self.types.row(*id, of);
-        self.report_type();
-        let raw = self.raw(Raw::Record(row.record));
-        let new = self.fresh(What::New(row.fields[0].1.clone()), raw, slots);
+        let kv_raw = self.raw(Raw::Record(kv_record));
+        let kv = self.fresh(What::New(kv_fields), kv_raw, new_key);
+        let kv_opt = self.adapt(vec![kv], &in_view_k, &last_maybe);
+        let mut all_fields = value_fields;
+        all_fields.extend(&last_fields);
+        let mut all_slots = slots;
+        all_slots.extend(kv_opt);
+        let rec_raw = self.raw(Raw::Record(rec_record));
+        let new = self.fresh(What::New(all_fields), rec_raw, all_slots);
         let new = self.adapt(vec![new], &record, &maybe);
         self.write_state(&state, Some(scope), new);
         self.jump(done);
@@ -1163,22 +1259,8 @@ impl<'t> Lower<'t> {
         if !self.f.view || !self.f.loops.is_empty() {
             return self.own_mistake(span, "state in a row or a loop");
         }
-        if saved && let Some(restart) = restart {
-            return self.cannot(
-                restart.span,
-                "A `saved` in a view can't start again yet",
-                "leave out the `for`, or keep the value in a `state`",
-            );
-        }
-        if saved && !self.f.code.of.is_empty() {
-            return self.cannot(
-                span,
-                "`saved` in a view for any type can't run yet",
-                "keep it in the view that draws this one, and pass it in",
-            );
-        }
         if saved {
-            return self.view_saved(local, value);
+            return self.view_saved(local, value, restart);
         }
         let scope = self.f.code.scope.map(|(_, slot)| slot);
         let own = self.own_kind();

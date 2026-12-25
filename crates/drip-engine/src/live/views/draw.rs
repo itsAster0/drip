@@ -305,6 +305,16 @@ impl<I: Interpreter + Draws> Live<I> {
         if std::mem::take(&mut self.views.left) {
             self.tidy(out);
         }
+        if self.store.as_ref().is_some_and(|store| store.has_touched()) {
+            let (sources, tasks) = (&self.sources, &self.tasks);
+            let waits = |event| tasks.iter().any(|t| t.event() == event);
+            let now = sources.now;
+            if let Some(store) = &mut self.store
+                && let Err(error) = store.write(&self.vm, |store| sources.shown(store), waits, now)
+            {
+                out.say(Out::NotSaved(error));
+            }
+        }
         bytes
     }
 

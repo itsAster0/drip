@@ -438,8 +438,10 @@ impl<'a> Reader<'a> {
 
     fn is_named(&self, old: &[u8], new: &str) -> Option<()> {
         // Those of the language have no dot, and stay what they are.
+        // Adding or removing `for` on a `saved` in a view swaps between `InView` and `InViewFor` while keeping `value`.
+        let view_wrap = matches!((old, new), (b"InView", "InViewFor") | (b"InViewFor", "InView"));
         let own = !self.names && old.contains(&b'.') && new.contains('.');
-        (own || old == new.as_bytes()).then_some(())
+        (view_wrap || own || old == new.as_bytes()).then_some(())
     }
 
     /// The functions for fields that the file may not have.

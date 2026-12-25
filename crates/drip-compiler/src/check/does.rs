@@ -736,6 +736,9 @@ impl<'t> Scan<'_, '_, 't> {
                 return;
             }
         }
+        if !call.of.is_empty() && self.c.is_kept_alone_for(id, &call.of) {
+            self.step(Some(Act::Save), None, span, place);
+        }
         self.step(None, Some(id), span, place);
         if call.scope.is_none() && !matches!(c.nodes[id], Node::Screen(_)) {
             self.need(Need::Of(id), span);
@@ -1401,12 +1404,13 @@ impl Checker<'_> {
     }
 
     fn saved_in_rows(&mut self) {
-        for (id, file, span) in std::mem::take(&mut self.rows) {
-            if !self.does(id, Act::Save) {
+        for (id, of, file, span) in std::mem::take(&mut self.rows) {
+            let direct = !of.is_empty() && self.is_kept_alone_for(id, &of);
+            if !direct && !self.does(id, Act::Save) {
                 continue;
             }
             let name = self.decls[id].name.clone();
-            let notes = self.way_to(id, Act::Save);
+            let notes = if direct { vec![] } else { self.way_to(id, Act::Save) };
             self.error_in(
                 file,
                 "E073",

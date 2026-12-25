@@ -95,8 +95,8 @@ pub struct App {
     pub(crate) exact: HashSet<Id>,
     /// What the build found out about each `let` of a file. Filled in by [`crate::check_and_make`].
     pub(crate) lets: HashMap<Id, Worked>,
-    /// Where each screen and view keeps what is `saved` in it.
-    pub(crate) in_views: HashMap<Id, InView>,
+    /// Where each screen and view keeps what is `saved` in it. Views for any type have one entry per concrete set of types.
+    pub(crate) in_views: HashMap<(Id, Rc<[Type]>), InView>,
 }
 
 /// A `saved` in a view is one of the file, in a scope whose key is what tells this view apart.
@@ -106,6 +106,8 @@ pub(crate) struct InView {
     pub keys: Vec<KeyPart>,
     /// The declaration of each, by its name in the view.
     pub states: HashMap<LocalId, Id>,
+    /// For a `saved .. for`: the saved key type and, when the `for` value is a record with a `key`, that field.
+    pub restart: HashMap<LocalId, (Type, Option<usize>)>,
 }
 
 /// An input that tells a view apart, or the `key` of the record in it.
