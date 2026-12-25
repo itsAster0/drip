@@ -241,6 +241,39 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), events.filter { it.startsWith("tap") })
     },
 
+    // Nothing before Android 15 can be told, and the emulator has 60 Hz: this is what Drip asks for, and not what a phone does.
+    "a page tells Android how fast it goes, less at the end of a fling and nothing at rest" to {
+        if (Build.VERSION.SDK_INT >= 35) {
+            show { list().let { scroll(1, false, 1000, 200_000) } }
+            val told = ArrayList<Float>()
+            var frames = 0
+            main {
+                val page = find(1)!!
+                page.viewTreeObserver.addOnDrawListener {
+                    frames++
+                    page.frameContentVelocity.let { if (it > 0) told += it }
+                }
+            }
+            down(200, 1300)
+            move(200, 1300, 200, 700, 8, rest = false)
+            val finger = main { told.size }
+            check(finger > 0) { "a finger told nothing" }
+            up(200, 700)
+            until("the fling") { told.size > finger + 5 }
+            var last = -1
+            until("the end") { (find(1)!!.scrollY == last).also { last = find(1)!!.scrollY } }
+            settle()
+            val speeds = main { told.drop(finger) }
+            val unit = main { activity.resources.displayMetrics.density }
+            // Android gives the most above 300 units in a second, and 60 Hz below 125.
+            check(speeds.max() > 300 * unit && speeds.last() < 125 * unit) { "$speeds" }
+            val before = main { told.size to frames }
+            main { find(1)!!.invalidate() }
+            until("another frame") { frames > before.second }
+            same(before.first, main { told.size }, "a page at rest")
+        }
+    },
+
     "scroll_by during a fling moves nothing that can be seen" to {
         show {
             make(1, Writer.SCROLL).put(0, 1, 0).place(1, 0, 400, 1000, 1000).hears(1, 16).scroll(1, false, 1000, 100_000)

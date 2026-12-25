@@ -34,7 +34,9 @@ Snapdragon 695, Android 14 and 90 Hz, and its battery saver was on. These two ra
 - **Scripts take about twice as long on the older phone,** and a search nearly three times. The tablet is between them.
 - **Opening** counts from making the engine to the first frame. Android's own start isn't in it. The first run on the older phone was much slower than the second, and
   nobody has looked for the reason. On the tablet only the first time of some examples was.
-- **The fast phone showed 90 Hz and not 120.** Drip never asks for a rate. At 120 Hz a frame has 8.3 ms, so the median fits, but there is less room.
+- **The fast phone showed 90 Hz and not 120.** Drip didn't tell Android how fast a page goes, and [now it does](screen.md#how-many-frames-in-a-second). The
+  flings of this test also come from the app itself, so Android sees no finger and doesn't give more frames for one, as it does for a real one. The phone
+  has to be measured again. At 120 Hz a frame has 8.3 ms, so the median fits, but there is less room.
 - The interpreter in that version was still built to be small. [Since then](#the-interpreter-in-the-library-for-phones) it's built to be fast.
 - A phone for the lowest price, with 2 or 3 GB of memory, hasn't been measured.
 
