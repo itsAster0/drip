@@ -283,7 +283,8 @@ impl Heap {
                 both.map(|(&k, &v)| size(k, key) + size(v, item)).sum()
             }
             Type::Record(record) => (self.fields(record, at).map(|(it, ty)| size(it, ty))).sum(),
-            Type::Int | Type::Num | Type::Bool | Type::Scope(_) => 0,
+            // Of a function only counts outside that there is one.
+            Type::Int | Type::Num | Type::Bool | Type::Scope(_) | Type::Func(_) => 0,
         }
     }
 

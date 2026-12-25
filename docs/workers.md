@@ -20,6 +20,8 @@ fn load() -> nil! {
   state, effects, the clock, random numbers, the language of the phone, navigation, another worker and `else undo`: the event is on the other
   thread. It may change its own records.
 - **What goes there and comes back is a copy.** So only what [`saved`](saved.md) could keep is allowed, and `back == sent` is false for a record.
+- **A function never goes there or back**, also not inside of a list or record: it leads to what it took along, which belongs to its thread. The body may have
+  functions of its own. The build refuses one that uses state if it's kept in a value that the body may get to, such as a `let` of a file.
 - **`private` stays private** on both sides. The body can't log it, and what comes from it is private at the call.
 - `worker fn` can't be `in` a scope. A call from inside of one ends with it.
 - In a test, `answer(parse, ..)` stands in for it, and without that it really runs.
@@ -101,6 +103,7 @@ memory and too many calls depend on what else ran on the phone, so of these the 
 | Two threads share something | Nothing in the pool is `unsafe`. Its tests also run in Miri. `record_isolation_json_decode_and_together` changes both copies |
 | Something private gets out | `privacy_is_preserved_across_worker_border`, `workers_replay_without_payload_and_log_once` |
 | Something that isn't pure is accepted | `body_must_be_pure_and_call_site_may_pause`, `what_a_worker_changes_in_a_let_is_gone_with_the_call` |
+| A function crosses over, or uses state there | `a_function_never_goes_to_another_thread`, `a_worker_has_functions_of_its_own` |
 | A rest in the middle breaks a value | `two_tasks_take_turns_in_pieces`, and random programs in pieces in `drip-vm`, `drip-fuzz` and `drip-compiler` |
 | It never ends, or nobody waits any more | `a_long_instruction_doesnt_hold_up_a_cancel`, `cancelled_infinite_loop_stops_quickly_and_worker_stays_reusable` |
 | Too many, or too large | `too_many_and_too_much_are_bugs`, `a_result_that_is_too_large_outside_is_a_bug`, `worker_shared_budget_reached_by_two_workers_at_once` |

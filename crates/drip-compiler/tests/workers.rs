@@ -70,6 +70,143 @@ fn run_tests(code: &str, extras: &[(&str, &str, bool)]) -> Vec<(String, Outcome)
     out
 }
 
+/// A function that is a value leads to code and to what it took along, and both belong to the thread that made it.
+#[test]
+fn a_function_never_goes_to_another_thread() {
+    let hidden = [
+        "worker fn bad(all: [() -> int]) -> int { all.len }",
+        "worker fn bad(all: [text: (int) -> int]) -> int { all.len }",
+        "worker fn bad(f: (() -> int)?) -> int { 1 }",
+        "worker fn bad(n: int) -> [() -> int] { [() => n] }",
+        "worker fn bad(n: int) -> (() -> int)? { nil }",
+        "type Job { run: () -> int }\nworker fn bad(job: Job) -> int { 1 }",
+        "type Job { run: () -> int }\nworker fn bad(n: int) -> [Job] { [Job { run: () => n }] }",
+        "enum Job { None, Run(does: () -> int) }\nworker fn bad(job: Job) -> int { 1 }",
+        "type Box<T> { it: T }\nworker fn bad(box: Box<() -> int>) -> int { 1 }",
+        "enum Bad { Later(does: () -> int) }\nworker fn bad(n: int) -> int!Bad { n }",
+        "type Job { run: () -> int }\ntype Deep { all: [text: [Job]] }\nworker fn bad(deep: Deep) -> int { 1 }",
+    ];
+    for case in hidden {
+        let (app, codes, shown) = check_codes(case, &[]);
+        assert!(app.is_none(), "should fail: {case}\n{shown}");
+        assert!(
+            codes.iter().any(|it| it == "E074"),
+            "{case}: {codes:?}\n{shown}"
+        );
+    }
+    // `T: Save` is filled in where it's called.
+    let calls = [
+        "worker fn echo<T: Save>(x: T) -> int { 1 }\nfn main() { let n = echo(() => 1) }",
+        "type Job { run: () -> int }\nworker fn echo<T: Save>(x: T) -> int { 1 }\nfn main() { let n = echo([Job { run: () => 1 }]) }",
+    ];
+    for case in calls {
+        let (app, _, shown) = check_codes(case, &[]);
+        assert!(app.is_none(), "should fail: {case}\n{shown}");
+    }
+}
+
+/// Inside of a worker a function is as good a value as any other, as long as it only works something out.
+#[test]
+fn a_worker_has_functions_of_its_own() {
+    let outcomes = run_tests(
+        r#"
+        type Step { name: text, run: (int) -> int }
+
+        let steps = [Step { name: "add", run: it => it + 1 }, Step { name: "double", run: it => it * 2 }]
+
+        fn twice(run: (int) -> int) -> (int) -> int { it => run(run(it)) }
+
+        worker fn all(n: int, by: int) -> [int] {
+          var runs: [(int) -> int] = []
+          for i in 0..n { runs.push(it => it * by + i) }
+          var out: [int] = []
+          for run in runs { out.push(twice(run)(1)) }
+          for step in steps { out.push(step.run(n)) }
+          return out
+        }
+
+        // It rests many times in the middle of this, and cleanup runs, while the functions hold their lists.
+        worker fn long(n: int) -> int {
+          var runs: [() -> int] = []
+          for i in 0..100 {
+            let mine = [i, i + 1]
+            runs.push(() => mine[0] + mine[1])
+          }
+          var sum = 0
+          for i in 0..n {
+            let gone = ["{i}"]
+            sum += runs[i % 100]() + gone.len
+          }
+          return sum
+        }
+
+        test "taken along" {
+          check(all(2, 3) == [9, 13, 3, 4])
+          check(all(2, 3) == [9, 13, 3, 4])
+        }
+        test "at rest" { check(long(400000) == 40400000) }
+        "#,
+        &[],
+    );
+    assert_eq!(outcomes.len(), 2);
+    for (name, outcome) in outcomes {
+        let bug = match outcome {
+            Outcome::Gave(_) => continue,
+            Outcome::Bug(failure) => failure.to_string(),
+            _ => "it stopped".into(),
+        };
+        panic!("{name}: {bug}");
+    }
+
+    // One that uses state isn't allowed, also when only a value leads to it.
+    let state = "state n = 0\n";
+    let cases = [
+        (
+            "E055",
+            "worker fn bad() -> int {\n  let f = () => { n += 1 }\n  f()\n  return 1\n}",
+        ),
+        (
+            "E053",
+            "fn bump() { n += 1 }\nlet runs = [bump]\nworker fn bad() -> int {\n  runs[0]()\n  return 1\n}",
+        ),
+        (
+            "E055",
+            "worker fn bad() -> int {\n  let all = [() => n]\n  return all[0]()\n}",
+        ),
+        (
+            "E055",
+            "let read = () => n\nworker fn bad() -> int { read() }",
+        ),
+        (
+            "E055",
+            "fn get() -> int { n }\nlet all = [get]\nlet more = all\nworker fn bad() -> int { more[0]() }",
+        ),
+        (
+            "E055",
+            "fn make() -> () -> int { () => n }\nworker fn bad() -> int { make()() }",
+        ),
+        (
+            "E055",
+            "fn make() -> () -> int { () => n }\nlet read = make()\nfn call() -> int { read() }\nworker fn bad() -> int { call() }",
+        ),
+        (
+            "E053",
+            "let go = () => { back() }\nworker fn bad() -> int {\n  go()\n  return 1\n}",
+        ),
+    ];
+    for (code, case) in cases {
+        let (app, codes, shown) = check_codes(&format!("{state}{case}"), &[]);
+        assert!(app.is_none(), "should fail: {case}\n{shown}");
+        assert_eq!(codes, [code], "{shown}");
+    }
+    // Without a worker each of these is fine, and so is one that the worker never gets to.
+    let (app, _, shown) = check_codes(
+        "state n = 0\nlet read = () => n\nlet more = () => 1\nworker fn good() -> int { more() }\nfn main() { log(\"{read() + good()}\") }",
+        &[],
+    );
+    assert!(app.is_some(), "{shown}");
+}
+
 #[test]
 fn syntax_formatting_and_contextual_keyword() {
     let code = r#"let worker = 1

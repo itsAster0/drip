@@ -1091,11 +1091,26 @@ impl Checker<'_> {
                         step.to,
                         step.place,
                         act,
+                        None,
                     ));
                 }
             }
         }
-        for (file, span, name, to, place, act) in found {
+        // One error for a place is enough.
+        let mut told = found.iter().map(|it| (it.0, it.1)).collect();
+        for (step, act, worker) in self.kept_for_workers(&keeps, &mut told) {
+            let name = step.name.clone();
+            found.push((
+                step.file,
+                step.span,
+                name,
+                step.to,
+                Place::Worker,
+                act,
+                Some(worker),
+            ));
+        }
+        for (file, span, name, to, place, act, worker) in found {
             let code = match (place, act) {
                 (Place::Draw, Act::Pause) => "E050",
                 (Place::Draw, _) => "E052",
@@ -1118,10 +1133,60 @@ impl Checker<'_> {
                 Act::Change if to.is_none() => format!("`{name}` can't change {}", place.shown()),
                 _ => format!("`{name}` {does}, so it can't be used {}", place.shown()),
             };
-            let notes = to.map_or(vec![], |to| self.way_to(to, act));
+            let mut notes = to.map_or(vec![], |to| self.way_to(to, act));
+            if let Some(worker) = worker {
+                let name = &self.decls[worker].name;
+                notes.push(Note {
+                    file: self.decls[worker].file,
+                    span: self.decls[worker].span,
+                    message: format!("`{name}` may call the function that this is in"),
+                });
+            }
             self.error_in(file, code, span, message, place.fix(act))
                 .notes = notes;
         }
+    }
+
+    /// A function that is kept in a value may use state, since it's called while drawing or in an event. A worker gets to it through what it
+    /// calls and each `let` of a file, and nobody knows which one it calls. So all of them have to be as good as the worker itself.
+    fn kept_for_workers(
+        &self,
+        keeps: &HashSet<(Id, usize)>,
+        told: &mut HashSet<(usize, Span)>,
+    ) -> Vec<(&Step, Act, Id)> {
+        let is_worker =
+            |&id: &Id| matches!(self.nodes[id], Node::Fn(it) if it.kind == FnKind::Worker);
+        let mut found = vec![];
+        for worker in (0..self.decls.len()).filter(is_worker) {
+            let (mut seen, mut left) = (HashSet::from([worker]), vec![worker]);
+            while let Some(id) = left.pop() {
+                let unit = &self.acts.units[id];
+                for step in unit.steps.iter().filter(|it| it.place != Place::Build) {
+                    let value = (step.state).filter(|&it| matches!(self.nodes[it], Node::Let(_)));
+                    let next = step.to.into_iter().chain(value);
+                    left.extend(next.filter(|&it| seen.insert(it)));
+                    let is_kept = match step.place {
+                        Place::Kept => true,
+                        Place::IfKept(id, at) => keeps.contains(&(id, at)),
+                        _ => false,
+                    };
+                    if !is_kept || unit.file == self.language {
+                        continue;
+                    }
+                    let act = ACTS.into_iter().find(|&act| {
+                        let has =
+                            step.act == Some(act) || step.to.is_some_and(|to| self.does(to, act));
+                        has && Place::Worker.forbids(act)
+                    });
+                    if let Some(act) = act
+                        && told.insert((step.file, step.span))
+                    {
+                        found.push((step, act, worker));
+                    }
+                }
+            }
+        }
+        found
     }
 
     /// The calls from a function to the nearest place that pauses or changes state.
