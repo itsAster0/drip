@@ -134,6 +134,10 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 ))
                 "/vtop/renews" -> Reply(200, headers = listOf("Set-Cookie: JSESSIONID=c; Path=/vtop", "Set-Cookie: SERVER=; Domain=example.com; Path=/; Max-Age=0"))
                 "/vtop/short" -> Reply(200, headers = listOf("Set-Cookie: short=1; Max-Age=1; Path=/"))
+                "/suffix" -> Reply(200, headers = listOf(
+                    "Set-Cookie: bad=1; Domain=ac.in", "Set-Cookie: bad2=1; Domain=co.uk", "Set-Cookie: bad3=1; Domain=github.io",
+                    "Set-Cookie: ok=1; Domain=vitap.ac.in",
+                ))
                 else -> Reply(200)
             }
         }
@@ -163,6 +167,12 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         fun given(value: String) = hears("https://a.example.com/", "a.example.com\t/\tfalse\tfalse\t0\ta\t$value")
         same("a=b", given("b\rX: y\r\nnonsense"), "the rest isn't from here")
         same("", given("b\u0000X: y"), "what no header can have")
+        // Multi-label public suffixes never get wide cookies.
+        val vitap = get("https://vtop.vitap.ac.in/suffix", "")
+        same("ok=1", hears("https://login.vitap.ac.in/", vitap), "same university")
+        same("", hears("https://other.ac.in/", vitap), "not all of ac.in")
+        same("", hears("https://other.ac.in/", "ac.in\t/\ttrue\tfalse\t0\tbad\t1"), "stored public suffix")
+        same("", hears("https://other.github.io/", get("https://a.github.io/suffix", "")), "not all of github.io")
     },
 
     "http_android closes the connection of a call that nobody waits for" to {
