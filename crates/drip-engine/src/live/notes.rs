@@ -17,7 +17,7 @@ const NOBODY: u64 = 0;
 
 /// What a write did.
 #[derive(Clone, Copy, PartialEq)]
-enum Did {
+pub enum Did {
     Set,
     AddInt,
     AddNum,
@@ -28,7 +28,7 @@ struct Note {
     /// Nothing goes back to it any more. It only stands here until its task ends, or until its place is used again.
     gone: bool,
     did: Did,
-    /// Whether the cell is a field, with its row and column, or a state, with its scope and value. A `Cell` with its case would take more room.
+    /// The cell, as in [`Key`]. A `Cell` with its case would take more room.
     is_field: bool,
     place: u32,
     of: u64,
@@ -58,28 +58,42 @@ impl Note {
         }
     }
 
-    fn more(&self) -> Option<More> {
-        match self.did {
-            Did::Set => None,
-            Did::AddInt => Some(More::Int(self.more.cast_signed())),
-            Did::AddNum => Some(More::Num(f64::from_bits(self.more))),
+    fn key(&self) -> Key {
+        Key {
+            is_field: self.is_field,
+            place: self.place,
+            of: self.of,
         }
     }
 
+    fn more(&self) -> Option<More> {
+        whole(self.did, self.more)
+    }
+
     /// Another write comes right after this one, and both are one from now on.
-    fn then(&mut self, more: Option<More>) {
-        if self.did != Did::Set {
-            let both = self.more().zip(more).map(|(first, then)| first.and(then));
-            (self.did, self.more) = parts(both);
+    fn then(&mut self, did: Did, more: u64) {
+        if did == Did::Set {
+            self.did = Did::Set;
+        } else if let (Some(first), Some(then)) = (self.more(), whole(did, more)) {
+            self.more = parts(Some(first.and(then))).1;
         }
     }
 }
 
-fn parts(more: Option<More>) -> (Did, u64) {
+/// How a note keeps it.
+pub fn parts(more: Option<More>) -> (Did, u64) {
     match more {
         None => (Did::Set, 0),
         Some(More::Int(n)) => (Did::AddInt, n.cast_unsigned()),
         Some(More::Num(x)) => (Did::AddNum, x.to_bits()),
+    }
+}
+
+fn whole(did: Did, more: u64) -> Option<More> {
+    match did {
+        Did::Set => None,
+        Did::AddInt => Some(More::Int(more.cast_signed())),
+        Did::AddNum => Some(More::Num(f64::from_bits(more))),
     }
 }
 
@@ -112,6 +126,10 @@ impl Notes {
     }
 
     /// The task is about to change this cell, which holds `old`, or to add `more` to it. Says whether that is the first time in this part.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each fits into a register, and every change comes here"
+    )]
     pub fn add(
         &mut self,
         last: &mut Last,
@@ -119,41 +137,47 @@ impl Notes {
         part: u32,
         cell: Cell,
         old: u64,
-        more: Option<More>,
+        did: Did,
+        more: u64,
     ) -> bool {
-        let at = if self.free == NONE {
-            self.all.len() as u32
-        } else {
-            self.free
+        let at = |all: &[Note], free: u32| match free {
+            NONE => all.len() as u32,
+            free => free,
         };
-        let older = match self.newest.entry(Key(cell)) {
+        let key = Key::of(cell);
+        // A loop that writes the same cell again and again is answered by the task's own newest note.
+        if last.0 != NONE {
+            let note = &mut self.all[last.0 as usize];
+            if note.key() == key && note.part == part && note.newer == NONE && !note.gone {
+                debug_assert_eq!(note.task, task);
+                note.then(did, more);
+                return false;
+            }
+        }
+        let older = match self.newest.entry(key) {
             Entry::Occupied(mut newest) => {
                 let note = &mut self.all[*newest.get() as usize];
                 if note.task == task && note.part == part {
-                    note.then(more);
+                    note.then(did, more);
                     return false;
                 }
-                newest.insert(at)
+                newest.insert(at(&self.all, self.free))
             }
             Entry::Vacant(place) => {
-                place.insert(at);
+                place.insert(at(&self.all, self.free));
                 NONE
             }
         };
+        let at = at(&self.all, self.free);
         if older != NONE {
             self.all[older as usize].newer = at;
         }
-        let (is_field, of, place) = match cell {
-            Cell::Field { column, row } => (true, row.into(), column),
-            Cell::State { scope, value } => (false, scope, value),
-        };
-        let (did, more) = parts(more);
         let note = Note {
             gone: false,
             did,
-            is_field,
-            place,
-            of,
+            is_field: key.is_field,
+            place: key.place,
+            of: key.of,
             task,
             part,
             old,
@@ -218,21 +242,35 @@ impl Notes {
     pub fn settle(&mut self, last: Last) {
         let mut at = last.0;
         while at != NONE {
-            let note = self.all[at as usize];
+            let note = &self.all[at as usize];
+            let before = note.before;
             if note.gone {
                 self.release(at);
-            } else if note.did == Did::Set || note.older == NONE {
-                self.drop_from(note.older);
-                self.all[at as usize].older = NONE;
-                self.unlink(at);
+            } else if note.older == NONE && note.newer == NONE {
+                // Nearly always. Nobody else has changed the cell.
+                self.newest.remove(&note.key());
                 self.release(at);
-                self.join(note.newer);
             } else {
-                self.all[at as usize].task = NOBODY;
-                self.join(at);
-                self.join(note.newer);
+                self.settle_among(at);
             }
-            at = note.before;
+            at = before;
+        }
+    }
+
+    /// The same for one note that has others for its cell.
+    #[inline(never)]
+    fn settle_among(&mut self, at: u32) {
+        let note = self.all[at as usize];
+        if note.did == Did::Set || note.older == NONE {
+            self.drop_from(note.older);
+            self.all[at as usize].older = NONE;
+            self.unlink(at);
+            self.release(at);
+            self.join(note.newer);
+        } else {
+            self.all[at as usize].task = NOBODY;
+            self.join(at);
+            self.join(note.newer);
         }
     }
 
@@ -248,7 +286,7 @@ impl Notes {
             if older.task != NOBODY {
                 return;
             }
-            older.then(note.more());
+            older.then(note.did, note.more);
         }
         self.unlink(at);
         self.release(at);
@@ -271,7 +309,7 @@ impl Notes {
 
     /// Nothing goes back to what this cell held up to now.
     pub fn forget(&mut self, cell: Cell) {
-        if let Some(newest) = self.newest.remove(&Key(cell)) {
+        if let Some(newest) = self.newest.remove(&Key::of(cell)) {
             self.drop_from(newest);
         }
     }
@@ -311,9 +349,9 @@ impl Notes {
         if note.newer != NONE {
             self.all[note.newer as usize].older = note.older;
         } else if note.older != NONE {
-            self.newest.insert(Key(note.cell()), note.older);
+            self.newest.insert(note.key(), note.older);
         } else {
-            self.newest.remove(&Key(note.cell()));
+            self.newest.remove(&note.key());
         }
     }
 
@@ -325,17 +363,33 @@ impl Notes {
     }
 }
 
-#[derive(PartialEq, Eq)]
-struct Key(Cell);
+/// A cell without its case, so that comparing two of them asks nothing first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Key {
+    /// Whether it's a field, with its row and column, or a state, with its scope and value
+    is_field: bool,
+    place: u32,
+    of: u64,
+}
+
+impl Key {
+    fn of(cell: Cell) -> Self {
+        let (is_field, of, place) = match cell {
+            Cell::Field { column, row } => (true, row.into(), column),
+            Cell::State { scope, value } => (false, scope, value),
+        };
+        Key {
+            is_field,
+            place,
+            of,
+        }
+    }
+}
 
 impl Hash for Key {
     fn hash<H: Hasher>(&self, to: &mut H) {
-        match self.0 {
-            Cell::State { scope, value } => to.write_u64(!(scope ^ u64::from(value) << 32)),
-            Cell::Field { column, row } => {
-                to.write_u64(u64::from(column) << 32 | u64::from(row));
-            }
-        }
+        let both = self.of ^ u64::from(self.place) << 32;
+        to.write_u64(if self.is_field { both } else { !both });
     }
 }
 
@@ -412,7 +466,8 @@ mod tests {
                 What::Set(new) => (new, None),
                 What::Add(more) => (more.on(old), Some(more)),
             };
-            (self.notes).add(last, number, *part, CELLS[cell], old, more);
+            let (did, more) = parts(more);
+            (self.notes).add(last, number, *part, CELLS[cell], old, did, more);
             self.cells[cell] = new;
             self.log.push(Write {
                 by: Some((number, *part)),
@@ -553,10 +608,11 @@ mod tests {
     fn without(from: u64, adds: &[More], back: &[usize]) -> u64 {
         let (mut notes, mut value) = (Notes::new(), from);
         let mut tasks = vec![Last::NONE; adds.len()];
-        for (at, more) in adds.iter().enumerate() {
+        for (at, add) in adds.iter().enumerate() {
             let task = at as u64 + 1;
-            notes.add(&mut tasks[at], task, 0, COUNT, value, Some(*more));
-            value = more.on(value);
+            let (did, more) = parts(Some(*add));
+            notes.add(&mut tasks[at], task, 0, COUNT, value, did, more);
+            value = add.on(value);
         }
         for &at in back {
             notes.back(&mut tasks[at], 0, |_| {}, |_, now| value = now);
@@ -586,11 +642,11 @@ mod tests {
     fn many_that_ended_are_one_note() {
         let mut notes = Notes::new();
         let mut waits = Last::NONE;
-        let more = Some(More::Int(1));
-        notes.add(&mut waits, 1, 0, COUNT, 10, more);
+        let (did, more) = parts(Some(More::Int(1)));
+        notes.add(&mut waits, 1, 0, COUNT, 10, did, more);
         for n in 0..1000 {
             let mut last = Last::NONE;
-            notes.add(&mut last, 2 + n, 0, COUNT, 11 + n, more);
+            notes.add(&mut last, 2 + n, 0, COUNT, 11 + n, did, more);
             notes.settle(last);
         }
         assert_eq!(notes.all.len(), 3);
