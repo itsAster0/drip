@@ -257,7 +257,8 @@ impl Views {
                 continue;
             }
             let inside = self.dress_part(tree, v, at, worn);
-            if part.means == Means::List {
+            // A bad module can tell a list without its rows.
+            if part.means == Means::List && part.of != NONE {
                 self.lists[part.of as usize]
                     .as_mut()
                     .expect("its rows")

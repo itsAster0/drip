@@ -713,6 +713,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 self.redraw(out, tree, v, false);
             }
             self.views.dress_those_again(tree);
+            self.views.close_up();
             // A row can have a list of its own, which comes after this one.
             let mut at = 0;
             while at < self.views.lists.len() {
@@ -1419,6 +1420,9 @@ impl<I: Interpreter + Draws> Live<I> {
         rows.stays.clear();
         rows.stays
             .extend(stays.filter_map(|it| it.parse::<usize>().ok()));
+        // They are in order, unless the module is a bad one.
+        rows.stays.sort_unstable();
+        rows.stays.dedup();
         let other = !self.vm.alike(rows.function, function);
         if other {
             rows.function = function;
