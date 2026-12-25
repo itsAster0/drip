@@ -312,3 +312,27 @@ So they wait until a real script shows that it needs them. What can be felt now 
 **Fewer bytes for each number.** A module has 4 bytes for a length and 8 for an instruction, and most of them are 0. With as many bytes as each number needs, the
 modules of the 26 trial apps would have 36% fewer bytes. But an app and a download carry them packed, and there it's 8%, or 11% with each part of the
 instructions on its own. For that a phone would read each number byte by byte before the first screen, so it stays as it is.
+
+### Lists that hold values directly
+
+A record of a [`value type`](spec.md#records-that-are-values) is a row like any other: the list holds its number, and each field is in a column. A list could hold the
+fields themselves instead, because nobody can tell the difference. A trial wrote such a list of `Point { x: num, y: num }` by hand, as a `[num]` with two numbers for
+each point. No list like that was built into the engine. So for reading there are two numbers: by hand with `2 * i + 1`, and with one plain read for each point, which
+is the best that a new instruction could do one by one. The middle one of five runs on a cloud machine with 4 processors, for each point:
+
+| | As rows, now | Directly |
+|---|---|---|
+| Memory, 1,000 points | 25.8 bytes | 16 bytes |
+| Memory, 100,000 points | 32.1 bytes | 16 bytes |
+| Make 1,000 | 11.9 ns | 5.3 ns |
+| Add up `p.x * p.y` of 1,000 | 1.8 ns | 11.4 ns by hand, 2.4 ns at best |
+| Add it up for 100,000 | 1.2 ns | 11.3 ns by hand, 1.8 ns at best |
+| Move 1,000 into a new list | 14.1 ns | 14.4 ns by hand |
+
+- For 1,000 points it saves 10 kB and 7 millionths of a second when they are made. A screen has no use for that.
+- **Reading gets slower**, and lists are read more often than made. [Many rows at a time](#many-rows-at-a-time) needs all `x` next to each other, and in such a list
+  each second number is a `y`.
+- A copy of the list takes two numbers for each point and not one, so changing one point of a shared list costs more.
+- Every side would have to know a second kind of list: the module and its check, the interpreter, cleanup, `saved`, the model and its proof.
+
+So it isn't built. A script with 100,000 points that has too little memory would be a reason to look again.
