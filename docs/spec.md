@@ -343,6 +343,7 @@ view Section(key title: text, body: view) {
   `saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }`. It sees only the old value, and may do nothing but
   work something out. Several names can be there, each with its type or without: `was look, dark: bool => ..`. When it has a bug, the new
   one has its first value and the old one stays for the [next try](saved.md#a-new-type).
+- **A type with a new name says the old one too, `type Task was Todo { .. }`,** when a view with a type to fill in saves something for it. The same goes for an `enum`.
 - A `saved` that is gone, or has another name, file or scope, stops the release until you say that it may be lost. Then it also
   leaves the phone, once no release there can still read it.
 - Each release lists what it saves, and the build compares that with every release ever sent, because a phone can still
