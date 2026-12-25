@@ -24,7 +24,7 @@ use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
 };
 use drip_code::needs::{ANSWER, has_block};
-use drip_code::views::{Hears, Held, PLACE, Told, open_in};
+use drip_code::views::{Draws, Hears, Held, PLACE, Told, open_in};
 use drip_code::{Checked, Of, Was};
 use notes::{Last, Notes};
 pub use room::take_older;
@@ -652,10 +652,17 @@ impl<I: Interpreter> Live<I> {
         }
         self.settle(out);
     }
+}
 
+impl<I: Interpreter + Draws> Live<I> {
     /// A new version. `now` is for developing: it stops the tasks that are in the way. Without it, such a version waits
     /// for the next start.
     pub fn load(&mut self, out: &mut impl Outside, module: Checked, now: bool) {
+        // A screen that nobody has drawn yet can be all that needs the older version. In the background nobody draws, so it's found now.
+        let oldest = self.versions[self.versions.len() - 1].number;
+        if self.versions.len() == 2 && self.views.waits_for(oldest) {
+            self.find_screens(out);
+        }
         // The number is only taken when the version stays.
         let number = self.next;
         let shapes = Shapes::new(&module);
@@ -675,7 +682,6 @@ impl<I: Interpreter> Live<I> {
             return;
         }
         self.next += 1;
-        let oldest = self.versions[self.versions.len() - 1].number;
         self.stop(out, |live, t| {
             !fits || full && t.version == oldest || live.is_idle(t)
         });
@@ -717,7 +723,9 @@ impl<I: Interpreter> Live<I> {
         self.tell_wide(out);
         self.settle(out);
     }
+}
 
+impl<I: Interpreter> Live<I> {
     /// Tells an app that asks for `App.wide`.
     fn tell_wide(&mut self, out: &mut impl Outside) {
         let start = self.vm.name("Window.wide");
