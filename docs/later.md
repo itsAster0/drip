@@ -280,7 +280,8 @@ always has a target, so no frame waits for the engine. Given up on purpose: any 
 **Rules**
 
 - No script runs in a frame. Motion changes `opacity`, `move`, `scale`, rotation and colour, so nothing is laid out again.
-- When it's interrupted, it goes on from where the part is now.
+- When it's interrupted, it goes on from where the part is now. A spring will keep its speed too: that comes together with a way to write a
+  spring in the language, because nothing in an app can have one before.
 - "Remove animations" and `less_motion` count without being asked for. What follows a finger still does.
 - Tests count late frames.
 - The renderer runs on the phone's main thread, so what else happens there must be short too. While something moves, a large change of
