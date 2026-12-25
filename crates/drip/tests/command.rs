@@ -1511,8 +1511,13 @@ enum Error {
     assert_eq!((code, text.as_str()), (0, want));
     let has = [
         ("App", "\neffect App { on active: nil  on background: nil }"),
+        ("App", "\nstate App.wide: bool\n"),
         ("App", "\n`drip guide state` says more\n"),
         ("Clock.now", "\n  now() -> time\n"),
+        ("Clock", "\nfn Clock.zone() -> Zone\n"),
+        ("Clock", "\nfn Clock.epoch() -> time\n"),
+        ("text", "\nfn has(self: text, part: text) -> bool\n"),
+        ("text", "\nfn codes(self: text) -> [int]\n"),
         (
             "Source",
             "\nfn refresh<T>(self: Source<T>)  // may change state\n",

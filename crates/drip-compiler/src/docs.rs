@@ -98,9 +98,18 @@ pub fn built_in(name: &str) -> Option<Docs> {
         needs: vec![],
         offers: vec![],
     };
+    let member_type = match name {
+        "text" => "Text",
+        "num" | "int" => "Num",
+        "list" => "List",
+        "map" => "Map",
+        _ => name,
+    };
     let own = |item: &&tree::Item| {
-        name_of(&item.kind).is_some_and(|it| it.text == name)
-            && (item.public || MEMBERS.contains(&name))
+        name_of(&item.kind).is_some_and(|it| {
+            (it.text == name && (item.public || MEMBERS.contains(&name)))
+                || (member_type != name && it.text == member_type && MEMBERS.contains(&member_type))
+        })
     };
     let with = |item: &&tree::Item| {
         let ItemKind::Fn(function) = &item.kind else {
@@ -108,9 +117,12 @@ pub fn built_in(name: &str) -> Option<Docs> {
         };
         let first = function.inputs.first();
         item.public
-            && first.is_some_and(|it| it.name.text == "self" && called_on(&it.ty) == Some(name))
+            && first.is_some_and(|it| {
+                it.name.text == "self" && called_on(&it.ty) == Some(member_type)
+            })
     };
     let items = &trees[file].file.items;
+    let has_own = items.iter().any(|item| own(&item));
     let all = items.iter().filter(own).chain(items.iter().filter(with));
     for item in all {
         // Several functions can share a name here, so this one is found by its place.
@@ -121,6 +133,30 @@ pub fn built_in(name: &str) -> Option<Docs> {
     }
     for offer in &mut docs.offers {
         offer.path.clone_from(&offer.name);
+    }
+    if has_own {
+        let prefix = format!("{}_", name.to_lowercase());
+        for item in items {
+            let Some(item_name) = name_of(&item.kind) else {
+                continue;
+            };
+            let Some(member) = item_name.text.strip_prefix(&prefix) else {
+                continue;
+            };
+            // Only documented helpers belong to the public interface, such as `Clock.zone` and `App.wide`.
+            if item.doc.is_none() {
+                continue;
+            }
+            let id = (0..checker.decls.len())
+                .find(|&id| checker.decls[id].file == file && checker.decls[id].span == item_name.span);
+            if let Some(mut offer) = checker.offer(item, id) {
+                let dotted = format!("{name}.{member}");
+                offer.text = offer.text.replacen(&item_name.text, &dotted, 1);
+                offer.name = dotted.clone();
+                offer.path = dotted;
+                docs.offers.push(offer);
+            }
+        }
     }
     (!docs.offers.is_empty()).then_some(docs)
 }
