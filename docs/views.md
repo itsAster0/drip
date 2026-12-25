@@ -131,6 +131,74 @@ state that the engine finds by its name.
 | The first value | It's in no file until an event sets it | A list of 1,000 rows would write 1,000 values that nobody chose, and a later release couldn't begin with another one |
 | How long is it in memory? | As long as a view shows it. Of the others, the last 32 stay, together with sources that have inputs | Scrolling back finds it without reading |
 
+**In a view with a type to fill in**, such as `view Pick<T: Save>(key name: text, all: [T]) { saved chosen: T? = nil }`, each concrete type
+that the app uses gets a `saved` scope and state of its own:
+
+- **The key** has the filled-in type's path, not its fields: `home.Pick.chosen in home.Pick<int> saved(text)`, or
+  `home.Pick.chosen in home.Pick<main.Stop> saved(text)`. So adding a field with a default to `Stop` keeps the key.
+- **Which inputs are keys** is worked out for each concrete type by the same rules: records with a `key`, and inputs with `key` in front.
+  So `view Row<T>(item: T) { saved open = false }` uses `stop.id` for `Row<Stop>`, and refuses `Row<int>` in a `list` with E073.
+- **In a new release**, `drip release` checks every concrete type in the app. Stopping use of `Pick<int>`, renaming `Pick`,
+  or changing `chosen`'s type stops the release until it's in `release/gone`. A `was` on `chosen` covers every concrete type at once,
+  and `type Task was Todo { .. }` (or `enum Status was Stage { .. }`) keeps the saved values of every generic view filled with that type.
+- **Cleanup** is the same as for any other `saved` in a view: kept in memory while shown, 32 idle scopes kept when it leaves,
+  removed by `Account.forget`, and removed from disk by `Live::clean` once no installed release reads it.
+
+**`saved x = first for y`** starts again at `first` when `y` is another value, also after the app closes and opens again:
+
+- **What is kept:** one record `InViewFor<T, K> { value: T, last: InView<K>? = nil }` under the same key as `saved x = first`, so a
+  mutation through a field (`draft.stars += 1`) writes both together. `InView<K>?` wraps `last` so `K` can itself be a `T?`.
+- **What `y` may be:** anything that can be compared and saved. For a record with a `key`, its `key` field is kept and compared,
+  because `==` on records asks for the same row in memory and would always differ after a restart. A record without a `key` is refused.
+- **Nothing untouched is written**, as for any `saved` in a view. When `y` changes for a value that was already on disk, the reset
+  is written so the old value never comes back after a restart.
+- **In a new release:** adding `for` reads the old `InView` with `last: nil`, keeps the value, and notes the current `y` on the next
+  draw. Removing `for` reads `InViewFor` into `InView`, dropping `last` and keeping the value. Changing `y` to another type that doesn't
+  fit starts the value anew. A `was` brings both `value` and `last` along.
+- **At the top of a file or in a scope**, `saved x = first for y` keeps `last` in a sibling saved state (`home.x last`) in the same
+  scope and place, and checks it after every event and at start-up.
+
+## Canvas
+
+```
+canvas("75% done", width: 80, height: 80) { width, height =>
+  let r = min(width, height) / 2 - 4
+  return [
+    circle(width / 2, height / 2, r, line: .line, stroke: 6)
+    arc(width / 2, height / 2, r, from: -90, by: 360 * done, line: .accent, stroke: 6, round: true)
+  ]
+}
+```
+
+`canvas(about: text = "", draw: (num, num) -> [Figure])` asks a plain function for the shapes to draw once the engine knows the part's
+size. Without a fixed `width` or `height` it fills the room that is there, as `phone` does.
+
+| Function | Draws |
+|---|---|
+| `line(x1, y1, x2, y2, color, stroke: 1, round: false)` | A straight line |
+| `rect(x, y, width, height, corners: 0, fill: nil, line: nil, stroke: 1, round: false)` | A box, rounded when `corners > 0` |
+| `circle(x, y, radius, fill: nil, line: nil, stroke: 1, round: false)` | A circle around `(x, y)` |
+| `arc(x, y, radius, from, by, fill: nil, line: nil, stroke: 1, round: false)` | An arc in degrees, 0 to the right, positive clockwise |
+| `path(steps, fill: nil, line: nil, stroke: 1, round: false)` | A path of `PathStep`: `.Move(x, y)`, `.Line(x, y)`, `.Curve(x1, y1, x2, y2, x, y)`, `.Close` |
+
+- **Only pure work:** `draw` can't pause or change state. It runs after layout with the canvas's inner width and height in units,
+  and only again when its function, its size, the scale, the reading direction, or a state or field that it read changes. Sources that it
+  reads count as shown by the screen.
+- **Theme colours stay symbolic:** `.accent` and `.line` become places in the renderer's table of colours, so a new palette or dark mode
+  redraws the canvas without running any script.
+- **Right to left:** as in `arranged` and `tap_at`, `x` counts from where reading begins. The engine mirrors every figure across the
+  canvas's width when reading goes from right to left, so a progress ring sweeps from the right and a signature lines up with the finger.
+- **Arcs need no new bytes:** the engine turns each `arc` into cubic curves in a `Path` (at most 45 degrees a piece, under 0.0004% off a
+  circle), so the wire format and Kotlin renderer stay as they are.
+- **No text shape on a canvas:** as decided in [screen.md](screen.md#what-needs-no-bytes-of-its-own) and [later.md](later.md#shaders-and-parts),
+  text on a chart is a `text` with `move` over a `canvas` in a `stack`, so the engine measures it, scales letters, and a screen reader finds it.
+- **`about` is for screen readers**, as `Role.Image`, matching `image` and `icon`. Empty leaves it out.
+- **Limits:** at most 10,000 figures and 50,000 path steps at once. Going over stops the canvas with a clear message and shows an empty
+  place without breaking the rest of the screen. Figures with `NaN`, infinity, or coordinates, radii or strokes beyond 100,000 pixels
+  are skipped so nothing undrawable reaches the renderer; `drip run` logs this once per canvas, never on a phone and never on each frame.
+- **Measured** on a cloud machine (`drip-compiler/tests/canvas.rs`): a frame with a 1,000-point line chart takes 275 µs when its data
+  changes and 8 µs after an unrelated tap.
+
 ## Parts made from others
 
 `toggle`, `tabs`, `dialog` and the like are views in the [language's own file](../crates/drip-compiler/src/language.drip), made from `box`, `row` and
@@ -595,8 +663,3 @@ the last one, the app is left.
 - **The engine keeps the view of a screen, not the function that `go` got.** Functions are numbered in each version, so an old one can't be
   called in a new one. When old code still opens a screen, that function runs in its own version, and the new version draws the view.
 - A button does nothing between a new version and the next frame, because its function is an old one.
-
-## What is still missing
-
-- **Parts:** `canvas`, which has no shapes to write yet.
-- **Views:** `saved` in a view with a type to fill in, and `saved .. for`.

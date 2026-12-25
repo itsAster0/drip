@@ -214,7 +214,7 @@ impl<'a> Checker<'a> {
             ItemKind::Type(it) => {
                 let node = match &it.kind {
                     tree::TypeKind::Record(_) => Node::Record(it),
-                    tree::TypeKind::New(of) => Node::New(of),
+                    tree::TypeKind::New(_) => Node::New(it),
                 };
                 (&*it.name.text, it.name.span, node)
             }
@@ -293,6 +293,8 @@ impl<'a> Checker<'a> {
             Node::State(it) => &it.was,
             Node::Source(it) => &it.was,
             Node::Scope(it) => &it.was,
+            Node::Record(it) | Node::New(it) => &it.was,
+            Node::Enum(it) => &it.was,
             _ => &[],
         };
         let own = &self.files[file].name;
@@ -411,10 +413,12 @@ impl<'a> Checker<'a> {
     /// A name from before belongs to one value, and nothing else has it now: the phone finds a value only by its name.
     pub(super) fn old_names(&mut self) {
         for id in 0..self.nodes.len() {
-            let was = match self.nodes[id] {
-                Node::State(it) => &it.was,
-                Node::Source(it) => &it.was,
-                Node::Scope(it) => &it.was,
+            let (was, is_type) = match self.nodes[id] {
+                Node::State(it) => (&it.was, false),
+                Node::Source(it) => (&it.was, false),
+                Node::Scope(it) => (&it.was, false),
+                Node::Record(it) | Node::New(it) => (&it.was, true),
+                Node::Enum(it) => (&it.was, true),
                 _ => continue,
             };
             for (at, tree) in was.iter().enumerate() {
@@ -422,10 +426,17 @@ impl<'a> Checker<'a> {
                 let name = self.decls[id].was[at].name.clone();
                 let file = self.decls[id].file;
                 let kept = |c: &Self, other: Id| {
-                    let kept = matches!(
-                        c.nodes[other],
-                        Node::State(_) | Node::Source(_) | Node::Scope(_)
-                    );
+                    let kept = if is_type {
+                        matches!(
+                            c.nodes[other],
+                            Node::Record(_) | Node::New(_) | Node::Enum(_)
+                        )
+                    } else {
+                        matches!(
+                            c.nodes[other],
+                            Node::State(_) | Node::Source(_) | Node::Scope(_)
+                        )
+                    };
                     kept && c.decls[other].scope == c.decls[id].scope
                 };
                 let there = (0..self.nodes.len())
@@ -1500,7 +1511,9 @@ impl<'a> Checker<'a> {
             self.generics.insert(id, generics);
         }
         for id in 0..self.nodes.len() {
-            if let Node::New(of) = self.nodes[id] {
+            if let Node::New(it) = self.nodes[id]
+                && let tree::TypeKind::New(of) = &it.kind
+            {
                 let of = self.within(id, |c| c.ty(of));
                 self.inside.insert(id, of);
             }

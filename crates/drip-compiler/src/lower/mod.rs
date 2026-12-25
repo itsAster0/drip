@@ -116,6 +116,8 @@ pub(crate) enum Key {
     Calls(Type),
     /// Tells what a layout of this type gives, for the `arranged` at this place.
     Arranges(Type, Id, Span),
+    /// Tells what a `canvas` of this type gives, for the `canvas` at this place.
+    Paints(Type, Id, Span),
     /// Tells a look or a theme.
     Dress(Id),
     /// `refresh()` of a source, for the button of a `page`.
@@ -712,7 +714,7 @@ impl<'t> Lower<'t> {
                 self.known.insert(key.clone(), id);
                 let skipped = self.skip.is_some_and(|skip| skip.contains(&key));
                 let ends = match &key {
-                    Key::Decl(of, types) => {
+                    Key::Decl(of, types) | Key::View(of, types) => {
                         self.made_for.insert(id, (*of, types.clone()));
                         types.is_empty() || self.ends(id, *of)
                     }
@@ -893,6 +895,10 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Arranges(ty, owner, span)) => {
                 self.start(id, code(owner, [].into(), &[]), span);
                 self.arranges_body(&ty);
+            }
+            Job::Key(Key::Paints(ty, owner, span)) => {
+                self.start(id, code(owner, [].into(), &[]), span);
+                self.paints_body(&ty);
             }
             Job::Key(key) => self.make_own(id, key),
         }

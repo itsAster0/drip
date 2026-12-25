@@ -2295,10 +2295,10 @@ impl<'a> Checker<'a> {
         match &row.kind {
             ExprKind::Small { body, .. } => super::does::each_call(body, &mut |call, span| {
                 if let Target::Decl(id) = call.to {
-                    found.push((id, file, span));
+                    found.push((id, call.of.to_vec(), file, span));
                 }
             }),
-            ExprKind::Fn(Target::Decl(id)) => found.push((*id, file, row.span)),
+            ExprKind::Fn(Target::Decl(id)) => found.push((*id, vec![], file, row.span)),
             _ => {}
         }
         self.rows.extend(found);
