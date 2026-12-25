@@ -932,7 +932,8 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         fun field() = renderer.view.parts().filterIsInstance<EditText>().firstOrNull()
         /** The one view that the plugin got, for the row with this text. */
         fun held(text: String): View? = generateSequence(showing(text) as View?) { it.parent as? View }.firstOrNull { it is Content }
-        fun top(text: String) = main { IntArray(2).also(showing(text)!!::getLocationInWindow)[1] }
+        fun place(text: String) = IntArray(2).also(showing(text)!!::getLocationInWindow)[1]
+        fun top(text: String) = main { place(text) }
         fun click(text: String) = main { (showing(text)!!.parent as View).performClick() }
         fun pull(text: String) {
             val (x, y) = main { IntArray(2).also(showing(text)!!::getLocationInWindow).let { it[0] + 10 to it[1] + 10 } }
@@ -948,9 +949,8 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         check(top("One has 1") < top("Two has 0")) { "the first row isn't the first" }
         // With the keyboard open. Neither the view of the plugin nor what is inside is made again.
         click("Turn")
-        until("the new order") { showing("One has 1") != null && showing("Three has 0") != null }
+        until("the new order") { showing("One has 1") != null && showing("Two has 0") != null && place("One has 1") > place("Two has 0") }
         settle()
-        check(top("One has 1") > top("Two has 0")) { "the row didn't move" }
         check(main { held("One has 1") === before && field() === typed && typed.isFocused }) { "it was made again" }
         type("a")
         shows("pulls, Ada")

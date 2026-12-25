@@ -237,16 +237,16 @@ fn mistakes_come_and_go_while_typing() {
 
 #[test]
 fn it_says_the_same_as_the_check() {
-    let app = "use careful\nuse form.of(Outing) as outing\ntype Outing { place: text }\nfn f(it: outing.Draft) -> int { it.place }\nfn g() -> int { nothing(\"बस\") }\n";
+    let app = "use careful\nuse pane.of(Outing) as outing\ntype Outing { place: text }\nfn f(it: outing.Draft) -> int { it.place }\nfn g() -> int { nothing(\"बस\") }\n";
     let warned = "fn f(name: text) -> text { let a = 1  return tr(\"Hello {name}\") }\n";
     let texts = "Hello {name}\n  = नमस्ते {who}\n";
     for (test, source) in [("same", app), ("same later", warned)] {
         let careful = plugin("careful.drip");
-        let form = plugin("form.drip");
+        let pane = plugin("pane.drip");
         let files = [
             ("main.drip", source),
             ("plugins/careful.drip", &careful),
-            ("plugins/form.drip", &form),
+            ("plugins/pane.drip", &pane),
             ("texts/hi.txt", texts),
         ];
         let mut editor = Editor::new(test, &files);

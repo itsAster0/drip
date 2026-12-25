@@ -515,9 +515,9 @@ mod tests {
                 for (file, source) in sources.iter().enumerate() {
                     let words = names_in(source.text);
                     for it in noted.names.iter().filter(|it| it.file == file) {
-                        // The compiler writes code too, as if it stood where something else does.
-                        if !words.iter().any(|word| word.1 == it.span) {
-                            let text = &source.text[it.span.start..it.span.end];
+                        // The compiler writes code too, as if it stood where something else does. `in` is a word that an input can have.
+                        let text = &source.text[it.span.start..it.span.end];
+                        if text != "in" && !words.iter().any(|word| word.1 == it.span) {
                             missing.push(format!("{}: `{text}` is no name", source.name));
                         }
                     }
