@@ -2066,7 +2066,7 @@ fn a_phone_goes_back_and_forth_with_its_values() {
         " UTC: Colours\n",
         "Files that are as they were then: app.drip\nOver the air to build 1: 1 file, ",
         "  `app.courses` has `Course.colour` since release 2. That is lost once the app changes the value\n",
-        "  `app.me` begins with its first value, because release 2 saved it without `Profile.name`. What is there stays on the phone until the app sets `app.me`, and is lost then\n",
+        "  `app.me` begins with its first value where release 2 saved it, because that is without `Profile.name`. What is there stays on the phone until the app sets `app.me`, and is lost then\n",
         "  `app.plan` came with release 2. It stays on the phone, and a later release finds it\n",
         "  `app.size` could go since release 2, because it's in `release/gone`. Where a phone has removed it, it begins with its first value\n",
         "  `app.weekly` is `app.per_week` since release 2. People see what they had before that, or its first value. What is in `app.per_week` stays on the phone, and a later release finds it\n",

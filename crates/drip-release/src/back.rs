@@ -61,6 +61,9 @@ impl History {
 
     /// `@` is the newest, `@-1` the good one before it, and `42.7` the one with this version.
     pub fn find(&self, name: &str) -> Result<u64, String> {
+        if self.all.is_empty() {
+            return Err("Nothing was released here yet".into());
+        }
         let Some((channel, back)) = name.split_once('@') else {
             let mut all = self.all.iter();
             let found = all.find(|(_, sent)| sent.version == name);
@@ -106,9 +109,6 @@ impl History {
             }
         });
         let all: Vec<String> = all.collect();
-        if all.is_empty() {
-            return "Nothing was released here yet".into();
-        }
         format!("The newest are {}", all.join(", "))
     }
 }

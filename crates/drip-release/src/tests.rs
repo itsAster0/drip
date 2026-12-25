@@ -865,11 +865,7 @@ fn a_release_has_a_name() {
         );
     }
     let none = History::new(BTreeMap::new());
-    assert!(
-        none.find("@")
-            .unwrap_err()
-            .ends_with("Nothing was released here yet")
-    );
+    assert_eq!(none.find("@").unwrap_err(), "Nothing was released here yet");
 }
 
 /// A release as `drip release` keeps it, with one module.
@@ -1073,7 +1069,7 @@ fn going_back_says_what_happens_to_saved_values() {
     assert_eq!(
         lines,
         [
-            "`app.me` begins with its first value, because release 3 saved it without `Profile.name`. What is there stays on the phone until the app sets `app.me`, and is lost then"
+            "`app.me` begins with its first value where release 3 saved it, because that is without `Profile.name`. What is there stays on the phone until the app sets `app.me`, and is lost then"
         ]
     );
     assert!(!saved.contains_key("app.me"));

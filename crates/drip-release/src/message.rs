@@ -142,7 +142,7 @@ pub fn back_to_gone(name: &str, since: u64) -> String {
 
 pub fn back_without(name: &str, fields: &BTreeSet<String>, by: u64) -> String {
     format!(
-        "`{name}` begins with its first value, because release {by} saved it without {}. What is there stays on the phone until the app sets `{name}`, and is lost then",
+        "`{name}` begins with its first value where release {by} saved it, because that is without {}. What is there stays on the phone until the app sets `{name}`, and is lost then",
         all_of(fields)
     )
 }
