@@ -1,0 +1,6 @@
+// Pictures from the web. `http_android` fetches them.
+
+pub effect Pictures(host: text) {
+  /// Keeps the picture on the phone, so it's there again without a network. Asks for a newer one after a day.
+  load(url: text) -> Image!
+}

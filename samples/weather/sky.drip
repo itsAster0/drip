@@ -42,11 +42,17 @@ let HOURS = [
 ]
 
 pub state minute = 560.0
-pub state light = light_at(560)
+/// The same moment in a day whose sun comes at 6:30 and goes at 18:30. All colours belong to that one.
+pub state painted_at = 560.0
+/// How much of the sky is behind clouds, from 0 to 1.
+pub state cloud = 0.0
+pub state light = light_at(560, 0)
 
-pub fn set_minute(to: num) {
+pub fn set(to: num, painted: num, clouds: num) {
   minute = to
-  light = light_at(to)
+  painted_at = painted
+  cloud = clouds
+  light = light_at(painted, clouds)
 }
 
 /// 0 below `from`, 1 above `to`, and a soft way between them.
@@ -112,7 +118,7 @@ fn ink_on(back: Color) -> Color {
   return mix(WHITE, #17213A, soft(bright, 0.53, 0.58))
 }
 
-pub fn light_at(minute: num) -> Light {
+fn light_at(minute: num, cloud: num) -> Light {
   let hour = minute / 60
   var before = HOURS[0]
   var after = HOURS[1]
@@ -123,10 +129,14 @@ pub fn light_at(minute: num) -> Light {
     }
   }
   let share = max(0.0, min(1.0, (hour - before.at) / (after.at - before.at)))
-  let top = mix(before.top, after.top, share)
-  let low = mix(before.low, after.low, share)
   let night = 1 - soft(hour, 5, 7.2) + soft(hour, 18.2, 21)
-  let warm = soft(hour, 5, 6.3) * (1 - soft(hour, 6.8, 9)) + soft(hour, 16, 18.4) * (1 - soft(hour, 19, 20.6))
+  let grey = cloud * 0.8
+  let top = mix(mix(before.top, after.top, share), mix(#8797AD, #1A2036, night), grey)
+  let low = mix(mix(before.low, after.low, share), mix(#D3DAE1, #363E5C, night), grey)
+  let clear = 1 - 0.8 * cloud
+  let bright = 1 - 0.16 * cloud * (1 - night)
+  let warm = clear *
+      (soft(hour, 5, 6.3) * (1 - soft(hour, 6.8, 9)) + soft(hour, 16, 18.4) * (1 - soft(hour, 19, 20.6)))
   // The sun goes from the right side of the houses over to the street.
   let evening = soft(hour, 8, 17)
   return Light {
@@ -135,10 +145,10 @@ pub fn light_at(minute: num) -> Light {
     ink: ink_on(top)
     ink_low: ink_on(low)
     night
-    above: paint(1, warm * 0.7, night)
-    street: paint(0.78 + 0.2 * evening, warm * (0.3 + 0.7 * evening), night)
-    slope: paint(0.92 + 0.08 * evening, warm * (0.4 + 0.5 * evening), night)
-    side: paint(0.92 - 0.24 * evening, warm * (1 - 0.7 * evening), night)
+    above: paint(bright, warm * 0.7, night)
+    street: paint(bright * (0.78 + 0.2 * evening), warm * (0.3 + 0.7 * evening), night)
+    slope: paint(bright * (0.92 + 0.08 * evening), warm * (0.4 + 0.5 * evening), night)
+    side: paint(bright * (0.92 - 0.24 * evening), warm * (1 - 0.7 * evening), night)
   }
 }
 
