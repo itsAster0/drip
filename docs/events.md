@@ -532,7 +532,7 @@ versions, answers and closed scopes. With cleanup at every chance and with a tin
 ## Left out for now
 
 - Views and screens as scopes, their inputs, and what a tap brings along: step 7. So also the inside of `ask(OtpSheet(otp))`.
-- Changing a list in a state in place. It needs an instruction that takes it out and back, and a rule for notes.
+- Changing a list in a state in place. It's in the [backlog](later.md#changing-a-list-in-place), with a rule for notes.
 
 ## Who builds what
 

@@ -2371,7 +2371,7 @@ fn lending_and_taking_copy_nothing() {
         run(&after_reading(Op::Lend), &count, 0).unwrap(),
         "[1 2 3 3]"
     );
-    assert_eq!(run(&after_reading(Op::Move), &count, 2), Err(Bug::Time));
+    assert_eq!(run(&after_reading(Op::Move), &count, 2), Err(Bug::Copies));
     assert_eq!(
         run(&after_reading(Op::Move), &count, 3).unwrap(),
         "[1 2 3 3]"
@@ -2386,7 +2386,7 @@ fn lending_and_taking_copy_nothing() {
         ]
     };
     assert_eq!(run(&through(Op::Take), &change, 0).unwrap(), "[1 2 3 9 9]");
-    assert_eq!(run(&through(Op::Move), &change, 2), Err(Bug::Time));
+    assert_eq!(run(&through(Op::Move), &change, 2), Err(Bug::Copies));
     assert_eq!(run(&through(Op::Move), &change, 3).unwrap(), "[1 2 3 9 9]");
 }
 

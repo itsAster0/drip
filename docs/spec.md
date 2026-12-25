@@ -160,6 +160,8 @@ until one of them changes.
 - `[]` is an empty list and `[:]` an empty map.
 - Only a `var`, a state or a record's field can change: `items.push(x)`. An input can't, so a function that changes a
   list gives the new one back.
+- A change copies the list when it's in a state or a record. So a loop with many changes takes a `var` and puts it back once
+  after it. `drip check` warns about one that doesn't (`W08`).
 - `==` compares what is inside, in order.
 - Built in: `push` `insert` `remove` `clear` `len` `get` `find` `has` `count` `sum` `min` `max` `sort`
   `filter` `map` `slice` `join` `reverse`.

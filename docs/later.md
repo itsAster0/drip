@@ -138,6 +138,36 @@ them stays as it is, and nothing before them waits for them or gets another shap
 
 - **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
 - **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
+- **[Changing a list in place](#changing-a-list-in-place)** when it's in a state or a record.
+
+### Changing a list in place
+
+A list or map in a state or a record is copied by each change, because an `undo`, a view or another name may still have the old one. A `var` isn't.
+One event with so many changes, on a cloud machine, from one run of `drip profile`. A phone takes several times as long:
+
+| | Script, ms | Memory made for it |
+|---|---|---|
+| 1 push into a list of 10,000 | 0.002 | 240 kB |
+| 1,000 pushes into a list in a state | 0.4 | 12 MB |
+| 4,000 pushes | 2.1 | 192 MB |
+| 10,000 pushes | 10.6 | 1.2 GB |
+| 4,000 new keys in a map | 9.7 | 714 MB |
+| 4,000 pushes into a `var`, and then into the state once | 0.01 | 64 kB |
+
+An event may copy 100 million items, so about 14,000 pushes into one list end it.
+
+**What there is instead:** `drip check` warns about such a loop (`W08`) and shows the `var`. What it can't see, such as a push in another function, ends
+with a bug that names the change and the way out.
+
+**The rule, when it's built:** a list changes in place when only its state or field leads to it, and nobody wants to go back to what it held. A bit on
+the list says the first, and the engine answers the second, because it notes old values. So the first change after a pause copies, and later ones don't.
+The interpreter joins taking the list out, changing it and putting it back into one step. The format of a module stays.
+
+**What the proof has to cover:** [Share](../model/Drip/Share.lean) says that every list in a state or field has the mark and never changes in place. It
+needs the bit, and a proof that nobody sees the change: no register, note, view, loop or other task. Nothing may read the list's register after the
+joined step. Until that is proved, the step stays switched off.
+
+**Taken up again when** an app really changes thousands of items in one event, and a `var` doesn't help it.
 
 ### Ideas to pick from
 

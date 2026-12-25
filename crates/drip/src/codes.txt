@@ -960,3 +960,18 @@ behavior Away(away: () -> nil) {
   look { move: drag.x }
   on drag.end { far => if abs(far) > 120 { away() } }
 }
+=== W08 A loop copies a list again and again
+Something else can still have the list of a state or a record, such as `else undo`. So each change copies all of it, and a loop over some thousand
+items gets slow, and one over many more ends with a bug. A `var` is changed in place. When the loop looks at the list too, let it look at the `var`.
+--- wrong
+state all: [int] = []
+fn fill(n: int) {
+  for i in 0..n { all.push(i) }
+}
+--- right
+state all: [int] = []
+fn fill(n: int) {
+  var now = all
+  for i in 0..n { now.push(i) }
+  all = now
+}

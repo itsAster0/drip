@@ -6,6 +6,7 @@
 
 mod answers;
 mod calls;
+mod copies;
 mod does;
 mod kept;
 mod looks;
@@ -526,6 +527,7 @@ impl<'a> Checker<'a> {
         self.what_it_does();
         self.answer_circles();
         self.old_values();
+        self.copies_in_loops();
         self.messages();
         self.what_is_open();
     }
