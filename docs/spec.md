@@ -915,7 +915,7 @@ answer Http
   state, a field, a list, a screen or a `single fn`, so nothing can use it later.
 - Native code gets only plain values, records and enums. An `enum` that can be an error stays in Drip. [native.md](native.md) says the rest.
 - What `needs` allows is checked by the engine before a plugin hears of the call. It only knows web addresses: an effect for them has
-  `(host: text)`, and `url: text` as the first input of its functions.
+  `(host: text)` without a default, and `url: text` as the first input of its functions.
 - Tests answer effects without the native code. For one with a block they only say whether it opens: `answer(Camera.open, nil)`.
 
 ```

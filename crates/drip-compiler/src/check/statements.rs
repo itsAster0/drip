@@ -804,6 +804,11 @@ impl<'a> Checker<'a> {
         match &**inputs {
             [] => return,
             [host] if is(host, "host") => {
+                if host.has_default {
+                    let message = "The `host` of an effect can't have a default".to_string();
+                    let fix = "leave it out, so that each file that needs it says which addresses it may ask";
+                    wrong.push((host.span, message, fix));
+                }
                 for call in calls {
                     if let EffectKind::Call { inputs, .. } = &call.kind
                         && !inputs.first().is_some_and(|input| is(input, "url"))
