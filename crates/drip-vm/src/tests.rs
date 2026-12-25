@@ -3045,8 +3045,9 @@ fn an_insert_while_cleanup_reads_a_list() {
 }
 
 /// A shared list is copied for each push, and then there may be no memory to make the copy longer. Cleanup frees that copy, and the same
-/// push would fail again and again, without a step that counts.
+/// push would fail again and again, without a step that counts. In Miri it would take many minutes, and it uses memory as other tests do.
 #[test]
+#[cfg_attr(miri, ignore)]
 fn a_copy_that_cannot_grow_ends_the_run() {
     let (say, hear) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -3062,7 +3063,7 @@ fn a_copy_that_cannot_grow_ends_the_run() {
         ];
         let funcs = vec![func(0, Some(INTS), &[INTS, INTS, INT, INT], &code)];
         let module = checked(module(funcs));
-        for bytes in (20_000..60_000).step_by(if cfg!(miri) { 20_000 } else { 500 }) {
+        for bytes in (20_000..60_000).step_by(500) {
             for event in [1 << 10, 1 << 14] {
                 let limits = Limits {
                     bytes,
