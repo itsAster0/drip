@@ -121,3 +121,108 @@ fn all_of(what: private [text: int]) { }",
         ],
     );
 }
+
+/// They are compared by what is in them.
+#[test]
+fn what_holds_something_private_is_compared() {
+    each_is_refused(
+        "enum Way { No, Code(is: private text), All(of: [private text]) }
+type Id = new [private text]
+type User { key code: private text, name: text }
+fn same<T: Equal>(a: T, b: T) -> bool { a == b }",
+        "secret: private text, all: [private text], by: [text: private int], keys: [private text: int], way: Way, id: Id, ways: [Way], users: [User], names: [text]",
+        &[
+            "yes(all == [\"guess\"])",
+            "yes(all == all)",
+            "yes(all != all)",
+            "yes(by == by)",
+            "yes(keys == keys)",
+            "yes(way == .Code(\"guess\"))",
+            "yes(way == way)",
+            "yes(id == id)",
+            "yes(ways == [way])",
+            "yes(all.has(\"guess\"))",
+            "yes(ways.has(.Code(\"guess\")))",
+            "yes(keys.has(\"guess\"))",
+            "count(keys[\"guess\"] ?? 0)",
+            "count(keys.get(\"guess\") ?? 0)",
+            "let user = users.find(\"guess\") else { return }\nshow(user.name)",
+            "for user in users.sort(one => one.code) { show(user.name) }",
+            "yes(same(secret, \"guess\"))",
+            "yes(same(all, all))",
+            "yes(same(way, .No))",
+        ],
+    );
+}
+
+#[test]
+fn what_says_nothing_about_the_private_part_builds() {
+    each_builds(
+        "enum Way { No, Code(is: private text) }
+enum Day { Work(hours: int), Free }
+type User { key id: int, code: private text }
+fn same<T: Equal>(a: T, b: T) -> bool { a == b }",
+        "all: [private text], way: Way, day: Day, user: User, users: [User]",
+        &[
+            "yes(way == .No)",
+            "yes(way != .No)",
+            "yes(day == .Work(3))",
+            "yes(user == user)",
+            "yes(users.has(user))",
+            "yes(same(user, user))",
+            "yes(same(day, .Free))",
+            "count(all.len)",
+            "let one = users.find(3) else { return }\ncount(one.id)",
+            "if way == way { count(1) }",
+            "count(users.sort(one => one.id).len)",
+        ],
+    );
+}
+
+#[test]
+fn what_is_in_a_private_scope() {
+    each_is_refused(
+        "scope Account(key id: text) { state name = \"\" }
+fn hello() -> text in Account { name }",
+        "account: private Account",
+        &[
+            "show(account.id)",
+            "show(account.name)",
+            "show(account.hello())",
+        ],
+    );
+}
+
+#[test]
+fn what_else_comes_from_something_private() {
+    each_is_refused(
+        "enum Way { No, Code(is: text) }
+type Page { body: text }",
+        "secret: private text, n: private int, ok: private bool, all: private [text], way: private Way, page: private Page, maybe: private text?",
+        &[
+            "show(\"{secret}\")",
+            "count(-n)",
+            "yes(!ok)",
+            "yes(ok && true)",
+            "yes(n > 3)",
+            "count(secret.len)",
+            "count(all.len)",
+            "show(all[0])",
+            "for one in all { show(one) }",
+            "show(page.body)",
+            "show(maybe ?? \"\")",
+            "if let it = maybe { show(it) }",
+            "if maybe != nil { show(maybe) }",
+            "if let .Code(is) = way { show(is) }",
+            "match way { .Code(is) => show(is)\n.No => { } }",
+            "show(match way { .Code(is) => is\n.No => \"\" })",
+            "show(if ok { secret } else { \"\" })",
+            "all.map(one => show(one))",
+            "count(all.map(one => one.len).sum())",
+            "yes(all.has(\"a\"))",
+            "show([\"a\", \"b\"].join(secret))",
+            "count(max(n, 3))",
+            "yes(way == .No)",
+        ],
+    );
+}

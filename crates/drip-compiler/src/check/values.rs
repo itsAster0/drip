@@ -1304,7 +1304,8 @@ impl<'a> Checker<'a> {
                     }
                     Node::Scope(_) => {
                         if let Some(value) = self.scope_member(id, of, name, span) {
-                            return value;
+                            let ty = hide(value.ty);
+                            return Expr { ty, ..value };
                         }
                         return wrong(span);
                     }
@@ -1564,7 +1565,7 @@ impl<'a> Checker<'a> {
     fn index(&mut self, of: &'a tree::Expr, index: &'a tree::Expr, span: Span) -> Expr {
         let of = self.plain(of, None);
         let ty = self.known(&of.ty);
-        let (inner, private) = ty.open();
+        let (inner, mut private) = ty.open();
         let (index, ty) = match inner {
             Type::List(item) => {
                 let item = (**item).clone();
@@ -1572,6 +1573,8 @@ impl<'a> Checker<'a> {
             }
             Type::Map(key, value) => {
                 let (key, value) = ((**key).clone(), (**value).clone());
+                // What is found says which keys there are.
+                private |= self.compares_private(&key);
                 (self.value(index, &key, Role::Key), Type::maybe(value))
             }
             Type::Wrong | Type::Never => {
