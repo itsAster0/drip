@@ -72,7 +72,8 @@ saved main.name "Ada"
   moves those on.
 - **A list tells which row is at its top**, as in `scrolled 99.0 row 50 250`, where a quarter of that row is gone. It doesn't tell how far it is scrolled, because the
   letters on a computer have another size.
-- `happened` is an event of a plugin, and `wakes` one that Android woke the app for, such as a button on a notice.
+- `happened` is an event of a plugin, and `wakes` one that Android woke the app for, such as a button on a notice: `wakes notices.Notices.pressed 540000 ("lesson", "come")`.
+  The number is how many milliseconds the app had for it. One that waits longer than that for `main` never happens.
 - `wake` is a moment when only time went by, such as the end of a `wait`.
 - `saved` is what the phone had kept, when the app read it. Without a value there was nothing. Its records come at the end: `@0 | ("Ada", 3)`.
 - `before` in the first lines says that the app also has the start before.
@@ -136,8 +137,8 @@ an older engine asks with `has Replay`.
 - An answer goes to the same call of the same effect: the third answer of `Http.get` to the third call.
 - A call without an answer in the file stays open, as it did on the phone.
 
-**As a test:** `--test` writes what a person did with `press` and `write`, what came with `answer`, what was saved with `earlier`, and the time with `Clock.move`. It has a
-comment where something was hidden, and where no test can do a step, such as a drag, an event of a plugin or a `saved` of another file. A test has one answer for all calls of an effect in
+**As a test:** `--test` writes what a person did with `press` and `write`, what came with `answer` and `happen`, what was saved with `earlier`, and the time with `Clock.move`. It has a
+comment where something was hidden, and where no test can do a step, such as a drag or a `saved` of another file. A test has one answer for all calls of an effect in
 the same step, so a comment is also where there were more. The last line is a `check` to fill in.
 
 | It shows | When |

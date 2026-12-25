@@ -387,12 +387,11 @@ impl Recorder {
                 line
             }
             News::Happened { event, inputs } | News::Wakes { event, inputs, .. } => {
-                let how = if matches!(news, News::Wakes { .. }) {
-                    "wakes"
-                } else {
-                    "happened"
+                let mut line = match news {
+                    // One that waits longer than this for `main` never happens.
+                    News::Wakes { most, .. } => format!("wakes {event} {}", most.as_millis()),
+                    _ => format!("happened {event}"),
                 };
-                let mut line = format!("{how} {event}");
                 match self.kinds.event(&live.views, event, inputs.len()) {
                     Some((types, hides)) => put_all(&mut line, &self.kinds, &types, &hides, inputs),
                     // Nothing says what is private in it.

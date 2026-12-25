@@ -336,7 +336,7 @@ fn it_becomes_a_test() {
         "write(\"hidden\", by: \"PIN\")",
         "campus.Course { id: 1, name: \"Art\", marks: [], token: \"hidden\" }",
         "after: 410ms",
-        "// Step 12: Campus.news comes. No test can do that",
+        "happen(Campus.news, \"Rain\")",
         "answer(Random.int, 389)\n  Clock.move(2s)\n",
     ] {
         assert!(test.contains(part), "{part}\n{test}");
@@ -401,6 +401,62 @@ fn another_version_says_from_where_it_differs() {
     let said = runs.replay(&[]);
     let why = "From step 16 on it isn't the same as on the phone: it isn't on the screen here (line 24 of the file)";
     assert!(said.contains(why), "{said}");
+}
+
+/// One that comes while `main` runs waits for it, but not longer than Android gives it.
+#[test]
+fn an_event_that_woke_the_app() {
+    let app = r#"use campus
+state shown = ""
+on Campus.news { it =>
+  shown = "{shown}{it.title}{it.day} "
+  Campus.heard()
+}
+screen Home() { text("Shown {shown}") }
+fn main() {
+  open(Home())
+  wait(2s)
+}
+"#;
+    let plugin = r#"pub type News { title: text, day: int }
+pub effect Campus {
+  heard()
+  on news: News
+}
+answer Campus
+"#;
+    let mut runs = Runs::of("wakes", app, plugin);
+    let wakes = |runs: &mut Runs, title: &str, most| {
+        let news = News::Wakes {
+            number: 1,
+            most: Duration::from_millis(most),
+            event: "campus.Campus.news".into(),
+            inputs: vec![Value::Record(vec![
+                Value::Text(title.into()),
+                Value::Int(4),
+            ])],
+        };
+        runs.round(|app, screen| app.hear(news, screen));
+    };
+    wakes(&mut runs, "late", 1000);
+    wakes(&mut runs, "Rain", 9000);
+    runs.wait(1000);
+    runs.wait(1000);
+    wakes(&mut runs, "Sun", 1000);
+    let text = runs.ends();
+    let shown = runs.screen.window.texts();
+    assert!(
+        runs.screen.window.shows("Shown Rain4 Sun4 "),
+        "{shown:?}\n{text}"
+    );
+    assert!(
+        text.contains(" wakes campus.Campus.news 1000 (\"late\", 4)\n"),
+        "{text}"
+    );
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
+    let said = runs.replay(&["7"]);
+    assert!(said.contains("\"Shown Rain4 Sun4 \""), "{said}");
 }
 
 #[test]

@@ -284,7 +284,7 @@ impl App {
     }
 
     /// Writes down what happened, and what the app did after it. Nothing when nobody wants that.
-    fn note(&mut self, line: Option<String>) {
+    pub fn note(&mut self, line: Option<String>) {
         if let Some(recorder) = &mut self.replays.recorder {
             recorder.heard(&mut self.live, line);
         }
