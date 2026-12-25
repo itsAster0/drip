@@ -196,9 +196,13 @@ impl Shared {
 impl Saved {
     /// Reads everything. Damaged files are no error: see [`Saved::unread`].
     pub fn open(folders: &Folders, vault: impl Vault) -> Result<Self, Error> {
-        let disks = [folders.files, folders.device, folders.cache];
-        let [files, device, cache] = disks.map(Folder::new);
-        Self::open_on([files?, device?, cache?], vault)
+        let files = Folder::locked(folders.files)?;
+        let mut device = Folder::new(folders.device)?;
+        if device.path() != files.path() {
+            device.lock()?;
+        }
+        let cache = Folder::new(folders.cache)?;
+        Self::open_on([files, device, cache], vault)
     }
 
     /// The same for a test on a computer, whose files are only in memory.
