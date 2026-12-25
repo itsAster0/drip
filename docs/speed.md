@@ -1,12 +1,31 @@
 # Where the time of a script goes
 
-Measured for step 8 of the [plan](plan.md#8-speed), on a cloud machine with an AMD Ryzen 9 9950X. No phone was measured: one takes several times as long. Compare times
+Measured for step 8 of the [plan](plan.md#8-speed), on a cloud machine with an AMD Ryzen 9 9950X. One [phone](#the-first-phone) was measured, and only with the trial app. Compare times
 only within one table, because the machine isn't always equally fast.
 
 | What | How |
 |---|---|
 | A test or an app of one's own | `drip profile stops.drip "a test"`: each step, line and instruction |
 | [trials/speed](../trials/speed) | `cargo run --release -p drip-compiler --example scripts`: the middle one of 12 rounds, next to the same in Rust. With `code by_day` it shows the instructions of a function |
+
+## The first phone
+
+"Speed test" in the [trial app](../samples/trial/README.md), version 6, on 25 December 2026. One run on a fast phone: Snapdragon 8 Gen 3, Android 17, 120 Hz,
+battery saver off, not hot. A cheap phone hasn't been measured yet, and nothing here says how long one takes.
+
+| Script, median of 7 | |
+|---|---|
+| Add up 1,000,000 numbers | 10.3 ms |
+| Call a function 250,000 times | 1.5 ms |
+| Make 10,000 records | 2.3 ms |
+| Sort 10,000 records by name | 1.3 ms |
+| Search 10,000 names | 125 µs |
+| 1,000 records to JSON and back | 5.9 ms |
+
+- **Opening:** the nine examples took 18 to 35 ms the first time and 20 to 27 ms after that, from making the engine to the first frame. Android's own start isn't in it.
+- **Scrolling:** 8 flings through 10,000 rows gave 1,112 frames, of which 3 were late (0.3%). The median was 6.0 ms and the longest 23.7 ms.
+- **The phone showed them at 90 Hz and not at 120.** Drip never asks for a rate. At 120 Hz a frame has 8.3 ms, so the median fits, but there is less room.
+- The interpreter in that version was still built to be small. [Since then](#the-interpreter-in-the-library-for-phones) it's built to be fast.
 
 ## Ordinary screens
 
@@ -229,7 +248,7 @@ The library is built to be small, but since then its interpreter to be fast (`op
 
 - A tap on the screens of these scripts takes as long as before. The rounds differ by more than that.
 - `opt-level = 2` needs about as long as 3, or a little longer.
-- **No phone was measured.** "Speed test" in the [trial app](../samples/trial/README.md) does it.
+- **No phone was measured with it yet.** [The first phone](#the-first-phone) still had the small one.
 - On ARM all instructions share one jump to the next one, which small processors guess badly. LLVM never copies a jump through a table there. Another
   way needs the tail calls of Rust, and these aren't stable yet.
 
