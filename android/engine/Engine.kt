@@ -342,7 +342,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             6 -> {
                 // A look for updates belongs to the user's time in the app. A job has little of its own.
                 if (release == null && phone !== nobody) server?.begins()
-                release = Release(bytes.getLong(), bytes.text(), bytes.get().toInt() == 1)
+                release = Release(bytes.getLong(), bytes.text(), bytes.get().toInt() == 1).also { if (!it.isNew) server?.settles() }
             }
             7 -> drawn {
                 tell(Bytes().byte(8))
@@ -402,6 +402,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             "Updates.check" -> server?.check { answer(call, slots(it)) } ?: answer(call, slots(UpdateState.Nothing))
             "Updates.setup" -> (inputs[0] as Record).fields.let { (after, every, onLeave) ->
                 server?.setup(after as Long, every as Long, onLeave as Boolean)
+            }
+            "Updates.channel" -> answer(call, listOf(server?.joined))
+            "Updates.join" -> {
+                server?.join(inputs[0] as String?, goesBack)
+                answer(call, listOf())
             }
             else -> if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
         }

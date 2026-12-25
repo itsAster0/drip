@@ -3,8 +3,8 @@
 It keeps every release of all your apps, sends one to a few phones first, and stops one that goes wrong. [Releases](release.md) also work with a plain folder on any web
 server, and that stays one way to do it.
 
-Built so far: the program `drip-server` with a folder as its store, `drip release --send`, `drip rollback --send`, `drip sync` and `drip channel`. Not yet: a bucket, the
-dashboard, and what a phone needs for shares. A phone of today takes what its channel has for all phones.
+Built so far: the program `drip-server` with a folder or a bucket as its store, `drip release --send`, `drip rollback --send`, `drip sync` and `drip channel`, and what a
+[phone](release.md#channels-and-shares) needs for channels and shares. Not yet: the dashboard.
 
 ## Begin
 
@@ -30,7 +30,7 @@ Send it? Type `yes`: yes
 Sent release 2, version 1.1
 ```
 
-The app asks `https://releases.example.com/<app id>/main`: that goes into [`Updates(context, "..")`](release.md#the-download).
+The app gets the address and its channel: [`Updates(context, "https://releases.example.com", channel = "main")`](release.md#the-download).
 
 ## What is where
 
@@ -56,7 +56,7 @@ back by itself. It shows the line `drip rollback .. --to 42.7` to run.
 | `<app id>/<channel>/<short name>/<turn>.next` | One byte with a share from 0 to 100, then the signed list that goes to so many phones | The same |
 | `damaged/..` | What a file held before it was mended | Never |
 
-**One file in the log is the one step that counts.** It's written only if there is none with this number, and all else follows from it. So nothing is kept in memory, the
+**One file in the log is the one step that counts.** It's written only if there is none with this number, and all else follows from it. So nothing has to be kept in memory, the
 program can stop at any moment, and two can use the same store. The order is: the parts of a release, the log, `state`, what phones ask for. Whatever is missing after a stop
 is made at the next start, and every minute. Each start also reads all of the log, and mends a file in it that was damaged long ago.
 
@@ -69,6 +69,86 @@ is made at the next start, and every minute. Each start also reads all of the lo
 | When both `state` and the log are damaged, that app is closed for changes | Nobody guesses. Phones keep what they get, other apps go on, and the message names the file |
 | Papers belong to an app, modules to all | A module is known to everybody who has the app. A list says who made it and what people save |
 | Nothing is removed by itself | [Going back](release.md#going-back) needs the old modules. `drip channel` says how much room an app takes |
+
+## A bucket
+
+With one line, the store is a bucket that speaks as S3 does. Then phones can read [without the program](#phones-without-the-program), and updates go on while it's away.
+
+```text
+$ cat settings
+bucket https://s3.eu-central-1.amazonaws.com/our-releases
+region eu-central-1
+$ (umask 077; cat > bucket.key)
+<id of the key>:<its secret>
+```
+
+The key needs `GetObject`, `PutObject` and `DeleteObject` on what is in the bucket, and `ListBucket`. Without the last one, a bucket says "you may not" in place of "there is
+none", and the program doesn't start. Several programs may use one bucket at once.
+
+**The bucket has to make a file only if there is none** (`If-None-Match: *`). The program tries that at each start, and refuses one that can't:
+
+| Tried on 26 December 2026, on one computer | |
+|---|---|
+| MinIO, its last public source (`7aac2a2c5b7c`) | Works |
+| SeaweedFS 4.59 | Works |
+| Garage 2.1.0 | **Refused.** It ignores the condition and writes over the file, so of two changes at once one would be lost |
+| Amazon S3, Cloudflare R2, Backblaze B2 and all others | Not tried. Amazon documents the condition. The start says whether it works |
+
+| Decision | Reason |
+|---|---|
+| `curl` makes the requests and the signature | It needs no crate, and `drip` uses it already. It was tried with `curl` 8.5, and needs 7.75 or later |
+| The key is in `bucket.key`, and only its owner may read it. Otherwise the program doesn't start | It goes to `curl` over its input, never as an argument, because everybody on a computer can read those. No message has it |
+| A call is tried again once, but never the one that makes a new file | Its answer may be lost after it was done. Then the second try would find its own file, and say that somebody else was faster. The next `drip release` finds out. It's tried again only when nothing was sent, or the bucket says that it did nothing |
+| The program remembers the last state of each app, and asks the log each time whether it still counts | Otherwise each request would fetch `state` again. The last change proves it, so a wrong copy can't be used |
+| Each file goes with its SHA-256 | The bucket refuses one that was cut or changed on its way |
+
+**When the bucket is away**, `drip` hears that nothing can be changed now, and phones that read from a cache go on. What was begun is finished when it's back, within a minute. A
+program that starts meanwhile says why and ends, so let whatever starts it try again.
+
+**How long it takes**, with 50 ms to the bucket and back, without HTTPS, measured with MinIO. HTTPS adds one or two more ways for each new connection:
+
+| | 50 releases | 1000 releases |
+|---|---|---|
+| A start, until it answers | 2.6 s | 6.4 s |
+| A small release, from its first part until phones get it | 2.1 s | 5.8 s |
+| A look each minute (`look`) | 0.9 s | 0.9 s |
+
+A look at one app asks about eight times, and twice more for each list that phones can ask for. With many apps in a bucket that costs money for each request, a longer `look` helps.
+
+### Phones without the program
+
+Everybody may read `files/` and the folder of each app, such as `in.example/`. **Never open the whole bucket**: `apps/` has who made which release, and the lists that never went
+out. The program and `drip-server check` warn when it's open. A policy for the bucket:
+
+```json
+{"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": "*", "Action": "s3:GetObject",
+  "Resource": ["arn:aws:s3:::our-releases/files/*", "arn:aws:s3:::our-releases/in.example/*"]}]}
+```
+
+Phones ask for the same paths that the bucket has, so its own address can be the one in the app. Then nothing is in front, and `drip` needs another address, that of the
+program. A bucket that doesn't let everybody list its names says 403 for a file that isn't there. A phone takes that as "there is none" for a share and for a channel that
+somebody joined. For its own channel it's an error, which only the developer hears of, until the first release over the air for that build is there.
+
+Something in front is better: it's one address, a cache, and the place for HTTPS. This was tried with nginx 1.24 in front of MinIO, with the program ended and with the bucket away:
+
+```nginx
+proxy_cache_path /var/cache/nginx/drip keys_zone=drip:1m max_size=1g inactive=30d;
+server {
+  proxy_cache drip;
+  proxy_cache_use_stale error timeout updating http_500 http_502 http_503;
+  # `^~`, or a module that a developer sends would go to the rule after it.
+  location ^~ /api/ { proxy_pass http://127.0.0.1:8087; proxy_cache off; client_max_body_size 5m; }
+  location ~ ^/files/[0-9a-f]+$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
+  location ~ ^/[^/]+\.[^/]+/[^/]+/[0-9a-f]+/[0-9]+\.(list|next)$ {
+    proxy_pass https://our-releases.s3.amazonaws.com$uri;
+    proxy_ignore_headers Cache-Control;
+    proxy_cache_valid 200 404 10s;
+  }
+}
+```
+
+A module can be kept forever, because its name says what is in it, and the bucket says so to a cache. A list changes with each release, so it's kept for 10 seconds at most while the
+bucket answers. A stop then also takes 10 seconds longer.
 
 ## Sending a release
 
@@ -120,7 +200,7 @@ build 42 <SHA-256 of its list> <SHA-256 of what its native halves contain>
 
 ## Channels, shares and stopping
 
-A **channel** has its own newest release. Every app has `main`. An app build asks for one channel, by its address.
+A **channel** has its own newest release. Every app has `main`. An app build names its channel, and a user can [join another](guide/channels.md).
 
 | Command | Does |
 |---|---|
@@ -150,12 +230,12 @@ Do it? Type `yes`:
 | A share can go down, but not within a plan | Phones keep what they have, so fewer only means that no more get it |
 | Stopping can go on, one release after the other, until nothing is left | Only a person knows which one was good |
 | A channel can't be removed | An app build may ask for it for years |
-| `beta` doesn't follow `main` by itself | It may stay on something that is tried for longer. `drip channel` shows both |
+| `beta` doesn't follow `main` by itself | It may stay on something that is tried for longer. `drip channel` shows both. Phones that joined it still take what `main` has when that is newer, so nobody is left behind in it |
 
 **The share isn't signed.** Whoever has the server can send a signed release to more or fewer phones, and can hold it back anyway.
 
-A phone will decide itself whether it's among them: it makes a random number once, mixes it with the number of the release, and never tells it. So it isn't always the same
-phones that try things first, and the server doesn't know which they are. Phones that leave `beta` keep the higher number until `main` has passed it.
+[A phone decides itself](release.md#channels-and-shares) whether it's among them: it makes a random number once, mixes it with the number of the release, and never tells it. So it
+isn't always the same phones that try things first. Phones that leave `beta` keep the higher number until `main` has passed it.
 
 ## Who can do what
 
@@ -169,7 +249,7 @@ phones that try things first, and the server doesn't know which they are. Phones
 
 - Somebody with the key signs a permission for five minutes to read and to send parts. It's for one app, and changes nothing that phones get.
 - **A login is a secret of 256 random bits that the program makes**, and it's kept as its SHA-256. A password would need a hash that is slow to try, such as Argon2, and that needs
-  [a crate](#what-the-bucket-needs). With so many random bits a quick hash is as good, because nobody can try them. A wrong name and a wrong secret get the same answer.
+  [a crate](#crates-that-would-help). With so many random bits a quick hash is as good, because nobody can try them. A wrong name and a wrong secret get the same answer.
 - Each person can have a login of their own, so the log says who did what. The name in a slip is only what somebody calls themselves: whoever has the key can write any.
 - Whoever takes over the server can leave out the newest releases when a developer asks. A developer who has them hears that they aren't there. They can't invent one.
 - `log changes` writes down each change with its name. No setting writes a secret, a header, an address of a phone, or what a request held.
@@ -196,6 +276,10 @@ For the server, in the file `settings` of its folder. It's read when the program
 |---|---|---|
 | `listen` | `127.0.0.1:8087` | Where it answers. On another address than its own machine it warns, because a login would go there without HTTPS |
 | `store` | `store` | The folder of the store, from the folder of the server |
+| `bucket` | `none` | The address of a [bucket](#a-bucket) that is the store, in place of the folder |
+| `region` | `us-east-1` | What the bucket calls the place where it is. Its signature needs it. Some want `auto` |
+| `call` | `20s` | How long one call to the bucket may take, up to 300s |
+| `calls` | `16` | Calls to the bucket at once, up to 100 |
 | `connections` | `64` | Requests at once, up to 1000 |
 | `checks` | `4` | Signatures that are checked at once, up to 64. Each takes a process of `openssl` |
 | `head` | `10s` | How long the head of a request may take, up to 60s |
@@ -226,7 +310,7 @@ the phone undoes a release that shows nothing. A server with other settings can 
 
 `drip-server check <folder>` reads everything and changes nothing.
 
-**A backup** is a copy of the folder of the store, made while the program is stopped. Phones notice nothing of a minute. One made while it runs can lack parts of the newest
+**A backup** is a copy of the folder of the store, or of the bucket, made while the program is stopped. Phones notice nothing of a minute. One made while it runs can lack parts of the newest
 release, and `drip sync` brings those back from the computer that made it. After going back to an old copy, `drip release .. --send` sends the releases that it lacks. Channels
 and shares changed since then have to be set again.
 
@@ -242,19 +326,13 @@ and shares changed since then have to be set again.
 **Stopping by itself** comes with counting. It's off until somebody sets it. Then: when 2 of 100 starts of a release end with a bug, and twice as many as before it, from 200
 starts on. These numbers are a guess until there are real ones.
 
-### What the bucket needs
+### Crates that would help
 
-[`Store`](../crates/drip-server/src/store.rs) has five functions, and a bucket can do each: read, make if there is none (`If-None-Match: *`), replace, remove, list. Two ways:
-
-| Way | Brings | For and against |
-|---|---|---|
-| `curl` as a program of its own, as `openssl` is used | No crate. It signs for S3 since 7.75 (`--aws-sigv4`) | A process for each request. Phones should then read from the bucket or a cache |
-| The crate `ureq` 3 with `rustls` | 20 crates, 3.9 MB in the program. MIT or Apache-2.0, and in it ISC, BSD-3-Clause and CDLA-Permissive-2.0 | Quick, and HTTPS without another program. It needs a C compiler to build. The signature for S3 is still our own code |
-
-Two others would each take something away that is slow or missing now. Neither is needed for the bucket:
+Each would take something away that is slow or missing now. None is needed:
 
 | Crate | Instead of | Brings |
 |---|---|---|
+| `ureq` 3 with `rustls` | A process of `curl` for each call to the bucket, and a new connection each time | 20 crates, 3.9 MB. MIT or Apache-2.0, and in it ISC, BSD-3-Clause and CDLA-Permissive-2.0. It needs a C compiler to build, and the signature would be our own code |
 | `p256` 0.13 | A process of `openssl` for each check of a signature | 27 crates, 72 KB. MIT or Apache-2.0, one BSD-3-Clause |
 | `argon2` 0.5 | Logins that the program makes. People could choose a password for the dashboard | 11 crates, 34 KB. MIT or Apache-2.0, one BSD-3-Clause |
 
@@ -262,8 +340,6 @@ The sizes were measured on 25 December 2026 on Linux, as what an empty program g
 
 ### Still open
 
-- **The new parts on the phone**: `<turn>.next`, the random number, and a channel that a script may set. They belong in native code with [the rest](release.md#the-download).
-- **Which buckets keep the promise.** It has to be tried with each one that is named in the guide.
-- **A module is served with its app and channel in the path**, because a phone of today asks below one address. Phones that read straight from a bucket have to ask for `files/..`.
+- **Which other buckets keep the promise.** It has to be tried with each one that the guide names.
 - **Old versions cost space.** Whether one may be removed, and who says that no phone can need it.
 - **A new version of the program reads the log of an older one.** Once somebody uses it, what a line of the log means must not change any more.

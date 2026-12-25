@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use drip_engine::release::{Name, sha256};
 
+use crate::curl::is_address;
 use crate::state::span;
 use crate::store::is_plain;
 
@@ -20,6 +21,10 @@ const FIRST: &str = "\
 # What this server does. `docs/server.md` says more. A line without `#` counts, and what isn't here has the value that stands here.
 # listen 127.0.0.1:8087
 # store store
+# bucket none
+# region us-east-1
+# call 20s
+# calls 16
 # connections 64
 # checks 4
 # head 10s
@@ -39,9 +44,19 @@ pub enum Log {
 
 #[derive(Clone, Debug)]
 pub struct Settings {
+    /// The folder of the server, with this file, the logins and the key of the bucket.
+    pub home: PathBuf,
     pub listen: SocketAddr,
     /// The folder of the store.
     pub store: PathBuf,
+    /// The address of a bucket that is the store, in place of the folder.
+    pub bucket: Option<String>,
+    /// What the bucket calls the place where it is. It's a part of each signature.
+    pub region: String,
+    /// How long one call to the bucket may take.
+    pub call: Duration,
+    /// The most calls to the bucket at once.
+    pub calls: usize,
     /// The most requests at once.
     pub connections: usize,
     /// The most signatures that are checked at once. Each takes a process of `openssl`.
@@ -59,7 +74,12 @@ impl Settings {
     pub fn new(home: &Path) -> Self {
         Settings {
             listen: SocketAddr::from(([127, 0, 0, 1], 8087)),
+            home: home.into(),
             store: home.join("store"),
+            bucket: None,
+            region: "us-east-1".into(),
+            call: Duration::from_secs(20),
+            calls: 16,
             connections: 64,
             checks: 4,
             head: Duration::from_secs(10),
@@ -112,6 +132,15 @@ impl Settings {
                 })?;
             }
             "store" if !value.is_empty() => self.store = home.join(value),
+            "bucket" => {
+                self.bucket = match value {
+                    "none" => None,
+                    _ => Some(is_address("bucket", value)?),
+                }
+            }
+            "region" if is_plain(value) => self.region = value.into(),
+            "call" => self.call = time(300)?,
+            "calls" => self.calls = count(100)?,
             "connections" => self.connections = count(1000)?,
             "checks" => self.checks = count(64)?,
             "head" => self.head = time(60)?,

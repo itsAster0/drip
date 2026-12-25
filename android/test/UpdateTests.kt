@@ -10,13 +10,16 @@ import drip.engine.Updates
 import drip.engine.Want
 import java.io.File
 import java.io.FileNotFoundException
+import java.math.BigInteger
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import plugin.hears.Heard
 
 /** What a server has after so many releases. `tools/apk` made them, and `android/demo/updates` has their sources. */
@@ -71,6 +74,13 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
     /** What it answers in place of the file, by the path. */
     var says: (String) -> String? = { null }
 
+    /** For a server with channels: which release each list has, such as `beta.list`. Those that end with `.next` go to [share] of 100 phones. */
+    var has: Map<String, Int>? = null
+    var share = 100
+
+    /** Every request, with all that it says. */
+    val heads = CopyOnWriteArrayList<String>()
+
     /** Closes the connection after so many bytes of a file. */
     var cut = Int.MAX_VALUE
     var knowsRange = true
@@ -97,14 +107,21 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
         val lines = one.getInputStream().bufferedReader()
         val path = lines.readLine().split(" ")[1].removePrefix("/updates/")
         val said = generateSequence { lines.readLine().takeIf(String::isNotEmpty) }.associate { it.substringBefore(": ").lowercase() to it.substringAfter(": ") }
+        heads += "$path $said"
         val from = said["range"]?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
-        asked += (if (path.startsWith("files/")) "file" else "list") + (if (from > 0) " $from" else "")
+        // `<app>/<channel>/<short name>/0.list`
+        val list = has?.let { path.split("/") }?.takeIf { it.size == 4 }
+        list?.let { same("drip.demo", it[0], "the app in $path") }
+        val name = list?.let { it[1] + it[3].removePrefix("0") }
+        asked += (if (path.startsWith("files/")) "file" else name ?: "list") + (if (from > 0) " $from" else "")
         same("drip identity", "${said["user-agent"]} ${said["accept-encoding"]}", "what the server hears of the phone")
         val out = one.getOutputStream()
         fun say(text: String) = out.write(text.toByteArray())
         says(path)?.let { return say("HTTP/1.1 $it\r\nContent-Length: 0\r\n\r\n") }
         val all = try {
-            world.runner.context.assets.open("server/$number/$path").use { it.readBytes() }
+            val found = if (list == null) "$number/$path" else "${has!![name] ?: throw FileNotFoundException()}/${list[2]}/0.list"
+            val bytes = world.runner.context.assets.open("server/$found").use { it.readBytes() }
+            if (name?.endsWith(".next") == true) byteArrayOf(share.toByte()) + bytes else bytes
         } catch (_: FileNotFoundException) {
             return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
         }
@@ -338,16 +355,183 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "updates: the phone finds out itself whether it's in a share" to {
+        good("One 0", 1)
+        DemoActivity.channel = "main"
+        Folder(this, 5).use { server ->
+            server.has = mapOf()
+            restart()
+            good("One 0", 1)
+            same("there is no update", looks(0))
+            // One request more than without a channel.
+            same(listOf("main.next", "main.list"), server.asked.toList(), "what a look costs")
+            // As `is_in` in Rust, for release 5.
+            val chance = File(runner.targetContext.noBackupFilesDir, "releases.chance").readBytes()
+            val mixed = MessageDigest.getInstance("SHA-256").digest(chance + byteArrayOf(5, 0, 0, 0, 0, 0, 0, 0))
+            val lot = BigInteger(1, mixed.copyOf(8).reversedArray()).mod(BigInteger.valueOf(100)).toInt()
+            server.has = mapOf("main.next" to 5, "main.list" to 2)
+            // It isn't in this one, so it takes what all get, and is in the next one, whatever it has by then.
+            for ((share, found) in listOf(0 to 2L, lot to 2L, lot + 1 to 5L)) {
+                server.share = share
+                server.asked.clear()
+                Server.forget()
+                hits("Check")
+                shows(if (found == 2L) "ready important: Fixes taps" else "ready urgent: Release five")
+                same("main.next", server.asked[0], "the first question at $share")
+                same(found == 2L, "main.list" in server.asked, "asks for what all get at $share")
+            }
+            for (heard in server.heads) check(chance.decodeToString() !in heard) { "the server hears the number: $heard" }
+            hits("Update")
+            good("Five 0", 5)
+            same(chance.decodeToString(), File(runner.targetContext.noBackupFilesDir, "releases.chance").readText(), "the number stays")
+        }
+    },
+
+    "updates: who joins a channel hears of its release at once, and can leave" to {
+        good("One 0", 1)
+        DemoActivity.channel = "main"
+        Folder(this, 5).use { server ->
+            server.has = mapOf("beta.list" to 2)
+            restart()
+            good("One 0", 1)
+            same("there is no update", looks(0))
+            hits("Join wrong")
+            shows("on its own channel")
+            check("can't be the name" in looks(1)) { looks(1) }
+            server.asked.clear()
+            // As in a new process, when the one before it has looked a moment ago.
+            Server.forget()
+            hits("Join beta")
+            shows("on beta")
+            same("an update is here for the next start", looks(2))
+            // Also the app's own, so that no script can keep a phone from it.
+            same(listOf("beta.next", "beta.list", "main.next", "main.list", "file"), server.asked.toList(), "the first look in another channel")
+            restart()
+            good("Two 0", 2)
+            // From the disk.
+            hits("Which")
+            shows("on beta")
+            server.asked.clear()
+            hits("Leave beta")
+            shows("on its own channel")
+            // The one before was only a moment ago.
+            Thread.sleep(500)
+            same(emptyList<String>(), server.asked.toList(), "a second change within a minute")
+            Server.forget()
+            hits("Check")
+            shows("nothing")
+            same(listOf("main.next", "main.list"), server.asked.toList(), "after leaving")
+            // It has the higher number until its own channel has passed it.
+            server.has = mapOf("main.list" to 5)
+            Server.forget()
+            hits("Check")
+            shows("ready urgent: Release five")
+        }
+    },
+
+    "updates: the second question of a look goes over the same connection" to {
+        val connections = AtomicInteger()
+        val asked = CopyOnWriteArrayList<String>()
+        ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).use { socket ->
+            Thread {
+                try {
+                    while (true) {
+                        val one = socket.accept()
+                        connections.incrementAndGet()
+                        Thread {
+                            val lines = one.getInputStream().bufferedReader()
+                            for (first in generateSequence { lines.readLine() }) {
+                                asked += first.substringBeforeLast(" ").substringAfterLast(".")
+                                while (lines.readLine() != "") Unit
+                                val page = "<html>There is no such file</html>"
+                                one.getOutputStream().write("HTTP/1.1 404 No\r\nContent-Length: ${page.length}\r\n\r\n$page".toByteArray())
+                            }
+                        }.start()
+                    }
+                } catch (_: java.io.IOException) {
+                    // The test is over.
+                }
+            }.start()
+            DemoActivity.channel = "main"
+            DemoActivity.server = "http://127.0.0.1:${socket.localPort}"
+            restart()
+            good("One 0", 1)
+            same("there is no update", looks(0))
+        }
+        same(listOf("next", "list"), asked.toList())
+        same(1, connections.get(), "connections")
+    },
+
+    "updates: a script that changes the channel in a loop is asked for once more a minute" to {
+        good("One 0", 1)
+        DemoActivity.channel = "main"
+        Folder(this, 5).use { server ->
+            server.has = mapOf()
+            restart()
+            good("One 0", 1)
+            same("there is no update", looks(0))
+            hits("Both ways")
+            shows("went both ways")
+            Thread.sleep(1000)
+            same(2, DemoActivity.looks.size, "looks: ${DemoActivity.looks} for ${server.asked}")
+        }
+    },
+
+    "updates: what a broken release joined is gone with it" to {
+        good("One 0", 1)
+        DemoActivity.channel = "main"
+        Folder(this, 5).use { server ->
+            server.has = mapOf("main.list" to 4)
+            restart()
+            good("One 0", 1)
+            same("an update is here for the next start", looks(0))
+            repeat(2) {
+                restart()
+                until("release 4") { activity.engine.release?.number == 4L }
+                Thread.sleep(300)
+            }
+            restart()
+            good("One 0", 1)
+            hits("Which")
+            shows("on its own channel")
+            same(false, File(runner.targetContext.noBackupFilesDir, "releases.channel").exists(), "a channel on the disk")
+        }
+    },
+
+    "updates: a channel that the server refuses keeps nobody from the app's own" to {
+        good("One 0", 1)
+        DemoActivity.channel = "main"
+        Folder(this, 5).use { server ->
+            server.has = mapOf("main.list" to 5)
+            // A bucket says so when it hasn't a file, and a broken server may say anything.
+            server.says = { path -> if ("/beta/" in path) "403 No" else if (path.endsWith(".next")) "500 Broken" else null }
+            restart()
+            good("One 0", 1)
+            hits("Join beta")
+            until("an update") { DemoActivity.looks.lastOrNull() == "an update is here for the next start" }
+            restart()
+            good("Five 0", 5)
+        }
+    },
+
     "updates: only a safe address is one" to {
         for (bad in listOf("http://example.com/", "http://127.0.0.1.example.com/", "http://127.0.0.1@example.com/", "ftp://127.0.0.2/")) {
             val said = try {
-                "${Updates(runner.targetContext, bad, "updates")}"
+                "${Updates(runner.targetContext, bad, assets = "updates")}"
             } catch (error: IllegalArgumentException) {
                 "${error.message}"
             }
             check("come over https" in said) { "$bad: $said" }
         }
-        Updates(runner.targetContext, "https://example.com/updates", "updates")
+        Updates(runner.targetContext, "https://example.com/updates", assets = "updates")
+        for (bad in listOf("", "Main", "-a", "a/b", "..", "a".repeat(31))) {
+            val said = try {
+                "${Updates(runner.targetContext, "https://example.com", bad, "updates")}"
+            } catch (error: IllegalArgumentException) {
+                "${error.message}"
+            }
+            check("name of a channel" in said) { "$bad: $said" }
+        }
     },
 
     "updates: script hears ready with weight and note, restarts on double tap, and keeps cooldown" to {
@@ -485,6 +669,23 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 looks.ends()
             }
             same(3, server.asked.size)
+        }
+    },
+
+    "updates: a job without a screen can join a channel, and only the next start looks" to {
+        val said = LinkedBlockingQueue<String>()
+        DemoActivity.channel = "main"
+        Folder(this, 2).use { server ->
+            server.says = { "500 Broken" }
+            val folder = File(activity.cacheDir, "looks")
+            val note = File(folder.path + ".looked").apply { writeText("${System.currentTimeMillis()}") }
+            val kept = File(folder.path + ".channel").apply { delete() }
+            val updates = Updates(folder, byteArrayOf(), byteArrayOf(), byteArrayOf(), DemoActivity.server!!, "main", said::put)
+            updates.server!!.join("beta", false)
+            same(null, said.poll(500, TimeUnit.MILLISECONDS), "a look in a job")
+            same("beta false", "${kept.readText()} ${note.exists()}", "what is kept")
+            same("beta", updates.server!!.joined)
+            kept.delete()
         }
     },
 

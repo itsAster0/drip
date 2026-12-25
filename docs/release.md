@@ -193,7 +193,8 @@ them. A script can only [ask for more looks](#updates-from-a-script), so a broke
 
 The turn is in the name, so that a plain server still has the release with a new key for phones that don't know it yet.
 
-[Server.kt](../android/engine/Server.kt) asks for the bytes. An app gives the address of the folder, and nothing more: `Updates(context, "https://..")`.
+[Server.kt](../android/engine/Server.kt) asks for the bytes. An app gives the address of the folder, and nothing more: `Updates(context, "https://..")`. For
+[a server with channels](server.md) it names one too: `Updates(context, "https://..", channel = "main")`.
 
 | Decision | Reason |
 |---|---|
@@ -440,6 +441,38 @@ stops.drip:12:9: There is no item at this place of a list
 - A damaged `state` forgets the new first key, which releases failed and which numbers are too old. The phone then takes
   the old first key again, until the release with the new one comes once more.
 
+### Channels and shares
+
+With a channel, `https://..` is the address of [the server](server.md), and the lists are in `<app id>/<channel>/` there. Beside `<turn>.list` there can be `<turn>.next`: a byte
+with a share from 0 to 100, and then a signed list for so many of 100 phones.
+
+1. The phone asks for `.next`. If it's in that share, this is the list of the channel. If not, or when there is none, `.list` is.
+2. When the user has joined another channel, that one comes first, and then the app's own in the same way.
+3. **The newest of all lists that it may take counts.** From there on it's a release as any other, with every check.
+
+**Whether it's in a share, the phone decides itself.** It makes a random number once, for its first look, and keeps it next to the releases. The first 8 bytes of SHA-256 of that number and
+the number of the release, divided by 100, leave a rest from 0 to 99. When the share is higher, the phone is in. So who is in at 10 is in at 50, another release goes to
+other phones, and 10 of 100 are in within what chance allows.
+
+| Decision | Reason |
+|---|---|
+| The number is never sent, shown or in a backup | Nobody can follow a phone with it. The server only sees that somebody took a file |
+| A phone that can't write it down is in no share | It would make another one at each start, and be in every share sooner or later |
+| **Whatever is wrong with a `.next`, `.list` counts.** Any error of the server counts as "there is none" too | Nobody signs a share, so a wrong one must not keep a phone from what all get |
+| **A phone that joined `beta` also takes what `main` has**, when that is newer | A script can't lock a phone into a channel, also not one that is gone. And when a developer forgets `beta`, its users still get every repair |
+| Native code keeps the channel, in a file of its own | It's there before any script runs, and when none can |
+| What a new release joins is only kept once its first screen was seen | As all that it saves. A release that undoes itself leaves no channel behind |
+| After a change the phone looks at once, but for that reason only once a minute | Somebody who taps "Try new versions" wants to see one. A script that changes it in a loop asks no more |
+| Leaving a channel removes nothing. One that is ready still starts | A phone never takes an older release, so it has something of `beta` until `main` has passed it, with or without the one that waits |
+| A release that a phone has taken stays there when the server stops it | [Going back](#going-back) is the way to repair those |
+
+**What it costs.** An app without a channel asks for nothing more. One with a channel and no share asks one question more for each look: 147 bytes
+to the server and 186 back, measured on the emulator with `drip-server` and without HTTPS. It goes over the connection that the second question uses too, when what is in front of the
+server leaves it open, as nginx does. `drip-server` itself closes each. Whoever joined another channel asks up to four times.
+
+[tools/android-channels](../tools/android-channels) does all this on the emulator with `drip-server` on the same computer: a share of nobody, the last one without this phone and the
+first one with it, a plan, a stop, going back, a channel that isn't there, joining and leaving one, and the server away.
+
 ## Updates from a script
 
 Native code finds, checks, tries and undoes every update. A script can look sooner, hear how far it is, and start the ready one. [The guide](guide/release.md)
@@ -463,6 +496,7 @@ says how, and [language.drip](../crates/drip-compiler/src/language.drip) has the
 | `Updates.check()` | Looks now, or waits for the look that runs, and gives what came of it |
 | `Updates.restart()` | Starts the ready release. It goes on only when nothing was started |
 | `Updates.setup(..)` | Looks earlier or more often, and may start a ready release when the user comes back |
+| `Updates.channel()`, `Updates.join(..)` | Which [channel](#channels-and-shares) the user joined, and joining or leaving one |
 | `Updates.state`, `on Updates.changed` | How far it is. An app that doesn't use them doesn't have them |
 
 | Decision | Reason |

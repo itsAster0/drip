@@ -16,7 +16,7 @@ use std::fmt;
 use std::io::{self, ErrorKind};
 
 pub use compare::{Lack, lacks, saved_changes};
-pub use download::{Download, Next, Want, file_path, list_path};
+pub use download::{Channels, Download, Next, Want, file_path, is_in, list_path};
 pub use list::{Feature, Field, File, Key, Kind, List, Look, MAX_NOTE_CHARS, Shape, Type, Weight};
 pub use sha256::{Name, sha256};
 pub use store::{Ready, Release, Releases};

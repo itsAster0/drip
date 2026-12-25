@@ -1,7 +1,11 @@
 //! Gets a release from a plain web server. The engine has no network, so it says which bytes it wants, and the app's native code
 //! asks for them. A script has no part in it: a broken one must not be able to stop its own repair.
 
-use super::{Error, File, MAX_LIST, MAX_SIGNATURE, Name, Releases};
+use super::store::Offer;
+use super::{Error, File, MAX_LIST, MAX_SIGNATURE, Name, Releases, sha256};
+
+/// The length and the signature come before the list.
+const MOST: usize = 4 + MAX_SIGNATURE + MAX_LIST;
 
 /// Where the list for a build is on the server. A phone gets the one that is signed for its first key, so after a change of the key
 /// the older phones still find the release that brings the new one.
@@ -14,6 +18,29 @@ pub fn file_path(name: Name) -> String {
     format!("files/{name}")
 }
 
+/// For an app whose server has channels, as `docs/server.md` describes them. The files are in `<app>/<channel>/` there.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Channels {
+    /// The one that the app build was made for.
+    pub own: String,
+    /// The one that the user joined.
+    pub joined: Option<String>,
+    /// Made once by chance on this phone, and never told to anybody. Without one, a phone is in no share.
+    pub chance: Vec<u8>,
+}
+
+/// Whether a release that goes to `share` of 100 phones goes to this one. Who is in stays in when the share grows, and for another
+/// release it's other phones.
+pub fn is_in(chance: &[u8], number: u64, share: u8) -> bool {
+    if chance.is_empty() {
+        return false;
+    }
+    let mixed = sha256(&[chance, &number.to_le_bytes()].concat()).0;
+    let first = mixed.first_chunk().expect("it has 32 bytes");
+    // Of so many numbers, those left over by the 100 change nothing that could be seen.
+    u64::from_le_bytes(*first) % 100 < share.into()
+}
+
 /// Bytes that the engine asks for.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Want {
@@ -23,6 +50,15 @@ pub struct Want {
     pub from: u64,
     /// Stop reading after so many bytes, whatever the server says.
     pub most: u64,
+    /// Another list comes after it. So any error that the server answers with only means that it isn't there.
+    pub spare: bool,
+}
+
+/// Where a list may be.
+struct Place {
+    path: String,
+    /// The first byte says to how many of 100 phones it goes.
+    is_share: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -36,9 +72,18 @@ pub enum Next {
 
 /// One look for an update. After an error it's over, and the next one goes on where it was, also after a restart. When the server
 /// has no list for this build, there is nothing to do either.
+///
+/// With [`Channels`] there can be more than one list, and the newest that this phone may have counts. So neither a share nor a channel that
+/// somebody joined can keep a phone from what its own channel has for all.
 pub struct Download {
     list: Vec<u8>,
-    /// What is still missing. The last one is on its way. Nothing before the list is here.
+    /// The lists that are still to come. The last one is on its way.
+    places: Vec<Place>,
+    chance: Vec<u8>,
+    best: Option<Offer>,
+    /// Why a list can't be used.
+    why: Option<Error>,
+    /// What is still missing. The last one is on its way. Nothing before the lists are here.
     files: Option<Vec<File>>,
     /// The bytes of all files that were missing, of those that are whole by now, and of the one on its way.
     total: u64,
@@ -48,20 +93,57 @@ pub struct Download {
 
 impl Download {
     /// The first thing to ask for.
-    pub fn new(releases: &Releases) -> (Self, Want) {
+    pub fn new(releases: &Releases, channels: Option<&Channels>) -> (Self, Want) {
+        let list = releases.list_path();
+        let mut places = Vec::new();
+        let mut chance = Vec::new();
+        if let Some(channels) = channels {
+            chance.clone_from(&channels.chance);
+            let joined = channels.joined.iter().filter(|it| **it != channels.own);
+            for channel in [&channels.own].into_iter().chain(joined) {
+                let path = format!("{}/{channel}/{list}", releases.app());
+                let next = path.strip_suffix(".list").map(|it| format!("{it}.next"));
+                places.push(Place {
+                    path,
+                    is_share: false,
+                });
+                // The one with a share is the newer one, so it comes before.
+                if let Some(path) = next.filter(|_| !chance.is_empty()) {
+                    places.push(Place {
+                        path,
+                        is_share: true,
+                    });
+                }
+            }
+        } else {
+            places.push(Place {
+                path: list,
+                is_share: false,
+            });
+        }
         let download = Download {
             list: Vec::new(),
+            places,
+            chance,
+            best: None,
+            why: None,
             files: None,
             total: 0,
             done: 0,
             current: 0,
         };
-        let want = Want {
-            path: releases.list_path(),
-            from: 0,
-            most: (4 + MAX_SIGNATURE + MAX_LIST) as u64,
-        };
+        let want = download.list_wanted().expect("each look has a list");
         (download, want)
+    }
+
+    fn list_wanted(&self) -> Option<Want> {
+        let place = self.places.last()?;
+        Some(Want {
+            path: place.path.clone(),
+            from: 0,
+            most: MOST as u64 + u64::from(place.is_share),
+            spare: self.places.len() > 1,
+        })
     }
 
     /// How many bytes of the missing files are here, and how many there are. Both are 0 before the list is here.
@@ -76,7 +158,8 @@ impl Download {
             if at != self.list.len() as u64 {
                 return Err(Error::NotWanted);
             }
-            let room = (4 + MAX_SIGNATURE + MAX_LIST).saturating_sub(self.list.len());
+            let share = self.places.last().is_some_and(|it| it.is_share);
+            let room = (MOST + usize::from(share)).saturating_sub(self.list.len());
             if bytes.len() > room {
                 return Err(Error::List("it's too large"));
             }
@@ -89,30 +172,81 @@ impl Download {
         Ok(())
     }
 
-    /// The server has sent everything. The list is checked before any file is asked for, and each file before the next one.
+    /// The server has sent everything. A list is checked before any file is asked for, and each file before the next one.
     pub fn ended(&mut self, releases: &mut Releases) -> Result<Next, Error> {
-        match &mut self.files {
-            None => match releases.offer(&self.list) {
-                Ok(files) => {
-                    self.total = files.iter().map(|file| u64::from(file.size)).sum();
-                    self.files = Some(files);
-                }
-                // What a server has is the newest one for this build, and that can be the one inside the app, or one that waits already.
-                Err(Error::Here | Error::Older { .. }) => {
-                    let waits = releases.ready().is_some();
-                    return Ok(if waits { Next::Ready } else { Next::Nothing });
-                }
-                Err(error) => return Err(error),
-            },
-            Some(files) => {
-                let file = files.last().ok_or(Error::NotWanted)?;
-                let size = u64::from(file.size);
-                releases.whole(file)?;
-                files.pop();
-                self.done += size;
-                self.current = 0;
-            }
+        let Some(files) = &mut self.files else {
+            self.compare(releases);
+            return self.next_list(releases);
+        };
+        let file = files.last().ok_or(Error::NotWanted)?;
+        let size = u64::from(file.size);
+        releases.whole(file)?;
+        files.pop();
+        self.done += size;
+        self.current = 0;
+        self.next_file(releases)
+    }
+
+    /// The server hasn't the list that was asked for.
+    pub fn missing(&mut self, releases: &mut Releases) -> Result<Next, Error> {
+        if self.files.is_some() {
+            return Err(Error::NotWanted);
         }
+        self.places.pop();
+        self.next_list(releases)
+    }
+
+    /// Keeps the list that has come, when it's newer than the best one so far.
+    fn compare(&mut self, releases: &Releases) {
+        let list = std::mem::take(&mut self.list);
+        let Some(Place { is_share, .. }) = self.places.pop() else {
+            return;
+        };
+        let (share, signed) = match list.split_first() {
+            Some((share, signed)) if is_share => (Some(*share), signed),
+            _ => (None, &list[..]),
+        };
+        match releases.check(signed) {
+            Ok(offer) => {
+                if share.is_some_and(|it| !is_in(&self.chance, offer.number(), it)) {
+                    return;
+                }
+                if share.is_some() {
+                    // What the same channel has for all is older.
+                    self.places.pop();
+                }
+                let is_newer = |best: &Offer| offer.age() > best.age();
+                if self.best.as_ref().is_none_or(is_newer) {
+                    self.best = Some(offer);
+                }
+            }
+            // What a server has is the newest one for this build, and that can be the one inside the app, or one that waits already.
+            Err(Error::Here) if share.is_some() => _ = self.places.pop(),
+            Err(Error::Here | Error::Older { .. }) => {}
+            // Nobody signs a share, so whatever is wrong with one is no reason to say that the look failed.
+            Err(why) if share.is_none() || why == Error::Failed => self.why = Some(why),
+            Err(_) => {}
+        }
+    }
+
+    fn next_list(&mut self, releases: &mut Releases) -> Result<Next, Error> {
+        if let Some(want) = self.list_wanted() {
+            return Ok(Next::Get(want));
+        }
+        let Some(offer) = self.best.take() else {
+            return match self.why.take() {
+                Some(why) => Err(why),
+                None if releases.ready().is_some() => Ok(Next::Ready),
+                None => Ok(Next::Nothing),
+            };
+        };
+        let files = releases.take(offer);
+        self.total = files.iter().map(|file| u64::from(file.size)).sum();
+        self.files = Some(files);
+        self.next_file(releases)
+    }
+
+    fn next_file(&mut self, releases: &mut Releases) -> Result<Next, Error> {
         let next = self.files.as_ref().and_then(|files| files.last());
         let Some(file) = next else {
             releases.finish()?;
@@ -124,6 +258,7 @@ impl Download {
             path: file_path(file.name),
             from,
             most: u64::from(file.size) - from,
+            spare: false,
         }))
     }
 }
@@ -145,6 +280,7 @@ mod tests {
         whole_only: bool,
         asked: Vec<Want>,
         sent: usize,
+        channels: Option<Channels>,
     }
 
     impl Server {
@@ -158,12 +294,44 @@ mod tests {
             }
         }
 
+        /// The release goes to all phones of a channel, or to a share of them.
+        fn give(&mut self, channel: &str, release: &Release, share: Option<u8>) {
+            self.put(release);
+            let (app, short) = (&release.list.app, &release.list.made_for);
+            let (end, mut bytes) = match share {
+                Some(share) => ("next", vec![share]),
+                None => ("list", vec![]),
+            };
+            bytes.extend(signed(&release.list));
+            let path = format!("{app}/{channel}/{short}/0.{end}");
+            self.files.insert(path, bytes);
+        }
+
+        /// The lists that were asked for, such as `beta.next`.
+        fn lists(&mut self) -> Vec<String> {
+            let asked = std::mem::take(&mut self.asked).into_iter();
+            let lists = asked.filter(|it| !it.path.starts_with("files/"));
+            let short = |it: Want| {
+                let parts: Vec<&str> = it.path.split('/').collect();
+                let end = parts[parts.len() - 1].trim_start_matches("0.");
+                assert_eq!(parts.len(), 4, "{}", it.path);
+                format!("{}.{end}", parts[1])
+            };
+            lists.map(short).collect()
+        }
+
         /// Looks for an update. The line is cut after `left` bytes.
         fn look(&mut self, releases: &mut Releases, mut left: usize) -> Result<Next, Error> {
-            let (mut download, mut want) = Download::new(releases);
+            let (mut download, mut want) = Download::new(releases, self.channels.as_ref());
             loop {
                 self.asked.push(want.clone());
-                let file = &self.files[&want.path];
+                let Some(file) = self.files.get(&want.path) else {
+                    match download.missing(releases)? {
+                        Next::Get(next) => want = next,
+                        done => return Ok(done),
+                    }
+                    continue;
+                };
                 let from = if self.whole_only {
                     0
                 } else {
@@ -287,7 +455,7 @@ mod tests {
 
         // More than the list says, in the file and in the list.
         let (mut releases, _) = start(&Pretend::new(1), sample());
-        let (mut download, _) = Download::new(&releases);
+        let (mut download, _) = Download::new(&releases, None);
         download
             .piece(&mut releases, 0, &signed(&new.list))
             .unwrap();
@@ -298,7 +466,7 @@ mod tests {
             download.piece(&mut releases, 3, b"x"),
             Err(Error::NotWanted)
         );
-        let (mut download, want) = Download::new(&releases);
+        let (mut download, want) = Download::new(&releases, None);
         let long = vec![0; want.most as usize + 1];
         assert!(download.piece(&mut releases, 0, &long).is_err());
         assert!(
@@ -411,7 +579,7 @@ mod tests {
         let disk = Pretend::new(1);
         let new = release(4, &["aaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbb"]);
         let (mut releases, _) = start(&disk, sample());
-        let (mut download, _) = Download::new(&releases);
+        let (mut download, _) = Download::new(&releases, None);
         assert_eq!(download.progress(), (0, 0));
         download
             .piece(&mut releases, 0, &signed(&new.list))
@@ -429,7 +597,7 @@ mod tests {
         download.piece(&mut releases, 0, &first_bytes[..5]).unwrap();
         assert_eq!(download.progress(), (5, 30));
         // Cut off and resume on a fresh Download.
-        let (mut download, _) = Download::new(&releases);
+        let (mut download, _) = Download::new(&releases, None);
         download
             .piece(&mut releases, 0, &signed(&new.list))
             .unwrap();
@@ -454,5 +622,238 @@ mod tests {
         download.piece(&mut releases, 0, second_bytes).unwrap();
         assert_eq!(download.progress(), (30, 30));
         assert_eq!(download.ended(&mut releases), Ok(Next::Ready));
+    }
+
+    /// Phones of a channel, each with a number that it made by chance.
+    fn phones(count: u64) -> impl Iterator<Item = [u8; 16]> {
+        let mut rng = Rng(7);
+        let mut half = move || rng.bits().to_le_bytes();
+        (0..count).map(move |_| [half(), half()].concat().try_into().unwrap())
+    }
+
+    #[test]
+    fn a_share_is_right_within_what_chance_allows() {
+        const PHONES: u64 = 20_000;
+        for number in [1, 2, 3, 500] {
+            for share in [0, 1, 10, 50, 99, 100] {
+                let is_in = phones(PHONES).filter(|it| is_in(it, number, share));
+                let (count, part) = (is_in.count() as f64, f64::from(share) / 100.0);
+                let should = PHONES as f64 * part;
+                // Off by more than this happens once in 15,000 times, and these numbers are always the same.
+                let most = 4.0 * (should * (1.0 - part)).sqrt();
+                let off = (count - should).abs();
+                assert!(off <= most, "release {number} to {share}%: {count}");
+            }
+        }
+    }
+
+    #[test]
+    fn who_is_in_stays_in_and_another_release_goes_to_others() {
+        let mut both = 0;
+        for phone in phones(20_000) {
+            let shares = |number| (0..=100).filter(move |share| is_in(&phone, number, *share));
+            let all: Vec<u8> = shares(4).collect();
+            assert_eq!(all.last(), Some(&100));
+            assert_eq!(
+                all.len(),
+                101 - usize::from(all[0]),
+                "in at one, in at more"
+            );
+            both += u32::from(is_in(&phone, 4, 10) && is_in(&phone, 5, 10));
+        }
+        // 1 of 100, as when both have nothing to do with each other.
+        assert!((150..250).contains(&both), "{both}");
+        assert!(!is_in(b"", 4, 100), "without a number of its own");
+    }
+
+    /// A server with `main` at release 4, and a phone that has none of them.
+    fn with_channels(joined: Option<&str>, chance: &[u8]) -> (Server, Releases) {
+        let mut server = Server {
+            channels: Some(Channels {
+                own: "main".into(),
+                joined: joined.map(str::to_string),
+                chance: chance.into(),
+            }),
+            ..Server::default()
+        };
+        server.give("main", &release(4, &["four"]), None);
+        (server, start(&Pretend::new(1), sample()).0)
+    }
+
+    fn ready(releases: &Releases) -> Option<u64> {
+        releases.ready().map(|it| it.number)
+    }
+
+    #[test]
+    fn the_phone_decides_whether_it_is_in_a_share() {
+        let five = release(5, &["five"]);
+        for phone in phones(200) {
+            for share in [0, 10, 50, 100] {
+                let (mut server, mut releases) = with_channels(None, &phone);
+                server.give("main", &five, Some(share));
+                assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+                let in_it = is_in(&phone, 5, share);
+                assert_eq!(ready(&releases), Some(if in_it { 5 } else { 4 }));
+                let asked: &[&str] = if in_it {
+                    &["main.next"]
+                } else {
+                    &["main.next", "main.list"]
+                };
+                assert_eq!(server.lists(), asked);
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_share_a_look_asks_once_more_and_without_channels_never() {
+        let (mut server, mut releases) = with_channels(None, b"x");
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        assert!(server.asked[0].spare && !server.asked[1].spare);
+        assert_eq!(server.lists(), ["main.next", "main.list"]);
+        // It couldn't keep a number, so it doesn't ask for a share either.
+        let (mut server, mut releases) = with_channels(None, b"");
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        assert_eq!(server.lists(), ["main.list"]);
+        server.channels = None;
+        server.asked.clear();
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        assert_eq!((server.asked.len(), server.asked[0].spare), (1, false));
+    }
+
+    /// The share isn't signed, but the list in it is.
+    #[test]
+    fn a_share_can_not_keep_a_phone_from_what_all_get() {
+        let five = release(5, &["five"]);
+        let mut other_app = five.clone();
+        other_app.list.app = "in.another".into();
+        let mut lacks = five.clone();
+        let scan = feature(Kind::Effect, "camera.Camera.scan");
+        let look = Look {
+            inputs: vec![],
+            result: Type::Text,
+        };
+        lacks.list.features.insert(scan, look);
+        let good = signed(&five.list);
+        let bad = [
+            vec![],
+            vec![100],
+            good.clone(),
+            [&[100], &good[..good.len() - 1]].concat(),
+            [&[100], &signed_by(b"Eve", &five.list)[..]].concat(),
+            [&[100], &signed(&other_app.list)[..]].concat(),
+            [&[100], &signed(&lacks.list)[..]].concat(),
+            [&[100], &signed(&release(3, &["old"]).list)[..]].concat(),
+            b"<html>Welcome to our hotel</html>".to_vec(),
+        ];
+        for bytes in bad {
+            let (mut server, mut releases) = with_channels(None, b"x");
+            server.give("main", &five, Some(100));
+            let path = server.files.keys().find(|it| it.ends_with(".next"));
+            let path = path.unwrap().clone();
+            server.files.insert(path, bytes);
+            assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+            assert_eq!(ready(&releases), Some(4));
+        }
+    }
+
+    #[test]
+    fn a_release_that_did_not_work_is_not_taken_from_a_share_again() {
+        let (mut server, _) = with_channels(None, b"x");
+        server.files.retain(|path, _| path.starts_with("files/"));
+        server.give("main", &release(5, &["five"]), Some(100));
+        let disk = Pretend::new(1);
+        let (mut releases, _) = start(&disk, sample());
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        for _ in 0..2 {
+            assert!(start(&disk, sample()).1.is_some());
+        }
+        let (mut releases, running) = start(&disk, sample());
+        assert_eq!(running, None);
+        assert_eq!(server.look(&mut releases, 5000), Err(Error::Failed));
+        server.give("main", &release(6, &["six"]), None);
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        assert_eq!(ready(&releases), Some(6));
+    }
+
+    /// Whatever a script joins, the phone gets what its own channel has for all.
+    #[test]
+    fn the_newest_of_both_channels_counts() {
+        let of = |number: u64| release(number, &[&format!("release {number}")]);
+        // What `beta` has for all and for a share of 100, and `main` for the same share, and what the phone takes.
+        let cases = [
+            (Some(6), None, None, 6),
+            (Some(6), Some(7), None, 7),
+            (Some(6), Some(7), Some(8), 8),
+            (Some(6), None, Some(5), 6),
+            (None, Some(7), Some(5), 7),
+            // Nobody gives `beta` anything any more, or there never was one.
+            (Some(3), None, None, 4),
+            (None, None, Some(5), 5),
+            (None, None, None, 4),
+        ];
+        for (beta, beta_share, main_share, takes) in cases {
+            let (mut server, mut releases) = with_channels(Some("beta"), b"x");
+            if let Some(number) = beta {
+                server.give("beta", &of(number), None);
+            }
+            if let Some(number) = beta_share {
+                server.give("beta", &of(number), Some(100));
+            }
+            if let Some(number) = main_share {
+                server.give("main", &of(number), Some(100));
+            }
+            assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+            assert_eq!(ready(&releases), Some(takes));
+            let lists = server.lists();
+            assert_eq!(lists[0], "beta.next");
+            assert!(lists.len() <= 4 && lists.contains(&"main.next".into()));
+        }
+        // A list of `beta` that is damaged is only told when there is nothing else.
+        let (mut server, mut releases) = with_channels(Some("beta"), b"x");
+        server.give("beta", &of(6), None);
+        let path = server.files.keys().find(|it| it.contains("/beta/"));
+        let path = path.unwrap().clone();
+        server.files.insert(path, b"broken".to_vec());
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        assert_eq!(ready(&releases), Some(4));
+        assert!(server.look(&mut releases, 5000).is_err());
+    }
+
+    #[test]
+    fn who_leaves_a_channel_keeps_the_higher_number() {
+        let disk = Pretend::new(1);
+        let (mut server, mut releases) = with_channels(Some("beta"), b"x");
+        let six = release(6, &["six"]);
+        server.give("beta", &six, None);
+        (releases, _) = {
+            drop(releases);
+            start(&disk, sample())
+        };
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        let (mut releases, running) = start(&disk, sample());
+        assert_eq!(running.as_ref(), Some(&six));
+        releases.shown().unwrap();
+        server.channels.as_mut().unwrap().joined = None;
+        for older in [release(4, &["a"]), release(5, &["b"]), six] {
+            server.give("main", &older, None);
+            assert_eq!(server.look(&mut releases, 5000), Ok(Next::Nothing));
+        }
+        server.give("main", &release(7, &["seven"]), None);
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        assert_eq!(ready(&releases), Some(7));
+    }
+
+    #[test]
+    fn a_new_key_wins_over_a_higher_number() {
+        let (mut server, mut releases) = with_channels(Some("beta"), b"x");
+        server.give("beta", &release(9, &["nine"]), None);
+        let mut second = release(5, &["five"]);
+        second.list.key = key(1);
+        let bytes = signed_by(b"second", &second.list);
+        server.put(&second);
+        let path = format!("{}/main/{}/0.list", second.list.app, second.list.made_for);
+        server.files.insert(path, bytes);
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        assert_eq!(ready(&releases), Some(5));
     }
 }

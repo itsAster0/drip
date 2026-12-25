@@ -213,6 +213,7 @@ pub fn write_wants(wants: &Wants) -> Vec<u8> {
             out.extend(want.most.to_le_bytes());
             out.extend(loaded.to_le_bytes());
             out.extend(total.to_le_bytes());
+            out.push(want.spare.into());
             put_text(&mut out, &want.path);
         }
         Wants::Ready(ready) => {
