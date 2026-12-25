@@ -16,7 +16,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 
 | Part | Bytes |
 |---|---|
-| Start | `DREL`, then the version as `u32`, now 1 |
+| Start | `DREL`, then the version as `u32`, 1 or 2 |
 | App | Its id as a text |
 | Number | `u64`, goes up with each release |
 | Made for | The short name of the builds that this is for, as a text |
@@ -29,6 +29,8 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Web addresses | A list of texts from `a-z 0-9 . - : *` |
 | Permissions | A list of texts |
 | Files | A list: 32 bytes of SHA-256, size as `u32` |
+| Weights (version 2) | `important_at` and `urgent_at`, each `u64`: the highest release number up to this one of that weight or higher, or 0 |
+| Notes (version 2) | A sorted list of language code (a text) and note (`u16` byte length, 1 to 1,200 bytes, UTF-8 without control characters, at most 300 characters) |
 
 A type is one byte: `nil` 0, `int` 1, `num` 2, `bool` 3, `text` 4, `duration` 5, `time` 6, `date` 7. With types after it:
 `[T]` 8, `T?` 9, `private T` 10, `[K: V]` 11, `T!E` 12, a function 13 with a list of inputs and a result. And 14 with a name from
@@ -41,6 +43,9 @@ What is sent is the signature's length as `u32`, the signature (ECDSA with P-256
 | The list, its signature | 256 KB, 72 bytes |
 | Files, one file, all files | 1,000, 4 MB, 16 MB |
 | Types inside each other | 16 |
+| Notes, one note | 128 languages, 300 characters (1,200 bytes) |
+
+Version 1 has no weights and no notes, and stands for `Usual` with no note. A list whose `important_at` and `urgent_at` are 0 and whose notes are empty is always written as version 1, and version 2 refuses an all-default tail and `urgent_at > important_at` or `important_at > number`. So every list still has one canonical encoding, and new apps read all older version 1 lists. For an older app build in `release/builds` that does not list `Updates.check` among its features, `drip release` leaves weights and notes out so that its list is version 1 and the older app goes on taking updates at the next start.
 
 ## On the phone
 
@@ -365,7 +370,52 @@ stops.drip:12:9: There is no item at this place of a list
 - A damaged `state` forgets the new first key, which releases failed and which numbers are too old. The phone then takes
   the old first key again, until the release with the new one comes once more.
 
+## Updates from a script
+
+Native code still finds, checks and undoes every update. A script can ask to look now, hear what comes, start a ready release, and tune the timing within safe limits. The app draws all UI itself in Drip; Drip has no dialog, bar or loading screen of its own.
+
+### Weight and notes in the signed list
+
+- **Weights:** `Usual`, `Important`, `Urgent`. `drip release` takes `--weight usual|important|urgent` (default `usual`), `--note <text>` for the app's main language (`en`), and repeatable `--note-in <lang> <text>` for other languages of the app.
+- **Skipped releases:** the list stores two `u64` numbers, `important_at` and `urgent_at` (the highest release number up to this one with at least that weight, or 0). A phone running release `r` gets `Urgent` if `urgent_at > r`, `Important` if `important_at > r`, else `Usual`. That stays 16 bytes forever regardless of how many releases were sent, and still works when a skipped release failed on the phone.
+- **Notes:** only the newest release's note is stored and shown. Counted in Unicode characters (`<= 300`) for the author, and bounded to 1,200 UTF-8 bytes with a `u16` length in version 2 of the list (so 300 characters in scripts like Hindi, ~900 bytes, fit without raising the 255-byte limit of other texts). On the phone, the note is chosen for the app's active language, then its base tag, then the app's main language (`en`), else empty text; switching the app's language while a release is ready re-emits the note in the new language.
+- **Compatibility:** new apps read version 1 and version 2 lists. Old builds (which lack `Updates.check` in their feature list) get a version 1 list from `drip release` and keep updating at the next start.
+
+### Script interface
+
+Declared in the language (no new module format or VM instruction):
+
+- `enum UpdateWeight { Usual, Important, Urgent }`
+- `enum Update { Nothing, Loading(done: num), Ready(weight: UpdateWeight, note: text), Failed(why: Error) }`
+- `type UpdateSetup { after: duration = 3s, every: duration = 30m, on_leave: bool = false }`
+- `effect Updates`:
+  - `check() -> Update` — looks now or joins a look already running, and returns the outcome.
+  - `restart()` — starts the ready release now. `saved` stays, `state` begins anew. Does nothing when no release is ready.
+  - `setup(how: UpdateSetup)` — tunes native looking once per start (later calls are ignored).
+  - `on changed: Update` — fires as state changes (`Loading`, `Ready`, `Nothing`, `Failed`).
+- `Updates.state` — read-only reactive state holding the latest `Update`, wired only in modules that read it (zero cost for apps that don't).
+
+### Rules and failure modes
+
+| Decision | Reason |
+|---|---|
+| **No weight restarts the app by itself** | Even `Urgent` only tells the script; the app asks and the user taps, or the next start brings it |
+| **`setup` only makes looks earlier or more often** (`after` clamped to `0..=3s`, `every` to `1m..=30m`, applied at most once) | A broken or stolen script can never stop, delay or hide native looks |
+| **Manual checks are rate-limited in native code** (joins an in-flight look; at most one server look per 60 seconds, reset after a crash or when the network returns after a failure) | A tight loop in a script cannot hammer the update server |
+| **Looking again while a release waits says `Ready`** (with its weight and note, downloading 0 files) | `Download::ended` checks `Releases::ready()` on `Here`/`Older` and on 404, instead of reporting `Nothing`; if a newer release is on the server, it downloads and replaces the waiting one |
+| **`restart()` presents one final frame, flushes `saved`, marks `went_well`, closes the engine, then starts the new one** | The app's own loading screen stays visible until the new release draws its first screen; nothing just written to `saved` is lost; a double tap only restarts once |
+| **`on_leave: true` starts the new release when the user returns visibly, never in the background** | Starting a new release while hidden would never draw its first screen, and two leaves would burn `TRIES = 2` and discard a good release. On `background()`, `saved` is flushed and `left` is noted; on `active()`, if a release is ready, the engine restarts visibly. Screen rotation does not call `background()` and never restarts. If `restart()` races with leaving (`!started`), starting the new engine waits for `onStart` |
+| **Same trial and rollback** | A release started by `Updates.restart()` or `on_leave` goes through `Releases::start(..., seen: true)` with `saved.hold()`, `drawn()`/`shown()`, and automatic rollback after two bad starts |
+| **Early look (`after: 0ms`) measured first** | First-screen latency is measured with `after: 3s` vs `after: 0ms`; if `0ms` slows the first screen noticeably, `after` is clamped to a floor or removed |
+
+### How each promise is tested
+
+- **List format & compatibility:** round-trip v1 and v2, canonical uniqueness under byte/bit damage, 300-char Hindi note (~900 bytes) accepted and 301-char refused, skipped-release max weight (`3 -> 6` with `4` Urgent / `5` Important / `6` Usual), old build getting v1 while new build gets v2 in `drip release`.
+- **Looking again while ready:** Rust and Android tests verifying a second look while a release waits returns `Ready` with weight and note without re-downloading files, and returns `Nothing` once that release is running.
+- **End-to-end with a local server:** `Loading` progress -> `Ready` with weight & localized note -> `Updates.restart()` keeping `saved` and resetting `state`; cut download in the middle and resume; broken release rolling back; list signed by another key refused; old list refused; double-tap on Update restarting once; offline/no network reporting `Failed(.Offline)`; script loop calling `Updates.check()` hitting the server only once; `on_leave` never burning a trial try when leaving without returning, and starting visibly on return.
+- **App tests (`drip test`):** `answer(Updates.check, ...)`, `happen(Updates.changed, ...)`, `Updates.state`, `calls(Updates.restart)` and `calls(Updates.setup)`, plus an example in `samples/phone`.
+- **Performance:** first-screen time measured before and after (and with `after: 0ms`) on one machine.
+
 ## Still open
 
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
-- Taking a release into use while the app runs. Now it's always at the next start.
