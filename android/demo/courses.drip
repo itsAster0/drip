@@ -1,0 +1,121 @@
+// Ten thousand records in a table, and the stand-in for tests next to the real one.
+use json
+use table
+use table.of(Course) as courses
+use table_pretend
+
+enum Level { First, Second }
+type Room { house: text, number: num }
+type Course {
+  key id: int
+  name: text
+  teacher: text? = nil
+  credits: num = 1.5
+  level: Level = .First
+  room: Room? = nil
+}
+
+state said = "Ready"
+state most = 0
+
+fn course(n: int) -> Course { Course { id: n, name: "Course {n}", teacher: "Teacher {n % 100}" } }
+
+fn write(changes: [table.Change], done: text) {
+  let began = Clock.now()
+  table.write(changes) else err {
+    said = err.message
+    return
+  }
+  said = "{done} in {round((Clock.now() - began) / 1ms)} ms"
+}
+
+fn fill() {
+  var all = [courses.clear()]
+  for n in 1..10001 { all.push(courses.put(course(n))) }
+  write(all, "Filled")
+}
+
+fn count() {
+  let began = Clock.now()
+  let many = courses.count([courses.over(.Id(0))]) else { return }
+  let some = courses.find([courses.holds(.Name("course 99"))], by: .Name, down: true, most: 20) else { return }
+  said = "{many} courses, {some.len} found in {round((Clock.now() - began) / 1ms)} ms"
+}
+
+// Does the same with both, and says where they are different.
+fn compare() -> text! {
+  table.write([courses.clear()]) else fail
+  for round in 0..150 {
+    let changes = [some_change(), some_change()]
+    let plan = changes[0].plan
+    table.write(changes) else fail
+    table_pretend.write([plan], changes.map(it => table.Step { plan: 0, does: it.does })) else fail
+    let ask = some_ask(plan)
+    let real = Table.read(plan, ask) else fail
+    let other = table_pretend.read(plan, ask) else fail
+    if json.encode(real) != json.encode(other) { fail("{json.encode(ask)}: {json.encode(real)} is {json.encode(other)}") }
+  }
+  let plan = courses.clear().plan
+  let keys = [table.Cell.Whole(-1), table.Cell.Whole(3), table.Cell.Whole(7), table.Cell.Whole(9)]
+  let real = Table.rows(plan, keys) else fail
+  let other = table_pretend.rows(plan, keys) else fail
+  if json.encode(real) != json.encode(other) { fail("rows: {json.encode(real)} is {json.encode(other)}") }
+  return "The same 150 times"
+}
+fn show_compared() {
+  said = "Comparing"
+  let done = compare() else err {
+    said = err.message
+    return
+  }
+  said = done
+}
+
+fn some<T>(of: [T]) -> T { of[Random.int(0, of.len)] }
+fn some_name() -> text { some(["Ada", "ada", "Zoë", "zoË", "it's", "\"q\"", "a%b_c", "", "👍 yes", "Ada L"]) }
+fn some_course() -> Course {
+  Course {
+    id: Random.int(0, 12)
+    name: some_name()
+    teacher: if Random.num() < 0.3 { nil } else { some_name() }
+    credits: some([0, -1.5, 2, 2.25, 1000000, 0.1])
+    level: if Random.num() < 0.5 { .First } else { .Second }
+    room: if Random.num() < 0.5 { nil } else { Room { house: some_name(), number: some([1, 2.5]) } }
+  }
+}
+fn some_change() -> table.Change {
+  let which = Random.int(0, 20)
+  return if which == 0 { courses.clear() } else if which < 5 { courses.remove(Random.int(0, 12)) } else { courses.put(some_course()) }
+}
+fn some_ask(plan: table.Plan) -> table.Ask {
+  let one = some_course()
+  let all: [courses.One] = [.Id(one.id), .Name(one.name), .Teacher(one.teacher), .Credits(one.credits), .Level(one.level)]
+  let of = some(all)
+  let ifs = [courses.is(of), courses.is_not(of), courses.over(of), courses.under(of), courses.holds(.Name(one.name))]
+  let where = ifs.slice(0, Random.int(0, 2)).map(it => some(ifs))
+  let columns: [text] = if Random.num() < 0.2 { [] } else { plan.columns.map(it => it.name) }
+  return table.Ask { columns, where, by: some(["id", "name", "teacher", "credits", "level"]), down: some([true, false]), most: some([0, 3]) }
+}
+
+screen Main() {
+  column(width: .fill, height: .fill, gap: .small) {
+    row(gap: .small) {
+      button("Fill") { fill() }
+      button("Clear") { write([courses.clear()], "Cleared") }
+      button("Count") { count() }
+    }
+    row(gap: .small) {
+      button("Compare") { show_compared() }
+      button("First") { write([courses.put(Course { ..course(1), name: "Changed" })], "Changed") }
+      button("New") { write([courses.put(Course { ..course(0), name: "Above all" })], "Added") }
+    }
+    text(said)
+    courses.List(empty: "No courses") { it =>
+      column {
+        text(it.name)
+        text(it.teacher ?? "Nobody", .small)
+      }
+    }
+  }
+}
+fn main() { go(Main()) }

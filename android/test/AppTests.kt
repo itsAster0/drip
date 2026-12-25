@@ -211,6 +211,42 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "pages, dark, large: the design system" to { pages("pages-dark-large") },
     "pages, mirrored: the design system" to { pages("pages-mirrored") },
 
+    "courses: ten thousand records, of which the list reads those that are seen" to {
+        /** The line that says how long it took. */
+        fun line(part: String): String {
+            var found: String? = null
+            until("a line with $part") {
+                found = renderer.view.words().firstOrNull { part in it }
+                found != null
+            }
+            return found!!
+        }
+        // The file of an earlier test may still be there.
+        press("Clear")
+        line("Cleared in")
+        shows("No courses")
+        press("Fill")
+        val filled = line("Filled in")
+        shows("Course 1")
+        shows("Teacher 1")
+        press("Count")
+        val counted = line("10000 courses, 20 found in")
+        android.util.Log.i("drip", "courses: $filled, $counted")
+        shot("courses")
+        press("First")
+        shows("Changed")
+        press("New")
+        shows("Above all")
+        restart()
+        shows("Above all")
+        shows("Changed")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "courses: the stand-in for tests does what SQLite does" to {
+        press("Compare")
+        shows("The same 150 times")
+    },
+
     "signin: a person signs in with a code" to {
         shows("Sign in to VTOP")
         // `autofocus` opens the keyboard for the first field.

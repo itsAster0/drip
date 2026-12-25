@@ -4,8 +4,8 @@ use std::path::Path;
 use std::process::Command;
 use std::{env, fs};
 
-/// All tests of this app, which are so many. Its files and the plugin are copied into a folder of their own.
-fn passes(app: &str, files: &[&str], plugin: &str, count: usize) {
+/// All tests of this app, which are so many. Its files and the plugins are copied into a folder of their own.
+fn passes(app: &str, files: &[&str], plugins: &[&str], count: usize) {
     let own = Path::new(env!("CARGO_MANIFEST_DIR"));
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("shipped-{app}"));
     let _ = fs::remove_dir_all(&folder);
@@ -17,8 +17,11 @@ fn passes(app: &str, files: &[&str], plugin: &str, count: usize) {
     for file in files {
         copy(&own.join("tests/shipped").join(app).join(file), file);
     }
-    let plugin = format!("plugins/{plugin}.drip");
-    copy(&own.join("../..").join(&plugin), &plugin);
+    let plugins = plugins.iter().map(|it| format!("plugins/{it}.drip"));
+    let plugins: Vec<String> = plugins.collect();
+    for plugin in &plugins {
+        copy(&own.join("../..").join(plugin), plugin);
+    }
 
     let drip = |args: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_drip"));
@@ -32,17 +35,62 @@ fn passes(app: &str, files: &[&str], plugin: &str, count: usize) {
     let said = drip(&["test", "app.drip"]);
     let all = format!("{count} tests: {count} passed\n");
     assert!(said.ends_with(&all), "{said}");
-    for file in ["app.drip", &plugin] {
+    for file in plugins.iter().map(String::as_str).chain(["app.drip"]) {
         assert_eq!(drip(&["fmt", file, "--check"]), "");
     }
 }
 
 #[test]
 fn a_form_does_what_a_person_expects() {
-    passes("forms", &["app.drip", "texts/de.txt"], "form", 11);
+    passes("forms", &["app.drip", "texts/de.txt"], &["form"], 11);
 }
 
 #[test]
 fn a_copy_is_edited_and_put_back() {
-    passes("editing", &["app.drip"], "edit", 8);
+    passes("editing", &["app.drip"], &["edit"], 8);
+}
+
+#[test]
+fn a_table_keeps_records_and_reads_what_is_seen() {
+    let plugins = ["table", "table_pretend", "json"];
+    passes("tables", &["app.drip"], &plugins, 8);
+}
+
+#[test]
+fn a_table_says_why_a_type_does_not_fit() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shipped-refused");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(folder.join("plugins")).unwrap();
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    for name in ["table.drip", "json.drip"] {
+        fs::copy(own.join(name), folder.join("plugins").join(name)).unwrap();
+    }
+    let cases = [
+        ("{ name: text }", "needs a `key`"),
+        ("{ key at: num }", "has to be an `int` or a `text`"),
+        (
+            "{ key at: int, pin: private text }",
+            "`pin`: a `private` field",
+        ),
+        (
+            "{ key at: int, all: [private text] }",
+            "`all`: a `private` field",
+        ),
+        ("{ key at: int, picture: Image }", "can't hold a `Image`"),
+    ];
+    for (fields, why) in cases {
+        let app = format!(
+            "use table\nuse table.of(Thing) as things\ntype Thing {fields}\nfn main() {{ }}\n\
+             fn all() -> [Thing]! {{\n  let all = things.find() else fail\n  return all\n}}\n"
+        );
+        fs::write(folder.join("app.drip"), app).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_drip"));
+        let out = command.current_dir(&folder).args(["check", "app.drip"]);
+        let out = out.output().unwrap();
+        let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert!(
+            !out.status.success() && said.contains(why),
+            "{fields}: {said}"
+        );
+    }
 }
