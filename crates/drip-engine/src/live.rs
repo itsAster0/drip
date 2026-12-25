@@ -213,8 +213,11 @@ struct Task {
     parts: Vec<Option<u64>>,
     /// Those of them that are done. Their results are still needed.
     done: Vec<u64>,
-    /// The steps of its whole event since the last call from outside. A part leaves this to the task that began it all.
+    /// The steps of its whole event since the last call from outside. A part leaves this to the task that began it all, and all that scripts
+    /// set off to [`Live::set_off`].
     used: u64,
+    /// As in [`Event`].
+    set_off: bool,
 }
 
 impl Task {
@@ -247,6 +250,8 @@ struct Event {
     inputs: Vec<Value>,
     /// It ends when this scope closes, too. That is the one that told it, for an answer in Drip, which itself is in no scope.
     until: u64,
+    /// Nothing from outside began it, but something that a script did.
+    set_off: bool,
 }
 
 impl Event {
@@ -256,6 +261,15 @@ impl Event {
             start,
             inputs,
             until: APP,
+            set_off: false,
+        }
+    }
+
+    /// One that a script set off.
+    fn set_off(scope: u64, start: u32, inputs: Vec<Value>) -> Event {
+        Event {
+            set_off: true,
+            ..Event::new(scope, start, inputs)
         }
     }
 }
@@ -430,6 +444,9 @@ pub struct Live<I> {
     locks: Vec<(u64, String)>,
     /// Events that wait for an `on` that still runs, oldest first. Starts with `every` begin from here too.
     queue: Vec<Event>,
+    /// The steps of all that scripts set off since the last call from outside. They share one count, or a source that asks again when
+    /// it has changed would hold up the app for ever.
+    set_off: u64,
     /// The scope and name of each start with `after` that has to run.
     after: Vec<(u64, u32)>,
     /// Something changed since `after` was filled.
@@ -461,6 +478,7 @@ impl<I: Interpreter> Live<I> {
             open: Vec::new(),
             locks: Vec::new(),
             queue: Vec::new(),
+            set_off: 0,
             after: Vec::new(),
             changed: false,
             notes: Notes::new(),
@@ -958,6 +976,7 @@ impl<I: Interpreter> Live<I> {
             start,
             inputs,
             until,
+            set_off,
         } = event;
         let (task, version) = (self.next, self.versions[0].number);
         if !self.scopes.is_open(scope)
@@ -970,6 +989,7 @@ impl<I: Interpreter> Live<I> {
         let mut task = self.task(job, version, scope, start);
         task.quiet = quiet;
         task.until = until;
+        task.set_off = set_off;
         out.say(Out::Began {
             task: task.number,
             version,
@@ -995,6 +1015,7 @@ impl<I: Interpreter> Live<I> {
             parts: Vec::new(),
             done: Vec::new(),
             used: 0,
+            set_off: false,
         }
     }
 
@@ -1074,7 +1095,7 @@ impl<I: Interpreter> Live<I> {
         if self.scopes.is_open(until) {
             self.queue.push(Event {
                 until,
-                ..Event::new(APP, effect, inputs)
+                ..Event::set_off(APP, effect, inputs)
             });
         }
     }
@@ -1086,7 +1107,11 @@ impl<I: Interpreter> Live<I> {
         loop {
             // For a part, the first task of its event is another one, which waits. Closing a scope can stop that.
             let first = self.tasks.iter().position(|t| t.number == task.event());
-            let mut used = first.map_or(task.used, |at| self.tasks[at].used);
+            let mut used = match first {
+                _ if task.set_off => self.set_off,
+                Some(at) => self.tasks[at].used,
+                None => task.used,
+            };
             used = used.saturating_add(self.tasks.len() as u64 * WAITING);
             let mut here = Here {
                 scopes: &self.scopes,
@@ -1099,7 +1124,11 @@ impl<I: Interpreter> Live<I> {
                 out: Some(out),
             };
             let rest = self.vm.run(number, &mut used, &mut here);
-            *first.map_or(&mut task.used, |at| &mut self.tasks[at].used) = used;
+            *match first {
+                _ if task.set_off => &mut self.set_off,
+                Some(at) => &mut self.tasks[at].used,
+                None => &mut task.used,
+            } = used;
             // What it changed or told after its `Undo` counts.
             let nothing = task.notes.is_none() && !self.views.has_told();
             let undone = undo && rest == Rest::Stopped && nothing;
@@ -1169,6 +1198,7 @@ impl<I: Interpreter> Live<I> {
             let mut part = self.task(Job::Part, version, task.scope, 0);
             self.vm.begin_part(part.number, task.number, place);
             part.quiet = task.quiet;
+            part.set_off = task.set_off;
             part.screen = task.screen;
             part.inside = self.vm.inside(part.number);
             part.outers.push(task.number);
@@ -1199,7 +1229,8 @@ impl<I: Interpreter> Live<I> {
             };
             if let Some(at) = self.after.iter().position(|a| !busy(a.0, a.1)) {
                 let (scope, start) = self.after.remove(at);
-                self.start(out, Job::On, true, Event::new(scope, start, Vec::new()));
+                let event = Event::set_off(scope, start, Vec::new());
+                self.start(out, Job::On, true, event);
             } else if let Some(at) = self.tasks.iter().position(ready) {
                 let task = self.tasks.remove(at);
                 match task.wait {
@@ -1219,6 +1250,7 @@ impl<I: Interpreter> Live<I> {
         for task in &mut self.tasks {
             task.used = 0;
         }
+        self.set_off = 0;
         let (sources, tasks) = (&self.sources, &self.tasks);
         let waits = |event| tasks.iter().any(|t| t.event() == event);
         let now = sources.now;
@@ -1293,6 +1325,7 @@ impl<I: Interpreter> Live<I> {
                 let number = run.number;
                 self.vm.begin_single(number, task.number);
                 run.quiet = task.quiet && !fetches;
+                run.set_off = task.set_off;
                 run.screen = task.screen;
                 run.inside = self.vm.inside(number);
                 self.tasks.push(run);
@@ -1446,12 +1479,7 @@ impl<I: Interpreter> Live<I> {
         if self.versions[0].start(start).is_some() {
             let names = self.locks.iter().map(|it| Value::Text(it.1.clone()));
             let names = Value::List(names.collect());
-            self.queue.push(Event {
-                scope: APP,
-                start,
-                inputs: vec![names],
-                until: APP,
-            });
+            self.queue.push(Event::set_off(APP, start, vec![names]));
         }
     }
 
