@@ -82,6 +82,8 @@ fn category_name(cat: Category) -> text {
   match cat { .Coffee => "Coffee", .Tea => "Tea", .Gear => "Gear" }
 }
 
+fn items_text(count: int) -> text { if count == 1 { "1 item" } else { "{count} items" } }
+
 fn money(amount: num) -> text {
   let cents = round(amount * 100)
   let whole = div(cents, 100)
@@ -282,7 +284,7 @@ screen Checkout() -> PlacedOrder {
 
   column(pad: .medium, gap: .small, height: .fill, fill: .page) {
     top_bar("Checkout") { button("Back", .quiet) { back() } }
-    card { text("Order total: {money(total)} ({basket_count()} items)", .item_title) }
+    card { text("Order total: {money(total)} ({items_text(basket_count())})", .item_title) }
     scroll {
       card {
         checkout_form.Form(checkout_draft, send: "Place order") { details =>
@@ -300,7 +302,7 @@ screen OrderDone(order: PlacedOrder) {
         text("Order confirmed", .title)
         text("Order #{order.id}", .price)
         text("Thank you, {order.customer}.", .body)
-        text("Shipping {order.item_count} items to {order.city}.", .muted)
+        text("Shipping {items_text(order.item_count)} to {order.city}.", .muted)
         text("Total paid: {money(order.total)}", .item_title)
         button("Back to shop", .main) { back() }
       }
@@ -472,6 +474,8 @@ test "shop flow returns cleanly to root Shop after placing order" {
   press("Place order")
   check(shows("Order confirmed"))
   check(shows("Thank you, Ada Lovelace."))
+  check(shows("Shipping 3 items to London."))
+  check(items_text(1) == "1 item")
   check(basket.len == 0)
   check(orders.len == 1)
 

@@ -62,6 +62,8 @@ fn best_streak(habit: Habit, today_time: time, zone: Zone) -> int {
   return best
 }
 
+fn days_text(count: int) -> text { if count == 1 { "1 day" } else { "{count} days" } }
+
 fn reminder_key(habit: Habit, day: text) -> text { "{habit.id}:{day}" }
 
 fn due_reminders(all: [Habit], now: time, zone: Zone, enabled: bool, dismissed: [text]) -> [Habit] {
@@ -167,11 +169,11 @@ screen HabitDetail(habit: Habit) {
           row(justify: .between) {
             column(gap: 2) {
               text("Current streak", .muted)
-              text("{streak} days", .big)
+              text(days_text(streak), .big)
             }
             column(gap: 2) {
               text("Best streak", .muted)
-              text("{best} days", .big)
+              text(days_text(best), .big)
             }
           }
           divider()
