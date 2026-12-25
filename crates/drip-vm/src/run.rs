@@ -1,4 +1,4 @@
-use crate::heap::{Heap, Phase, ROW, SOME_ZERO, of_int, of_num};
+use crate::heap::{Heap, Phase, ROW, SOME_ZERO, func_parts, func_value, of_int, of_num};
 use crate::load::{Do, Step};
 use crate::many;
 use crate::task::Task;
@@ -66,12 +66,14 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
     let of = &world.versions[version];
     let (ints, nums) = (of.module.ints.as_ptr(), of.module.nums.as_ptr());
     let code = of.code.as_ptr();
+    let cases = of.cases.as_ptr();
     let stack = task.stack.as_mut_ptr();
     // Calls that may still go inside this one, and steps. Together they take one register, and the loop has few. The other
     // steps are in `later`. When cleanup is due, all of them go there, so that `Call`, `Back`, `Loop` and `Each` find out
     // about it without a second test.
     let mut left = task.calls;
     let later = &mut task.steps;
+    let quiet = task.quiet;
 
     // SAFETY: only `check` makes a `Checked`, and its rules promise that
     // - `i` stays in the code: jumps lead into the same function, and its last instruction never goes on. The second of two
@@ -209,7 +211,8 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                 }
             }};
         }
-        macro_rules! call {
+        // Takes a step and a call, and goes to the registers of the new function. `i` still stands at the call.
+        macro_rules! enter {
             () => {{
                 let after = left.wrapping_sub(ONE_STEP + 1);
                 if after & USED_UP == 0 {
@@ -224,6 +227,11 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                 let size = (usize::from((*i).c) + 1) * size_of::<u64>();
                 r = r.byte_add(size);
                 *r.sub(1) = way_back(i.byte_offset_from_unsigned(code), size);
+            }};
+        }
+        macro_rules! call {
+            () => {{
+                enter!();
                 jump!()
             }};
         }
@@ -540,6 +548,41 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                             std::slice::from_raw_parts(r.wrapping_add(usize::from((*i).b)), width);
                         a!() = make!(heap.new_row(record, fields));
                         made!();
+                    }
+                    Do::NewF => {
+                        let case = (*i).k as usize;
+                        let row = match heap.takes(case) {
+                            None => 0,
+                            Some(record) => {
+                                let record = usize::from(record);
+                                let width = heap.tables.get_unchecked(record).width;
+                                let from = r.add(usize::from((*i).b));
+                                let fields = std::slice::from_raw_parts(from, width);
+                                make!(heap.new_row(record, fields))
+                            }
+                        };
+                        a!() = func_value(case, row);
+                        made!();
+                    }
+                    Do::CallF => {
+                        // What cleanup moves are lists, maps and texts, so this stays the same value.
+                        let value = *r.add(usize::from((*i).c) + 1);
+                        let Some((case, row)) = func_parts(value) else {
+                            break Halt::Bug(Bug::NoRecord);
+                        };
+                        let case = *cases.add(case);
+                        if quiet && case.does {
+                            break Halt::Bug(Bug::NoRecord);
+                        }
+                        enter!();
+                        // The value stood in the first register, and the inputs after it. Now what it takes along comes first.
+                        let takes = usize::from(case.takes);
+                        ptr::copy(r.add(1), r.add(takes), usize::from(case.inputs));
+                        for at in 0..takes {
+                            let column = heap.columns.get_unchecked(case.first as usize + at);
+                            *r.add(at) = *column.get_unchecked(row as usize);
+                        }
+                        i = code.add(case.start as usize - 1);
                     }
                     Do::GetF => {
                         reads!((*i).k, b!());

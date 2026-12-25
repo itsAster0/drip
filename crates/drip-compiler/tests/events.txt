@@ -314,12 +314,12 @@ fn f() -> [int] {
   return if more.len > 0 { all } else { more }
 }
 --- module
-state main.all: [int] in the app = 2
-state main.n: int in the app = 1
+state main.all: [int] in the app = 1
+state main.n: int in the app = 2
 start main.f() = 0
 0: sets | NewL Push NewL Jump GetS main.n AddIK SetS main.n Push Each LenL JumpLtIK GetS main.all Ret 1 Ret 1
-1: | Ret 1
-2: | NewL Push NewL Jump AddIK Push Each Ret 1
+1: | NewL Push NewL Jump AddIK Push Each Ret 1
+2: | Ret 1
 === A comparison that goes right to a `return`
 fn f(n: int) -> int {
   if n < 2 { return n }

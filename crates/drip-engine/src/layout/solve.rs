@@ -1,7 +1,10 @@
 //! The rules of docs/layout.md. Widths first, then heights, both by the same two functions: `span` asks from the leaves up
 //! how much room a node wants, `arrange` gives it out from the window down. Both stop at what hasn't changed.
 
-use super::{Align, Columns, Content, Id, Justify, Kind, Measure, Size, Tree, WINDOW, slot};
+use super::{
+    Align, Color, Columns, Content, Id, Justify, Kind, Look, Measure, NOBODY, Size, Tree, WINDOW,
+    slot,
+};
 
 pub(super) const X: usize = 0;
 pub(super) const Y: usize = 1;
@@ -103,7 +106,7 @@ impl Tree {
     /// Whole pixels, so that the same pad and gap look the same everywhere.
     pub(super) fn pads(&self, n: usize, axis: usize) -> [f64; 2] {
         let mut pads = self.nodes[n].values.pad[axis].map(|side| whole(self.px(side)));
-        if self.nodes[n].parent == WINDOW {
+        if self.nodes[n].clear {
             let [left, top, right, bottom] = self.covered;
             let covered = match axis {
                 Y => [top, bottom],
@@ -115,6 +118,34 @@ impl Tree {
             }
         }
         pads
+    }
+
+    /// Whether this is the only part of a page, and has a colour from edge to edge. Then nothing else can be seen behind the bars.
+    pub(super) fn fills_page(&self, n: usize) -> bool {
+        let node = &self.nodes[n];
+        if node.parent == NOBODY || node.parent == WINDOW {
+            return false;
+        }
+        let page = &self.nodes[slot(node.parent)];
+        let colored = |look: &Look| look.fill != Color::None && look.corners == [0.0; 4];
+        let across = match node.values.size[X] {
+            Size::Fill(_) => true,
+            Size::Fit => page.kind == Some(Kind::Column) && page.values.align.is_none(),
+            _ => false,
+        };
+        page.parent == WINDOW
+            && page.kids.len() == 1
+            && matches!(page.kind, Some(Kind::Column | Kind::Stack))
+            && page.values.pad == [[0.0; 2]; 2]
+            && matches!(
+                node.kind,
+                Some(Kind::Column | Kind::Row | Kind::Stack | Kind::Grid(_) | Kind::Box)
+            )
+            && across
+            && matches!(node.values.size[Y], Size::Fill(_))
+            && node.values.largest == [f32::INFINITY; 2]
+            && self.paint[n].content.now.is_none()
+            && self.paint[n].look.now.as_deref().is_some_and(colored)
     }
 
     pub(super) fn gap(&self, n: usize) -> f64 {

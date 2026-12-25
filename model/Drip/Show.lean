@@ -40,18 +40,26 @@ partial def putValue (m : Module) (w : World) (inside : Nat) (t : Option Ty) (ou
         (putValue m w inside (m.ty v) (out.push ':') x.2, false)
       (xs.foldl each (out.push '{', true)).1.push '}'
     | _ => out
+  | .noFunc => out.push '#'
+  | .func k along =>
+    let types := ((m.caseOf t k).map (·.2)).getD #[]
+    let out := out ++ "#" ++ toString k
+    if types.isEmpty then out else fieldsIn types along out
   | .record row => match t with
     | some (.record r) =>
-      if inside = 4 then out ++ "(..)"
-      else
-        let types := (m.fieldsOf r).getD #[]
-        let fields := match row with
-          | 0 => types.map m.zero
-          | n + 1 => (w.rows[n]?.map Row.fields).getD #[]
-        let each := fun (out, first) (t, x) =>
-          (putValue m w (inside + 1) (m.ty t) (if first then out else out.push ' ') x, false)
-        ((types.zip fields).foldl each (out.push '(', true)).1.push ')'
+      let types := (m.fieldsOf r).getD #[]
+      let fields := match row with
+        | 0 => types.map m.zero
+        | n + 1 => (w.rows[n]?.map Row.fields).getD #[]
+      fieldsIn types fields out
     | _ => out
+where
+  fieldsIn (types : Array UInt16) (values : Array Value) (out : String) : String :=
+    if inside = 4 then out ++ "(..)"
+    else
+      let each := fun (out, first) (t, x) =>
+        (putValue m w (inside + 1) (m.ty t) (if first then out else out.push ' ') x, false)
+      ((types.zip values).foldl each (out.push '(', true)).1.push ')'
 
 def Bug.name : Bug → String
   | .Overflow => "Overflow"
@@ -74,7 +82,7 @@ def lineOf (run : Module → Func → Nat → String) (bytes : ByteArray) : Stri
   | some m =>
     if !m.check then "refused"
     -- Only an engine can run it. `drip-model apps` does that.
-    else if m.funcs.any fun f => f.code.any fun i => i.op.ctorIdx ≥ Op.GetS.ctorIdx then "asks"
+    else if m.funcs.any fun f => f.code.any fun i => Op.GetS.ctorIdx ≤ i.op.ctorIdx && i.op.ctorIdx ≤ Op.Forget.ctorIdx then "asks"
     else match m.funcs[0]? with
       | none => "refused"
       | some f =>
@@ -97,6 +105,9 @@ partial def seen (cells : Cells) : Val → Value
   | .plain x => x
   | .some v => .some (seen cells v)
   | .junk => .unset
+  | .func k p => match cells[p]? with
+    | none => .unset
+    | some c => .func k (c.items.map (seen cells))
   | .ref p => match cells[p]? with
     | none => .unset
     | some c =>
@@ -139,7 +150,7 @@ partial def putValue (w : World) (rows : List Nat) (out : String) : Value → St
   | .record (n + 1) => match rows.findIdx? (· = n) with
     | some at_ => out ++ s!"#{at_}"
     | none => all w rows out ((w.rows[n]?.map (·.fields.toList)).getD []) "(" ")"
-  | .unset | .scope _ => out ++ "wrong"
+  | .unset | .scope _ | .func _ _ | .noFunc => out ++ "wrong"
 where
   all (w : World) (rows : List Nat) (out : String) (values : List Value) (first last : String) : String :=
     (values.foldl (fun (out, one) v => (putValue w rows (if one then out else out ++ " ") v, false)) (out ++ first, true)).1 ++ last

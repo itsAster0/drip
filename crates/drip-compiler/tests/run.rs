@@ -651,3 +651,69 @@ fn main() -> int {
 }";
     assert_eq!(run(too_large), "bug Overflow");
 }
+
+/// What is for any type can be used with many of them, as in a large app. Before, 1,000 and 5,000 were the most.
+#[test]
+fn many_types_come_to_an_end() {
+    let mut text = String::new();
+    for n in 0..1500 {
+        text += &format!("type A{n} {{ n: int }}\ntype B{n} {{ a: Box<A{n}>, b: Box<[A{n}]> }}\n");
+    }
+    text += "type Box<T> { inside: T }\nfn one<T>(of: T) -> int { 1 }\nfn main() -> int {\n  var all = 0\n";
+    for part in 0..75 {
+        text += &format!("  all += part{part}()\n");
+    }
+    text += "  return all\n}\n";
+    for part in 0..75 {
+        text += &format!("fn part{part}() -> int {{\n  var all = 0\n");
+        for n in part * 20..part * 20 + 20 {
+            text += &format!(
+                "  all += one(B{n} {{ a: Box {{ inside: A{n} {{ n: 1 }} }}, b: Box {{ inside: [] }} }})\n"
+            );
+        }
+        text += "  return all\n}\n";
+    }
+    assert_eq!(run(&text), "1500");
+}
+
+/// The message says how the types grow, also when each one asks for several.
+#[test]
+fn types_that_only_get_larger_say_so() {
+    let programs = [
+        (
+            "fn deep<T>(x: T, n: int) -> int { if n == 0 { 0 } else { deep([x], n - 1) } }\nfn main() -> int { deep(1, 3) }",
+            "`deep` needs itself for larger and larger types: for `int`, then `[int]`, then `[[int]]`, which never ends",
+        ),
+        (
+            "fn deep<T>(x: T, n: int) -> int { if n == 0 { 0 } else { other([x], n) + other([1: x], n) } }\nfn other<T>(x: T, n: int) -> int { deep(x, n - 1) + deep([x, x], n - 1) + deep([\"a\": x], n - 1) }\nfn main() -> int { deep(true, 3) }",
+            "`deep` needs itself for larger and larger types: for `bool`, then `",
+        ),
+    ];
+    for (program, want) in programs {
+        let got = run(program);
+        assert!(got.contains(want), "{program}\ngave {got}\nnot  {want}");
+    }
+}
+
+/// Code only gets as far as the types that it names, so a type may lead to larger and larger ones.
+#[test]
+fn a_type_can_lead_to_larger_ones() {
+    let programs = [
+        "type Box<T> { inside: T, next: Box<[T]>? }
+fn main() -> int {
+  let last = Box { inside: [[7]], next: nil }
+  let all = Box { inside: 1, next: Box { inside: [2], next: last } }
+  if let two = all.next { if let three = two.next { return three.inside[0][0] } }
+  return 0
+}",
+        "type Pair<A, B> { a: A, b: B }
+type Tree<T> { of: T, a: Tree<Pair<T, T>>?, b: Tree<[T]>?, c: Tree<[int: T]>? }
+fn main() -> int {
+  let all: Tree<int> = Tree { of: 7, a: nil, b: nil, c: nil }
+  return if all.a == nil { all.of } else { 0 }
+}",
+    ];
+    for program in programs {
+        assert_eq!(run(program), "7", "{program}");
+    }
+}

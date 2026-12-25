@@ -66,7 +66,7 @@ steps! {
     JumpLtI JumpLeI JumpLtIK Loop Some Nil JumpNil Call Ret Stop New NoRow GetF SetF NewL LenL GetL TryL
     GetLF Each SetL Push Insert Append RemoveL NewM LenM TryM SetM RemoveM KeyM Join JoinL LenT IntT NumT
     FindT CutT SplitT CharT CodesT ReadN GetS SetS KeyS Outer Current Open Close Ask Single Together Undo Quit
-    Forget
+    Forget NewF CallF
 }
 
 /// An instruction, with what `run` would have to look up in the types.
@@ -86,6 +86,20 @@ pub struct Func {
     pub start: u32,
 }
 
+/// What a `CallF` has to know about a case of its type. A function that is compiled ahead would have its place in here.
+#[derive(Clone, Copy, Default)]
+pub struct CaseAt {
+    /// The place of the function's first instruction in `Version::code`.
+    pub start: u32,
+    /// The first column of what it takes along, and how many there are.
+    pub first: u32,
+    pub takes: u16,
+    /// How many inputs the `CallF` gives it.
+    pub inputs: u16,
+    /// It may pause or change something.
+    pub does: bool,
+}
+
 /// What all versions know under the same number.
 #[derive(Default)]
 pub struct Names {
@@ -94,6 +108,8 @@ pub struct Names {
     types: HashMap<Type, u16>,
     /// The name of each record. `Heap` has the types of its fields.
     records: Vec<u32>,
+    /// The name of each type of functions, and its inputs and results. `Heap::cases` has the rest.
+    values: Vec<(u32, [Vec<u16>; 2])>,
     /// By the kind around it, its name, its key and `Scope::many`.
     kinds: HashMap<(u16, u32, Vec<Type>, bool), u32>,
     /// By the kind of its scope, its name, `ScopeState::means` and its types.
@@ -123,29 +139,37 @@ fn number<T: Hash + Eq>(numbers: &mut HashMap<T, u32>, thing: T) -> u32 {
     *numbers.entry(thing).or_insert(next)
 }
 
+/// The numbers that the types, the records and the types of functions of a module have in every version.
+struct Numbers {
+    types: Vec<u16>,
+    records: Vec<u16>,
+    values: Vec<u16>,
+}
+
 /// Gives each type the number that it has in every version.
 ///
-/// A record can hold itself, so two are the same when nothing tells them apart. At first only their names do. Then each round looks at
-/// the fields, with what the last round found out about the records in them, until a round finds nothing more.
-fn same_types(
-    names: &mut Names,
-    heap: &mut Heap,
-    module: &Checked,
-    scopes: &[u16],
-) -> (Vec<u16>, Vec<u16>) {
+/// A record can hold itself, also through a function, so two are the same when nothing tells them apart. At first only their names do. Then
+/// each round looks at what is in them, with what the last round found out about the records and functions in there, until a round finds
+/// nothing more.
+fn same_types(names: &mut Names, heap: &mut Heap, module: &Checked, scopes: &[u16]) -> Numbers {
     /// What a type is made of, by the numbers of this round.
     type Made = (u8, u32, u32);
-    let known = names.records.len();
+    let (old_records, old_values) = (names.records.len(), names.values.len());
+    // Those that are known, and then those of the module: first the records, and then the types of functions.
+    let known = old_records + old_values;
     let mut looks: Vec<u32> = names.records.clone();
+    looks.extend(names.values.iter().map(|(name, _)| name));
     looks.extend(module.records.iter().map(|record| names.name(&record.name)));
+    looks.extend(module.values.iter().map(|of| names.name(&of.name)));
     let mut count = 0;
     loop {
         let mut made: HashMap<Made, u32> = HashMap::new();
-        // `records` is where the records of these types start in `looks`.
-        let mut round = |types: &[Type], records: usize, scope: &dyn Fn(u16) -> u16| {
+        // Where the records and the types of functions of these types start in `looks`.
+        let mut round = |types: &[Type], starts: [usize; 2], scope: &dyn Fn(u16) -> u16| {
             let mut all: Vec<u32> = Vec::new();
             for &ty in types {
                 let at = |ty: u16| all[usize::from(ty)];
+                let look = |start: usize, at: u16| looks[start + usize::from(at)];
                 let one = match ty {
                     Type::Int => (0, 0, 0),
                     Type::Num => (1, 0, 0),
@@ -153,51 +177,64 @@ fn same_types(
                     Type::Text => (3, 0, 0),
                     Type::List(item) => (4, at(item), 0),
                     Type::Map(key, value) => (5, at(key), at(value)),
-                    Type::Record(record) => (6, looks[records + usize::from(record)], 0),
+                    Type::Record(record) => (6, look(starts[0], record), 0),
                     Type::Opt(value) => (7, at(value), 0),
                     Type::Scope(kind) => (8, scope(kind).into(), 0),
+                    Type::Func(of) => (9, look(starts[1], of), 0),
                 };
                 all.push(number(&mut made, one));
             }
             all
         };
-        let old = round(&heap.types, 0, &|kind| kind);
-        let new = round(&module.types, known, &|kind| scopes[usize::from(kind)]);
-        let mut seen = HashMap::new();
-        let fields = |types: &[u32], fields: &[u16]| -> Vec<u32> {
-            fields.iter().map(|&ty| types[usize::from(ty)]).collect()
+        let new_starts = [known, known + module.records.len()];
+        let old = round(&heap.types, [0, old_records], &|kind| kind);
+        let new = round(&module.types, new_starts, &|kind| scopes[usize::from(kind)]);
+        let row = |types: &[u32], row: &[u16]| -> Vec<u32> {
+            row.iter().map(|&ty| types[usize::from(ty)]).collect()
         };
-        let mut next = Vec::new();
-        for (record, &look) in looks.iter().enumerate() {
-            let all = match record.checked_sub(known) {
-                None => {
-                    let table = &heap.tables[record];
-                    fields(&old, &heap.field_types[table.first..][..table.width])
-                }
-                Some(record) => fields(&new, &module.records[record].fields),
-            };
-            next.push(number(&mut seen, (look, all)));
+        // The lengths tell where one part ends and the next begins.
+        let values = |types: &[u32],
+                      [inputs, results]: [&[u16]; 2],
+                      records: usize,
+                      cases: &mut dyn Iterator<Item = Option<u16>>| {
+            let mut all = vec![inputs.len() as u32, results.len() as u32];
+            all.extend(row(types, inputs));
+            all.extend(row(types, results));
+            let look = |record: u16| looks[records + usize::from(record)] + 1;
+            all.extend(cases.map(|takes| takes.map_or(0, look)));
+            all
+        };
+        let mut parts: Vec<Vec<u32>> = Vec::new();
+        for table in &heap.tables {
+            parts.push(row(&old, &heap.field_types[table.first..][..table.width]));
         }
-        looks = next;
+        for ((_, [inputs, results]), cases) in names.values.iter().zip(&heap.cases) {
+            let mut cases = cases.clone().map(|case| heap.takes(case as usize));
+            parts.push(values(&old, [inputs, results], 0, &mut cases));
+        }
+        for record in &module.records {
+            parts.push(row(&new, &record.fields));
+        }
+        for of in &module.values {
+            let mut cases = of.cases.iter().map(|case| case.takes);
+            parts.push(values(&new, [&of.inputs, &of.results], known, &mut cases));
+        }
+        let mut seen = HashMap::new();
+        looks = (looks.iter().copied().zip(parts))
+            .map(|all| number(&mut seen, all))
+            .collect();
         if seen.len() == count {
             break;
         }
         count = seen.len();
     }
     // All of the known ones differ.
-    let mut records: HashMap<u32, u16> = (looks[..known].iter().copied()).zip(0..).collect();
-    let mut first = Vec::new();
-    let mut numbers = Vec::new();
-    for (record, look) in module.records.iter().zip(&looks[known..]) {
-        let next =
-            u16::try_from(names.records.len()).expect("too many records since the app started");
-        let number = *records.entry(*look).or_insert(next);
-        numbers.push(number);
-        if number == next {
-            let name = names.name(&record.name);
-            names.records.push(name);
-            first.push(record);
-        }
+    let (old, new) = looks.split_at(known);
+    let (records, first_records) = new_numbers(&old[..old_records], &new[..module.records.len()]);
+    let (values, first_values) = new_numbers(&old[old_records..], &new[module.records.len()..]);
+    for &record in &first_records {
+        let name = names.name(&module.records[record].name);
+        names.records.push(name);
     }
     let mut types: Vec<u16> = Vec::new();
     for &ty in &module.types {
@@ -206,19 +243,47 @@ fn same_types(
             Type::List(item) => Type::List(at(item)),
             Type::Map(key, value) => Type::Map(at(key), at(value)),
             Type::Opt(value) => Type::Opt(at(value)),
-            Type::Record(record) => Type::Record(numbers[usize::from(record)]),
+            Type::Record(record) => Type::Record(records[usize::from(record)]),
             Type::Scope(kind) => Type::Scope(scopes[usize::from(kind)]),
+            Type::Func(of) => Type::Func(values[usize::from(of)]),
             plain => plain,
         };
         types.push(*(names.types.entry(ty)).or_insert_with(|| heap.add_type(ty)));
     }
-    for record in first {
-        let fields: Vec<u16> = (record.fields.iter())
-            .map(|&ty| types[usize::from(ty)])
-            .collect();
-        heap.add_record(&fields);
+    let all = |of: &[u16]| -> Vec<u16> { of.iter().map(|&ty| types[usize::from(ty)]).collect() };
+    for record in first_records {
+        heap.add_record(&all(&module.records[record].fields));
     }
-    (types, numbers)
+    for of in first_values {
+        let of = &module.values[of];
+        let name = names.name(&of.name);
+        names
+            .values
+            .push((name, [all(&of.inputs), all(&of.results)]));
+        let takes = of.cases.iter().map(|case| case.takes);
+        heap.add_values(takes.map(|takes| takes.map(|record| records[usize::from(record)])));
+    }
+    Numbers {
+        types,
+        records,
+        values,
+    }
+}
+
+/// The number in every version for each of `new`, by how it looks, and the places of those that are new.
+fn new_numbers(old: &[u32], new: &[u32]) -> (Vec<u16>, Vec<usize>) {
+    let mut known: HashMap<u32, u16> = old.iter().copied().zip(0..).collect();
+    let (mut numbers, mut first) = (Vec::new(), Vec::new());
+    for (at, look) in new.iter().enumerate() {
+        let next =
+            u16::try_from(old.len() + first.len()).expect("too many types since the app started");
+        let number = *known.entry(*look).or_insert(next);
+        numbers.push(number);
+        if number == next {
+            first.push(at);
+        }
+    }
+    (numbers, first)
 }
 
 /// Loads one more version. The states of scopes that are open stay as they are, and new ones are zero.
@@ -232,7 +297,11 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
         .any(|version| version.number == number);
     assert!(!loaded, "this version is loaded already");
     let scopes = scope_kinds(names, world, &module);
-    let (types, records) = same_types(names, heap, &module, &scopes);
+    let Numbers {
+        types,
+        records,
+        values,
+    } = same_types(names, heap, &module, &scopes);
     let type_kinds: Vec<Kind> = types
         .iter()
         .map(|&ty| heap.kinds[usize::from(ty)])
@@ -350,6 +419,8 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
         types,
         type_kinds,
         records,
+        values,
+        cases: Vec::new(),
         scopes,
         states,
         effects,
@@ -382,6 +453,7 @@ fn scope_kinds(names: &mut Names, world: &mut World, module: &Checked) -> Vec<u1
         if kind as usize == world.kinds.len() {
             world.kinds.push(ScopeKind {
                 parent,
+                many: scope.many,
                 ..ScopeKind::default()
             });
         }
@@ -429,6 +501,25 @@ fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
             step.k = funcs[step.k as usize].start as i32 - at as i32 - 1;
         }
     }
+    let mut cases = Vec::new();
+    for (of, &number) in version.module.values.iter().zip(&version.values) {
+        let known = &heap.cases[usize::from(number)];
+        cases.resize(cases.len().max(known.end as usize), CaseAt::default());
+        for (case, at) in of.cases.iter().zip(known.clone()) {
+            let func = &version.module.funcs[case.func as usize];
+            let table = heap
+                .takes(at as usize)
+                .map(|it| &heap.tables[usize::from(it)]);
+            cases[at as usize] = CaseAt {
+                start: funcs[case.func as usize].start,
+                first: table.map_or(0, |it| it.first as u32),
+                takes: table.map_or(0, |it| it.width as u16),
+                inputs: of.inputs.len() as u16,
+                does: func.does(),
+            };
+        }
+    }
+    version.cases = cases;
     for (func, own) in version.module.funcs.iter().zip(&funcs) {
         let own = own.start as usize..own.start as usize + func.code.len();
         for at in own.clone() {
@@ -497,9 +588,9 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
     let types = &module.types;
     let ty = |reg: u8| usize::from(func.regs[usize::from(reg)]);
     let code = |reg: u8| version.type_kinds[ty(reg)].code();
-    // A text never changes, and a record isn't copied, so they need no mark.
+    // A text never changes, and a record isn't copied, so they need no mark. Nobody can change what a function took along.
     let share = |reg: u8| match version.type_kinds[ty(reg)] {
-        Kind::Text | Kind::Row(_) => 0,
+        Kind::Text | Kind::Row(_) | Kind::Func => 0,
         kind => kind.code(),
     };
     let record = |reg: u8| match types[ty(reg)] {
@@ -535,6 +626,18 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
         Op::Call => {
             let before = module.funcs[ins.k as usize].before_inputs();
             ins.c = (usize::from(ins.a) + before - 1) as u8;
+        }
+        Op::CallF => {
+            let before = module.values[ins.k as usize].before_inputs();
+            ins.c = (usize::from(ins.a) + before - 1) as u8;
+        }
+        // The number of the case among those of all versions.
+        Op::NewF => {
+            let Type::Func(of) = types[ty(ins.a)] else {
+                unreachable!("the check wants a function here")
+            };
+            let of = version.values[usize::from(of)];
+            ins.k += heap.cases[usize::from(of)].start.cast_signed();
         }
         Op::Ret if func.results.len() == 1 => op = Do::Ret1,
         Op::Ret => ins.b = func.results.len() as u8,

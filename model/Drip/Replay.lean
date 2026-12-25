@@ -112,6 +112,7 @@ partial def inward (m : Module) (depth : Nat) (t : Option Ty) (v : Outer) (w : W
   | some .text, .text t => some (.text t, w)
   | some (.opt _), .nil => some (.nil, w)
   | some (.record _), .nil => some (.record 0, w)
+  | some (.func _), .nil => some (.noFunc, w)
   | some (.opt t), v => (inward m depth (m.ty t) v w).map fun (v, w) => (.some v, w)
   | some (.list t), .list xs => (all (xs.map (m.ty t, ·)) w).map fun (xs, w) => (.list xs, w)
   | some (.map k t), .map xs => do
@@ -161,7 +162,9 @@ partial def outward (m : Module) (w : World) (t : Option Ty) (v : Value) : Strin
   | .list xs, some (.list t) => "[" ++ many (xs.map (outward m w (m.ty t))) ++ "]"
   | .map xs, some (.map k t) =>
     "{" ++ many (xs.map fun (key, x) => outward m w (m.ty k) key.value ++ ":" ++ outward m w (m.ty t) x) ++ "}"
-  | .record 0, _ => "nil"
+  | .record 0, _ | .noFunc, _ => "nil"
+  -- Outside it only counts that there is one.
+  | .func _ _, _ => "()"
   | .record (n + 1), some (.record r) =>
     "(" ++ many ((((m.fieldsOf r).getD #[]).zip ((w.rows[n]?.map Row.fields).getD #[])).map fun (t, x) =>
       outward m w (m.ty t) x) ++ ")"
@@ -183,7 +186,7 @@ def showStates : Do String := do
     for place in [0:w.known.size] do
       let (m, state, types) ← stateOf w place
       if m.path state.scope.toNat = some x.path then
-        for (t, v) in types.zip (m.values w n place types) do
+        for (t, v) in types.zip (m.held w n place types) do
           out := putValue m w 0 (m.ty t) (out.push ' ') v
     out := out.push '\n'
   return out
@@ -255,7 +258,7 @@ def firstValues (scope : Nat) (all : Bool) (current : Nat → Path → Option Na
       set { a with there := a.there.insert (scope, place) }
       let f ← must "a function" m.funcs[state.first.toNat]?
       let inputs := if state.scope = 0 then #[] else #[.scope scope]
-      match ← go m (← newPart) current (f.begin inputs steps {} places) with
+      match ← go m (← newPart) current { f.begin inputs steps {} places with quiet := true } with
       | .done results _ =>
         modify fun a => { a with world.states := a.world.states.insert (scope, place) results }
       -- It may open one of many, but nothing answers it.
@@ -319,7 +322,7 @@ def putBack : Change → Do Unit
     let w := (← get).world
     if isOpen w scope then
       let (m, _, types) ← stateOf w place
-      let values := (m.values w scope place types).setIfInBounds j old
+      let values := (m.held w scope place types).setIfInBounds j old
       modify fun a => { a with world.states := a.world.states.insert (scope, place) values }
   | .field row k old => modify fun a =>
     { a with world.rows := a.world.rows.modify row fun r => { r with fields := r.fields.setIfInBounds k old } }

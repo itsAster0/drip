@@ -4,6 +4,8 @@ mod arena;
 #[cfg(test)]
 mod dangers;
 mod find;
+#[cfg(test)]
+mod functions;
 mod heap;
 mod load;
 mod many;

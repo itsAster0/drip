@@ -18,7 +18,7 @@ pub enum State {
     Owned,
 }
 
-const NOT_OWNED: &str = "a lent list or map is changed, taken or given away";
+pub const NOT_OWNED: &str = "a lent list or map is changed, taken or given away";
 
 /// The states where ways meet, for one function whose types, constants and jumps are right.
 ///
@@ -249,6 +249,15 @@ impl<'a> Flow<'a> {
                 read_row(regs, b.into(), fields)?;
                 self.set(regs, a, State::Owned)?;
             }
+            Op::NewF => {
+                let Type::Func(of) = self.ty(a) else {
+                    unreachable!("the types are right")
+                };
+                let case = self.m.values[usize::from(of)].case(k).expect("k is right");
+                let takes = |record: u16| self.m.records[usize::from(record)].fields.len();
+                read_row(regs, b.into(), case.takes.map_or(0, takes))?;
+                self.set(regs, a, State::Owned)?;
+            }
             Op::GetS | Op::SetS => {
                 let state = &self.m.states[k as usize];
                 if state.scope != 0 {
@@ -272,19 +281,15 @@ impl<'a> Flow<'a> {
             }
             Op::Call => {
                 let f = &self.m.funcs[k as usize];
-                let first = usize::from(a) + f.before_inputs();
-                for (state, lent) in regs[first..].iter().zip(&f.lent) {
-                    match state {
-                        State::Unset => return Err(NOT_SET),
-                        State::Owned => {}
-                        State::Lent(s) if *lent => {
-                            need(*s < a, "an input is lent from a register of the call")?;
-                        }
-                        State::LentInput if *lent => {}
-                        State::Lent(_) | State::LentInput => return Err(NOT_OWNED),
-                    }
-                }
+                give_inputs(regs, a, f.before_inputs(), &f.lent)?;
                 self.after_row(regs, a, f.results.len())?;
+            }
+            Op::CallF => {
+                let of = &self.m.values[k as usize];
+                let value = usize::from(a) + of.before_inputs();
+                read_row(regs, value, 1)?;
+                give_inputs(regs, a, of.before_inputs() + 1, &of.lent)?;
+                self.after_row(regs, a, of.results.len())?;
             }
             Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
                 let row = self.m.row(ins).expect("k is right");
@@ -345,13 +350,30 @@ struct Next {
     goes_on: bool,
 }
 
-const NOT_SET: &str = "a register isn't set on every way here";
+pub const NOT_SET: &str = "a register isn't set on every way here";
 const OWN_SCOPE: &str = "a function loses the scope that it's inside of";
 
 /// Without any `len`, `first` can be outside of the registers.
 fn read_row(regs: &[State], first: usize, len: usize) -> Rule {
     let mut row = regs.iter().skip(first).take(len);
     need(row.all(|state| *state != State::Unset), NOT_SET)
+}
+
+/// The inputs of a call, `before` registers after its `a`, where the function lends some of them.
+fn give_inputs(regs: &[State], a: u8, before: usize, lent: &[bool]) -> Rule {
+    let row = regs.iter().skip(usize::from(a) + before);
+    for (state, lent) in row.zip(lent) {
+        match state {
+            State::Unset => return Err(NOT_SET),
+            State::Owned => {}
+            State::Lent(s) if *lent => {
+                need(*s < a, "an input is lent from a register of the call")?;
+            }
+            State::LentInput if *lent => {}
+            State::Lent(_) | State::LentInput => return Err(NOT_OWNED),
+        }
+    }
+    Ok(())
 }
 
 fn read(regs: &[State], which: &[u8]) -> Rule {

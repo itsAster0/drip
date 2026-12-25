@@ -79,7 +79,7 @@ def typesOf (m : Module) (shape : Shape) : List (Option Ty) := shape.slots.toLis
 
 theorem shape_good (hm : m.check = true) {k : Nat} (h : m.shapes[k]? = some shape) : m.checkSaved shape = true := by
   simp only [Module.check, Module.checkTables, Bool.and_eq_true] at hm
-  exact Array.all_eq_true_iff_forall_mem.mp hm.1.2.1.2.2 _ (Array.mem_of_getElem? h)
+  exact Array.all_eq_true_iff_forall_mem.mp hm.1.1.2.1.2.2 _ (Array.mem_of_getElem? h)
 
 theorem same_types {a b : Array UInt16} (h : m.sameTypes a b = true) : a.toList.map m.ty = b.toList.map m.ty := by
   simp only [Module.sameTypes, beq_iff_eq] at h
@@ -912,7 +912,7 @@ theorem state_good (hm : m.check = true) (hw : WorldGood w) (hd : Defaults m w d
   subst e
   have hm' := hm
   simp only [Module.check, Module.checkTables, Bool.and_eq_true] at hm'
-  have hc := Array.all_eq_true_iff_forall_mem.mp hm'.1.2.1.1.1.1.1.2 _ (Array.mem_of_getElem? hx)
+  have hc := Array.all_eq_true_iff_forall_mem.mp hm'.1.1.2.1.1.1.1.1.2 _ (Array.mem_of_getElem? hx)
   simp only [Module.checkState, Bool.and_eq_true, hf, Option.any_some, hs, Option.all_some, Module.slotsOf, h3, Option.map_some] at hc
   have same := same_types hc.2.2.2
   have := Fits.of_results h4

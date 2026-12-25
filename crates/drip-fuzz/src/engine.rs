@@ -711,6 +711,8 @@ fn value(
         Type::Bool => Value::Bool(rng.percent(40)),
         Type::Text => Value::Text(rng.pick(&["", "a", "key", "é", "🙂 smile"]).into()),
         Type::Scope(kind) => Value::Scope(scope(rng, kind)),
+        // No function comes from outside.
+        Type::Func(_) => Value::Nil,
         Type::Opt(_) if depth > 3 || rng.percent(30) => Value::Nil,
         // One that holds itself has to end.
         Type::Record(_) if depth > 2 || rng.percent(5) => Value::Nil,

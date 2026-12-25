@@ -17,6 +17,7 @@ interpreter, the engine and the compiler still have to be built, by this page.
 | `effects` | Each effect that is used: its name, the types of its inputs and results |
 | `starts` | Functions that the engine starts, by name: events, `on` and `single fn` |
 | `groups` | The functions of each `together` |
+| `values` | Each type of functions that are values, with all functions of that type that the app makes a value of |
 | `Func` | `pauses`, `sets`: what it may do. `inside`: it belongs to the scope in its first input |
 
 | Instruction | |
@@ -26,6 +27,7 @@ interpreter, the engine and the compiler still have to be built, by this page.
 | `Open` `Close` | Open or close a scope. No pause |
 | `Forget` | Removes all that is saved for one key of a scope, which may be closed. No pause |
 | `Ask` | An effect. Pauses |
+| `NewF` `CallF` | Make a function value, call one |
 | `Single` `Together` | A `single fn`, or several functions at once. Pauses |
 | `Undo` | Everything this task changed goes back, and it goes on |
 | `Quit` | Ends the task from any depth |

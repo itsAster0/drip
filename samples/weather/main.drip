@@ -1,0 +1,657 @@
+// Weather: the day where you are, on one screen. Drag the sun and the day goes by, or let it run by itself.
+
+use forecast
+use frames
+use http
+use place
+
+needs Http("api.open-meteo.com")
+use sky
+use town
+
+theme Base {
+  colors { page: #7DB2EC  ink: #17213A  pill: #FFFFFF  night: #17213A  sun: #FFD166 }
+  space { page: 24  small: 8 }
+  fonts {
+    body: font("Sans", 15)  small: font("Sans", 12)  place: font("Sans", 30, bold: true)
+    clock: font("Sans", 26, bold: true)  long_place: font("Sans", 20, bold: true)
+    degrees: font("Sans", 58, bold: true)
+    action: font("Sans", 14, bold: true)
+  }
+}
+
+look text { font: .body }
+look text.small { font: .small }
+look text.place { font: .place }
+look text.long_place { font: .long_place }
+look text.clock { font: .clock }
+look text.degrees { font: .degrees }
+look text.action { font: .action  ink: .night }
+look MeasureButton.round {
+  fill: .pill
+  corners: 23
+  width: 46
+  height: 46
+  align: .center
+  justify: .center
+  transition: 160ms
+  pressed { scale: 0.94 }
+  selected { fill: .sun }
+}
+look Measures.panel {
+  fill: .night
+  corners: 16
+  pad: 14
+  gap: 6
+  width: 206
+  transition: 180ms
+}
+look Play {
+  fill: .pill
+  corners: 26
+  transition: 160ms
+  pressed { scale: 0.94 }
+}
+
+state goal = 560.0
+state playing = false
+/// The page goes with the clock, until somebody moves the sun.
+state live = true
+state last: time = Clock.epoch()
+/// The panel with the frames is open, and what was measured last.
+state measures = false
+state measured: frames.Measured? = nil
+
+fn words(now: num) -> text {
+  if forecast.weather.value == nil {
+    return if forecast.weather.error == nil { "Looking at the sky" } else { "No weather without a network" }
+  }
+  let air = forecast.air(now)
+  let warm = forecast.warm(now)
+  let night = sky.light.night > 0.5
+  if air.storm > 0.5 { return "Thunder. Better stay inside." }
+  if air.snow > 0.3 { return "It snows. Wear good shoes." }
+  if air.rain > 0.7 { return "Rain. Don't forget the umbrella." }
+  if air.rain > 0.2 { return "A little rain. A hood will do." }
+  if air.fog > 0.5 { return "Fog. The town is hard to see." }
+  if night {
+    return if air.cloud > 0.6 { "A cloudy night." }
+      else if warm < 8 { "Clear and cold. Look at the stars." }
+      else { "A clear night. Look at the stars." }
+  }
+  if warm >= 32 { return "Very hot. Stay in the shade." }
+  if warm < 5 { return "Cold. Wear a warm coat." }
+  if air.cloud > 0.6 {
+    return if warm < 15 { "Grey and cool. Take a jacket." } else { "Clouds all over, and dry." }
+  }
+  let painted = sky.painted_at
+  if painted < 480 { return "The sun is just up." }
+  if painted > 1020 { return "Golden hour. Look up at the roofs." }
+  return if warm < 15 { "Sunny and fresh. Take a jacket." }
+    else if warm < 26 { "Sunny and mild. Go outside." }
+    else { "Sunny and warm. Drink enough." }
+}
+
+fn clock(now: num) -> text {
+  let all = floor(now / 5) * 5 % 1440
+  let hour = div(all, 60)
+  let minutes = all % 60
+  let shown = if hour % 12 == 0 { 12 } else { hour % 12 }
+  return "{shown}:{if minutes < 10 { "0" } else { "" }}{minutes}"
+}
+
+fn half(now: num) -> text { if now % 1440 < 720 { "AM" } else { "PM" } }
+
+fn move_to(minute: num) { sky.set(minute, forecast.painted_minute(minute), forecast.air(minute).cloud) }
+
+/// Back to the time that it is there.
+fn follow() {
+  live = true
+  playing = false
+  last = Clock.now()
+  goal = forecast.minute_now()
+}
+
+/// When there is a new report, the picture changes also at the same minute.
+fn arrived() {
+  let now = forecast.minute_now()
+  if live { goal = now }
+  last = Clock.now()
+  move_to(sky.minute)
+}
+
+/// How far the sun is above the line, from -1 to 1.
+fn sun(now: num) -> num { sky.wave((forecast.painted_minute(now) - 390) / sky.DAY) }
+
+fn tick() {
+  let now = Clock.now()
+  let ms = max(0.0, (now - last) / 1ms)
+  last = now
+  if playing {
+    let next = sky.minute + min(60.0, ms) * 0.1
+    move_to(if next >= sky.DAWN + sky.DAY { next - sky.DAY } else { next })
+    goal = sky.minute
+    return
+  }
+  let left = goal - sky.minute
+  move_to(if abs(left) < 0.4 { goal } else { sky.minute + left * min(1.0, ms * 0.005) })
+}
+
+fn go_on(to: num) {
+  playing = false
+  live = false
+  last = Clock.now()
+  goal = max(sky.DAWN, min(sky.DAWN + sky.DAY - 1, to))
+}
+
+fn play() {
+  live = false
+  goal = sky.minute
+  last = Clock.now()
+  playing = !playing
+}
+
+/// One for each report.
+view Arrived(key at: time) { on open { arrived() } }
+
+/// Moves the time a little with each frame. It's there only while something changes, so a page at rest does nothing.
+view Ticker() {
+  on open { last = Clock.now() }
+  on every(16ms) { tick() }
+}
+
+behavior Scrub() {
+  state began = 0.0
+  let drag = drag(.Sideways)
+  action("Play the day") { play() }
+  on drag.began { began = sky.minute }
+  on drag.moved {
+    playing = false
+    live = false
+    goal = max(sky.DAWN, min(sky.DAWN + sky.DAY - 1, began + drag.x / drag.width * sky.DAY))
+    move_to(goal)
+  }
+  tap_at { spot => go_on(sky.DAWN + spot.x / spot.width * sky.DAY) }
+}
+
+fn line_of_day(w: num, h: num) -> [Figure] {
+  let ink = sky.light.ink_low
+  let back = sky.at(sky.light, 0.92)
+  let middle = h * 0.5
+  let high = h * 0.26
+  let at = (sky.minute - sky.DAWN) / sky.DAY
+  var before: [PathStep] = []
+  var after: [PathStep] = []
+  for i in 0..73 {
+    let part = i / 72
+    let x = part * w
+    let y = middle - high * forecast.height(sky.DAWN + part * sky.DAY)
+    if part <= at { before.push(if before.len == 0 { .Move(x, y) } else { .Line(x, y) }) }
+    if part >= at - 1 / 72 { after.push(if after.len == 0 { .Move(x, y) } else { .Line(x, y) }) }
+  }
+  let x = at * w
+  let y = middle - high * forecast.height(sky.minute)
+  before.push(if before.len == 0 { .Move(x, y) } else { .Line(x, y) })
+  let ball = sky.mix(#FFC53D, #FFFFFF, sky.light.night)
+  return [
+    line(0, middle, w, middle, sky.mix(back, ink, 0.22), stroke: 1)
+    path(after, line: sky.mix(back, ink, 0.32), stroke: 2.5, round: true)
+    path(before, line: ink, stroke: 2.5, round: true)
+    circle(x, y, 17, fill: sky.mix(back, sky.WHITE, 0.35))
+    circle(x, y, 12, fill: sky.WHITE)
+    circle(x, y, 7.5, fill: ball)
+  ]
+}
+
+view Timeline() {
+  column(gap: 2) {
+    box(width: .fill) {
+      says(.Slider, "Time of the day", value: "{clock(sky.minute)} {half(sky.minute)}")
+      Scrub()
+      canvas(width: .fill, height: 96) { w, h => line_of_day(w, h) }
+    }
+    row {
+      for one in ["6 AM", "Noon", "6 PM", "Midnight"] {
+        box(width: .part(0.25)) { text(one, .small, ink: sky.light.ink_low, opacity: 0.7) }
+      }
+    }
+  }
+}
+
+view Play() {
+  row(pad: 6, gap: 10, align: .center) {
+    says(.Button, if playing { "Stop" } else { "Play the day" })
+    tap { play() }
+    space(2)
+    row(width: 36, justify: .center) { text(if playing { "Stop" } else { "Play" }, .action, lines: 1) }
+    canvas(width: 34, height: 34) { w, h =>
+      let r = w / 2
+      if playing {
+        return [
+          circle(r, r, r, fill: .night),
+          rect(r - 6, r - 6, 4, 12, corners: 1, fill: .pill),
+          rect(r + 2, r - 6, 4, 12, corners: 1, fill: .pill)
+        ]
+      }
+      return [
+        circle(r, r, r, fill: .night)
+        path(
+          [.Move(r - 4, r - 6.5), .Line(r + 7, r), .Line(r - 4, r + 6.5), .Close],
+          fill: .pill,
+          line: .pill,
+          stroke: 1.5,
+          round: true
+        )
+      ]
+    }
+  }
+}
+
+view MeasureButton() {
+  box(.round) {
+    says(.Switch, "Show the frames", on: measures)
+    tap { measures = !measures }
+    text("FPS", .action)
+  }
+}
+
+view Number(name: text, value: text) {
+  row(gap: 16) {
+    text(name, .small, ink: .pill, opacity: 0.7, width: .fill)
+    text(value, .action, ink: .pill)
+  }
+}
+
+/// What the phone measured in the last second. It asks twice a second, and nothing is measured while it's closed.
+view Measures() {
+  on every(500ms) { measured = Frames.last_second() }
+  box(move: 24, move_down: 176) {
+    column(.panel, enter: .grow, exit: .fade) {
+      if let now = measured {
+        row(gap: 6, align: .baseline) {
+          text("{now.shown}", .clock, ink: .pill)
+          text("of {now.most} frames a second", .small, ink: .pill, opacity: 0.7)
+        }
+        Number("Usual frame", "{one_place(now.usual)} ms")
+        Number("Slowest", "{one_place(now.slowest)} ms")
+        Number("Too late", "{now.late}")
+      } else {
+        text("Measuring", .small, ink: .pill)
+      }
+    }
+  }
+}
+
+fn one_place(value: num) -> text {
+  let all = round(value * 10)
+  return "{div(all, 10)}.{all % 10}"
+}
+
+/// The sun by day and the moon by night go the same way behind the houses.
+view InTheSky() {
+  let up = sun(sky.minute)
+  let day = up >= 0
+  let hour = sky.painted_at / 60
+  let along = if day { (hour - 6.5) / 12 } else { (if hour < 6.5 { hour + 5.5 } else { hour - 18.5 }) / 12 }
+  let ball = if day { sky.mix(#FFB46B, #FFF3C9, sky.soft(up, 0, 0.6)) } else { #F3F1FF }
+  // Near the ground it fades, so the moon can follow the sun without a jump.
+  let seen = sky.soft(abs(up), 0.02, 0.2) * (1 - 0.85 * sky.soft(sky.cloud, 0.4, 1))
+  let size = if day { 230 } else { 190 }
+  stack(
+    width: 230,
+    height: 230,
+    align: .center,
+    justify: .center,
+    // At noon it is beside the tall house, so the house doesn't cover it.
+    move: 300 * along - 105,
+    move_down: 97 - 112 * abs(up)
+  ) {
+    says(.None)
+    // Clear rounds on top of each other, and each is a little stronger than the one around it.
+    for i in 0..16 {
+      box(opacity: (i + 1) * (if day { 0.0058 } else { 0.0029 }) * seen) {
+        canvas(width: size * (1 - i / 17), height: size * (1 - i / 17)) { w, h =>
+          [circle(w / 2, h / 2, w / 2, fill: ball)]
+        }
+      }
+    }
+    box(opacity: seen) {
+      canvas(width: 50, height: 50) { w, h =>
+        if day { return [circle(25, 25, 25, fill: ball)] }
+        return [
+          circle(25, 25, 19, fill: ball)
+          circle(19, 21, 4, fill: #DAD8F2)
+          circle(30, 30, 5, fill: #DAD8F2)
+          circle(31, 18, 2.5, fill: #DAD8F2)
+        ]
+      }
+    }
+  }
+}
+
+/// They get the colour of the sky by day, so nothing has to be clear for that.
+fn stars(w: num, h: num, from: int) -> [Figure] {
+  let seen = sky.light.night * sky.light.night * (1 - sky.cloud)
+  var out: [Figure] = []
+  for i in 0..34 {
+    let n = i * 3 + from
+    let y = (n * 6133 % 1000) / 1000 * h
+    out.push(circle(
+      (n * 7919 % 1000) / 1000 * w,
+      y,
+      0.7 + (n * 31 % 10) / 10,
+      fill: sky.mix(sky.at(sky.light, y / 900), sky.WHITE, seen)
+    ))
+  }
+  return out
+}
+
+view Stars() {
+  stack(width: .fill, height: 540) {
+    says(.None)
+    canvas(width: .fill, height: .fill) { w, h => stars(w, h, 0) }
+    box(width: .fill, height: .fill, opacity: steps(3400ms, [0: 0.2, 50: 1, 100: 0.2], repeat: true)) {
+      canvas(width: .fill, height: .fill) { w, h => stars(w, h, 1) }
+    }
+    box(width: .fill, height: .fill, opacity: steps(5100ms, [0: 1, 45: 0.15, 100: 1], repeat: true)) {
+      canvas(width: .fill, height: .fill) { w, h => stars(w, h, 2) }
+    }
+  }
+}
+
+/// `x` counts from the middle of the town. `from` says how cloudy it has to be for this one.
+view Cloud(x: num, y: num, size: num, time: duration, from: num) {
+  box(width: .fill, align: .center, move: x, move_down: y) {
+    says(.None)
+    box(
+      opacity: sky.soft(sky.cloud, from, from + 0.12),
+      move: over(time, at => 26 * sky.wave(at), repeat: true)
+    ) {
+      canvas(width: 110 * size, height: 60 * size) { w, h =>
+        let shade = sky.painted(sky.mix(#D3DEEE, #A9B4C4, sky.cloud), sky.light.above)
+        let white = sky.painted(sky.mix(sky.WHITE, #D9DFE7, sky.cloud), sky.light.above)
+        let s = size
+        return [
+          circle(26 * s, 40 * s, 14 * s, fill: shade)
+          circle(80 * s, 41 * s, 13 * s, fill: shade)
+          rect(26 * s, 36 * s, 54 * s, 18 * s, corners: 9 * s, fill: shade)
+          circle(27 * s, 36 * s, 13 * s, fill: white)
+          circle(47 * s, 26 * s, 18 * s, fill: white)
+          circle(67 * s, 32 * s, 14 * s, fill: white)
+          circle(81 * s, 38 * s, 11 * s, fill: white)
+          rect(27 * s, 32 * s, 54 * s, 17 * s, corners: 8 * s, fill: white)
+        ]
+      }
+    }
+  }
+}
+
+/// The same drops lie in each piece of 240 units, so the way back can't be seen.
+fn drops(w: num) -> [Figure] {
+  var out: [Figure] = []
+  for piece in 0..8 {
+    for i in 0..22 {
+      let x = (i * 7919 % 1000) / 1000 * (w + 130) - 24 * piece + 96
+      let y = (i * 6133 % 1000) / 1000 * 240 + 240 * piece
+      out.push(line(x, y, x - 1.6, y + 16, sky.WHITE, stroke: 1.4, round: true))
+    }
+  }
+  return out
+}
+
+fn flakes(w: num) -> [Figure] {
+  var out: [Figure] = []
+  for piece in 0..8 {
+    for i in 0..26 {
+      out.push(circle(
+        (i * 7919 % 1000) / 1000 * w,
+        (i * 6133 % 1000) / 1000 * 240 + 240 * piece,
+        1.4 + (i * 31 % 10) / 6,
+        fill: sky.WHITE
+      ))
+    }
+  }
+  return out
+}
+
+/// Rain and snow fall without any work of the script.
+view Falling(air: forecast.Air) {
+  if air.rain > 0.02 {
+    box(width: .fill, height: .fill, opacity: 0.5 * air.rain) {
+      says(.None)
+      box(
+        width: .fill
+        height: .fill
+        move: over(620ms, at => 0 - 24 * at, repeat: true)
+        move_down: over(620ms, at => 240 * at - 240, repeat: true)
+      ) { canvas(width: .fill, height: .part(1.5)) { w, h => drops(w) } }
+    }
+  }
+  if air.snow > 0.02 {
+    box(width: .fill, height: .fill, opacity: 0.9 * air.snow) {
+      says(.None)
+      box(width: .fill, height: .fill, move_down: over(6s, at => 240 * at - 240, repeat: true)) {
+        canvas(width: .fill, height: .part(1.5)) { w, h => flakes(w) }
+      }
+    }
+  }
+  if air.fog > 0.02 {
+    for i in 0..4 {
+      box(
+        width: .fill
+        opacity: 0.34 * air.fog
+        move_down: 330 + i * 62
+        move: over(17s + i * 5s, at => 30 * sky.wave(at + i / 4), repeat: true)
+      ) {
+        says(.None)
+        canvas(width: .fill, height: 44) { w, h =>
+          [rect(0 - 60, 0, w + 120, 44, corners: 22, fill: sky.painted(sky.WHITE, sky.light.above))]
+        }
+      }
+    }
+  }
+  if air.storm > 0.3 {
+    box(
+      width: .fill
+      height: .fill
+      fill: .pill
+      opacity: steps(9s, [0: 0, 60: 0, 61: 0.3, 63: 0.05, 64: 0.2, 68: 0, 100: 0], repeat: true)
+    ) { says(.None) }
+  }
+}
+
+fn whole(value: num) -> int { round(value) }
+
+/// Each line keeps its height, whatever it says, so nothing jumps while the day goes by.
+view Header() {
+  // While the page goes with the clock, the words are those of now, also when the sun is still on its way there.
+  let at = if live { goal } else { sky.minute }
+  let there = forecast.weather.value != nil
+  let name = forecast.report().place
+  column(width: .fill, pad: .page, gap: 4, enter: .slide) {
+    row(height: 62, align: .center, gap: 8) {
+      if name.len > 13 {
+        text(name, .long_place, lines: 1, width: .fill)
+      } else {
+        text(name, .place, lines: 1, width: .fill)
+      }
+      text(if there { "{whole(forecast.warm(at))}°" } else { "–" }, .degrees, lines: 1)
+    }
+    text(words(at), lines: 1, opacity: 0.9)
+    text(
+      if there {
+        "Feels like {whole(forecast.feels(at))}° · Rain {whole(forecast.wet(at))}% · Wind {whole(forecast.wind(at))} km/h"
+      } else {
+        " "
+      },
+      .small,
+      lines: 1,
+      opacity: 0.8
+    )
+    if !forecast.report().mine { Again("Use my location") { forecast.use_mine() } }
+    if forecast.weather.error != nil { Again("Try again") { forecast.weather.refresh() } }
+  }
+}
+
+view Again(label: text, run: () -> nil) {
+  box {
+    says(.Button, label)
+    tap { run() }
+    text(label, .action, ink: sky.light.ink)
+  }
+}
+
+view Controls() {
+  column(width: .fill, pad: .page, gap: 6) {
+    row(align: .center, gap: 10) {
+      column(width: .fill) {
+        says(
+          .Button,
+          if live { "Now" } else { "Back to now" },
+          value: "{clock(sky.minute)} {half(sky.minute)}"
+        )
+        tap { follow() }
+        text(clock(sky.minute), .clock, ink: sky.light.ink_low, lines: 1)
+        text(
+          "{half(sky.minute)} · {if live { "Now" } else { "Back to now" }}",
+          .small,
+          ink: sky.light.ink_low,
+          opacity: 0.75,
+          lines: 1
+        )
+      }
+      MeasureButton()
+      Play()
+    }
+    Timeline()
+    text("Weather by Open-Meteo.com", .small, ink: sky.light.ink_low, opacity: 0.6)
+  }
+}
+
+screen Weather() {
+  if playing || goal != sky.minute { Ticker() }
+  if let at = forecast.weather.updated { Arrived(at) }
+  on open { follow() }
+  on every(30s) { if live { goal = forecast.minute_now() } }
+  stack(width: .fill, height: .fill, fill: sky.light.top, gradient: sky.light.low) {
+    if sky.light.night > 0 { Stars() }
+    // The town is in the middle of what the header and the controls leave. Neither of them can push it.
+    column(width: .fill, height: .fill, justify: .center) {
+      stack(width: .fill, height: town.HIGH, move_down: 0 - 90) {
+        box(width: .fill, align: .center) { InTheSky() }
+        town.Town()
+        Cloud(0 - 115, 105, 0.95, 38s, 0.6)
+        Cloud(95, 72, 1.05, 31s, 0.7)
+        Cloud(0 - 128, 150, 0.8, 26s, 0.3)
+        Cloud(128, 108, 1, 34s, 0.2)
+        Cloud(20, 62, 1.1, 29s, 0.8)
+        Cloud(70, 95, 0.55, 21s, 0)
+      }
+    }
+    Falling(forecast.air(sky.minute))
+    column(width: .fill, height: .fill, ink: sky.light.ink) {
+      Header()
+      box(height: .fill) { }
+      Controls()
+    }
+    if measures { Measures() }
+  }
+}
+
+fn main() { open(Weather()) }
+
+// Tests. The report begins yesterday, and each day has the sun from 8 to 18.
+
+fn list(of: (int) -> text) -> text {
+  var all: [text] = []
+  for i in 0..96 { all.push(of(i)) }
+  return all.join(",")
+}
+
+fn sample(code: int) -> http.Page {
+  // Midnight of the day before.
+  let from = (floor((Clock.now() - Clock.epoch()) / 1s / 86400) - 1) * 86400
+  let days = [0, 1, 2, 3]
+  let hours = "\"time\":[{list(i => "{from + i * 3600}")}],\"temperature_2m\":[{list(i => "{i % 24}")}],\"apparent_temperature\":[{list(i => "{i % 24 - 2}")}],\"precipitation_probability\":[{list(i => "40")}],\"wind_speed_10m\":[{list(i => "12.4")}],\"weather_code\":[{list(i => "{code}")}]"
+  let rises = days.map(i => "{from + i * 86400 + 28800}").join(",")
+  let sets = days.map(i => "{from + i * 86400 + 64800}").join(",")
+  return http.Page {
+    status: 200,
+    body: "\{\"hourly\":\{{hours}},\"daily\":\{\"sunrise\":[{rises}],\"sunset\":[{sets}]}}"
+  }
+}
+
+test "the weather of this place is shown, and the day goes by" {
+  answer(Http.get, sample(0))
+  open(Weather())
+  wait(5s)
+  check(shows("Porto"))
+  check(shows("AM · Now") || shows("PM · Now"))
+  check(shows("Rain 40% · Wind 12 km/h"))
+  let there = sky.minute
+  press("Play the day")
+  wait(5s)
+  press("Stop")
+  check(sky.minute != there)
+  let then = sky.minute
+  wait(2s)
+  check(sky.minute == then)
+  press("Back to now")
+  wait(5s)
+  check(abs(sky.minute - there) < 2)
+}
+
+test "at noon it's as warm as the report says" {
+  answer(Http.get, sample(3))
+  open(Weather())
+  wait(1s)
+  go_on(720)
+  wait(5s)
+  check(shows("12°"))
+  check(shows("Feels like 10°"))
+  check(shows("Grey and cool. Take a jacket."))
+  check(sky.cloud > 0.8)
+}
+
+test "rain falls when the report says so" {
+  answer(Http.get, sample(63))
+  open(Weather())
+  wait(3s)
+  check(shows("Rain. Don't forget the umbrella."))
+}
+
+test "a no to the location shows Lisbon, and a yes comes later" {
+  answer(Location.here, fail(.Denied))
+  answer(Permission.state, .NotYet)
+  answer(Http.get, sample(0))
+  open(Weather())
+  wait(1s)
+  check(shows("Lisbon"))
+  answer(Location.here, place.Place { name: "Pune", latitude: 18.52, longitude: 73.86 })
+  press("Use my location")
+  wait(1s)
+  check(shows("Pune"))
+  check(!shows("Use my location"))
+}
+
+test "without a network it says so, and tries again" {
+  answer(Http.get, fail(.Offline))
+  open(Weather())
+  wait(1s)
+  check(shows("No weather without a network"))
+  answer(Http.get, sample(0))
+  press("Try again")
+  wait(1s)
+  check(shows("Porto"))
+}
+
+test "the frames are shown when somebody asks" {
+  answer(Http.get, sample(0))
+  open(Weather())
+  press("Show the frames")
+  wait(1s)
+  check(shows("of 60 frames a second"))
+  check(shows("4.2 ms"))
+  press("Show the frames")
+  check(!shows("4.2 ms"))
+}

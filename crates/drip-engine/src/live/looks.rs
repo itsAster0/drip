@@ -579,10 +579,16 @@ impl Looks {
     }
 
     /// Whether the page of the app is light, as an eye sees it.
-    pub fn is_light(&self) -> bool {
+    /// What is behind the bars is in `color`, or else it's the page of the theme.
+    pub fn is_light(&self, color: Option<Color>) -> bool {
         let of = |group| self.value(0, named("page"), group);
         let dark = (self.now & DARK != 0).then(|| of(Group::Dark)).flatten();
-        let color = dark.or_else(|| of(Group::Color)).unwrap_or(0.0) as u32;
+        let page = || dark.or_else(|| of(Group::Color)).unwrap_or(0.0) as u32;
+        let color = match color {
+            Some(Color::Is(color)) => color,
+            Some(Color::Named(place)) => self.colors().nth(place as usize).unwrap_or_else(page),
+            _ => page(),
+        };
         let [_, red, green, blue] = color.to_be_bytes().map(u32::from);
         red * 299 + green * 587 + blue * 114 > 128_000
     }

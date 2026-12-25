@@ -83,7 +83,8 @@ pub struct Source {
 }
 
 /// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.
-/// `Nil` is also the record that nobody may write, so that a result that doesn't count needs no made-up fields.
+/// `Nil` is also the record that nobody may write, so that a result that doesn't count needs no made-up fields, and a function that
+/// isn't there. Another function is a `Record` without fields, because nobody outside can call it.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Value {
     Nil,

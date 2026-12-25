@@ -19,6 +19,7 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 | [World](Drip/World.lean) | What all tasks have together: records, scopes, states and notes, from any number of versions |
 | [Show](Drip/Show.lean) | The line for a module |
 | [Proof](Drip/Proof.lean) | The proof for one task |
+| [Quiet](Drip/Quiet.lean) | The proof that a run for a first value or an order stays without effect |
 | [Tasks](Drip/Tasks.lean) | The proof for many tasks of many versions |
 | [Wrong](Drip/Wrong.lean) | What goes wrong without two of the rules for versions |
 | [Saved](Drip/Saved.lean) | Reading what another release saved, from its bytes |
@@ -39,6 +40,15 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 - So a module that passes the check never ends in `wrong` (`never_wrong`): it never reads a register that holds nothing, or a
   value of another type. The results are as many as the function promised, and of those types (`results_good`).
 - An `Ask` of an effect that tells is no pause here either: the run goes on in the same step.
+- That includes calls of functions that are values: the called one is always in the table of its type and gets inputs of its types.
+
+## Proved about first values, defaults and orders
+
+What gives a state its first value or a list its order may do nothing that others notice. The compiler refuses a script that tries it. A module
+doesn't say it of a `CallF`, because which function runs is only known then. The interpreter looks at it there.
+
+- **Such a run never waits for an answer, sets no state, closes no scope and takes nothing back** (`quiet_good`), in every module that passes the check.
+  It can only open one of many scopes.
 
 ## Proved, for tasks that wait and for several versions
 
@@ -79,7 +89,7 @@ task runs by itself, and follows the states that the real check works out:
   (`unseen`). So nothing that can still be read changes. The fields of all records show the same too.
 - A list or map without the mark has at most one owner, in all functions that run or wait, and is never inside another one
   (`one_owner`).
-- What is in a list, a map, a field or an optional value always has the mark already. So reading it, or copying what it's in, never has
+- What is in a list, a map, a field, an optional value or a function value always has the mark already. So reading it, or copying what it's in, never has
   to set one (`share_same`).
 - A record is never copied, so it needs no mark. All who hold it see its new fields, here and in `Run`.
 

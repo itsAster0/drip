@@ -4233,3 +4233,147 @@ doors:2:20: E094: Native code can only fail with the reasons of `Error`
   2 | pub effect Doors { open(name: text) -> nil!Why }
     |                    ^^^^
   Fix: take the `enum` out after the `!`, or write the answer in Drip
+=== Functions: a first value gives none that pauses to another one
+--- good
+fn twice(f: () -> int) -> int { f() + f() }
+state n = twice(() => 2)
+--- bad
+use bus
+fn twice(f: () -> int) -> int { f() + f() }
+fn seats() -> int {
+  let free = bus.fetch_seats(bus.StopId("a")) else { return 0 }
+  return free
+}
+state n = twice(seats)
+--- says
+app:7:17: E051: `seats` may pause, so it can't be used in the first value of a state
+  7 | state n = twice(seats)
+    |                 ^^^^^
+  app:4:14: `seats` calls `bus.fetch_seats` here
+  4 |   let free = bus.fetch_seats(bus.StopId("a")) else { return 0 }
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  bus:15:14: `fetch_seats` pauses here, at `Http.get`
+  15 |   let page = Http.get("/seats/{id}") else fail
+     |              ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: start with a plain value, and set it in an event such as `on open { }`
+=== Functions: a first value gives none that changes state to another one
+--- good
+fn twice(f: () -> int) -> int { f() + f() }
+state n = twice(() => 2)
+--- bad
+state last = 0
+fn next() -> int {
+  last += 1
+  return last
+}
+fn twice(f: () -> int) -> int { f() + f() }
+state n = twice(() => next())
+--- says
+app:7:23: E053: `next` changes state, so it can't be used in the first value of a state
+  7 | state n = twice(() => next())
+    |                       ^^^^^^
+  app:3:3: `next` changes state here, at `last`
+  3 |   last += 1
+    |   ^^^^
+  Fix: start with a plain value, and set it in an event such as `on open { }`
+=== Functions: a default gives none that changes state to another one
+--- good
+fn twice(f: () -> int) -> int { f() + f() }
+type Row { id: int = twice(() => 2) }
+--- bad
+state last = 0
+fn next() -> int {
+  last += 1
+  return last
+}
+fn twice(f: () -> int) -> int { f() + f() }
+type Row { id: int = twice(next) }
+--- says
+app:7:28: E053: `next` changes state, so it can't be used in the default of an input or a field
+  7 | type Row { id: int = twice(next) }
+    |                            ^^^^
+  app:3:3: `next` changes state here, at `last`
+  3 |   last += 1
+    |   ^^^^
+  Fix: use only constants and functions that work something out
+=== Functions: `on change` gives none that changes state to another one
+--- good
+use alerts
+state a = 1
+fn both(f: (text) -> nil) {
+  f("a")
+  f("b")
+}
+on change(a) { both(it => alerts.show(it)) }
+--- bad
+state a = 1
+state b = 2
+fn both(f: () -> nil) {
+  f()
+  f()
+}
+on change(a) { both(() => { b = a * 2 }) }
+--- says
+app:7:29: E053: `b` can't change in `on change`
+  7 | on change(a) { both(() => { b = a * 2 }) }
+    |                             ^
+  Fix: work the value out where it's shown, or set it in the event that changes the other one
+=== Functions: how long a source is fresh asks none that pauses
+--- good
+use bus
+fn longer(f: () -> duration) -> duration { f() + 1s }
+source stops: [bus.Stop] = bus.fetch_stops() fresh for longer(() => 5m)
+--- bad
+use bus
+fn longer(f: () -> duration) -> duration { f() + 1s }
+fn age() -> duration {
+  wait(1s)
+  return 5m
+}
+source stops: [bus.Stop] = bus.fetch_stops() fresh for longer(age)
+--- says
+app:7:63: E051: `age` may pause, so it can't be used in `fresh for` or `keep for`
+  7 | source stops: [bus.Stop] = bus.fetch_stops() fresh for longer(age)
+    |                                                               ^^^
+  app:4:3: `age` pauses here, at `wait`
+  4 |   wait(1s)
+    |   ^^^^^^^^
+  Fix: use only constants and functions that work something out
+=== Functions: sorting for a first value asks none that changes state
+--- good
+state sorted = [3, 1, 2].sort(n => -n)
+--- bad
+state asked = 0
+fn place(n: int) -> int {
+  asked += 1
+  return -n
+}
+state sorted = [3, 1, 2].sort(place)
+--- says
+app:6:31: E053: `place` changes state, so it can't be used in the first value of a state
+  6 | state sorted = [3, 1, 2].sort(place)
+    |                               ^^^^^
+  app:3:3: `place` changes state here, at `asked`
+  3 |   asked += 1
+    |   ^^^^^
+  Fix: start with a plain value, and set it in an event such as `on open { }`
+=== Functions: sorting while drawing asks none that changes state
+--- good
+state all = [3, 1, 2]
+screen Home() { column { for n in all.sort(n => -n) { text("{n}") } } }
+--- bad
+state all = [3, 1, 2]
+state asked = 0
+fn place(n: int) -> int {
+  asked += 1
+  return -n
+}
+screen Home() { column { for n in all.sort(place) { text("{n}") } } }
+--- says
+app:7:44: E052: `place` changes state, so it can't be used while drawing
+  7 | screen Home() { column { for n in all.sort(place) { text("{n}") } } }
+    |                                            ^^^^^
+  app:4:3: `place` changes state here, at `asked`
+  4 |   asked += 1
+    |   ^^^^^
+  Fix: do it in an event, such as `button(..) { }` or `on open { }`

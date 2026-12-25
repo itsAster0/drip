@@ -8,6 +8,7 @@ import Drip.Saved
 import Drip.SavedGood
 import Drip.Show
 import Drip.Proof
+import Drip.Quiet
 import Drip.Tasks
 import Drip.Wrong
 import Drip.Replay

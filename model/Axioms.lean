@@ -8,6 +8,7 @@ import Drip
 #print axioms Drip.never_wrong
 #print axioms Drip.set_holds
 #print axioms Drip.results_good
+#print axioms Drip.quiet_good
 #print axioms Drip.sameState_right
 #print axioms Drip.load_good
 #print axioms Drip.state_read

@@ -65,7 +65,7 @@ impl Lines {
             Bug::Overflow => "A whole number got too large",
             Bug::DivZero => "Something was divided by zero",
             Bug::Range => "There is no item at this place of a list",
-            Bug::NoRecord => "A record that isn't there was changed",
+            Bug::NoRecord => "A record or function that isn't there was used",
             Bug::Time => "It ran for too long",
             Bug::Copies => {
                 "It copied a list or map again and again, until an event may copy no more"

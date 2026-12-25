@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::{
-    Checked, Effect, Func, Ins, Module, Op, Place, Scope, ScopeState, Start, State, Type, check,
+    Checked, Effect, Func, FuncCase, Ins, Module, Op, Place, Record, Scope, ScopeState, Start,
+    State, Type, Values, check,
 };
 
 struct Random(u64);
@@ -24,11 +25,14 @@ impl Random {
 const LIST: Type = Type::List(0);
 const BOOL: Type = Type::Bool;
 const ACCOUNT: Type = Type::Scope(1);
+const FUNCTION: Type = Type::Func(0);
 
-/// What a number stands for: a list, a scope or a Bool.
+/// What a number stands for: a list, a scope, a Bool or a function.
 struct Thing {
     ty: Type,
     marked: bool,
+    /// Of a function: which one it is, and the list that it took along. None when there is no function.
+    calls: Option<(usize, Option<usize>)>,
 }
 
 /// A slot of the stack. `None` was never written, or is the way back.
@@ -52,10 +56,12 @@ struct Seen {
     stopped_inside: usize,
     gone_scopes: usize,
     read_in_scope: usize,
+    called_values: usize,
+    gave_along: usize,
 }
 
 impl Seen {
-    fn all(&self) -> [usize; 14] {
+    fn all(&self) -> [usize; 16] {
         [
             self.changed_in_place,
             self.lent_input,
@@ -71,6 +77,8 @@ impl Seen {
             self.stopped_inside,
             self.gone_scopes,
             self.read_in_scope,
+            self.called_values,
+            self.gave_along,
         ]
     }
 }
@@ -178,11 +186,12 @@ impl Ghost<'_> {
                 owned[held] = true;
             }
         }
-        for held in self.kept() {
+        let taken = |thing: &Thing| thing.calls.and_then(|it| it.1);
+        for held in self.kept().chain(self.things.iter().filter_map(taken)) {
             assert_eq!(self.things[held].ty, LIST);
             assert!(
                 self.things[held].marked,
-                "a state holds a list without the mark"
+                "a state or a function holds a list without the mark"
             );
         }
         for frame in self.tasks.iter().flat_map(|task| &task.frames) {
@@ -211,7 +220,11 @@ impl Ghost<'_> {
     }
 
     fn thing(&mut self, ty: Type) -> usize {
-        self.things.push(Thing { ty, marked: false });
+        self.things.push(Thing {
+            ty,
+            marked: false,
+            calls: None,
+        });
         self.things.len() - 1
     }
 
@@ -405,9 +418,21 @@ impl Ghost<'_> {
         let mut next = at + 1;
         let mut changed = None;
         match op {
-            Op::NewL | Op::Bool => {
-                let ty = if op == Op::NewL { LIST } else { BOOL };
+            Op::NewL | Op::Bool | Op::NoRow => {
+                let ty = match op {
+                    Op::NewL => LIST,
+                    Op::Bool => BOOL,
+                    _ => FUNCTION,
+                };
                 self.tasks[t].stack[slot(a)] = Some(self.thing(ty));
+            }
+            Op::NewF => {
+                let case = self.m.values[0].case(k).unwrap();
+                let list = case.takes.map(|_| get(self, b));
+                self.mark(list.as_slice());
+                let made = self.thing(FUNCTION);
+                self.things[made].calls = Some((case.func as usize, list));
+                self.tasks[t].stack[slot(a)] = Some(made);
             }
             Op::Move | Op::Take | Op::Lend | Op::Some => {
                 let value = get(self, b);
@@ -525,11 +550,16 @@ impl Ghost<'_> {
                 return;
             }
 
-            Op::Call => {
-                if depth == 5 {
-                    return self.end(number, None);
+            Op::Call | Op::CallF => {
+                let mut to = Some((k as usize, None));
+                if op == Op::CallF {
+                    let value = get(self, a + self.m.values[k as usize].before_inputs() as u8);
+                    to = self.things[value].calls;
                 }
-                let called = &self.m.funcs[k as usize];
+                let Some((to, takes)) = to.filter(|_| depth < 5) else {
+                    return self.end(number, None);
+                };
+                let called = &self.m.funcs[to];
                 let first = slot(a) + called.before_inputs();
                 let before = self.ask(func, at, false);
                 let kept = self.ask(func, at, true);
@@ -537,8 +567,18 @@ impl Ghost<'_> {
                 let task = &mut self.tasks[t];
                 task.stack[slot(a)..first].fill(None);
                 task.stack.resize((first + 40).max(task.stack.len()), None);
+                if op == Op::CallF {
+                    // The list that it took along comes in place of the function, or nothing does.
+                    self.seen.called_values += 1;
+                    self.seen.gave_along += usize::from(takes.is_some());
+                    task.stack[first] = takes;
+                    if takes.is_none() {
+                        task.stack.copy_within(first + 1..first + 3, first);
+                        task.stack[first + 2] = None;
+                    }
+                }
                 task.frames.push(Frame {
-                    func: k as usize,
+                    func: to,
                     at: 0,
                     base: first,
                     scope: task.stack[first].filter(|_| called.inside),
@@ -574,24 +614,28 @@ impl Ghost<'_> {
 }
 
 /// Lists, an Opt of one, and a Bool with an account. Then a row for two parts: twice a Bool and a list, and their two inputs.
-/// The last row is for the function inside an account: its result, the account and a list.
-const REGS: [u16; 18] = [1, 1, 1, 1, 1, 1, 2, 3, 4, 3, 1, 3, 1, 1, 1, 1, 4, 1];
+/// The next one is for the function inside an account: its result, the account and a list. The last one is for a function that is a
+/// value: its result, the function and two lists.
+const REGS: [u16; 22] = [
+    1, 1, 1, 1, 1, 1, 2, 3, 4, 3, 1, 3, 1, 1, 1, 1, 4, 1, 1, 5, 1, 1,
+];
 const OPT: u8 = 6;
 const FLAG: u8 = 7;
 const SCOPE: u8 = 8;
 const PARTS: u8 = 9;
 const INSIDE: u8 = 15;
+const VALUE: u8 = 18;
 /// Function 4 is inside an account. The ones after it that `random_ins` doesn't name are for parts and first values.
 const IN_ACCOUNT: usize = 4;
-const LEN: usize = 32;
-const SETUP: usize = 16;
+const LEN: usize = 38;
+const SETUP: usize = 20;
 
 fn random_ins(random: &mut Random, at: usize) -> Ins {
     use Op::*;
-    const OPS: [Op; 33] = [
+    const OPS: [Op; 38] = [
         NewL, NewL, Move, Take, Lend, Lend, Lend, Append, Append, Append, Append, Call, Call, Call,
         Call, JumpIf, JumpIf, Back, Some, JumpNil, Jump, GetS, GetS, SetS, SetS, Current, Open,
-        Ask, Single, Together, Undo, Close, Forget,
+        Ask, Single, Together, Undo, Close, Forget, NewF, NewF, CallF, CallF, CallF,
     ];
     let op = if random.below(60) == 0 {
         Quit
@@ -620,6 +664,8 @@ fn random_ins(random: &mut Random, at: usize) -> Ins {
             }
             k += usize::from(op == Call);
         }
+        NewF => (a, k) = (VALUE + 1, random.below(2)),
+        CallF => (a, k) = (VALUE, 0),
         Open | Close | Forget => a = SCOPE,
         Together => (a, k) = (PARTS, 0),
         GetS | SetS => (b, k) = (SCOPE, random.below(2)),
@@ -667,6 +713,7 @@ fn func(lent: &[bool], results: &[u16], end: u8, inside: bool) -> Func {
             1 => plain(Op::NewL, r, 0),
             3 if r == FLAG => plain(Op::Current, r, 1),
             3 => plain(Op::Bool, r, 0),
+            5 => plain(Op::NoRow, r, 0),
             _ => Ins {
                 b: SCOPE,
                 ..plain(Op::Move, r, 0)
@@ -726,7 +773,28 @@ fn module() -> Module {
         results,
     };
     Module {
-        types: vec![Type::Int, LIST, Type::Opt(1), BOOL, ACCOUNT],
+        types: vec![Type::Int, LIST, Type::Opt(1), BOOL, ACCOUNT, FUNCTION],
+        records: vec![Record {
+            name: String::new(),
+            fields: vec![1],
+        }],
+        // One changes its first input and reads the second one. The other one took a list along and changes that.
+        values: vec![Values {
+            name: String::new(),
+            inputs: vec![1, 1],
+            lent: vec![false, true],
+            results: vec![1],
+            cases: vec![
+                FuncCase {
+                    func: 8,
+                    takes: None,
+                },
+                FuncCase {
+                    func: 9,
+                    takes: Some(0),
+                },
+            ],
+        }],
         scopes: vec![Scope {
             name: "Account".into(),
             parent: 0,
@@ -747,6 +815,8 @@ fn module() -> Module {
             func(&[false], &[3, 1], PARTS, false),
             first(&[], &[1, 1]),
             first(&[4], &[1]),
+            func(&[false, true], &[1], 4, false),
+            func(&[false, true, true], &[1], 4, false),
         ],
         ..Module::default()
     }
@@ -762,7 +832,9 @@ fn accepted_modules_keep_memory_safe() {
         for tried in 0..120 {
             let mut changed = m.clone();
             for _ in 0..=random.below(3) {
-                let f = random.below(6);
+                let f = random.below(8);
+                // The two for first values stay as they are.
+                let f = if f < 6 { f } else { f + 2 };
                 // Mostly after the start, or most registers would soon be unset.
                 let at = if random.below(8) == 0 {
                     1 + random.below(LEN - 2)
@@ -771,11 +843,12 @@ fn accepted_modules_keep_memory_safe() {
                 };
                 let one = random_ins(&mut random, at);
                 changed.funcs[f].code[at] = one;
-                if one.op == Op::Call && random.below(4) == 0 {
+                if [Op::Call, Op::CallF].contains(&one.op) && random.below(4) == 0 {
+                    let first = one.a + 1 + u8::from(one.op == Op::CallF);
                     // Lending one input to another is what a call has to be careful with, and also lending one to what stays.
-                    let to = if random.below(3) == 0 { 0 } else { one.a + 1 };
+                    let to = if random.below(3) == 0 { 0 } else { first };
                     changed.funcs[f].code[at - 1] = Ins {
-                        b: one.a + 1 + random.below(3) as u8,
+                        b: first + random.below(3) as u8,
                         ..plain(Op::Lend, to + random.below(3) as u8, 0)
                     };
                 }

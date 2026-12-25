@@ -97,13 +97,18 @@ private class Script(world: World, private val effect: String = "test") : Outlet
 private fun World.hills() = activity.assets.open("hills.png").use { it.readBytes() }
 
 /** Presses a button of Android's own question. */
-internal fun World.system(button: String) {
-    val id = "com.android.${if (Build.VERSION.SDK_INT < 29) "packageinstaller" else "permissioncontroller"}:id/$button"
+internal fun World.system(vararg buttons: String) {
+    val packages = listOf("com.android.permissioncontroller", "com.google.android.permissioncontroller", "com.android.packageinstaller")
     // Only then Android tells the names of the views.
     runner.uiAutomation.serviceInfo = runner.uiAutomation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
-    fun found() = runner.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()
-    until("Android's $button") { found() != null }
-    check(found()!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Android doesn't take the press on $button" }
+    fun found() = buttons.firstNotNullOfOrNull { button ->
+        packages.firstNotNullOfOrNull { pkg ->
+            runner.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId("$pkg:id/$button")?.firstOrNull()
+        }
+    }
+    val names = buttons.joinToString("/")
+    until("Android's $names") { found() != null }
+    check(found()!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Android doesn't take the press on $names" }
     // While Android's question still leaves, it takes the taps that are for the app below it.
     runner.uiAutomation.waitForIdle(500, 10_000)
 }
@@ -192,7 +197,16 @@ private class Loading(world: World) {
 
 /** What a yes to an old phone's question about the phone's Downloads gives. Android gives both for one yes. A test that waits for the question comes before the first with this. */
 private fun World.mayWrite() {
-    if (Build.VERSION.SDK_INT < 29) for (what in listOf("READ", "WRITE")) runner.uiAutomation.grantRuntimePermission("drip.demo", "android.permission.${what}_EXTERNAL_STORAGE")
+    if (Build.VERSION.SDK_INT >= 29) return
+    for (what in listOf("READ", "WRITE")) {
+        val permission = "android.permission.${what}_EXTERNAL_STORAGE"
+        if (Build.VERSION.SDK_INT >= 28) {
+            runner.uiAutomation.grantRuntimePermission("drip.demo", permission)
+        } else {
+            runner.uiAutomation.executeShellCommand("pm grant drip.demo $permission").close()
+            until(permission) { activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED }
+        }
+    }
 }
 
 /** Half of the file at first, and later the rest when it's asked for that, as servers with an `ETag` do. */
@@ -418,7 +432,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         val large = "y".repeat(5000)
         val said = wrong { store.write(old, row(1, "b"), *Array(50) { row(it + 2L, large) }) }
-        check("SQLITE_FULL" in said) { "$said after $pages pages" }
+        // Android 8 reports "(code 13)" without the "SQLITE_FULL" name.
+        check("SQLITE_FULL" in said || "code 13" in said) { "$said after $pages pages" }
         same(listOf("a"), store.names())
         store.close()
         file.writeBytes(ByteArray(20_000) { 5 })
@@ -798,7 +813,14 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         repeat(2) { time ->
             press("Look")
             press("Continue")
-            system(if (time == 0) "permission_deny_button" else "permission_deny_and_dont_ask_again_button")
+            if (time == 0) {
+                system("permission_deny_button")
+            } else if (android.os.Build.VERSION.SDK_INT < 29) {
+                system("do_not_ask_checkbox")
+                system("permission_deny_button")
+            } else {
+                system("permission_deny_and_dont_ask_again_button", "permission_deny_button")
+            }
             shows("no: true")
             state(if (time == 0) "not yet" else "blocked")
         }
@@ -806,7 +828,12 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Look")
         press("Open settings")
         until("the settings") { runner.uiAutomation.rootInActiveWindow?.packageName == "com.android.settings" }
-        runner.uiAutomation.grantRuntimePermission("drip.demo", camera)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            runner.uiAutomation.grantRuntimePermission("drip.demo", camera)
+        } else {
+            runner.uiAutomation.executeShellCommand("pm grant drip.demo $camera").close()
+            until("the camera") { activity.checkSelfPermission(camera) == PackageManager.PERMISSION_GRANTED }
+        }
         runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         shows("I can see")
         state("allowed")
@@ -1372,13 +1399,15 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
     "wakes: to the minute only when the user allows it" to {
         fun allow(how: String) = runner.uiAutomation.executeShellCommand("appops set drip.demo SCHEDULE_EXACT_ALARM $how").close()
-        val alarms = activity.getSystemService(android.app.AlarmManager::class.java)
-        // Android would end the app if a test took it back.
-        check(!alarms.canScheduleExactAlarms()) { "tools/android-test takes the permission back first" }
-        press("Exactly")
-        until("the reason") { renderer.view.words().any { it.startsWith("problem ") && it.length > 10 } }
-        allow("allow")
-        until("the yes") { alarms.canScheduleExactAlarms() }
+        if (Build.VERSION.SDK_INT >= 31) {
+            val alarms = activity.getSystemService(android.app.AlarmManager::class.java)
+            // Android would end the app if a test took it back.
+            check(!alarms.canScheduleExactAlarms()) { "tools/android-test takes the permission back first" }
+            press("Exactly")
+            until("the reason") { renderer.view.words().any { it.startsWith("problem ") && it.length > 10 } }
+            allow("allow")
+            until("the yes") { alarms.canScheduleExactAlarms() }
+        }
         press("Exactly")
         shows("done later")
     },

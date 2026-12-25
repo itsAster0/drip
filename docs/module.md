@@ -9,9 +9,10 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 
 | Part | Bytes |
 |---|---|
-| Start | `DRIP`, then the version as `u32`, now 8 |
-| `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8), then two `u16`. What a case doesn't use is 0 |
-| `records` | A list. Each is its `name`, and `fields` as a list of `u16`. One that the compiler made has no name, or for a function one that begins with `(`. No script changes those, so two are the same when their fields are |
+| Start | `DRIP`, then the version as `u32`, now 9 |
+| `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8, `Func` 9), then two `u16`. What a case doesn't use is 0 |
+| `records` | A list. Each is its `name`, and `fields` as a list of `u16`. One that the compiler made has no name. No script changes those, so two are the same when their fields are |
+| `values` | A list of the types of functions that are values. Each is its `name`, `inputs` as a list of `u16`, `lent` as a list of `u8`, `results` as a list of `u16`, and `cases` as a list. Each of those is its `func` as `u32`, and `takes` as 0 or as 1 and the record as `u16` |
 | `scopes` | A list. Each is its `name`, `parent` as `u16`, `key` as a list of `u16`, and `many` as `u8` |
 | `states` | A list. Each is its `scope` as `u16`, `name`, `means`, `saved` as 0 or as 1 and a `u16`, `private` as `u8`, `place` as `u8` (`Files` 0, `Device` 1, `Cache` 2), and `first` as `u32` |
 | `shapes` | A list. Each is its `slots` as a list of `u16`, the number of its case as `u8`, and then the parts below |
@@ -58,6 +59,14 @@ does its work in Drip, that is `answer ` and the path of the function, `answer o
 gives the engine [copies](../crates/drip-code/src/views.rs) of the inputs of both, where the call is. A call that is waited for and answered in Drip
 is only a `Call`, and in no table.
 
+**A function that is a value** has the type `Func(t)`, and `values[t]` lists every function that such a value can be. So the check looks at each of them once:
+its inputs are what it takes along and then those of the type, and its results are those of the type. Two entries that have cases never have the same
+name, because the interpreter takes those that look the same for one, also from two versions.
+
+What gives a state its first value, a field its default or a list its order may neither pause nor set a state. The compiler refuses a script that tries it.
+The check makes sure of it for each `Call`, but not for a `CallF`. There the interpreter looks at the function that is called, and in a
+damaged module the call is `Bug::NoRecord`. The app goes on and reports it like any other bug: the state starts at zero, or the scope doesn't open.
+
 A module has no version for an effect. What the effect looks like is its version, and that is in the
 [list of the release](release.md#the-list), which the phone compares with what the app build has.
 
@@ -79,6 +88,7 @@ A module has no version for an effect. What the effect looks like is its version
 | Text | `Join` 72, `JoinL` 73, `LenT` 74, `IntT` 75, `NumT` 76, `FindT` 77, `CutT` 78, `SplitT` 79, `CharT` 80, `CodesT` 81, `ReadN` 82, |
 | Scopes and states | `GetS` 83, `SetS` 84, `KeyS` 85, `Outer` 86, `Current` 87, `Open` 88, `Close` 89, |
 | Asking the engine | `Ask` 90, `Single` 91, `Together` 92, `Undo` 93, `Quit` 94, `Forget` 95, |
+| Functions that are values | `NewF` 96, `CallF` 97, |
 
 ## Rules of the check
 
@@ -100,7 +110,7 @@ whose function 0 has inputs, counts as `refused`. Each module gives one line:
 | Line | When |
 |---|---|
 | `refused` | The bytes or the check |
-| `asks` | The check takes it, and some function has an instruction from 83 on. It isn't run, because only an engine can do that. This comes before the look at function 0 |
+| `asks` | The check takes it, and some function has an instruction from 83 to 95. It isn't run, because only an engine can do that. This comes before the look at function 0 |
 | `bug Overflow`, `bug Stop 3` | A bug, by its name in `Bug` |
 | `none` | It ended without results |
 | `12 true` | The results, with a space between them |
@@ -113,6 +123,7 @@ whose function 0 has inputs, counts as `refused`. Each module gives one line:
 | List | `[1 2 3]` |
 | Map | `{"61":1 "62":2}` in its order |
 | Record | `(1 2)`, its fields. Inside 4 other records, `(..)` |
+| Function | `#1`, the number of its case. `#1(2 3)` with what it took along, or `#1(..)` inside 4 others, and `#` when there is none |
 | Nothing | `nil` |
 
 **Apps.** [apps.rs](../crates/drip-fuzz/examples/apps.rs) runs random apps with a small engine and writes down each call to

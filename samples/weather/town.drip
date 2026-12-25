@@ -1,0 +1,558 @@
+// A corner of a town by the river, drawn from boxes in a slanted view. Each part of it is a canvas of its own, so a list stays short.
+//
+// The ground has 10 units each way. `x` goes along the street to the lower right, `y` from the houses to the lower left, and `z` up.
+
+use sky
+
+let UNIT = 18.4
+pub let HIGH = 370.0
+let GROUND = 162.0
+
+let STONE: Color = #EADFCB
+let ROAD: Color = #69708A
+let EARTH: Color = #B98760
+let ROOF: Color = #DC6F48
+let GLASS: Color = #86B6D9
+let LAMP: Color = #FFD98A
+
+/// Where the ground lies on the canvas.
+type Plan { x: num, y: num, light: sky.Light }
+
+fn plan(width: num) -> Plan { Plan { x: width / 2, y: GROUND, light: sky.light } }
+
+fn across(p: Plan, x: num, y: num) -> num { p.x + (x - y) * 0.866 * UNIT }
+
+fn down(p: Plan, x: num, y: num, z: num) -> num { p.y + ((x + y) * 0.5 - z) * UNIT }
+
+fn go_to(p: Plan, x: num, y: num, z: num) -> PathStep { .Move(across(p, x, y), down(p, x, y, z)) }
+
+fn to(p: Plan, x: num, y: num, z: num) -> PathStep { .Line(across(p, x, y), down(p, x, y, z)) }
+
+// A thin line in the same colour closes the gap between two sides that touch.
+fn filled(steps: [PathStep], color: Color) -> Figure {
+  path(steps, fill: color, line: color, stroke: 0.7, round: true)
+}
+
+/// Something flat that lies at `z`.
+fn flat(p: Plan, x: num, y: num, z: num, w: num, d: num, color: Color) -> Figure {
+  filled(
+    [go_to(p, x, y, z), to(p, x + w, y, z), to(p, x + w, y + d, z), to(p, x, y + d, z), .Close],
+    sky.painted(color, p.light.above)
+  )
+}
+
+/// A wall that looks at the street.
+fn wall(p: Plan, x: num, y: num, z: num, w: num, h: num, color: Color) -> Figure {
+  filled(
+    [go_to(p, x, y, z), to(p, x + w, y, z), to(p, x + w, y, z + h), to(p, x, y, z + h), .Close],
+    sky.painted(color, p.light.street)
+  )
+}
+
+/// A wall that looks along the street.
+fn side(p: Plan, x: num, y: num, z: num, d: num, h: num, color: Color) -> Figure {
+  filled(
+    [go_to(p, x, y, z), to(p, x, y + d, z), to(p, x, y + d, z + h), to(p, x, y, z + h), .Close],
+    sky.painted(color, p.light.side)
+  )
+}
+
+/// From a line at `y`, `z` down to one at `y2`, `z2`: a roof or an awning.
+fn slope(p: Plan, x: num, w: num, y: num, z: num, y2: num, z2: num, color: Color) -> Figure {
+  filled(
+    [go_to(p, x, y, z), to(p, x + w, y, z), to(p, x + w, y2, z2), to(p, x, y2, z2), .Close],
+    sky.painted(color, p.light.slope)
+  )
+}
+
+/// Two walls, for what has a roof.
+fn walls(p: Plan, x: num, y: num, z: num, w: num, d: num, h: num, color: Color) -> [Figure] {
+  [wall(p, x, y + d, z, w, h, color), side(p, x + w, y, z, d, h, color)]
+}
+
+fn block(p: Plan, x: num, y: num, z: num, w: num, d: num, h: num, color: Color) -> [Figure] {
+  [
+    wall(p, x, y + d, z, w, h, color)
+    side(p, x + w, y, z, d, h, color)
+    flat(p, x, y, z + h, w, d, color)
+  ]
+}
+
+/// The lamps in the houses don't go on all at once.
+fn is_lit(light: sky.Light, number: int) -> bool {
+  light.night > 0.3 + (number * 37 % 60) / 100 && number % 7 != 3
+}
+
+fn pane(p: Plan, number: int) -> Color {
+  // Lit glass keeps its colour, whatever the light outside is.
+  if is_lit(p.light, number) { LAMP } else { sky.painted(GLASS, p.light.street) }
+}
+
+/// A window in a wall at the street, with its frame.
+fn window(p: Plan, x: num, y: num, z: num, w: num, h: num, number: int) -> [Figure] {
+  let glass = pane(p, number)
+  return [
+    wall(p, x - 0.09, y, z - 0.09, w + 0.18, h + 0.18, #FFFDF6)
+    filled([go_to(p, x, y, z), to(p, x + w, y, z), to(p, x + w, y, z + h), to(p, x, y, z + h), .Close], glass)
+    line(
+      across(p, x + w / 2, y),
+      down(p, x + w / 2, y, z),
+      across(p, x + w / 2, y),
+      down(p, x + w / 2, y, z + h),
+      sky.painted(#FFFDF6, p.light.street),
+      stroke: 1.2
+    )
+    wall(p, x - 0.14, y + 0.06, z - 0.2, w + 0.28, 0.15, #FFFDF6)
+  ]
+}
+
+fn side_window(p: Plan, x: num, y: num, z: num, d: num, h: num, number: int) -> [Figure] {
+  let glass = if is_lit(p.light, number) { LAMP } else { sky.painted(GLASS, p.light.side) }
+  return [
+    side(p, x, y - 0.09, z - 0.09, d + 0.18, h + 0.18, #FFFDF6)
+    filled([go_to(p, x, y, z), to(p, x, y + d, z), to(p, x, y + d, z + h), to(p, x, y, z + h), .Close], glass)
+  ]
+}
+
+/// A roof with four sides that stands a little over the walls.
+fn roof(p: Plan, x: num, y: num, z: num, w: num, d: num, h: num) -> [Figure] {
+  let o = 0.22
+  let top = d / 2
+  let ridge = min(w, d) * 0.42
+  let left = x - o
+  let right = x + w + o
+  let front = y + d + o
+  var out = [
+    wall(p, left, front, z - 0.14, w + 2 * o, 0.16, #F7EFE2)
+    side(p, right, y - o, z - 0.14, d + 2 * o, 0.16, #F7EFE2)
+    filled(
+      [
+        go_to(p, left, front, z),
+        to(p, right, front, z),
+        to(p, right - ridge, y + top, z + h),
+        to(p, left + ridge, y + top, z + h),
+        .Close
+      ],
+      sky.painted(ROOF, p.light.slope)
+    )
+    filled(
+      [go_to(p, right, front, z), to(p, right, y - o, z), to(p, right - ridge, y + top, z + h), .Close],
+      sky.painted(ROOF, p.light.side)
+    )
+  ]
+  // The rows of tiles.
+  for i in 1..5 {
+    let up = i / 5
+    let row = front + (y + top - front) * up
+    out.push(
+      line(
+        across(p, left + ridge * up, row),
+        down(p, left + ridge * up, row, z + h * up),
+        across(p, right - ridge * up, row),
+        down(p, right - ridge * up, row, z + h * up),
+        sky.painted(#C45D39, p.light.slope),
+        stroke: 1
+      )
+    )
+  }
+  return out
+}
+
+fn ellipse(x: num, y: num, wide: num, high: num, color: Color) -> Figure {
+  let a = wide * 0.5523
+  let b = high * 0.5523
+  return path(
+    [
+      .Move(x - wide, y),
+      .Curve(x - wide, y - b, x - a, y - high, x, y - high),
+      .Curve(x + a, y - high, x + wide, y - b, x + wide, y),
+      .Curve(x + wide, y + b, x + a, y + high, x, y + high),
+      .Curve(x - a, y + high, x - wide, y + b, x - wide, y),
+      .Close
+    ],
+    fill: color
+  )
+}
+
+fn ground(width: num) -> [Figure] {
+  let p = plan(width)
+  var out = [
+    // The earth below, in three layers.
+    wall(p, 0, 10, -1.5, 10, 0.55, #8F6247)
+    side(p, 10, 0, -1.5, 10, 0.55, #8F6247)
+    wall(p, 0, 10, -0.95, 10, 0.65, EARTH)
+    side(p, 10, 0, -0.95, 10, 0.65, EARTH)
+    wall(p, 0, 10, -0.3, 10, 0.3, #F4ECDD)
+    side(p, 10, 0, -0.3, 10, 0.3, #F4ECDD)
+    flat(p, 0, 0, 0, 10, 10, STONE)
+    flat(p, 0, 6.3, 0, 10, 2.2, ROAD)
+    flat(p, 0, 6.2, 0, 10, 0.12, #FBF6EA)
+    flat(p, 0, 8.48, 0, 10, 0.12, #FBF6EA)
+  ]
+  for i in 0..14 {
+    let along = (i * 53 % 97) / 10
+    let deep = 0.55 + (i * 31 % 7) / 14
+    out.push(wall(p, along, 10, 0 - deep - 0.3, 0.3, 0.16, #D9B48C))
+    out.push(side(p, 10, along, 0 - deep - 0.3, 0.3, 0.16, #D9B48C))
+  }
+  // The waves of stone that this town has on its squares.
+  for i in 0..10 { out.push(flat(p, i + 0.1, if i % 2 == 0 { 8.95 } else { 9.25 }, 0, 0.8, 0.16, #B9AE9E)) }
+  for i in 0..5 { out.push(flat(p, 0.5 + i * 0.36, 6.5, 0, 0.2, 1.8, #F7F3EA)) }
+  for y in [7.05, 7.75] {
+    out.push(line(
+      across(p, 0, y),
+      down(p, 0, y, 0),
+      across(p, 10, y),
+      down(p, 10, y, 0),
+      sky.painted(#C9CEDB, p.light.above),
+      stroke: 1.6
+    ))
+  }
+  return out
+}
+
+/// What the sun leaves dark. It falls to the street in the morning and along it in the evening. The view is half clear, so it's one colour.
+fn shadows(width: num) -> [Figure] {
+  let p = plan(width)
+  let turn = sky.soft(sky.minute, 480, 1080)
+  let long = 0.9 + 1.5 * abs(turn - 0.45)
+  let along = (turn - 0.35) * 2 * long
+  let out = 0.9 + 0.3 * long
+  let dark: Color = #1A2148
+  var all: [Figure] = []
+  for x in [0.7, 3.7, 6.7] {
+    let right = min(10.0, x + 2.7 + max(0.0, along))
+    let left = max(0.0, x + min(0.0, along))
+    let front = min(10.0, 5.2 + out)
+    all.push(filled(
+      [
+        go_to(p, x, 5.2, 0),
+        to(p, x + 2.7, 5.2, 0),
+        to(p, right, front, 0),
+        to(p, max(left, x + min(along, 2.6)), front, 0),
+        .Close
+      ],
+      dark
+    ))
+    if along > 0 {
+      all.push(filled(
+        [
+          go_to(p, x + 2.7, 1.2, 0),
+          to(p, right, 1.2 + out, 0),
+          to(p, right, front, 0),
+          to(p, x + 2.7, 5.2, 0),
+          .Close
+        ],
+        dark
+      ))
+    }
+  }
+  for spot in [1.6, 8.7] {
+    all.push(ellipse(across(p, spot + along * 0.3, 9.2), down(p, spot + along * 0.3, 9.2, 0), 15, 7, dark))
+  }
+  return all
+}
+
+fn blue_house(width: num) -> [Figure] {
+  let p = plan(width)
+  var out = walls(p, 0.7, 1.2, 0, 2.7, 4, 6, #7FB3D5)
+  out.push(wall(p, 0.7, 5.2, 0, 2.7, 1.5, #F4EDE0))
+  // Tiles
+  for row in 0..11 {
+    for i in 0..7 {
+      if (row + i) % 2 == 0 { out.push(wall(p, 0.78 + i * 0.37, 5.2, 1.62 + row * 0.39, 0.3, 0.3, #6BA0C6)) }
+    }
+  }
+  for floor in 0..3 {
+    for i in 0..2 {
+      for one in window(p, 1.05 + i * 1.15, 5.21, 1.95 + floor * 1.4, 0.72, 0.9, floor * 2 + i + 1) {
+        out.push(one)
+      }
+    }
+  }
+  out.push(wall(p, 1.65, 5.21, 0, 0.75, 1.2, #2F6B5E))
+  out.push(wall(p, 1.75, 5.22, 0.75, 0.55, 0.32, if p.light.night > 0.5 { #FFE9B0 } else { #BFD9D2 }))
+  for i in 0..2 { for one in side_window(p, 3.41, 2 + i * 1.5, 4.7, 0.7, 0.85, 8 + i) { out.push(one) } }
+  for one in roof(p, 0.7, 1.2, 6, 2.7, 4, 1.35) { out.push(one) }
+  return out
+}
+
+fn cafe(width: num) -> [Figure] {
+  let p = plan(width)
+  var out = walls(p, 3.7, 1.2, 0, 2.7, 4, 4, #F6C560)
+  out.push(wall(p, 3.7, 5.2, 1.95, 2.7, 0.14, #FFF6E0))
+  for i in 0..2 { for one in window(p, 4.05 + i * 1.15, 5.21, 2.45, 0.72, 0.95, 11 + i) { out.push(one) } }
+  // The café below: a wide window, a door and a striped awning.
+  for one in window(p, 3.95, 5.21, 0.45, 1.25, 0.95, 20) { out.push(one) }
+  out.push(wall(p, 5.5, 5.21, 0, 0.65, 1.35, #A5483A))
+  out.push(filled(
+    [
+      go_to(p, 5.6, 5.22, 0.55),
+      to(p, 6.05, 5.22, 0.55),
+      to(p, 6.05, 5.22, 1.2),
+      to(p, 5.6, 5.22, 1.2),
+      .Close
+    ],
+    pane(p, 20)
+  ))
+  for i in 0..9 {
+    let color: Color = if i % 2 == 0 { #E5533D } else { #FFF8EC }
+    out.push(slope(p, 3.7 + i * 0.3, 0.3, 5.2, 1.95, 6.05, 1.5, color))
+    out.push(wall(p, 3.7 + i * 0.3, 6.05, 1.32, 0.3, 0.18, color))
+  }
+  for one in roof(p, 3.7, 1.2, 4, 2.7, 4, 1.25) { out.push(one) }
+  for one in block(p, 5.2, 3.9, 4.4, 0.42, 0.42, 1, #F2E6D2) { out.push(one) }
+  return out
+}
+
+fn pink_house(width: num) -> [Figure] {
+  let p = plan(width)
+  var out = walls(p, 6.7, 1.2, 0, 2.7, 4, 5, #F0A09A)
+  out.push(wall(p, 6.7, 5.2, 0, 2.7, 0.35, #D98680))
+  out.push(side(p, 9.4, 1.2, 0, 4, 0.35, #D98680))
+  for floor in 0..3 {
+    for i in 0..2 {
+      if floor > 0 || i == 1 {
+        for one in window(p, 7.05 + i * 1.15, 5.21, 0.65 + floor * 1.5, 0.72, 0.95, 30 + floor * 2 + i) {
+          out.push(one)
+        }
+      }
+    }
+    for i in 0..2 {
+      for one in side_window(p, 9.41, 1.8 + i * 1.7, 0.75 + floor * 1.5, 0.8, 0.95, 41 + floor * 3 + i) {
+        out.push(one)
+      }
+    }
+  }
+  out.push(wall(p, 6.98, 5.21, 0, 0.8, 1.45, #3B5E8C))
+  // A balcony with flowers.
+  for one in block(p, 6.95, 5.2, 1.9, 0.95, 0.4, 0.42, #FFFDF6) { out.push(one) }
+  for i in 0..5 {
+    let x = 7.05 + i * 0.19
+    out.push(circle(
+      across(p, x, 5.45),
+      down(p, x, 5.45, 2.42),
+      3,
+      fill: sky.painted(if i % 2 == 0 { #E8476A } else { #5FA85B }, p.light.above)
+    ))
+  }
+  for one in roof(p, 6.7, 1.2, 5, 2.7, 4, 1.3) { out.push(one) }
+  return out
+}
+
+fn tree(p: Plan, x: num, y: num, size: num, leaves: Color, bright: Color) -> [Figure] {
+  let at = across(p, x, y)
+  let foot = down(p, x, y, 0)
+  let dark = sky.painted(leaves, p.light.side)
+  let middle = sky.painted(leaves, p.light.above)
+  let light = sky.painted(bright, p.light.above)
+  return [
+    line(at, foot, at, foot - 26 * size, sky.painted(#8A5F48, p.light.street), stroke: 4 * size, round: true)
+    circle(at + 10 * size, foot - 30 * size, 11 * size, fill: dark)
+    circle(at - 9 * size, foot - 29 * size, 12 * size, fill: middle)
+    circle(at + 1 * size, foot - 40 * size, 14 * size, fill: middle)
+    circle(at - 4 * size, foot - 44 * size, 8 * size, fill: light)
+    circle(at - 12 * size, foot - 33 * size, 5 * size, fill: light)
+    circle(at + 9 * size, foot - 35 * size, 4 * size, fill: light)
+  ]
+}
+
+fn front(width: num) -> [Figure] {
+  let p = plan(width)
+  var out = tree(p, 1.6, 9.2, 1.05, #A98AD8, #CDB4EE)
+  for one in tree(p, 8.7, 9.2, 0.95, #6DAE62, #9BCD7C) { out.push(one) }
+  // A bench, and two lamps.
+  for one in block(p, 4.3, 9.1, 0.22, 1.4, 0.4, 0.1, #B5754C) { out.push(one) }
+  for x in [3.2, 6.8] {
+    let at = across(p, x, 8.9)
+    let foot = down(p, x, 8.9, 0)
+    let pole = sky.painted(#2C3550, p.light.street)
+    out.push(line(at, foot, at, foot - 42, pole, stroke: 2.4, round: true))
+    out.push(circle(
+      at,
+      foot - 45,
+      4.2,
+      fill: if p.light.night > 0.25 { #FFF1C4 } else { sky.painted(#F5F2E6, p.light.above) }
+    ))
+    out.push(line(at - 4, foot - 49.5, at + 4, foot - 49.5, pole, stroke: 2, round: true))
+  }
+  return out
+}
+
+fn tram(width: num) -> [Figure] {
+  let p = plan(width)
+  let glass = if p.light.night > 0.3 { #FFE6A3 } else { sky.painted(#BFE0F0, p.light.street) }
+  let end = if p.light.night > 0.3 { #FFE6A3 } else { sky.painted(#BFE0F0, p.light.side) }
+  var out = [ellipse(across(p, 1.4, 7.4), down(p, 1.4, 7.4, 0), 27, 13, sky.painted(#454B66, p.light.above))]
+  for x in [0.5, 1.9] { out.push(wall(p, x, 7.92, 0.02, 0.4, 0.24, #20263C)) }
+  for one in block(p, 0, 6.9, 0.18, 2.8, 1, 0.75, #FFC233) { out.push(one) }
+  for one in block(p, 0, 6.9, 0.93, 2.8, 1, 0.75, #FFF7E4) { out.push(one) }
+  out.push(wall(p, 0, 7.9, 0.5, 2.8, 0.08, #D9483B))
+  out.push(side(p, 2.8, 6.9, 0.5, 1, 0.08, #D9483B))
+  for i in 0..5 {
+    let x = 0.14 + i * 0.52
+    out.push(filled(
+      [
+        go_to(p, x, 7.91, 1),
+        to(p, x + 0.4, 7.91, 1),
+        to(p, x + 0.4, 7.91, 1.55),
+        to(p, x, 7.91, 1.55),
+        .Close
+      ],
+      glass
+    ))
+  }
+  out.push(filled(
+    [go_to(p, 2.81, 7.05, 1), to(p, 2.81, 7.75, 1), to(p, 2.81, 7.75, 1.55), to(p, 2.81, 7.05, 1.55), .Close],
+    end
+  ))
+  for one in block(p, 0.1, 7, 1.68, 2.6, 0.8, 0.14, #E9E2D2) { out.push(one) }
+  out.push(circle(
+    across(p, 2.82, 7.4),
+    down(p, 2.82, 7.4, 0.62),
+    2.6,
+    fill: if p.light.night > 0.3 { #FFF6CF } else { sky.painted(#F4EFE0, p.light.side) }
+  ))
+  let x = across(p, 1.4, 7.4)
+  out.push(line(
+    x,
+    down(p, 1.4, 7.4, 1.82),
+    x - 9,
+    down(p, 1.4, 7.4, 2.5),
+    sky.painted(#2C3550, p.light.street),
+    stroke: 1.6,
+    round: true
+  ))
+  return out
+}
+
+/// It waits at both ends of the street.
+fn ride(at: num) -> num { sky.soft(at, 0.06, 0.44) - sky.soft(at, 0.56, 0.94) }
+
+view Tram() {
+  let far = 6.9 * UNIT
+  box(
+    width: .fill,
+    move: over(16s, at => ride(at) * far * 0.866, repeat: true),
+    move_down: over(16s, at => ride(at) * far * 0.5, repeat: true)
+  ) {
+    canvas(width: .fill, height: HIGH) { w, h => tram(w) }
+  }
+}
+
+fn walker(width: num, shirt: Color) -> [Figure] {
+  let p = plan(width)
+  let x = across(p, 5, 8.75)
+  let y = down(p, 5, 8.75, 0)
+  return [
+    ellipse(x, y, 5, 2.4, sky.painted(#B9AE9E, p.light.above))
+    line(x - 1.4, y - 1, x - 1.4, y - 6, sky.painted(#2C3550, p.light.street), stroke: 2.2, round: true)
+    line(x + 1.4, y - 1, x + 1.4, y - 6, sky.painted(#2C3550, p.light.side), stroke: 2.2, round: true)
+    line(x, y - 8, x, y - 12, sky.painted(shirt, p.light.street), stroke: 6, round: true)
+    circle(x, y - 18, 3.1, fill: sky.painted(#E9B78F, p.light.above))
+  ]
+}
+
+view Walker(shirt: Color, time: duration, from: num, by: num) {
+  let far = UNIT * by
+  let begin = UNIT * from
+  box(
+    width: .fill
+    move: over(time, at => (begin + (0.5 + 0.5 * sky.wave(at)) * far) * 0.866, repeat: true)
+    move_down: over(time, at => (begin + (0.5 + 0.5 * sky.wave(at)) * far) * 0.5, repeat: true)
+  ) { canvas(width: .fill, height: HIGH) { w, h => walker(w, shirt) } }
+}
+
+/// One small cloud of the chimney. All of them do the same, each at another time.
+fn puff(at: num, late: num) -> num { at + late - floor(at + late) }
+
+view Smoke(late: num) {
+  Spot(5.4, 4.1, 5.5, 22, 20) {
+    box(
+      opacity: over(5s, at => 0.55 * sky.wave(puff(at, late) / 2), repeat: true)
+      move: over(5s, at => 16 * puff(at, late), repeat: true)
+      move_down: over(5s, at => -44 * puff(at, late), repeat: true)
+    ) {
+      canvas(width: 22, height: 20) { w, h =>
+        let color = sky.painted(sky.WHITE, sky.light.above)
+        return [
+          circle(9, 13, 5, fill: color)
+          circle(15, 9, 4, fill: color)
+          circle(6, 6, 3.4, fill: color)
+        ]
+      }
+    }
+  }
+}
+
+/// Puts something of a known size with its middle on a spot of the town. Clear layers are as small as they can be this way:
+/// the phone blends each of them with what is behind it.
+view Spot(x: num, y: num, z: num, wide: num, high: num, body: view) {
+  box(
+    move: (x - y) * 0.866 * UNIT,
+    move_down: GROUND + ((x + y) * 0.5 - z) * UNIT - high / 2,
+    width: wide,
+    height: high
+  ) { body() }
+}
+
+/// Several clear rounds on top of each other look like one with a soft edge.
+view Soft(wide: num, high: num, color: Color, strong: num) {
+  stack(width: wide, height: high, align: .center, justify: .center) {
+    for i in 0..9 {
+      let size = 1 - i / 9
+      box(opacity: strong * (i + 1) * 0.022) {
+        canvas(width: wide * size, height: high * size) { w, h =>
+          [ellipse(w / 2, h / 2, w / 2, h / 2, color)]
+        }
+      }
+    }
+  }
+}
+
+/// What the lamps throw on the ground.
+view Glow() {
+  for x in [3.2, 6.8] { Spot(x, 8.9, 0, 92, 46) { Soft(92, 46, #FFC766, sky.light.night) } }
+  Spot(4.9, 6.1, 0, 96, 42) { Soft(96, 42, #FFB45A, sky.light.night) }
+}
+
+view Halos() {
+  for x in [3.2, 6.8] { Spot(x, 8.9, 45 / UNIT, 58, 58) { Soft(58, 58, #FFE3A0, sky.light.night) } }
+}
+
+/// The dark under it all grows when the town comes down.
+view Under() {
+  box(move_down: HIGH - 42, scale: over(6s, at => 1 + 0.04 * sky.wave(at), repeat: true)) {
+    Soft(264, 42, #1C2350, 0.5 + 0.25 * sky.light.night)
+  }
+}
+
+pub view Town() {
+  stack(width: .fill, height: HIGH, align: .center) {
+    says(.Image, "A corner of a town with three houses, trees and a yellow tram")
+    Under()
+    stack(
+      width: .fill,
+      height: HIGH,
+      align: .center,
+      move_down: over(6s, at => 4 * sky.wave(at), repeat: true)
+    ) {
+      canvas(width: .fill, height: HIGH) { w, h => ground(w) }
+      box(width: .fill, opacity: 0.2 * (1 - sky.light.night) * (1 - 0.8 * sky.cloud)) {
+        canvas(width: .fill, height: HIGH) { w, h => shadows(w) }
+      }
+      if sky.light.night > 0 { Glow() }
+      canvas(width: .fill, height: HIGH) { w, h => blue_house(w) }
+      canvas(width: .fill, height: HIGH) { w, h => cafe(w) }
+      Smoke(0)
+      Smoke(0.33)
+      Smoke(0.66)
+      canvas(width: .fill, height: HIGH) { w, h => pink_house(w) }
+      Tram()
+      Walker(#E5533D, 23s, -3.4, 5)
+      Walker(#3F8F7F, 31s, 0.6, 3.6)
+      canvas(width: .fill, height: HIGH) { w, h => front(w) }
+      if sky.light.night > 0 { Halos() }
+    }
+  }
+}

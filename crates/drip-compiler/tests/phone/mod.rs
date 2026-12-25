@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// What the next number by chance comes from.
 static CHANCE: AtomicU64 = AtomicU64::new(0x0123_4567_89ab_cdef);
 
-const LIMITS: Limits = Limits {
+pub const LIMITS: Limits = Limits {
     steps: 10_000_000,
     depth: 1000,
     copies: 10_000_000,
@@ -27,7 +27,7 @@ const LIMITS: Limits = Limits {
 pub const BEGIN: i64 = 1_780_000_000_000;
 
 #[derive(Default)]
-pub struct Said(Vec<Out>);
+pub struct Said(pub Vec<Out>);
 
 impl Outside for Said {
     fn say(&mut self, out: Out) {
