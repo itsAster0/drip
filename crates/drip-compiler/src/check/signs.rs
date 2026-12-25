@@ -264,6 +264,12 @@ impl<'a> Checker<'a> {
         let nil = [&left, &right]
             .iter()
             .any(|side| matches!(side.kind, ExprKind::Nil));
+        // The same goes for a case without a value.
+        let case =
+            |side: &Expr| matches!(&side.kind, ExprKind::Case { values, .. } if values.is_empty());
+        let only_which = nil || case(&left) || case(&right);
+        let private =
+            private || !only_which && (self.compares_private(&l) || self.compares_private(&r));
         for (ty, side) in [(&l, &left), (&r, &right)] {
             if !nil && !self.has_ability(ty, Ability::Equal) {
                 let shown = self.show(ty);

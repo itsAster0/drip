@@ -1,6 +1,6 @@
 //! Calls: which declaration is meant, and which value goes to which input.
 
-use super::marks::{ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, Means, OPEN};
+use super::marks::{ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, HAPPEN, Means, OPEN};
 use super::names::Found;
 use super::values::{Head, Role, a, capital, expr, wrong};
 use super::{Checker, Node, all_of, closest, count};
@@ -109,6 +109,10 @@ impl<'a> Checker<'a> {
                 None if name == "calls" => {
                     self.mark(of.span, || Means::Word(CALLS));
                     self.calls(args, span)
+                }
+                None if name == "happen" => {
+                    self.mark(of.span, || Means::Word(HAPPEN));
+                    self.happen(args, span)
                 }
                 None if name == "together" => {
                     self.error(
@@ -781,7 +785,9 @@ impl<'a> Checker<'a> {
             // It's reported where the word is declared.
             return wrong(span);
         }
-        let text = ExprKind::Text(vec![Piece::Text(name.text.clone())]);
+        // The one that the engine tells the plugin, so that no other file has the same.
+        let whole = format!("{}.{}", self.files[self.ctx.file].name, name.text);
+        let text = ExprKind::Text(vec![Piece::Text(whole)]);
         let me = expr(text, Type::Text, name.span);
         let given = self.apply(&sig, Some(me), &it.inputs, Some(&it.body), None, span);
         call(Target::Decl(id), given, None, span)
@@ -885,7 +891,12 @@ impl<'a> Checker<'a> {
         if let Some(id) = in_scope {
             self.mark(name.span, || Means::Decl(id));
             let scope = Some(Box::new(value));
-            return self.call_decl(id, scope, None, args, block, hint, span, name.span);
+            let call = self.call_decl(id, scope, None, args, block, hint, span, name.span);
+            let ty = match private {
+                true => private_result(call.ty),
+                false => call.ty,
+            };
+            return Expr { ty, ..call };
         }
         if let [id] = here[..] {
             self.mark(name.span, || Means::Decl(id));
@@ -952,6 +963,7 @@ impl<'a> Checker<'a> {
             return wrong(span);
         };
         let (mut inputs, result) = (function.inputs.clone(), function.result.clone());
+        let mut private = private;
         if let ([list, key], Type::List(item)) = (&*inputs, inner)
             && self.decls[id].name == "find"
             && key.name == "key"
@@ -967,6 +979,8 @@ impl<'a> Checker<'a> {
                 self.look_at(args, block);
                 return wrong(span);
             };
+            // Whether something is found says what the key is.
+            private |= self.compares_private(&ty);
             let named = |of: &Input, ty| Input {
                 name: of.name.clone(),
                 ..unnamed(ty)
@@ -990,7 +1004,8 @@ impl<'a> Checker<'a> {
             // What comes out of a private list is private as well.
             Type::List(item) if private && !join => Type::list(Type::private((**item).clone())),
             Type::Map(key, item) if private => {
-                Type::Map(key.clone(), Rc::new(Type::private((**item).clone())))
+                let [key, item] = [key, item].map(|it| Rc::new(Type::private((**it).clone())));
+                Type::Map(key, item)
             }
             inner => inner.clone(),
         };
@@ -1370,6 +1385,8 @@ impl<'a> Checker<'a> {
         }
         if result.has_open() {
             result = Type::Wrong;
+        } else if self.compared_inside(sig, &opens) {
+            result = private_result(result);
         }
         if good && before == self.errors.len() {
             self.swapped_neighbours(sig, skip, args);
@@ -1384,6 +1401,29 @@ impl<'a> Checker<'a> {
             looks,
             look,
         }
+    }
+
+    /// Whether a function for any type can compare something private, as `has` does, and its result doesn't have that type to say it. What the
+    /// function does besides with the answer isn't followed, as with an `if`.
+    fn compared_inside(&self, sig: &Sig, opens: &[Type]) -> bool {
+        let Some(owner) = sig.owner else { return false };
+        // They do something with it later, and give nothing that says what it was.
+        let later = |ty: &Type| {
+            matches!(ty, Type::Nil | Type::View)
+                || matches!(ty, Type::Named(id, _) if *id == self.known.event)
+        };
+        let generics = self.generics(owner);
+        !later(&sig.result)
+            && generics
+                .iter()
+                .zip(opens)
+                .enumerate()
+                .any(|(at, (it, ty))| {
+                    let own = Type::Generic(owner, at);
+                    it.ability.is_some()
+                        && !sig.result.any(&mut |ty| *ty == own)
+                        && self.compares_private(&self.known(ty))
+                })
     }
 
     fn given_twice(&mut self, name: &tree::Name) {
@@ -2078,6 +2118,57 @@ impl<'a> Checker<'a> {
             ),
             None => wrong(span),
         }
+    }
+
+    fn happen(&mut self, args: &'a [tree::Arg], span: Span) -> Expr {
+        let [what, with @ ..] = args else {
+            self.error(
+                "E020",
+                span,
+                "`happen` takes an event of an effect, and what comes with it",
+                "write `happen(Push.opened, note)`",
+            );
+            return wrong(span);
+        };
+        let (event, gives) = self.event(&what.value);
+        let source = self.source(what.value.span).to_string();
+        let Event::Effect(id, at) = event else {
+            if !gives.is_wrong() {
+                self.error(
+                    "E081",
+                    what.value.span,
+                    format!("`{source}` isn't the event of an effect"),
+                    "a test does the rest itself, such as `press(\"Add\")` or `Clock.move(1s)`",
+                );
+            }
+            return wrong(span);
+        };
+        let inputs = match (with, &gives) {
+            ([], Type::Nil) => vec![],
+            ([with], gives) if *gives != Type::Nil => {
+                let role = format!("`{source}` gives");
+                vec![Some(self.value(&with.value, gives, Role::Other(&role)))]
+            }
+            _ => {
+                let (what, write) = match gives {
+                    Type::Nil => ("nothing", format!("happen({source})")),
+                    _ => ("one value", format!("happen({source}, value)")),
+                };
+                self.error(
+                    "E020",
+                    span,
+                    format!("`{source}` comes with {what}"),
+                    format!("write `{write}`"),
+                );
+                return wrong(span);
+            }
+        };
+        call(
+            Target::Happen(id, at),
+            simple(Type::Nil, inputs),
+            None,
+            span,
+        )
     }
 
     /// `Swipe { away }`, which was read as a record: a view or a behaviour with a block of names.

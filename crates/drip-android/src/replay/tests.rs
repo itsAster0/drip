@@ -80,6 +80,12 @@ fn everything_from_outside_is_written_down() {
         event: "more.Scanner.code".into(),
         inputs: vec![Value::Text("42".into())],
     });
+    it.hear(News::Wakes {
+        number: 1,
+        most: Duration::from_secs(9),
+        event: "more.Scanner.code".into(),
+        inputs: vec![Value::Text("43".into())],
+    });
     it.hear(News::Background);
     let want = [
         "saved main.name",
@@ -92,6 +98,7 @@ fn everything_from_outside_is_written_down() {
         // Nothing is due after 400 ms.
         "6250 wake",
         "6250 happened more.Scanner.code \"42\"",
+        "6250 wakes more.Scanner.code \"43\"",
         "6250 background",
     ];
     assert_eq!(lines(&mut it), want);

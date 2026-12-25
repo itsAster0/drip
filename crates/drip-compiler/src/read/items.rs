@@ -91,26 +91,11 @@ impl Reader<'_> {
                     self.event("something that the phone does")?,
                 ))
             }
-            "answer" if next == Kind::Name => {
+            "test" if named && self.text(self.at + 1) == "answer" => {
                 self.bump();
-                let effect = self.path("an effect")?;
-                let with = if self.is("with") {
-                    self.bump();
-                    Some(self.path("a plugin")?)
-                } else {
-                    None
-                };
-                let parts = if self.kind() == Kind::BraceOpen {
-                    self.braces(|r| r.function_of(FnKind::Plain))?
-                } else {
-                    vec![]
-                };
-                Ok(ItemKind::Answer {
-                    effect,
-                    with,
-                    parts,
-                })
+                self.answer(true)
             }
+            "answer" if next == Kind::Name => self.answer(false),
             "state" | "saved" | "source" if named => self.state_or_source(),
             "saved" if next == Kind::ParenOpen && (!self.fragment || self.ahead(2) == Kind::In) => {
                 self.state_or_source()
@@ -174,6 +159,29 @@ impl Reader<'_> {
                 _ => Err(self.expected("a declaration, such as `fn` or `screen`")),
             },
         }
+    }
+
+    /// `answer Http with http_android`, `answer Http { .. }`, or the second one after `test`.
+    fn answer(&mut self, test: bool) -> Res<ItemKind> {
+        self.bump();
+        let effect = self.path("an effect")?;
+        let with = if self.is("with") {
+            self.bump();
+            Some(self.path("a plugin")?)
+        } else {
+            None
+        };
+        let parts = if self.kind() == Kind::BraceOpen {
+            self.braces(|r| r.function_of(FnKind::Plain))?
+        } else {
+            vec![]
+        };
+        Ok(ItemKind::Answer {
+            effect,
+            with,
+            parts,
+            test,
+        })
     }
 
     /// The rest of `use form.of(Outing) as outing`.

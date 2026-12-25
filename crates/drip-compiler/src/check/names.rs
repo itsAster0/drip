@@ -215,14 +215,19 @@ impl<'a> Checker<'a> {
                 effect,
                 with,
                 parts,
+                test,
             } => {
-                self.add_decl(
-                    file,
-                    "",
-                    effect.span,
-                    scope,
-                    Node::Answer(effect, with.as_ref(), parts),
-                );
+                let node = if *test {
+                    if let Some(with) = with {
+                        let message = "A stand-in for tests is written here, and no plugin has it";
+                        let fix = "write the functions of the effect in `{ }` instead";
+                        self.error_in(file, "E087", with.span, message, fix);
+                    }
+                    Node::StandIn(effect, parts)
+                } else {
+                    Node::Answer(effect, with.as_ref(), parts)
+                };
+                self.add_decl(file, "", effect.span, scope, node);
                 // Nobody can call them by these names.
                 for part in parts {
                     let name = format!(

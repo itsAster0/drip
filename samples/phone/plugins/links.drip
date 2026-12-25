@@ -1,0 +1,261 @@
+// Links to a place in the app. `links_android` hears of those that somebody follows, and docs/phone.md says why they are like this.
+
+pub effect Links {
+  /// Somebody followed a link to this app. Anybody can write one, so all it may do is open a screen.
+  on opened: text
+  /// What stands for this account in a link. Nobody can see from it which one it is, and another phone has something else for it.
+  mark(account: text) -> text
+}
+
+saved marked: [text] = []
+
+test answer Links {
+  mark(account: text) -> text {
+    if !marked.has(account) { marked.push(account) }
+    for one, at in marked {
+      if one == account { return "mark{at}" }
+    }
+    return ""
+  }
+}
+
+/// `use links.to(Course) as course_link` gives `course_link.write(..)`, with the inputs of the screen, and `course_link.read(link)`. For a
+/// screen in a scope both also take the `account` that the link is for, and `read` fails with `.Denied` when it's for another one.
+pub fn to(shape: Shape) -> text! {
+  if let .Screen(inputs, answer, scope) = shape.kind {
+    let has_account = scope != nil
+    var made = [write(shape, inputs, has_account), read(shape, inputs, answer, has_account)]
+    for input, at in inputs {
+      if has_account && input.name == "account" { fail("the link has an `account` already, so no input can have that name") }
+      let of = without_maybe(shape, input.type)
+      if of != input.type && (input.default ?? "nil") != "nil" { fail("a link leaves out what is `nil`, so the default of `{input.name}` has to be that") }
+      let reads = reader(shape, of) else { fail("a link can't hold `{input.name}`, which is `{input.type}`") }
+      made.push("fn read_{at}(it: text) -> {of}! \{\n{reads}\n}\nfn write_{at}(it: {of}) -> text \{ {writer(shape, of)} }\n")
+    }
+    return made.join("\n")
+  }
+  fail("only a screen has a link")
+}
+
+fn write(shape: Shape, inputs: [ShapeField], has_account: bool) -> text {
+  var takes: [text] = []
+  var parts: [text] = []
+  if has_account {
+    takes.push("account: text")
+    parts.push("part_of(\"_\", Links.mark(account))")
+  }
+  for input, at in inputs {
+    takes.push("{input.name}: {input.type}{if let it = input.default { " = {it}" } else { "" }}")
+    parts.push(part(shape, input, at))
+  }
+  return "pub fn write({takes.join(", ")}) -> text \{ link_to(\"{shape.name}\", [{parts.join(", ")}]) }\n"
+}
+
+fn part(shape: Shape, input: ShapeField, at: int) -> text {
+  let written = "part_of(\"{input.outside}\", write_{at}"
+  if without_maybe(shape, input.type) == input.type { return "{written}({input.name}))" }
+  return "if let it = {input.name} \{ {written}(it)) } else \{ \"\" }"
+}
+
+fn read(shape: Shape, inputs: [ShapeField], answer: text, has_account: bool) -> text {
+  var lines = ["pub fn read(link: text{if has_account { ", account: text" } else { "" }}) -> Screen<{answer}>! \{"]
+  lines.push("  let given = parts_in(link, \"{shape.name}\") else fail")
+  if has_account { lines.push("  if given[\"_\"] != Links.mark(account) \{ fail(.Denied) }") }
+  for input, at in inputs {
+    let found = "given[\"{input.outside}\"]"
+    let reads = "read_{at}(it) else \{ fail(\"`{input.name}` has a wrong value\") }"
+    let is_maybe = without_maybe(shape, input.type) != input.type
+    if input.default != nil || is_maybe {
+      lines.push("  var input_{at}: {input.type} = {input.default ?? "nil"}")
+      lines.push("  if let it = {found} \{\n    let new = {reads}\n    input_{at} = new\n  }")
+    } else {
+      lines.push("  let text_{at} = {found} else \{ fail(\"`{input.name}` is missing\") }")
+      lines.push("  let input_{at} = {reads.split("(it)").join("(text_{at})")}")
+    }
+  }
+  var names: [text] = []
+  for input, at in inputs { names.push("input_{at}") }
+  lines.push("  return {shape.name}({names.join(", ")})\n}\n")
+  return lines.join("\n")
+}
+
+fn without_maybe(shape: Shape, type: text) -> text {
+  return if let .Maybe(of) = shape.types[type] ?? .Other { of } else { type }
+}
+
+/// The block that makes a value of this type from the text `it`. Nothing for a type that a link can't hold.
+fn reader(shape: Shape, type: text) -> text? {
+  match shape.types[type] ?? .Other {
+    .New(of) => {
+      let inside = simple(shape, of) else { return nil }
+      return "  let value = {inside}(it) else fail\n  return {type}(value)"
+    }
+    .Enum(cases) => {
+      if cases.count(it => it.values.len > 0) > 0 { return nil }
+      let lines = cases.map(it => "  if it == \"{it.outside}\" \{ return .{it.name} }")
+      return "{lines.join("\n")}\n  fail(\"no such name\")"
+    }
+    _ => {
+      let own = simple(shape, type) else { return nil }
+      return "  let value = {own}(it) else fail\n  return value"
+    }
+  }
+}
+
+fn simple(shape: Shape, type: text) -> text? {
+  return match shape.types[type] ?? .Other {
+    .Text => "text_in"
+    .Int => "int_in"
+    .Num => "num_in"
+    .Bool => "bool_in"
+    .Date => "date_in"
+    _ => nil
+  }
+}
+
+/// What makes a text of the value `it`.
+fn writer(shape: Shape, type: text) -> text {
+  return match shape.types[type] ?? .Other {
+    .New => "\"\{it.raw}\""
+    .Enum(cases) => "match it \{\n{cases.map(it => "  .{it.name} => \"{it.outside}\"").join("\n")}\n}"
+    _ => "\"\{it}\""
+  }
+}
+
+// What the made functions use.
+
+fn text_in(it: text) -> text! { return it }
+fn int_in(it: text) -> int! {
+  let value = it.int() else fail
+  return value
+}
+fn num_in(it: text) -> num! {
+  let value = it.num() else fail
+  return value
+}
+fn date_in(it: text) -> date! {
+  let value = it.date() else fail
+  return value
+}
+fn bool_in(it: text) -> bool! {
+  if it != "true" && it != "false" { fail("neither `true` nor `false`") }
+  return it == "true"
+}
+
+fn link_to(to: text, parts: [text]) -> text { "{to}?{parts.filter(it => it != "").join("&")}" }
+
+fn part_of(name: text, value: text) -> text { "{safe(name)}={safe(value)}" }
+
+/// What stands after the `?`. Anything may be before the name of the screen, such as `https://marks.example.com/open/`, and what no input
+/// has asked for is left out, because other apps add things of their own.
+fn parts_in(link: text, to: text) -> [text: text]! {
+  let whole = link.split("#")[0]
+  let end = whole.find("?") ?? whole.len
+  let path = whole.slice(0, end).split("/")
+  if path[path.len - 1] != to { fail("this link goes somewhere else") }
+  var all: [text: text] = [:]
+  if end == whole.len { return all }
+  for part in whole.slice(end + 1, whole.len).split("&") {
+    let sides = part.split("=")
+    if sides.len != 2 { continue }
+    let name = plain(sides[0]) else fail
+    let value = plain(sides[1]) else fail
+    all[name] = value
+  }
+  return all
+}
+
+let digits = "0123456789ABCDEF"
+
+/// Only what every address can hold: letters of English, digits and `-` `.` `_` `~`. Anything else becomes `%` and two digits for each of its
+/// bytes in UTF-8.
+fn safe(value: text) -> text {
+  var out: [text] = []
+  for code in value.codes() {
+    if is_safe(code) {
+      out.push(character(code))
+    } else {
+      for byte in bytes_of(code) { out.push("%{digits.slice(div(byte, 16), div(byte, 16) + 1)}{digits.slice(byte % 16, byte % 16 + 1)}") }
+    }
+  }
+  return out.join("")
+}
+
+fn is_safe(code: int) -> bool {
+  let is_letter = code >= 97 && code <= 122 || code >= 65 && code <= 90
+  return is_letter || code >= 48 && code <= 57 || [45, 46, 95, 126].has(code)
+}
+
+fn bytes_of(code: int) -> [int] {
+  if code < 128 { return [code] }
+  let last = 128 + code % 64
+  if code < 2048 { return [192 + div(code, 64), last] }
+  let middle = 128 + div(code, 64) % 64
+  if code < 65536 { return [224 + div(code, 4096), middle, last] }
+  return [240 + div(code, 262144), 128 + div(code, 4096) % 64, middle, last]
+}
+
+fn plain(value: text) -> text! {
+  let codes = value.codes()
+  var out: [text] = []
+  var at = 0
+  while at < codes.len {
+    if codes[at] != 37 {
+      out.push(character(codes[at]))
+      at += 1
+      continue
+    }
+    var code = byte_at(codes, at) else fail
+    // How many bytes come after the first, what that one adds to its number, and the smallest one that needs so many.
+    let more = if code < 128 { 0 } else if code < 224 { 1 } else if code < 240 { 2 } else { 3 }
+    code -= [0, 192, 224, 240][more]
+    if code < 0 || more == 3 && code > 4 { fail("no text") }
+    for i in 0..more {
+      let next = byte_at(codes, at + 3 * i + 3) else fail
+      if next < 128 || next > 191 { fail("no text") }
+      code = code * 64 + next - 128
+    }
+    let is_half = code >= 55296 && code < 57344
+    if code < [0, 128, 2048, 65536][more] || is_half || code > 1114111 { fail("no text") }
+    out.push(character(code))
+    at += 3 * more + 3
+  }
+  return out.join("")
+}
+
+/// The number of `%C3`.
+fn byte_at(codes: [int], at: int) -> int! {
+  if codes.get(at) != 37 || at + 2 >= codes.len { fail("no text") }
+  let high = digit(codes[at + 1]) else fail
+  let low = digit(codes[at + 2]) else fail
+  return high * 16 + low
+}
+
+fn digit(code: int) -> int! {
+  if code >= 48 && code <= 57 { return code - 48 }
+  if code >= 65 && code <= 70 { return code - 55 }
+  if code >= 97 && code <= 102 { return code - 87 }
+  fail("no digit")
+}
+
+test "any text comes back out of a link" {
+  for one in ["", "a b", "A&B=C%D?e/f#g+h", "Zoë", "क", "😀", "100%"] {
+    let part = part_of("it", one)
+    check(part.codes().count(it => it > 126 || it == 32) == 0)
+    let given = parts_in("https://a.example/open/x.Y?{part}#top", "x.Y") else fail
+    check(given["it"] == one)
+  }
+}
+
+test "damage is an error and no bug" {
+  for bad in ["%", "%4", "%zz", "%C3", "%C3%", "%C3a", "%80", "%C0%80", "%E0%80%80", "%ED%A0%80", "%F5%80%80%80", "%F4%90%80%80", "%FF"] {
+    let given = parts_in("x.Y?it={bad}", "x.Y") else { continue }
+    check(given["it"] == "an error")
+  }
+  let some = parts_in("x.Y?a&b=1=2&=&c=3", "x.Y") else fail
+  check(some.len == 2 && some["c"] == "3")
+  for other in ["", "?", "x.Y/", "x.Z?it=1", "/?x.Y", "x.y?it=1"] {
+    let given = parts_in(other, "x.Y") else { continue }
+    check(other == "")
+  }
+}

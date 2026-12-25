@@ -284,6 +284,8 @@ Android has merged all the libraries into it.
 | A permission that nothing uses | A warning, because the store asks about it |
 | The app supports older Android versions than the plugin | The build fails. `has` can't help, because it's worked out for an app build and not for a phone |
 
+- **What else belongs into the manifest stands in the plugin's own `native/AndroidManifest.xml`**: a service, a receiver, and permissions that go with them. It's the manifest of an ordinary Android
+  library, so Gradle can merge it. `drip native main.drip out AndroidManifest.xml` [merges it without Gradle](native.md#what-android-has-to-know), and `drip release` refuses a manifest in which it's missing.
 - A plugin that only needs what others offer, such as a scanner on top of `camera`, gets their permissions without saying so.
 - The same will hold for `Info.plist` on iPhone.
 
@@ -326,6 +328,7 @@ screen WhyWeAsk(want: Want) -> bool {
 4. Once Android no longer asks, because the user said no before, `want.blocked` is true and only the settings help.
    `Permission.open_settings()` waits until the user is back, and then the camera starts if it's allowed by now.
 
+- **Without a screen nobody is asked:** in a job, or when a button on a notification was pressed, the call fails with `.Denied`, and `explain` doesn't run.
 - Without such a plugin, only Android's question is shown. Two of them are picked between in `app.drip`, as for any other effect.
 - `Permission.state(Camera.scan)` gives `.Allowed`, `.NotYet` or `.Blocked`, and `Permission.ask(Camera.scan)` asks early,
   such as on a welcome screen. That one shows only Android's question.
