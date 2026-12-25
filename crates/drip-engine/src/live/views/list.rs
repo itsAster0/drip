@@ -149,7 +149,11 @@ impl Rows {
             changes.push(Change::Remove(front..front + old.len()));
             changes.push(Change::Insert(front, new.len()));
         } else {
-            let (rows, left) = places(old, new, front, &mut changes);
+            let is_made = |was: usize| {
+                let list = self.list.as_ref();
+                list.is_some_and(|list| list.row(front + was).is_some())
+            };
+            let (rows, left) = places(old, new, front, is_made, &mut changes);
             for (at, was) in rows.into_iter().enumerate() {
                 self.came[front + at] = was == Was::New;
                 views.push(match was {
@@ -210,12 +214,19 @@ impl Rows {
     }
 }
 
+/// With fewer rows it takes no time to find all that can stay.
+const LONG: usize = 500;
+
 /// Finds the new keys among the old ones, and gives those that are gone. As many rows as possible stay where they are. The others are
 /// taken out, and go in again where they are now. Both lists begin at `front`.
+///
+/// In a long list that was sorted anew, only rows that are in the tree stay, which `is_made` says. Among 10,000 others some 200 are in the same order
+/// by chance. Nobody sees them, and finding them and changing the list around each one takes longer than the rest.
 fn places(
     old: &[u64],
     new: &[u64],
     front: usize,
+    is_made: impl Fn(usize) -> bool,
     changes: &mut Vec<Change>,
 ) -> (Vec<Was>, Vec<usize>) {
     // Where each key was, the last one first. The same one twice counts by order.
@@ -229,8 +240,17 @@ fn places(
     });
     let was: Vec<Option<u32>> = was.collect();
     // Mostly rows only come or go, and then all others stay.
-    let rises = was.iter().flatten().is_sorted();
-    let stays = (!rises).then(|| longest_rising(&was));
+    let falls = was.windows(2).filter(|it| it[0] > it[1] && it[1].is_some());
+    let stays = match falls.count() {
+        0 if was.iter().flatten().is_sorted() => None,
+        falls if was.len() > LONG && falls * 8 > was.len() => {
+            let made = was
+                .iter()
+                .map(|was| was.filter(|&was| is_made(was as usize)));
+            Some(longest_rising(&made.collect::<Vec<_>>()))
+        }
+        _ => Some(longest_rising(&was)),
+    };
     let mut next = 0;
     let mut rows = Vec::with_capacity(new.len());
     for (at, was) in was.into_iter().enumerate() {
@@ -271,7 +291,7 @@ mod tests {
     /// Does the changes to the old rows, where a new one or one that moved is `None`.
     fn after(old: &[u64], new: &[u64]) -> (Vec<Option<u64>>, usize) {
         let mut changes = vec![];
-        let (rows, left) = places(old, new, 0, &mut changes);
+        let (rows, left) = places(old, new, 0, |was| was % 3 != 1, &mut changes);
         let mut now: Vec<Option<u64>> = old.iter().copied().map(Some).collect();
         for change in &changes {
             match change {
@@ -320,5 +340,25 @@ mod tests {
         // Every seventh row goes to the end of what it was among.
         let new: Vec<u64> = (0..10_000).map(|at| at * 7 % 10_000).collect();
         assert!(after(&old, &new).1 < 3_000);
+        // Sorted by something else. Of 40 rows in the tree some stay, and none of the others.
+        let new: Vec<u64> = (0..10_000).map(|at| at * 7919 % 10_000).collect();
+        let (now, _) = after(&old, &new);
+        assert!(
+            now.iter()
+                .zip(&new)
+                .all(|(now, new)| now.is_none_or(|now| now == *new))
+        );
+        assert!(now.len() == new.len() && now.iter().flatten().count() > 20);
+        let mut changes = vec![];
+        let (rows, _) = places(&old, &new, 0, |was| (500..540).contains(&was), &mut changes);
+        let stay = |it: &Was| matches!(it, Was::Stays(was) if (500..540).contains(was));
+        let stays = rows.iter().filter(|it| matches!(it, Was::Stays(_))).count();
+        assert!(stays > 3 && stays == rows.iter().filter(|it| stay(it)).count());
+        assert!(changes.len() < 100);
+        // When a single row moves, all others stay, wherever they are.
+        let new: Vec<u64> = (1..10_000).chain([0]).collect();
+        let (rows, _) = places(&old, &new, 0, |_| false, &mut vec![]);
+        let moved = rows.iter().filter(|it| !matches!(it, Was::Stays(_)));
+        assert_eq!(moved.count(), 1);
     }
 }

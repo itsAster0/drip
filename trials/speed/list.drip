@@ -47,6 +47,12 @@ fn still_open(all: [Expense]) -> num { all.filter(e => !e.paid).sum(.amount) }
 
 fn count_open(all: [Expense]) -> int { all.count(e => !e.paid) }
 
+fn remainders(all: [Expense]) -> int {
+  var t = 0
+  for i in 0..all.len { t += i % 7 }
+  return t
+}
+
 fn by_shop(all: [Expense]) -> [text: num] {
   var sums: [text: num] = [:]
   for e in all { sums[e.shop] = (sums[e.shop] ?? 0) + e.amount }
