@@ -274,6 +274,10 @@ The user types faster than a script answers, so the field always shows what was 
 An `input` from the engine carries the last run it knew. If the user has typed since, the renderer drops its value and takes the
 rest. The engine then hears the newer value anyway.
 
+An empty value is different, because nobody would empty the field again: a tap on "send" comes only once. If the user has only added letters since that run,
+the renderer takes away what was there then, keeps the new letters and sends `typed`. For that it keeps how long the text was at each of the last 16
+runs, and no text.
+
 When the field with the keyboard leaves the screen and no other one gets the focus in the same block, the engine sends `focus` 0, so the keyboard
 closes.
 
@@ -288,9 +292,12 @@ closes.
 - Hidden text is never kept by the renderer, never read out and never in a log. The keyboard learns nothing from it, nor from one with bit 2.
 - **Hiding is a bit and not a kind**, so a button that shows the password loses neither a letter nor the cursor, and a PIN has the keyboard with numbers.
 - "Next" goes to the next field without asking the engine. All others send `submit`.
-- **A word that is being composed** stays so when the engine changes it, and the keyboard goes on with it. When the engine takes it away, the keyboard
-  is told to begin anew, or some would bring all of it back with the next letter. That can cut off a letter on its way, so within 200 ms of the last one
-  it isn't told.
+- **A word that is being composed** stays so when the engine changes it, and the keyboard goes on with it. The keyboard is another process and writes the
+  whole word again with each letter. So when the engine takes the word away, the renderer cuts it off what the keyboard writes from then on.
+- The keyboard hears that the word is gone only with its next letter, or when none has come for 200 ms. Then it begins anew. If it heard at once, that
+  could cross with a letter, and some keyboards would write the one after it in its place.
+- **What is left:** a letter that crosses with this end of the 200 ms is lost, because Android drops what comes for the old word. And a keyboard that doesn't
+  listen to the field shows words for the old and the new letters together until the word ends.
 - When a field for a password that someone has typed in leaves the screen, the renderer tells the phone that signing in is over. A password manager can
   offer to keep it then.
 
