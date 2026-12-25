@@ -100,7 +100,6 @@ class World(val runner: Runner, private val app: String?) {
             it.open()
         }
     }
-        private set
 
     init {
         until("the window") {
@@ -138,17 +137,20 @@ class World(val runner: Runner, private val app: String?) {
     fun <T> main(work: () -> T): T {
         val task = FutureTask(work)
         runner.runOnMainSync(task)
-        return task.get()
+        return result(task)
     }
 
     fun <T> onEngine(work: () -> T): T {
         val task = FutureTask(work)
         engine.post(task)
-        return try {
-            task.get()
-        } catch (error: java.util.concurrent.ExecutionException) {
-            throw error.cause!!
-        }
+        return result(task)
+    }
+
+    /** What went wrong on the other thread, with its own message. */
+    private fun <T> result(task: FutureTask<T>): T = try {
+        task.get()
+    } catch (error: java.util.concurrent.ExecutionException) {
+        throw error.cause!!
     }
 
     /** Shows a block and waits until it is drawn. */

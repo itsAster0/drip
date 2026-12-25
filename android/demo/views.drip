@@ -1,4 +1,4 @@
-// Views of Android's own inside a screen of Drip. The tests use it, and `tools/apk` makes their interfaces from it.
+// Views of Android's own inside a screen of Drip. The tests use it, and `samples/trial/build` makes their interfaces from it.
 use stand_in
 
 state turn = 1

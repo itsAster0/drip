@@ -213,6 +213,26 @@ of 8 parts took 1.43 ms to lay out, before 1.45, and with known texts 0.58 both 
 
 `cargo test --release -p drip-compiler --test layouts -- --ignored --nocapture speed` measures it.
 
+### The interpreter in the library for phones
+
+The library is built to be small, but since then its interpreter to be fast (`opt-level = 3` for `drip-vm`). It costs 33 kB in the library for ARM, 1,782 kB instead of
+1,750, or 16 kB of the download. Medians of 6 rounds in turns, on a server without the flags of [config.toml](../.cargo/config.toml), because these change nothing on ARM:
+
+| 10,000 rows | Small, µs | Fast, µs |
+|---|---|---|
+| Filter, then sum | 109 | 82 |
+| Count | 76 | 49 |
+| Count with two conditions | 151 | 110 |
+| The largest | 164 | 127 |
+| Search in two texts | 672 | 558 |
+| Sort by a text | 2,163 | 1,680 |
+
+- A tap on the screens of these scripts takes as long as before. The rounds differ by more than that.
+- `opt-level = 2` needs about as long as 3, or a little longer.
+- **No phone was measured.** "Speed test" in the [trial app](../samples/trial/README.md) does it.
+- On ARM all instructions share one jump to the next one, which small processors guess badly. LLVM never copies a jump through a table there. Another
+  way needs the tail calls of Rust, and these aren't stable yet.
+
 ## What isn't built, and why
 
 The [design](design.md#from-source-to-instructions) names three more improvements. Before building one, a copy of the interpreter counted what each could save at most, in

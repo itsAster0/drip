@@ -301,7 +301,7 @@ What is decided in [open.md](open.md) for after version 1, in this order:
 - [x] [Layouts](open.md#layouts), with `column`, `row`, `stack` and `grid` written as plugins in a test
 - [ ] [Shaders](later.md#shaders), and the rest of the [kernels](open.md#kernels) when a screen needs it
 - [x] Other stores behind `saved`, with [tests that every store has to pass](saved.md#another-store)
-- [ ] `Table` as a plugin
+- [x] [`Table` as a plugin](tables.md)
 - [x] `derive`, for [names that a plugin adds](open.md#names-that-a-plugin-adds) to a file: links, forms and sample data
 - [x] [Warnings from plugins](open.md#warnings-from-plugins)
 
@@ -351,6 +351,6 @@ are in [drip-code](../crates/drip-code/src/lib.rs).
 - [x] Random programs from source with the new functions for text
 
 What waits:
-- **Changing a list inside a record or a list in place.** It needs an instruction that takes a field, and marks that are set when
-  reading instead of storing. `undo` keeps old values, so this comes with [state](#6-state-and-events).
+- **Changing a list inside a record or a list in place.** Not now: `drip check` warns about a loop that needs it. [The rule and the
+  numbers](later.md#changing-a-list-in-place) are in the backlog.
 - **Calling a function by its number.** Asking which one it is works. First measure what it costs.

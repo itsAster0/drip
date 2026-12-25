@@ -354,6 +354,21 @@ impl<'t> Lower<'t> {
         let Some(Some(of)) = call.inputs.first() else {
             return None;
         };
+        if self.is_language(id, "give")
+            && let [_, Some(value)] = &*call.inputs
+        {
+            let to = self.ty(&of.ty);
+            let Type::Fn(takes, _) = &to else {
+                unreachable!("`Connected` is a function");
+            };
+            let mut slots = self.expr(of);
+            slots.extend(self.expr_as(value, &takes[0]));
+            let at = self.types.function(&to);
+            self.report_type();
+            let apply = self.function(Key::Apply(at));
+            self.call_function(apply, slots, &Type::Nil);
+            return Some((vec![], Type::Nil));
+        }
         let Type::Named(kind, _) = &of.ty else {
             return None;
         };
@@ -692,6 +707,12 @@ impl<'t> Lower<'t> {
         let ty = self.types.stored(parts.ty);
         let error = self.types.error;
         self.gives(&Type::OrError(ty.clone().into(), error));
+        if let Some(ExprKind::Call(call)) = parts.fetch.block.value.as_ref().map(|it| &it.kind)
+            && matches!(call.to, Target::Decl(id) if self.is_language(id, "connected"))
+            && let [Some(run)] = &*call.inputs
+        {
+            return self.stay(decl, run, &ty);
+        }
         let gives = parts.fetch.block.value.as_ref().map(|value| &value.ty);
         let kind = match gives {
             Some(Type::OrError(_, kind)) => *kind,
@@ -711,10 +732,89 @@ impl<'t> Lower<'t> {
         self.fetch_failed(decl, scope, why);
         self.begin(no);
 
+        let kept = self.value_type(decl);
+        let (new, twice) = self.take_answer(decl, scope, &ty, new);
+        let slots = if kept == ty {
+            new
+        } else {
+            let (there, missing) = (self.block(), self.block());
+            let inner = self.is_there(&new, &kept, there, missing);
+            self.begin(missing);
+            self.stop("A value that was there is `nil`");
+            self.begin(there);
+            self.inside(new, &kept, &ty, inner)
+        };
+        let result = self.f.result.clone();
+        let slots = self.adapt(slots, &ty, &result);
+        self.give(slots);
+        if let Some((block, why)) = twice {
+            self.begin(block);
+            self.fetch_failed(decl, scope, why);
+        }
+    }
+
+    /// `connected { to => .. }`: runs the block with a function that takes each answer. When it's over, the source has failed, because
+    /// nobody hears any more what changes.
+    fn stay(&mut self, decl: Id, run: &'t Expr, ty: &Type) {
+        let error = self.types.error;
+        let scope = self.f.code.scope.map(|(_, slot)| slot);
+        let func = self.function(Key::Give(decl));
+        let called = format!("give {}", self.types.path(decl));
+        let give = Type::Fn([ty.clone()].into(), Type::Nil.into());
+        let mut slots = self.expr(run);
+        slots.push(self.closure(func, &give, scope.into_iter().collect(), called));
+        let own = self.ty(&run.ty);
+        let at = self.types.function(&own);
+        self.report_type();
+        let apply = self.function(Key::Apply(at));
+        let given = self.call_function(apply, slots, &Type::OrError(Type::Nil.into(), error));
+        let (failed, why, _) = self.parts(given, error);
+        let (yes, no) = (self.block(), self.block());
+        self.end(End::If {
+            test: failed,
+            yes,
+            no,
+        });
+        self.begin(yes);
+        self.fetch_failed(decl, scope, why);
+        self.begin(no);
+        // The first case, `.Offline`.
+        let why = self.zeros(&Type::named(error, &[]));
+        self.fetch_failed(decl, scope, why);
+    }
+
+    /// One more answer. The engine sees by `loading` that there is one, although the fetch goes on.
+    pub(super) fn give_body(&mut self, decl: Id) {
+        self.runs_in(self.source_scope(decl));
+        self.gives(&Type::Nil);
+        let ty = self.types.stored(self.source_parts(decl).ty);
+        let new = self.input(&ty);
+        let scope = self.f.code.scope.map(|(_, slot)| slot);
+        let (_, twice) = self.take_answer(decl, scope, &ty, new);
+        let no = self.bool(false);
+        self.write_state(&Hidden::Source(decl, Own::Loading), scope, vec![no]);
+        self.give(vec![]);
+        if let Some((block, why)) = twice {
+            self.begin(block);
+            self.write_error(decl, scope, Some(why));
+            self.give(vec![]);
+        }
+    }
+
+    /// Puts an answer into the last one, and gives what the source holds then. When two records in it have the same key, it goes on in the
+    /// block that comes with it, with the error.
+    fn take_answer(
+        &mut self,
+        decl: Id,
+        scope: Option<Slot>,
+        ty: &Type,
+        new: Vec<Slot>,
+    ) -> (Vec<Slot>, Option<(usize, Vec<Slot>)>) {
         let value = Hidden::Source(decl, Own::Value);
         let kept = self.value_type(decl);
         let old = self.state_in(&value, scope);
-        let new = match &ty {
+        let mut twice = None;
+        let new = match ty {
             Type::List(of) if self.keyed(of).is_some() => {
                 let ons = self.listeners(decl);
                 let tell = if ons.is_empty() {
@@ -726,15 +826,15 @@ impl<'t> Lower<'t> {
                 let merged = self.merged(decl, of, old[0], new[0], tell);
                 let zero = self.int(0);
                 let good = self.act(Op::LtI, Raw::Bool, &[merged.twice, zero]);
-                let (yes, no) = (self.block(), self.block());
+                let (yes, no, bad) = (self.block(), self.block(), self.block());
                 self.end(End::If {
                     test: good,
                     yes,
                     no,
                 });
                 self.begin(no);
-                let why = self.twice(of, merged.twice);
-                self.fetch_failed(decl, scope, why);
+                twice = Some((bad, self.twice(of, merged.twice)));
+                self.jump(bad);
                 self.begin(yes);
                 for on in ons {
                     self.tell_changes(decl, on, merged.changes);
@@ -742,25 +842,13 @@ impl<'t> Lower<'t> {
                 vec![merged.all]
             }
             _ => {
-                let new = self.adapt(new, &ty, &kept);
+                let new = self.adapt(new, ty, &kept);
                 self.merge(decl, &kept, &old, &new).1
             }
         };
         self.write_state(&value, scope, new.clone());
         self.write_error(decl, scope, None);
-        let new = if kept == ty {
-            new
-        } else {
-            let (there, missing) = (self.block(), self.block());
-            let inner = self.is_there(&new, &kept, there, missing);
-            self.begin(missing);
-            self.stop("A value that was there is `nil`");
-            self.begin(there);
-            self.inside(new, &kept, &ty, inner)
-        };
-        let result = self.f.result.clone();
-        let slots = self.adapt(new, &ty, &result);
-        self.give(slots);
+        (new, twice)
     }
 
     fn fetch_failed(&mut self, decl: Id, scope: Option<Slot>, why: Vec<Slot>) {
@@ -1198,7 +1286,7 @@ impl<'t> Lower<'t> {
 /// Every `saved` whose loss somebody would notice, with its type. A source is one when the app has a field of its own in it: the rest
 /// of it is fetched again.
 pub(crate) fn saved(app: &App) -> Vec<SavedType> {
-    let mut lower = Lower::of(app, &|_, _| true);
+    let mut lower = Lower::of(app, &|_, _| true, None);
     let mut all = vec![];
     for (id, decl) in app.decls.iter().enumerate() {
         let (now, source) = match &decl.kind {

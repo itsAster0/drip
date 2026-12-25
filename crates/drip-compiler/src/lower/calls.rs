@@ -345,6 +345,7 @@ impl<'t> Lower<'t> {
                 vec![]
             }
             ("date", _) => self.call_language("date_in", &[], slots, result),
+            ("time_of_day", _) => self.call_language("time_of_day_in", &[], slots, result),
             ("show", _) => self.call_language("time_text", &[], slots, result),
             ("with", _) => self.call_language("time_with", &[], slots, result),
             ("language_all", _) => vec![self.languages()],

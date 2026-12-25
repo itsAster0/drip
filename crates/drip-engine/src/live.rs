@@ -201,6 +201,8 @@ struct Task {
     job: Job,
     /// It began because of an `after`, so what it changes starts none.
     quiet: bool,
+    /// The scope and fetch of the source that it fetches, also as a part. What it sets came from the server, and not from the user.
+    fetches: Option<(u64, u32)>,
     wait: Wait,
     notes: Last,
     /// The scopes that its functions are inside of, as of its last pause.
@@ -405,10 +407,10 @@ impl Engine for Here<'_> {
                     task: task.number,
                     part: task.part,
                 };
-                store.touch(cell, (task.job != Job::Source).then_some(by));
+                store.touch(cell, task.fetches.is_none().then_some(by));
             }
             if let Some(sources) = &mut self.sources {
-                sources.touch(cell);
+                sources.touch(cell, task.fetches);
             }
         }
     }
@@ -944,6 +946,13 @@ impl<I: Interpreter> Live<I> {
         self.versions.iter().map(|v| v.number)
     }
 
+    /// How many old values it keeps, which something can still go back to.
+    pub fn notes_held(&self) -> usize {
+        let mut all = 0;
+        self.notes.each(&mut |_, _| all += 1);
+        all
+    }
+
     /// The tasks that wait and the version of each, in the order in which they began to wait.
     pub fn tasks(&self) -> impl Iterator<Item = (u64, u64)> {
         self.tasks.iter().map(|t| (t.number, t.version))
@@ -1040,6 +1049,7 @@ impl<I: Interpreter> Live<I> {
             part: 0,
             job,
             quiet: false,
+            fetches: (job == Job::Source).then_some((scope, start)),
             wait: Wait::Go,
             notes: Last::NONE,
             inside: Vec::new(),
@@ -1218,7 +1228,7 @@ impl<I: Interpreter> Live<I> {
             if let Some(store) = store {
                 store.touch(cell, None);
             }
-            sources.touch(cell);
+            sources.touch(cell, None);
         });
         if let Some(store) = store {
             let number = task.number;
@@ -1239,6 +1249,7 @@ impl<I: Interpreter> Live<I> {
             let mut part = self.task(Job::Part, version, task.scope, 0);
             self.vm.begin_part(part.number, task.number, place);
             part.quiet = task.quiet;
+            part.fetches = task.fetches;
             part.set_off = task.set_off;
             part.screen = task.screen;
             part.inside = self.vm.inside(part.number);

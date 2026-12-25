@@ -11,11 +11,14 @@ use crate::run::{checked, main_of};
 use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::native::phones;
 use drip_compiler::typed::{App, From, Id};
-use drip_compiler::{Spot, build_for, saved, show_place};
+use drip_compiler::{ORIGINAL, Spot, build_for, saved, show_place};
 use drip_engine::live::own_effects;
-use drip_engine::release::{Key, Kind, Lack, List, Name, file_path, lacks, list_path, sha256};
+use drip_engine::release::{
+    Key, Kind, Lack, List, Name, Weight, file_path, lacks, list_path, sha256,
+};
 use drip_release::{
-    Build, Keys, Made, Manifest, Release, Way, covers, gone, line_for, lost, plan, stays, swapped,
+    About, Build, Keys, Made, Manifest, Release, Way, covers, gone, line_for, lost, plan, stays,
+    swapped,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -33,14 +36,48 @@ pub fn keys(file: &str) -> bool {
     say(Keys::new(folder_of(file)).make_missing().map_err(one))
 }
 
-/// `tries` only says what would happen.
-pub fn release(file: &str, manifest: &str, second: Option<&String>, tries: bool) -> bool {
-    say(make(
-        file,
-        Path::new(manifest),
-        second.map(Path::new),
-        tries,
-    ))
+/// What follows `drip release`. `None` when it isn't as the help says. Two of its flags have a value, unlike those of all other commands.
+pub fn command(args: &[String]) -> Option<bool> {
+    let (mut tries, mut about, mut files) = (false, About::default(), vec![]);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let (lang, note) = match arg.as_str() {
+            "--try" => {
+                tries = true;
+                continue;
+            }
+            "--weight" => {
+                about.weight = match args.next()?.as_str() {
+                    "usual" => Weight::Usual,
+                    "important" => Weight::Important,
+                    "urgent" => Weight::Urgent,
+                    other => {
+                        let why =
+                            format!("A weight is `usual`, `important` or `urgent`, not `{other}`");
+                        return Some(say(Err(one(why))));
+                    }
+                };
+                continue;
+            }
+            "--note" => (ORIGINAL.to_string(), args.next()?),
+            "--note-in" => (args.next()?.clone(), args.next()?),
+            flag if flag.starts_with('-') => return None,
+            _ => {
+                files.push(arg);
+                continue;
+            }
+        };
+        if about.notes.contains_key(&lang) {
+            return Some(say(Err(one(format!("There are two notes for `{lang}`")))));
+        }
+        about.notes.insert(lang, note.clone());
+    }
+    let (file, manifest, second) = match files[..] {
+        [file, manifest] => (file, manifest, None),
+        [file, manifest, second] => (file, manifest, Some(Path::new(second))),
+        _ => return None,
+    };
+    Some(say(make(file, Path::new(manifest), second, tries, &about)))
 }
 
 pub fn say(result: Result<String>) -> bool {
@@ -61,11 +98,25 @@ pub fn folder_of(file: &str) -> &Path {
     Path::new(file).parent().unwrap_or(Path::new(""))
 }
 
-fn make(file: &str, manifest_path: &Path, second: Option<&Path>, tries: bool) -> Result<String> {
+fn make(
+    file: &str,
+    manifest_path: &Path,
+    second: Option<&Path>,
+    tries: bool,
+    about: &About,
+) -> Result<String> {
     let (apps, problems) = load(&[&file.to_string()]);
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Err(problems);
     };
+    let mut known = vec![ORIGINAL];
+    known.extend(app.texts.iter().map(|it| it.name.as_str()));
+    if let Some(lang) = about.notes.keys().find(|it| !known.contains(&it.as_str())) {
+        let known = known.join(", ");
+        return Err(one(format!(
+            "The app has no language `{lang}`, only {known}"
+        )));
+    }
     // It has shown the mistakes.
     let mut typed = checked(app).ok_or(vec![])?;
     typed.asks_user = needs::asked(app, &typed)?;
@@ -103,8 +154,11 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, tries: bool) ->
     add_saved(&mut in_source, &typed, &all_saved);
     let there = in_source.saved.keys().cloned().chain(all_sources(&typed));
     let gone = gone(&there.collect(), old(), &kept.gone);
-    let plan = plan(&kept.builds, &now, &kept.sent, time, |can, who| {
-        let (mut made, _) = scripts.compile(can, who)?;
+    let plan = plan(&kept.builds, &now, &kept.sent, time, about, |can, who| {
+        let mut made = match scripts.take_cached(can) {
+            Some(made) => made,
+            None => scripts.compile(can, who)?.0,
+        };
         // It has those already that it reads under a new name itself.
         made.list.gone.extend(gone.iter().cloned());
         Ok(made)
@@ -239,6 +293,8 @@ struct Scripts<'a> {
     native: BTreeMap<String, Name>,
     /// Which line each instruction comes from, for each module that was made.
     lines: RefCell<BTreeMap<Name, Vec<u8>>>,
+    /// Cached compilation from `permissions()`, keyed by capability `short_name()`, so `plan()` doesn't compile the same build twice.
+    cached: RefCell<Option<(String, Made)>>,
 }
 
 /// Something in the scripts that needs a permission.
@@ -268,6 +324,7 @@ impl<'a> Scripts<'a> {
             brought: BTreeSet::new(),
             native: BTreeMap::from([("engine".into(), engine)]),
             lines: RefCell::default(),
+            cached: RefCell::default(),
         };
         let mut problems = vec![];
         for (file, native) in &code.folders {
@@ -476,10 +533,24 @@ impl<'a> Scripts<'a> {
         format!("{}\n  Fix: {fix}", shown.trim_end())
     }
 
+    /// Reuses the module compiled during `permissions()` when `can` has the same capabilities.
+    fn take_cached(&self, can: &List) -> Option<Made> {
+        let mut cached = self.cached.borrow_mut();
+        if cached
+            .as_ref()
+            .is_some_and(|(key, _)| *key == can.short_name())
+        {
+            cached.take().map(|(_, made)| made)
+        } else {
+            None
+        }
+    }
+
     /// Compares what the scripts need with the finished manifest. One that is missing stops everything, and one too many is a
     /// warning.
     fn permissions(&self, now: &List, manifest: &Manifest) -> Result<String> {
-        let (_, needs) = self.compile(now, "the new build").map_err(one)?;
+        let (made, needs) = self.compile(now, "the new build").map_err(one)?;
+        *self.cached.borrow_mut() = Some((now.short_name(), made));
         let mut missing: BTreeMap<&str, String> = BTreeMap::new();
         for need in &needs {
             let (name, permission) = (&need.name, &*need.permission);
@@ -616,28 +687,37 @@ impl Kept {
     /// nothing.
     fn moved(&self) -> BTreeMap<String, BTreeMap<String, u64>> {
         let mut all = BTreeMap::<String, BTreeMap<String, u64>>::new();
+        // A build list and its matching sent list reference the same module hash; decode and check each once.
+        let mut seen: HashMap<Name, Vec<(String, String)>> = HashMap::new();
         let builds = self.builds.iter().map(|build| &build.app.list);
         for list in builds.chain(&self.sent) {
             for file in &list.files {
-                let read = |of| fs::read(self.folder.join(of).join(file_path(file.name)));
-                let bytes = read("server").or_else(|_| read("app"));
-                let module = bytes.ok().and_then(|it| check(decode(&it).ok()?).ok());
-                let Some(module) = module else {
-                    continue;
-                };
-                for (at, state) in module.states.iter().enumerate() {
-                    if state.saved.is_none() {
-                        continue;
+                let pairs = seen.entry(file.name).or_insert_with(|| {
+                    let read = |of| fs::read(self.folder.join(of).join(file_path(file.name)));
+                    let bytes = read("server").or_else(|_| read("app"));
+                    let Some(module) = bytes.ok().and_then(|it| check(decode(&it).ok()?).ok())
+                    else {
+                        return vec![];
+                    };
+                    let mut pairs = vec![];
+                    for (at, state) in module.states.iter().enumerate() {
+                        if state.saved.is_none() {
+                            continue;
+                        }
+                        let mut names = names_in(&module, at).into_iter();
+                        let new = names.next().expect("it has a name now");
+                        let from = module.starts_with(at).into_iter();
+                        let from = from.map(|old| names_in(&module, old).swap_remove(0));
+                        for old in from.chain(names) {
+                            pairs.push((old, new.clone()));
+                        }
                     }
-                    let mut names = names_in(&module, at).into_iter();
-                    let new = names.next().expect("it has a name now");
-                    let from = module.starts_with(at).into_iter();
-                    let from = from.map(|old| names_in(&module, old).swap_remove(0));
-                    for old in from.chain(names) {
-                        let since = all.entry(old).or_default().entry(new.clone());
-                        let since = since.or_insert(list.number);
-                        *since = list.number.min(*since);
-                    }
+                    pairs
+                });
+                for (old, new) in pairs {
+                    let since = all.entry(old.clone()).or_default().entry(new.clone());
+                    let since = since.or_insert(list.number);
+                    *since = list.number.min(*since);
                 }
             }
         }

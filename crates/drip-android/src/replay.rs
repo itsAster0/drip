@@ -421,8 +421,14 @@ impl Recorder {
                 self.timed("edit");
                 return None;
             }
-            News::Trouble(_) | News::Drawn => return None,
+            News::Trouble(_) | News::Drawn | News::Returns => return None,
         })
+    }
+
+    /// The engine ends for the next release, and so does this recording.
+    pub fn restart(&mut self) {
+        self.moved();
+        self.timed("restart");
     }
 
     /// Something else than an event of the renderer: news, or only time.

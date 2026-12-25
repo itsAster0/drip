@@ -14,7 +14,7 @@ pub(crate) enum PartMut<'t> {
 
 /// Both versions differ only in `mut`.
 macro_rules! walk {
-    ($part:ident, $in_expr:ident, $in_block:ident, $in_look:ident, $in_handler:ident $(, $m:tt)?) => {
+    ($part:ident, $in_expr:ident, $in_block:ident, $in_statement:ident, $in_look:ident, $in_handler:ident $(, $m:tt)?) => {
         /// What is right inside a value.
         pub(crate) fn $in_expr<'t>(value: &'t $($m)? Expr, f: &mut dyn FnMut($part<'t>)) {
             match &$($m)? value.kind {
@@ -162,71 +162,77 @@ macro_rules! walk {
         /// What is right inside a block.
         pub(crate) fn $in_block<'t>(block: &'t $($m)? Block, f: &mut dyn FnMut($part<'t>)) {
             for statement in &$($m)? block.statements {
-                match &$($m)? statement.kind {
-                    StmtKind::Let { value, handler, .. } | StmtKind::Expr { value, handler } => {
-                        f($part::Expr(value));
-                        $in_handler(handler, f);
-                    }
-                    StmtKind::Together { calls, handler, .. } => {
-                        for call in calls {
-                            f($part::Expr(call));
-                        }
-                        if let HandlerKind::Block { body, .. } = &$($m)? handler.kind {
-                            f($part::Block(body));
-                        }
-                    }
-                    StmtKind::State { value, restart, .. } => {
-                        f($part::Expr(value));
-                        if let Some(restart) = restart {
-                            f($part::Expr(restart));
-                        }
-                    }
-                    StmtKind::Source { fetch, fresh_for, keep_for, .. } => {
-                        f($part::Expr(fetch));
-                        for age in [fresh_for, keep_for].into_iter().flatten() {
-                            f($part::Expr(age));
-                        }
-                    }
-                    StmtKind::On { event, body, .. } => {
-                        if let Event::Value(value) = event {
-                            f($part::Expr(value));
-                        }
-                        f($part::Block(body));
-                    }
-                    StmtKind::Look(look) => $in_look(&$($m)? look.entries, f),
-                    StmtKind::Set { to, value, handler, .. } => {
-                        f($part::Expr(to));
-                        f($part::Expr(value));
-                        $in_handler(handler, f);
-                    }
-                    StmtKind::Return(value) => {
-                        if let Some(value) = value {
-                            f($part::Expr(value));
-                        }
-                    }
-                    StmtKind::Break | StmtKind::Continue => {}
-                    StmtKind::For { over, body, .. } => {
-                        f($part::Expr(over));
-                        f($part::Block(body));
-                    }
-                    StmtKind::While { condition, body } => {
-                        f($part::Expr(condition));
-                        f($part::Block(body));
-                    }
-                }
+                $in_statement(statement, f);
             }
             if let Some(value) = &$($m)? block.value {
                 f($part::Expr(value));
             }
         }
+
+        /// What is right inside a statement.
+        pub(crate) fn $in_statement<'t>(statement: &'t $($m)? Stmt, f: &mut dyn FnMut($part<'t>)) {
+            match &$($m)? statement.kind {
+                StmtKind::Let { value, handler, .. } | StmtKind::Expr { value, handler } => {
+                    f($part::Expr(value));
+                    $in_handler(handler, f);
+                }
+                StmtKind::Together { calls, handler, .. } => {
+                    for call in calls {
+                        f($part::Expr(call));
+                    }
+                    if let HandlerKind::Block { body, .. } = &$($m)? handler.kind {
+                        f($part::Block(body));
+                    }
+                }
+                StmtKind::State { value, restart, .. } => {
+                    f($part::Expr(value));
+                    if let Some(restart) = restart {
+                        f($part::Expr(restart));
+                    }
+                }
+                StmtKind::Source { fetch, fresh_for, keep_for, .. } => {
+                    f($part::Expr(fetch));
+                    for age in [fresh_for, keep_for].into_iter().flatten() {
+                        f($part::Expr(age));
+                    }
+                }
+                StmtKind::On { event, body, .. } => {
+                    if let Event::Value(value) = event {
+                        f($part::Expr(value));
+                    }
+                    f($part::Block(body));
+                }
+                StmtKind::Look(look) => $in_look(&$($m)? look.entries, f),
+                StmtKind::Set { to, value, handler, .. } => {
+                    f($part::Expr(to));
+                    f($part::Expr(value));
+                    $in_handler(handler, f);
+                }
+                StmtKind::Return(value) => {
+                    if let Some(value) = value {
+                        f($part::Expr(value));
+                    }
+                }
+                StmtKind::Break | StmtKind::Continue => {}
+                StmtKind::For { over, body, .. } => {
+                    f($part::Expr(over));
+                    f($part::Block(body));
+                }
+                StmtKind::While { condition, body } => {
+                    f($part::Expr(condition));
+                    f($part::Block(body));
+                }
+            }
+        }
     };
 }
 
-walk!(Part, in_expr, in_block, in_look, in_handler);
+walk!(Part, in_expr, in_block, in_statement, in_look, in_handler);
 walk!(
     PartMut,
     in_expr_mut,
     in_block_mut,
+    in_statement_mut,
     in_look_mut,
     in_handler_mut,
     mut

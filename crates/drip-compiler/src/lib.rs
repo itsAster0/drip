@@ -46,7 +46,7 @@ pub use memo::{read_once, rest};
 pub use outline::{Outline, outline};
 pub use rename::{Renamed, Renames};
 pub use show::{Half, Looked, Why, duration, quoted};
-pub use texts::{IN_TEXTS, Missing, Texts, missing, translate, untranslated};
+pub use texts::{IN_TEXTS, Missing, ORIGINAL, Texts, missing, translate, untranslated};
 pub use uses::{ignored, warnings};
 
 /// The effect by which a function that was built to run tells what it gave.
@@ -77,6 +77,15 @@ pub struct Read {
 pub fn read(source: &str) -> Read {
     let (file, errors, _) = read::read(source, false);
     Read { file, errors }
+}
+
+/// Whether the language itself brings this effect, as it does `Bugs`.
+pub fn brings_effect(name: &str) -> bool {
+    let language = read_once(check::LANGUAGE);
+    let mut items = language.file.items.iter();
+    items.any(|item| {
+        item.public && matches!(&item.kind, tree::ItemKind::Effect(it) if it.name.text == name)
+    })
 }
 
 /// Reads a piece of code from a document, where statements can stand beside functions and types.

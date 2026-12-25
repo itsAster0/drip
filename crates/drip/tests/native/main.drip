@@ -69,6 +69,9 @@ fn values() {
   same("way", show_way(there), "nothing one true false")
   let some = All.shapes([.Named("x", 1), .Empty])
   same("shapes", some.map(show).join(", "), "named x 1, empty")
+  let slots = all.Slots { kind: .Slots(all.Long { value: 7 }), int: 8 }
+  let other = All.slots(slots) else { return wrong.push("slots") }
+  if let .Slots(long) = other.kind { same("slots", "{long.value} {other.int}", "7 8") } else { wrong.push("slots gave another case") }
   let many: all.Wide = .Many(1, 2, 3, 4, 5, 6, 7.5, "eight")
   for wide in [all.Wide.None, many, all.Wide.Again(many)] {
     let back = All.wide(wide) else { return wrong.push("wide") }
@@ -143,7 +146,9 @@ fn everything() {
   step = "the log"
   All.told("hello")
   log("in {step}")
+  let began = Clock.now()
   span("the wait") { wait(50ms) }
+  if Clock.now() - began < 50ms { wrong.push("the wait was too short") }
   same("log", All.log().join(", "), "open door, close door, open window, close window, cancel, told hello")
   same("heard", heard.join(", "), "empty, round 2.5, named a 7, both b 3 6, tagged one true, hello, done")
   over = true

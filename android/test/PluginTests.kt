@@ -34,6 +34,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 import plugin.background_android.Plans
@@ -47,7 +48,20 @@ import plugin.downloads_android.fileName
 import plugin.http.Page
 import plugin.http.PageKind
 import plugin.http_android.HttpAnswer
+import plugin.http_android.LinesAnswer
 import plugin.http_android.PicturesAnswer
+import plugin.lines.Line
+import plugin.stand_in.Vtop
+import plugin.table.Ask
+import plugin.table.Cell
+import plugin.table.CellKind
+import plugin.table.Column
+import plugin.table.Does
+import plugin.table.Kind as Holds
+import plugin.table.Plan
+import plugin.table.Step
+import plugin.table_android.Store
+import plugin.table_android.TableAnswer
 
 /** Asks a plugin without a script, as the engine does. */
 private class Script(world: World, private val effect: String = "test") : Outlet {
@@ -63,16 +77,17 @@ private class Script(world: World, private val effect: String = "test") : Outlet
     override fun happened(event: String, inputs: List<Any?>) = Unit
     override fun trouble(why: String) = answers.put("trouble: $why")
 
-    fun <T> begin(kind: Kind<T>, run: (Tries<T>) -> Unit): Long {
+    /** With [stays] it is an effect with a block: what it opened stays open after the answer, until it's cancelled. */
+    fun <T> begin(kind: Kind<T>, stays: Boolean = false, run: (Tries<T>) -> Unit): Long {
         app.begins(++calls)
-        run(Tries(calls, app, effect, false, kind))
+        run(Tries(calls, app, effect, stays, kind))
         return calls
     }
 
     fun next(milliseconds: Long = 5000) = answers.poll(milliseconds, TimeUnit.MILLISECONDS)
 
     fun <T> ask(kind: Kind<T>, run: (Tries<T>) -> Unit): String? {
-        begin(kind, run)
+        begin(kind, run = run)
         return next()
     }
 }
@@ -193,8 +208,142 @@ private fun World.follows(link: String) {
     runner.waitForIdleSync()
 }
 
+private val key = Column("id", Holds.Whole, null)
+private val name = Column("name", Holds.Words, null)
+private val old = Plan("Course", "id", listOf(key, name))
+private val new = Plan("Course", "id", listOf(key, name, Column("credits", Holds.Number, Cell.Number(1.5)), Column("room", Holds.Parts, Cell.Nothing)))
+private val all = Ask(listOf("id", "name"), emptyList(), "id", false, 0)
+
+private fun row(id: Long, name: String) = Does.Put(listOf(Cell.Whole(id), Cell.Words(name)))
+private fun Store.write(plan: Plan, vararg does: Does) = write(listOf(plan), does.map { Step(0, it) })
+private fun Store.names(plan: Plan = old) = read(plan, all).map { (it[1] as Cell.Words).value }
+
+/** An empty folder for the files of a test. */
+private fun World.files(name: String) = File(activity.cacheDir, name).apply {
+    deleteRecursively()
+    mkdirs()
+}
+
+/** What a call says that has to go wrong. */
+private fun wrong(run: () -> Unit): String = try {
+    run()
+    "nothing went wrong"
+} catch (error: Exception) {
+    error.message ?: error.javaClass.simpleName
+}
+
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
 val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "table_android gives a table to a new release, and an older one finds what it had" to {
+        val file = File(files("tables"), "table.db")
+        var store = Store(file)
+        fun again() = store.close().also { store = Store(file) }
+        store.write(old, row(2, "it's \"b\""), row(1, "a\u0000 👍"))
+        same(listOf("a\u0000 👍", "it's \"b\""), store.names())
+        again()
+        val room = Cell.Parts(listOf(Cell.Whole(Long.MAX_VALUE), Cell.Number(2.0), Cell.Nothing, Cell.Words("\"\n"), Cell.Parts(emptyList())))
+        val full = listOf(Cell.Whole(3), Cell.Words(""), Cell.Number(Double.NaN), room)
+        store.write(new, Does.Put(full))
+        val everything = Ask(new.columns.map { it.name }, emptyList(), "id", false, 0)
+        same(listOf(listOf(Cell.Whole(1), Cell.Words("a\u0000 👍"), Cell.Number(1.5), Cell.Nothing), listOf(Cell.Whole(2), Cell.Words("it's \"b\""), Cell.Number(1.5), Cell.Nothing), full), store.read(new, everything))
+        // The older release comes back, and changes only what it knows.
+        again()
+        store.write(old, row(3, "c"))
+        again()
+        same(listOf(full[0], Cell.Words("c"), full[2], full[3]), store.read(new, everything).last())
+        // What can't be done leaves everything as it was, also in the other table.
+        val marks = Plan("Mark", "id", listOf(key))
+        val worse = Plan("Course", "id", listOf(key, Column("name", Holds.Whole, null)))
+        same("`name` of `Course` was something else before. Give the new one another name", wrong { store.write(listOf(marks, worse), listOf(Step(0, Does.Put(listOf(Cell.Whole(1)))))) })
+        same("rows of `Course` have no `hall`, so it needs a default", wrong { store.names(Plan("Course", "id", old.columns + Column("hall", Holds.Words, null))) })
+        same(emptyList<Any>(), store.read(marks, all.copy(columns = listOf("id"))))
+        same(3, store.names().size)
+        store.close()
+    },
+
+    "table_android, stopped at any point, holds each write or nothing of it" to {
+        val folder = files("stops")
+        val store = Store(File(folder, "table.db"))
+        val log = File(folder, "table.db-wal")
+        val marks = Plan("Mark", "id", listOf(key, name))
+        // Each writes the same text into two tables. From the fifth on, there are more columns.
+        val ends = (1..9).map { at ->
+            val course = if (at < 5) row(1, "$at") else Does.Put(listOf(Cell.Whole(1), Cell.Words("$at"), Cell.Number(2.0), Cell.Nothing))
+            val more = (10L..10L + 20 * at).map { Step(1, row(it, "x".repeat(50))) }
+            store.write(listOf(if (at < 5) old else new, marks), listOf(Step(0, course), Step(1, row(1, "$at"))) + more)
+            log.length()
+        }
+        check(ends.zipWithNext().all { (a, b) -> a < b }) { "SQLite began its file anew: $ends" }
+        val data = File(folder, "table.db").readBytes()
+        val written = log.readBytes()
+        val copy = files("stopped")
+        var count = 0
+        fun after(data: ByteArray, log: ByteArray): String {
+            copy.listFiles()!!.forEach { it.delete() }
+            File(copy, "table.db").writeBytes(data)
+            File(copy, "table.db-wal").writeBytes(log)
+            val stopped = Store(File(copy, "table.db"))
+            val course = stopped.names().singleOrNull() ?: "0"
+            val mark = stopped.names(marks).firstOrNull() ?: "0"
+            stopped.close()
+            count++
+            same(course, mark, "the two tables")
+            return course
+        }
+        // The phone went off while it wrote, after any number of bytes.
+        for (cut in (0..written.size step 1999) + ends.flatMap { listOf(it.toInt() - 1, it.toInt()) }) {
+            same("${ends.count { it <= cut }}", after(data, written.copyOf(cut)), "after $cut bytes")
+        }
+        // Something else stands where the rest should be.
+        for (at in listOf(ends[7].toInt() + 40, ends[8].toInt() - 5)) {
+            same("8", after(data, written.clone().also { it[at] = (it[at] + 1).toByte() }), "with another byte at $at")
+        }
+        same("9", after(data, written + ByteArray(5000) { 7 }), "with more behind it")
+        // SQLite moves all of it into the first file, and stops on the way.
+        store.close()
+        val moved = File(folder, "table.db").readBytes()
+        for (cut in 0..moved.size step 2999) same("9", after(moved.copyOf(cut) + data.drop(cut), written), "after $cut bytes were moved")
+        same("9", after(moved, ByteArray(0)), "after all of it")
+        android.util.Log.i("drip", "table_android was stopped $count times")
+    },
+
+    "table_android says when there is no space, and keeps a damaged file" to {
+        val folder = files("damaged")
+        val file = File(folder, "table.db")
+        val store = Store(file)
+        store.write(old, row(1, "a"))
+        val pages = store.database().run {
+            beginTransaction()
+            try {
+                rawQuery("PRAGMA synchronous", null).use { it.moveToFirst(); same(2, it.getInt(0), "FULL") }
+                rawQuery("PRAGMA page_count", null).use { it.moveToFirst(); it.getInt(0) }.also { most -> rawQuery("PRAGMA max_page_count = ${most + 2}", null).use { it.moveToFirst() } }
+            } finally {
+                endTransaction()
+            }
+        }
+        val large = "y".repeat(5000)
+        val said = wrong { store.write(old, row(1, "b"), *Array(50) { row(it + 2L, large) }) }
+        check("SQLITE_FULL" in said) { "$said after $pages pages" }
+        same(listOf("a"), store.names())
+        store.close()
+        file.writeBytes(ByteArray(20_000) { 5 })
+        same("SQLiteDatabaseCorruptException", wrong { store.names() })
+        same(emptyList<String>(), store.names())
+        check(File(folder, "table.db-damaged").length() == 20_000L) { "the damaged file is gone" }
+        store.write(old, row(1, "c"))
+        same(listOf("c"), store.names())
+        store.close()
+    },
+
+    "table_android writes in the order of the calls" to {
+        val script = Script(this)
+        val table = TableAnswer(script.app)
+        val plan = Plan("Order", "id", listOf(key, name))
+        repeat(200) { at -> script.begin(Kinds.nil) { table.write(it, listOf(plan), listOf(Step(0, row(1, "$at")))) } }
+        repeat(200) { same("", script.next()) }
+        same("[[Record(fields=[3, 0, 0.0, 199, []])]]", script.ask(Kinds.list(Kinds.list(CellKind))) { table.read(it, plan, all.copy(columns = listOf("name"))) })
+    },
+
     "http_android asks a server, and says what became of it" to {
         val script = Script(this)
         val http = HttpAnswer(script.app)
@@ -331,6 +480,119 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         script.app.cancelled(call)
         until("the end of the connection") { Web.left.isNotEmpty() }
         same(null, script.next(200), "an answer after the cancel")
+    },
+
+    "http_android stays connected, and leaves no message out" to {
+        val script = Script(this)
+        val lines = LinesAnswer(script.app)
+        val sends = LinkedBlockingQueue<String>()
+        val stream = listOf("Content-Type: text/event-stream; charset=utf-8")
+        val sent = AtomicInteger()
+        Web.answer = { asked ->
+            when (asked.path) {
+                "/page" -> Reply(200, "data: no\n\n".toByteArray())
+                "/none" -> Reply(401)
+                else -> Reply(200, headers = stream) { out ->
+                    // An empty text hangs up.
+                    generateSequence { sends.take() }.takeWhile { it.isNotEmpty() }.forEach {
+                        out.write(it.toByteArray())
+                        out.flush()
+                        sent.addAndGet(it.length)
+                    }
+                }
+            }
+        }
+        fun open(path: String) = script.begin(Kinds.nil, stays = true) { lines.open(it, "https://a.example.com$path", "") }
+        fun next(line: Long) = script.begin(Kinds.list(Kinds.text)) { lines.next(it, Line(line)) }
+        open("/page")
+        same("failed 4 The server sends no messages here", script.next())
+        open("/none")
+        same("failed 4 The server doesn't connect (401)", script.next())
+        Web.online = false
+        try {
+            open("/events")
+            same("failed 0", script.next(), "offline")
+        } finally {
+            Web.online = true
+        }
+
+        val line = open("/events")
+        same("", script.next())
+        next(line)
+        same(null, script.next(200), "before the first message")
+        sends += ": still here\n\ndata: Grö"
+        same(null, script.next(200), "half of a message")
+        sends += "ße\r\ndata:two\r\nid: 7\r\n\r\n"
+        same("[Größe\ntwo]", script.next())
+        // Those that come while nobody asks wait, in their order.
+        sends += "data: a\n\ndata: b\n\n"
+        sends += "data\n\ndata: c\n\n"
+        until("the messages") { sends.isEmpty() }
+        SystemClock.sleep(200)
+        next(line)
+        same("[a, b, , c]", script.next())
+
+        // Far more than may wait. The server can't go on before the script has asked for some.
+        val long = "x".repeat(100_000)
+        val before = sent.get()
+        repeat(200) { sends += "data: $it $long\n\n" }
+        SystemClock.sleep(1500)
+        val held = sent.get() - before
+        check(held < 10_000_000) { "it took $held" }
+        val got = ArrayList<String>()
+        while (got.size < 200) {
+            next(line)
+            got += script.next()!!.removeSurrounding("[", "]").split(", ").map { it.substringBefore(' ') }
+        }
+        same((0 until 200).map { "$it" }, got)
+
+        // What came before the end is still given.
+        sends += "data: last\n\n"
+        sends += ""
+        SystemClock.sleep(300)
+        next(line)
+        same("[last]", script.next())
+        next(line)
+        same("failed 4 The connection broke off", script.next())
+        script.app.cancelled(line)
+
+        // Empty messages take room as well.
+        val empty = open("/events")
+        same("", script.next())
+        val start = sent.get()
+        val many = "data\n\n".repeat(20_000)
+        repeat(170) { sends += many }
+        // Until the server waits, or has sent all of it.
+        var took = -1
+        while (sent.get() - start != took) {
+            took = sent.get() - start
+            SystemClock.sleep(1000)
+        }
+        check(took < 10_000_000) { "it took $took of empty messages" }
+        script.app.cancelled(empty)
+        sends.clear()
+
+        // One that nobody needs any more hangs up, and the server notices.
+        val other = open("/events")
+        same("", script.next())
+        val waits = next(other)
+        script.app.cancelled(waits)
+        script.app.cancelled(other)
+        val gone = sent.get()
+        repeat(100) { sends += "data: late $long\n\n" }
+        SystemClock.sleep(500)
+        check(sent.get() - gone < 5_000_000) { "the server still sends" }
+        same(null, script.next(100), "a message after the end")
+        next(other)
+        same("failed 0", script.next(), "of one that is closed")
+        sends.clear()
+
+        val much = open("/events")
+        same("", script.next())
+        next(much)
+        repeat(11) { sends += (if (it == 0) "data: " else "") + long }
+        same("failed 4 A message is too long", script.next())
+        script.app.cancelled(much)
     },
 
     "http_android keeps a picture for a day, and an old one is better than none" to {
@@ -504,6 +766,31 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("done stubborn slow")
         android.os.SystemClock.sleep(4000)
         same(true, main { renderer.view.words() }.contains("done stubborn slow"), "it ran once")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "notes: one written without a signal arrives while the app is closed" to {
+        Vtop.online = false
+        write("Read chapter 3", "A note")
+        press("Save")
+        shows("1 not sent yet")
+        until("the first try") { Vtop.tried.size == 1 }
+        until("the next one") { planned("SendNotes", "notes").isNotEmpty() }
+        // The job that failed has ended before Android begins it again.
+        android.os.SystemClock.sleep(1000)
+        restart {
+            Vtop.online = true
+            begins(planned("SendNotes", "notes").first())
+            until("the note") { Vtop.notes.toList() == listOf("Read chapter 3") }
+        }
+        until("nothing to send") { renderer.view.words().none { "not sent yet" in it } }
+        // The next one goes at once.
+        write("Bring a lens", "A note")
+        press("Save")
+        until("the second note") { Vtop.notes.toList() == listOf("Read chapter 3", "Bring a lens") }
+        until("nothing to send") { renderer.view.words().none { "not sent yet" in it } }
+        val tried = Vtop.tried.toList()
+        same(true, tried.size >= 3 && tried.dropLast(1).distinct().size == 1 && tried.distinct().size == 2, "the same id at each try: $tried")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 

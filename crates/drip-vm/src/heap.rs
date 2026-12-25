@@ -1379,7 +1379,7 @@ impl Heap {
     }
 
     fn count_copies(&mut self, items: usize) -> Result<(), Bug> {
-        self.copies = self.copies.checked_sub(items as u64).ok_or(Bug::Time)?;
+        self.copies = self.copies.checked_sub(items as u64).ok_or(Bug::Copies)?;
         Ok(())
     }
 

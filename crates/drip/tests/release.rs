@@ -300,6 +300,7 @@ fn each_build_gets_the_release_that_fits() {
         let (mut phone, runs) = project.phone(name, build);
         assert_eq!(runs, None);
         assert_eq!(project.look(&mut phone), Ok(Next::Ready));
+        drop(phone);
         let (mut phone, runs) = project.phone(name, build);
         phone.shown().unwrap();
         assert_eq!(project.look(&mut phone), Ok(Next::Nothing));
@@ -493,6 +494,11 @@ fn what_the_user_can_refuse_has_to_be_able_to_fail() {
 fn a_plugin_that_is_not_right_says_why() {
     let project = Project::new("plugin");
     project.with_camera();
+    // Nobody hears of it as long as the app doesn't use the plugin.
+    project.write("plugins/camera/plugin.drip", "permission: CAMERA\n");
+    let (good, said) = project.tried();
+    assert!(good, "{said}");
+    project.write("app.drip", SCANNER);
     let about = "plugins/camera/plugin.drip";
     project.write(about, &NEEDS_CAMERA.replace("Camera.scan", "Camera.scn"));
     let nothing =
@@ -554,7 +560,7 @@ fn the_plugin_that_was_picked_does_the_work() {
     );
     assert!(project.refused().contains("android.permission.NFC"));
 
-    // The one that wasn't picked does something else too, so its lines for `Http` are only idle.
+    // The one that wasn't picked does something else too that the app uses, so its lines for `Http` are only idle.
     project.write("plugins/clip.drip", "pub effect Clip { copy() -> nil }\n");
     project.write(
         "plugins/http_other/http_other.drip",
@@ -566,7 +572,7 @@ fn the_plugin_that_was_picked_does_the_work() {
     );
     project.write(
         "app.drip",
-        &format!("answer Http with http_android\n{SCRIPT}"),
+        &format!("use clip\nanswer Http with http_android\n{SCRIPT}"),
     );
     project.release();
     project.write(
@@ -783,6 +789,7 @@ fn a_lost_key_is_replaced_with_the_second_one() {
         let (mut phone, _) = project.phone("phone", 1);
         phone.shown().unwrap();
         assert_eq!(project.look(&mut phone), Ok(Next::Ready));
+        drop(phone);
         let runs = project.phone("phone", 1).1.unwrap();
         assert_eq!((runs.number, runs.key.turn), (number, 1));
     }
@@ -858,6 +865,26 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
         why.contains("saved app.weekly: it has another type, unlike in release 1"),
         "{why}"
     );
+}
+
+/// An app that doesn't use a plugin any more loses what the plugin kept, so somebody has to say that this is meant.
+#[test]
+fn what_an_unused_plugin_saved_does_not_go_in_silence() {
+    let project = Project::new("gone-plugin");
+    let does = format!("{HTTP_ANDROID}saved asked = 0\non App.active {{ asked += 1 }}\n");
+    project.write("plugins/http_android/http_android.drip", &does);
+    project.release();
+    project.write(
+        "app.drip",
+        "saved found = \"\"\nfn main() { found = \"a\" }\n",
+    );
+    let why = project.refused();
+    assert!(
+        why.starts_with("saved `http_android.asked` is gone") && why.matches("Fix").count() == 1,
+        "{why}"
+    );
+    project.write("release/gone", "http_android.asked\n");
+    project.release();
 }
 
 /// It's the same for what views and screens keep: by the names of the view and of the value, and by what tells two views apart.
@@ -1604,4 +1631,195 @@ fn the_finished_app_can_do_what_its_list_says() {
     let old = project.read("release/builds/1.list");
     std::fs::write(project.0.join("release/app/release.list"), old).unwrap();
     wrong("release/app: this isn't the list of build 2, the newest one");
+}
+
+#[test]
+fn weight_and_notes_through_cli_and_phone() {
+    let project = Project::new("weights");
+    let app = |label: &str| {
+        format!(
+            "use http\nneeds Http(\"a.com\")\nsaved found = \"\"\n\
+             screen Home() {{ text(tr(\"Hello\"))  text(\"{label}\") }}\n\
+             fn main() {{ open(Home()) }}\n"
+        )
+    };
+    project.write("app.drip", &app("v1"));
+    project.write("texts/hi.txt", "\"Hello\" = \"नमस्ते\"\n");
+    project.release();
+
+    // Try with weight and notes writes nothing and prints them.
+    project.write("app.drip", &app("v2"));
+    let before = project.files();
+    let (ok, said) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--try",
+        "--weight",
+        "urgent",
+        "--note",
+        "Security fix",
+        "--note-in",
+        "hi",
+        "सुरक्षा सुधार",
+    ]);
+    assert!(ok, "{said}");
+    assert_eq!(project.files(), before);
+    assert!(said.contains("Weight: Urgent"), "{said}");
+    assert!(said.contains("Note (en): Security fix"), "{said}");
+    assert!(said.contains("Note (hi): सुरक्षा सुधार"), "{said}");
+
+    // Bad flags / unknown language / 301 Hindi chars are refused cleanly.
+    let (ok, err) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--weight",
+        "huge",
+    ]);
+    assert!(!ok && err.contains("usual"), "{err}");
+    let (ok, err) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--note-in",
+        "fr",
+        "Bonjour",
+    ]);
+    assert!(!ok && err.contains("no language `fr`"), "{err}");
+    let long_hindi = "क".repeat(301);
+    let (ok, err) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--note-in",
+        "hi",
+        &long_hindi,
+    ]);
+    assert!(!ok && err.contains("301 characters"), "{err}");
+
+    // Real release 2 (Urgent) -> release 3 (Important) -> release 4 (Usual with newest note).
+    let (ok, said) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--weight",
+        "urgent",
+        "--note",
+        "Security fix",
+        "--note-in",
+        "hi",
+        "सुरक्षा सुधार",
+    ]);
+    assert!(ok, "{said}");
+    project.write("app.drip", &app("v3"));
+    let (ok, said) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--weight",
+        "important",
+        "--note",
+        "Better screen",
+    ]);
+    assert!(ok, "{said}");
+    project.write("app.drip", &app("v4"));
+    let (ok, said) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--note",
+        "Small fix",
+    ]);
+    assert!(ok, "{said}");
+
+    // A phone on build 1 (release 1) jumping directly to release 4 sees Urgent + newest note.
+    let (mut phone, running) = project.phone("p1", 1);
+    assert!(running.is_none());
+    assert_eq!(project.look(&mut phone), Ok(Next::Ready));
+    let ready = phone.ready().unwrap();
+    assert_eq!(ready.number, 4);
+    assert_eq!(ready.weight, drip_engine::release::Weight::Urgent);
+    assert_eq!(ready.notes.get("en").map(String::as_str), Some("Small fix"));
+    assert_eq!(ready.notes.get("hi"), None);
+    // Looking again while waiting still says Ready.
+    assert_eq!(project.look(&mut phone), Ok(Next::Ready));
+    assert_eq!(phone.ready(), Some(ready));
+}
+
+#[test]
+fn updates_effect_works_in_drip_test() {
+    let project = Project::new("script_updates");
+    let source = r#"
+state seen = ""
+
+fn refresh() {
+  let got = Updates.check()
+  seen = match got {
+    .Nothing => "nothing"
+    .Loading(done) => "loading {done}"
+    .Ready(.Urgent, note) => "urgent: {note}"
+    .Ready(.Important, note) => "important: {note}"
+    .Ready(.Usual, note) => "usual: {note}"
+    .Failed(why) => "failed: {why.message}"
+    _ => "other"
+  }
+}
+
+screen Home() {
+  column {
+    match Updates.state {
+      .Nothing => text("up to date")
+      .Loading(done) => text("downloading {round(done * 100)}%")
+      .Ready(.Urgent, note) => {
+        text("Required: {note}")
+        button("Update now") { Updates.restart() }
+      }
+      .Ready(.Important, note) => {
+        text("Ready: {note}")
+        button("Restart") { Updates.restart() }
+      }
+      .Ready(.Usual, _) => text("quiet")
+      .Failed(why) => text("error: {why.message}")
+      _ => { }
+    }
+    button("Check") { refresh() }
+  }
+}
+
+fn main() {
+  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true })
+  open(Home())
+}
+
+test "default check answers nothing and setup counts" {
+  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true })
+  check(calls(Updates.setup) == 1)
+  refresh()
+  check(seen == "nothing")
+}
+
+test "answered check and changed events drive the screen" {
+  answer(Updates.check, .Ready(.Important, "Fixes sign-in"))
+  open(Home())
+  check(shows("up to date"))
+  press("Check")
+  check(seen == "important: Fixes sign-in" && calls(Updates.check) == 1)
+  happen(Updates.changed, .Loading(0.5))
+  check(shows("downloading 50%"))
+  happen(Updates.changed, .Ready(.Urgent, "Security fix"))
+  check(shows("Required: Security fix"))
+  press("Update now")
+  check(calls(Updates.restart) == 1)
+  happen(Updates.changed, .Failed(.Offline))
+  check(shows("error: There is no connection"))
+}
+"#;
+    project.write("updates_app.drip", source);
+    let (ok, out) = project.drip(&["test", "updates_app.drip"]);
+    assert!(ok, "{out}");
+    let (ok, out) = project.drip(&["docs", "Updates"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("Updates.state"), "{out}");
+    assert!(out.contains("drip guide release"), "{out}");
 }

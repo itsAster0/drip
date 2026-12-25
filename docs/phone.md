@@ -4,8 +4,10 @@ Jobs at a moment, notifications, links to a place in the app and downloads that 
 [samples/phone/plugins](../samples/phone/plugins) and use the [public interface](native.md) alone, with what Android has itself and no library.
 
 - **An app that uses none of them has nothing of them**: no class, no permission, no byte in its module. `tools/apk` looks at the finished APK for that.
+  [Which plugins an app uses](native.md#which-plugins-are-in-an-app) doesn't depend on what lies in its folder.
 - **Each brings its own stand-in for tests**, a [`test answer`](spec.md#a-stand-in-for-tests). So a test of an app sees the work without a phone.
 - The app in [samples/phone](../samples/phone/main.drip) uses each of them once.
+- [Calls that have to arrive](arrive.md) are a plugin on top of `background`.
 
 | Plugin | Status |
 |---|---|

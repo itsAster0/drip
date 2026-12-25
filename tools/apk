@@ -38,15 +38,16 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo kit pages signin attendance keeps views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report spoken/spoken"
+  wanted="demo kit pages courses signin attendance keeps views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report notes spoken/spoken"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
-  cp -r plugins/design.drip $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
+  cp -r plugins/design.drip plugins/json.drip plugins/table* $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
   cp crates/drip/tests/native/main.drip out/apps/native.drip
   # Its own plugin for the web fetches its picture, and `stand_in` its page, as the other apps have it.
   cp samples/phone/main.drip out/apps/phone.drip
-  cp -r samples/phone/plugins/html.drip samples/phone/plugins/pictures.drip samples/phone/plugins/share.drip \
-    samples/phone/plugins/background.drip samples/phone/plugins/background_android \
+  cp samples/phone/notes.drip out/apps
+  cp -r samples/phone/plugins/html.drip samples/phone/plugins/pictures.drip samples/phone/plugins/share.drip samples/phone/plugins/lines.drip \
+    samples/phone/plugins/background.drip samples/phone/plugins/background_android samples/phone/plugins/outbox.drip \
     samples/phone/plugins/notices.drip samples/phone/plugins/notices_android \
     samples/phone/plugins/links.drip samples/phone/plugins/links_android \
     samples/phone/plugins/downloads.drip samples/phone/plugins/downloads_android \
@@ -61,8 +62,15 @@ drip="${CARGO_TARGET_DIR:-target}/debug/drip"
 for app in $wanted; do "$drip" build out/apps/$app.drip out/modules/${app#*/}; done
 cp -r android/demo/assets/* "out/$kind-assets"
 for app in $wanted; do cp out/modules/${app#*/} "out/$kind-assets"; done
-# `views` is the one that uses every plugin with a native view.
-if [ "$kind" = release ]; then all=demo; else all=views; fi
+# One app with its updates, which uses every plugin. So the code of all of them is in the demo, and the list says what this app can do.
+all=out/apps/demo.drip
+if [ "$kind" != release ]; then
+  all=out/updates/main.drip
+  rm -rf out/updates && mkdir -p out/updates
+  cp -r out/apps/*.drip out/apps/plugins out/updates
+  for plugin in out/apps/plugins/*; do echo "use $(basename "$plugin" .drip)"; done >> out/updates/app.drip
+  cp android/demo/updates/1.drip $all
+fi
 manifest=android/demo/AndroidManifest.xml
 if [ "$kind" != release ]; then
   # The server of the tests is on the phone itself, without https. And only this one has plugins that wake an app.
@@ -71,7 +79,7 @@ if [ "$kind" != release ]; then
     -e 's/^\(.*permission\.\)CAMERA\(.*\)$/&\n\1SCHEDULE_EXACT_ALARM\2\n\1POST_NOTIFICATIONS\2/' \
     -e 's/^\(.*permission\.\)INTERNET\(" \)\(.*\)$/&\n\1WRITE_EXTERNAL_STORAGE\2android:maxSdkVersion="28" \3/' android/demo/AndroidManifest.xml > $manifest
 fi
-"$drip" native out/apps/$all.drip out/native $manifest
+"$drip" native $all out/native $manifest
 manifest=out/native/AndroidManifest.xml
 
 if [ "$kind" = release ]; then edits=; else edits=1; fi
@@ -91,17 +99,19 @@ traces() { # apk: which of these are in it. The classes are looked up before R8 
   for name in $brings; do if grep -q "$name" out/traces; then echo "$name"; fi; done
 }
 
-# One app with its updates, signed with keys that are made here. `updates` goes into the demo, and `server/<number>` into the tests: what a
+# The releases of that app, signed with keys that are made here. `updates` goes into the demo, and `server/<number>` into the tests: what a
 # server has after so many releases.
 release_all() {
-  rm -rf out/updates out/test-assets && mkdir -p out/updates out/test-assets/server
-  # All plugins of the demo, so that the list says what this app can do.
-  cp -r out/apps/plugins out/updates
-  cp out/apps/*.drip out/updates
+  rm -rf out/test-assets && mkdir -p out/test-assets/server
   "$drip" keys out/updates/main.drip > /dev/null
   for number in 1 2 3 4 5; do
     cp android/demo/updates/$number.drip out/updates/main.drip
-    "$drip" release out/updates/main.drip $manifest > out/updates/said || { cat out/updates/said; exit 1; }
+    case $number in
+      2) "$drip" release out/updates/main.drip $manifest --weight important --note "Fixes taps" > out/updates/said || { cat out/updates/said; exit 1; } ;;
+      3) "$drip" release out/updates/main.drip $manifest --weight urgent --note "Security fix" > out/updates/said || { cat out/updates/said; exit 1; } ;;
+      5) "$drip" release out/updates/main.drip $manifest --note "Release five" > out/updates/said || { cat out/updates/said; exit 1; } ;;
+      *) "$drip" release out/updates/main.drip $manifest > out/updates/said || { cat out/updates/said; exit 1; } ;;
+    esac
     [ $number = 1 ] || cp -r out/updates/release/server out/test-assets/server/$number
   done
   cp -r out/updates/release/app "out/$kind-assets/updates"

@@ -1,5 +1,7 @@
 //! What a release or an app build is, and its bytes. There is one way to write each list, so that two lists are the same
 //! exactly when their bytes are.
+//!
+//! Apps in the field read the lists of every later Drip. So a new part goes to the end, where they skip it, and nothing before it changes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -7,9 +9,25 @@ use std::fmt;
 use super::{MAX_FILE, MAX_FILES, MAX_LIST, MAX_RELEASE, Name};
 
 const START: &[u8; 4] = b"DREL";
+/// Goes up only when older apps must not follow a list any more.
 const VERSION: u32 = 1;
+/// The signature was right, so it isn't damaged.
+const NEWER: &str = "it's for a newer app, which only the store has";
 /// How many types may be inside each other. Reading them uses the stack.
 const DEPTH: usize = 16;
+/// The most characters in a note.
+pub const MAX_NOTE_CHARS: usize = 300;
+/// No character has more than 4 bytes.
+const MAX_NOTE_BYTES: usize = MAX_NOTE_CHARS * 4;
+
+/// How much a release matters. It only tells the script, which shows it to the user.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub enum Weight {
+    #[default]
+    Usual,
+    Important,
+    Urgent,
+}
 
 /// For a release, `features` and `permissions` are what it uses. For an app build they are everything that the build can
 /// do, and the rest describes the release that is inside the app.
@@ -37,6 +55,12 @@ pub struct List {
     pub permissions: BTreeSet<String>,
     /// The modules, in the order in which the compiler numbers them. Two may be the same file.
     pub files: Vec<File>,
+    /// The newest release up to this one that is `Important` or `Urgent`, or 0. So a phone that skips releases learns of all of them.
+    pub important_at: u64,
+    /// The same for `Urgent` alone.
+    pub urgent_at: u64,
+    /// By language. Nobody has to write one.
+    pub notes: BTreeMap<String, String>,
 }
 
 /// The key that signs releases. Only the second key can put another one in its place.
@@ -151,6 +175,17 @@ impl Shape {
 }
 
 impl List {
+    /// The highest weight of all releases after `running` up to this one.
+    pub fn weight_since(&self, running: u64) -> Weight {
+        if self.urgent_at > running {
+            Weight::Urgent
+        } else if self.important_at > running {
+            Weight::Important
+        } else {
+            Weight::Usual
+        }
+    }
+
     /// Follows every rule that `decode` checks, or says which one is broken.
     pub fn encode(&self) -> Result<Vec<u8>, &'static str> {
         let out = self.write();
@@ -161,18 +196,17 @@ impl List {
         Ok(out.bytes)
     }
 
-    /// The short name of what a build can do. Builds with the same one get the same releases.
+    /// The short name of what a build can do. Builds with the same one get the same releases. An app in the field asks the server for it, so
+    /// it has nothing else in it: a new part of the list must not change it.
     pub fn short_name(&self) -> String {
         // The types of saved values say nothing about what a build can do.
         let names = self.names_from(self.types_of_features());
         let types = self.types.iter().filter(|(name, _)| names.contains(*name));
-        let can = List {
-            types: types.map(|(n, shape)| (n.clone(), shape.clone())).collect(),
-            features: self.features.clone(),
-            permissions: self.permissions.clone(),
-            ..List::default()
-        };
-        super::sha256(&can.write().bytes).to_string()[..16].into()
+        let mut can = Writer::default();
+        can.types(types.collect::<Vec<_>>());
+        can.features(&self.features);
+        can.list(&self.permissions, |out, name| out.text(name));
+        super::sha256(&can.bytes).to_string()[..16].into()
     }
 
     fn types_of_features(&self) -> Vec<&Type> {
@@ -207,29 +241,24 @@ impl List {
         out.bytes.extend(self.made_at.to_le_bytes());
         out.bytes.extend(self.key.turn.to_le_bytes());
         out.short(&self.key.public);
-        out.list(&self.types, |out, (name, shape)| {
-            out.text(name);
-            out.shape(shape);
-        });
-        out.list(&self.features, |out, (feature, look)| {
-            out.bytes.push(feature.kind as u8);
-            out.text(&feature.name);
-            out.list(&look.inputs, |out, (name, ty)| {
-                out.text(name);
-                out.ty(ty);
-            });
-            out.ty(&look.result);
-        });
+        out.types(&self.types);
+        out.features(&self.features);
         out.list(&self.saved, |out, (name, ty)| {
             out.text(name);
             out.ty(ty);
         });
         out.list(&self.gone, |out, name| out.text(name));
-        out.list(&self.hosts, |out, host| out.text(host));
+        out.list(&self.hosts, |out, name| out.text(name));
         out.list(&self.permissions, |out, name| out.text(name));
         out.list(&self.files, |out, file| {
             out.bytes.extend(file.name.0);
             out.bytes.extend(file.size.to_le_bytes());
+        });
+        out.bytes.extend(self.important_at.to_le_bytes());
+        out.bytes.extend(self.urgent_at.to_le_bytes());
+        out.list(&self.notes, |out, (lang, note)| {
+            out.text(lang);
+            out.note(note);
         });
         out
     }
@@ -244,7 +273,7 @@ impl List {
             return Err("this isn't a list");
         }
         if u32::from_le_bytes(r.take()?) != VERSION {
-            return Err("the version is unknown");
+            return Err(NEWER);
         }
         // The fields are read in the order in which they are written here.
         let list = List {
@@ -263,9 +292,13 @@ impl List {
             hosts: r.sorted(|r| Ok((r.host()?, ())))?.into_keys().collect(),
             permissions: r.sorted(|r| Ok((r.text()?, ())))?.into_keys().collect(),
             files: r.list(Reader::file)?,
+            important_at: u64::from_le_bytes(r.take()?),
+            urgent_at: u64::from_le_bytes(r.take()?),
+            notes: r.sorted(|r| Ok((r.text()?, r.note()?)))?,
         };
-        if !r.0.is_empty() {
-            return Err("something follows it");
+        // What follows is from a newer Drip, and an app can do without it.
+        if list.urgent_at > list.important_at || list.important_at > list.number {
+            return Err("the weights don't fit");
         }
         let mut types = list.types_of_features();
         types.extend(list.saved.values());
@@ -303,6 +336,13 @@ impl Writer {
         self.bytes.extend(bytes);
     }
 
+    /// One that is too long gets a length that nobody reads.
+    fn note(&mut self, text: &str) {
+        let length = u16::try_from(text.len()).unwrap_or(u16::MAX);
+        self.bytes.extend(length.to_le_bytes());
+        self.bytes.extend(text.as_bytes());
+    }
+
     fn list<T>(
         &mut self,
         items: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
@@ -311,6 +351,28 @@ impl Writer {
         let items = items.into_iter();
         self.bytes.extend((items.len() as u32).to_le_bytes());
         items.for_each(|one| item(self, one));
+    }
+
+    fn types<'a>(
+        &mut self,
+        types: impl IntoIterator<Item = (&'a String, &'a Shape), IntoIter: ExactSizeIterator>,
+    ) {
+        self.list(types, |out, (name, shape)| {
+            out.text(name);
+            out.shape(shape);
+        });
+    }
+
+    fn features(&mut self, features: &BTreeMap<Feature, Look>) {
+        self.list(features, |out, (feature, look)| {
+            out.bytes.push(feature.kind as u8);
+            out.text(&feature.name);
+            out.list(&look.inputs, |out, (name, ty)| {
+                out.text(name);
+                out.ty(ty);
+            });
+            out.ty(&look.result);
+        });
     }
 
     fn ty(&mut self, ty: &Type) {
@@ -401,6 +463,23 @@ impl<'a> Reader<'a> {
         Ok(text.into())
     }
 
+    fn note(&mut self) -> Read<String> {
+        let length = usize::from(u16::from_le_bytes(self.take()?));
+        if length == 0 || length > MAX_NOTE_BYTES {
+            return Err("a note is empty or too long");
+        }
+        let (bytes, rest) = self.0.split_at_checked(length).ok_or("it ends too early")?;
+        self.0 = rest;
+        let text = str::from_utf8(bytes).map_err(|_| "a note isn't UTF-8")?;
+        if text.contains(char::is_control) {
+            return Err("a note has a character that can't be seen");
+        }
+        if text.chars().count() > MAX_NOTE_CHARS {
+            return Err("a note has more than 300 characters");
+        }
+        Ok(text.into())
+    }
+
     /// Names in other alphabets have to be written as `xn--`, so that two that look the same are never mixed up.
     fn host(&mut self) -> Read<String> {
         let host = self.text()?;
@@ -439,7 +518,7 @@ impl<'a> Reader<'a> {
             [2] => Kind::Part,
             [3] => Kind::Event,
             [4] => Kind::Tell,
-            _ => return Err("a kind of feature is unknown"),
+            _ => return Err(NEWER),
         };
         let name = self.text()?;
         let inputs = self.list(|r| Ok((r.text()?, r.ty(DEPTH)?)))?;
@@ -477,7 +556,7 @@ impl<'a> Reader<'a> {
             12 => Type::Fail(inner()?, inner()?),
             13 => Type::Func(self.list(|r| r.ty(depth))?, Box::new(self.ty(depth)?)),
             14 => Type::Named(self.text()?),
-            _ => return Err("a type is unknown"),
+            _ => return Err(NEWER),
         })
     }
 
@@ -486,9 +565,18 @@ impl<'a> Reader<'a> {
             [0] => Shape::Handle,
             [1] => Shape::New(self.ty(DEPTH)?),
             [2] => Shape::Record(self.fields()?),
-            [3] => Shape::Enum(self.list(|r| Ok((r.text()?, r.list(|r| r.ty(DEPTH))?)))?),
-            _ => return Err("a kind of type is unknown"),
+            [3] => Shape::Enum(self.cases()?),
+            _ => return Err(NEWER),
         })
+    }
+
+    fn cases(&mut self) -> Read<Vec<(String, Vec<Type>)>> {
+        let cases = self.list(|r| Ok((r.text()?, r.list(|r| r.ty(DEPTH))?)))?;
+        let names: BTreeSet<&String> = cases.iter().map(|case| &case.0).collect();
+        if names.len() < cases.len() {
+            return Err("an enum has two cases with one name");
+        }
+        Ok(cases)
     }
 
     fn fields(&mut self) -> Read<Vec<Field>> {
@@ -568,6 +656,9 @@ mod tests {
                 name: Name([9; 32]),
                 size: 258,
             }],
+            important_at: 6,
+            urgent_at: 4,
+            notes: BTreeMap::from([("en".into(), "Hi".into()), ("hi".into(), "\u{928}".into())]),
         };
         let bytes: &[&[u8]] = &[
             b"DREL\x01\0\0\0",
@@ -583,6 +674,8 @@ mod tests {
             b"\x01\0\0\0",
             &[9; 32],
             b"\x02\x01\0\0",
+            b"\x06\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0",
+            b"\x02\0\0\0\x02en\x02\0Hi\x02hi\x03\0\xe0\xa4\xa8",
         ];
         assert_eq!(list.encode().unwrap(), bytes.concat());
     }
@@ -605,7 +698,40 @@ mod tests {
             }
         }
         assert!(read > 0);
-        assert!(List::decode(&[&bytes[..], &[0]].concat()).is_err());
+    }
+
+    /// An app stays on phones for years, while the lists for it come from ever newer versions of Drip.
+    #[test]
+    fn an_app_reads_the_lists_of_a_newer_drip() {
+        let bytes = sample().encode().unwrap();
+        let more = [&bytes[..], b"\x03\0\0\0 something new"].concat();
+        assert_eq!(List::decode(&more), Ok(sample()));
+
+        // What it can't leave out, it names: a later version, and a kind of feature and a type that it doesn't know.
+        let changed = |part: &[u8], at: usize| {
+            let start = bytes.windows(part.len()).position(|it| it == part);
+            let mut bytes = bytes.clone();
+            bytes[start.unwrap() + at] = 99;
+            List::decode(&bytes)
+        };
+        assert_eq!(changed(b"DREL", 4), Err(NEWER));
+        assert_eq!(changed(b"\x01\x0aClock.wait", 0), Err(NEWER));
+        assert_eq!(changed(b"\x04time\x05", 5), Err(NEWER));
+    }
+
+    /// Apps in the field ask for these names. If this test fails, the change needs another way, or no app finds its releases any more.
+    #[test]
+    fn the_short_name_never_changes() {
+        let name = sample().short_name();
+        let other = List {
+            app: "another".into(),
+            number: 9,
+            important_at: 9,
+            notes: BTreeMap::from([("en".into(), "Hi".into())]),
+            ..sample()
+        };
+        assert_eq!(other.short_name(), name);
+        assert_eq!(name, "4f574d9d5db2548e");
     }
 
     #[test]
@@ -658,6 +784,74 @@ mod tests {
         assert_eq!(
             why(&|l| save(l, Type::Named("Gone".into()))),
             "a type isn't described"
+        );
+    }
+
+    #[test]
+    fn notes_count_letters_and_weights_cover_skipped_releases() {
+        let mut list = sample();
+        list.number = 6;
+        list.important_at = 5;
+        list.urgent_at = 4;
+        assert_eq!(list.weight_since(3), Weight::Urgent);
+        assert_eq!(list.weight_since(4), Weight::Important);
+        assert_eq!(list.weight_since(5), Weight::Usual);
+
+        // 300 Hindi characters (~900 UTF-8 bytes) fit; 301 do not.
+        let hindi_300: String = "क".repeat(MAX_NOTE_CHARS);
+        assert_eq!(hindi_300.len(), 900);
+        list.notes.insert("hi".into(), hindi_300.clone());
+        list.notes.insert("en".into(), "Fixes".into());
+        let bytes = list.encode().unwrap();
+        let read = List::decode(&bytes).unwrap();
+        assert_eq!(read, list);
+
+        // 300 4-byte characters (1200 bytes) fit; 301 characters are refused.
+        let mut emoji_ok = list.clone();
+        emoji_ok
+            .notes
+            .insert("en".into(), "🎉".repeat(MAX_NOTE_CHARS));
+        assert!(emoji_ok.encode().is_ok());
+
+        let mut too_many_chars = list.clone();
+        too_many_chars
+            .notes
+            .insert("en".into(), "a".repeat(MAX_NOTE_CHARS + 1));
+        assert_eq!(
+            too_many_chars.encode(),
+            Err("a note has more than 300 characters")
+        );
+
+        let mut too_many_hindi = list.clone();
+        too_many_hindi
+            .notes
+            .insert("hi".into(), "क".repeat(MAX_NOTE_CHARS + 1));
+        assert_eq!(
+            too_many_hindi.encode(),
+            Err("a note has more than 300 characters")
+        );
+
+        // Longer than its length can say.
+        let mut far_too_long = list.clone();
+        (far_too_long.notes).insert("en".into(), "a".repeat((1 << 16) + 5));
+        assert_eq!(far_too_long.encode(), Err("a note is empty or too long"));
+
+        let mut bad_order = sample();
+        bad_order.number = 6;
+        bad_order.important_at = 4;
+        bad_order.urgent_at = 5;
+        assert_eq!(bad_order.encode(), Err("the weights don't fit"));
+
+        let mut future = sample();
+        future.number = 6;
+        future.important_at = 7;
+        assert_eq!(future.encode(), Err("the weights don't fit"));
+
+        let mut control = list.clone();
+        control.notes.insert("en".into(), "a\nb".into());
+        assert_eq!(
+            control.encode(),
+            Err("a note has a character that can't be seen")
         );
     }
 }

@@ -1,6 +1,6 @@
 mod log;
 
-use crate::plugin::all::{All, AllEvents, Mark, Session, Shape, Tag, Tree, Way, Wide};
+use crate::plugin::all::{All, AllEvents, Mark, Session, Shape, Slots, Tag, Tree, Way, Wide};
 use drip_plugin::{App, Call, Error, Image, Map, Tries};
 use log::Log;
 
@@ -46,6 +46,10 @@ impl All for AllAnswer {
 
     fn shapes(&mut self, call: Call<Vec<Shape>>, shapes: Vec<Shape>) {
         call.done(shapes);
+    }
+
+    fn slots(&mut self, call: Tries<Slots>, slots: Slots) {
+        call.done(slots);
     }
 
     fn wide(&mut self, call: Tries<Wide>, wide: Wide) {
@@ -129,6 +133,8 @@ impl crate::plugin::language::Log for LogAnswer {
     }
 
     fn took(&mut self, name: String, time: i64) {
-        println!("{name} took {}", (50..5000).contains(&time));
+        // A `wait` counts from the moment that `Clock.now()` gives. What the event did before the `span` is missing here, so only the
+        // script can tell whether the wait was long enough.
+        println!("{name} took {}", (0..5000).contains(&time));
     }
 }

@@ -17,9 +17,9 @@ use std::io::{self, ErrorKind};
 
 pub use compare::{Lack, lacks, saved_changes};
 pub use download::{Download, Next, Want, file_path, list_path};
-pub use list::{Feature, Field, File, Key, Kind, List, Look, Shape, Type};
+pub use list::{Feature, Field, File, Key, Kind, List, Look, MAX_NOTE_CHARS, Shape, Type, Weight};
 pub use sha256::{Name, sha256};
-pub use store::{Release, Releases};
+pub use store::{Ready, Release, Releases};
 
 /// The most bytes of a list.
 pub const MAX_LIST: usize = 256 << 10;
@@ -110,6 +110,8 @@ impl fmt::Display for Error {
             Error::NotWanted => write!(f, "no release needs this file"),
             Error::Damaged => write!(f, "a file came with wrong bytes"),
             Error::Missing(count) => write!(f, "{count} files haven't come yet"),
+            // `Server.kt` looks for these words, and for those of `Failed`.
+            Error::Disk(ErrorKind::StorageFull) => write!(f, "there is no space left"),
             Error::Disk(kind) => write!(f, "the release can't be read or written: {kind}"),
         }
     }

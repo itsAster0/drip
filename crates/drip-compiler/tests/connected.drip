@@ -1,0 +1,90 @@
+// What `tests/connected.rs` connects, breaks and connects again.
+use net
+
+type Post { key id: text, likes: int, pinned: bool = false }
+
+saved source posts: [Post] = connected { to => follow("posts", to) }
+source room(name: text): text = connected { to =>
+  Wires.open(name) { wire =>
+    while true {
+      let all = Wires.next(wire) else fail
+      to.give(all.join(" "))
+    }
+  }
+} keep for 1h
+source brief: text = connected { to => to.give("only once") } keep for 1h
+
+state heard = 0
+state changes = 0
+
+on posts.changed { all => changes += all.len }
+
+fn follow(path: text, to: Connected<[Post]>) -> nil! {
+  return Wires.open(path) { wire =>
+    let all = all_posts() else fail
+    to.give(all)
+    while true {
+      let messages = Wires.next(wire) else fail
+      for message in messages {
+        heard += 1
+        if message == "bug" { heard = [1][heard] }
+        to.give(changed(posts.value, message))
+      }
+    }
+  }
+}
+fn load(path: text) -> text! {
+  let body = Net.get(path)
+  if body == "" { fail("No signal") }
+  return body
+}
+fn all_posts() -> [Post]! {
+  let body = load("all") else fail
+  return body.split(",").map(read)
+}
+fn read(text: text) -> Post {
+  let parts = text.split(" ")
+  let likes = parts[1].int() else { return Post { id: parts[0], likes: 0 } }
+  return Post { id: parts[0], likes }
+}
+fn changed(all: [Post], message: text) -> [Post] {
+  let new = read(message)
+  if let there = all.find(new.id) { return all.map(it => if it.id == new.id { new } else { it }) }
+  var more = all
+  more.push(new)
+  return more
+}
+
+fn pin() { posts.value[0].pinned = true }
+fn like_or_undo() {
+  posts.value[0].likes += 100
+  send_like() else undo
+}
+fn send_like() -> nil! {
+  if Net.get("like") == "" { fail("no") }
+}
+fn again() { posts.refresh() }
+fn again_or_undo() {
+  posts.refresh()
+  let said = Net.get("again")
+  posts.refresh()
+  no(said) else undo
+}
+fn no(said: text) -> nil! {
+  if said != "" { Net.get("never") }
+  fail("no")
+}
+fn expire() { posts.expire() }
+
+fn see_posts() -> text {
+  var out = posts.value.map(it => "{it.id}{it.likes}{if it.pinned { "!" } else { "" }}").join(" ")
+  if posts.is_old { out = "{out}, old" }
+  if posts.loading { out = "{out}, loading" }
+  if let why = posts.error { out = "{out}, {why.message}" }
+  return out
+}
+fn see_heard() -> text { "{heard} {changes}" }
+fn see_room() -> text {
+  return "{room("a").value ?? "nothing"}{if room("a").is_old { ", old" } else { "" }}{if room("a").loading { ", loading" } else { "" }}"
+}
+fn see_brief() -> text { "{brief.value ?? "nothing"}{if brief.is_old { ", old" } else { "" }}" }

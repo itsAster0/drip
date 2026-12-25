@@ -3,10 +3,12 @@
 use crate::emit;
 use crate::error::{Error, Span};
 use crate::improve::{Improvement, branch, is_on, known::Cases};
-use crate::inline::inline;
+use crate::inline::{Inlined, inline};
 use crate::ir::{End, Func, FuncId, Place, Site, What};
 use crate::lines::{self, Lines};
-use crate::lower::{self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, apply, lower};
+use crate::lower::{
+    self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, apply, lower, lower_checked,
+};
 use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
 use drip_code::needs::{ANSWER, WORKER, WORKER_GAVE, is_for_a_plugin, without_hosts};
 use drip_code::{Checked, Op};
@@ -43,7 +45,7 @@ pub struct Run {
 ///
 /// Gives errors only when there is no module at all.
 pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
-    build_all(app, wanted, Tells::Nothing, &|_, _| true)
+    build_all(app, wanted, Tells::Nothing, &|_, _| true, true)
 }
 
 /// The same, for an app build that has only some parts of the effects. `has X { }` is worked out here, and nothing of the other
@@ -65,7 +67,7 @@ pub fn build_for<'t>(
         let own = decl.file == app.files.len() - 1;
         (!own && has(effect, part)).then_some(id)
     }));
-    build_all(app, &wanted, Tells::Changes, has)
+    build_all(app, &wanted, Tells::Changes, has, true)
 }
 
 /// What in the first `files` of the app can't run, with the messages that a test or `main` would give: everything with the code
@@ -87,8 +89,19 @@ pub fn cannot_run(app: &App, files: usize) -> Vec<Error> {
         .map(|(id, _)| id)
         .partition(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
     let mut all: Vec<Error> = vec![];
-    for wanted in [others, tests] {
-        let (made, starts) = lower(app, &wanted, Tells::Nothing, &|_, _| true);
+    let mut done = HashSet::new();
+    if !others.is_empty() {
+        let (made, starts, known) = lower_checked(app, &others, None);
+        let ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
+        for error in made.why_not(&ids) {
+            if !all.contains(&error) {
+                all.push(error);
+            }
+        }
+        done = known;
+    }
+    if !tests.is_empty() {
+        let (made, starts, _) = lower_checked(app, &tests, Some(&done));
         let ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
         for error in made.why_not(&ids) {
             if !all.contains(&error) {
@@ -128,12 +141,17 @@ fn event_of(decl: &Decl) -> Option<(Id, usize)> {
 /// The same, to run them on this computer. Each function without inputs and each test gets a start that asks for the effect
 /// [`GAVE`](crate::GAVE) with its results, and every `on change` goes along.
 pub fn build_to_run<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
-    build_all(app, wanted, Tells::All, &|_, _| true)
+    build_all(app, wanted, Tells::All, &|_, _| true, true)
+}
+
+/// Same as [`build_to_run`], skipping inlining and branch simplification for one-shot compile-time helper modules.
+pub(crate) fn build_fast<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
+    build_all(app, wanted, Tells::All, &|_, _| true, false)
 }
 
 /// A module that works out one `let` of a file, and tells its value when that is plain.
 pub(crate) fn build_let(app: &App, id: Id) -> Result<Built<'_>, Vec<Error>> {
-    build_all(app, &[id], Tells::Results, &|_, _| true)
+    build_all(app, &[id], Tells::Results, &|_, _| true, true)
 }
 
 fn build_all<'t>(
@@ -141,6 +159,7 @@ fn build_all<'t>(
     wanted: &[Id],
     tells: Tells,
     has: Has<'t>,
+    optimize: bool,
 ) -> Result<Built<'t>, Vec<Error>> {
     let (mut made, starts) = lower(app, wanted, tells, has);
     let mut ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
@@ -166,14 +185,22 @@ fn build_all<'t>(
     for (id, func) in &mut funcs {
         (func.pauses, func.sets, func.tells) = (may[id].pauses, may[id].sets, may[id].tells);
     }
-    let values = made.applies.iter();
-    let cases: Cases = values
-        .map(|(&id, &at)| (id, &*made.types.functions[at].cases))
-        .collect();
-    let mut inlined = inline(&mut funcs, &all, &made.types, &cases);
-    if is_on(Improvement::Branch) {
-        funcs.values_mut().for_each(branch::branch);
-    }
+    let mut inlined = if optimize {
+        let values = made.applies.iter();
+        let cases: Cases = values
+            .map(|(&id, &at)| (id, &*made.types.functions[at].cases))
+            .collect();
+        let inlined = inline(&mut funcs, &all, &made.types, &cases);
+        if is_on(Improvement::Branch) {
+            funcs.values_mut().for_each(branch::branch);
+        }
+        inlined
+    } else {
+        Inlined {
+            before: HashMap::new(),
+            calls: 0,
+        }
+    };
 
     let mut consts = emit::Consts::default();
     let mut chosen: HashMap<FuncId, emit::Chosen> = HashMap::new();

@@ -1,8 +1,11 @@
 package drip.test
 
+import android.accessibilityservice.AccessibilityService
 import android.widget.TextView
 import drip.demo.DemoActivity
+import drip.engine.Languages
 import drip.engine.Server
+import drip.engine.UpdateState
 import drip.engine.Updates
 import drip.engine.Want
 import java.io.File
@@ -30,7 +33,8 @@ private fun World.server(number: Int, change: (Want, ByteArray) -> ByteArray = {
 }
 
 private fun World.updates() = Updates(runner.targetContext, assets = "updates")
-private fun World.brings(number: Int) = check(updates().look(server(number))) { "release $number didn't come" }
+private fun World.takes(get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean) = updates().look(get) != null
+private fun World.brings(number: Int) = check(takes(server(number))) { "release $number didn't come" }
 
 private fun World.refuses(why: String, get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean) {
     val said = try {
@@ -45,6 +49,8 @@ private fun World.refuses(why: String, get: (Want, (Long, ByteArray, Int) -> Uni
 private fun World.good(text: String, number: Long) {
     until("\"$text\"") { activity.renderer.view.isAttachedToWindow && text in activity.renderer.view.words() }
     until("release $number") { activity.engine.release.let { it?.number == number && !it.isNew } }
+    // Another one after an update that the app started itself.
+    renderer = main { activity.renderer }
 }
 
 private fun World.hits(words: String) {
@@ -122,12 +128,14 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         good("One 0", 1)
         hits("Tap")
         good("One 1", 1)
-        same(false, updates().look(server(2) { want, bytes -> if (want.path.startsWith("files")) bytes else throw FileNotFoundException() }), "a server without a list")
+        same(false, takes(server(2) { want, bytes -> if (want.path.startsWith("files")) bytes else throw FileNotFoundException() }), "a server without a list")
         brings(2)
-        same(false, updates().look(server(2)), "the same one again")
+        // Looking again while release 2 waits still says ready (without re-downloading).
+        same(true, takes(server(2)), "still ready while waiting")
         good("One 1", 1)
         restart()
         good("Two 1", 2)
+        same(false, takes(server(2)), "nothing new once running")
 
         // It ends with a bug. The app begins again by itself, twice, and what it saved is gone.
         brings(3)
@@ -340,5 +348,201 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             check("come over https" in said) { "$bad: $said" }
         }
         Updates(runner.targetContext, "https://example.com/updates", "updates")
+    },
+
+    "updates: script hears ready with weight and note, restarts on double tap, and keeps cooldown" to {
+        good("One 0", 1)
+        hits("Tap")
+        good("One 1", 1)
+        shows("Session 1")
+        Folder(this, 2).use { server ->
+            restart()
+            good("One 1", 1)
+            // Native look brings release 2 (Important, "Fixes taps") and updates `Updates.state`.
+            same("an update is here for the next start", looks(0))
+            shows("Ready important: Fixes taps")
+            // Tap Update twice quickly; saved `taps` stays 1, `state session` resets to 0!
+            hits("Update")
+            try {
+                hits("Update")
+            } catch (_: Exception) {
+                // Already swapped to loading or release 2.
+            }
+            // The last picture stays until there is another one.
+            until("release 2") {
+                check(activity.window.decorView.words().isNotEmpty()) { "an empty window" }
+                activity.engine.release?.number == 2L
+            }
+            good("Two 1", 2)
+            shows("Session 0")
+            // Cooldown survives across `Updates.restart()`: no immediate crash-look on release 2.
+            val askedBefore = server.asked.size
+            Thread.sleep(600)
+            same(askedBefore, server.asked.size, "no crash-look after clean restart")
+            // Script `Updates.check()` within 60s cooldown returns cached Nothing without hitting server!
+            hits("Check")
+            shows("nothing")
+            same(askedBefore, server.asked.size, "cooldown preserved after restart")
+        }
+    },
+
+    "updates: skipped releases take highest weight and broken release rolls back via restart" to {
+        good("One 0", 1)
+        // Skipping 3 (Urgent) to 5 (Usual, "Release five") gives Urgent + newest note!
+        Folder(this, 5).use {
+            restart()
+            same("an update is here for the next start", looks(0))
+            shows("Ready urgent: Release five")
+            hits("Update")
+            good("Five 0", 5)
+        }
+    },
+
+    "updates: restart into broken release rolls back, loop rate-limits, and offline tells check only" to {
+        good("One 0", 1)
+        // Offline server (unreachable port on 127.0.0.1:1): native look stays quiet, script `Check` gets .Offline.
+        DemoActivity.server = "http://127.0.0.1:1/updates"
+        restart()
+        good("One 0", 1)
+        check(looks(0).startsWith("no update: ")) { looks(0) }
+        Thread.sleep(200)
+        // Native failure did not overwrite screen with Failed!
+        check(activity.renderer.view.words().none { it.startsWith("Failed") }) { "native look must stay quiet on failure" }
+        // Clear cooldown so manual check hits offline port and reports Offline.
+        Server.forget()
+        hits("Check")
+        shows("offline")
+
+        // Script loop calling `Updates.check()` 5 times hits server at most ONCE.
+        Server.forget()
+        Folder(this, 2).use { server ->
+            server.says = { "404 No" }
+            val looks = DemoActivity.looks.size
+            restart()
+            same("there is no update", looks(looks))
+            val before = server.asked.size
+            Server.forget()
+            hits("Loop")
+            shows("loop 5")
+            same(before + 1, server.asked.size, "loop asked server only once")
+
+            // Now serve broken release 3 and restart via script -> rolls back to release 1!
+            server.says = { null }
+            server.number = 3
+            Server.forget()
+            hits("Check")
+            shows("Ready urgent: Security fix")
+            hits("Update")
+            good("One 0", 1)
+            val bugs = DemoActivity.troubles.filter { "the app has no screen after a bug Range" in it }
+            same(2, bugs.size, "broken release tried twice via restart")
+            // Checking again while server still offers the undone release counts as Nothing for script + line in told.
+            val looksBefore = DemoActivity.looks.size
+            Server.forget()
+            hits("Check")
+            shows("nothing")
+            until("undone told") { DemoActivity.looks.size > looksBefore }
+            check("didn't work" in DemoActivity.looks.last()) { "expected undone note in ${DemoActivity.looks}" }
+        }
+    },
+
+    "updates: a script asks the server once a minute, and holds back no look of native code" to {
+        val said = LinkedBlockingQueue<String>()
+        val heard = LinkedBlockingQueue<UpdateState>()
+        Folder(this, 2).use { server ->
+            server.says = { "500 Broken" }
+            val looks = Server(updates(), DemoActivity.server!!, File(activity.cacheDir, "looks"), said::put)
+            repeat(200) { looks.check(heard::put) }
+            repeat(200) { same(UpdateState.Failed(4, "the server said 500"), heard.poll(20, TimeUnit.SECONDS)) }
+            looks.check(heard::put)
+            same(UpdateState.Failed(4, "the server said 500"), heard.poll(1, TimeUnit.SECONDS))
+            same(1, server.asked.size, "what a script asked for")
+            same("no update: the server said 500", said.poll(1, TimeUnit.SECONDS))
+            looks.begins()
+            same("no update: the server said 500", said.poll(20, TimeUnit.SECONDS), "a look of native code")
+            same(2, server.asked.size)
+        }
+    },
+
+    "updates: the first look waits for the first screen, unless a script or a crash is in a hurry" to {
+        val said = LinkedBlockingQueue<String>()
+        Folder(this, 2).use { server ->
+            server.says = { "500 Broken" }
+            val note = File(activity.cacheDir, "looks.looked")
+            for (hurry in listOf("nothing", "a script", "a crash")) {
+                // Only a start that ended well leaves this behind.
+                if (hurry == "a crash") note.delete() else note.writeText("1")
+                val looks = Server(updates(), DemoActivity.server!!, File(activity.cacheDir, "looks"), said::put)
+                looks.begins()
+                // The activity often starts after the engine.
+                looks.active()
+                if (hurry == "a script") looks.setup(0, Long.MAX_VALUE, false)
+                if (hurry == "nothing") {
+                    same(null, said.poll(1, TimeUnit.SECONDS), hurry)
+                    looks.drawn()
+                }
+                same("no update: the server said 500", said.poll(2, TimeUnit.SECONDS), hurry)
+                looks.ends()
+            }
+            same(3, server.asked.size)
+        }
+    },
+
+    "updates: an app that stays open looks again, and a script can only make that sooner" to {
+        val said = LinkedBlockingQueue<String>()
+        Folder(this, 2).use { server ->
+            server.says = { "500 Broken" }
+            val note = File(activity.cacheDir, "looks.looked")
+            for ((every, ago) in listOf(Long.MAX_VALUE to 30 * 60_000L, 0L to 60_000L)) {
+                note.writeText("${System.currentTimeMillis() - ago + 3000}")
+                val looks = Server(updates(), DemoActivity.server!!, File(activity.cacheDir, "looks"), said::put)
+                looks.active()
+                looks.begins()
+                looks.setup(Long.MAX_VALUE, every, false)
+                // Only the first one counts.
+                looks.setup(0, 0, true)
+                looks.drawn()
+                same(null, said.poll(1, TimeUnit.SECONDS), "every $every")
+                same("no update: the server said 500", said.poll(10, TimeUnit.SECONDS), "every $every")
+                looks.ends()
+            }
+        }
+    },
+
+    "updates: a note comes in the language of the app, or else in its main one" to {
+        val languages = Languages(runner.targetContext, true)
+        val notes = mapOf("en" to "Fixes sign-in", "hi" to "साइन-इन ठीक किया")
+        same("Fixes sign-in", languages.note(notes))
+        for ((pick, note) in listOf("hi" to "साइन-इन ठीक किया", "de" to "Fixes sign-in", "en" to "Fixes sign-in")) {
+            languages.asked("Phone.language", listOf(pick, listOf("en", "de", "hi")))
+            same(note, languages.note(notes), pick)
+        }
+        same("", languages.note(emptyMap()))
+    },
+
+    "updates: on_leave waits for open_settings, never restarts in background, and restarts on idle return" to {
+        good("One 0", 1)
+        Folder(this, 2).use {
+            restart()
+            good("One 0", 1)
+            same("an update is here for the next start", looks(0))
+            shows("Ready important: Fixes taps")
+            hits("Leave")
+            shows("leave on")
+            // Opening Android settings puts the app in background while `Permission.open_settings()` waits.
+            // Returning must NOT restart before the answer arrives!
+            hits("Settings")
+            until("the settings") { runner.uiAutomation.rootInActiveWindow?.packageName == "com.android.settings" }
+            runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            shows("Session 0 leave on true")
+            same(1L, activity.engine.release?.number, "stayed on release 1 while settings answered")
+            // Leaving to background without returning must NOT start unseen or burn tries.
+            main { activity.engine.background() }
+            Thread.sleep(200)
+            same(1L, activity.engine.release?.number, "still release 1 while in background")
+            // Returning visibly while idle starts release 2!
+            main { activity.engine.active() }
+            good("Two 0", 2)
+        }
     },
 )

@@ -17,8 +17,18 @@ class Release(
     val isNew: Boolean,
 )
 
-/** Bytes that a server is asked for: those of [path] after the first [from], and never more than [most]. */
-internal class Want(val path: String, val from: Long, val most: Long)
+/** Bytes that a server is asked for: those of [path] after the first [from], and never more than [most]. [here] of [all] missing bytes have come. */
+internal class Want(val path: String, val from: Long, val most: Long, val here: Long = 0, val all: Long = 0)
+
+/** `Update` in the file of the language. */
+internal sealed class UpdateState {
+    object Nothing : UpdateState()
+    data class Loading(val done: Double) : UpdateState()
+    /** The [notes] by language. */
+    data class Ready(val weight: Int, val notes: Map<String, String>) : UpdateState()
+    /** The number of a case of `Error`. */
+    data class Failed(val kind: Int, val message: String = "") : UpdateState()
+}
 
 /**
  * The releases of the app, as docs/release.md says: the one that is inside it, and newer ones that come over the air into [folder].
@@ -54,30 +64,41 @@ class Updates(
     /** What `run` gets besides the folders for `saved`. */
     internal fun parts() = listOf(path, list, second)
 
-    /** What has to be asked for next. */
+    /** What has to be asked for next, or else what waits for the next start. */
     private var want: Want? = null
-    private var ready = false
+    private var ready: UpdateState.Ready? = null
+
+    /** What waits for the next start of an engine. */
+    @Synchronized
+    internal fun ready(): UpdateState.Ready? {
+        came(place, 0)
+        return ready
+    }
 
     /**
-     * Looks for an update, and says whether there is one now, for the next start of an engine. [get] asks the server and gives what comes to
-     * its second input, as the place of the first byte and the bytes with their count. It says whether the server has such a file.
+     * Looks for an update, and gives the one that waits for the next start of an engine then. [get] asks the server and gives what comes to
+     * its second input, as the place of the first byte and the bytes with their count. It says whether the server has such a file. [loads] hears
+     * how much of all is here, from 0 to 1.
      */
     @Synchronized
-    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean): Boolean {
+    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean, loads: (Double) -> Unit = {}): UpdateState.Ready? {
         val room = ByteBuffer.allocateDirect(ROOM)
         val look = look(place)
         while (true) {
-            val want = this.want ?: return ready
-            val there = get(want) { at, bytes, count ->
+            val next = want ?: return ready
+            val before = next.here - next.from
+            if (next.all > 0) loads(next.here.toDouble() / next.all)
+            val there = get(next) { at, bytes, count ->
                 for (from in 0 until count step ROOM) {
                     val size = minOf(ROOM, count - from)
                     room.clear()
                     room.put(bytes, from, size)
                     piece(place, look, at + from, room, size)
                 }
+                if (next.all > 0) loads((before + at + count).toDouble() / next.all)
             }
             // Only the list may be missing, when there is no update for this build.
-            if (!there) return false
+            if (!there) return ready()
             came(place, look)
         }
     }
@@ -88,13 +109,8 @@ class Updates(
     private fun wants(block: ByteBuffer) {
         val bytes = block.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
         val kind = bytes.get().toInt()
-        ready = kind == 2
-        want = if (kind == 1) {
-            val (from, most) = bytes.getLong() to bytes.getLong()
-            Want(bytes.text(), from, most)
-        } else {
-            null
-        }
+        want = if (kind == 1) List(4) { bytes.getLong() }.let { (from, most, here, all) -> Want(bytes.text(), from, most, here, all) } else null
+        ready = if (kind == 2) UpdateState.Ready(bytes.get().toInt(), List(bytes.getInt()) { bytes.text() to bytes.text() }.toMap()) else null
     }
 
     /** Whether the owner of a public key signed a list, by the phone's own ECDSA. Gets the key, the list and the signature. */

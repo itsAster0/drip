@@ -766,6 +766,66 @@ fn beside(runs: &mut Runs, config: Config) -> Receiver<Done> {
     hears
 }
 
+#[test]
+fn updates_events_answers_and_restart_replay_cleanly() {
+    let source = r#"
+state seen = ""
+screen Home() {
+  column {
+    text(seen)
+    match Updates.state {
+      .Ready(.Important, note) => {
+        text("Ready: {note}")
+        button("Update") { Updates.restart() }
+      }
+      _ => text("Idle")
+    }
+    button("Check") {
+      seen = match Updates.check() {
+        .Ready(_, note) => "got {note}"
+        _ => "other"
+      }
+    }
+  }
+}
+fn main() { open(Home()) }
+"#;
+    let mut runs = Runs::of("updates_replay", source, CAMPUS);
+    runs.press("Check");
+    let call = runs.screen.calls.pop().expect("Updates.check asked");
+    let ready = vec![
+        Value::Int(2),
+        Value::Num(0.0),
+        Value::Int(1),
+        Value::Text("Fixes sign-in".into()),
+        Value::Nil,
+    ];
+    runs.round(|app, screen| {
+        app.hear(
+            News::Happened {
+                event: "Updates.changed".into(),
+                inputs: ready.clone(),
+            },
+            screen,
+        );
+        app.hear(
+            News::Answer {
+                call,
+                results: ready,
+            },
+            screen,
+        );
+    });
+    runs.press("Update");
+    assert!(runs.app.wants_restart());
+    runs.app.record_restart();
+    let text = runs.ends();
+    assert!(text.contains("restart"), "{text}");
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
+    assert!(said.contains("the app restarted for an update"), "{said}");
+}
+
 /// Whether a recording ends here as it did on the phone. `tools/android-replay` asks the same of new ones.
 fn ends_the_same(folder: &PathBuf, text: &str, shown: &str) -> Result<(), String> {
     fs::write(folder.join("report.txt"), text).unwrap();
@@ -797,7 +857,9 @@ fn what_a_phone_wrote_down_can_still_be_read() {
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(folder.join("plugins")).unwrap();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    fs::write(folder.join("app.drip"), "answer Http with stand_in\n").unwrap();
+    // The app had `downloads` in it when they were written down.
+    let picks = "use downloads\nanswer Http with stand_in\n";
+    fs::write(folder.join("app.drip"), picks).unwrap();
     fs::copy(
         root.join("android/demo/report.drip"),
         folder.join("report.drip"),

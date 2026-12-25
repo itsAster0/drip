@@ -22,7 +22,7 @@ fun check(good: Boolean, message: () -> String) {
 fun same(expected: Any?, found: Any?, what: String = "") = check(expected == found) { "$what: expected $expected, found $found" }
 
 /** The apps in Drip that a test can run. One belongs to such an app when its name begins with it, as in `signin: ..`. */
-val apps = listOf("demo", "kit", "pages", "signin", "attendance", "keeps", "views", "native", "broken", "holds", "rows", "moves", "phone", "asks", "phrases", "days", "map", "jobs", "wakes", "tells", "places", "loads", "report", "spoken", "updates")
+val apps = listOf("demo", "kit", "pages", "courses", "signin", "attendance", "keeps", "views", "native", "broken", "holds", "rows", "moves", "phone", "asks", "phrases", "days", "map", "jobs", "wakes", "tells", "places", "loads", "report", "notes", "spoken", "updates")
 
 /** What the words after the name of an app mean, as in `kit, dark, large: ..`. */
 private fun settingsOf(name: String): Configuration.() -> Unit {
@@ -77,6 +77,7 @@ class Runner : Instrumentation() {
                 if (Build.VERSION.SDK_INT >= 33) targetContext.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.getEmptyLocaleList()
                 drip.demo.DemoActivity.troubles.clear()
                 drip.demo.DemoActivity.looks.clear()
+                drip.engine.Server.forget()
                 drip.demo.DemoActivity.server = null
                 drip.demo.DemoActivity.watch = null
                 drip.demo.DemoActivity.settings = settingsOf(name)
@@ -88,7 +89,8 @@ class Runner : Instrumentation() {
             } catch (error: Throwable) {
                 failed++
                 Log.e("drip", name, error)
-                "FAILED: $error at " + error.stackTrace.filter { "drip" in it.className }.take(4).joinToString { "${it.fileName}:${it.lineNumber}" }
+                // Android loses a report that is too long, and all that come after it.
+                "FAILED: ${"$error".take(1000)} at " + error.stackTrace.filter { "drip" in it.className }.take(4).joinToString { "${it.fileName}:${it.lineNumber}" }
             }
             try {
                 world?.close()

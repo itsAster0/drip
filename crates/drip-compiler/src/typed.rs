@@ -331,6 +331,8 @@ pub enum DeclKind {
         /// A function for each one of the effect, in its order. None when native code does it.
         parts: Vec<Id>,
     },
+    /// `answer Http with http_android` in an app that uses neither of them.
+    Idle,
     /// `test answer Jobs { .. }`: what a test gets that says nothing itself, for each part of the effect. An event has none.
     StandIn {
         effect: Id,
@@ -431,6 +433,20 @@ pub(crate) fn doer(decls: &[Decl], id: Id) -> Option<Doer<'_>> {
 /// Whether a function of an effect takes a block: what it opens is there for that long, and then it's closed.
 pub fn opens(inputs: &[Input]) -> bool {
     matches!(inputs.last(), Some(input) if matches!(input.ty, Type::Fn(..)))
+}
+
+/// Whether the first input of this function is something that another function of the same effect opened. An address was looked at then, so
+/// this one needs none.
+pub(crate) fn uses_opened(calls: &[EffectCall], inputs: &[Input]) -> bool {
+    let Some(first) = inputs.first() else {
+        return false;
+    };
+    calls.iter().any(|call| {
+        let EffectKind::Call { inputs, .. } = &call.kind else {
+            return false;
+        };
+        matches!(inputs.last().map(|it| &it.ty), Some(Type::Fn(takes, _)) if **takes == [first.ty.clone()])
+    })
 }
 
 /// What a function of an effect asks for without its block, and whether that worked.

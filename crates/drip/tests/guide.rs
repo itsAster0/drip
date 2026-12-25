@@ -4,9 +4,20 @@
 use drip_compiler::{Error, Source, check, format};
 use std::process::Command;
 
-const TOPICS: [&str; 12] = [
-    "habits", "types", "errors", "sources", "state", "workers", "screens", "looks", "plugins",
-    "extend", "tests", "release",
+const TOPICS: [&str; 13] = [
+    "habits",
+    "types",
+    "errors",
+    "sources",
+    "connections",
+    "state",
+    "workers",
+    "screens",
+    "looks",
+    "plugins",
+    "extend",
+    "tests",
+    "release",
 ];
 
 fn drip(args: &[&str]) -> (i32, String, String) {

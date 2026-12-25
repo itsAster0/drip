@@ -6,7 +6,7 @@ const GUIDE: &str = include_str!("../../../docs/guide/guide.md");
 const HABITS: &str = "habits";
 
 /// Name, what it is about, and the page.
-const TOPICS: [(&str, &str, &str); 12] = [
+const TOPICS: [(&str, &str, &str); 13] = [
     (
         HABITS,
         "What people write from other languages, and what to write here",
@@ -26,6 +26,11 @@ const TOPICS: [(&str, &str, &str); 12] = [
         "sources",
         "Data that is fetched, kept and fetched again",
         include_str!("../../../docs/guide/sources.md"),
+    ),
+    (
+        "connections",
+        "Data that a server sends by itself",
+        include_str!("../../../docs/guide/connections.md"),
     ),
     (
         "state",
@@ -144,7 +149,7 @@ pub fn topic_of(name: &str, view: bool) -> Option<&'static str> {
         "Source" | "Change" => "sources",
         "Error" => "errors",
         "App" | "Event" | "change" | "every" => "state",
-        "earlier" | "older" => "release",
+        "earlier" | "older" | "Updates" | "Update" | "UpdateWeight" | "UpdateSetup" => "release",
         _ if view => "screens",
         _ => {
             let all = TOPICS.iter().filter(|(topic, _, _)| *topic != HABITS);

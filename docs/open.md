@@ -12,7 +12,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 | C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things. Built | After version 1 |
 | D | [Layouts](#layouts) | Yes, as functions. **Built** | After version 1, first of the hooks on the phone |
 | E | [Work that nobody waits for](#work-that-nobody-waits-for) | Yes, and it needs no new hook. Built | **Version 1** |
-| F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins. [The interface and the tests for stores](saved.md#another-store) are there | After version 1 |
+| F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins. [The interface and the tests for stores](saved.md#another-store) are there | Tables are **built**. Other stores after version 1 |
 | G | [Kernels](#kernels): one kind of function for tracks, shaders and hard motion | Yes. Tracks come first | Tracks in **version 1**, the rest after it |
 | H | Native views and effects | Being built, see step 10 of the [plan](plan.md#10-plugins-and-updates) | **Version 1** |
 | I | [More from native views](#more-from-native-views): a size of its own, and pins on a map | Designed | After version 1, once a plugin needs it |
@@ -231,13 +231,9 @@ The first says where each part begins across and how wide it is, the second the 
 
 ## Tables
 
-A list in memory is right up to some thousands of records. For more, a plugin brings `Table`, with SQLite in its native half:
+**Built**, as the plugin [`table`](tables.md), with SQLite in its native half. It needed nothing new.
 
-- `Table` is an effect, with handles. [Functions made from a type](#functions-made-from-a-type) turn rows into records and back. So the engine needs nothing new.
-- A screen shows a page of it through a `source`, and a change makes that source old. So it's shown, fetched and tested like everything else.
-- It isn't `saved`: an event that changes a state and a table isn't one whole. The guide has to say so.
-
-[Another store behind `saved`](saved.md#another-store) is there for the engine, with tests that stop it at every point. `Table` gets such tests too.
+[Another store behind `saved`](saved.md#another-store) is there for the engine, with tests that stop it at every point.
 
 ## Kernels
 

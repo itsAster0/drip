@@ -1,6 +1,6 @@
 # Plugins and the phone
 
-The language itself brings only `App`, `Clock`, `Random`, `Permission`, `Reason`, `Log`, `Bugs` and `Replay`. `Http`, `Camera` and the rest are effects from plugins.
+The language itself brings only `App`, `Clock`, `Random`, `Permission`, `Reason`, `Log`, `Bugs`, `Replay` and `Updates`. `Http`, `Camera` and the rest are effects from plugins.
 
 ```
 use camera
@@ -35,13 +35,15 @@ view ScanButton() {
 - A feature that an engine may lack needs `needs` on its screen or `if has`. Without one, the build fails. `if has maps.map` asks for a native view.
 - The first use asks the user for permission, and a no is the error `.Denied`. A plugin with `answer Reason` can show [a screen before that](../design.md#asking-the-user), and `Permission.ask(Camera.scan)` asks early.
 - An effect starts with a capital, because it may pause: use it in events, never while drawing.
-- The plugin that does the work of an effect says `answer Http`. When there are two, `app.drip` picks one: `answer Http with http_android`.
+- The plugin that does the work of an effect says `answer Http`, and comes with `use http`. A plugin in `plugins/` that nothing uses isn't in the app. When there are two, `app.drip` picks one: `answer Http with http_android`.
 - `drip release app.drip AndroidManifest.xml` makes an update, or says why the store is needed. A native half in `plugins/camera/native`
   says what it needs in `plugins/camera/plugin.drip`. The block `android` there has a line for each permission, such as
   `permission: "android.permission.CAMERA" for Camera.scan`.
 
 - Work without a screen is a `job` of the plugin `background`: `job Sync(every: 6h, network: true) { }`, `job Digest(at: 8h) { }`, or `Jobs.plan(Remind.name, at: time)` for once.
   Times are about, unless it's `Jobs.plan_exactly`.
+- What has to reach the server, also after days without a signal, waits in a `saved` of the plugin `outbox`: `notes.add(value, SendNotes.name) else undo`, and in that job
+  `notes.send { it => put(it) else fail } else fail`. [arrive.md](../arrive.md) has an app with it, and one for what must not be sent twice.
 - A notification is `Notices.show(news)` with a `Notice` of the plugin `notices`, and one at a moment is a job that shows it. [phone.md](../phone.md) has both.
 - `use links.to(Course) as course_link` writes and reads links to a screen: `course_link.write(id)`, and `course_link.read(link)` in `on Links.opened`.
 - `Downloads.start("/notes.pdf", id, "Notes")` of the plugin `downloads` goes on while the app is closed. Any view can show `downloads.progress()` and `downloads.get(id)`.
