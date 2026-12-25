@@ -325,7 +325,9 @@ view Section(key title: text, body: view) {
   release can begin with something else.
 - Its name for the phone is the file, the view and its own: `home.StopRow.open`. `was` gives it a new one, and a view with another name
   stops the release.
-- `saved .. for` isn't there, and neither is `saved` in a view with a type to fill in.
+- In a view with a type to fill in, each concrete type gets a key of its own, such as `home.Pick<int>.chosen` in `home.Pick<int> saved`.
+- `saved note = "" for version` starts again when `version` changes, also across a restart. `version` has to be saved and compared;
+  a record with a `key` counts by its `key`.
 
 ### When an update changes them
 
