@@ -199,62 +199,70 @@ screen Timer() {
   let ratio = if total_ms > 0 { 1.0 - (left / total_ms) } else { 1.0 }
   let clamped_ratio = if ratio < 0.0 { 0.0 } else if ratio > 1.0 { 1.0 } else { ratio }
 
-  column(pad: .large, gap: .medium, height: .fill, fill: .page) {
-    top_bar("Round timer") {
-      text("Sessions: {completed_sessions}", .muted)
-    }
-
-    card {
-      column(gap: .small, align: .center) {
-        badge(phase_label(phase))
-        text(format_clock(left), .clock)
-        text("Round {current_round} of {total_rounds}", .subtitle)
-        RoundDots(total_rounds, current_round, phase == .Finished)
-        progress(clamped_ratio, "Phase progress")
-      }
-    }
-
-    row(gap: .small, justify: .center) {
-      if phase == .Idle || phase == .Finished {
-        button("Start", .main) { start_timer() }
-      } else if phase == .Paused {
-        button("Resume", .main) { resume_timer() }
-        button("Reset", .quiet) { reset_timer() }
-      } else {
-        button("Pause", .main) { pause_timer() }
-        button("Skip", .quiet) { skip_phase() }
-        button("Reset", .quiet) { reset_timer() }
-      }
-    }
-
-    if phase == .Idle || phase == .Finished {
-      card {
-        text("Presets", .label)
-        row(gap: .small) {
-          button("Quick 10/5", .quiet) { apply_preset(3, 10, 5) }
-          button("HIIT 30/10", .quiet) { apply_preset(4, 30, 10) }
-          button("Focus 25/5", .quiet) { apply_preset(4, 1500, 300) }
-        }
-        divider()
-        row(justify: .between, align: .center) {
-          text("Rounds: {total_rounds}", .body)
-          row(gap: .small) {
-            button("-1 round", .quiet) { change_rounds(-1) }
-            button("+1 round", .quiet) { change_rounds(1) }
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    top_bar("Round timer") { }
+    scroll {
+      column(gap: .medium) {
+        card {
+          column(gap: .small, align: .center) {
+            badge(phase_label(phase))
+            text(format_clock(left), .clock)
+            text("Round {current_round} of {total_rounds}", .subtitle)
+            text("Sessions: {completed_sessions}", .muted)
+            RoundDots(total_rounds, current_round, phase == .Finished)
+            progress(clamped_ratio, "Phase progress")
           }
         }
-        row(justify: .between, align: .center) {
-          text("Work: {work_seconds}s", .body)
-          row(gap: .small) {
-            button("-5s work", .quiet) { change_work(-5) }
-            button("+5s work", .quiet) { change_work(5) }
+
+        if phase == .Idle || phase == .Finished {
+          button("Start", .main) { start_timer() }
+        } else if phase == .Paused {
+          row(gap: .small, justify: .center) {
+            button("Resume", .main) { resume_timer() }
+            button("Reset", .quiet) { reset_timer() }
+          }
+        } else {
+          column(gap: .small) {
+            button("Pause", .main) { pause_timer() }
+            row(gap: .small, justify: .center) {
+              button("Skip", .quiet) { skip_phase() }
+              button("Reset", .quiet) { reset_timer() }
+            }
           }
         }
-        row(justify: .between, align: .center) {
-          text("Rest: {rest_seconds}s", .body)
-          row(gap: .small) {
-            button("-5s rest", .quiet) { change_rest(-5) }
-            button("+5s rest", .quiet) { change_rest(5) }
+
+        if phase == .Idle || phase == .Finished {
+          card {
+            text("Presets", .label)
+            scroll(across: true) {
+              row(gap: .small) {
+                button("Quick 10/5", .quiet) { apply_preset(3, 10, 5) }
+                button("HIIT 30/10", .quiet) { apply_preset(4, 30, 10) }
+                button("Focus 25/5", .quiet) { apply_preset(4, 1500, 300) }
+              }
+            }
+            divider()
+            row(justify: .between, align: .center) {
+              text("Rounds: {total_rounds}", .body)
+              row(gap: .small) {
+                button("-1", .quiet) { change_rounds(-1) }
+                button("+1", .quiet) { change_rounds(1) }
+              }
+            }
+            row(justify: .between, align: .center) {
+              text("Work: {work_seconds}s", .body)
+              row(gap: .small) {
+                button("-5s", .quiet) { change_work(-5) }
+                button("+5s", .quiet) { change_work(5) }
+              }
+            }
+            row(justify: .between, align: .center) {
+              text("Rest: {rest_seconds}s", .body)
+              row(gap: .small) {
+                button("-5s", .quiet) { change_rest(-5) }
+                button("+5s", .quiet) { change_rest(5) }
+              }
+            }
           }
         }
       }
@@ -264,31 +272,18 @@ screen Timer() {
 
 theme Base {
   colors {
-    page: #F5F6F8
-    card: #FFFFFF
-    ink: #16181D
-    muted: #5F6673
-    accent: #EA580C
-    on_accent: #FFFFFF
-    good: #16A34A
-    track: #DCE1EB
-    quiet_bg: #E9ECF2
+    page: #F5F6F8  card: #FFFFFF  ink: #16181D  muted: #5F6673
+    accent: #EA580C  on_accent: #FFFFFF  good: #16A34A  track: #DCE1EB  quiet_bg: #E9ECF2
   }
   dark {
-    page: #0F1115
-    card: #1A1D24
-    ink: #F2F3F5
-    muted: #9AA0AE
-    track: #2D3340
-    quiet_bg: #242A36
+    page: #0F1115  card: #1A1D24  ink: #F2F3F5  muted: #9AA0AE
+    accent: #FB923C  on_accent: #1C0D02  track: #2D3340  quiet_bg: #242A36
   }
   space { small: 8  medium: 12  large: 16 }
   corners { card: 14 }
   fonts {
-    body: font("Sans", 15)
-    label: font("Sans", 14, bold: true)
-    subtitle: font("Sans", 17, bold: true)
-    clock: font("Sans", 44, bold: true)
+    body: font("Sans", 15)  label: font("Sans", 14, bold: true)
+    subtitle: font("Sans", 17, bold: true)  clock: font("Sans", 44, bold: true)
   }
 }
 
@@ -301,24 +296,17 @@ look text.muted { font: .body  ink: .muted }
 look button.main { fill: .accent  ink: .on_accent  corners: 10 }
 look button.quiet { fill: .quiet_bg  ink: .ink  corners: 10 }
 
-fn main() {
-  open(Timer())
-}
+fn main() { open(Timer()) }
 
 test "advances accurately across multiple rounds while app was away" {
-  // 4 rounds of 30s work + 10s rest.
-  // At +75s: R1 work (30) + R1 rest (10) + R2 work (30) = 70s, so 5s left in R2 Rest.
   earlier {
     open(Timer())
     press("Start")
   }
   Clock.move(75s)
   open(Timer())
-  check(phase == Phase.Rest)
-  check(current_round == 2)
-  check(shows("Rest"))
-  check(shows("Round 2 of 4"))
-  check(shows("00:05"))
+  check(phase == Phase.Rest && current_round == 2)
+  check(shows("Rest") && shows("Round 2 of 4") && shows("00:05"))
 }
 
 test "finishes session cleanly when away past the end" {
@@ -327,26 +315,24 @@ test "finishes session cleanly when away past the end" {
     open(Timer())
     press("Start")
   }
-  // Total duration is 10 + 5 + 10 = 25s. Away for 5 minutes.
   Clock.move(5m)
   open(Timer())
-  check(phase == Phase.Finished)
-  check(completed_sessions == 1)
-  check(shows("Finished"))
-  check(shows("Sessions: 1"))
+  check(phase == Phase.Finished && completed_sessions == 1)
+  check(shows("Finished") && shows("Sessions: 1"))
 }
 
-test "pause holds remaining time and resume continues from there" {
+test "pause holds time and layout fits narrow, wide, and large text" {
+  resize(320)
+  Theme.use(Base.with(font_scale: 2.0))
   open(Timer())
   press("Start")
   Clock.move(10s)
   check(shows("00:20"))
   press("Pause")
   Clock.move(1h)
-  check(phase == Phase.Paused)
-  check(shows("00:20"))
+  check(phase == Phase.Paused && shows("00:20"))
+  resize(600)
   press("Resume")
   Clock.move(20s)
-  check(phase == Phase.Rest)
-  check(shows("00:10"))
+  check(phase == Phase.Rest && shows("00:10"))
 }
