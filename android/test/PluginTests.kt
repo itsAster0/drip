@@ -180,7 +180,16 @@ private class Loading(world: World) {
 
 /** What a yes to an old phone's question about the phone's Downloads gives. Android gives both for one yes. A test that waits for the question comes before the first with this. */
 private fun World.mayWrite() {
-    if (Build.VERSION.SDK_INT < 29) for (what in listOf("READ", "WRITE")) runner.uiAutomation.grantRuntimePermission("drip.demo", "android.permission.${what}_EXTERNAL_STORAGE")
+    if (Build.VERSION.SDK_INT >= 29) return
+    for (what in listOf("READ", "WRITE")) {
+        val permission = "android.permission.${what}_EXTERNAL_STORAGE"
+        if (Build.VERSION.SDK_INT >= 28) {
+            runner.uiAutomation.grantRuntimePermission("drip.demo", permission)
+        } else {
+            runner.uiAutomation.executeShellCommand("pm grant drip.demo $permission").close()
+            until(permission) { activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED }
+        }
+    }
 }
 
 /** Half of the file at first, and later the rest when it's asked for that, as servers with an `ETag` do. */
