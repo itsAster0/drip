@@ -119,7 +119,7 @@ pub(crate) enum Node<'a> {
     Scope(&'a tree::Scope),
     Fn(&'a tree::Fn),
     Record(&'a tree::Type),
-    New(&'a tree::Ty),
+    New(&'a tree::Type),
     Enum(&'a tree::Enum),
     Effect(&'a tree::Effect),
     Screen(&'a tree::Screen),
@@ -266,11 +266,15 @@ pub(crate) struct Checker<'a> {
     pub checked_by: HashMap<Id, Id>,
     /// Functions that a test answers: they have to be able to pause.
     pub answered: Vec<(Id, usize, Span)>,
-    /// Views in the rows of a list.
-    pub rows: Vec<(Id, usize, Span)>,
+    /// Views in the rows of a list, with their filled-in types when generic.
+    pub rows: Vec<(Id, Vec<Type>, usize, Span)>,
     pub local_saved: kept::AllSaved,
-    /// What tells each view with a `saved` apart.
-    pub view_keys: HashMap<Id, Vec<KeyPart>>,
+    /// What tells each view with a `saved` apart, by view and concrete type arguments.
+    pub view_keys: HashMap<(Id, Vec<Type>), Vec<KeyPart>>,
+    /// For each `saved .. for` in a view: the saved key type and optional record key field.
+    pub view_restarts: kept::ViewRestarts,
+    /// Generic views that keep a `saved` value, or call one with a type parameter of theirs.
+    pub view_exact: HashSet<Id>,
     pub words: Vec<Words>,
     pub words_at: HashSet<(usize, Span)>,
     pub words_key: HashMap<(String, String), usize>,
@@ -336,6 +340,8 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
     let language = checker.language;
     let local_saved = std::mem::take(&mut checker.local_saved);
     let view_keys = std::mem::take(&mut checker.view_keys);
+    let view_restarts = std::mem::take(&mut checker.view_restarts);
+    let view_exact = std::mem::take(&mut checker.view_exact);
     let views_asked = std::mem::take(&mut checker.views_asked);
     let mut app = checker.into_app();
     if !asks.is_empty() {
@@ -347,7 +353,8 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
         };
     }
     if good {
-        kept::add_places(&mut app, language, local_saved, view_keys);
+        app.exact.extend(view_exact);
+        kept::add_places(&mut app, language, local_saved, view_keys, view_restarts);
         let native = crate::native::mistakes(&app, &views_asked);
         good = native.is_empty();
         errors.extend(native);
@@ -597,6 +604,8 @@ impl<'a> Checker<'a> {
             rows: vec![],
             local_saved: Default::default(),
             view_keys: HashMap::new(),
+            view_restarts: HashMap::new(),
+            view_exact: HashSet::new(),
             words: vec![],
             words_at: HashSet::new(),
             words_key: HashMap::new(),

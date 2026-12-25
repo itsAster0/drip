@@ -827,7 +827,8 @@ pub view map(place: text) { phone("Map", place: place) }
 The code is right, but a part of the language that it uses isn't built yet, such as motion. So `drip check` names it, and says
 that it's no mistake. `drip run` and `drip test` say it for what they would have to run, and run the rest.
 --- wrong
-screen Home() { canvas() }
+fn load() -> int! { 1 }
+screen Home() { source n: int = load() }
 fn main() { go(Home()) }
 --- right
 fn main() -> text { "Hi" }

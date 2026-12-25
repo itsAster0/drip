@@ -51,6 +51,9 @@ pub(super) const SPOT: usize = 3;
 
 /// The start that calls the two functions of an `arranged`, which come before it.
 pub(super) const ARRANGES: usize = 4;
+/// Where a `canvas` has its function and the start that calls it.
+pub(super) const CANVAS_DRAW: usize = 3;
+pub(super) const PAINTS: usize = 4;
 
 /// Whether a text is bold.
 const BOLD: usize = 3;
@@ -148,6 +151,7 @@ fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
         Means::Pages => 4,
         Means::Arranged => ARRANGES + 1,
+        Means::Canvas => PAINTS + 1,
         Means::Button => 6,
         Means::List => STAYS + 1,
         Means::Input => LEAVES + 1,
@@ -167,6 +171,7 @@ fn part_name(means: Means) -> &'static str {
         Means::Text => "text",
         Means::Paragraph => "paragraph",
         Means::Arranged => "arranged",
+        Means::Canvas => "canvas",
         Means::Link => "link",
         Means::Space => "space",
         Means::Button => "button",
@@ -212,6 +217,7 @@ impl Views {
             }),
             Means::PhoneHolder => tree.add_holder(),
             Means::Arranged => tree.add(Kind::Own),
+            Means::Canvas => tree.add_leaf(Content::Canvas(Vec::new())),
             Means::Button => {
                 let node = tree.add(Kind::Box);
                 let label = tree.add_leaf(text());
@@ -445,6 +451,28 @@ impl Views {
             // Nothing from the theme around it goes on inside.
             inside = Worn::of(looks.number(tale.text(line, 2)));
         }
+        if part.means == Means::Canvas {
+            let about = tale.text(line, 2);
+            let good = if about.is_empty() {
+                tree.set_says(part.node, None)
+            } else {
+                let says = Saying {
+                    role: Role::Image,
+                    state: 0,
+                    label: about,
+                    value: "",
+                };
+                tree.say(part.node, says)
+            };
+            good.expect("it's a canvas");
+            if part.of != NONE
+                && let Some(canvas) = self.canvases[part.of as usize].as_mut()
+                && canvas.theme != worn.theme
+            {
+                canvas.theme = worn.theme;
+                canvas.stale = true;
+            }
+        }
         if part.means == Means::Above {
             // Neither does what a part around it wears, because it isn't on that.
             inside = Worn::of(worn.theme);
@@ -472,7 +500,7 @@ impl Views {
                 Size::Fixed(size * ICON * font_scale)
             }
             // The engine can't measure it.
-            Means::Phone => Size::Fill(1.0),
+            Means::Phone | Means::Canvas => Size::Fill(1.0),
             _ => Size::Fit,
         };
         let mut values = Values {
@@ -700,6 +728,28 @@ impl Views {
             };
             good.expect("it's a picture");
         }
+        if part.means == Means::Canvas {
+            let about = tale.text(line, 2);
+            let good = if about.is_empty() {
+                tree.set_says(part.node, None)
+            } else {
+                let says = Saying {
+                    role: Role::Image,
+                    state: 0,
+                    label: about,
+                    value: "",
+                };
+                tree.say(part.node, says)
+            };
+            good.expect("it's a canvas");
+            if part.of != NONE
+                && let Some(canvas) = self.canvases[part.of as usize].as_mut()
+                && canvas.theme != worn.theme
+            {
+                canvas.theme = worn.theme;
+                canvas.stale = true;
+            }
+        }
         if part.means == Means::Above {
             let says = Saying {
                 role: Role::None,
@@ -716,6 +766,7 @@ impl Views {
                 | Means::Link
                 | Means::Icon
                 | Means::Image
+                | Means::Canvas
                 | Means::Phone
                 | Means::List
                 | Means::Space

@@ -1232,6 +1232,21 @@ impl Tree {
         self.known(id).ok().map(|n| self.nodes[n].size)
     }
 
+    /// Width and height of a leaf inside its pad, in pixels, after `layout`.
+    pub fn drawn_size(&self, id: Id) -> Option<[i32; 2]> {
+        let n = self.known(id).ok()?;
+        let size = self.nodes[n].size;
+        if self.nodes[n].kind.is_some() {
+            return Some(size);
+        }
+        let [start, end] = self.pads(n, X).map(|side| side as i32);
+        let [top, bottom] = self.pads(n, Y).map(|side| side as i32);
+        Some([
+            (size[X] - start - end).max(0),
+            (size[Y] - top - bottom).max(0),
+        ])
+    }
+
     /// x and y in pixels from the left and the top of the window, after `layout`. A scroll around it is where the renderer last said that it is.
     pub fn in_window(&self, id: Id) -> Option<[i32; 2]> {
         let mut place = self.at(id)?;

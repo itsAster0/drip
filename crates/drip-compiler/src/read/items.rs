@@ -369,12 +369,6 @@ impl Reader<'_> {
         self.join();
         let value = self.value()?;
         let restart = if self.kind() == Kind::For {
-            if saved.is_some() {
-                self.error(
-                    "A `saved` value can't start again with `for`",
-                    "use `state`, or leave out the `for`",
-                );
-            }
             self.bump();
             Some(self.value()?)
         } else {
@@ -730,7 +724,7 @@ impl Reader<'_> {
     }
 
     fn type_(&mut self) -> Res<ItemKind> {
-        self.bump();
+        let start = self.bump();
         let name = self.capital("a type")?;
         let generics = self.generics()?;
         if self.eat(Kind::Set) {
@@ -744,16 +738,30 @@ impl Reader<'_> {
             }
             self.bump();
             let kind = TypeKind::New(self.ty()?);
+            let (was, points) = self.was(true)?;
+            if !points.is_empty() {
+                self.part(PartKind::Dots, start, points);
+            }
+            self.no_type_turn(&was);
             self.checked_by()?;
             return Ok(ItemKind::Type(Type {
                 name,
                 generics,
+                was,
                 kind,
                 rules: None,
                 defaults: vec![],
             }));
         }
         self.checked_by()?;
+        let (was, points) = self.was(true)?;
+        if !points.is_empty() {
+            self.part(PartKind::Dots, start, points);
+        }
+        self.no_type_turn(&was);
+        if self.checker.is_none() {
+            self.checked_by()?;
+        }
         if self.kind() == Kind::ParenOpen {
             let fix = format!("write `type {} {{ name: text }}`", name.text);
             return Err(self.error("The fields of a type go in `{ }`", &fix));
@@ -776,10 +784,22 @@ impl Reader<'_> {
         Ok(ItemKind::Type(Type {
             name,
             generics,
+            was,
             kind: TypeKind::Record(fields),
             rules,
             defaults,
         }))
+    }
+
+    fn no_type_turn(&mut self, was: &[Was]) {
+        if let Some(turn) = was.iter().find_map(|was| was.turn.as_ref()) {
+            let fix = "write only its old name here";
+            self.error_at(
+                turn.inputs[0].ty.span,
+                "A type has no value of its own",
+                fix,
+            );
+        }
     }
 
     /// `rule back > leave, "Come back after you leave"`
@@ -897,11 +917,16 @@ impl Reader<'_> {
     }
 
     fn enum_(&mut self) -> Res<ItemKind> {
-        self.bump();
+        let start = self.bump();
         let name = self.capital("an enum")?;
         let generics = self.generics()?;
         // Not allowed, which is said once all of it is read.
         self.checked_by()?;
+        let (was, points) = self.was(true)?;
+        if !points.is_empty() {
+            self.part(PartKind::Dots, start, points);
+        }
+        self.no_type_turn(&was);
         if self.kind() != Kind::BraceOpen {
             return Err(self.expected("the cases in `{ }`"));
         }
@@ -946,6 +971,7 @@ impl Reader<'_> {
         Ok(ItemKind::Enum(Enum {
             name,
             generics,
+            was,
             cases,
         }))
     }
