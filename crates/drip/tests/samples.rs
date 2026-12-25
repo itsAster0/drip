@@ -1,6 +1,7 @@
 //! The five example apps in `samples/` check cleanly, pass their own tests, render in `drip show`,
 //! and keep copied plugins byte-for-byte identical to the originals.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -45,9 +46,22 @@ fn five_sample_apps_check_test_and_show() {
     }
 }
 
+/// Each sample has its own copies of the plugins that it uses, as an app would. A new file of the original has to come along too.
 #[test]
 fn copied_plugins_match_originals() {
-    let pairs = [
+    fn files(folder: &Path, inside: &str, all: &mut BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(folder.join(inside)).unwrap() {
+            let entry = entry.unwrap();
+            let path = format!("{inside}/{}", entry.file_name().display());
+            if entry.file_type().unwrap().is_dir() {
+                files(folder, &path, all);
+            } else {
+                all.insert(path.clone(), fs::read(folder.join(&path)).unwrap());
+            }
+        }
+    }
+    let top = root().join("../..");
+    for (original, copy) in [
         ("plugins/json.drip", "samples/news/plugins/json.drip"),
         ("plugins/form.drip", "samples/shop/plugins/form.drip"),
         (
@@ -55,37 +69,32 @@ fn copied_plugins_match_originals() {
             "samples/news/plugins/http.drip",
         ),
         (
+            "samples/phone/plugins/lines.drip",
+            "samples/news/plugins/lines.drip",
+        ),
+        (
             "samples/phone/plugins/pictures.drip",
             "samples/news/plugins/pictures.drip",
         ),
-        (
-            "samples/phone/plugins/http_android/http_android.drip",
-            "samples/news/plugins/http_android/http_android.drip",
-        ),
-        (
-            "samples/phone/plugins/http_android/plugin.drip",
-            "samples/news/plugins/http_android/plugin.drip",
-        ),
-        (
-            "samples/phone/plugins/http_android/native/HttpAnswer.kt",
-            "samples/news/plugins/http_android/native/HttpAnswer.kt",
-        ),
-        (
-            "samples/phone/plugins/http_android/native/PicturesAnswer.kt",
-            "samples/news/plugins/http_android/native/PicturesAnswer.kt",
-        ),
-        (
-            "samples/phone/plugins/http_android/native/Asks.kt",
-            "samples/news/plugins/http_android/native/Asks.kt",
-        ),
-        (
-            "samples/phone/plugins/http_android/native/Cookies.kt",
-            "samples/news/plugins/http_android/native/Cookies.kt",
-        ),
-    ];
-    for (original, copy) in pairs {
-        let a = fs::read(root().join("../..").join(original)).unwrap();
-        let b = fs::read(root().join("../..").join(copy)).unwrap();
-        assert_eq!(a, b, "{copy} differs from {original}");
+    ] {
+        let read = |path: &str| fs::read(top.join(path)).unwrap();
+        assert!(
+            read(original) == read(copy),
+            "{copy} differs from {original}"
+        );
+    }
+    let of = |app: &str| {
+        let mut all = BTreeMap::new();
+        files(
+            &top.join(format!("samples/{app}/plugins")),
+            "http_android",
+            &mut all,
+        );
+        all
+    };
+    let (original, copy) = (of("phone"), of("news"));
+    assert!(original.keys().eq(copy.keys()), "other files");
+    for (path, text) in original {
+        assert!(text == copy[&path], "{path} differs");
     }
 }
