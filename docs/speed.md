@@ -306,3 +306,7 @@ all tests of both examples, of the ten tasks and of [views.drip](../trials/speed
 - Tests without a screen run up to 200 instructions. There up to 13% of them have only constants as inputs, which takes less than a millionth of a second.
 
 So they wait until a real script shows that it needs them. What can be felt now is layout, and a new order of many rows.
+
+**Fewer bytes for each number.** A module has 4 bytes for a length and 8 for an instruction, and most of them are 0. With as many bytes as each number needs, the
+modules of the 26 trial apps would have 36% fewer bytes. But an app and a download carry them packed, and there it's 8%, or 11% with each part of the
+instructions on its own. For that a phone would read each number byte by byte before the first screen, so it stays as it is.
