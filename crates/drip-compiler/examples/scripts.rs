@@ -188,6 +188,11 @@ fn scripts(off: &[Improvement]) {
             Box::new(|| bits(all.iter().map(|it| it.amount).fold(0.0, f64::max))),
         ),
         (
+            "remainders",
+            false,
+            Box::new(|| (0..all.len() as i64).map(|i| i.rem_euclid(7)).sum::<i64>() as u64),
+        ),
+        (
             "search",
             true,
             Box::new(|| {

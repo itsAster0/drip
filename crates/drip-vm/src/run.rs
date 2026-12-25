@@ -1,11 +1,13 @@
 use crate::heap::{Heap, Phase, ROW, SOME_ZERO, of_int, of_num};
 use crate::load::{Do, Step};
+use crate::many;
 use crate::task::Task;
 use crate::views::tell;
 use crate::world::{Spot, World, caller, way_back};
 use drip_code::Bug;
 use drip_code::border::{APP, Cell, Engine};
 use drip_code::views::open_in;
+use std::ptr;
 
 /// `left` counts calls in its low 30 bits and steps in those above. The first bit of each part stays 0, so that one test
 /// after taking a step and a call finds out if either was used up. A call is 1 and a step is small too, because the
@@ -257,6 +259,60 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                 }
             }};
         }
+        macro_rules! counts {
+            ($then:expr) => {{
+                step!();
+                set_int!(int!(a!()).checked_add(1));
+                if int!(a!()) < int!(b!()) {
+                    $then
+                }
+            }};
+        }
+        // Many rounds of a loop at once, when it isn't better to do the next one by itself.
+        macro_rules! many {
+            ($rows:expr) => {
+                // The profile counts each instruction of each row.
+                if heap.wait > 0 || EACH {
+                    heap.wait = heap.wait.saturating_sub(1);
+                } else if $rows < heap.least {
+                    // The end is near.
+                    heap.wait = $rows;
+                } else {
+                    let many = &world.versions.get_unchecked(version).many;
+                    let many = many.get_unchecked((*i).k as usize & 0xff_ffff);
+                    let regs = std::slice::from_raw_parts_mut(r, many.regs);
+                    let rows = many::run(many, heap, engine, regs, left / ONE_STEP);
+                    if rows > 0 {
+                        left -= rows as u64 * ONE_STEP;
+                        i = i.sub(1);
+                        continue;
+                    }
+                }
+            };
+        }
+        // How many items come after the one that an `Each` is at.
+        macro_rules! rows_left {
+            () => {{
+                let list = heap.lists.get_unchecked(b!() as usize);
+                let next = c!().wrapping_add(1) as usize;
+                list.items.len().saturating_sub(next)
+            }};
+        }
+        // A `GetF` of this record
+        macro_rules! field {
+            ($item:expr) => {{
+                reads!((*i).k, $item);
+                let column = heap.columns.get_unchecked((*i).k as usize);
+                a!() = *column.get_unchecked($item as usize);
+            }};
+        }
+        // To the start of a loop that can take many.
+        macro_rules! again {
+            () => {{
+                i = i.offset((*i).k as isize >> 24);
+                continue;
+            }};
+        }
         macro_rules! list_len {
             ($list:expr) => {
                 heap.lists.get_unchecked($list as usize).items.len()
@@ -287,6 +343,8 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
             return Halt::Bug(bug);
         }
         i = i.sub(1);
+        // Where memory ran out last: the instruction, the steps that were left, and how often in a row.
+        let mut failed = ((ptr::null(), 0), 0);
         loop {
             let halt = loop {
                 // Here, all instructions end in the same way, also those that jump. So the compiler can put a copy of it at the
@@ -425,13 +483,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                             ret!(a!())
                         }
                     }
-                    Do::Loop => {
-                        step!();
-                        set_int!(int!(a!()).checked_add(1));
-                        if int!(a!()) < int!(b!()) {
-                            jump!()
-                        }
-                    }
+                    Do::Loop => counts!(jump!()),
 
                     Do::Some => {
                         let value = b!();
@@ -548,10 +600,25 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     // `Each`, and then the `GetF` that it jumps to.
                     Do::EachF => each!(|item| {
                         i = i.offset((*i).k as isize + 1);
-                        reads!((*i).k, item);
-                        let column = heap.columns.get_unchecked((*i).k as usize);
-                        a!() = *column.get_unchecked(item as usize);
+                        field!(item);
                     }),
+                    Do::EachMany => {
+                        many!(rows_left!());
+                        each!(|_item| again!())
+                    }
+                    Do::EachManyF => {
+                        many!(rows_left!());
+                        each!(|item| {
+                            i = i.offset(((*i).k as isize >> 24) + 1);
+                            field!(item);
+                        })
+                    }
+                    Do::LoopMany => {
+                        let rows = int!(b!()).saturating_sub(int!(a!()).saturating_add(1));
+                        let rows = rows.max(0) as usize;
+                        many!(rows);
+                        counts!(again!())
+                    }
                     Do::SumI => {
                         reads!((*i).k, 0);
                         with_steps!(
@@ -737,11 +804,17 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
             };
             // Without memory it cleans up and does the instruction again. Until that is done it changes no register, and in
             // memory only what doesn't matter.
-            if matches!(halt, Halt::Bug(Bug::Memory))
-                && make_room(heap, world, engine, spot!()).is_ok()
-            {
-                i = i.sub(1);
-                continue;
+            if matches!(halt, Halt::Bug(Bug::Memory)) {
+                // It only comes to an instruction again with a step, so with the same steps left nothing else ran since. The first cleanup
+                // may only have ended one that ran already, and the second one was whole. What an instruction makes before it fails looks
+                // like something new to clean up, so nothing else would end this.
+                let here = (i, *later + left / ONE_STEP);
+                let times = if failed.0 == here { failed.1 + 1 } else { 1 };
+                failed = (here, times);
+                if times <= 2 && make_room(heap, world, engine, spot!()).is_ok() {
+                    i = i.sub(1);
+                    continue;
+                }
             }
             let spot = spot!();
             (task.at, task.base) = (spot.at, spot.base);

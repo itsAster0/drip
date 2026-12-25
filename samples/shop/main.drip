@@ -23,11 +23,11 @@ type CheckoutDetails {
   city: text
   postal_code: text
   note: text = ""
-  rule full_name.len >= 2, "Enter your full name"
-  rule email.has("@"), "Enter a valid email address"
-  rule street.len >= 5, "Enter a street address"
-  rule city.len >= 2, "Enter your city"
-  rule postal_code.len >= 4, "Enter a postal code"
+  rule full_name.trim().len >= 2, "Enter your full name"
+  rule email.trim().has("@"), "Enter a valid email address"
+  rule street.trim().len >= 5, "Enter a street address"
+  rule city.trim().len >= 2, "Enter your city"
+  rule postal_code.trim().len >= 4, "Enter a postal code"
 }
 
 use form.of(CheckoutDetails) as checkout_form
@@ -43,6 +43,15 @@ let catalog = [
     unit: "250g bag",
     stock: 8,
     description: "Washed light roast with jasmine and citrus notes."
+  },
+  Product {
+    id: "espresso",
+    name: "House Espresso",
+    category: .Coffee,
+    price: 14.00,
+    unit: "250g bag",
+    stock: 12,
+    description: "Balanced medium roast for milk drinks and espresso."
   },
   Product {
     id: "sencha",
@@ -72,6 +81,8 @@ saved checkout_draft = checkout_form.draft()
 fn category_name(cat: Category) -> text {
   match cat { .Coffee => "Coffee", .Tea => "Tea", .Gear => "Gear" }
 }
+
+fn items_text(count: int) -> text { if count == 1 { "1 item" } else { "{count} items" } }
 
 fn money(amount: num) -> text {
   let cents = round(amount * 100)
@@ -124,8 +135,8 @@ fn place_order(details: CheckoutDetails) -> PlacedOrder {
   let sub = basket_subtotal()
   let order = PlacedOrder {
     id: next_order_id,
-    customer: details.full_name,
-    city: details.city,
+    customer: details.full_name.trim(),
+    city: details.city.trim(),
     total: sub + delivery_fee(sub),
     item_count: basket_count()
   }
@@ -136,17 +147,8 @@ fn place_order(details: CheckoutDetails) -> PlacedOrder {
   return order
 }
 
-fn ascii_lower(s: text) -> text {
-  var out = ""
-  for code in s.codes() {
-    let ch = if code >= 65 && code <= 90 { character(code + 32) } else { character(code) }
-    out = "{out}{ch}"
-  }
-  return out
-}
-
 fn filtered_products(tab: int, query: text) -> [Product] {
-  let q = ascii_lower(query)
+  let q = query.trim().lower()
   var out: [Product] = []
   for p in catalog {
     let cat_ok = tab == 0 ||
@@ -154,7 +156,7 @@ fn filtered_products(tab: int, query: text) -> [Product] {
         (tab == 2 && p.category == .Tea) ||
         (tab == 3 && p.category == .Gear)
     if !cat_ok { continue }
-    if q.len == 0 || ascii_lower(p.name).has(q) || ascii_lower(p.description).has(q) {
+    if q.len == 0 || p.name.lower().has(q) || p.description.lower().has(q) {
       out.push(p)
     }
   }
@@ -169,13 +171,11 @@ view ProductRow(product: Product) {
     row(justify: .between, align: .center) {
       column(gap: 2) {
         text(product.name, .item_title)
-        text("{category_name(product.category)}  |  {product.unit}", .muted)
+        text("{category_name(product.category)} · {product.unit}", .muted)
       }
       column(align: .end, gap: 2) {
         text(money(product.price), .price)
-        if in_basket > 0 {
-          badge("{in_basket} in basket")
-        }
+        if in_basket > 0 { badge("{in_basket} in basket") }
       }
     }
   }
@@ -185,38 +185,38 @@ screen ProductDetail(product: Product) {
   state qty = 1
   state problem = ""
 
-  column(pad: .large, gap: .medium, height: .fill, fill: .page) {
-    top_bar(product.name) {
-      button("Back") { back() }
-    }
-    card {
-      badge(category_name(product.category))
-      text(product.name, .title)
-      text("{money(product.price)} / {product.unit}", .price)
-      divider()
-      text(product.description, .body)
-      text("In stock: {product.stock}", .muted)
-    }
-    card {
-      row(justify: .between, align: .center) {
-        text("Quantity", .label)
-        row(gap: .small, align: .center) {
-          button("-", .quiet) { if qty > 1 { qty -= 1 } }
-          text("{qty}", .item_title)
-          button("+", .quiet) { if qty < product.stock { qty += 1 } }
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    top_bar(product.name) { button("Back", .quiet) { back() } }
+    scroll {
+      column(gap: .medium) {
+        card {
+          badge(category_name(product.category))
+          text(product.name, .title)
+          text("{money(product.price)} / {product.unit}", .price)
+          divider()
+          text(product.description, .body)
+          text("In stock: {product.stock}", .muted)
         }
-      }
-      if problem.len > 0 {
-        text(problem, .bad)
-      }
-      button("Add to basket ({money(product.price * qty)})", .main) {
-        add_to_basket(product, qty) else err {
-          problem = err.message
-          return
+        card {
+          row(justify: .between, align: .center) {
+            text("Quantity", .label)
+            row(gap: .small, align: .center) {
+              button("-", .quiet) { if qty > 1 { qty -= 1 } }
+              text("{qty}", .item_title)
+              button("+", .quiet) { if qty < product.stock { qty += 1 } }
+            }
+          }
+          if problem.len > 0 { text(problem, .bad) }
+          button("Add to basket ({money(product.price * qty)})", .main) {
+            add_to_basket(product, qty) else err {
+              problem = err.message
+              return
+            }
+            problem = ""
+            toast("Added to basket")
+            back()
+          }
         }
-        problem = ""
-        toast("Added to basket")
-        back()
       }
     }
   }
@@ -232,29 +232,27 @@ view BasketRow(line: BasketLine) {
         }
         text(money(p.price * line.qty), .price)
       }
-      row(gap: .small, align: .center) {
-        button("Less", .quiet) { set_line_qty(line.product_id, line.qty - 1) }
-        text("Qty: {line.qty}", .label)
-        button("More", .quiet) { set_line_qty(line.product_id, line.qty + 1) }
+      row(justify: .between, align: .center) {
+        row(gap: .small, align: .center) {
+          button("-", .quiet) { set_line_qty(line.product_id, line.qty - 1) }
+          text("{line.qty}", .label)
+          button("+", .quiet) { set_line_qty(line.product_id, line.qty + 1) }
+        }
         button("Remove", .danger) { set_line_qty(line.product_id, 0) }
       }
     }
   }
 }
 
-screen Basket() {
+screen Basket() -> PlacedOrder {
   let sub = basket_subtotal()
   let fee = delivery_fee(sub)
   let total = sub + fee
 
-  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
-    top_bar("Basket") {
-      button("Back") { back() }
-    }
+  column(pad: .medium, gap: .small, height: .fill, fill: .page) {
+    top_bar("Basket") { button("Back", .quiet) { back() } }
     if basket.len == 0 {
-      card {
-        text("Your basket is empty.", .muted)
-      }
+      card { text("Your basket is empty.", .muted) }
     } else {
       list(basket) { line => BasketRow(line) }
       card {
@@ -271,24 +269,26 @@ screen Basket() {
           text("Total", .item_title)
           text(money(total), .price)
         }
-        button("Checkout", .main) { go(Checkout()) }
+        button("Checkout", .main) {
+          let order = ask(Checkout()) else { return }
+          back(order)
+        }
       }
     }
   }
 }
 
-screen Checkout() {
+screen Checkout() -> PlacedOrder {
   let sub = basket_subtotal()
   let total = sub + delivery_fee(sub)
 
-  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
-    top_bar("Checkout") { button("Back") { back() } }
-    card { text("Order total: {money(total)} ({basket_count()} items)", .item_title) }
+  column(pad: .medium, gap: .small, height: .fill, fill: .page) {
+    top_bar("Checkout") { button("Back", .quiet) { back() } }
+    card { text("Order total: {money(total)} ({items_text(basket_count())})", .item_title) }
     scroll {
       card {
-        checkout_form.Form(checkout_draft) { details =>
-          let order = place_order(details)
-          go(OrderDone(order))
+        checkout_form.Form(checkout_draft, send: "Place order") { details =>
+          back(place_order(details))
         }
       }
     }
@@ -296,14 +296,16 @@ screen Checkout() {
 }
 
 screen OrderDone(order: PlacedOrder) {
-  column(pad: .large, gap: .medium, height: .fill, fill: .page) {
-    card {
-      text("Order confirmed", .title)
-      text("Order #{order.id}", .price)
-      text("Thank you, {order.customer}.", .body)
-      text("Shipping {order.item_count} items to {order.city}.", .muted)
-      text("Total paid: {money(order.total)}", .item_title)
-      button("Back to shop", .main) { go(Shop()) }
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    scroll {
+      card {
+        text("Order confirmed", .title)
+        text("Order #{order.id}", .price)
+        text("Thank you, {order.customer}.", .body)
+        text("Shipping {items_text(order.item_count)} to {order.city}.", .muted)
+        text("Total paid: {money(order.total)}", .item_title)
+        button("Back to shop", .main) { back() }
+      }
     }
   }
 }
@@ -314,11 +316,28 @@ screen Shop() {
   let shown = filtered_products(tab, query)
   let count = basket_count()
 
-  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
-    top_bar("Roastery Shop") { button("Basket ({count})", .main) { go(Basket()) } }
+  let tabs_list = ["All", "Coffee", "Tea", "Gear"]
+
+  column(pad: .medium, gap: .small, height: .fill, fill: .page) {
+    top_bar("Roastery Shop") {
+      button("Basket ({count})", .main) {
+        let order = ask(Basket()) else { return }
+        go(OrderDone(order))
+      }
+    }
     input(value: query, hint: "Search coffee, tea, or gear") { v => query = v }
-    tabs(["All", "Coffee", "Tea", "Gear"], tab) { idx => tab = idx }
-    list(shown) { p => ProductRow(p) }
+    scroll(across: true) {
+      row(gap: .small) {
+        for label, idx in tabs_list {
+          button(label, if idx == tab { .main } else { .quiet }) { tab = idx }
+        }
+      }
+    }
+    if shown.len == 0 {
+      card { text("No products match your search.", .muted) }
+    } else {
+      list(shown) { p => ProductRow(p) }
+    }
   }
 }
 
@@ -327,7 +346,10 @@ theme Base {
     page: #F7F5F2  card: #FFFFFF  ink: #1C1917  muted: #6B6560
     accent: #9A3412  on_accent: #FFFFFF  quiet_bg: #ECE7E1  bad: #B91C1C
   }
-  dark { page: #12100E  card: #1E1B18  ink: #F5F2EE  muted: #A8A29E  quiet_bg: #2B2622 }
+  dark {
+    page: #12100E  card: #1E1B18  ink: #F5F2EE  muted: #A8A29E
+    accent: #EA580C  on_accent: #FFFFFF  quiet_bg: #2B2622
+  }
   space { small: 8  medium: 12  large: 16 }
   corners { card: 12 }
   fonts {
@@ -350,23 +372,82 @@ look button.danger { fill: .bad  ink: .on_accent  corners: 8 }
 
 fn main() { open(Shop()) }
 
-test "checkout rules reject invalid email and accept valid details" {
-  let bad = CheckoutDetails {
-    full_name: "Ada Lovelace",
-    email: "not-an-email",
-    street: "12 High Street",
-    city: "London",
-    postal_code: "SW1A"
-  } else err {
-    check(err.message == "Enter a valid email address")
-    return
+fn checkout_error(
+  full_name: text,
+  email: text,
+  street: text,
+  city: text,
+  postal_code: text
+) -> text {
+  let details = CheckoutDetails { full_name, email, street, city, postal_code } else err {
+    return err.message
   }
-  check(false)
+  return "ok:{details.full_name}"
 }
 
-test "shop flow from product detail to basket and checkout" {
+fn basket_error(product: Product, count: int) -> text {
+  add_to_basket(product, count) else err { return err.message }
+  return ""
+}
+
+test "checkout rules reject invalid fields and basket enforces stock limits" {
+  check(
+    checkout_error("Ada Lovelace", "not-an-email", "12 High Street", "London", "SW1A") ==
+        "Enter a valid email address"
+  )
+  check(
+    checkout_error("A", "ada@example.com", "12 High Street", "London", "SW1A") ==
+        "Enter your full name"
+  )
+  check(
+    checkout_error("Ada Lovelace", "ada@example.com", "12", "London", "SW1A") ==
+        "Enter a street address"
+  )
+  check(
+    checkout_error("Ada Lovelace", "ada@example.com", "12 High Street", "L", "SW1A") ==
+        "Enter your city"
+  )
+  check(
+    checkout_error("Ada Lovelace", "ada@example.com", "12 High Street", "London", "SW1") ==
+        "Enter a postal code"
+  )
+
+  check(
+    checkout_error("Ada Lovelace", "ada@example.com", "12 High Street", "London", "SW1A") ==
+        "ok:Ada Lovelace"
+  )
+
+  let dripper = find_product("dripper") else { fail("dripper missing") }
+  check(basket_error(dripper, 0) == "Choose at least 1")
+  check(basket_error(dripper, 5) == "Only 4 in stock")
+
+  add_to_basket(dripper, 2) else fail
+  set_line_qty("dripper", 99)
+  check(basket_qty("dripper") == 4)
+  set_line_qty("dripper", 0)
+  check(basket.len == 0)
+  check(delivery_fee(0.0) == 0.0)
+  check(delivery_fee(39.0) == 5.0)
+  check(delivery_fee(40.0) == 0.0)
+}
+
+test "empty basket and unmatched search show clear messages" {
   open(Shop())
+  write("zzzz-no-match")
+  check(shows("No products match your search."))
+  write("")
+  press("Basket (0)")
+  check(shows("Your basket is empty."))
+}
+
+test "shop flow returns cleanly to root Shop after placing order" {
+  resize(320)
+  Theme.use(Base.with(font_scale: 2.0))
+  open(Shop())
+  write("  ETHIOPIA ")
   check(shows("Ethiopia Yirgacheffe"))
+  check(!shows("Kyoto Sencha"))
+  write("")
   press("Ethiopia Yirgacheffe")
   press("+")
   press("Add to basket ($33.00)")
@@ -376,7 +457,7 @@ test "shop flow from product detail to basket and checkout" {
   check(shows("$33.00"))
   check(shows("$5.00"))
   check(shows("$38.00"))
-  press("More")
+  press("+")
   check(shows("Free"))
   check(shows("$49.50"))
 
@@ -386,13 +467,26 @@ test "shop flow from product detail to basket and checkout" {
   write("12 High Street", by: "Street")
   write("London", by: "City")
   write("SW1A", by: "Postal code")
-  press("Save")
+  press("Place order")
   check(shows("Enter a valid email address"))
 
   write("ada@example.com", by: "Email")
-  press("Save")
+  press("Place order")
   check(shows("Order confirmed"))
   check(shows("Thank you, Ada Lovelace."))
+  check(shows("Shipping 3 items to London."))
+  check(items_text(1) == "1 item")
   check(basket.len == 0)
   check(orders.len == 1)
+
+  press("Back to shop")
+  resize(600)
+  check(shows("Roastery Shop"))
+  check(shows("Basket (0)"))
+  check(!shows("Order confirmed"))
+  // Going back from the root stays on Shop rather than revealing old orders or checkout.
+  press("Basket (0)")
+  press("Back")
+  check(shows("Roastery Shop"))
+  check(!shows("Order confirmed"))
 }
