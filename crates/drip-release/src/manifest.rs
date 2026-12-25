@@ -77,7 +77,17 @@ impl Manifest {
             return Ok(());
         }
         match tag {
-            "uses-permission" | "uses-permission-sdk-23" => _ = self.permissions.insert(name()?),
+            "uses-permission" | "uses-permission-sdk-23" => {
+                let permission = name()?;
+                // A permission with `maxSdkVersion` isn't granted on newer Android versions, so the app doesn't always have it.
+                if let Some(newest) = value.get("android:maxSdkVersion") {
+                    let _: u32 = newest
+                        .parse()
+                        .map_err(|_| format!("`{newest}` isn't a version"))?;
+                } else {
+                    self.permissions.insert(permission);
+                }
+            }
             "permission" => _ = self.own.insert(name()?),
             "uses-sdk" => {
                 if let Some(oldest) = value.get("android:minSdkVersion") {
@@ -279,7 +289,7 @@ mod tests {
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission
         android:name='android.permission.CAMERA'
-        android:maxSdkVersion="40" ></uses-permission>
+        android:usesPermissionFlags="neverForLocation" ></uses-permission>
     <uses-permission-sdk-23 android:name="a.&#x42;&#67;&amp;" />
     <permission
         android:name="in.vitap.mate.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
@@ -371,6 +381,31 @@ mod tests {
                 .unwrap_err()
                 .contains("packed")
         );
+    }
+
+    #[test]
+    fn a_permission_with_max_sdk_version_is_not_always_there() {
+        let xml = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="a.b">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+            <uses-permission-sdk-23 android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+            <uses-permission android:name="android.permission.CAMERA" android:maxSdkVersion="28" />
+            <uses-permission android:name="android.permission.CAMERA" />
+        </manifest>"#;
+        let read = Manifest::read(xml.as_bytes()).unwrap();
+        assert_eq!(
+            read.permissions,
+            set(&["android.permission.CAMERA", "android.permission.INTERNET"])
+        );
+        let bad = "<manifest xmlns:android='http://schemas.android.com/apk/res/android' package='a'><uses-permission android:name='p' android:maxSdkVersion='x'/></manifest>";
+        assert!(
+            Manifest::read(bad.as_bytes())
+                .unwrap_err()
+                .contains("version")
+        );
+        let unnamed = "<manifest xmlns:android='http://schemas.android.com/apk/res/android' package='a'><uses-permission android:maxSdkVersion='28'/></manifest>";
+        assert!(Manifest::read(unnamed.as_bytes()).is_err());
     }
 
     #[test]

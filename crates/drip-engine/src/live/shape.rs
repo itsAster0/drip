@@ -651,7 +651,7 @@ impl<'a> Reader<'a> {
             }
             Old::Maybe(of) => {
                 if byte(from)? == 1 {
-                    self.skip(from, *of, deep)?;
+                    self.skip(from, *of, deep + 1)?;
                 }
             }
             Old::Record(..) => drop(number(from)?),
@@ -721,4 +721,51 @@ fn plain(from: &mut &[u8], kind: u8) -> Option<Value> {
         2 => Value::Bool(byte(from)? == 1),
         _ => Value::Text(str::from_utf8(take(from)?).ok()?.into()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use drip_code::{Is, Module, Record, Shape, Type, check};
+
+    #[test]
+    fn skipping_a_cyclic_maybe_stops_at_depth_limit() {
+        let module = check(Module {
+            types: vec![Type::Record(0)],
+            records: vec![Record {
+                name: "R".into(),
+                fields: vec![],
+            }],
+            shapes: vec![Shape {
+                slots: vec![0],
+                is: Is::Record {
+                    name: "R".into(),
+                    fields: vec![],
+                },
+            }],
+            ..Module::default()
+        })
+        .unwrap();
+        let shapes = Shapes::new(&module);
+        // Old shape table: 0 = Record "R" with dropped field "gone" of shape 1; 1 = Maybe(1) (self-cycle).
+        let mut table = Vec::new();
+        table.push(4);
+        put(&mut table, b"R");
+        put_number(&mut table, 1);
+        put(&mut table, b"gone");
+        put_number(&mut table, 1);
+        table.push(3);
+        put_number(&mut table, 1);
+
+        let mut first = Vec::new();
+        put(&mut first, &table);
+        put_number(&mut first, 1); // root record entry id = 1
+
+        // More than `Value::DEEPEST` nested `Some` tags followed by `None` must be refused, not skipped unboundedly.
+        let mut body = vec![1u8; Value::DEEPEST + 2];
+        body.push(0);
+        let entries: Entries = vec![(0, first.into()), (1, body.into())];
+        let reader = Reader::new(&shapes, 0, &entries[0].1, true).unwrap();
+        assert!(reader.read(&entries, &Defaults::new()).is_none());
+    }
 }

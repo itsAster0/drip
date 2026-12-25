@@ -664,3 +664,40 @@ fn main() -> text {
     ];
     assert_eq!(with(text, gave), want.join("\n"));
 }
+
+#[test]
+fn deeply_nested_recursive_json_fails_cleanly_under_default_limits() {
+    let text = r#"
+use json
+type Node { next: Node? }
+fn read(from: text) -> text {
+  let it: Node = json.decode(from) else err { return "!{err.message}" }
+  return if it.next == nil { "ok" } else { "more" }
+}
+fn main() -> text {
+  var deep = "\{\"next\":null}"
+  for _ in 0..499 { deep = "\{\"next\":{deep}}" }
+  return read(deep)
+}
+"#;
+    let out = with(text, |built| {
+        let start = &built.runs[0].start;
+        match live::run(
+            built.module.clone(),
+            start,
+            Limits {
+                depth: 1_000,
+                ..LIMITS
+            },
+            &mut MadeUp { left: 1 },
+        ) {
+            Outcome::Gave(values) => match values.as_slice() {
+                [Value::Text(text)] => text.clone(),
+                other => panic!("unexpected values: {other:?}"),
+            },
+            Outcome::Bug(failure) => panic!("hit VM bug instead of JSON error: {:?}", failure.bug),
+            _ => panic!("it didn't come to its end"),
+        }
+    });
+    assert!(out.contains("too deep"), "{out}");
+}
