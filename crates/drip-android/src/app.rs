@@ -4,13 +4,14 @@ pub mod jobs;
 
 use self::jobs::Jobs;
 use crate::engine::Phone;
+use crate::replay::{Recorder, Replays};
 use crate::values::{News, Say};
 use drip_code::border::{APP, Interpreter, Value};
-use drip_code::needs::{ANSWER, allow, without_hosts};
+use drip_code::needs::{ANSWER, allow, heard, without_hosts};
 use drip_code::{Checked, Refused, Type};
 use drip_engine::layout::Mistake;
-use drip_engine::live::{End, Live, Out, Outside};
-use drip_engine::saved::Saved;
+use drip_engine::live::{End, Live, Out, Outside, Views};
+use drip_engine::saved::{Reads, Saved};
 use drip_engine::timers::{Spans, Timers};
 use drip_plugin::Plugins;
 use drip_vm::{Limits, Vm};
@@ -49,6 +50,9 @@ const MOST_LINES: usize = 1_000;
 const SAID: &str = "Log.said";
 const TOOK: &str = "Log.took";
 const FOUND: &str = "Bugs.found";
+
+/// The app says whether it wants to have written down what the user does.
+const RECORD: &str = "Replay.record";
 
 enum Heard {
     Out(Out),
@@ -119,6 +123,7 @@ pub struct App {
     /// What runs, such as `3-1f0c`, as `drip release` calls the file with its lines. Empty for an app without releases.
     release: String,
     jobs: Jobs,
+    replays: Replays,
     /// There may be something to clean up.
     untidy: bool,
     /// The user left the last screen.
@@ -146,11 +151,7 @@ impl Hears<String> {
         };
         let mut events: HashMap<String, Vec<String>> = HashMap::new();
         for start in &module.starts {
-            // An `on Camera.code` starts by `main.on 1 camera.Camera.code(text)`.
-            let mut words = start.name.splitn(3, ' ');
-            if words.next().is_some_and(|first| first.ends_with(".on"))
-                && let Some(event) = words.nth(1).and_then(|it| it.split('(').next())
-            {
+            if let Some(event) = heard(&start.name) {
                 let all = events.entry(event.into()).or_default();
                 all.push(start.name.clone());
             }
@@ -227,12 +228,19 @@ impl App {
     /// Starts it at `main`, which is the first start of a module.
     pub fn new(
         module: Checked,
-        saved: Option<Saved>,
+        mut saved: Option<Saved>,
         now: Now,
         plugins: Option<Rust>,
         release: String,
+        mut replays: Replays,
         phone: &mut dyn Phone,
     ) -> Self {
+        let recorder = replays.recorder.as_mut();
+        let random = recorder.as_ref().map(|it| it.random);
+        let now = recorder.map_or(now, |it| it.moment(now));
+        if let (Some(_), Some(saved)) = (random, &mut saved) {
+            saved.reads.get_or_insert_with(Reads::default);
+        }
         let hears = Hears::new(&module);
         let main = module.starts.first().map(|it| it.name.clone());
         let mut said = Said::default();
@@ -248,12 +256,13 @@ impl App {
             timers: Timers::default(),
             now,
             calls: Vec::new(),
-            random: RandomState::new().hash_one(now.clock),
+            random: random.unwrap_or_else(|| RandomState::new().hash_one(now.clock)),
             has_window: false,
             bug: None,
             told: BTreeSet::new(),
             release,
             jobs: Jobs::default(),
+            replays,
             untidy: true,
             done: false,
         };
@@ -263,6 +272,7 @@ impl App {
             app.jobs.main = main;
             app.settle(phone);
         }
+        app.note(None);
         app
     }
 
@@ -273,9 +283,23 @@ impl App {
         self.settle(phone);
     }
 
+    /// Writes down what happened, and what the app did after it. Nothing when nobody wants that.
+    fn note(&mut self, line: Option<String>) {
+        if let Some(recorder) = &mut self.replays.recorder {
+            recorder.heard(&mut self.live, line);
+        }
+    }
+
     /// Comes before everything else that happens then. What is due by now happens here.
     pub fn at(&mut self, now: Now, phone: &mut dyn Phone) {
         self.now = now;
+        let mut line = None;
+        if let Some(recorder) = &mut self.replays.recorder {
+            self.now = recorder.moment(now);
+            let is_due = self.rests(self.now) == Some(Duration::ZERO);
+            line = is_due.then(|| "wake".to_string());
+        }
+        let now = self.now;
         self.live.tick(&mut self.said, now.clock);
         self.settle(phone);
         while let Some(call) = self.timers.over(now.run) {
@@ -283,6 +307,7 @@ impl App {
             self.live.answer(&mut self.said, call, Vec::new());
             self.settle(phone);
         }
+        self.note(line);
     }
 
     /// How long nothing is due by itself. `None` is for ever.
@@ -299,14 +324,21 @@ impl App {
     /// An event from the renderer.
     pub fn deliver(&mut self, bytes: &[u8], phone: &mut dyn Phone) -> Result<(), Mistake> {
         self.untidy = true;
+        let recorder = self.replays.recorder.as_mut();
+        let line = recorder.and_then(|it| it.event(&mut self.live, bytes));
         self.live.deliver(&mut self.said, bytes)?;
         self.has_window |= bytes.first() == Some(&WINDOW);
         self.settle(phone);
+        if let Some(recorder) = &mut self.replays.recorder {
+            recorder.ended(&mut self.live, line);
+        }
         Ok(())
     }
 
     pub fn hear(&mut self, news: News, phone: &mut dyn Phone) {
         self.untidy = true;
+        let recorder = self.replays.recorder.as_mut();
+        let line = recorder.and_then(|it| it.news(&self.live, &news));
         match news {
             News::Answer { call, results } => {
                 // One that was cancelled meanwhile is fine, and one that Kotlin made up does nothing.
@@ -319,17 +351,7 @@ impl App {
             News::Active => self.begin(&self.hears.active.clone()),
             News::Background => self.begin(&self.hears.background.clone()),
             News::Online => self.live.online(&mut self.said),
-            News::Happened { event, mut inputs } => {
-                for start in self.hears.events.get(&event).cloned().unwrap_or_default() {
-                    self.live.on(&mut self.said, APP, start, inputs.clone());
-                }
-                // A view gets it as one value, as from a list.
-                let value = match inputs.len() {
-                    0 | 1 => inputs.pop(),
-                    _ => Some(Value::Record(inputs)),
-                };
-                self.live.sent(&mut self.said, &event, value);
-            }
+            News::Happened { event, inputs } => self.happened(&event, inputs),
             News::Trouble(why) => phone.say(&Say::Trouble(&why)),
             News::Renderer => {
                 phone.say(&Say::Renderer);
@@ -337,6 +359,12 @@ impl App {
                 self.has_window = false;
             }
             News::Job(job) => self.jobs.add(job),
+            News::Wakes {
+                number,
+                most,
+                event,
+                inputs,
+            } => (self.jobs).wake((number, event, inputs), self.now.run, most),
             News::Leaves => self.leaves(phone),
             // Only for the release.
             News::Drawn => {}
@@ -349,17 +377,27 @@ impl App {
             News::Edit(_) => phone.say(&Say::Trouble("this library was built without edits")),
         }
         self.settle(phone);
+        self.note(line);
     }
 
     /// The next version, while developing. State, saved values and pages stay. Tasks that are in its way end.
     #[cfg(any(test, feature = "edits"))]
     fn edit(&mut self, module: Checked) {
+        // A replay has only one version.
+        self.replays.recorder = None;
         let hears = Hears::new(&module);
         self.live.load(&mut self.said, module, true);
         self.hears = hears.numbers(&mut self.live.vm);
+        (self.jobs.same, self.jobs.known) = (false, None);
         // They were in code that is gone.
         self.bug = None;
         self.told.clear();
+    }
+
+    /// Everyone who wrote an `on` for it hears of it.
+    fn happened(&mut self, event: &str, inputs: Vec<Value>) {
+        let starts = self.hears.events.get(event).map_or(&[][..], |it| it);
+        self.live.happened(&mut self.said, event, starts, inputs);
     }
 
     fn begin(&mut self, starts: &[u32]) {
@@ -394,6 +432,9 @@ impl App {
                     } => self.start(call, effect, inputs, phone),
                     Out::Cancel { call } => {
                         self.calls.retain(|it| *it != call);
+                        if let Some(recorder) = &mut self.replays.recorder {
+                            recorder.cancels(call);
+                        }
                         let own = self
                             .plugins
                             .as_ref()
@@ -405,9 +446,13 @@ impl App {
                     Out::Tell { effect, inputs } => self.tell(effect, inputs, phone),
                     Out::Log { text } => self.tell_native(SAID, &[Value::Text(text)], phone),
                     Out::Leave => self.done = true,
+                    Out::Opened { .. } | Out::Closed { .. } => self.jobs.same = false,
                     Out::Ended { end: End::Bug, .. } | Out::BadFirst | Out::BadTurn { .. } => {
                         for (_, failure) in self.live.vm.failures() {
                             let bug = failure.to_string();
+                            if let Some(recorder) = &mut self.replays.recorder {
+                                recorder.bug(&bug);
+                            }
                             phone.say(&Say::Trouble(&format!("bug {bug}")));
                             self.bug = Some(bug.clone());
                             if self.told.insert(bug.clone()) {
@@ -452,7 +497,14 @@ impl App {
             ("Random.int", &[Value::Int(from), Value::Int(to)]) => Value::Int(self.int(from, to)),
             // As many bits as a `num` has.
             ("Random.num", _) => Value::Num((self.bits() >> 11) as f64 / (1u64 << 53) as f64),
+            ("Replay.now" | "Replay.before", _) => {
+                let text = self.replays.text(name == "Replay.now");
+                text.map_or(Value::Nil, Value::Text)
+            }
             _ => {
+                if let Some(recorder) = &mut self.replays.recorder {
+                    recorder.asks(call, &name);
+                }
                 match allow(&name, &mut inputs) {
                     Ok(effect) => {
                         self.calls.push(call);
@@ -479,12 +531,20 @@ impl App {
                 return;
             }
         };
+        if let Some(recorder) = &mut self.replays.recorder
+            && name.starts_with("Random.")
+        {
+            recorder.number(name, &own);
+        }
         self.live.answer(&mut self.said, call, vec![own]);
     }
 
     /// An effect that nobody waits for.
     fn tell(&mut self, effect: u32, mut inputs: Vec<Value>, phone: &mut dyn Phone) {
         let name = self.live.vm.text(effect).to_string();
+        if let Some(recorder) = &mut self.replays.recorder {
+            recorder.tells(&name);
+        }
         match allow(&name, &mut inputs) {
             Ok(effect) => self.tell_native(effect, &inputs, phone),
             Err(why) => {
@@ -496,6 +556,12 @@ impl App {
 
     /// To a plugin in Rust, or else to Kotlin, which knows whether somebody there wants it.
     fn tell_native(&mut self, effect: &str, inputs: &[Value], phone: &mut dyn Phone) {
+        if let (RECORD, &[Value::Bool(on)]) = (effect, inputs) {
+            if let Err(why) = self.replays.record(on) {
+                phone.say(&Say::Trouble(&format!("`{RECORD}` can't do that: {why}")));
+            }
+            return;
+        }
         let own = self.plugins.as_mut();
         if !own.is_some_and(|it| it.plugins.asked(0, effect, inputs)) {
             phone.say(&Say::Tell { effect, inputs });
@@ -543,7 +609,40 @@ impl App {
             }
             self.settle(phone);
         }
+        self.note(None);
         Ok(())
+    }
+
+    /// What was written down so far, from this byte on. Only in a replay.
+    pub fn recorded(&self, from: usize) -> &str {
+        let recorder = self.replays.recorder.as_ref();
+        recorder.map_or("", |it| &it.text[from..])
+    }
+
+    /// The call that still waits for the answer to this effect, where 1 is the first time that it was asked for.
+    pub fn call_of(&self, effect: &str, nth: usize) -> Option<u64> {
+        self.replays.recorder.as_ref()?.call_of(effect, nth)
+    }
+
+    /// The effects that wait for an answer.
+    pub fn waits(&self) -> Vec<String> {
+        let recorder = self.replays.recorder.as_ref();
+        recorder.map_or_else(Vec::new, Recorder::waits)
+    }
+
+    /// What the random numbers were since the last look, in a replay.
+    pub fn random(&mut self) -> Vec<(String, Value)> {
+        let recorder = self.replays.recorder.as_mut();
+        recorder.map_or_else(Vec::new, |it| std::mem::take(&mut it.numbers))
+    }
+
+    /// What the script calls something, such as the start of a function in [`Views::functions`].
+    pub fn name(&self, number: u32) -> &str {
+        self.live.vm.text(number)
+    }
+
+    pub fn views(&self) -> &Views {
+        &self.live.views
     }
 
     /// Whether the renderer has a screen with something in it.
@@ -662,6 +761,8 @@ pub mod tests {
         pub lefts: usize,
         /// The number of each job that is over, and why it didn't work.
         pub worked: Vec<(u64, Option<String>)>,
+        /// The names of the words, each time that there were others.
+        pub words: Vec<Vec<String>>,
     }
 
     impl Measure for Test {
@@ -692,6 +793,9 @@ pub mod tests {
                 Say::First => self.firsts += 1,
                 Say::Left => self.lefts += 1,
                 Say::Worked { number, why } => self.worked.push((number, why.map(Into::into))),
+                Say::Words(words) => {
+                    (self.words).push(words.iter().map(|it| it.name.clone()).collect())
+                }
                 Say::Renderer => {
                     self.window = Window::default();
                     self.swaps += 1;
@@ -712,13 +816,18 @@ pub mod tests {
         }
 
         pub fn of(module: &[u8]) -> Runs {
+            Runs::with(module, None, Replays::default())
+        }
+
+        pub fn with(module: &[u8], saved: Option<Saved>, replays: Replays) -> Runs {
             let mut phone = Test::default();
             let now = Now {
                 clock: 1_780_000_000_000,
                 run: Duration::from_secs(5),
             };
             let module = load(module).unwrap();
-            let app = App::new(module, None, now, None, "3-1f0c".into(), &mut phone);
+            let name = "3-1f0c".into();
+            let app = App::new(module, saved, now, None, name, replays, &mut phone);
             let mut runs = Runs { app, phone, now };
             // Nothing is drawn before the size of the window is known.
             runs.app.present(&mut runs.phone).unwrap();
@@ -727,12 +836,14 @@ pub mod tests {
             runs
         }
 
-        fn deliver(&mut self, event: &[u8]) {
+        pub fn deliver(&mut self, event: &[u8]) {
+            self.app.at(self.now, &mut self.phone);
             self.app.deliver(event, &mut self.phone).unwrap();
             self.app.present(&mut self.phone).unwrap();
         }
 
         pub fn hear(&mut self, news: News) {
+            self.app.at(self.now, &mut self.phone);
             self.app.hear(news, &mut self.phone);
             self.app.present(&mut self.phone).unwrap();
         }
@@ -761,7 +872,7 @@ pub mod tests {
             self.deliver(&tap);
         }
 
-        fn write(&mut self, what: &str, by: &str) {
+        pub fn write(&mut self, what: &str, by: &str) {
             let parent = |node| self.app.live.views.parent(node);
             for event in self.phone.window.write(what, by, parent).expect(by) {
                 self.deliver(&event);

@@ -60,6 +60,9 @@ pub const EVENT: &str = "event";
 /// One that nobody waits for has no time and is told.
 pub const ANSWERED: &str = "answered ";
 
+/// Before the effect's event that a test makes happen. It waits like [`EVENT`].
+pub const HAPPEN: &str = "happen ";
+
 /// The name of a `saved` that a test sets with `older` begins with this. Then come its name in the older release, a space and its type.
 pub const OLDER: &str = "older ";
 

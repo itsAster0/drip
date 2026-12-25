@@ -30,6 +30,41 @@ interface Outlet {
     fun trouble(why: String)
 }
 
+/**
+ * Something that the app made with a word of a plugin, such as `job Sync(every: 2h) { }`. [word] is `background.job`, [name] is `main.Sync`, and
+ * [fields] has what is one plain value in its record. One that is `nil` isn't there. A release can bring other fields, so nothing is sure to be.
+ */
+data class Word(val word: String, val name: String, val fields: Map<String, Any?>)
+
+/** The app as something that Android can wake without a screen. The `AppEngine` is one. */
+interface Wakes {
+    /**
+     * Runs what the app made with a word, by the name of the [Word]. It may take [most] milliseconds. [done] hears of it once, on any thread, when
+     * what it saved is on the disk: with null, or with the reason why it didn't work, which can be a text of the app and belongs in no log.
+     */
+    fun job(name: String, most: Long = LONGEST, done: (why: String?) -> Unit)
+
+    /**
+     * Something that each `on` of the app for this [event] hears, such as a button on a notification. The interfaces that `drip native` writes
+     * call this with the right type. [done] hears of it once, as in [job], when all of them are over.
+     */
+    fun happened(event: String, inputs: List<Any?>, most: Long = LONGEST, done: (why: String?) -> Unit)
+
+    companion object {
+        /** Android gives a job ten minutes, and the engine needs some time to write everything. */
+        const val LONGEST = 9 * 60_000L
+    }
+}
+
+/** The `Application` of an app with a plugin that wakes it. Android makes that one first, also when it only starts a service. */
+interface Home {
+    val wakes: Wakes
+}
+
+/** With the types of an effect. */
+fun <T> Wakes.happened(event: String, kind: Kind<T>, value: T, done: (why: String?) -> Unit) =
+    happened(event, Slots().also { kind.write(value, it) }.toList(), done = done)
+
 /** The app that a plugin is in. There is one for each engine. */
 class App(val context: Context) {
     /** The screen of the app while there is one. An engine that works for a job has none. */
@@ -79,12 +114,24 @@ class App(val context: Context) {
                 return
             }
         }
-        run()
+        guard("a plugin that closes something", run)
     }
 
     internal fun cancelled(call: Long) {
         val waiting = synchronized(calls) { calls.remove(call) } ?: return
         for (run in waiting.onCancel) guard("a plugin that closes something", run)
+    }
+
+    /** Cleans up an unanswered call after a crash, running registered cancel hooks before sending any failure answer. */
+    internal fun crashed(call: Long, results: List<Any?>? = null) {
+        val waiting = synchronized(calls) {
+            val it = calls[call] ?: return
+            if (it.answered) return
+            it.answered = true
+            calls.remove(call)
+        } ?: return
+        for (run in waiting.onCancel) guard("a plugin that closes something", run)
+        if (results != null) outlet.answer(call, results)
     }
 
     /** The engine is over, so everything that is still open is closed. */
@@ -130,7 +177,7 @@ open class Call<T> internal constructor(
     fun main(run: () -> Unit) = app.main { guard(run) }
 
     internal open fun guard(run: () -> Unit) {
-        app.guard("the plugin for `$effect`", run)
+        if (!app.guard("the plugin for `$effect`", run)) app.crashed(number)
     }
 
     internal companion object {
@@ -153,6 +200,12 @@ class Tries<T> internal constructor(number: Long, app: App, effect: String, open
 
     fun fail(why: Error) = results(true, why) { if (packed) it.add(null) else kind.zeros(it) }
 
+    private fun failure(why: Error): List<Any?> = Slots().apply {
+        add(true)
+        Kinds.error.write(why, this)
+        if (packed) add(null) else kind.zeros(this)
+    }.toList()
+
     private fun results(failed: Boolean, why: Error?, fill: (Slots) -> Unit) {
         val all = Slots().apply { add(failed) }
         if (why == null) Kinds.error.zeros(all) else Kinds.error.write(why, all)
@@ -161,7 +214,7 @@ class Tries<T> internal constructor(number: Long, app: App, effect: String, open
     }
 
     override fun guard(run: () -> Unit) {
-        if (!app.guard("the plugin for `$effect`", run)) fail(Error.Failed("Something went wrong"))
+        if (!app.guard("the plugin for `$effect`", run)) app.crashed(number, failure(Error.Failed("Something went wrong")))
     }
 }
 
@@ -203,6 +256,9 @@ abstract class Plugins(val app: App) {
 
     /** Gives `false` when none of them does this effect. [call] is 0 for one that is only told. It's called on the engine's thread. */
     abstract fun asked(call: Long, effect: String, inputs: Slots): Boolean
+
+    /** What the app made with words, once its `main` is over, and again when there are others. */
+    open fun words(words: List<Word>) {}
 
     /** The native views, by their plugin and class, such as `maps.Map`. */
     abstract val views: Map<String, (App, Caller) -> Shown>

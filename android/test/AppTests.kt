@@ -500,7 +500,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         turn(false)
     },
 
-    "links: a finger, the keyboard and a screen reader follow a link in a text" to {
+    "phrases: a finger, the keyboard and a screen reader follow a link in a text" to {
         val words = "I agree to the terms of use and to the rules."
         fun text() = showing(words) as TextPart
         /** The middle of these letters in the window. */
@@ -550,7 +550,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
-    "links: what a swipe does has a name for a long press and a screen reader" to {
+    "phrases: what a swipe does has a name for a long press and a screen reader" to {
         fun card(text: String): BoxPart {
             var step = showing(text)!!
             while ((step as? BoxPart)?.offers.isNullOrEmpty()) step = step.parent as View

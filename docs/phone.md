@@ -1,0 +1,331 @@
+# Four plugins for the phone
+
+Jobs at a moment, notifications, links to a place in the app and downloads that go on in the background. They live in
+[samples/phone/plugins](../samples/phone/plugins) and use the [public interface](native.md) alone, with what Android has itself and no library.
+
+- **An app that uses none of them has nothing of them**: no class, no permission, no byte in its module. `tools/apk` looks at the finished APK for that.
+- **Each brings its own stand-in for tests**, a [`test answer`](spec.md#a-stand-in-for-tests). So a test of an app sees the work without a phone.
+- The app in [samples/phone](../samples/phone/main.drip) uses each of them once.
+
+| Plugin | Status |
+|---|---|
+| [`background`](#jobs-at-a-moment) | Works |
+| [`notices`](#notifications) | Works |
+| [`links`](#links) | Works |
+| [`downloads`](#downloads) | Works |
+
+## Jobs at a moment
+
+```
+use background
+
+job Refresh(every: 6h, network: true) { marks.get() else fail }     // about every six hours, when there is a network
+job Digest(at: 8h) { write_digest() }                               // about at eight in the morning, wherever the user is
+job Remind() { remind() }                                           // when somebody says so
+
+fn remind_before(lesson: Lesson) { Jobs.plan(Remind.name, at: lesson.starts - 10m) }
+
+test "the reminder comes" {
+  remind_before(Lesson { starts: Clock.now() + 1h })
+  Clock.move(1h)
+  check(reminded)
+}
+```
+
+| Call | Does |
+|---|---|
+| `job Name(every:, at:, network:, charging:) { }` | A job. Without `every` and `at` it runs only when it's planned |
+| `Jobs.plan(Remind.name, at: moment)` | Once, about then. A new moment takes the place of the last one, and `nil` takes it away |
+| `Jobs.plan_exactly(Remind.name, at: moment) else ..` | To the minute, or `.Denied` when the user hasn't allowed that |
+| `Jobs.open_exact_settings()` | The page of Android's settings where the user allows it |
+
+What a job can count on:
+
+- **It runs without the app being open**, also after a restart of the phone and after an update of the app.
+- **One that fails comes again**: after 30 seconds, then a minute, two, four and so on, five hours at most. `network` and `charging` count for each try.
+- **The same job never runs twice at once.** When its time comes while it runs, that run is the answer to both.
+- **What was missed isn't replayed.** After a week without power, a job with `every: 6h` runs once and not 28 times. One with `at` runs once when its last time is less
+  than half a day ago, and otherwise waits for the next.
+- **A clock that changes ends well**: `at: 8h` is eight in the morning where the user is now, and never comes twice within half a day, also after a flight or when somebody sets
+  the clock. A moment is a moment: another time zone doesn't move it, and with a new clock it comes when that clock says so.
+- When a new version of the app leaves out a job, its plans go away at the first start.
+
+What it can't count on:
+
+- **"About" means some minutes, and more while the phone sleeps.** Android gives an app that is seldom used fewer turns.
+- Before Android 12, a job that is due in deep sleep can wait until the phone wakes up for a moment by itself.
+- When the user stops the app in Android's settings, nothing runs until the app is opened again. That is what this button is for.
+- A phone may stop a job, and some makers do that a lot. So a job has to be one that can begin again, which `saved` and `single fn` help with.
+
+### How it works
+
+- **`every` belongs to Android's `JobScheduler`**, which also keeps it over a restart. It runs in the second half of each period, or the end of one and the start of the next
+  could be the same minute.
+- **A moment is an alarm of `AlarmManager`, which hands the job to the `JobScheduler`** when it comes. So waiting for a network, trying again and going on after a restart are
+  Android's work in both cases.
+- Android forgets alarms at a restart. So the plans are in a small file, and one receiver reads it after a restart, an update of the app, a new clock, another time zone and each
+  alarm: it runs what is due and sets the next alarm. No script runs for that.
+- **Only two alarms at a time**: the next moment, and the next exact one.
+- The engine tells the plugin [which jobs there are](native.md#words-for-kotlin) after `main`.
+
+### Decisions
+
+| Decision | Reason |
+|---|---|
+| About is the default, and exact is a call of its own that can fail | Since Android 12 the user has to allow exact alarms, and Google's store only lets clocks and calendars ask. A reminder that comes four minutes late is fine for nearly all apps, and costs the battery less |
+| `plan_exactly` plans nothing when it's not allowed | The app has to choose: ask the user, or take `plan`. Otherwise a user would trust an alarm that comes late, and nobody would have said so |
+| An exact moment that the user forbids later still comes, about | Late is better than never, and Android tells no app that it was forbidden |
+| One moment for each job | A name is enough to change it or to take it away. Who needs many moments keeps a list in `saved` and plans the next one in the job |
+| A moment that is over is now | A reminder that was computed a second too late would be lost without a word |
+| `at` is a time of day in the user's own zone | "Every morning" means the morning of whoever holds the phone |
+| Never within half a day of the last run | It is one rule that answers flights, clocks and the hour that is left out or comes twice, and it needs no list of special cases |
+| `every` below 15 minutes is a warning and not an error | It's Android's limit. The job works, only not as often as it says |
+| No list of the jobs that run, and no way to stop one | Nobody needed it. A job reads a state and ends by itself |
+| Our own file with the plans, and not WorkManager | WorkManager is a library with a database and a start of its own. What we need of it are 200 lines |
+| A stopped job isn't cut off in the middle | A script that ends between two changes leaves something half done. It goes on for as long as the phone lets it, nine minutes at most |
+
+An alarm clock or a calendar can put `USE_EXACT_ALARM` into its own manifest. Then the user isn't asked, and the store looks at the app before it's let in.
+
+## Notifications
+
+```
+use background
+use notices
+
+let lessons = notices.Channel { id: "lessons", title: "Lessons" }
+
+job Remind() {
+  let lesson = next_lesson() else { return }
+  Notices.show(notices.Notice {
+    name: "lesson"
+    news: "{lesson.id}"
+    channel: lessons
+    title: lesson.course
+    body: "In room {lesson.room}"
+    buttons: [notices.Button { id: "come", title: "I'm coming" }]
+  }) else { return }
+}
+
+on Notices.pressed { it => if it.button == "come" { say_that_i_come() } }
+
+test "a reminder, and the button on it" {
+  Clock.move(1h)
+  check(Notices.there().map(.title) == ["Compilers"])
+  check(notices.press("lesson", "I'm coming"))
+}
+```
+
+| Call | Does |
+|---|---|
+| `Notices.show(notice) else ..` | Shows it, or changes the one with the same `name`. `.Denied` when the user wants none from this app or of this channel |
+| `Notices.take("lesson")` | Takes it away |
+| `Notices.there()` | The `name`, `title`, `body` and `link` of those that are there |
+| `on Notices.pressed { it => }` | The user pressed a button. The app doesn't open for that, and may be closed |
+| `notices.press("lesson", "I'm coming")` | Only in tests: presses the button with this title, and says whether it was there |
+
+- **One at a moment is a [job](#jobs-at-a-moment) that shows it.** So what it says is worked out when it comes: a lesson that was moved or dropped meanwhile needs no other plan.
+- **`news` says what is new about it**, such as the id of a message, the day, or all that it lists. The same news under the same name makes a sound once. After that it only changes what is
+  still there, and stays away when the user has taken it away.
+- **So a job may show it each time**, without a note of its own about what it has told. It also holds when the phone stops the app right after it was shown: then the same one
+  takes its place without a sound.
+- **The question for Android's permission comes before the first `show`**, with the app's [own screen](design.md#asking-the-user) if it has one. `Permission.ask(Notices.show)` asks early. A job asks
+  nobody, and gets `.Denied` until the user has said yes in the app.
+- **A job that shows something ends well without it:** `else { return }`. With `else fail` Android would try the whole job again.
+- **A tap opens the app, or the place that its `link` names**, from the plugin [`links`](#links): `link: mark_link.write(mark.course)`.
+- A pressed button takes the notice away at once. Then the app has nine minutes for each `on Notices.pressed`, such as to send something.
+
+### What the lock screen shows
+
+- `title` and `body` are ordinary texts, so **the build refuses a private value in them**.
+- `secret` takes one. It stands under the `body`, and **a notice with a `secret` isn't on the lock screen at all**.
+- With `on_lock_screen: true` the app says that it may be there. Then the user's own setting decides: with the `secret`, or only the `title` and the `body`.
+- Notices without a `secret` follow the user's setting too.
+
+### Decisions
+
+| Decision | Reason |
+|---|---|
+| `news` has no default | Whoever leaves it out would find out from annoyed users: either each run of a job makes a sound, or the second reminder never comes. Only the app knows what is new |
+| Which news was told is kept by the plugin, and not by the script | What a script saves and what the phone shows are two steps, and the phone can stop the app between them |
+| It's noted after it was shown | The other way round a notice could be lost. Shown twice, the second takes the place of the first in silence |
+| Channels are in the `Notice`, and made at the first one | Nothing has to be set up in `main`, and one that is never used isn't in Android's settings |
+| `.Denied` also when the user turned off only this channel | For the app it's the same: nobody will see it |
+| The buttons have an `id` and a `title` | The title is translated, and Android keeps the notice while the user changes the language |
+| A press waits for no job | The user does |
+| A press can come twice, when the phone stops the app in the middle | The other way round it could be lost. `single fn` and `saved` help, as for [every job](#jobs-at-a-moment) |
+| No text field, picture, progress bar or group in it | No app has asked for one. Each is one more field, and changes nothing here |
+| The small icon is the first letter of the app, unless the manifest has `drip.notice_icon` | Android wants a shape in one colour there. Of the app's own icon it would show a white square |
+
+The icon is a line in the app's manifest: `<meta-data android:name="drip.notice_icon" android:resource="@drawable/notice" />`.
+
+## Links
+
+```
+use links
+use links.to(Mark) as mark_link
+use links.to(About) as about_link
+
+screen Mark(course: text, tab: Tab = .All) in Account { .. }
+screen About(part: int = 1) { .. }
+
+fn share(mark: Mark) { Share.send("https://marks.example.com/open/{about_link.write(part: 2)}") else { return } }
+
+on Links.opened { link =>
+  let about = about_link.read(link) else { return follow_mark(link) }
+  go(about)
+}
+
+fn follow_mark(link: text) {
+  let account = Account.current else { return waiting = link }      // followed after signing in
+  let place = mark_link.read(link, account: account.number) else err {
+    if err == .Denied { toast("This link is for another account") }
+    return
+  }
+  go(place)
+}
+
+test "a link opens its mark" {
+  Account.open("23BCE0001")
+  open(Home())
+  happen(Links.opened, mark_link.write(account: "23BCE0001", "Compilers"))
+  check(shows("Compilers"))
+}
+```
+
+| Call | Does |
+|---|---|
+| `use links.to(Mark) as mark_link` | Makes the next two from the inputs of the screen |
+| `mark_link.write(..)` | The link, such as `main.Mark?course=Compilers&tab=All`. It takes what the screen takes |
+| `mark_link.read(link) else ..` | The screen with its inputs, for `go`. It fails when the link goes to another screen, or when an input is missing or wrong |
+| `write(account: .., ..)`, `read(link, account: ..)` | The same for a screen in a scope. `read` fails with `.Denied` when the link is for another account |
+| `on Links.opened { link => }` | Somebody followed a link: in a browser, in another app, or on a [notice](#notifications) of this one |
+
+- **A link holds texts, numbers, `bool`, dates, names of an `enum`, and a `new` type or a `T?` of these.** Anything else is a mistake of the build, and so is a `private` input: whoever has the
+  link can read it.
+- **A broken link opens the app and nothing more.** `read` fails, so nothing opens. An app that was closed begins at its start, and one that was open stays where the user was, because what they
+  typed there is worth more than a link that leads nowhere.
+- **Back goes to where the user was**, or to the start of the app when it was closed. Then back leaves the app, as always.
+- **For an account, the link has a mark and no name or number.** The mark is made with a key that never leaves the phone. So nobody can find the account by trying all numbers, and a link for
+  an account works only on the phone that wrote it. What friends send each other belongs on a screen without a scope.
+- **A link only opens a screen.** Anybody can write one, so nothing may be sent, deleted or paid because of it. That needs a button on the screen.
+- What other apps add to an address, such as `&utm_source=mail` or `#top`, does no harm.
+- The name of the screen and of its inputs are in the link. After a new name for one of them, old links are broken.
+- The app needs an [`Application` with `Home`](native.md#a-plugin-that-wakes-the-app).
+
+### Links of the web
+
+Notices need nothing else. For links in a browser or in a message, the owner of the app does three things:
+
+1. **Say the address in the app's own manifest**, inside of `<application>`:
+
+```xml
+<activity android:name="plugin.links_android.WebLinks" android:exported="true" android:theme="@android:style/Theme.NoDisplay"
+    android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true">
+  <intent-filter android:autoVerify="true">
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="https" android:host="marks.example.com" android:pathPrefix="/open/" />
+  </intent-filter>
+</activity>
+```
+
+2. **Put a file on the server** at `https://marks.example.com/.well-known/assetlinks.json`, so that Android knows that both belong together:
+
+```json
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.example.marks",
+    "sha256_cert_fingerprints": ["AB:CD:.."]
+  }
+}]
+```
+
+   It has to come over https, without a redirect, as `application/json`. The fingerprint is the one of the key that signs what users get. When Google's store signs the app, that is the store's key,
+   and its console shows it. Otherwise `apksigner verify --print-certs app.apk` does.
+
+3. **Put a page at `/open/`**, for people who don't have the app.
+
+`adb shell pm get-app-links com.example.marks` says whether Android has found the file: `verified` is right. Without the file, the link opens in the browser since Android 12, and before that Android asks.
+
+### How it works
+
+- **The plugin has a small activity without a window that takes the link.** It opens the app as the home screen does, and once the app is there, gives it the link as an
+  [event](native.md#a-plugin-that-wakes-the-app). The activity of the app never sees the link. So it can't come a second time when Android makes that activity anew, or when the user comes back to the app later.
+- The link comes after `main`, so scopes that `main` opens are open.
+- A link of more than 4,000 characters is dropped.
+
+### Decisions
+
+| Decision | Reason |
+|---|---|
+| The app reads each link itself, and there is no list of all places | The order, signing in first and what to say about another account differ from app to app. It's five lines, and a reader sees what a link can do |
+| The build makes `read` and `write` from the screen | Both sides fit the inputs always, and a new input without a default is seen at each `write` |
+| `account` has to be there for a screen in a scope | Whoever forgets it would show one student the mark that is for another, or say nothing |
+| `.Denied` for another account, and also for a link without a mark | The app can tell it from a broken one. What the link was about isn't told |
+| `go`, on top of what is open | Android's own way empties the app first, and then what somebody was writing is gone. Who wants that writes `open(Home())` before it. The price: who follows the same link twice goes back twice |
+| No scheme of our own such as `marks://` for others | Any app can take the same one. An address with a file on the server belongs to one app |
+
+## Downloads
+
+```
+use downloads
+needs Downloads("files.example.com")
+
+view FileRow(file: CourseFile) {
+  row(gap: 8) {
+    text(file.title)
+    if downloads.is_done(file.id) {
+      button("Open") { Files.open(file.id) else { return } }
+    } else {
+      button("Load") { Downloads.start("/files/{file.id}", file.id, file.title) else { return } }
+    }
+  }
+}
+
+view AllFiles() { if let share = downloads.progress() { progress(share, "Loading files") } }
+
+on Files.ended { it => if it.state == .Done { tell(it.title) } }
+
+test "a file comes, and can be opened" {
+  open(CourseFiles())
+  press("Load", by: "Notes")
+  downloads.becomes("notes", .Loading, loaded: 50, size: 100)
+  check(downloads.progress() == 0.5)
+  downloads.becomes("notes", .Done)
+  check(shows("Open"))
+}
+```
+
+| Call | Does |
+|---|---|
+| `Downloads.start(url, name, title) else ..` | Begins one. Nothing happens when one with this name waits or loads already. `on_mobile: false` waits for a network that costs nothing |
+| `Files.remove(name)` | Cancels it, or removes the file. Of a half one nothing stays |
+| `Files.open(name) else ..` | Shows the file in another app, which may only read this one |
+| `downloads.all()`, `downloads.get(name)`, `downloads.is_done(name)` | What there is, with its `state`, `loaded` and `size`. For any view, and it draws again by itself |
+| `downloads.progress()` | One progress for all that wait or load, from 0 to 1, or `nil` |
+| `on Files.ended { it => }` | One is done or has failed. The app may be closed, and doesn't open for it |
+| `downloads.becomes(name, state)` | Only in tests: what the phone would have done meanwhile |
+
+- **They go on when the app closes, after a restart of the phone and after an update of the app.** Without a network they wait for one.
+- **After a break they go on where they stopped**, when the server says which version of the file it is (`ETag`) and gives parts of it (`Range`). Otherwise the file begins anew.
+- **The script has a name and never a path.** The name is its own, such as the `id` of the file, so it can be in a `saved`.
+- Android decides how many run at once, and shows a notification with the progress while they do. That needs no permission for notifications.
+- `cookies` takes what [`Http`](native.md#cookies) gave, for files behind a sign-in.
+- An event has about ten seconds when the app is closed. That is enough to show a [notice](#notifications), and long work belongs in a [job](#jobs-at-a-moment).
+
+### Decisions
+
+| Decision | Reason |
+|---|---|
+| Android's own `DownloadManager`, and no code of ours | It does all of it: several at once, trying again, going on after a restart and from the middle. It runs outside of the app, so nothing about the app being closed can stop it. Our own would need a service, a notification and a permission for them, and would be many times as long |
+| So a server may send the download on to another address | `DownloadManager` follows, also to a host that `needs` doesn't name, and gives the `cookies` to that one too. Many servers keep files elsewhere. Only the address of the start is checked, so give `cookies` only to a server that you trust with where it sends them |
+| So the files are in the app's folder on the shared storage | `DownloadManager` can't write into the app's private one. Since Android 11 no other app sees that folder. Before, one that may read the storage could. Nothing that has to stay secret belongs there |
+| The app looks twice a second how far it is, while it's open | Android tells nobody. While the app is closed, nothing looks |
+| Two effects, `Downloads` and `Files` | What names a host is asked for one with [each call](spec.md#effects). Opening and removing a file have no address, so they are in an effect without one |
+| Android's own notification, and none when it's done | The user sees what uses the network, and can't be told twice. Whether a finished file is news, only the app knows |
+| One `remove` for a half file and a whole one | For the user it's the same: the file is gone |
+| `Failed` says no reason | Android has numbers for it. "Try again" is what an app can offer in each case |
+| No pause | Android has none for apps. Cancel and begin again is what there is |

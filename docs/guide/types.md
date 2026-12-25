@@ -24,7 +24,7 @@ fn renamed(stop: Stop, name: text) -> Stop {
 - `StopId("a")` makes one and `id.raw` gives the text back. A `StopId` and a `text` can't stand in for each other.
 - `key` names the field that tells records apart. There is one at most and it can't change. `stops.find(id)` looks it up. `first_name: text as "firstName"` has the second name in JSON, and so has a case: `AtRisk as "at_risk"`.
 - Fields with a default can be left out. `Stop { id, name }` is short for `Stop { id: id, name: name }`, also after `..stop`. On lines of their own, fields need no commas.
-- In a `match`, `.Failed("")` fits only this value. `if let .Failed(why) = load { }` asks for one case.
+- In a `match`, `.Failed("")` fits only this value. `if let .Failed(why) = load { }` asks for one case. A branch that gives a value is one expression, or leaves with `return` or `fail`.
 - There is no `any`. A `T?` can't hold another `T?`. When something can be missing in two ways, two `else` in a row are often enough: one for `stops.find(id)`, one for its `note`. When others have to tell the two apart, make an `enum`.
 
 ## Records are shared, lists are values
@@ -49,7 +49,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 - Built in: `min` `max` `abs` `round` `floor` `ceil` `div` and `n.is_whole`. `"12.5".num()` and `"12".int()` can fail, as for what people type.
 - `tr("{n} stops", one: "One stop")` is a text in the user's language, and has to stand right there. `drip texts app.drip hi` writes `texts/hi.txt`.
 - For people write `n.show()`, `share.show(.Percent)`, `day.show()` or `t.show()`, as in `1,234`, `76%`, `24 Dec 2026` and `18:45`. A plain `"{n}"` is for servers.
-- `\{` writes a brace, `\n` a new line and `\u{915}` a character by its number. `text.len` counts Unicode characters, so some emoji count as more than one. `"a".codes()` is `[97]`, their numbers, the quick way through a long text. `character(97)` is `"a"`.
+- `\{` writes a brace, `\"` a quote, `\n` a new line and `\u{915}` a character by its number. Text has `len`, `has`, `find`, `split`, `slice`, `codes`, `int`, `num`, `date` and `time`. `text.len` counts Unicode characters, so some emoji count as more than one. `"a".codes()` is `[97]`, and `character(97)` is `"a"`.
 
 ## Lists and maps
 
@@ -61,7 +61,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 
 ## Time
 
-`time - time` gives a `duration`. A `time` becomes a `date` only with a time zone: `t.date(in: zone)`. `"2026-12-24".date()` and `"2026-12-24T18:45:00Z".time()` can fail, and a text such as `"{t}"` is written like that. From a number it's `Clock.epoch() + n * 1ms`, or `* 1s`.
+`Clock.now()` gives the current `time` and `Clock.zone()` the phone's `Zone`. `time - time` gives a `duration`, and `d / 1ms` (or `/ 1s`, `/ 1m`) a `num`. A `time` becomes a `date` with a zone: `t.date(in: Clock.zone())`. `"2026-12-24".date()` and `"2026-12-24T18:45:00Z".time()` can fail, and `"{t}"` writes them like that. From a number it's `Clock.epoch() + n * 1ms`, or `* 1s`.
 
 ## For any type
 
@@ -77,4 +77,4 @@ fn unique<T: Equal>(xs: [T]) -> [T] {
 }
 ```
 
-A `T` can be kept, passed on and given back. For more, ask for `Equal` (`==`), `Order` (`<` and `sort`), `Key` or `Save`. Types have these by themselves, and there are no others.
+A `T` can be kept, passed on and given back. Calls don't write `<T>`: give the type on `let`, as in `let stops: [Stop] = json.decode(body) else fail`. For more, ask for `Equal` (`==`), `Order` (`<` and `sort`), `Key` or `Save`. Types have these by themselves, and there are no others.

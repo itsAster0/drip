@@ -660,7 +660,20 @@ impl Splitter<'_> {
             }
             _ => {
                 self.at += c.len_utf8();
-                let shown: String = c.escape_debug().collect();
+                if c == '\\' && !self.values.is_empty() {
+                    self.error(
+                        start,
+                        self.at,
+                        "`\\` means nothing inside `{ }` of a text",
+                        "write `\\{` for a literal `{` in a text",
+                    );
+                    return;
+                }
+                let shown: String = if c == '\\' {
+                    "\\".into()
+                } else {
+                    c.escape_debug().collect()
+                };
                 self.error(start, self.at, format!("`{shown}` means nothing here"), "");
                 return;
             }

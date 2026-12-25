@@ -1,0 +1,97 @@
+// Files that go on loading while the app is closed. `downloads_android` gives them to Android, and docs/phone.md says why they are like this.
+
+pub enum State {
+  /// For a network, for its turn, or for the next try.
+  Waiting
+  Loading
+  Done
+  /// The server said no, or there is no space. What came of it is gone.
+  Failed
+}
+
+/// The `name` is all that a script has of a file: it opens it, cancels it and takes it away. Where the file is, only the plugin knows.
+pub type Download {
+  key name: text
+  title: text
+  state: State
+  /// In bytes. A server doesn't always say how many there are.
+  loaded: int
+  size: int?
+}
+
+pub effect Downloads(host: text) {
+  /// Begins one, or does nothing when one with this name waits or loads. One that is done or failed begins anew. The user sees the `title` in
+  /// Android's notification. Without `on_mobile`, it waits for a network that costs nothing.
+  start(url: text, name: text, title: text, on_mobile: bool = true, cookies: private text = "") -> nil!
+}
+
+/// What `Downloads` has begun. It's an effect of its own because it needs no address.
+pub effect Files {
+  /// Cancels it or removes the file, whichever there is.
+  remove(name: text) -> nil
+  /// Shows the file in another app. It fails with `.Denied` without a screen.
+  open(name: text) -> nil!
+  /// Oldest first.
+  all() -> [Download]
+  /// All of them, about twice a second while the app is open and something moves.
+  on changed: [Download]
+  /// One is done or has failed. That also wakes an app that is closed.
+  on ended: Download
+}
+
+state now: [Download] = []
+
+on Files.changed { all => now = all }
+on App.active { now = Files.all() }
+
+/// All that there are, for any view.
+pub fn all() -> [Download] { now }
+
+pub fn get(name: text) -> Download? { now.find(name) }
+
+pub fn is_done(name: text) -> bool { if let it = now.find(name) { it.state == .Done } else { false } }
+
+fn is_open(it: Download) -> bool { it.state == .Waiting || it.state == .Loading }
+
+/// One progress for all that wait or load, from 0 to 1. Nothing when there are none. One without a size counts as not begun.
+pub fn progress() -> num? {
+  let open = now.filter(is_open)
+  if open.len == 0 { return nil }
+  return open.sum(it => if let size = it.size { it.loaded / max(size, 1) } else { 0.0 }) / open.len
+}
+
+// What the phone would have, for tests.
+saved on_phone: [Download] = []
+
+test answer Downloads {
+  start(url: text, name: text, title: text, on_mobile: bool, cookies: private text) -> nil! {
+    if let old = on_phone.find(name) { if is_open(old) { return } }
+    put(name, Download { name, title, state: .Waiting, loaded: 0, size: nil })
+  }
+}
+
+test answer Files {
+  remove(name: text) -> nil { put(name, nil) }
+  open(name: text) -> nil! {
+    if !is_done(name) { fail("There is no such file") }
+  }
+  all() -> [Download] { on_phone }
+}
+
+fn put(name: text, new: Download?) {
+  var all = on_phone.filter(it => it.name != name)
+  if let it = new { all.push(it) }
+  on_phone = all
+  now = all
+}
+
+/// Only for tests: what became of one meanwhile, such as `downloads.becomes("notes", .Done)`. `false` when nothing with this name waits or
+/// loads.
+pub fn becomes(name: text, state: State, loaded: int = 0, size: int? = nil) -> bool {
+  let old = on_phone.find(name) else { return false }
+  if !is_open(old) { return false }
+  let new = Download { name, title: old.title, state, loaded, size }
+  put(name, new)
+  if !is_open(new) { happen(Files.ended, new) }
+  return true
+}
