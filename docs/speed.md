@@ -130,3 +130,18 @@ Each number is the average of two runs, which took turns on one machine:
 | Sort by amount | 8,511 | 3,586 |
 | Sort by name | 12,236 | 6,294 |
 | Emptying the search, which sorts all rows again | 10,224 | 3,410 |
+
+### A layout of one's own
+
+A view with 1,000 boxes in 4 columns, once in the `grid` of the engine and once in [the same as a plugin](../crates/drip-compiler/tests/boxes.drip). The best of 60 frames in µs, on a server:
+
+| What changes | `grid` | As a plugin | The least that a layout can do |
+|---|---|---|---|
+| Something else on the screen | 5 | 5 | 5 |
+| One box gets taller | 431 | 750, asked once | 680, asked once |
+| The room for it | 75 | 641, asked twice | 292, asked once |
+
+So a question about 1,000 parts takes about 0.3 ms, and most of that is giving the parts to the function and taking the places back. **A screen without such a layout is as fast as before:** 1,000 rows
+of 8 parts took 1.43 ms to lay out, before 1.45, and with known texts 0.58 both times. The best of 16 runs each, in turns.
+
+`cargo test --release -p drip-compiler --test layouts -- --ignored --nocapture speed` measures it.

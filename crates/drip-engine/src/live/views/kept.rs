@@ -92,9 +92,9 @@ impl Views {
 
 impl<I: Interpreter + Draws> Live<I> {
     /// Marks the views that read something that changed, and lets go of the answers that did.
-    pub(super) fn mark(&mut self) {
+    pub(super) fn mark(&mut self, tree: &mut Tree) {
         let mut lost = Vec::new();
-        self.views.mark(&mut lost);
+        self.views.mark(&mut lost, tree);
         for (v, at) in lost {
             self.let_go(v, at);
         }

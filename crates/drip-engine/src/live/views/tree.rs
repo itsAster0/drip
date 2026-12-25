@@ -3,13 +3,16 @@
 use super::super::looks::{
     DARK, DISABLED, FOCUSED, Got, LESS_MOTION, PRESSED, SELECTED, Set, WIDE,
 };
+use super::super::{Live, Outside};
+use super::draw::Hands;
 use super::*;
 use crate::layout::{
     Align, Along, Changes, Color, Columns, Content, Enter, Fit, Input, InputKind, Justify, Kind,
     Look, Measure, Mistake, Motion, Paragraph, Piece, Places, Plain, Pressed, Purpose, Rest, Role,
     Saying, Size, Style, TextAlign, Values, Way, Ways, hears,
 };
-use drip_code::views::{Told, named, number_of};
+use drip_code::views::{Draws, Told, named, number_of};
+use std::cell::RefCell;
 
 /// Where the inputs of a field are.
 const VALUE: usize = 2;
@@ -45,6 +48,9 @@ const CALLED: usize = 4;
 const WORDS: usize = 2;
 /// The start for the block of a `tap_at`, after the block.
 pub(super) const SPOT: usize = 3;
+
+/// The start that calls the two functions of an `arranged`, which come before it.
+pub(super) const ARRANGES: usize = 4;
 
 /// Whether a text is bold.
 const BOLD: usize = 3;
@@ -141,6 +147,7 @@ fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
         Means::Pages => 4,
+        Means::Arranged => ARRANGES + 1,
         Means::Button => 6,
         Means::List => STAYS + 1,
         Means::Input => LEAVES + 1,
@@ -159,6 +166,7 @@ fn part_name(means: Means) -> &'static str {
         Means::Card => "card",
         Means::Text => "text",
         Means::Paragraph => "paragraph",
+        Means::Arranged => "arranged",
         Means::Link => "link",
         Means::Space => "space",
         Means::Button => "button",
@@ -203,6 +211,7 @@ impl Views {
                 data: vec![],
             }),
             Means::PhoneHolder => tree.add_holder(),
+            Means::Arranged => tree.add(Kind::Own),
             Means::Button => {
                 let node = tree.add(Kind::Box);
                 let label = tree.add_leaf(text());
@@ -1053,116 +1062,6 @@ impl Views {
         }
     }
 
-    /// Lets the toast stand above a bar at the bottom of the screen, once everything has its place. A tap that is meant for a tab reaches it so.
-    pub(super) fn lift_toast(
-        &self,
-        tree: &mut Tree,
-        measure: &mut dyn Measure,
-    ) -> Result<(), Mistake> {
-        let (Some((toast, _)), Some(screen)) = (self.toast, self.screens.last()) else {
-            return Ok(());
-        };
-        tree.layout(measure)?;
-        let bar = tree.bar(self.view(screen.view).root) - tree.covered()[3];
-        let above = if bar > 0 {
-            bar as f32 / tree.unit() + 16.0
-        } else {
-            32.0
-        };
-        let values = Values {
-            pad: [[16.0; 2], [32.0, above]],
-            size: [Size::Fill(1.0); 2],
-            align: Some(Align::Centre),
-            justify: Justify::End,
-            ..Values::default()
-        };
-        let node = self.view(toast.view).root;
-        tree.set_values(node, values).expect("it was made for this");
-        Ok(())
-    }
-
-    /// Puts each `popover` next to the part before it, once everything has its place: below it, above it when there is more room, and never over
-    /// an edge or behind the keyboard.
-    pub(super) fn place_beside(
-        &self,
-        tree: &mut Tree,
-        measure: &mut dyn Measure,
-    ) -> Result<(), Mistake> {
-        for at in 0..tree.kids(WINDOW).len() {
-            let node = tree.kids(WINDOW)[at];
-            let Some((v, line, Means::Above)) = self.heard_by(node) else {
-                continue;
-            };
-            let view = self.view(v);
-            let is = |part: &Part| part.means == Means::Above && part.line == line;
-            let Some(at) = view.parts.iter().position(is) else {
-                continue;
-            };
-            let Some(&panel) = tree.kids(node).first() else {
-                continue;
-            };
-            if !view.tale.is_true(line as usize, BESIDE) {
-                continue;
-            }
-            let of = |pad| Values {
-                pad,
-                size: [Size::Fill(1.0); 2],
-                align: Some(Align::Start),
-                justify: Justify::Start,
-                ..Values::default()
-            };
-            // As large as it wants to be, and at most as the window.
-            tree.set_values(node, of([[EDGE; 2]; 2]))
-                .expect("it holds others");
-            tree.layout(measure)?;
-            let unit = tree.unit();
-            let (covered, window) = (tree.covered(), tree.size(WINDOW).unwrap_or_default());
-            let before = self.before(v, at);
-            let part = before.and_then(|it| Some((tree.in_window(it)?, tree.size(it)?)));
-            let (part, size) = part.unwrap_or_default();
-            let own = tree.size(panel).unwrap_or_default();
-            let (edge, next) = ((EDGE * unit) as i32, (NEXT * unit) as i32);
-            // From where reading begins.
-            let start = if tree.right_to_left() {
-                window[0] - part[0] - size[0]
-            } else {
-                part[0]
-            };
-            let sides = if tree.right_to_left() {
-                [covered[2], covered[0]]
-            } else {
-                [covered[0], covered[2]]
-            };
-            let ends = |axis: usize, sides: [i32; 2]| {
-                let first = sides[0] + edge;
-                (
-                    first,
-                    (window[axis] - sides[1] - edge - own[axis]).max(first),
-                )
-            };
-            let (first, last) = ends(0, sides);
-            let x = if start > last {
-                start + size[0] - own[0]
-            } else {
-                start
-            };
-            let x = x.clamp(first, last);
-            let (first, last) = ends(1, [covered[1], covered[3]]);
-            let (below, above) = (part[1] + size[1] + next, part[1] - next - own[1]);
-            // With room on neither side it covers the part, because all of it can be seen then.
-            let y = if below > last && above >= first {
-                above
-            } else {
-                below
-            };
-            let y = y.clamp(first, last);
-            let far = |at: i32, side: i32| (at - side) as f32 / unit;
-            let pad = [[far(x, sides[0]), 0.0], [far(y, covered[1]), EDGE]];
-            tree.set_values(node, of(pad)).expect("it holds others");
-        }
-        Ok(())
-    }
-
     /// The last node that was drawn before a part in what is around both. Without one, what is around it.
     fn before(&self, v: u32, at: usize) -> Option<Id> {
         let view = self.view(v);
@@ -1315,6 +1214,133 @@ impl Views {
 
     pub(in crate::live) fn is_wide(&self) -> bool {
         self.looks.now & WIDE != 0
+    }
+}
+
+impl<I: Interpreter + Draws> Live<I> {
+    /// Works out where everything is.
+    pub(super) fn layout(
+        &mut self,
+        out: &mut impl Outside,
+        tree: &mut Tree,
+        measure: &mut dyn Measure,
+    ) -> Result<(), Mistake> {
+        let live = &RefCell::new((self, out));
+        tree.layout(&mut Hands { live, measure })
+    }
+
+    /// Lets the toast stand above a bar at the bottom of the screen, once everything has its place. A tap that is meant for a tab reaches it so.
+    pub(super) fn lift_toast(
+        &mut self,
+        out: &mut impl Outside,
+        tree: &mut Tree,
+        measure: &mut dyn Measure,
+    ) -> Result<(), Mistake> {
+        let (Some((toast, _)), Some(screen)) =
+            (self.views.toast, self.views.screens.last().copied())
+        else {
+            return Ok(());
+        };
+        self.layout(out, tree, measure)?;
+        let bar = tree.bar(self.views.view(screen.view).root) - tree.covered()[3];
+        let above = if bar > 0 {
+            bar as f32 / tree.unit() + 16.0
+        } else {
+            32.0
+        };
+        let values = Values {
+            pad: [[16.0; 2], [32.0, above]],
+            size: [Size::Fill(1.0); 2],
+            align: Some(Align::Centre),
+            justify: Justify::End,
+            ..Values::default()
+        };
+        let node = self.views.view(toast.view).root;
+        tree.set_values(node, values).expect("it was made for this");
+        Ok(())
+    }
+
+    /// Puts each `popover` next to the part before it, once everything has its place: below it, above it when there is more room, and never over
+    /// an edge or behind the keyboard.
+    pub(super) fn place_beside(
+        &mut self,
+        out: &mut impl Outside,
+        tree: &mut Tree,
+        measure: &mut dyn Measure,
+    ) -> Result<(), Mistake> {
+        for at in 0..tree.kids(WINDOW).len() {
+            let node = tree.kids(WINDOW)[at];
+            let Some((v, line, Means::Above)) = self.views.heard_by(node) else {
+                continue;
+            };
+            let view = self.views.view(v);
+            let is = |part: &Part| part.means == Means::Above && part.line == line;
+            let Some(at) = view.parts.iter().position(is) else {
+                continue;
+            };
+            let Some(&panel) = tree.kids(node).first() else {
+                continue;
+            };
+            if !view.tale.is_true(line as usize, BESIDE) {
+                continue;
+            }
+            let of = |pad| Values {
+                pad,
+                size: [Size::Fill(1.0); 2],
+                align: Some(Align::Start),
+                justify: Justify::Start,
+                ..Values::default()
+            };
+            // As large as it wants to be, and at most as the window.
+            tree.set_values(node, of([[EDGE; 2]; 2]))
+                .expect("it holds others");
+            self.layout(out, tree, measure)?;
+            let unit = tree.unit();
+            let (covered, window) = (tree.covered(), tree.size(WINDOW).unwrap_or_default());
+            let before = self.views.before(v, at);
+            let part = before.and_then(|it| Some((tree.in_window(it)?, tree.size(it)?)));
+            let (part, size) = part.unwrap_or_default();
+            let own = tree.size(panel).unwrap_or_default();
+            let (edge, next) = ((EDGE * unit) as i32, (NEXT * unit) as i32);
+            // From where reading begins.
+            let start = if tree.right_to_left() {
+                window[0] - part[0] - size[0]
+            } else {
+                part[0]
+            };
+            let sides = if tree.right_to_left() {
+                [covered[2], covered[0]]
+            } else {
+                [covered[0], covered[2]]
+            };
+            let ends = |axis: usize, sides: [i32; 2]| {
+                let first = sides[0] + edge;
+                (
+                    first,
+                    (window[axis] - sides[1] - edge - own[axis]).max(first),
+                )
+            };
+            let (first, last) = ends(0, sides);
+            let x = if start > last {
+                start + size[0] - own[0]
+            } else {
+                start
+            };
+            let x = x.clamp(first, last);
+            let (first, last) = ends(1, [covered[1], covered[3]]);
+            let (below, above) = (part[1] + size[1] + next, part[1] - next - own[1]);
+            // With room on neither side it covers the part, because all of it can be seen then.
+            let y = if below > last && above >= first {
+                above
+            } else {
+                below
+            };
+            let y = y.clamp(first, last);
+            let far = |at: i32, side: i32| (at - side) as f32 / unit;
+            let pad = [[far(x, sides[0]), 0.0], [far(y, covered[1]), EDGE]];
+            tree.set_values(node, of(pad)).expect("it holds others");
+        }
+        Ok(())
     }
 }
 

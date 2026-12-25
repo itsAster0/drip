@@ -3,11 +3,12 @@
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
 use super::tree::{LEAVES, SUBMITS};
 use super::*;
-use crate::layout::{Along, Changes, Content, Event, Look, Measure, Mistake};
+use crate::layout::{Along, Area, Changes, Content, Event, Look, Measure, Mistake, Placed};
 use crate::values;
 use drip_code::border::{Engine, Kept, Rest as Left, Row};
 use drip_code::views::{Draws, Hears, Told, named};
 use std::borrow::Cow;
+use std::cell::RefCell;
 
 /// Which of its functions a field has for the enter key, which for when the user goes on, and which for each change.
 const SUBMIT: usize = 0;
@@ -19,6 +20,24 @@ const WIDE_FROM: f32 = 600.0;
 
 /// How often what drawing changed may lead to more drawing in one frame. A view only sets its own state, so once is usual.
 const ROUNDS: usize = 8;
+
+/// What the tree needs while it works out where everything is: the letters of the phone, and the layouts of the app. It takes the engine only
+/// for as long as it asks, because a list also makes its rows meanwhile.
+pub(super) struct Hands<'a, 'b, I, O> {
+    pub(super) live: &'a RefCell<(&'b mut Live<I>, &'b mut O)>,
+    pub(super) measure: &'a mut dyn Measure,
+}
+
+impl<I: Interpreter + Draws, O: Outside> Measure for Hands<'_, '_, I, O> {
+    fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+        self.measure.measure(questions)
+    }
+
+    fn place(&mut self, node: Id, down: bool, area: Area) -> Option<Placed> {
+        let (live, out) = &mut *self.live.borrow_mut();
+        live.arrange(*out, node, down, area)
+    }
+}
 
 /// The engine for a run that draws, which also hears what is read.
 struct Drawing<'a>(Here<'a>);
@@ -223,6 +242,9 @@ impl<I: Interpreter> Live<I> {
         } else if matches!(part.means, Means::Phone | Means::PhoneHolder) {
             self.views.natives[part.of as usize] = None;
             self.views.free_natives.push(part.of);
+        } else if part.means == Means::Arranged {
+            self.views.arranged[part.of as usize] = None;
+            self.views.free_arranged.push(part.of);
         } else if part.means == Means::View {
             self.drop_view(out, part.of);
         } else if part.means == Means::List {
@@ -269,7 +291,12 @@ impl<I: Interpreter + Draws> Live<I> {
         tree.set_colors(self.views.looks.colors());
         tree.set_light(self.views.looks.is_light());
         tree.set_now(self.sources.now);
-        let bytes = good.and_then(|()| tree.present(measure));
+        let mut tree = self.views.tree.take().expect("drawing gave it back");
+        let bytes = good.and_then(|()| {
+            let live = &RefCell::new((&mut *self, &mut *out));
+            tree.present(&mut Hands { live, measure })
+        });
+        self.views.tree = Some(tree);
         if std::mem::take(&mut self.views.left) {
             self.tidy(out);
         }
@@ -680,7 +707,7 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.place_toast(tree, toast);
         }
         for _ in 0..ROUNDS {
-            self.mark();
+            self.mark(tree);
             for v in [Some(top), below, toast].into_iter().flatten() {
                 self.redraw(out, tree, v, false);
             }
@@ -701,8 +728,10 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         self.views.send_trails(tree);
         self.views.send_tips(tree);
-        self.views.place_beside(tree, measure)?;
-        self.views.lift_toast(tree, measure)
+        // What a layout read counts for the sources too, so it's asked before those are looked at.
+        self.layout(out, tree, measure)?;
+        self.place_beside(out, tree, measure)?;
+        self.lift_toast(out, tree, measure)
     }
 
     /// Finds the view of each screen that was asked for. In a new version, everything is drawn again, and a screen that isn't there any
@@ -854,11 +883,24 @@ impl<I: Interpreter + Draws> Live<I> {
         scope: u64,
         inputs: &[Held],
     ) -> bool {
+        self.run_told_with(out, version, start, scope, inputs, Vec::new())
+    }
+
+    /// The same, with values from here after those that were kept.
+    fn run_told_with(
+        &mut self,
+        out: &mut impl Outside,
+        version: u64,
+        start: u32,
+        scope: u64,
+        inputs: &[Held],
+        others: Vec<Value>,
+    ) -> bool {
         self.views.told.clear();
         self.views.reads.begin();
         self.views.works.begin();
         let number = self.next;
-        if !(self.vm).begin_held(number, version, start, scope, inputs, Vec::new()) {
+        if !(self.vm).begin_held(number, version, start, scope, inputs, others) {
             return false;
         }
         let mut task = self.task(Job::Event, version, scope, start);
@@ -1299,6 +1341,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 Means::List => self.told_list(out, tree, v, at),
                 Means::On(when) => self.views.told_on(v, at, when, self.sources.now),
                 Means::Phone | Means::PhoneHolder => self.told_phone(out, tree, v, at),
+                Means::Arranged => self.told_arranged(tree, v, at),
                 _ => {}
             }
         }
@@ -1479,6 +1522,107 @@ impl<I: Interpreter + Draws> Live<I> {
         }
     }
 
+    /// An `arranged` was told. When its functions say the same as before, nobody asks them.
+    fn told_arranged(&mut self, tree: &mut Tree, v: u32, at: usize) {
+        let part = self.views.view(v).parts[at];
+        let (line, version) = (part.line as usize, self.versions[0].number);
+        let tale = &self.views.view(v).tale;
+        let (Some(across), Some(down)) = (tale.held(line, 2), tale.held(line, 3)) else {
+            return;
+        };
+        let new = Arranged {
+            node: part.node,
+            view: v,
+            functions: [across, down],
+            start: self.vm.name(tale.text(line, tree::ARRANGES)),
+            version,
+            reads: Vec::new(),
+        };
+        if part.of == NONE {
+            let of = put(&mut self.views.arranged, &mut self.views.free_arranged, new);
+            self.views.view_mut(v).parts[at].of = of;
+            return;
+        }
+        let old = self.views.arranged[part.of as usize].as_mut();
+        let old = old.expect("its part knows it");
+        let mut pairs = old.functions.iter().zip(&new.functions);
+        let same = old.node == new.node
+            && old.version == version
+            && pairs.all(|(&old, &new)| self.vm.alike(old, new));
+        if same {
+            old.functions = new.functions;
+        } else {
+            *old = new;
+            tree.arrange_again(part.node);
+        }
+    }
+
+    /// Asks a function of an `arranged` where its parts go. It draws nothing and changes nothing. Nothing after a bug.
+    fn arrange(
+        &mut self,
+        out: &mut impl Outside,
+        node: Id,
+        down: bool,
+        area: Area,
+    ) -> Option<Placed> {
+        let mut all = self.views.arranged.iter();
+        let at = all.position(|it| it.as_ref().is_some_and(|it| it.node == node))?;
+        let one = self.views.arranged[at].as_ref()?;
+        let (function, start) = (one.functions[usize::from(down)], one.start);
+        let (version, view) = (one.version, one.view);
+        let parts = area.parts.iter().map(|it| {
+            Value::Record(vec![
+                Value::Num(it.wants),
+                Value::Num(it.least),
+                Value::Bool(it.fills),
+                Value::Num(it.part),
+                Value::Bool(it.bends),
+                Value::Num(it.base),
+                Value::Num(it.at),
+                Value::Num(it.size),
+            ])
+        });
+        let area = Value::Record(vec![
+            // A `num?` takes two places.
+            Value::Bool(area.room.is_some()),
+            Value::Num(area.room.unwrap_or_default()),
+            Value::Num(area.gap),
+            Value::List(parts.collect()),
+        ]);
+        self.views.arranges += 1;
+        let was = std::mem::replace(&mut self.views.drawing, view);
+        let good = self.run_told_with(out, version, start, APP, &[function], vec![area]);
+        self.views.drawing = was;
+        let mut read = Vec::new();
+        self.views.reads.end(&mut read);
+        if let Some(one) = &mut self.views.arranged[at] {
+            read.append(&mut one.reads);
+            keep_reads(&mut read, &mut one.reads);
+        }
+        let told = if good && self.views.told.len() > 0 {
+            self.views.told.held(0, 0)
+        } else {
+            None
+        };
+        self.views.told.clear();
+        let Some(Value::Record(placed)) = told.and_then(|it| self.vm.copied(it, &mut |_| {}))
+        else {
+            return None;
+        };
+        let [Value::List(parts), Value::Num(size)] = &placed[..] else {
+            return None;
+        };
+        let part = |it: &Value| match it {
+            Value::Record(it) => match it[..] {
+                [Value::Num(at), Value::Num(size)] => Some([at, size]),
+                _ => None,
+            },
+            _ => None,
+        };
+        let parts = parts.iter().map(part).collect::<Option<Vec<_>>>()?;
+        Some(Placed { parts, size: *size })
+    }
+
     /// Makes the rows that can be seen, and lets the others go.
     fn draw_list(
         &mut self,
@@ -1497,8 +1641,12 @@ impl<I: Interpreter + Draws> Live<I> {
             return Ok(());
         };
         list.set_stays(&rows.stays);
-        let mut make = |tree: &mut Tree, row, node| self.make_row(out, tree, at, row, node);
-        let good = list.update(tree, &mut make, measure);
+        let live = &RefCell::new((&mut *self, &mut *out));
+        let mut make = |tree: &mut Tree, row, node| {
+            let (live, out) = &mut *live.borrow_mut();
+            live.make_row(*out, tree, at, row, node);
+        };
+        let good = list.update(tree, &mut make, &mut Hands { live, measure });
         let rows = self.views.lists[at as usize].as_mut().expect("its rows");
         rows.came.clear();
         if std::mem::take(&mut rows.moved) {

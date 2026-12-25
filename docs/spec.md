@@ -735,7 +735,7 @@ over the air, and a theme can restyle or rebuild it.
 
 | Made from them | Parts |
 |---|---|
-| Layout, done by the engine | `column` `row` `stack` `grid` `space` |
+| Layout, done by the engine | `column` `row` `stack` `grid` `space`, and [`arranged`](layout.md#a-layout-of-ones-own) for one of your own |
 | `box` and `text` | `card` `divider` `button` `badge` `toggle` `checkbox` `radio` `slider` `choice` `progress` `skeleton` `tabs` `top_bar` `tab_bar` |
 | With `image` or `canvas` | `icon` `avatar` `loading` |
 | With `scroll` | `list` `pager` `select` `pick_date` `pick_time` |

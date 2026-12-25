@@ -1,0 +1,273 @@
+/// The layouts of the engine, written as a plugin would write them. The test `layouts.rs` compares every place with theirs.
+
+/// Below each other.
+pub view col(
+  gap: num = 0
+  pad: num = 0
+  wide: Size = .Content
+  tall: Size = .Content
+  align: Align = .Stretch
+  justify: Justify = .Start
+  body: view
+) {
+  arranged(area => aside(area, align), area => along(area, justify), gap: gap, pad: pad, width: wide, height: tall) { body() }
+}
+
+/// Next to each other.
+pub view line(
+  gap: num = 0
+  pad: num = 0
+  wide: Size = .Content
+  tall: Size = .Content
+  align: Align = .Center
+  justify: Justify = .Start
+  body: view
+) {
+  arranged(area => along(area, justify), area => beside(area, align), gap: gap, pad: pad, width: wide, height: tall) { body() }
+}
+
+/// On top of each other.
+pub view pile(
+  gap: num = 0
+  pad: num = 0
+  wide: Size = .Content
+  tall: Size = .Content
+  align: Align = .Stretch
+  justify: Justify = .Start
+  body: view
+) {
+  arranged(
+    area => aside(area, align)
+    area => aside(area, as_align(justify))
+    gap: gap, pad: pad, width: wide, height: tall
+  ) { body() }
+}
+
+/// Row by row, in columns of the same width.
+pub view cells(
+  columns: int
+  gap: num = 0
+  pad: num = 0
+  wide: Size = .Content
+  tall: Size = .Content
+  align: Align = .Stretch
+  justify: Justify = .Start
+  body: view
+) {
+  arranged(
+    area => in_columns(area, columns, align)
+    area => in_rows(area, columns, justify)
+    gap: gap, pad: pad, width: wide, height: tall
+  ) { body() }
+}
+
+fn as_align(justify: Justify) -> Align {
+  return match justify {
+    .Center => .Center
+    .End => .End
+    _ => .Start
+  }
+}
+
+fn widest(parts: [Piece]) -> num { parts.map(it => it.wants).max() ?? 0 }
+
+/// Where something of this size begins in so much room.
+fn start(align: Align, room: num, size: num) -> num {
+  let free = max(room - size, 0)
+  return match align {
+    .Center => free / 2
+    .End => free
+    _ => 0
+  }
+}
+
+/// Each for itself.
+fn aside(area: Area, align: Align) -> Placed {
+  let room = area.room ?? widest(area.parts)
+  let parts = area.parts.map(it => {
+    let size = it.size_in(room, stretch: align == .Stretch)
+    return Place { at: start(align, room, size), size }
+  })
+  return Placed { parts, size: room }
+}
+
+/// The same for a row, whose parts can also stand on one line of writing.
+fn beside(area: Area, align: Align) -> Placed {
+  if align != .Baseline { return aside(area, if align == .Stretch { .Center } else { align }) }
+  let lowest = area.parts.map(it => it.base).max() ?? 0
+  // As much as sticks out above the line of writing, and below it.
+  let below = area.parts.map(it => it.wants - it.base).max() ?? 0
+  let parts = area.parts.map(it => {
+    let size = if let room = area.room { it.size_in(room) } else { it.wants }
+    return Place { at: lowest - it.base, size }
+  })
+  return Placed { parts, size: lowest + below }
+}
+
+/// One after the other.
+fn along(area: Area, justify: Justify) -> Placed {
+  let count = area.parts.len
+  let gaps = area.gap * max(count - 1, 0)
+  let fillers = area.parts.filter(it => it.fills)
+  let room = area.room else {
+    // Those that share get enough for the one that needs the most.
+    let share = widest(fillers)
+    return in_turn(area.parts.map(it => if it.fills { share } else { it.wants }), 0, area.gap)
+  }
+  let usable = max(room - gaps, 0)
+  var sizes = area.parts.map(it => if it.fills { 0 } else if it.part > 0 { usable * it.part } else { it.wants })
+  // One that takes what is left doesn't vanish next to a long text.
+  let quarter = usable / 4 / max(fillers.len, 1)
+  let kept = fillers.sum(it => max(min(it.wants, quarter), it.least))
+  if sizes.sum() + kept > usable + 0.001 {
+    // The longest gives way first.
+    let gives = area.parts.map(it => !it.fills && it.part == 0 && it.least < it.wants)
+    var fixed = 0.0
+    var takers: [Taker] = []
+    for it, at in area.parts {
+      if gives[at] { takers.push(Taker { least: it.least, most: it.wants }) } else { fixed += sizes[at] }
+    }
+    let level = level_for(usable - kept - fixed, takers)
+    for it, at in area.parts {
+      if gives[at] { sizes[at] = max(min(level, it.wants), it.least) }
+    }
+  }
+  let level = level_for(usable - sizes.sum(), fillers.map(it => Taker { least: it.least, most: 1000000000 }))
+  for it, at in area.parts {
+    if it.fills { sizes[at] = max(level, it.least) }
+  }
+  let free = max(room - sizes.sum() - gaps, 0)
+  return match justify {
+    .Center => in_turn(sizes, free / 2, area.gap)
+    .End => in_turn(sizes, free, area.gap)
+    .Between => in_turn(sizes, 0, area.gap + if count > 1 { free / (count - 1) } else { 0 })
+    _ => in_turn(sizes, 0, area.gap)
+  }
+}
+
+fn in_turn(sizes: [num], from: num, gap: num) -> Placed {
+  var at = from
+  var parts: [Place] = []
+  for size in sizes {
+    parts.push(Place { at, size })
+    at += size + gap
+  }
+  return Placed { parts }
+}
+
+type Taker { least: num, most: num }
+type Turn { at: num, change: num }
+
+/// How far all of them rise until the room is used up, like water in glasses that are joined.
+fn level_for(room: num, takers: [Taker]) -> num {
+  var used = takers.sum(it => it.least)
+  if used >= room { return 0 }
+  var turns: [Turn] = []
+  for it in takers {
+    turns.push(Turn { at: it.least, change: 1 })
+    turns.push(Turn { at: it.most, change: -1 })
+  }
+  var at = 0.0
+  var rising = 0.0
+  for turn in turns.sort(it => it.at) {
+    if turn.at > at {
+      let more = rising * (turn.at - at)
+      if used + more >= room { return at + (room - used) / rising }
+      used += more
+      at = turn.at
+    }
+    rising += turn.change
+  }
+  return at
+}
+
+fn in_columns(area: Area, columns: int, align: Align) -> Placed {
+  let gaps = area.gap * (columns - 1)
+  let widest = widest(area.parts)
+  let cell = if let room = area.room { max((room - gaps) / columns, 0) } else { widest }
+  var parts: [Place] = []
+  for it, at in area.parts {
+    let size = it.size_in(cell, stretch: align == .Stretch)
+    parts.push(Place { at: (at % columns) * (cell + area.gap) + start(align, cell, size), size })
+  }
+  return Placed { parts, size: widest * columns + gaps }
+}
+
+fn in_rows(area: Area, columns: int, justify: Justify) -> Placed {
+  var tall: [num] = []
+  for it, at in area.parts {
+    let row = div(at, columns)
+    if row == tall.len { tall.push(it.wants) } else { tall[row] = max(tall[row], it.wants) }
+  }
+  let used = tall.sum() + area.gap * max(tall.len - 1, 0)
+  let free = max((area.room ?? used) - used, 0)
+  var more = 0.0
+  var from = 0.0
+  match justify {
+    .Center => { from = free / 2 }
+    .End => { from = free }
+    .Between => { if tall.len > 1 { more = free / (tall.len - 1) } }
+    _ => { }
+  }
+  var starts: [num] = []
+  for size in tall {
+    starts.push(from)
+    from += size + area.gap + more
+  }
+  var parts: [Place] = []
+  for it, at in area.parts {
+    let row = div(at, columns)
+    parts.push(Place { at: starts[row], size: it.size_in(tall[row]) })
+  }
+  return Placed { parts, size: used }
+}
+
+/// In columns, where each part goes right below the one above it.
+pub view masonry(columns: int = 2, gap: num = 8, body: view) {
+  arranged(area => in_columns(area, columns, .Stretch), area => below_each(area, columns), gap: gap) { body() }
+}
+
+fn below_each(area: Area, columns: int) -> Placed {
+  var ends: [num] = []
+  for _ in 0..columns { ends.push(0) }
+  var parts: [Place] = []
+  for it, at in area.parts {
+    let column = at % columns
+    parts.push(Place { at: ends[column], size: it.wants })
+    ends[column] += it.wants + area.gap
+  }
+  return Placed { parts }
+}
+
+/// One after the other, and a new line when there is no more room. For tags.
+pub view flow(gap: num = 8, body: view) {
+  arranged(in_lines, lines_below, gap: gap) { body() }
+}
+
+fn in_lines(area: Area) -> Placed {
+  let room = area.room ?? 1000000
+  var at = 0.0
+  var parts: [Place] = []
+  for it in area.parts {
+    let size = it.size_in(room)
+    if at > 0 && at + size > room { at = 0 }
+    parts.push(Place { at, size })
+    at += size + area.gap
+  }
+  return Placed { parts }
+}
+
+fn lines_below(area: Area) -> Placed {
+  var top = 0.0
+  var tall = 0.0
+  var parts: [Place] = []
+  for it, at in area.parts {
+    if at > 0 && it.at == 0 {
+      top += tall + area.gap
+      tall = 0
+    }
+    parts.push(Place { at: top, size: it.wants })
+    tall = max(tall, it.wants)
+  }
+  return Placed { parts }
+}
