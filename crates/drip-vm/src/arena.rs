@@ -86,6 +86,13 @@ impl Arena {
         size > 0 && at >= self.base.get().addr() && at + size == self.next.get().addr()
     }
 
+    /// The same place, by a pointer for the whole chunk. Whoever has a block may name it by one that is only for its own bytes, and nothing
+    /// outside of these may be touched through that. The block has to be in this chunk, as the last one is.
+    #[inline]
+    fn in_chunk(&self, block: NonNull<u8>) -> *mut u8 {
+        self.base.get().with_addr(block.addr().get())
+    }
+
     #[inline]
     fn take(&self, layout: Layout) -> Option<NonNull<[u8]>> {
         let next = self.next.get();
@@ -162,7 +169,7 @@ unsafe impl Allocator for Arena {
     #[inline]
     unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
         if self.is_last(block, layout.size()) {
-            self.next.set(block.as_ptr());
+            self.next.set(self.in_chunk(block));
         }
     }
 
@@ -180,6 +187,7 @@ unsafe impl Allocator for Arena {
         {
             // SAFETY: there is room for `more` bytes in the chunk.
             self.next.set(unsafe { self.next.get().add(more) });
+            let block = NonNull::new(self.in_chunk(block)).ok_or(AllocError)?;
             return Ok(NonNull::slice_from_raw_parts(block, new.size()));
         }
         let to = self.allocate(new)?;
@@ -203,7 +211,8 @@ unsafe impl Allocator for Arena {
         }
         if self.is_last(block, old.size()) {
             // SAFETY: the new end lies inside the block.
-            self.next.set(unsafe { block.as_ptr().add(new.size()) });
+            self.next
+                .set(unsafe { self.in_chunk(block).add(new.size()) });
         }
         Ok(NonNull::slice_from_raw_parts(block, new.size()))
     }
@@ -330,5 +339,33 @@ mod tests {
         drop(list);
         arena.reset();
         assert!(Vec::<u8, _>::new_in(&arena).try_reserve(90_000).is_ok());
+    }
+
+    /// Whoever has a block can name it by a pointer that is only for its own bytes, such as one from a slice. What it grows into, and the
+    /// block after it, still belong to the arena. Only Miri sees the difference.
+    #[test]
+    fn a_pointer_for_one_block_is_enough() {
+        let arena = Arena::new(usize::MAX);
+        let [small, large] = [8, 64].map(|size| Layout::from_size_align(size, 8).unwrap());
+        let own = |mut block: NonNull<[u8]>| {
+            // SAFETY: the block was just made, and nothing else uses it. A write needs nothing that was there.
+            let bytes = unsafe {
+                block.cast::<u8>().write_bytes(1, block.len());
+                block.as_mut()
+            };
+            NonNull::from(bytes).cast::<u8>()
+        };
+        let block = own(arena.allocate(small).unwrap());
+        // SAFETY: each layout is the one that the block has, and nothing uses the one before.
+        unsafe {
+            let block = own(arena.grow(block, small, large).unwrap());
+            let block = own(arena.shrink(block, large, small).unwrap());
+            let after = own(arena.allocate(large).unwrap());
+            arena.deallocate(after, large);
+            arena.deallocate(block, small);
+        }
+        let last = own(arena.allocate(large).unwrap());
+        // SAFETY: as above.
+        assert_eq!(unsafe { last.add(63).read() }, 1);
     }
 }

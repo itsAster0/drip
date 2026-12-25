@@ -115,7 +115,7 @@ impl Draws for Vm {
             return;
         };
         for &value in &self.heap.lists[list.value as usize].items {
-            each(Held { ty, value }, self.found_by(ty, value));
+            each(Held { ty, value }, self.found_by(ty, value, 0));
         }
     }
 
@@ -129,7 +129,7 @@ impl Draws for Vm {
     }
 }
 
-/// Values inside each other that `alike` looks at. Others count as different, and then a view is drawn once more.
+/// Values inside each other that `alike` and `found_by` look at. For `alike` others count as different, and then a view is drawn once more.
 const DEEPEST: usize = 4;
 /// Items of a list that it looks at.
 const MOST_ITEMS: usize = 64;
@@ -214,8 +214,9 @@ impl Vm {
         name.is_empty() || name.starts_with('(')
     }
 
-    /// A number for a value, the same for equal ones. Two others can have the same by chance, and then their rows go by order.
-    fn found_by(&self, ty: u16, value: u64) -> u64 {
+    /// A number for a value, the same for equal ones. Two others can have the same by chance, or because they only differ far inside, and
+    /// then their rows go by order. A record that the compiler made can lead to itself, so this has an end.
+    fn found_by(&self, ty: u16, value: u64, depth: usize) -> u64 {
         // FNV-1a
         let mix = |hash: u64, bytes: &[u8]| {
             let mix =
@@ -226,12 +227,191 @@ impl Vm {
         match self.heap.types[usize::from(ty)] {
             Type::Text => mix(START, self.heap.str(value).as_bytes()),
             Type::Record(record) if value != 0 && self.is_hidden(record) => {
+                if depth == DEEPEST {
+                    return START;
+                }
                 let fields = self.heap.fields(record, value as usize);
                 fields.fold(START, |hash, (value, ty)| {
-                    mix(hash, &self.found_by(ty, value).to_le_bytes())
+                    mix(hash, &self.found_by(ty, value, depth + 1).to_le_bytes())
                 })
             }
             _ => value,
+        }
+    }
+}
+
+/// For Miri: everything here that reads registers. What it says is in `tests/views.rs` too.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Limits;
+    use drip_code::border::{Interpreter, Kept, Rest, Row};
+    use drip_code::views::Hears;
+    use drip_code::{Effect, Func, Ins, Module, Op, Scope, Start, check};
+
+    const INT: u16 = 0;
+    const TEXT: u16 = 1;
+    const TEXTS: u16 = 2;
+    const ACCOUNT: u16 = 3;
+    const MAYBE: u16 = 4;
+
+    #[derive(Default)]
+    struct Screen {
+        told: Vec<String>,
+        kept: Vec<Held>,
+    }
+
+    impl Hears for Screen {
+        fn tells(&mut self, _: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
+            for input in inputs {
+                match input {
+                    Told::Held(held) => self.kept.push(held),
+                    input => self.told.push(format!("{input:?}")),
+                }
+            }
+        }
+        fn tells_plugin(&mut self, _: u32, scope: u64, inputs: Vec<Value>) {
+            self.told.push(format!("in {scope}: {inputs:?}"));
+        }
+        fn held(&self, each: &mut dyn FnMut(Held)) {
+            self.kept.iter().copied().for_each(each);
+        }
+    }
+
+    impl Engine for Screen {
+        fn changes(&mut self, _: Cell, _: u64) {}
+        fn current(&self, _: u64, _: u32) -> Option<u64> {
+            None
+        }
+        fn saved(&self, _: u64, _: u32) -> Option<&Kept> {
+            None
+        }
+        fn rows(&self, _: &mut dyn FnMut(Row)) {}
+        fn notes(&self, _: &mut dyn FnMut(Cell, u64)) {}
+    }
+
+    /// A function inside of a scope calls one that isn't. That one tells a text and nothing, keeps a list, begins the start `more` with
+    /// what it made, and tells a plugin.
+    fn module() -> Module {
+        let i = |op, a, b, c, k| Ins { op, a, b, c, k };
+        // The inputs come right after this register.
+        let ask = |row, effect| i(Op::Ask, row, 0, 0, effect);
+        let effect = |name: &str, inputs: &[u16]| Effect {
+            name: name.into(),
+            tells: true,
+            inputs: inputs.into(),
+            results: vec![],
+        };
+        let start = |name: &str, func| Start {
+            name: name.into(),
+            func,
+            after: false,
+            every: false,
+        };
+        let func = |inputs: &[u16], regs: &[u16], code: &[Ins]| Func {
+            inputs: inputs.len() as u8,
+            lent: vec![false; inputs.len()],
+            results: vec![],
+            regs: [inputs, regs].concat(),
+            code: code.into(),
+            pauses: false,
+            sets: false,
+            inside: inputs.first() == Some(&ACCOUNT),
+        };
+        let ret = i(Op::Ret, 0, 0, 0, 0);
+        let tells = [
+            i(Op::Text, 3, 0, 0, 0),
+            i(Op::Text, 4, 0, 0, 1),
+            i(Op::Join, 1, 3, 4, 0),
+            i(Op::Nil, 2, 0, 0, 0),
+            ask(0, 0),
+            i(Op::Text, 3, 0, 0, 0),
+            i(Op::Text, 4, 0, 0, 1),
+            i(Op::Join, 3, 3, 4, 0),
+            i(Op::NewL, 5, 0, 0, 0),
+            i(Op::Push, 5, 3, 0, 0),
+            ask(4, 1),
+            i(Op::NewL, 5, 0, 0, 0),
+            i(Op::Push, 5, 3, 0, 0),
+            ask(4, 2),
+            i(Op::NewL, 5, 0, 0, 0),
+            i(Op::Push, 5, 3, 0, 0),
+            ask(4, 3),
+            ret,
+        ];
+        Module {
+            types: vec![
+                Type::Int,
+                Type::Text,
+                Type::List(TEXT),
+                Type::Scope(1),
+                Type::Opt(TEXT),
+            ],
+            scopes: vec![Scope {
+                name: "Account".into(),
+                parent: 0,
+                key: vec![],
+                many: false,
+            }],
+            effects: vec![
+                effect("draw.text", &[TEXT, MAYBE]),
+                effect("list", &[TEXTS]),
+                effect("more", &[TEXTS]),
+                effect(&format!("{}Log.say", drip_code::needs::TELL), &[TEXTS]),
+            ],
+            starts: vec![start("page", 0), start("more", 2)],
+            texts: vec!["a longer text, ".into(), "and its end".into()],
+            funcs: vec![
+                func(&[ACCOUNT], &[INT], &[i(Op::Call, 1, 0, 0, 1), ret]),
+                func(&[], &[INT, TEXT, MAYBE, TEXT, TEXT, TEXTS], &tells),
+                func(&[TEXTS], &[], &[ret]),
+            ],
+            ..Module::default()
+        }
+    }
+
+    #[test]
+    fn tells_what_is_in_the_registers() {
+        // The second time the arena is full, so what is told moves out of it.
+        for event in [1 << 14, 0] {
+            let limits = Limits {
+                steps: 1000,
+                depth: 10,
+                copies: 1000,
+                bytes: 1 << 20,
+                event,
+            };
+            let (mut vm, mut screen) = (Vm::empty(limits), Screen::default());
+            vm.always_clean(Some(1));
+            vm.load(1, check(module()).unwrap());
+            assert!(vm.open(APP, 0, 0, 0, &mut screen));
+            assert!(vm.open(9, APP, 1, 0, &mut screen));
+            for task in 20..23 {
+                let page = vm.name("page");
+                assert!(vm.begin(task, 1, page, 9, vec![]));
+                assert_eq!(
+                    Interpreter::run(&mut vm, task, &mut 0, &mut screen),
+                    Rest::Done
+                );
+                vm.free(task);
+                while Interpreter::clean(&mut vm, 100, &screen) {}
+            }
+            let text = "a longer text, and its end";
+            assert_eq!(screen.told[0], format!("Text({text:?})"));
+            assert_eq!(screen.told[1], "Nil");
+            assert_eq!(screen.told[2], format!("in 9: [List([Text({text:?})])]"));
+            assert_eq!((screen.told.len(), screen.kept.len()), (9, 6));
+            // All of them are still good, and those that say the same are alike.
+            let more = vm.name("more");
+            for held in screen.kept.clone() {
+                assert!(vm.alike(held, screen.kept[0]));
+                assert!(vm.begin_held(50, 1, more, APP, &[held], vec![]));
+                assert_eq!(
+                    Interpreter::run(&mut vm, 50, &mut 0, &mut screen),
+                    Rest::Done
+                );
+                vm.free(50);
+            }
         }
     }
 }
