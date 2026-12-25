@@ -27,6 +27,7 @@ plugins/http_android/
 | `rust/plugins.rs` | The same for the plugins in Rust |
 | `kotlin/files` | The files in Kotlin to compile, one on each line |
 | `AndroidManifest.xml` | [What the plugins bring](#what-android-has-to-know), put into the app's own manifest when that is the third word |
+| `baseline-prof.txt` | [What a phone compiles at the install](#what-a-phone-compiles-at-the-install) |
 | `made` | A name for all native code of the app, which is also in the code itself. [`drip built`](release.md#whether-the-list-of-an-app-build-is-true) compares it with the list of a release |
 
 - **It stops when `http_android` says `answer Http` and has no code for it**, or when both languages have some. The types and interfaces
@@ -304,6 +305,17 @@ Android starts a service or a receiver by its name in the manifest, also when th
 - It counts as native code, so a change of it needs the store.
 - **R8 has to keep these classes by their names.** `aapt2 link --proguard` writes the rules, and Gradle does that without being asked.
 
+### What a phone compiles at the install
+
+A phone doesn't compile all of a new app. It watches which code is used and compiles that later, and until then every new screen takes
+[longer](speed.md#why-the-first-opening-is-slower). An app from a store can say it from the start, in a baseline profile. `drip native` writes one for Drip and the plugins, `baseline-prof.txt`.
+
+- **With Gradle,** put it at `src/main/baseline-prof.txt` of the app. Gradle does the rest.
+- **Without Gradle,** `profgen` of the Android SDK makes `assets/dexopt/baseline.prof` from it, as [tools/apk](../tools/apk) does for the release of the demo.
+- **An APK that somebody installs by hand gets nothing from it,** because Android reads the profile only when a store hands it over. AndroidX has the library `profileinstaller`
+  for such apps, which Drip doesn't need and hasn't tried.
+- Code of the app's own isn't in it. Add lines for that, or a profile that Android's tools have recorded.
+
 ### Words for Kotlin
 
 A plugin with a [word](spec.md#words-that-make-a-name) hears which ones the app has:
@@ -437,6 +449,7 @@ app.job("main.Sync") { why -> jobFinished(params, why != null) }
 | Words are told to the plugin, and it doesn't ask for them | It would have to ask at the right time: after `main` has opened the scopes, and after each edit |
 | `Home` is an interface of the app's `Application` | It's the one object that Android makes in every start. A field that somebody sets would be empty when Android starts a service first |
 | A manifest of its own next to the code, and not more lines in `plugin.drip` | Android's own form can say everything that Android understands, people know it, and Gradle merges it |
+| The baseline profile names all of Drip, and not only what one app used while somebody recorded it | It fits every app and never gets old. Drip's part is small: compiled, all code of the trial app takes about 1.2 MB |
 | `drip native` is a command of its own | A build of an app without native plugins doesn't need it |
 | A native view gets values with types and not one text | Every plugin had to write and read a text of its own, and a mistake in it showed on the phone |
 | The inputs of `phone` are declared nowhere | The view around it names their types already. A second list would only repeat them |

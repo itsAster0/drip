@@ -1,20 +1,36 @@
 #!/bin/sh
-# Jobs on a phone that restarts, gets a new version of the app, and has its clock and its time zone changed, on the emulator. Nobody opens the
-# app in between, so what runs was woken by Android. It reads what the app saved, for which the emulator has to allow `adb root`. Run tools/apk
-# before. Takes about four minutes, most of it the restart and waiting for moments. `restart`, `update` or `clock` runs one part, and `links` is
-# short: it opens a link while the app isn't there.
+# Jobs on a phone that restarts, sleeps, holds the app back, stops it, gets a new version of it, and has its clock and its time zone changed, on
+# the emulator. What runs was woken by Android, unless it says that the app is opened. It reads what the app saved, for which the emulator has
+# to allow `adb root`. Run tools/apk before.
+#   tools/android-wakes          all of these after each other, about ten minutes, most of it waiting for moments
+#   tools/android-wakes sleep    one of them: links restart sleep seldom saving stopped killed update clock
+#   tools/android-wakes every    not in `all`: waits a quarter of an hour for a job with `every`
+# ANDROID_SERIAL=emulator-5558 takes another emulator than 5554, so parts can run side by side on several.
 set -eu
 cd "$(dirname "$0")/.."
-adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s emulator-5554"
-seen=$(mktemp)
+adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s ${ANDROID_SERIAL:-emulator-5554}"
+files=$(mktemp -d)
 part=${1:-all}
+ears=
 so_far=
+version=$($adb shell getprop ro.build.version.sdk)
 zone=$($adb shell getprop persist.sys.timezone)
 auto=$($adb shell settings get global auto_time)
-trap 'back; rm -f "$seen"' EXIT
+dozes=$($adb shell dumpsys deviceidle enabled deep 2> /dev/null | tr -d '\r')
+trap 'back; rm -rf "$files"' EXIT
 
-# The clock and the zone as they were.
+awake() { $adb shell "dumpsys deviceidle unforce; dumpsys battery reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard" > /dev/null 2>&1; }
+# Nothing holds the app back.
+free() {
+  $adb shell "cmd appops set drip.demo RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket drip.demo active
+    [ $version -lt 31 ] || cmd appops set drip.demo SCHEDULE_EXACT_ALARM ${1:-deny}" > /dev/null
+}
+# The phone as it was.
 back() {
+  [ -z "$ears" ] || kill "$ears" 2> /dev/null || true
+  awake || true
+  free default > /dev/null 2>&1 || true
+  [ "$dozes" != 0 ] || $adb shell dumpsys deviceidle disable all > /dev/null 2>&1 || true
   $adb shell "cmd alarm set-timezone ${zone:-GMT}; cmd alarm set-time $(date +%s)000; settings put global auto_time $auto" > /dev/null 2>&1 || true
 }
 wrong() {
@@ -25,7 +41,7 @@ wrong() {
 }
 ready() {
   for _ in $(seq 180); do
-    [ "$($adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && return
+    [ "$($adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && return
     sleep 1
   done
   wrong "the phone doesn't start"
@@ -34,41 +50,78 @@ ready() {
 root() {
   for _ in $(seq 20); do
     $adb wait-for-device
-    [ "$($adb shell id -u 2> /dev/null)" = 0 ] && return
+    [ "$($adb shell id -u 2> /dev/null | tr -d '\r')" = 0 ] && return
     $adb root > /dev/null 2>&1 || true
     sleep 1
   done
   wrong "this phone allows no \`adb root\`"
 }
 wants() { [ "$part" = all ] || [ "$part" = "$1" ]; }
-starts() { $adb shell am start -W -n drip.demo/.DemoActivity --es app "${1:-wakes}" > /dev/null; }
-# Taps a button, or with `only` just waits for a text.
-taps() {
-  for _ in $(seq 20); do
-    $adb shell 'uiautomator dump /data/local/tmp/seen.xml > /dev/null 2>&1; cat /data/local/tmp/seen.xml; rm -f /data/local/tmp/seen.xml' > "$seen"
-    place=$(tr '>' '\n' < "$seen" | sed -n "s/.*text=\"$1\".*bounds=\"\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]\".*/\1 \2 \3 \4/p" | head -1)
-    if [ "$place" ]; then
-      [ "${2:-}" != only ] || return 0
-      set -- $place
-      $adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
-      return
-    fi
-  done
-  wrong "there is no \"$1\""
+opens() { $adb shell am start -n drip.demo/.DemoActivity --es app "${1:-wakes}" > /dev/null 2>&1; }
+# The app as after its installation, with nothing done and nothing planned. With `allow` it may plan to the minute.
+begins() {
+  awake
+  # Android removes an open page only a moment after its data, and then takes the new one along.
+  $adb shell "input keyevent KEYCODE_HOME; sleep 1; pm clear drip.demo" > /dev/null
+  free "${1:-deny}"
+  so_far=
+  opens "${2:-wakes}"
 }
+# Where this text is on the screen, once it's there.
+place() {
+  for _ in $(seq 20); do
+    $adb shell 'rm -f /data/local/tmp/seen.xml; uiautomator dump /data/local/tmp/seen.xml 2>&1; cat /data/local/tmp/seen.xml 2> /dev/null' > "$files/seen" || true
+    at=$(tr '>' '\n' < "$files/seen" | sed -n "s/.*text=\"$1\".*bounds=\"\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]\".*/\1 \2 \3 \4/p" | head -1)
+    [ -z "$at" ] || return 0
+  done
+  wrong "there is no \"$1\" in: $(grep -oE 'text="[^"]+"|ERROR.*' "$files/seen" | tr '\n' ' ')"
+}
+shows() { place "$1"; }
+taps() {
+  place "$1"
+  set -- $at
+  $adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
+# The moments that the plugin has on the disk, in milliseconds. The last one is the latest.
+moments() { $adb shell cat /data/data/drip.demo/no_backup/background 2> /dev/null | tr ',{}' '\n\n\n' | sed -n 's/"moment"://p' | sort -n; }
+# Taps a button that plans something. The phone can lose a tap while it's busy.
+plans() {
+  before=$(moments)
+  for _ in 1 2 3; do
+    taps "$1"
+    for _ in 1 2 3; do
+      sleep 1
+      now=$(moments)
+      [ "$now" = "$before" ] || { moment=$(echo "$now" | tail -1); return 0; }
+    done
+  done
+  wrong "\"$1\" planned nothing"
+}
+stops() { $adb shell 'kill -9 $(pidof drip.demo)'; }
 # As a user leaves it, and then Android needs the memory.
 closes() {
   $adb shell input keyevent KEYCODE_HOME
-  sleep 2
-  $adb shell 'kill -9 $(pidof drip.demo)'
+  # Android throws a page away when it ends before its state is saved.
+  for _ in $(seq 20); do
+    sleep 1
+    ! $adb shell dumpsys activity activities | sed -n '/Hist.*drip.demo/,/Hist.*launcher/p' | grep -qi 'haveState=true' || break
+  done
+  stops
   sleep 1
   [ -z "$($adb shell pidof drip.demo)" ] || wrong "the app is still there"
 }
+# Nobody touches the phone, and it isn't at the charger. The emulator doesn't wait an hour for its deep sleep.
+sleeps() {
+  $adb shell "dumpsys deviceidle enable all; dumpsys battery unplug; input keyevent KEYCODE_SLEEP; sleep 1; dumpsys deviceidle force-idle deep" > "$files/sleeps"
+  grep -q "forced in to deep idle" "$files/sleeps" || wrong "it doesn't sleep: $(cat "$files/sleeps")"
+}
 # All that ran so far. A job is over when that is on the disk.
-done_so_far() { $adb shell 'strings /data/data/drip.demo/files/saved/saved' | tr -d '\r' | grep '^ ' | tail -1; }
+done_so_far() { $adb shell 'strings /data/data/drip.demo/files/saved/saved 2> /dev/null' | tr -d '\r' | grep '^ ' | tail -1; }
 runs() { # seconds to wait until all of $so_far ran
+  late=$1
   for _ in $(seq "$1"); do
     if [ "$(done_so_far)" = "$so_far" ]; then
+      late=$(($($adb shell date +%s | tr -d '\r') - ${moment:-0} / 1000))
       # A second time would come right after the first.
       sleep 3
       break
@@ -78,55 +131,176 @@ runs() { # seconds to wait until all of $so_far ran
   rests
 }
 rests() { [ "$(done_so_far)" = "$so_far" ] || wrong "\"$(done_so_far)\" ran, and not \"$so_far\""; echo "  so far:$so_far"; }
-clock() { $adb shell cmd alarm set-time "$1"000 > /dev/null; }
+# How long after its moment it ran, and how long is still right.
+in_time() {
+  echo "  $late s after its moment"
+  [ "$late" -le "$1" ] || wrong "that's more than $1 s"
+}
+# Android 9 sets it, and says that it failed.
+clock() { $adb shell cmd alarm set-time "$1"000 > /dev/null 2>&1 || true; }
+# Whether Android has a job with this name.
+has_job() { $adb shell dumpsys jobscheduler | grep -q "job=wakes.$1}"; }
+# When Android wants to come next for a moment of this app, in seconds from now.
+next_alarm() {
+  $adb shell dumpsys alarm | tr -d '\r' | grep -A8 'Alarm{.* drip.demo}' | grep -oE '[^a-zA-Z]whenElapsed=\+[0-9dhms]*' | head -1 |
+    sed -E 's/.*=\+//; s/[0-9]+ms$//; s/d/*86400+/; s/h/*3600+/; s/m/*60+/; s/s/+/; s/$/0/' | xargs -I{} sh -c 'echo $(({}))'
+}
 
 root
 $adb shell settings put global auto_time 0
-$adb shell cmd alarm set-timezone Asia/Kolkata
-$adb shell pm clear drip.demo > /dev/null
+$adb shell cmd alarm set-timezone Asia/Kolkata > /dev/null
 
 if wants links; then
   echo "A link comes while Android has stopped the app"
-  starts places; taps "start nobody" only; closes
+  begins deny places; shows "start nobody"; closes
   $adb shell "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://marks.example.com/open/places.About?part=7' -p drip.demo" > /dev/null
-  taps "about 7" only
+  shows "about 7"
   $adb shell input keyevent KEYCODE_BACK
-  taps "start nobody" only
-  $adb shell pm clear drip.demo > /dev/null
+  shows "start nobody"
 fi
 
 if wants restart; then
-  echo "The phone restarts, and is off when the moment comes"
-  starts; taps "In 30 seconds"; closes
+  echo "The phone restarts. It's off when one moment comes, and there again before the other"
+  begins; plans "In 30 seconds"; plans "In 2 minutes"; closes
   $adb reboot; sleep 5; $adb wait-for-device; ready
   root
-  # The emulator takes the zone of its computer at each start.
-  $adb shell cmd alarm set-timezone Asia/Kolkata
+  [ "$($adb shell date +%s | tr -d '\r')" -lt $((moment / 1000)) ] || wrong "the start took two minutes, so this shows nothing: again when the computer has less to do"
   so_far=" later"; runs 90
+  so_far=" later slow"; runs 120; in_time 120
+  has_job Often || wrong "the job with \`every\` is gone"
+  echo "And then it's eight in the morning"
+  # The emulator takes the zone of its computer at each start.
+  $adb shell cmd alarm set-timezone Asia/Kolkata > /dev/null
+  clock $((($(date +%s) / 86400 + 2) * 86400 + 9000 - 20))
+  so_far=" later slow digest"; runs 75
+  # The other parts begin today again.
+  clock "$(date +%s)"
+fi
+
+if wants sleep; then
+  # What the computer hears of the two jobs that ask it, the second with `network: true`. Another run may have the ports.
+  python3 - > "$files/heard" << 'PYTHON' &
+import socket, threading, time
+def hear(port):
+    ear = socket.socket()
+    ear.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    while True:
+        try:
+            ear.bind(("127.0.0.1", port))
+            break
+        except OSError:
+            time.sleep(1)
+    ear.listen()
+    print("ready", port, flush=True)
+    while True:
+        ear.accept()[0].close()
+        print("asked", port, flush=True)
+for port in (8443, 8444):
+    threading.Thread(target=hear, args=(port,)).start()
+PYTHON
+  ears=$!
+  for _ in $(seq 300); do [ "$(grep -c ready "$files/heard")" = 2 ] && break; sleep 1; done
+  echo "The phone sleeps deeply, and a moment comes"
+  begins; plans "Ask in 30 seconds"; closes; sleeps
+  so_far=" asked asked"; runs 90; in_time 45
+  for port in 8443 8444; do grep -q "asked $port" "$files/heard" || wrong "the job for $port had no network"; done
+  echo "  both had the network"
+  kill $ears; ears=
+  echo "The same to the minute"
+  begins allow; plans "Exactly in 30 seconds"; closes; sleeps
+  so_far=" later"; runs 60; in_time 5
+fi
+
+if wants seldom; then
+  for bucket in frequent rare $([ "$version" -lt 31 ] || echo restricted); do
+    echo "Android has put the app among those that are seldom used: $bucket"
+    begins; plans "In 30 seconds"; plans "In 2 minutes"; closes
+    $adb shell "dumpsys battery unplug; am set-standby-bucket drip.demo $bucket"
+    so_far=" later"; runs 90
+    echo "  Android comes in $(next_alarm) s for a moment in $((moment / 1000 - $($adb shell date +%s | tr -d '\r'))) s"
+  done
+  echo "To the minute, right after another one: rare"
+  begins allow; plans "In 30 seconds"; closes
+  $adb shell "dumpsys battery unplug; am set-standby-bucket drip.demo rare"
+  so_far=" later"; runs 90
+  opens; plans "Exactly in 30 seconds"; closes
+  $adb shell am set-standby-bucket drip.demo rare
+  so_far=" later later"; runs 60; in_time 5
+fi
+
+if wants saving; then
+  echo "The user restricts what the app may do in the background"
+  begins; plans "In 30 seconds"; closes
+  $adb shell "dumpsys battery unplug; cmd appops set drip.demo RUN_ANY_IN_BACKGROUND deny"
+  sleep 75; rests
+  echo "The user opens the app"
+  opens; so_far=" later"; runs 15
+fi
+
+if wants stopped; then
+  echo "The user stops the app in the settings"
+  begins; plans "In 30 seconds"; plans "In 2 minutes"
+  $adb shell am force-stop drip.demo
+  ! has_job Often || wrong "Android still has its jobs"
+  sleep 45; rests
+  echo "The user opens the app, and leaves it"
+  opens; so_far=" later"; runs 15
+  has_job Often || wrong "the job with \`every\` is gone"
+  closes
+  # Android may take up to a minute longer than two, counted from here.
+  so_far=" later slow"; runs 200; in_time 120
+fi
+
+if wants killed; then
+  begins
+  for time in 1 4 8; do
+    echo "Android stops the app $time s after a job of ten seconds began"
+    plans "Long in 10 seconds"; $adb shell input keyevent KEYCODE_HOME
+    so_far="$so_far begins"
+    for _ in $(seq 60); do [ "$(done_so_far)" != "$so_far" ] || break; sleep 0.3; done
+    sleep $time; stops
+    so_far="$so_far begins ends"; runs 100
+    opens; place "both [0-9]* [0-9]*"
+    # shellcheck disable=SC2046
+    set -- $(grep -oE 'text="both [0-9]+ [0-9]+' "$files/seen" | cut -d' ' -f2-)
+    [ "$1" = "$2" ] && [ "$1" -gt 200 ] || wrong "$1 and $2 were saved, which should be the same"
+    echo "  saved: $1 and $2"
+  done
 fi
 
 if wants update; then
   echo "A new version of the app comes before the moment"
-  starts; taps "In 30 seconds"; closes
+  begins; plans "In 30 seconds"; closes
   $adb install -r out/demo.apk > /dev/null
-  so_far="$so_far later"; runs 75
+  so_far=" later"; runs 75
+  has_job Often || wrong "the job with \`every\` is gone"
 fi
 
 if wants clock; then
   echo "The clock goes to half a minute before eight, two days later"
-  starts; closes
+  begins; shows "Later"; closes
   # 02:30 in London is eight in the morning in Kolkata.
   eight=$((($(date +%s) / 86400 + 2) * 86400 + 9000))
   clock $((eight - 30))
-  so_far="$so_far digest"; runs 75
+  so_far=" digest"; runs 75
   echo "A flight to where it's eight once more"
-  $adb shell cmd alarm set-timezone Asia/Dubai; clock $((eight + 5405))
+  $adb shell cmd alarm set-timezone Asia/Dubai > /dev/null; clock $((eight + 5405))
   sleep 8; rests
   echo "The clock is set back by a day, to eight there"
   clock $((eight + 5405 - 86400))
   sleep 8; rests
   echo "Three days later, at nine"
   clock $((eight + 5400 + 3 * 86400 + 3600))
-  so_far="$so_far digest"; runs 45
+  so_far=" digest digest"; runs 45
+fi
+
+if [ "$part" = every ]; then
+  echo "Nobody opens the app for a quarter of an hour, also not after a restart"
+  begins; shows "Later"; closes
+  $adb reboot; sleep 5; $adb wait-for-device; ready
+  root
+  for _ in $(seq 190); do done_so_far | grep -q often && break; sleep 5; done
+  done_so_far | grep -q often || wrong "the job with \`every\` didn't run"
+  echo "  so far:$(done_so_far)"
 fi
 echo "All of it worked"

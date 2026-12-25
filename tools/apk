@@ -126,8 +126,15 @@ release_all() {
 [ "$kind" = release ] || release_all
 
 if [ "$kind" = release ]; then
+  # What Gradle does with `baseline-prof.txt`: R8 gives the classes in it their new names, and a store reads it in a form of Android's.
+  profgen="$sdk/cmdline-tools/latest/bin/profgen"
+  "$profgen" expandWildcards --profile out/native/baseline-prof.txt --output out/ahead.txt out/demo.jar
   java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api $min --lib "$android/android.jar" \
-    --pg-conf android/demo/keep.pro --output out/release-dex out/demo.jar "$stdlib"
+    --pg-conf android/demo/keep.pro --art-profile out/ahead.txt out/ahead-small.txt --output out/release-dex out/demo.jar "$stdlib"
+  rm -f out/ahead.zip && (cd out/release-dex && zip -q ../ahead.zip classes*.dex)
+  mkdir -p out/release-assets/dexopt
+  "$profgen" bin out/ahead-small.txt --apk out/ahead.zip --output out/release-assets/dexopt/baseline.prof \
+    --output-meta out/release-assets/dexopt/baseline.profm
   rm -rf out/phone out/phone.apk
   pack release $manifest out/release-dex "out/$kind-assets" out
   if [ -z "$target" ]; then
@@ -139,6 +146,7 @@ if [ "$kind" = release ]; then
   [ "$target" ] || wc -c out/phone.apk
 else
   "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --output out/debug-dex out/demo.jar "$stdlib"
+  tools/android-newer out/debug-dex/classes*.dex
   "$drip" built out/updates/main.drip $manifest out/lib/*/libdrip.so out/debug-dex/classes*.dex
   # Not `debuggable`: Android would never compile it, and the tests would see a list that lags as on no phone.
   pack demo $manifest out/debug-dex "out/$kind-assets" out

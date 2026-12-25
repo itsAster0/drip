@@ -184,7 +184,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         val time = now - scrolledAt
         scrolledAt = now
         // It began just now, or this is the second change for the same frame.
-        if (time in 1..100) frameContentVelocity = way * 1000f / time
+        if (time in 1..100) From35.hurry(this, way * 1000f / time)
     }
 
     /** Called before a frame is drawn, so at most once for each, and before a tap in it. */
@@ -277,7 +277,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     /** It goes to a place that the engine has said, and not as far as a finger threw it. */
     private var glides = false
 
-    private fun held(edge: EdgeEffect) = Build.VERSION.SDK_INT >= 31 && edge.distance > 0
+    private fun held(edge: EdgeEffect) = Build.VERSION.SDK_INT >= 31 && From31.distance(edge) > 0
 
     /** The finger has moved far enough, and more this way than the other. */
     private fun passed(event: MotionEvent): Boolean {
@@ -410,14 +410,14 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private val taken = IntArray(2)
 
     private fun pull(edge: EdgeEffect, part: Float, side: Float) {
-        if (Build.VERSION.SDK_INT >= 31) edge.onPullDistance(part, side) else edge.onPull(part, side)
+        if (Build.VERSION.SDK_INT >= 31) From31.pull(edge, part, side) else edge.onPull(part, side)
     }
 
     private fun giveBack(way: Int, side: Float): Int {
         if (Build.VERSION.SDK_INT < 31 || way == 0) return 0
         val edge = if (way > 0) before else after
-        if (edge.distance == 0f) return 0
-        val used = edge.onPullDistance(-abs(way).toFloat() / max(1, length), if (way > 0) side else 1 - side)
+        if (From31.distance(edge) == 0f) return 0
+        val used = From31.pull(edge, -abs(way).toFloat() / max(1, length), if (way > 0) side else 1 - side)
         postInvalidateOnAnimation()
         return Math.round(-used * length) * if (way > 0) 1 else -1
     }

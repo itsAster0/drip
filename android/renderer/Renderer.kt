@@ -1,17 +1,11 @@
 package drip.renderer
 
-import android.annotation.TargetApi
 import android.app.Activity
 import android.graphics.Color
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
-import android.view.WindowInsetsController
 import android.view.WindowManager
-import android.window.BackEvent
-import android.window.OnBackAnimationCallback
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
 import java.nio.ByteBuffer
 
 /**
@@ -32,7 +26,7 @@ class Renderer(
     private val texts = Texts(activity, colours)
     private val measuring = Measuring(texts)
     private val tree = Tree(texts, phones.keys)
-    private val screen = Screen(activity, tree.window, texts, colours, phones, deliver, ::bars)
+    internal val screen = Screen(activity, tree.window, texts, colours, phones, deliver, ::bars)
 
     /** The window, which is node 0. */
     val view: View get() = screen.root
@@ -49,8 +43,7 @@ class Renderer(
         @Suppress("DEPRECATION")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         if (Build.VERSION.SDK_INT >= 30) {
-            @Suppress("DEPRECATION") // Android 15 does this by itself.
-            window.setDecorFitsSystemWindows(false)
+            From30.fill(window)
         } else {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
@@ -67,27 +60,15 @@ class Renderer(
             event.actionMasked == MotionEvent.ACTION_SCROLL && view.dispatchGenericMotionEvent(event)
         }
         if (Build.VERSION.SDK_INT >= 33) {
-            val back = if (Build.VERSION.SDK_INT >= 34) gesture() else OnBackInvokedCallback(::back)
-            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
-            forget = { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back) }
+            forget = From33.takeBack(activity, screen)
         }
-    }
-
-    /** From Android 14 on the page can follow the finger. A back without a finger only goes through. */
-    @TargetApi(34)
-    internal fun gesture() = object : OnBackAnimationCallback {
-        override fun onBackStarted(event: BackEvent) = screen.back.begin(event.swipeEdge == BackEvent.EDGE_RIGHT)
-        override fun onBackProgressed(event: BackEvent) = screen.back.go(event.progress)
-        override fun onBackCancelled() = screen.back.giveUp()
-        override fun onBackInvoked() = screen.back.goThrough()
     }
 
     /** Dark letters in Android's bars on a light page. */
     private fun bars(light: Boolean) {
         val window = activity.window
         if (Build.VERSION.SDK_INT >= 30) {
-            val both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            window.insetsController?.setSystemBarsAppearance(if (light) both else 0, both)
+            From30.bars(window, light)
             return
         }
         @Suppress("DEPRECATION")

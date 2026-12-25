@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
+import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -97,12 +98,23 @@ internal class Plans private constructor(private val context: Context) {
             }
         }
         write()
-        val exact = all.values.filter { it.exact && canBeExact }.mapNotNull { it.moment }.minOrNull()
+        val next = all.values.flatMap { listOfNotNull(it.daily(now), it.moment) }.minOrNull()
+        val free = Build.VERSION.SDK_INT < 31
+        // Where nobody has to allow it, each is exact: another one could be late by three quarters of the time until then.
+        val exact = if (free) next else all.values.filter { it.exact && canBeExact }.mapNotNull { it.moment }.minOrNull()
         // Those too that are exact: when the user forbids it later, Android throws that alarm away and tells nobody.
-        val about = all.values.flatMap { listOfNotNull(it.daily(now), it.moment) }.minOrNull()
+        val about = if (free) null else next?.let { if (it == exact) it else step(it, now, direct) }
         val (one, other) = listOf(wake(1), wake(0))
         if (exact == null) alarms.cancel(one) else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, exact, one)
         if (about == null) alarms.cancel(other) else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, about, other)
+    }
+
+    /**
+     * How long before its moment a job gets its alarm without a step before it. Android counts the alarms of an app that is seldom used: two in an
+     * hour, then one, then one in a day. A step that takes the last one would make the job an hour late.
+     */
+    private val direct get() = context.getSystemService(UsageStatsManager::class.java).appStandbyBucket.let {
+        if (it >= UsageStatsManager.STANDBY_BUCKET_RARE) Long.MAX_VALUE else if (it >= UsageStatsManager.STANDBY_BUCKET_FREQUENT) TWO_AN_HOUR else 0
     }
 
     private fun Plan.daily(now: Long) = at?.let { daily(it, ran, now, ZoneId.systemDefault()) }
@@ -138,7 +150,17 @@ internal class Plans private constructor(private val context: Context) {
         val hurries = Build.VERSION.SDK_INT >= 31 && !plan.charging
         // One that hurries also runs while the phone sleeps. It can't wait for the charger, and may ask for nothing else.
         if (hurries && jobs.schedule(info(plan.id + 1, name, plan).setExpedited(true).build()) == JobScheduler.RESULT_SUCCESS) return
-        jobs.schedule(info(plan.id + 1, name, plan).setMinimumLatency(0).build())
+        val job = info(plan.id + 1, name, plan)
+        if (Build.VERSION.SDK_INT in 28..30 && !plan.charging) {
+            // Right after an alarm, Android lets one with this run while the phone sleeps. It may have no earliest time, but has to ask for
+            // something. Without a network to wait for, that is a latest time.
+            @Suppress("DEPRECATION")
+            job.setImportantWhileForeground(true)
+            if (!plan.network) job.setOverrideDeadline(0)
+        } else {
+            job.setMinimumLatency(0)
+        }
+        jobs.schedule(job.build())
     }
 
     private fun read(): LinkedHashMap<String, Plan> {
@@ -173,6 +195,12 @@ internal class Plans private constructor(private val context: Context) {
         private const val FIRST = 0x44726970
         const val HALF_A_DAY = 12 * 60 * 60_000L
 
+        /** So much later than its moment a job may come, when Android has no other reason to wait. */
+        const val LATE = 4 * 60_000L
+
+        /** With two alarms in an hour, one job is 26 minutes late at most with this. More and less of it are both worse. */
+        const val TWO_AN_HOUR = 35 * 60_000L
+
         private var one: Plans? = null
 
         @Synchronized
@@ -183,6 +211,14 @@ internal class Plans private constructor(private val context: Context) {
          * world, and both can set the clock. So one that was missed comes late, but not when the next is closer, and never two within half a day.
          */
         fun daily(at: Long, ran: Long, now: Long, zone: ZoneId) = first(at, maxOf(minOf(ran, now) + HALF_A_DAY, now - HALF_A_DAY), zone)
+
+        /**
+         * What to ask Android for, so that a job comes at [moment] or at most [LATE] after it. An alarm that isn't exact comes up to three
+         * quarters of the time until it too late, and mostly does when the phone sleeps. So this one is early enough for that. When Android
+         * comes sooner, because it was awake anyway, there is a next step, which is less than half as long. None is made in the last [direct].
+         */
+        fun step(moment: Long, now: Long, direct: Long = 0) =
+            if (moment - now <= direct) moment else minOf(moment, now + (moment + LATE - now) * 4 / 7)
 
         /** The first one after [after]. An hour that the clock leaves out in spring becomes the next. */
         private fun first(at: Long, after: Long, zone: ZoneId): Long {

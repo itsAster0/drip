@@ -44,7 +44,7 @@ class FailedPage(
             page.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         text(title, android.R.style.TextAppearance_DeviceDefault_Large).also {
-            if (Build.VERSION.SDK_INT >= 28) it.isAccessibilityHeading = true
+            if (Build.VERSION.SDK_INT >= 28) From28.heading(it, true)
         }
         text(words, android.R.style.TextAppearance_DeviceDefault_Medium)
         val press = Button(context)
@@ -60,6 +60,6 @@ class FailedPage(
         }
         addView(page, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         // A screen reader says it when the page comes.
-        if (Build.VERSION.SDK_INT >= 28) accessibilityPaneTitle = title
+        if (Build.VERSION.SDK_INT >= 28) From28.pane(this, title)
     }
 }

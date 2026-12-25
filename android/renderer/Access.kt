@@ -46,13 +46,13 @@ internal class Access(private val view: View, private val screen: Screen) {
         if (old == null && new == null) return
         if (new == null) {
             before = null
-            if (Build.VERSION.SDK_INT >= 28 && old!!.has(Says.OVER)) view.accessibilityPaneTitle = null
+            if (Build.VERSION.SDK_INT >= 28 && old!!.has(Says.OVER)) From28.pane(view, null)
         }
         view.accessibilityLiveRegion = if (new?.has(Says.LIVE) == true) View.ACCESSIBILITY_LIVE_REGION_POLITE else View.ACCESSIBILITY_LIVE_REGION_NONE
         // These two tell the screen reader by themselves when they change.
         view.contentDescription = new?.label?.ifEmpty { null }
-        if (Build.VERSION.SDK_INT >= 30) view.stateDescription = new?.value?.ifEmpty { null }
-        if (Build.VERSION.SDK_INT >= 28) view.isAccessibilityHeading = new?.role == 5
+        if (Build.VERSION.SDK_INT >= 30) From30.state(view, new?.value?.ifEmpty { null })
+        if (Build.VERSION.SDK_INT >= 28) From28.heading(view, new?.role == 5)
         weigh()
         if (old != null && new != null && (old.state != new.state || Build.VERSION.SDK_INT < 30 && old.value != new.value)) {
             changed(if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION else AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION)
@@ -132,7 +132,7 @@ internal class Access(private val view: View, private val screen: Screen) {
     /** A dialog is announced by the first thing it says. */
     fun announce() {
         val title = first(view as ViewGroup) ?: return
-        if (Build.VERSION.SDK_INT >= 28) view.accessibilityPaneTitle = title
+        if (Build.VERSION.SDK_INT >= 28) From28.pane(view, title)
         else @Suppress("DEPRECATION") view.announceForAccessibility(title)
     }
 

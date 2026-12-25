@@ -3,7 +3,6 @@ package drip.renderer
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
@@ -13,7 +12,6 @@ import android.os.Build
 import android.util.LruCache
 import java.io.File
 import java.io.InputStream
-import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
@@ -156,21 +154,12 @@ internal class Pictures(private val screen: Screen) {
         if (source.startsWith("/")) File(source).inputStream() else screen.context.assets.open(source)
 
     private fun decode(data: ByteArray, size: Int): Decoded? {
-        var width = 0
-        var height = 0
-        if (Build.VERSION.SDK_INT >= 28) {
-            val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { decoder, info, _ ->
-                width = info.size.width
-                height = info.size.height
-                decoder.setTargetSampleSize(sample(width, height, size))
-            }
-            return Decoded(bitmap, width, height)
-        }
+        if (Build.VERSION.SDK_INT >= 28) return From28.decode(data) { width, height -> sample(width, height, size) }
         val options = BitmapFactory.Options()
         options.inJustDecodeBounds = true
         BitmapFactory.decodeByteArray(data, 0, data.size, options)
-        width = options.outWidth
-        height = options.outHeight
+        val width = options.outWidth
+        val height = options.outHeight
         options.inJustDecodeBounds = false
         options.inSampleSize = sample(width, height, size)
         return BitmapFactory.decodeByteArray(data, 0, data.size, options)?.let { Decoded(it, width, height) }

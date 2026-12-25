@@ -33,7 +33,7 @@ internal class Screen(
     val events = Events(deliver)
 
     /** Android holds back normal messages while a frame waits. A change should still be in that frame. */
-    val main = if (Build.VERSION.SDK_INT >= 28) Handler.createAsync(Looper.getMainLooper()) else Handler(Looper.getMainLooper())
+    val main = if (Build.VERSION.SDK_INT >= 28) From28.handler() else Handler(Looper.getMainLooper())
     val pictures = Pictures(this)
     val fastest = ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat()
 
@@ -512,9 +512,8 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         if (width == 0 || height == 0 || insets == null) return
         val settings = resources.configuration
         val window = if (Build.VERSION.SDK_INT >= 30) {
-            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
-            window(settings, bars.left, bars.top, bars.right, bars.bottom, keyboard)
+            val bars = From30.edges(insets)
+            window(settings, bars.left, bars.top, bars.right, bars.bottom, From30.keyboard(insets))
         } else {
             // Android's own frame around this view has taken a part out of the others.
             oldWindow(settings, rootWindowInsets ?: insets)
