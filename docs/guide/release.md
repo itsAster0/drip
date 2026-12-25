@@ -44,6 +44,8 @@ test "people keep what they chose" {
 
 Without `--try` it signs the release with the key that `drip keys app.drip` makes once.
 
+When a release was a mistake, `drip rollback app.drip AndroidManifest.xml` sends the code of the one before it again. It first says what that does to saved values.
+
 ## Updates in the app
 
 The phone looks for updates by itself, and the next start of the app shows a new one. An app that wants more draws it itself:

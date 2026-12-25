@@ -52,7 +52,7 @@ each begins with a design.
 | 4 | Short forms: `?.`, short names for inputs, taking a record apart | The apps in `samples`: each place that gets shorter, and whether it's still easy to read. One that saves little stays out |
 | 5 | Looking into the network, screens and themes, in the developer's tools | What `drip run` and `drip profile` know already. Nothing `private` is shown, and a released app has none of it |
 | 6 | [Shaders](#shaders) | The device check and the `else` that are written down there. An app without one pays nothing |
-| 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. What the service has to know, and what it never learns about a user |
+| 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. [Its server](server.md) is designed |
 
 ### Compiled modules
 
@@ -420,7 +420,7 @@ to more phones step by step and announces it. That is in `admin/src/components/R
   release, with its list of changes.
 - **It does** channels, sending to a part of the phones first, moving a release from one channel to the next, and pausing, also by
   itself when crashes go up.
-- **Going back** is a new signed release with the last good code. The phone never takes an older number.
+- **Going back** is a new signed release with the last good code, which [`drip rollback`](release.md#going-back) makes. The phone never takes an older number.
 
 What it has to get right:
 
