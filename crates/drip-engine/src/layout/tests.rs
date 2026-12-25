@@ -2934,7 +2934,12 @@ fn scroll_by_comes_after_scroll_to_in_the_same_block() {
         sized(FILL, FILL),
     );
     tree.set_hears(scroll, hears::SCROLLING).unwrap();
-    put(&mut tree, scroll, Kind::Box, sized(Size::Fixed(300.0), Size::Fixed(1000.0)));
+    put(
+        &mut tree,
+        scroll,
+        Kind::Box,
+        sized(Size::Fixed(300.0), Size::Fixed(1000.0)),
+    );
     let mut screen = Screen::new();
     let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
