@@ -305,6 +305,8 @@ over a limit is refused as a whole, with an error that says the size. But first 
 - **The running app loses nothing.** Only the files do, and the next change of such an answer writes all of it again.
 - **No tap waits for it.** `Live::clean` does it in small steps, when the app has nothing else to do. Until then 4 MB more are fine, as
   long as that much is in the cache.
+- **Everything outside of the cache is never more than 32 MB.** So an answer of which the user sets something needs room there, too. Only what a new release
+  moves out of the cache always gets it, because nobody could bring it back.
 - When an app never calls `clean`, or one event brings more than that, the event itself makes room.
 
 | On a cloud machine, about 28 MB | Slowest idle step | The event itself |

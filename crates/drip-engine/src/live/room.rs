@@ -22,10 +22,13 @@ const DAY: i64 = 24 * 60 * 60 * 1000;
 /// So many keys are looked at in one step of an idle phone, which takes about a millisecond.
 const STEP: usize = 500;
 
+/// An answer, and when it was used last.
+type Leaves = Reverse<(i64, Vec<u8>)>;
+
 #[derive(Default)]
 pub struct Room {
     /// What can leave, by the time when it was used, the oldest first.
-    leaving: BinaryHeap<Reverse<(i64, Vec<u8>)>>,
+    leaving: BinaryHeap<Leaves>,
     /// The last key of a search that goes on.
     search: Option<Vec<u8>>,
     /// How many bytes the cache took when the last search began. Another one would find the same.
@@ -39,8 +42,8 @@ pub struct Room {
 }
 
 enum Step {
-    /// So many bytes are free now.
-    Free(usize),
+    /// So many bytes are free without this answer.
+    Free(usize, Vec<u8>),
     /// It's still looking.
     Looks,
     Nothing,
@@ -336,9 +339,15 @@ impl Store {
             return false;
         }
         let mut changes = Changes::new();
-        match self.step(&mut changes, &sources.shown(self)) {
+        let mut passed = vec![];
+        let step = self.step(&mut changes, &sources.shown(self), &mut passed);
+        self.room.leaving.extend(passed);
+        match step {
             // It only removes, so no limit is in the way.
-            Step::Free(_) => self.saved.write(changes, false).is_ok(),
+            Step::Free(_, answer) => {
+                self.lose_all(&answer);
+                self.saved.write(changes, false).is_ok()
+            }
             Step::Looks => true,
             Step::Nothing => false,
         }
@@ -347,23 +356,45 @@ impl Store {
     /// Adds the removal of answers to these changes, until all of it fits. When it can't, nothing leaves.
     pub fn fit(&mut self, changes: &mut Changes, shown: &[Vec<u8>]) {
         let mut over = self.saved.over(changes);
+        if over > self.saved.cache_size() {
+            return;
+        }
         let mut with = changes.clone();
-        loop {
-            match self.step(&mut with, shown) {
-                Step::Free(size) => over = over.saturating_sub(size),
+        let (mut passed, mut left) = (vec![], vec![]);
+        while over > 0 {
+            match self.step(&mut with, shown, &mut passed) {
+                Step::Free(size, answer) => {
+                    over = over.saturating_sub(size);
+                    left.push(answer);
+                }
                 Step::Looks => {}
-                Step::Nothing => return,
+                Step::Nothing => break,
             }
-            if over == 0 {
-                *changes = with;
-                return;
+        }
+        self.room.leaving.extend(passed);
+        if over == 0 {
+            for answer in left {
+                self.lose_all(&answer);
             }
+            *changes = with;
+        } else {
+            // They are still there, and the next event may need less.
+            let all = left.into_iter();
+            let all = all.map(|answer| Reverse((used(&self.saved, &answer), answer)));
+            self.room.leaving.extend(all);
         }
     }
 
-    /// Looks at some answers, or adds the removal of one. Not one that is shown or changes just now, and what the user set isn't among
-    /// them at all.
-    fn step(&mut self, changes: &mut Changes, shown: &[Vec<u8>]) -> Step {
+    /// The app writes all of this answer anew when it changes it.
+    fn lose_all(&mut self, answer: &[u8]) {
+        for key in all_of(answer) {
+            self.lose(&key);
+        }
+    }
+
+    /// Looks at some answers, or adds the removal of one. Not one that is shown or changes just now: those go to `passed`, because they
+    /// can leave later. What the user set isn't among them at all.
+    fn step(&mut self, changes: &mut Changes, shown: &[Vec<u8>], passed: &mut Vec<Leaves>) -> Step {
         if let Some(after) = self.room.search.take() {
             self.room.search = self.look(after);
             return Step::Looks;
@@ -371,20 +402,22 @@ impl Store {
         while let Some(Reverse((time, answer))) = self.room.leaving.pop() {
             let all = all_of(&answer);
             let changes_now = |key: &Bytes| super::store::under(changes, key).next().is_some();
-            // It was found a while ago.
-            if used(&self.saved, &answer) != time
-                || shown.contains(&answer)
-                || all.iter().any(changes_now)
-            {
+            // It was found a while ago, and somebody used it since.
+            let now = used(&self.saved, &answer);
+            if now != time {
+                self.room.leaving.push(Reverse((now, answer)));
+                continue;
+            }
+            if shown.contains(&answer) || all.iter().any(changes_now) {
+                passed.push(Reverse((time, answer)));
                 continue;
             }
             let mut free = 0;
             for key in &all {
                 free += self.saved.remove_cached(key, changes);
-                self.lose(key);
             }
             if free > 0 {
-                return Step::Free(free);
+                return Step::Free(free, answer);
             }
         }
         let size = Some(self.saved.cache_size());
@@ -392,6 +425,8 @@ impl Store {
             return Step::Nothing;
         }
         self.room.searched_at = size;
+        // The search finds them again.
+        passed.clear();
         self.room.search = Some(vec![]);
         Step::Looks
     }
