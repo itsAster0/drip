@@ -500,6 +500,53 @@ fn f() {
     assert_eq!(got.matches(": warning W01: ").count(), 1, "{got}");
 }
 
+/// Only what is near a pause is followed. These are far from it at first sight.
+#[test]
+fn an_old_value_is_seen_from_afar() {
+    let through_a_let = "let bank = Account { id: \"1\", name: \"Ada\", balance: 100 }
+fn left() -> int { bank.balance }
+fn f() {
+  let old = left()
+  wait(1s)
+  bank.balance = old - 10
+}";
+    let in_a_circle = "fn both(a: Account) {
+  second(a, 1)
+  first(a, 1)
+}
+fn first(a: Account, n: int) {
+  let left = second(a, n)
+  wait(1s)
+  a.balance = left - 1
+}
+fn second(a: Account, n: int) -> int {
+  if n > 0 { first(a, n - 1) }
+  return a.balance
+}";
+    let pauses_in_what_it_calls = "fn left(a: Account, run: () -> nil) -> int {
+  let left = a.balance
+  run()
+  return left
+}
+fn f(a: Account) { a.balance = left(a, () => { }) - 1 }";
+    for code in [through_a_let, in_a_circle, pauses_in_what_it_calls] {
+        let got = mistakes(code);
+        assert_eq!(got.matches(": warning W01: ").count(), 1, "{code}\n{got}");
+    }
+}
+
+/// Each function calls the next one, which is deeper than the stack of a thread.
+#[test]
+fn a_long_way_to_a_pause() {
+    let mut code = String::new();
+    for i in 0..20_000 {
+        code += &format!("fn f{i}(a: Account) {{ f{}(a) }}\n", i + 1);
+    }
+    code += "fn f20000(a: Account) {\n  let left = a.balance\n  wait(1s)\n  a.balance = left\n}";
+    let got = mistakes(&code);
+    assert_eq!(got.matches(": warning W01: ").count(), 1, "{got}");
+}
+
 #[test]
 fn an_old_value_is_seen() {
     let mut wrong = String::new();

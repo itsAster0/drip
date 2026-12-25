@@ -134,3 +134,42 @@ fn batched_warnings_still_report_all_warnings_and_broken_checker() {
     assert!(out.contains("`YYYY` is the year of the week"), "{out}");
     assert!(out.contains("with_bug"), "{out}");
 }
+
+/// Each use is looked at as if it were the only one, however many there are.
+#[test]
+fn a_check_never_finds_what_the_last_one_did() {
+    let uses: Vec<String> = (1..=6).map(|n| format!("many.val({n})")).collect();
+    let app = |plugin: &str| {
+        format!(
+            "use many\nfn main() -> int {{ {} }}\n>>> many plugin\n{plugin}",
+            uses.join(" + ")
+        )
+    };
+    let counts = "pub fn val(x: int) -> int checked by look { x }
+fn look(of: Use) -> [UseWarning] {
+  SEEN += 1
+  return if SEEN > 1 { [UseWarning { code: 1, message: \"seen {SEEN}\" }] } else { [] }
+}
+";
+    let state = app(&format!(
+        "state seen = 0\n{}",
+        counts.replace("SEEN", "seen")
+    ));
+    assert_eq!(shown(&state), "");
+    let record = "type Counter { n: int }\nlet counter = Counter { n: 0 }\n";
+    let record = app(&format!("{record}{}", counts.replace("SEEN", "counter.n")));
+    assert_eq!(shown(&record), "");
+    // One that gives nonsense isn't asked again, as with fewer uses.
+    let wrong = app("pub fn val(x: int) -> int checked by look { x }
+fn look(of: Use) -> [UseWarning] {
+  match of.inputs[0].value {
+    .Int(1) => [UseWarning { code: 1, message: \"one\" }]
+    .Int(2) => [UseWarning { code: 0, message: \"zero\" }]
+    _ => [UseWarning { code: 1, message: \"more\" }]
+  }
+}
+");
+    let out = shown(&wrong);
+    assert_eq!(out.matches(": warning ").count(), 2, "{out}");
+    assert!(!out.contains("more"), "{out}");
+}

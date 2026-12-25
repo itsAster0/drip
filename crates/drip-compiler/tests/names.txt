@@ -210,6 +210,23 @@ some.of<app.Outing>:2:1: E058: `some.of` wrote something that can't be added to 
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^
   Fix: write only `fn`, `type`, `enum`, `view` and `let`, and the rest in the plugin's own file
 
+=== A mistake in the plugin itself, which only the check of the whole app would find
+use some.of(Outing) as outing
+type Outing { place: text }
+fn main() -> text { "" }
+>>> some plugin
+let began = Clock.now()
+pub fn of(shape: Shape) -> text { "pub fn a() -> int \{ 1 }\npub state count = 0" }
+--- gives
+some:1:13: E051: `Clock.now` may pause, so it can't be used in a `let` of a file, which the build works out
+  1 | let began = Clock.now()
+    |             ^^^^^^^^^^^
+  Fix: use a `state` and set it in an event, or write a function that works it out
+some:1:13: E051: `Clock.now` may pause, so it can't be used in a `let` of a file, which the build works out
+  1 | let began = Clock.now()
+    |             ^^^^^^^^^^^
+  Fix: use a `state` and set it in an event, or write a function that works it out
+
 === A bug in the plugin
 use some.of(Outing) as outing
 type Outing { place: text }

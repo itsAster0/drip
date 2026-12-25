@@ -220,6 +220,13 @@ impl Acts {
             })
     }
 
+    /// What each declaration calls or hands on.
+    pub(super) fn reached(&self) -> impl Iterator<Item = impl Iterator<Item = Id>> {
+        self.units
+            .iter()
+            .map(|unit| unit.steps.iter().filter_map(|step| step.to))
+    }
+
     /// Every part of an effect that this function calls, also through others: the effect, the part, the file and the place.
     pub(super) fn asked_by(&self, id: Id) -> Vec<(Id, usize, usize, Span)> {
         let (mut seen, mut now, mut all) = (HashSet::from([id]), vec![id], vec![]);

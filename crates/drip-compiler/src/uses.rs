@@ -300,7 +300,13 @@ impl<'a> Asked<'a> {
             }
         }
         let batches = self.questions.len().div_ceil(BATCH);
-        if self.questions.len() > 4 {
+        // One that changes state would find what it did at the last use.
+        let changes = |by: &Id| match &self.app.decls[*by].kind {
+            DeclKind::Fn(function) => function.does.changes,
+            _ => true,
+        };
+        let together = self.questions.len() > 4 && !seen_by.iter().any(changes);
+        if together {
             for batch in 0..batches {
                 let start = batch * BATCH;
                 let end = (start + BATCH).min(self.questions.len());
@@ -343,8 +349,8 @@ impl<'a> Asked<'a> {
             .filter(|(_, it)| it.file == files.len())
             .map(|(id, it)| (it.name.as_str(), id))
             .collect();
-        // Happy path: run each batch in one VM start, falling back to individual runs if anything stops.
-        if self.questions.len() > 4 {
+        // Each batch in one VM start, and one after the other if anything is wrong with one of them.
+        if together {
             let batch_starts: Vec<Id> = (0..batches)
                 .map(|batch| own[format!("check_batch_{batch}").as_str()])
                 .collect();
@@ -359,7 +365,9 @@ impl<'a> Asked<'a> {
                         Ok(given) => match given.as_slice() {
                             [Value::List(groups)] if groups.len() == count => {
                                 for group in groups {
-                                    all.push(said(std::slice::from_ref(group)));
+                                    let answer = said(std::slice::from_ref(group));
+                                    ok &= answer.is_ok();
+                                    all.push(answer);
                                 }
                             }
                             _ => {

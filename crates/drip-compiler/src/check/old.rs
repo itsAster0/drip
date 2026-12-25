@@ -8,9 +8,9 @@
 //! It says something only where it's certain that both are the same field: the same names, or a name that was given to the
 //! same record and can't change. An answer of `if` counts, but not what its condition asked about.
 
-use super::does::{Act, is_state};
+use super::does::{Act, each_call, is_state};
 use super::walk::{Part, in_expr};
-use super::{Checker, Node};
+use super::{Checker, Node, needed_first};
 use crate::error::{Note, Span};
 use crate::tree::FnKind;
 use crate::typed::*;
@@ -135,7 +135,6 @@ impl Env {
 #[derive(Default)]
 struct Shared {
     summaries: HashMap<Id, Rc<Summary>>,
-    visiting: HashSet<Id>,
     warnings: Vec<Warning>,
 }
 
@@ -702,21 +701,8 @@ impl<'t> Follow<'_, '_, 't> {
             }
             return all;
         }
-        // Pure functions with no tracked state reads and no record/scope inputs cannot read, write or propagate field reads.
-        let has_record = function.inputs.iter().any(|input| {
-            input.ty.any(&mut |ty| {
-                matches!(ty, Type::Named(id, _) if matches!(c.nodes[*id], Node::Record(_) | Node::Scope(_)))
-            })
-        });
-        if !waits
-            && !c.does(id, Act::Change)
-            && !c.does(id, Act::Read)
-            && !has_record
-            && args.iter().all(Vec::is_empty)
-        {
-            return vec![];
-        }
-        let summary = c.summary(id, self.shared);
+        // A function that calls itself knows nothing about itself yet.
+        let summary = self.shared.summaries.get(&id).cloned().unwrap_or_default();
         let paths: Vec<Option<Path>> = call
             .inputs
             .iter()
@@ -822,6 +808,15 @@ fn here(reads: &[Read], paths: &[Option<Path>], args: &[Vec<Read>]) -> Vec<(Read
     all
 }
 
+/// These, and all that they lead to.
+fn all_from(mut left: Vec<Id>, to: &[Vec<Id>]) -> HashSet<Id> {
+    let mut seen: HashSet<Id> = left.iter().copied().collect();
+    while let Some(id) = left.pop() {
+        left.extend(to[id].iter().filter(|&&it| seen.insert(it)));
+    }
+    seen
+}
+
 impl Checker<'_> {
     /// Whether others can run while this effect is asked. The clock and random numbers answer at once.
     /// It has no `->`, so nobody waits for it.
@@ -868,48 +863,67 @@ impl Checker<'_> {
         }
     }
 
-    fn summary(&self, id: Id, shared: &mut Shared) -> Rc<Summary> {
-        if let Some(summary) = shared.summaries.get(&id) {
-            return summary.clone();
+    /// Every body that can meet a pause, and all functions that these call. Nothing in any other one can be older than a pause.
+    fn near_pauses(&self) -> HashSet<Id> {
+        let calls: Vec<Vec<Id>> = (self.acts.reached())
+            .map(|to| {
+                to.filter(|&to| self.decls[to].file != self.language)
+                    .collect()
+            })
+            .collect();
+        let mut callers: Vec<Vec<Id>> = vec![vec![]; calls.len()];
+        for (id, calls) in calls.iter().enumerate() {
+            calls.iter().for_each(|&to| callers[to].push(id));
         }
-        // A function that calls itself knows nothing about itself yet.
-        if !shared.visiting.insert(id) {
-            return Rc::default();
-        }
-        let summary = match &self.decls[id].kind {
-            DeclKind::Fn(function) if self.decls[id].file != self.language => function
-                .body
-                .as_ref()
-                .map(|body| Rc::new(self.follow(id, body, function.inputs.len(), shared)))
-                .unwrap_or_default(),
-            _ => Rc::default(),
-        };
-        shared.visiting.remove(&id);
-        shared.summaries.insert(id, summary.clone());
-        summary
+        // What a function gives can be from before its pause, which counts for whoever calls it.
+        let own = (0..self.decls.len()).filter(|&id| {
+            let takes_one = match &self.decls[id].kind {
+                DeclKind::Fn(it)
+                | DeclKind::Screen(it)
+                | DeclKind::View(it)
+                | DeclKind::Behavior(it) => {
+                    let mut inputs = it.inputs.iter();
+                    inputs.any(|it| matches!(it.ty.open().0, Type::Fn(..)))
+                }
+                _ => false,
+            };
+            self.decls[id].file != self.language && (takes_one || self.acts.may_wait(id))
+        });
+        let near = all_from(own.collect(), &callers);
+        all_from(near.into_iter().collect(), &calls)
     }
 
     pub(super) fn old_values(&mut self) {
         let mut shared = Shared::default();
-        // Only bodies that can pause (via an effect/wait or a function input) can trigger W01; callee summaries are computed on demand.
+        let near = self.near_pauses();
+        // Each function after those that it calls, so that what they do is known.
+        let calls = |id: Id| {
+            let mut calls = vec![];
+            if let DeclKind::Fn(function) = &self.decls[id].kind
+                && let Some(body) = &function.body
+            {
+                each_call(&body.block, &mut |call, _| {
+                    if let Target::Decl(to) = call.to {
+                        calls.push(to);
+                    }
+                });
+            }
+            calls
+        };
+        for id in needed_first(self.decls.len(), calls) {
+            if near.contains(&id)
+                && let DeclKind::Fn(function) = &self.decls[id].kind
+                && let Some(body) = &function.body
+            {
+                let summary = self.follow(id, body, function.inputs.len(), &mut shared);
+                shared.summaries.insert(id, Rc::new(summary));
+            }
+        }
         for (id, decl) in self.decls.iter().enumerate() {
-            let has_fn_input = match &decl.kind {
-                DeclKind::Fn(f)
-                | DeclKind::Screen(f)
-                | DeclKind::View(f)
-                | DeclKind::Behavior(f) => f
-                    .inputs
-                    .iter()
-                    .any(|it| matches!(it.ty.open().0, Type::Fn(..))),
-                _ => false,
-            };
-            if decl.file == self.language || (!self.acts.may_wait(id) && !has_fn_input) {
+            if !near.contains(&id) {
                 continue;
             }
             match &decl.kind {
-                DeclKind::Fn(function) if function.body.is_some() => {
-                    self.summary(id, &mut shared);
-                }
                 DeclKind::Screen(function)
                 | DeclKind::View(function)
                 | DeclKind::Behavior(function) => {

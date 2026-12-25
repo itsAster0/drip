@@ -438,6 +438,9 @@ pub(crate) fn check_helper(sources: &[Source], written: &[Written]) -> Checked {
         }
         checker.body(id);
     }
+    // Whether each function may pause or change something decides how it's called, and a plugin can break its rules before the app was
+    // checked as a whole.
+    checker.what_it_does();
     if checker.errors.iter().any(|e| !e.warning) || !checker.missing_names().is_empty() {
         return check_with(sources, written);
     }
