@@ -84,6 +84,25 @@ impl<'a> Checker<'a> {
         self.fit(value, &want, role)
     }
 
+    /// In `Item { id }` and `Row(id:)` one name says two things. A repair of the value keeps the first one: `id: it`.
+    pub fn repair_both(&mut self, before: usize, name: &tree::Name, tree: &tree::Expr) {
+        if !name.is_all(tree) {
+            return;
+        }
+        let after = &self.texts[self.ctx.file][name.span.end..];
+        let colon = after.len() - after.trim_start().len();
+        let is_call = after[colon..].starts_with(':');
+        for error in &mut self.errors[before..] {
+            for edit in error.edits.iter_mut().filter(|it| it.span == name.span) {
+                edit.text = format!("{}: {}", name.text, edit.text);
+                error.fix = Some(format!("write `{}`", edit.text));
+                if is_call {
+                    edit.span.end += colon + 1;
+                }
+            }
+        }
+    }
+
     /// A value of any type that isn't an error waiting to be handled.
     pub fn plain(&mut self, tree: &'a tree::Expr, hint: Option<&Type>) -> Expr {
         let value = self.infer(tree, hint);
@@ -1069,7 +1088,11 @@ impl<'a> Checker<'a> {
             }
             let (field, ty) = &case.values[place];
             let ty = ty.fill(id, &of);
+            let before = self.errors.len();
             given[place] = Some(self.value(&value.value, &ty, Role::Input(field, &case.name)));
+            if let Some(name) = &value.name {
+                self.repair_both(before, name, &value.value);
+            }
         }
         let values = given.into_iter().flatten().collect();
         expr(ExprKind::Case { case: at, values }, want.clone(), span)
@@ -1891,7 +1914,7 @@ impl<'a> Checker<'a> {
                     Some(close) => format!("write `{close}`"),
                     None => format!("it has {}", all_of(&names[..names.len().min(10)])),
                 };
-                let short = field.value.is_none();
+                let short = name.is_all(&field.value);
                 let error = self.error(
                     "E008",
                     name.span,
@@ -1917,14 +1940,9 @@ impl<'a> Checker<'a> {
             self.mark(name.span, || Means::Field(id, at));
             let ty = all[at].ty.fill(id, &opens);
             let role = Role::Field(&name.text, &shown);
-            let value = match &field.value {
-                Some(value) => self.value(value, &ty, role),
-                // `Item { id }` is short for `Item { id: id }`.
-                None => {
-                    let value = self.name(&name.text, name.span, Some(&ty));
-                    self.fit(value, &ty, role)
-                }
-            };
+            let before = self.errors.len();
+            let value = self.value(&field.value, &ty, role);
+            self.repair_both(before, name, &field.value);
             given.push((at, value));
         }
         let missing: Vec<String> = all

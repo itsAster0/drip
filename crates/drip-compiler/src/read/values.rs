@@ -2,7 +2,7 @@
 
 use super::{Limits, PartKind, Place, Reader, Res, Stop};
 use crate::tree::*;
-use crate::words::{Kind, milliseconds};
+use crate::words::{Kind, Word, milliseconds};
 
 /// The sign, and how strongly it holds: more is stronger.
 fn sign(kind: Kind) -> Option<(Binary, u8)> {
@@ -770,7 +770,7 @@ impl Reader<'_> {
         Ok(left)
     }
 
-    /// `(a, name: b)`
+    /// `(a, name: b, id:)`. A line that ends with the `:` doesn't go on, so the short form never takes what is below it.
     pub(super) fn call_inputs(&mut self) -> Vec<Arg> {
         self.tighten();
         self.list(Kind::ParenClose, |r| {
@@ -780,18 +780,49 @@ impl Reader<'_> {
                 && (r.raw() == Kind::Name || crate::words::reserved(r.text(r.at)).is_some())
             {
                 let at = r.bump();
-                name = Some(Name {
+                let own = Name {
                     text: r.text(at).to_string(),
                     span: r.word_span(at),
-                });
+                };
                 r.bump();
-                r.join();
+                if matches!(r.kind(), Kind::Comma | Kind::Line) || super::closes(r.raw()) {
+                    if crate::words::reserved(&own.text).is_some() {
+                        let message = format!(
+                            "`{}` is a word of the language, so no value has this name",
+                            own.text
+                        );
+                        let fix = format!("write `{}: ..` with its value", own.text);
+                        return Err(r.error_at(own.span, message, &fix));
+                    }
+                    let value = own.as_value();
+                    let name = Some(own);
+                    return Ok(Arg { name, value });
+                }
+                r.says_twice(&own, at + 2, at + 2);
+                name = Some(own);
             }
             Ok(Arg {
                 name,
                 value: r.value()?,
             })
         })
+    }
+
+    /// The next word is a value. When it's only `name` again, the formatter leaves out the words `from` to `to`. A comment stays where
+    /// it is, and so do the words around it.
+    fn says_twice(&mut self, name: &Name, from: usize, to: usize) {
+        let value = self.at;
+        let again = self.raw() == Kind::Name && self.text(value) == name.text;
+        // A line that starts with a dot goes on with the one before.
+        let ends = |word: &Word| match word.kind {
+            Kind::Comma => true,
+            Kind::Dot | Kind::Question => false,
+            kind => word.line || super::closes(kind),
+        };
+        let noted = |word: &Word| word.comments.0 < word.comments.1;
+        if again && ends(&self.words[value + 1]) && !self.words[from..=to].iter().any(noted) {
+            self.short.extend(from..=to);
+        }
     }
 
     /// One value in brackets.
@@ -881,11 +912,23 @@ impl Reader<'_> {
                     &format!("write `{}: ..`", name.text),
                 ));
             }
-            let mut value = None;
-            if r.eat(Kind::Colon) {
-                r.join();
-                value = Some(r.value()?);
+            let colon = r.at;
+            if !r.eat(Kind::Colon) {
+                let value = name.as_value();
+                return Ok(Some(RecordField { name, value }));
             }
+            if r.kind() == Kind::Comma || super::closes(r.raw()) {
+                let span = r.word_span(colon);
+                let fix = format!("write only `{}`", name.text);
+                r.error_at(span, "A field that is named like its value has no `:`", &fix);
+                if let Some(error) = r.errors.last_mut() {
+                    error.edit(span, "");
+                }
+                return Err(Stop);
+            }
+            r.join();
+            r.says_twice(&name, colon, colon + 1);
+            let value = r.value()?;
             Ok(Some(RecordField { name, value }))
         });
         Ok(ExprKind::Record {

@@ -171,7 +171,7 @@ until one of them changes.
 ### Records
 
 - `Item { id: 1, name: "Milk" }`. Fields with a default can be left out. Commas can be line breaks.
-- `Item { id, name }` is short for `Item { id: id, name: name }`.
+- `Item { id, name }` is short for `Item { id: id, name: name }`. `drip fmt` writes the short one.
 - A record can be in several places. Changing it in one changes it everywhere. **That also holds for a copied list:** it is a
   new list of the same records. To change one only in the copy, put a changed copy of it there:
 
@@ -651,7 +651,8 @@ let liked = cards.filter(c => c.likes > 0)
 ```
 
 - A body with one expression gives its value. A longer body uses `return`.
-- Inputs can be given by name.
+- Inputs can be given by name. `area(w:, h: 3)` is short for `area(w: w, h: 3)`. `drip fmt` writes the short one. The `:` stays, because `area(w)` gives the first
+  input, whatever its name is. A line that ends with this `:` doesn't go on.
 - A small function can read the names around it but can't set them. It can change state.
 
 ### Calls with a dot

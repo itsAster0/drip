@@ -67,11 +67,11 @@ screen Enter() {
 }
 
 fn choose(what: text, by: text) {
-  press("Choose", by: by)
+  press("Choose", by:)
   press(what)
 }
 fn pick(day: text, by: text) {
-  press("Choose a day", by: by)
+  press("Choose a day", by:)
   press(day)
 }
 fn fill() {

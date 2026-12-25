@@ -476,6 +476,30 @@ app:2:18: E021: A record is made with braces, not with `Item( )`
   2 | fn f() -> Item { Item(id: 1) }
     |                  ^^^^^^^^^^^
   Fix: write `Item { id: 1 }`
+=== Records: the short input isn't a field
+--- good
+type Item { id: int, name: text }
+fn f(id: int) -> Item { Item { id, name: "a" } }
+--- bad
+type Item { id: int, name: text }
+fn f(id: int) -> Item { Item(id:, name: "a") }
+--- says
+app:2:25: E021: A record is made with braces, not with `Item( )`
+  2 | fn f(id: int) -> Item { Item(id:, name: "a") }
+    |                         ^^^^^^^^^^^^^^^^^^^^
+  Fix: write `Item { id, name: "a" }`
+=== Records: a short field has no `:`
+--- good
+type Item { id: int, name: text }
+fn f(id: int) -> Item { Item { id, name: "a" } }
+--- bad
+type Item { id: int, name: text }
+fn f(id: int) -> Item { Item { id:, name: "a" } }
+--- says
+app:2:34: E001: A field that is named like its value has no `:`
+  2 | fn f(id: int) -> Item { Item { id:, name: "a" } }
+    |                                  ^
+  Fix: write only `id`
 === Records: values without a name are shown with the fields they are for
 --- good
 type Item { id: int, name: text }
@@ -679,20 +703,16 @@ app:1:30: E035: `Item` has two keys
   Fix: leave out one `key`. To tell them apart by both, make one field from the two
 === Names: a `let` of a file can't need itself
 --- good
-let rows = [1, size()]
-let more = [rows.len]
-fn size() -> int { 2 }
+let a = 1
+let b = a + 1
 --- bad
-let rows = [1, size()]
-fn size() -> int { rows.len }
+let a = b + 1
+let b = a + 1
 --- says
-app:1:16: E056: The value of `rows` needs `rows` itself
-  1 | let rows = [1, size()]
-    |                ^^^^^^
-  app:2:20: `size` uses `rows` here
-  2 | fn size() -> int { rows.len }
-    |                    ^^^^
-  Fix: work one of them out without the other
+app:1:5: E011: The value of `a` needs `a` itself
+  1 | let a = b + 1
+    |     ^
+  Fix: start it with something else
 === Records: two fields can't have the same name outside
 --- good
 type Item { as: int as "as", id: text as "itemId", item_id: text = "" }
@@ -1294,6 +1314,77 @@ app:3:3: E023: This `match` doesn't cover `.Waiting` and `.Failed`
   3 |   match load {
     |   ^^^^^
   Fix: add `.Waiting => ..`, or `_ => ..` for every other case
+=== Calls: `name:` alone takes the value with this name
+--- good
+fn area(w: int, h: int = 1) -> int { w * h }
+fn f(w: int) -> int { area(w:) }
+--- bad
+fn area(w: int, h: int = 1) -> int { w * h }
+fn f(width: int) -> int { area(w:) }
+--- says
+app:2:32: E006: There is no name called `w`
+  2 | fn f(width: int) -> int { area(w:) }
+    |                                ^
+=== Calls: a repair of `name:` alone writes the value
+--- good
+fn row(title: text) -> int { title.len }
+fn f(titel: text) -> int { row(title: titel) }
+--- bad
+fn row(title: text) -> int { title.len }
+fn f(titel: text) -> int { row(title:) }
+--- says
+app:2:32: E006: There is no name called `title`
+  2 | fn f(titel: text) -> int { row(title:) }
+    |                                ^^^^^
+  Fix: write `title: titel`
+=== Calls: `name:` alone is still the name of an input
+--- good
+fn row(title: text) -> int { title.len }
+fn f(titel: text) -> int { row(title: titel) }
+--- bad
+fn row(title: text) -> int { title.len }
+fn f(titel: text) -> int { row(titel:) }
+--- says
+app:2:32: E020: `row` has no input `titel`
+  2 | fn f(titel: text) -> int { row(titel:) }
+    |                                ^^^^^
+  Fix: write `title`
+=== Calls: a value of the wrong type for `name:` alone
+--- good
+fn row(title: text) -> int { title.len }
+fn f(title: text) -> int { row(title:) }
+--- bad
+fn row(title: text) -> int { title.len }
+fn f(title: int) -> int { row(title:) }
+--- says
+app:2:31: E010: `title` is an `int`, but the input `title` of `row` takes a `text`
+  2 | fn f(title: int) -> int { row(title:) }
+    |                               ^^^^^
+=== Calls: `name:` at the end of a line doesn't take the next one
+--- good
+fn area(w: int, h: int = 1) -> int { w * h }
+fn f(w: int) -> int { area(w: w + 1) }
+--- bad
+fn area(w: int, h: int = 1) -> int { w * h }
+fn f(w: int) -> int {
+  return area(w:
+    w + 1, h: 2)
+}
+--- says
+app:4:12: E020: The input `h` is given twice
+  4 |     w + 1, h: 2)
+    |            ^
+  Fix: leave out one of them
+=== Calls: a word of the language is no value
+--- good
+fn f(t: time, zone: Zone) -> date { t.date(in: zone) }
+--- bad
+fn f(t: time, zone: Zone) -> date { t.date(in:) }
+--- says
+app:1:44: E001: `in` is a word of the language, so no value has this name
+  1 | fn f(t: time, zone: Zone) -> date { t.date(in:) }
+    |                                            ^^
+  Fix: write `in: ..` with its value
 === Calls: a function of this file can come after a dot
 --- good
 type Item { count: int }

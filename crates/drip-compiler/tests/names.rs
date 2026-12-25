@@ -226,6 +226,17 @@ fn a_new_name_goes_everywhere() {
             "n",
             "type A { n: int }\nfn f(id: int) -> int { A { n: id }.n }",
         ),
+        // The same with the short input, whose `:` is there already.
+        (
+            "fn g(id: int) -> int { id }\nfn f(id: int) -> int { g(@id:) }",
+            "n",
+            "fn g(id: int) -> int { id }\nfn f(n: int) -> int { g(id: n) }",
+        ),
+        (
+            "fn g(@id: int) -> int { id }\nfn f(id: int) -> int { g(id :) }",
+            "n",
+            "fn g(n: int) -> int { n }\nfn f(id: int) -> int { g(n: id) }",
+        ),
         (
             "enum Day { Mon, @Tue }\nfn f(it: Day) -> int { match it { .Mon => 1, .Tue => 2 } }",
             "Wed",

@@ -85,10 +85,10 @@ view typing(
 ) {
   labelled(seen, name, label, wrong) {
     input(
-      value: value
+      value
       keyboard: how.keyboard
       hint: how.hint
-      secret: secret
+      secret
       purpose: how.purpose
       most: how.most
       about: called(label, wrong)
@@ -110,10 +110,10 @@ view pick_moment(value: time?, about: text, set: (time) -> nil) {
   let zone = Clock.zone()
   let day = if let at = value { at.date(in: zone) } else { nil }
   row(gap: .small) {
-    pick_date(day, about: about) { new =>
+    pick_date(day, about:) { new =>
       set((value ?? Clock.now()).with(new, in: zone))
     }
-    pick_time(value, about: about) { new => set(new) }
+    pick_time(value, about:) { new => set(new) }
   }
 }
 
@@ -544,7 +544,7 @@ fn beginning(group: Group) -> [text] {
     [
       "/// Hands the record to its block when all of it is right. Otherwise each field says what is wrong with it."
       "pub view Send({takes(group)}, label: text = tr(\"Save\"), disabled: bool = false, set: ({group.type}) -> nil) \{"
-      "  button(label, .main, disabled: disabled) \{"
+      "  button(label, .main, disabled:) \{"
       "    send_draft({passes(group)}, false)"
       "    let new = read_draft({passes(group)}) else \{ return }"
       "    is_done(draft.form_state)"

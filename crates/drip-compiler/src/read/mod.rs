@@ -23,6 +23,8 @@ pub struct Layout {
     pub comments: Vec<Comment>,
     /// No space goes before this word.
     pub tight: Vec<bool>,
+    /// The formatter leaves out these words: the second `name` of `Row(name: name)`, and `: id` of `Item { id: id }`.
+    pub short: Vec<usize>,
     /// In no order. One is inside another or apart from it.
     pub parts: Vec<Part>,
 }
@@ -94,6 +96,7 @@ struct Reader<'a> {
     /// The function after `checked by` in what is being read.
     checker: Option<Name>,
     tight: Vec<bool>,
+    short: Vec<usize>,
     parts: Vec<Part>,
 }
 
@@ -115,6 +118,7 @@ pub fn read(source: &str, fragment: bool) -> (File, Vec<Error>, Layout) {
         theme: false,
         checker: None,
         tight,
+        short: vec![],
         parts: vec![],
     };
     let items = reader.sequence(None, Reader::item);
@@ -123,6 +127,7 @@ pub fn read(source: &str, fragment: bool) -> (File, Vec<Error>, Layout) {
         words,
         comments,
         tight,
+        short,
         parts,
         ..
     } = reader;
@@ -133,6 +138,7 @@ pub fn read(source: &str, fragment: bool) -> (File, Vec<Error>, Layout) {
             words,
             comments,
             tight,
+            short,
             parts,
         },
     )

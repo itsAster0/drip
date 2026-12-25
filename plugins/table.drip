@@ -428,7 +428,7 @@ pub fn of(shape: Shape) -> text! {
     "/// A list of them that reads only the rows that are seen, and reads again what was written"
     "pub view List({ask}, empty: text = \"\", row: ({shape.name}) -> view) \{"
     "  let asked = asking(plan(), where, column(by), down)"
-    "  page(spots_of(asked), empty: empty) \{ spots =>"
+    "  page(spots_of(asked), empty:) \{ spots =>"
     "    list(spots, width: .fill, height: .fill) \{ spot => ListRow(cells_of(asked, spot), row) }"
     "  }"
     "}"

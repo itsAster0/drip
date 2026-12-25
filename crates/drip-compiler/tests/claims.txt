@@ -111,6 +111,11 @@ let name = "Milk"
 let old = Item { id, name }
 let new = Item { ..old, count: 2 }
 check(old.id == 1 && old.name == "Milk" && new.name == "Milk" && new.count == 2 && old.count == 1)
+=== spec.md: `area(w:, h: 3)` is short for `area(w: w, h: 3)`
+fn area(w: int, h: int) -> int { w * h }
+---
+let w = 2
+check(area(w:, h: 3) == 6)
 === spec.md: `courses.find("AP1")` then looks it up directly
 type Course { key id: text, name: text }
 ---

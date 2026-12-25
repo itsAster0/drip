@@ -330,6 +330,13 @@ impl<'a> Checker<'a> {
             Node::Record(it) => {
                 let named = args.iter().all(|arg| arg.name.is_some()) && block.is_none();
                 let source = self.source(span);
+                // `Item(id:)` is `Item { id }`.
+                let short = args.iter().filter_map(|arg| arg.name.as_ref().filter(|it| it.is_all(&arg.value)));
+                let text = self.texts[self.ctx.file];
+                let colons: Vec<Span> = short
+                    .filter_map(|name| Some(name.span.end + text[name.span.end..].find(':')?))
+                    .map(|start| Span { start, end: start + 1 })
+                    .collect();
                 // Values without a name are meant for the fields in their order.
                 let fields = match &it.kind {
                     tree::TypeKind::Record(fields) => &fields[..],
@@ -340,7 +347,10 @@ impl<'a> Checker<'a> {
                     let name = arg.name.as_ref().or(fields.get(at).map(|it| &it.name));
                     let value = self.source(arg.value.span);
                     if let Some(name) = name.filter(|_| !value.contains('\n')) {
-                        given.push(format!("{}: {value}", name.text));
+                        given.push(match value == name.text {
+                            true => value.to_string(),
+                            false => format!("{}: {value}", name.text),
+                        });
                     }
                 }
                 let unknown = args.iter().filter_map(|arg| arg.name.as_ref()).any(|name| {
@@ -383,6 +393,9 @@ impl<'a> Checker<'a> {
                             },
                             " }",
                         );
+                        for colon in colons {
+                            error.edit(colon, "");
+                        }
                     }
                 }
                 self.look_at(args, block);
@@ -1209,7 +1222,7 @@ impl<'a> Checker<'a> {
         hint: Option<&Type>,
         span: Span,
     ) -> Given {
-        let shown = &sig.shown;
+        let (shown, first) = (&sig.shown, self.errors.len());
         let opens = sig.owner.map_or(vec![], |id| self.open_for(id));
         let fill = |ty: &Type| sig.owner.map_or(ty.clone(), |id| ty.fill(id, &opens));
         let types: Vec<Type> = sig.inputs.iter().map(|input| fill(&input.ty)).collect();
@@ -1273,7 +1286,7 @@ impl<'a> Checker<'a> {
                     }
                     None => {
                         good = false;
-                        self.no_input(sig, skip, name);
+                        self.no_input(sig, skip, name, name.is_all(&arg.value));
                     }
                 }
                 continue;
@@ -1375,6 +1388,11 @@ impl<'a> Checker<'a> {
                 };
                 self.learn(&types[at], &value.ty);
                 given[at] = Some(value);
+            }
+        }
+        for arg in args {
+            if let Some(name) = &arg.name {
+                self.repair_both(first, name, &arg.value);
             }
         }
         self.all_in_one(before, sig, skip, args);
@@ -1499,7 +1517,7 @@ impl<'a> Checker<'a> {
         inputs.join(", ")
     }
 
-    fn no_input(&mut self, sig: &Sig, skip: usize, name: &tree::Name) {
+    fn no_input(&mut self, sig: &Sig, skip: usize, name: &tree::Name, short: bool) {
         let shown = &sig.shown;
         let names: Vec<String> = sig.inputs[skip..]
             .iter()
@@ -1521,7 +1539,10 @@ impl<'a> Checker<'a> {
             format!("`{shown}` has no input `{}`", name.text),
             fix,
         );
-        if let Some(close) = close {
+        // `Row(nmae:)` may have the right name for its value.
+        if let Some(close) = close
+            && !short
+        {
             error.edit(name.span, close);
         }
     }
@@ -2201,7 +2222,7 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> Expr {
         let shown = self.path_of(id);
-        if from.is_some() || fields.iter().any(|field| field.value.is_some()) {
+        if from.is_some() || fields.iter().any(|field| !field.name.is_all(&field.value)) {
             let what = self.what(id);
             self.error(
                 "E021",

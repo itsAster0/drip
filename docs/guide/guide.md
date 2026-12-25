@@ -129,7 +129,7 @@ fn tell(load: Load) -> text {
 ```
 
 - A body of one expression gives its value. A longer one uses `return`. `if` and `match` give values too.
-- Inputs can be named: `area(2, h: 3)`. An input can't be changed, so a function that changes a list gives the new one back.
+- Inputs can be named: `area(2, h: 3)`, and `area(w:, h: 3)` is short for `area(w: w, h: 3)`. An input can't be changed, so a function that changes a list gives the new one back.
 - `stop.label()` is the same as `label(stop)`, for a function of this file or a `pub fn` of the file where the type is written.
 - A small function is `s => s.minutes < 3`. `stops.sum(.minutes)` is short for `stops.sum(s => s.minutes)`.
 - Loops: `for item in items { }`, `for item, i in items { }`, `for i in 0..3 { }` for 0, 1 and 2, and `while waiting { }`.
