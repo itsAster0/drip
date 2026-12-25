@@ -34,6 +34,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 import plugin.background_android.Plans
@@ -47,7 +48,9 @@ import plugin.downloads_android.fileName
 import plugin.http.Page
 import plugin.http.PageKind
 import plugin.http_android.HttpAnswer
+import plugin.http_android.LinesAnswer
 import plugin.http_android.PicturesAnswer
+import plugin.lines.Line
 import plugin.table.Ask
 import plugin.table.Cell
 import plugin.table.CellKind
@@ -73,16 +76,17 @@ private class Script(world: World, private val effect: String = "test") : Outlet
     override fun happened(event: String, inputs: List<Any?>) = Unit
     override fun trouble(why: String) = answers.put("trouble: $why")
 
-    fun <T> begin(kind: Kind<T>, run: (Tries<T>) -> Unit): Long {
+    /** With [stays] it is an effect with a block: what it opened stays open after the answer, until it's cancelled. */
+    fun <T> begin(kind: Kind<T>, stays: Boolean = false, run: (Tries<T>) -> Unit): Long {
         app.begins(++calls)
-        run(Tries(calls, app, effect, false, kind))
+        run(Tries(calls, app, effect, stays, kind))
         return calls
     }
 
     fun next(milliseconds: Long = 5000) = answers.poll(milliseconds, TimeUnit.MILLISECONDS)
 
     fun <T> ask(kind: Kind<T>, run: (Tries<T>) -> Unit): String? {
-        begin(kind, run)
+        begin(kind, run = run)
         return next()
     }
 }
@@ -475,6 +479,119 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         script.app.cancelled(call)
         until("the end of the connection") { Web.left.isNotEmpty() }
         same(null, script.next(200), "an answer after the cancel")
+    },
+
+    "http_android stays connected, and leaves no message out" to {
+        val script = Script(this)
+        val lines = LinesAnswer(script.app)
+        val sends = LinkedBlockingQueue<String>()
+        val stream = listOf("Content-Type: text/event-stream; charset=utf-8")
+        val sent = AtomicInteger()
+        Web.answer = { asked ->
+            when (asked.path) {
+                "/page" -> Reply(200, "data: no\n\n".toByteArray())
+                "/none" -> Reply(401)
+                else -> Reply(200, headers = stream) { out ->
+                    // An empty text hangs up.
+                    generateSequence { sends.take() }.takeWhile { it.isNotEmpty() }.forEach {
+                        out.write(it.toByteArray())
+                        out.flush()
+                        sent.addAndGet(it.length)
+                    }
+                }
+            }
+        }
+        fun open(path: String) = script.begin(Kinds.nil, stays = true) { lines.open(it, "https://a.example.com$path", "") }
+        fun next(line: Long) = script.begin(Kinds.list(Kinds.text)) { lines.next(it, Line(line)) }
+        open("/page")
+        same("failed 4 The server sends no messages here", script.next())
+        open("/none")
+        same("failed 4 The server doesn't connect (401)", script.next())
+        Web.online = false
+        try {
+            open("/events")
+            same("failed 0", script.next(), "offline")
+        } finally {
+            Web.online = true
+        }
+
+        val line = open("/events")
+        same("", script.next())
+        next(line)
+        same(null, script.next(200), "before the first message")
+        sends += ": still here\n\ndata: Grö"
+        same(null, script.next(200), "half of a message")
+        sends += "ße\r\ndata:two\r\nid: 7\r\n\r\n"
+        same("[Größe\ntwo]", script.next())
+        // Those that come while nobody asks wait, in their order.
+        sends += "data: a\n\ndata: b\n\n"
+        sends += "data\n\ndata: c\n\n"
+        until("the messages") { sends.isEmpty() }
+        SystemClock.sleep(200)
+        next(line)
+        same("[a, b, , c]", script.next())
+
+        // Far more than may wait. The server can't go on before the script has asked for some.
+        val long = "x".repeat(100_000)
+        val before = sent.get()
+        repeat(200) { sends += "data: $it $long\n\n" }
+        SystemClock.sleep(1500)
+        val held = sent.get() - before
+        check(held < 10_000_000) { "it took $held" }
+        val got = ArrayList<String>()
+        while (got.size < 200) {
+            next(line)
+            got += script.next()!!.removeSurrounding("[", "]").split(", ").map { it.substringBefore(' ') }
+        }
+        same((0 until 200).map { "$it" }, got)
+
+        // What came before the end is still given.
+        sends += "data: last\n\n"
+        sends += ""
+        SystemClock.sleep(300)
+        next(line)
+        same("[last]", script.next())
+        next(line)
+        same("failed 4 The connection broke off", script.next())
+        script.app.cancelled(line)
+
+        // Empty messages take room as well.
+        val empty = open("/events")
+        same("", script.next())
+        val start = sent.get()
+        val many = "data\n\n".repeat(20_000)
+        repeat(170) { sends += many }
+        // Until the server waits, or has sent all of it.
+        var took = -1
+        while (sent.get() - start != took) {
+            took = sent.get() - start
+            SystemClock.sleep(1000)
+        }
+        check(took < 10_000_000) { "it took $took of empty messages" }
+        script.app.cancelled(empty)
+        sends.clear()
+
+        // One that nobody needs any more hangs up, and the server notices.
+        val other = open("/events")
+        same("", script.next())
+        val waits = next(other)
+        script.app.cancelled(waits)
+        script.app.cancelled(other)
+        val gone = sent.get()
+        repeat(100) { sends += "data: late $long\n\n" }
+        SystemClock.sleep(500)
+        check(sent.get() - gone < 5_000_000) { "the server still sends" }
+        same(null, script.next(100), "a message after the end")
+        next(other)
+        same("failed 0", script.next(), "of one that is closed")
+        sends.clear()
+
+        val much = open("/events")
+        same("", script.next())
+        next(much)
+        repeat(11) { sends += (if (it == 0) "data: " else "") + long }
+        same("failed 4 A message is too long", script.next())
+        script.app.cancelled(much)
     },
 
     "http_android keeps a picture for a day, and an old one is better than none" to {

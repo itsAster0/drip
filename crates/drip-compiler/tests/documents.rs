@@ -20,7 +20,7 @@ mod live;
 #[path = "../../drip/src/maker.rs"]
 mod maker;
 
-const DOCUMENTS: [(&str, &str); 18] = [
+const DOCUMENTS: [(&str, &str); 19] = [
     ("README.md", include_str!("../../../README.md")),
     ("spec.md", include_str!("../../../docs/spec.md")),
     ("guide.md", include_str!("../../../docs/guide/guide.md")),
@@ -28,6 +28,10 @@ const DOCUMENTS: [(&str, &str); 18] = [
     ("types.md", include_str!("../../../docs/guide/types.md")),
     ("errors.md", include_str!("../../../docs/guide/errors.md")),
     ("sources.md", include_str!("../../../docs/guide/sources.md")),
+    (
+        "connections.md",
+        include_str!("../../../docs/guide/connections.md"),
+    ),
     ("state.md", include_str!("../../../docs/guide/state.md")),
     ("screens.md", include_str!("../../../docs/guide/screens.md")),
     ("looks.md", include_str!("../../../docs/guide/looks.md")),
@@ -40,19 +44,26 @@ const DOCUMENTS: [(&str, &str); 18] = [
     ("editing.md", include_str!("../../../docs/editing.md")),
     ("pages.md", include_str!("../../../docs/pages.md")),
 ];
-const EXAMPLES: [(&str, &str); 2] = [
+const EXAMPLES: [(&str, &str); 3] = [
     (
         "attendance",
         include_str!("../../../docs/examples/attendance.drip"),
     ),
     ("signin", include_str!("../../../docs/examples/signin.drip")),
+    ("chat", include_str!("../../../docs/examples/chat.drip")),
 ];
 
 const AROUND: &str = include_str!("documents.txt");
 const CLAIMS: &str = include_str!("claims.txt");
 
 /// Stand-ins for the plugins, and for files of the app. The ones in `plugins/` are the real ones.
-const OTHERS: [(&str, &str, bool); 12] = [
+const OTHERS: [(&str, &str, bool); 14] = [
+    (
+        "lines",
+        include_str!("../../../samples/phone/plugins/lines.drip"),
+        true,
+    ),
+    ("json", include_str!("../../../plugins/json.drip"), true),
     ("design", include_str!("../../../plugins/design.drip"), true),
     ("edit", include_str!("../../../plugins/edit.drip"), true),
     ("form", include_str!("../../../plugins/form.drip"), true),

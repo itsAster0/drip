@@ -88,4 +88,14 @@ for _ in 1 2 3; do
   for _ in $(seq 20); do [ -z "$($adb shell pidof drip.demo)" ] && break; sleep 0.25; done
 done
 starts; sees "Two 0"; hears "no update: this release was tried here and didn't work"
+
+echo "The process is killed and started again at once"
+$adb root > /dev/null 2>&1 || true
+$adb wait-for-device
+for _ in 1 2; do
+  old=$($adb shell pidof drip.demo)
+  $adb shell "kill -9 $old"
+  while [ "$($adb shell pidof drip.demo)" = "$old" ]; do :; done
+  starts; sees "Two 0"
+done
 echo "All of it worked"

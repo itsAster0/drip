@@ -112,6 +112,9 @@ impl State {
         }
         let (turn, rest) = rest.split_first_chunk::<4>()?;
         let (length, rest) = rest.split_first()?;
+        if *length == 0 {
+            return None;
+        }
         let (public, rest) = rest.split_at_checked((*length).into())?;
         let (least, rest) = rest.split_first_chunk::<8>()?;
         let (seen, rest) = rest.split_first_chunk::<8>()?;
@@ -120,7 +123,11 @@ impl State {
         for id in &mut kept {
             let (is_some, after) = rest.split_first()?;
             let (bytes, after) = after.split_first_chunk::<40>()?;
-            *id = (*is_some == 1).then(|| get(bytes));
+            *id = match *is_some {
+                0 => None,
+                1 => Some(get(bytes)),
+                _ => return None,
+            };
             rest = after;
         }
         let (failed, rest) = rest.as_chunks::<40>();

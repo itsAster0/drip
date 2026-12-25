@@ -108,7 +108,7 @@ compiler works out the rest, so `saved dark = false` is a `bool`. There is no `a
 `CourseId("AP1")` makes one and `id.raw` gives the text back. Without that, neither can stand in for the
 other. It costs nothing while running. A bare number is never a `duration`, so `wait(300)` doesn't build.
 
-`time - time` gives a `duration`. A `time` becomes a `date` only with a time zone: `t.date(in: zone)`.
+`time - time` gives a `duration`. A `time` becomes a `date` only with a time zone: `t.date(in: zone)`. `t.time_of_day(in: zone)` gives the `duration` since midnight on that clock, from `0ms` to before `24h`.
 
 - `"2026-12-24".date()` is a `date!`, and `"2026-12-24T18:45:00Z".time()` a `time!`, so a text that is none is an error and no bug. A time ends with
   `Z` or an offset such as `+05:30`, `+0530` or `+05`, the seconds and what is after them can be left out, and a space can stand for the `T`.
@@ -143,6 +143,7 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character.
 - `"milk".find("l")` gives the place where it first starts, or `nil`, and `has` only whether it's there. `"milk".slice(1, 3)` gives
   the characters 1 and 2. When one of them isn't there, that is a bug.
+- `" Café ".trim()`, `"Café".lower()` and `"Café".upper()` change case for Latin with accents (including Vietnamese), Greek and Cyrillic, leaving other letters and multi-character pairs (such as `ß`) as they are.
 - `"aé".codes()` gives the number that Unicode has for each character, `[97, 233]`, and `character(233)` the character with a number, `é`. One that no
   character has is a bug, as for a place in a list. A list of numbers is the quick way through a long text: any place in it is found at once, and a
   number is compared faster than a text.
@@ -160,6 +161,8 @@ until one of them changes.
 - `[]` is an empty list and `[:]` an empty map.
 - Only a `var`, a state or a record's field can change: `items.push(x)`. An input can't, so a function that changes a
   list gives the new one back.
+- A change copies the list when it's in a state or a record. So a loop with many changes takes a `var` and puts it back once
+  after it. `drip check` warns about one that doesn't (`W08`).
 - `==` compares what is inside, in order.
 - Built in: `push` `insert` `remove` `clear` `len` `get` `find` `has` `count` `sum` `min` `max` `sort`
   `filter` `map` `slice` `join` `reverse`.
@@ -544,6 +547,20 @@ if courses.is_old { text("Updated {ago(courses.updated)}", .small) }
 - Each set of inputs has its own age: `seats(a)` can be old while `seats(b)` is fresh.
 - When the phone's clock was set back, an answer from the future counts as old.
 
+### Staying connected
+
+```
+saved source messages: [Message] = connected { to => follow(to) }
+```
+
+- **For what a server sends by itself.** The block opens a connection, asks for everything, says `to.give(all)`, and says it again whenever something has changed.
+- All screens that show it share one connection. It ends with the last of them, and when the app goes to the back. It begins again when it's shown,
+  so it always asks for everything first.
+- When it breaks off, the last value stays and `is_old` is true. It tries again like any source.
+- `connected` is the whole right side. Such a source has no `fresh for` and no `get()`, and `refresh()` begins it again.
+
+[sources.md](sources.md#sources-that-stay-connected) has the rest, with the reasons.
+
 ## Scopes
 
 A `scope` holds everything that belongs to one account, one semester or one document.
@@ -902,7 +919,7 @@ answer Http
 ```
 
 - **What an effect looks like and who does the work are apart.** The plugin that does it says `answer Http`. So a plugin that
-  needs `Http` works with any of them, and an app can bring its own.
+  needs `Http` works with any of them, and an app can bring its own. It's in the app [when the effect is](native.md#which-plugins-are-in-an-app), without a `use`.
 - Two plugins that do the same effect don't build until the app picks one, with `answer Http with http_android` in its
   `app.drip`.
 - **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep
