@@ -154,7 +154,10 @@ says whether it goes there.
 - When a row often needs something else, the next try comes later each time, up to 512 rows, and is a small one. So a loop that gains nothing also
   loses little.
 - Decimals are added in their order, one after the other. Whole numbers of 2^48 and more go one by one.
-- What is added up is added at the end. When the body uses the same register for something else by then, the rows of it are kept in a place of their own.
+- **One rule for what happens at the end:** sums, pushes and the notes of what was read use what a register held when their instruction ran. When a later one
+  sets it, they have a copy.
+- [loops.rs](../crates/drip-compiler/tests/loops.rs) runs random loops over records, numbers and ranges both ways. It was tried with 14 faults put in on
+  purpose, and finds each.
 - With fewer than 24 rows left they go one by one. A loop with another loop in it always does: the inner one can take many.
 - The profiler also counts one by one, so it shows more time for such a loop than an app takes.
 - A view hears of a column that such a run read a lot of as a whole. Noting each cell took longer than the counting itself.

@@ -1517,7 +1517,8 @@ fn give(
         let limits = Limits {
             steps,
             depth: 1000,
-            copies: 100_000_000,
+            // The second way has no such limit. A loop that pushes into a list of a record copies it each time.
+            copies: 2_000_000_000,
             bytes: 1 << 26,
             event,
         };
