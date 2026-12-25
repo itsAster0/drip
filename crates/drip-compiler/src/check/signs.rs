@@ -470,11 +470,16 @@ impl<'a> Checker<'a> {
         } else {
             of
         };
+        let left_plain = !left.ty.open().1 || self.plain.contains(&(self.ctx.file, left.span));
+        let right_plain = !right.ty.open().1 || self.plain.contains(&(self.ctx.file, right.span));
         let want = if private { Type::private(want) } else { want };
         let role = Role::Other("what stands before the `??` is");
         let right = self.fit(right, &want, role);
         if right.ty.is_wrong() {
             return wrong(span);
+        }
+        if matches!(want, Type::Private(_)) && left_plain && right_plain {
+            self.plain.insert((self.ctx.file, span));
         }
         self.sign(Binary::OrElse, left, right, want, false, span)
     }
@@ -612,7 +617,7 @@ impl<'a> Checker<'a> {
             .map(|branch| &mut branch.body)
             .chain([&mut last])
             .collect();
-        let ty = self.join_blocks(&mut blocks, hint);
+        let ty = self.join_blocks(&mut blocks, hint, span);
         let kind = ExprKind::If {
             branches: done,
             otherwise: Some(last),
@@ -678,7 +683,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Makes the values of all branches one type.
-    fn join_blocks(&mut self, blocks: &mut [&mut Block], hint: Option<&Type>) -> Type {
+    fn join_blocks(&mut self, blocks: &mut [&mut Block], hint: Option<&Type>, span: Span) -> Type {
         if let Some(want) = hint
             && !want.has_open()
         {
@@ -689,6 +694,20 @@ impl<'a> Checker<'a> {
                     .as_ref()
                     .is_none_or(|value| value.ty == Type::Never)
             });
+            if !all_leave && matches!(want, Type::Private(_)) {
+                // Plain branches fitted to a `private` input stay plain as a whole, so `drip show` doesn't hide them.
+                let file = self.ctx.file;
+                let all_plain = blocks.iter().all(|block| {
+                    block.value.as_ref().is_none_or(|value| {
+                        value.ty == Type::Never
+                            || !value.ty.open().1
+                            || self.plain.contains(&(file, value.span))
+                    })
+                });
+                if all_plain {
+                    self.plain.insert((file, span));
+                }
+            }
             return if all_leave { Type::Never } else { want.clone() };
         }
         let mut values = vec![];
@@ -834,7 +853,7 @@ impl<'a> Checker<'a> {
                 !blocks.is_empty() && blocks.iter().all(|block| super::statements::leaves(block));
             if leaves { Type::Never } else { Type::Nil }
         } else {
-            self.join_blocks(&mut blocks, hint)
+            self.join_blocks(&mut blocks, hint, span)
         };
         let value = Box::new(value);
         expr(ExprKind::Match { value, arms: done }, ty, span)
