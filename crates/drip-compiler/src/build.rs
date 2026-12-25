@@ -517,9 +517,7 @@ impl Built<'_> {
                 if ins.op == Op::Ask {
                     let name = &self.module.effects[ins.k as usize].name;
                     // A view of the app and an answer in Drip are in the module itself.
-                    if name.starts_with("view ")
-                        || name.starts_with(ANSWER)
-                        || name == WORKER_GAVE
+                    if name.starts_with("view ") || name.starts_with(ANSWER) || name == WORKER_GAVE
                     {
                         continue;
                     }

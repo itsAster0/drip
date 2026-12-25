@@ -662,19 +662,39 @@ mod tests {
             sources: vec![],
             groups: vec![],
             was: vec![],
-            ints: vec![1],
+            ints: vec![],
             nums: vec![],
             texts: vec![],
             funcs: vec![Func {
                 inputs: 1,
+                lent: vec![false],
                 results: vec![],
                 inside: false,
+                pauses: true,
+                sets: false,
                 regs: vec![0, 0],
                 code: vec![
-                    Ins { op: Op::Int, a: 1, b: 0, c: 0, k: 0 },
-                    Ins { op: Op::AddI, a: 0, b: 0, c: 1, k: 0 },
-                    Ins { op: Op::Ask, a: 0, b: 0, c: 0, k: 0 },
-                    Ins { op: Op::Give, a: 0, b: 0, c: 0, k: 0 },
+                    Ins {
+                        op: Op::AddIK,
+                        a: 1,
+                        b: 0,
+                        c: 0,
+                        k: 1,
+                    }, // r1 = r0 + 1
+                    Ins {
+                        op: Op::Ask,
+                        a: 0,
+                        b: 0,
+                        c: 0,
+                        k: 0,
+                    }, // ask worker.gave(r1)
+                    Ins {
+                        op: Op::Ret,
+                        a: 0,
+                        b: 0,
+                        c: 0,
+                        k: 0,
+                    },
                 ],
             }],
         })

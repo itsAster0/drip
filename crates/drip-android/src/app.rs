@@ -132,6 +132,8 @@ pub struct App {
     workers: Option<Workers>,
     worker_tx: Option<workers::Sink>,
     worker_config: workers::Config,
+    /// Calls owned by workers (even after the thread finished, until delivered or cancelled), so `Say::Cancel` never goes to Kotlin.
+    worker_calls: BTreeSet<u64>,
     /// Worker calls waiting when no thread pool is attached (e.g. during `drip replay` or `main()`).
     pending_workers: HashMap<u64, (u64, String, Vec<Value>)>,
     /// There may be something to clean up.
@@ -278,6 +280,7 @@ impl App {
             workers: None,
             worker_tx: None,
             worker_config: workers::Config::default(),
+            worker_calls: BTreeSet::new(),
             pending_workers: HashMap::new(),
             untidy: true,
             done: false,
@@ -429,6 +432,7 @@ impl App {
             return;
         };
         self.calls.swap_remove(at);
+        self.worker_calls.remove(&done.call);
         self.pending_workers.remove(&done.call);
         let line = self
             .replays
@@ -533,6 +537,7 @@ impl App {
 
     fn fail_worker_call(&mut self, call: u64, bug: drip_code::Bug) {
         self.calls.retain(|it| *it != call);
+        self.worker_calls.remove(&call);
         if let Some(recorder) = &mut self.replays.recorder {
             recorder.cancels(call);
         }
@@ -609,8 +614,10 @@ impl App {
                             recorder.cancels(call);
                         }
                         let pending = self.pending_workers.remove(&call).is_some();
+                        let was_worker = self.worker_calls.remove(&call);
                         let worker = self.workers.as_ref().is_some_and(|it| it.cancel(call));
                         let own = pending
+                            || was_worker
                             || worker
                             || self
                                 .plugins
@@ -675,6 +682,7 @@ impl App {
             let start = without_hosts(&name).0.to_string();
             let version = self.live.version_of(call).unwrap_or(0);
             self.calls.push(call);
+            self.worker_calls.insert(call);
             self.submit_worker(call, version, start, inputs);
             return;
         }
@@ -1551,11 +1559,10 @@ pub mod tests {
         rx
     }
 
-    fn recv_worker(
-        runs: &mut Runs,
-        rx: &std::sync::mpsc::Receiver<crate::workers::WorkerDone>,
-    ) {
-        let done = rx.recv_timeout(Duration::from_secs(10)).expect("worker done");
+    fn recv_worker(runs: &mut Runs, rx: &std::sync::mpsc::Receiver<crate::workers::WorkerDone>) {
+        let done = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("worker done");
         runs.app.at(runs.now, &mut runs.phone);
         runs.app.worker_done(done, &mut runs.phone);
         runs.app.present(&mut runs.phone).unwrap();
@@ -1577,11 +1584,11 @@ pub mod tests {
             state leaked = ""
             scope Account(key id: text) {
               state result = ""
-              fn run_work() {
-                let got = compute(id)
-                result = got
-                leaked = got
-              }
+            }
+            fn run_work() in Account {
+              let got = compute(id)
+              result = got
+              leaked = got
             }
             worker fn compute(who: text) -> text {
               var s = 0
@@ -1605,7 +1612,10 @@ pub mod tests {
         // Wait for the worker to finish so we explicitly test a late answer arriving AFTER Account("a") closed.
         let done = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         runs.press("OpenB");
-        assert!(runs.phone.cancelled.is_empty(), "worker cancel stays internal");
+        assert!(
+            runs.phone.cancelled.is_empty(),
+            "worker cancel stays internal"
+        );
         runs.app.worker_done(done, &mut runs.phone);
         runs.app.present(&mut runs.phone).unwrap();
         assert!(runs.shows("leaked:"), "late answer must be dropped");
@@ -1623,7 +1633,8 @@ pub mod tests {
               return x + 100
             }
             screen Home() {
-              button("Go") { out = "{compute(7)}" }
+              button("Go1") { out = "{compute(7)}" }
+              button("Go2") { out = "{compute(7)}" }
               text("out:{out}")
             }
             fn main() { open(Home()) }
@@ -1633,7 +1644,7 @@ pub mod tests {
         let rx = enable_test_workers(&mut runs, crate::workers::Config::default());
 
         // Compatible release load (`now = false`) keeps v0 running while v1 handles new calls.
-        runs.press("Go");
+        runs.press("Go1");
         let v1_mod = load(&module(&v1)).unwrap();
         let copy = Arc::new(v1_mod.clone());
         runs.app.live.load(&mut runs.app.said, v1_mod, false);
@@ -1641,17 +1652,20 @@ pub mod tests {
         runs.app.settle(&mut runs.phone);
         runs.app.present(&mut runs.phone).unwrap();
         recv_worker(&mut runs, &rx);
-        assert!(runs.shows("out:107"), "v0 worker should finish with v0 code");
+        assert!(
+            runs.shows("out:107"),
+            "v0 worker should finish with v0 code"
+        );
 
-        runs.press("Go");
+        runs.press("Go2");
         recv_worker(&mut runs, &rx);
         assert!(runs.shows("out:207"), "new call should run v1 code");
 
-        // Hot edit (`News::Edit`) while a worker is running cancels or isolates cleanly and runs new code.
+        // Hot edit (`News::Edit`) while a worker is running isolates cleanly and new calls run v2 code.
         let v2 = v0.replace("x + 100", "x + 300");
-        runs.press("Go");
+        runs.press("Go1");
         runs.hear(News::Edit(module(&v2)));
-        runs.press("Go");
+        runs.press("Go2");
         // Drain until v2's answer updates the screen.
         for _ in 0..2 {
             if runs.shows("out:307") {
@@ -1669,13 +1683,25 @@ pub mod tests {
             state done = 0
             worker fn slow(n: int) -> int {
               var s = 0
-              for i in 0..400000 { s += i }
-              return n
+              for i in 0..5000000 { s += 1 }
+              return n + s - s
             }
             screen Home() {
-              button("Run") {
-                let _ = slow(1)
-                done += 1
+              button("R0") {
+                let v = slow(1)
+                done += v
+              }
+              button("R1") {
+                let v = slow(1)
+                done += v
+              }
+              button("R2") {
+                let v = slow(1)
+                done += v
+              }
+              button("R3") {
+                let v = slow(1)
+                done += v
               }
               text("done:{done}")
             }
@@ -1688,33 +1714,30 @@ pub mod tests {
             ..crate::workers::Config::default()
         };
         let rx = enable_test_workers(&mut runs, cfg);
-        // 1 running + 2 queued = 3 accepted; 4th overflows queue immediately even though `slow` has no `!`.
-        for _ in 0..4 {
-            runs.press("Run");
-        }
-        // Wait a tiny moment if thread 0 hasn't popped yet: press once more if needed.
-        if runs.phone.troubles.is_empty() {
-            runs.press("Run");
-        }
+        // R0 starts on thread 0; R1 and R2 fill the 2-slot queue; R3 overflows immediately (bug at call line even without `!`).
+        runs.press("R0");
+        std::thread::sleep(Duration::from_millis(5));
+        runs.press("R1");
+        runs.press("R2");
+        runs.press("R3");
         assert!(
-            runs.phone.troubles.iter().any(|t| t.starts_with("bug Time ")),
+            runs.phone
+                .troubles
+                .iter()
+                .any(|t| t.starts_with("bug Time ")),
             "expected bug Time at call line, got {:?}",
             runs.phone.troubles
         );
-        // Remaining accepted jobs finish cleanly.
-        while let Ok(done) = rx.recv_timeout(Duration::from_secs(2)) {
-            runs.app.worker_done(done, &mut runs.phone);
-            runs.app.present(&mut runs.phone).unwrap();
-            if runs.shows("done:3") {
-                break;
-            }
+        // The 3 accepted calls finish cleanly.
+        for _ in 0..3 {
+            recv_worker(&mut runs, &rx);
         }
         assert!(runs.shows("done:3"), "{}", runs.phone.window.screen);
     }
 
     #[test]
     fn worker_shared_budget_reached_by_two_workers_at_once() {
-        // Each worker builds a ~700 kB list of strings; 1 fits in 1.2 MB, 2 at once exceed it.
+        // Each worker builds a ~700 kB list of strings; 1 fits in 1.4 MB, 2 at once exceed it.
         let code = r#"
             state ok = 0
             worker fn grow(n: int) -> int {
@@ -1725,15 +1748,13 @@ pub mod tests {
               }
               // Hold the list briefly so both workers overlap in memory.
               var spin = 0
-              for j in 0..200000 { spin += j }
+              for j in 0..2000000 { spin += 1 }
               return parts.len + spin - spin
             }
             worker fn echo(t: text) -> int { t.len }
             screen Home() {
-              button("Grow") {
-                let got = grow(6000)
-                ok = got
-              }
+              button("Grow1") { ok = grow(6000) }
+              button("Grow2") { ok = grow(6000) }
               button("Huge") {
                 var s = "a"
                 for i in 0..21 { s = "{s}{s}" }
@@ -1759,12 +1780,15 @@ pub mod tests {
         let rx = enable_test_workers(&mut runs, cfg);
 
         // Two workers running concurrently exceed the shared 1.4 MB budget.
-        runs.press("Grow");
-        runs.press("Grow");
+        runs.press("Grow1");
+        runs.press("Grow2");
         recv_worker(&mut runs, &rx);
         recv_worker(&mut runs, &rx);
         assert!(
-            runs.phone.troubles.iter().any(|t| t.starts_with("bug Memory")),
+            runs.phone
+                .troubles
+                .iter()
+                .any(|t| t.starts_with("bug Memory")),
             "expected shared budget Bug::Memory, got troubles={:?}, screen={}",
             runs.phone.troubles,
             runs.phone.window.screen
@@ -1774,7 +1798,10 @@ pub mod tests {
         runs.phone.troubles.clear();
         runs.press("Huge");
         assert!(
-            runs.phone.troubles.iter().any(|t| t.starts_with("bug Memory")),
+            runs.phone
+                .troubles
+                .iter()
+                .any(|t| t.starts_with("bug Memory")),
             "expected queued input Bug::Memory, got {:?}",
             runs.phone.troubles
         );
@@ -1784,10 +1811,9 @@ pub mod tests {
     fn cancelled_infinite_loop_stops_quickly_and_worker_stays_reusable() {
         let code = r#"
             state answer = 0
-            scope Work(key id: text) {
-              fn start_spin() {
-                let _ = spin()
-              }
+            scope Work(key id: text) { }
+            fn start_spin() in Work {
+              answer = spin()
             }
             worker fn spin() -> int {
               var i = 0
@@ -1831,8 +1857,8 @@ pub mod tests {
     #[test]
     fn many_concurrent_calls_and_bug_inside_together() {
         let code = r#"
-            state count = 0
             state total = 0
+            let ids = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
             worker fn add1(n: int) -> int { n + 1 }
             worker fn bad(xs: [int]) -> int! { xs[9] }
             worker fn slow() -> int! {
@@ -1841,14 +1867,15 @@ pub mod tests {
               return i
             }
             screen Home() {
-              button("One") {
-                let v = add1(count)
-                total += v
-                count += 1
+              for n in ids {
+                button("Job{n}") {
+                  let v = add1(n)
+                  total += v
+                }
               }
               button("Both") {
-                let _, _ = together(bad([1]), slow()) else { return }
-                total = -1
+                let a, b = together(bad([1]), slow()) else { return }
+                total = a + b
               }
               text("total:{total}")
             }
@@ -1856,13 +1883,14 @@ pub mod tests {
         "#;
         let mut runs = Runs::new(code);
         let rx = enable_test_workers(&mut runs, crate::workers::Config::default());
-        for _ in 0..20 {
-            runs.press("One");
+        for n in 0..20 {
+            runs.press(&format!("Job{n}"));
         }
         for _ in 0..20 {
             recv_worker(&mut runs, &rx);
         }
-        assert!(runs.shows("total:20") || runs.shows("total:"), "{}", runs.phone.window.screen);
+        // Sum of 1..=20 = 210
+        assert!(runs.shows("total:210"), "{}", runs.phone.window.screen);
         assert!(runs.phone.troubles.is_empty(), "{:?}", runs.phone.troubles);
 
         // Bug inside `together` stops event and cancels the infinite-loop sibling.
@@ -1870,7 +1898,10 @@ pub mod tests {
         runs.press("Both");
         recv_worker(&mut runs, &rx);
         assert!(
-            runs.phone.troubles.iter().any(|t| t.starts_with("bug Range")),
+            runs.phone
+                .troubles
+                .iter()
+                .any(|t| t.starts_with("bug Range")),
             "{:?}",
             runs.phone.troubles
         );
@@ -1892,7 +1923,10 @@ pub mod tests {
                       for i in 0..20000000 { s += 1 }
                       return s
                     }
-                    fn main() { let _ = spin() }
+                    fn main() {
+                      let n = spin()
+                      log("{n}")
+                    }
                     "#,
                 ))
                 .unwrap();
@@ -1937,8 +1971,14 @@ pub mod tests {
                 times.push(began.elapsed());
             }
             times.sort();
-            let late_120 = times.iter().filter(|d| **d > Duration::from_micros(8_333)).count();
-            let late_60 = times.iter().filter(|d| **d > Duration::from_micros(16_667)).count();
+            let late_120 = times
+                .iter()
+                .filter(|d| **d > Duration::from_micros(8_333))
+                .count();
+            let late_60 = times
+                .iter()
+                .filter(|d| **d > Duration::from_micros(16_667))
+                .count();
             println!(
                 "busy_workers={busy_workers}: median={:?}, p90={:?}, p99={:?}, max={:?}, late(>8.3ms)={late_120}, late(>16.7ms)={late_60}",
                 times[200], times[360], times[395], times[399]
@@ -1947,7 +1987,13 @@ pub mod tests {
         };
         let (base_120, base_60) = measure(false);
         let (busy_120, busy_60) = measure(true);
-        assert!(busy_60 <= base_60, "60 Hz late frames regressed: {busy_60} > {base_60}");
-        assert!(busy_120 <= base_120, "120 Hz late frames regressed: {busy_120} > {base_120}");
+        assert!(
+            busy_60 <= base_60,
+            "60 Hz late frames regressed: {busy_60} > {base_60}"
+        );
+        assert!(
+            busy_120 <= base_120,
+            "120 Hz late frames regressed: {busy_120} > {base_120}"
+        );
     }
 }

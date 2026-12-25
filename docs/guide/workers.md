@@ -5,14 +5,12 @@ A `worker fn` runs pure Drip on a background thread, so heavy parsing or sorting
 ```
 type Item { name: text }
 
-worker fn rename(item: Item) -> Item {
-  item.name = "Copied"
-  return item
-}
+worker fn echo(item: Item) -> Item { item }
 
 test "a worker gets and gives back a copy" {
   let sent = Item { name: "Original" }
-  let back = rename(sent)
+  let back = echo(sent)
+  back.name = "Copied"
   check(sent.name == "Original" && back.name == "Copied" && back != sent)
 }
 ```

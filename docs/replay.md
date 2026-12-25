@@ -75,6 +75,7 @@ saved main.name "Ada"
 - `happened` is an event of a plugin, and `wakes` one that Android woke the app for, such as a button on a notice: `wakes notices.Notices.pressed 540000 ("lesson", "come")`.
   The number is how many milliseconds the app had for it. One that waits longer than that for `main` never happens.
 - `wake` is a moment when only time went by, such as the end of a `wait`.
+- `worked` is when a `worker fn` finished, with only its name and call number (`worked worker:main.parse(text) 1`), never its answer or anything private. Replay runs the pure worker on its own at that step.
 - `saved` is what the phone had kept, when the app read it. Without a value there was nothing. Its records come at the end: `@0 | ("Ada", 3)`.
 - `before` in the first lines says that the app also has the start before.
 - `clock` comes again when the user changed the time of the phone. Random numbers all come from the one after `random`.

@@ -68,6 +68,15 @@ The interpreter's heap uses `Rc`, so nothing of it can cross threads. Each worke
 | Small (121 lines) | 23.6 kB | 76 / 1,965 | 26 (290 B) | 0.067 ms | 0.196 ms | 221 kB | 226 kB |
 | Large (9,077 lines) | 331 kB | 893 / 27,707 | 250 (12 kB) | 0.651 ms | 1.159 ms | 1.14 MB | 1.28 MB |
 
+### Fling priority with 4 busy workers (`a_fling_with_busy_workers`, `--release`)
+
+400 scroll steps on `android/demo/demo.drip` (400 px/step) on the 4-core server, with 0 workers vs 4 busy `nice 10` workers saturating all 4 cores:
+
+| Run | Median | p90 | p99 | Max | Late (> 8.3 ms) | Late (> 16.7 ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 workers | 77.1 µs | 106.8 µs | 161.6 µs | 287.3 µs | 0 | 0 |
+| 4 busy `nice 10` workers | 78.8 µs | 112.7 µs | 196.8 µs | 3.23 ms | 0 | 0 |
+
 ### Verdict
 
 **Worth building**, with a small, lazy, background-priority pool and one shared memory budget:

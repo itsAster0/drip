@@ -620,11 +620,11 @@ fn a_file_that_someone_changed_never_ends_the_command() {
 fn workers_replay_without_payload_and_log_once() {
     let app = r#"
 state shown = ""
-state secret: private text = private("my-secret-pin-999")
+state secret: private text = "my-secret-pin-999"
 
 worker fn compute(x: int) -> int {
   log("worker-log-once")
-  span("worker-span-once") { x * 3 + 1 }
+  return span("worker-span-once") { x * 3 + 1 }
 }
 
 worker fn keep_secret(s: private text) -> private text { s }
@@ -696,7 +696,10 @@ fn main() { open(Home()) }
     // Recording holds only `worked <effect> <nth>` — no worker payload and no secret!
     let text = runs.ends();
     assert!(text.contains("worked worker:app.compute(int) 1"), "{text}");
-    assert!(text.contains("worked worker:app.keep_secret(text) 1"), "{text}");
+    assert!(
+        text.contains("worked worker:app.keep_secret(privatetext) 1"),
+        "{text}"
+    );
     assert!(text.contains("worked worker:app.boom([int]) 1"), "{text}");
     assert!(!text.contains("my-secret-pin-999"), "secret leaked: {text}");
     assert!(!text.contains("43"), "worker result payload leaked: {text}");

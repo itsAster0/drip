@@ -91,15 +91,14 @@ fn main() {
 
 #[test]
 fn refuses_scope_and_uncopyable_types() {
-    // `in Scope` is refused on a `worker fn`.
-    let (app, _, shown) = check_codes(
-        r#"
-        scope Account(key id: text) { }
-        worker fn bad() -> int in Account { 1 }
-        "#,
-        &[],
-    );
-    assert!(app.is_none() && shown.contains("worker"), "{shown}");
+    // `in Scope` and nested inside `scope { }` are both refused on a `worker fn`.
+    for case in [
+        "scope Account(key id: text) { }\nworker fn bad() -> int in Account { 1 }",
+        "scope Account(key id: text) { worker fn bad() -> int { 1 } }",
+    ] {
+        let (app, _, shown) = check_codes(case, &[]);
+        assert!(app.is_none(), "should fail: {case}\n{shown}");
+    }
 
     // Function, view, scope, handle, and unbounded generic `<T>` are refused.
     let cases = [
@@ -132,15 +131,14 @@ fn refuses_scope_and_uncopyable_types() {
 
 #[test]
 fn body_must_be_pure_and_call_site_may_pause() {
-    let http = (
-        "http",
-        include_str!("plugins/http.drip"),
-        true,
-    );
+    let http = ("http", include_str!("plugins/http.drip"), true);
     let bad_bodies = [
         "state n = 0\nworker fn bad() -> int { n }",
         "state n = 0\nworker fn bad() { n = 1 }",
         "worker fn bad() { wait(1ms) }",
+        "worker fn bad() { toast(\"hi\") }",
+        "worker fn bad() { back() }",
+        "scope Account(key id: text) { }\nworker fn bad() { Account.open(\"a\") }",
         "use http\nneeds Http(\"a.com\")\nworker fn bad() -> text! { let p = Http.get(\"/\") else fail\nreturn p.body }",
     ];
     for case in bad_bodies {
@@ -165,8 +163,8 @@ fn body_must_be_pure_and_call_site_may_pause() {
         worker fn slow(n: int) -> int { n + 1 }
         fn bump() {
           let before = count
-          let _ = slow(before)
-          count = before + 1
+          let next = slow(before)
+          if next > 0 { count = before + 1 }
         }
         "#,
         &[],
@@ -181,7 +179,7 @@ fn body_must_be_pure_and_call_site_may_pause() {
         fn helper(n: int) -> int { n + BASE }
         worker fn compute(n: int) -> int {
           log("running")
-          span("work") { helper(n) }
+          return span("work") { helper(n) }
         }
         test "pure body" { check(compute(5) == 15) }
         "#,
@@ -217,9 +215,10 @@ fn privacy_is_preserved_across_worker_border() {
     let (app, codes, shown) = check_codes(
         r#"
         worker fn keep(secret: private text) -> private text { secret }
+        state saved_secret: private text = ""
         fn main() {
-          let got = keep(private("top-secret"))
-          let _ = got
+          let s: private text = "top-secret"
+          saved_secret = keep(s)
         }
         "#,
         &[],
@@ -247,7 +246,7 @@ fn privacy_is_preserved_across_worker_border() {
 
 #[test]
 fn release_capability_required_only_when_used() {
-    assert!(own_effects().contains(&"worker"));
+    assert!(own_effects().any(|e| e == "worker"));
 
     let check_asks = |code: &str| {
         let (app, _, shown) = check_codes(code, &[]);
@@ -258,11 +257,7 @@ fn release_capability_required_only_when_used() {
             .position(|it| it.name == "main" && matches!(it.kind, DeclKind::Fn(_)))
             .unwrap();
         let built = build_for(&app, &[main], &|_, _| true).unwrap();
-        built
-            .asks()
-            .into_iter()
-            .map(|a| a.name)
-            .collect::<Vec<_>>()
+        built.asks().into_iter().map(|a| a.name).collect::<Vec<_>>()
     };
 
     let without = check_asks("fn main() { log(\"hi\") }");
@@ -283,11 +278,11 @@ use json
 
 type Item { name: text, count: int }
 
-worker fn mutate_copy(item: Item) -> Item {
-  item.name = "changed"
-  item.count += 1
-  return item
+worker fn update_copy(item: Item) -> Item {
+  Item { ..item, name: "changed", count: item.count + 1 }
 }
+
+worker fn echo_item(item: Item) -> Item { item }
 
 worker fn parse_items(raw: text) -> [Item]! {
   json.decode(raw)
@@ -297,16 +292,17 @@ worker fn double_ok(n: int) -> int! { n * 2 }
 
 test "record copy isolation and inequality" {
   let sent = Item { name: "orig", count: 1 }
-  let back = mutate_copy(sent)
+  let back = update_copy(sent)
+  let same_fields = echo_item(sent)
   check(sent.name == "orig" && sent.count == 1)
   check(back.name == "changed" && back.count == 2)
-  check(back != sent)
-  back.name = "again"
-  check(sent.name == "orig")
+  check(back != sent && same_fields != sent)
+  same_fields.name = "again"
+  check(sent.name == "orig" && same_fields.name == "again")
 }
 
 test "json decode in worker" {
-  let raw = "[{\"name\":\"a\",\"count\":3},{\"name\":\"b\",\"count\":7}]"
+  let raw = "[\{\"name\":\"a\",\"count\":3},\{\"name\":\"b\",\"count\":7}]"
   let items = parse_items(raw) else fail
   check(items.len == 2 && items[0].name == "a" && items[1].count == 7)
 }
@@ -342,18 +338,18 @@ worker fn spin() -> int! {
 }
 
 test "bug stops event" {
-  let _ = boom([1, 2]) else fail
-  check(false)
+  let a = boom([1, 2]) else fail
+  check(a < 0)
 }
 
 test "bug inside together cancels sibling" {
-  let _, _ = together(boom([1]), spin()) else fail
-  check(false)
+  let a, b = together(boom([1]), spin()) else fail
+  check(a + b < 0)
 }
 
 test "infinite loop hits time limit" {
-  let _ = spin() else fail
-  check(false)
+  let a = spin() else fail
+  check(a < 0)
 }
 "#;
     let results = run_tests(code, &[]);

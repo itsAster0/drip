@@ -1028,8 +1028,7 @@ impl Hears for TestWorkerLog {
         } else if effect == self.ends
             && let Some((name, began)) = self.spans.ended(1)
         {
-            self.lines
-                .push(TestWorkerLine::Took(name, began.elapsed()));
+            self.lines.push(TestWorkerLine::Took(name, began.elapsed()));
         }
     }
 }

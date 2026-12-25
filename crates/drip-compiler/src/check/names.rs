@@ -1643,13 +1643,14 @@ impl<'a> Checker<'a> {
                     );
                 }
                 if it.kind == tree::FnKind::Worker {
-                    if let Some(within) = &it.within {
+                    if self.decls[id].scope.is_some() {
+                        let span = it.within.as_ref().map_or(it.name.span, |w| w.span);
                         self.decls[id].scope = None;
                         self.error(
                             "E060",
-                            within.span,
+                            span,
                             "A `worker fn` runs on its own thread and can't belong to a scope",
-                            "leave out `in ..` and pass the values it needs as inputs",
+                            "move it outside the scope and pass the values it needs as inputs",
                         );
                     }
                     let uncopyable = |c: &Self, ty: &Type| match ty {

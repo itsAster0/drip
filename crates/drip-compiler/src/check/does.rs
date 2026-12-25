@@ -25,9 +25,11 @@ pub(crate) enum Act {
     Undo,
     /// Tells a plugin something, and waits for nothing.
     Tell,
+    /// Opens, closes or forgets a scope, or navigates with `back()`.
+    Scope,
 }
 
-const ACTS: [Act; 7] = [
+const ACTS: [Act; 8] = [
     Act::Pause,
     Act::Wait,
     Act::Change,
@@ -35,6 +37,7 @@ const ACTS: [Act; 7] = [
     Act::Save,
     Act::Undo,
     Act::Tell,
+    Act::Scope,
 ];
 
 /// Where something happens, which decides what is allowed.
@@ -91,9 +94,11 @@ impl Place {
     fn forbids(self, act: Act) -> bool {
         match (self, act) {
             (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait | Act::Undo) => false,
+            (Place::Worker, act) => matches!(act, Act::Pause | Act::Read | Act::Tell | Act::Scope),
+            (_, Act::Scope) => false,
             (Place::OnChange, act) => act == Act::Change,
             (Place::Let | Place::Turn | Place::Rule, Act::Read) => true,
-            (Place::Build | Place::Theme | Place::Word | Place::Worker, Act::Read) => true,
+            (Place::Build | Place::Theme | Place::Word, Act::Read) => true,
             (_, act) => matches!(act, Act::Pause | Act::Change | Act::Tell),
         }
     }
@@ -666,6 +671,7 @@ impl<'t> Scan<'_, '_, 't> {
                 }
                 self.covered.pop();
                 self.step(Some(Act::Change), None, span, place);
+                self.step(Some(Act::Scope), None, span, place);
             }
             Target::Answer => {
                 // The call that is answered doesn't happen here.
@@ -689,6 +695,7 @@ impl<'t> Scan<'_, '_, 't> {
             Target::Back => {
                 self.values(call, place);
                 self.step(Some(Act::Change), None, span, place);
+                self.step(Some(Act::Scope), None, span, place);
             }
         }
         self.calls.pop();
@@ -1072,6 +1079,7 @@ impl Checker<'_> {
                 (Act::Pause | Act::Wait, _) => "may pause",
                 (Act::Change, Some(_)) => "changes state",
                 (Act::Change, None) => "is state that changes here",
+                (Act::Scope, _) => "changes a scope or screen",
                 (Act::Tell, _) => "tells a plugin something",
                 _ if to.is_some() => "uses state",
                 _ => "is state",
@@ -1130,6 +1138,12 @@ impl Checker<'_> {
                     format!("`{name}` pauses here, at `{}`", step.name)
                 }
                 (Act::Change, true) => format!("`{name}` changes state here, at `{}`", step.name),
+                (Act::Scope, true) => {
+                    format!(
+                        "`{name}` changes a scope or screen here, at `{}`",
+                        step.name
+                    )
+                }
                 (Act::Tell, true) => {
                     format!("`{name}` tells a plugin something here, at `{}`", step.name)
                 }

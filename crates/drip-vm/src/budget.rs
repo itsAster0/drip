@@ -131,22 +131,53 @@ mod tests {
             sources: vec![],
             groups: vec![],
             was: vec![],
-            ints: vec![1, 50],
+            ints: vec![],
             nums: vec![],
             texts: vec![],
             funcs: vec![Func {
                 inputs: 1,
+                lent: vec![false],
                 results: vec![],
                 inside: false,
-                regs: vec![0, 0, 0, 0],
+                pauses: true,
+                sets: false,
+                regs: vec![0, 0, 0],
                 code: vec![
-                    Ins { op: Op::Int, a: 1, b: 0, c: 0, k: 0 }, // r1 = 1
-                    Ins { op: Op::Int, a: 2, b: 0, c: 0, k: 1 }, // r2 = 50
-                    Ins { op: Op::AddI, a: 0, b: 0, c: 1, k: 0 }, // r0 += 1
-                    Ins { op: Op::LtI, a: 3, b: 0, c: 2, k: 0 }, // r3 = r0 < 50
-                    Ins { op: Op::JumpIf, a: 3, b: 0, c: 0, k: -2 }, // loop while r0 < 50
-                    Ins { op: Op::Ask, a: 0, b: 0, c: 0, k: 0 },
-                    Ins { op: Op::Give, a: 0, b: 0, c: 0, k: 0 },
+                    Ins {
+                        op: Op::Int,
+                        a: 1,
+                        b: 0,
+                        c: 0,
+                        k: 50,
+                    }, // r1 = 50
+                    Ins {
+                        op: Op::Loop,
+                        a: 0,
+                        b: 1,
+                        c: 0,
+                        k: 1,
+                    }, // r0 += 1; if r0 < r1 jump 1
+                    Ins {
+                        op: Op::Move,
+                        a: 2,
+                        b: 0,
+                        c: 0,
+                        k: 0,
+                    }, // r2 = r0
+                    Ins {
+                        op: Op::Ask,
+                        a: 1,
+                        b: 0,
+                        c: 0,
+                        k: 0,
+                    }, // ask worker.gave(r2)
+                    Ins {
+                        op: Op::Ret,
+                        a: 0,
+                        b: 0,
+                        c: 0,
+                        k: 0,
+                    },
                 ],
             }],
         })
