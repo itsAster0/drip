@@ -1557,7 +1557,7 @@ fn random_programs() {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
-        (seed >> 20) as usize % n
+        ((seed >> 20) % n as u64) as usize
     };
     let mut good = 0;
     let programs = if cfg!(miri) { 12 } else { 5_000 };
