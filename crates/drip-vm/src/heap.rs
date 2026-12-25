@@ -155,6 +155,8 @@ struct Budget {
     always: Option<usize>,
     /// What was still in use after a cleanup that nothing interrupted, or 0 if the last one was in pieces.
     in_use: usize,
+    /// A scope closed while cleanup was running, so another cycle begins right after this one.
+    again: bool,
     event: Rc<Space>,
     lasts: Rc<Space>,
     /// The arena or the places for an event ran out. What didn't fit was made to last.
@@ -657,6 +659,7 @@ impl Heap {
             piece: 0,
             always: None,
             in_use: 0,
+            again: false,
             event: Rc::new(Space::Event(Arena::new(event))),
             lasts: Rc::new(Space::Lasts(Pool::new())),
             full: false,
@@ -1665,6 +1668,18 @@ impl Heap {
         self.budget.held >= self.budget.next || self.budget.full
     }
 
+    /// A scope that held memory just closed, so cleanup starts at once in pieces instead of waiting for more allocations.
+    pub fn start_clean(&mut self) {
+        if self.budget.held <= self.budget.modules {
+            return;
+        }
+        if self.phase == Phase::Idle {
+            self.budget.next = 0;
+        } else {
+            self.budget.again = true;
+        }
+    }
+
     /// Cleans up all the time, with a piece of this much work at every chance. Or, as usual, only when it's due.
     pub fn always(&mut self, work: Option<usize>) {
         self.budget.always = work;
@@ -1692,6 +1707,15 @@ impl Heap {
             assert!(self.phase != Phase::Idle || places.words.iter().all(clean));
         }
         held.saturating_sub(self.budget.modules)
+    }
+
+    #[cfg(test)]
+    pub fn live_rows(&self, record: usize) -> usize {
+        self.marks.rows[record]
+            .words
+            .iter()
+            .map(|w| w.used.count_ones() as usize)
+            .sum()
     }
 
     #[cfg(test)]
@@ -1791,17 +1815,25 @@ impl Heap {
     /// What is kept are good values, and all that is still used.
     pub unsafe fn clean_between(&mut self, kept: Kept, work: usize) -> bool {
         self.try_again();
+        let mut restarted = false;
         // SAFETY: the caller promises the same, and there are no roots.
         let done = unsafe {
             self.empty_arena(std::iter::empty()).and_then(|()| {
                 if self.phase == Phase::Idle && self.budget.held < self.budget.next {
                     return Ok(());
                 }
-                self.piece(std::iter::empty(), kept, Some(work))
+                let again = self.budget.again;
+                self.piece(std::iter::empty(), kept, Some(work))?;
+                // A cycle ended while a closed scope waited for a follow-up cycle.
+                restarted = self.phase == Phase::Idle
+                    && again
+                    && !self.budget.again
+                    && self.budget.next == 0;
+                Ok(())
             })
         };
         done.expect("nothing had to move");
-        self.phase != Phase::Idle
+        self.phase != Phase::Idle || restarted
     }
 
     /// Moves what the roots lead to out of the arena, and starts it again.
@@ -1893,7 +1925,11 @@ impl Heap {
         self.sweep(&mut work);
         if self.phase == Phase::Idle {
             self.budget.in_use = 0;
-            self.budget.plan_next();
+            if std::mem::take(&mut self.budget.again) && self.budget.held > self.budget.modules {
+                self.budget.next = 0;
+            } else {
+                self.budget.plan_next();
+            }
         } else {
             self.budget.plan_piece();
         }

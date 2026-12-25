@@ -157,6 +157,18 @@ about one field to read:
 Marking takes most of the time, and then freeing texts. A table at a time is slower only for long chains of records, which
 have to be found one by one. The program is [examples/cleanup.rs](../crates/drip-vm/examples/cleanup.rs).
 
+- **Closing a scope starts cleanup at once**, in pieces, when the closed scope held a text, list, map or record (or dropped a
+  key with one). If a cleanup is already running, one more cycle begins right after it. A scope that held only plain numbers
+  starts none, and a record kept outside the scope stays alive as [live.md](live.md) allows.
+
+20 open/close switches of a 10,000-record account (8 fields, 3 texts each; 15 alternating rounds on a cloud machine):
+
+| Case | Before | After |
+|---|---|---|
+| With idle cleanup between switches | 30.10 MB peak, 108.6 ms | 3.16 MB peak, 90.8 ms |
+| Without idle cleanup (pieces during runs) | 30.50 MB peak, 97.3 ms | 2.71 MB peak, 81.5 ms |
+| Accounts for each scope | tried (`cfcaa91`), cost +9% tap, +10% sort, +53% `call_in`, ~1,500 lines | not taken |
+
 The speed trials had no cleanup at all. This is why step 1 of the plan measures with it.
 
 ## Pausing and swapping
