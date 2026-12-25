@@ -269,6 +269,9 @@ closes.
 - Hidden text is never kept by the renderer, never read out and never in a log. The keyboard learns nothing from it, nor from one with bit 2.
 - **Hiding is a bit and not a kind**, so a button that shows the password loses neither a letter nor the cursor, and a PIN has the keyboard with numbers.
 - "Next" goes to the next field without asking the engine. All others send `submit`.
+- **A word that is being composed** stays so when the engine changes it, and the keyboard goes on with it. When the engine takes it away, the keyboard
+  is told to begin anew, or some would bring all of it back with the next letter. That can cut off a letter on its way, so within 200 ms of the last one
+  it isn't told.
 - When a field for a password that someone has typed in leaves the screen, the renderer tells the phone that signing in is over. A password manager can
   offer to keep it then.
 

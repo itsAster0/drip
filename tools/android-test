@@ -9,7 +9,9 @@ for apk in demo test; do $adb install -r "out/$apk.apk" > /dev/null; done
 $adb shell cmd package compile -m speed -f drip.demo > /dev/null
 # Android checks each call through JNI, which is slower and finds mistakes. Afterwards it's as it was.
 old=$($adb shell getprop debug.checkjni)
-trap '$adb shell "setprop debug.checkjni \"$old\""' EXIT
+# Some tests type with a keyboard of their own.
+keyboard=$($adb shell settings get secure default_input_method)
+trap '$adb shell "setprop debug.checkjni \"$old\"; ime set $keyboard" > /dev/null' EXIT
 $adb shell setprop debug.checkjni 1
 # Some tests answer Android's own questions, so the app begins without what it got the last time.
 for name in CAMERA POST_NOTIFICATIONS; do

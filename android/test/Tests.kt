@@ -50,6 +50,31 @@ private fun words(view: android.view.View): List<String> = when (view) {
     else -> emptyList()
 }
 
+/** A new field with the focus. An engine answers so many milliseconds later with what [script] makes of the text. */
+private fun World.composes(node: Int, late: Long, script: (String) -> String): EditText {
+    val clock = java.util.Timer(true)
+    answer = { event ->
+        if (event.startsWith("typed $node ")) {
+            val (run, text) = event.removePrefix("typed $node ").split(" ", limit = 2)
+            val block = Writer.block().input(node, run.toInt(), script(text), "hint", black, Ink.NONE).take()
+            clock.schedule(object : java.util.TimerTask() {
+                override fun run() = onEngine { renderer.present(block) }
+            }, late)
+        }
+    }
+    show { field(node, 300 + 200 * (node % 5)).focus(node) }
+    heard("focus $node 1")
+    SystemClock.sleep(300)
+    return find(node) as EditText
+}
+
+/** Waits for the text, and looks whether it stays and the cursor is behind it. */
+private fun World.holds(field: EditText, text: String) {
+    try { until("\"$text\"", 3) { field.text.toString() == text } } catch (late: Wrong) { }
+    SystemClock.sleep(300)
+    same("$text ${text.length}", main { "${field.text} ${field.selectionStart}" }, "the field after $events")
+}
+
 val tests: List<Pair<String, World.() -> Unit>> = listOf(
     "places are those of the engine, also inside each other" to {
         show {
@@ -344,6 +369,81 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         type("d")
         heard("typed 1 4 ABCd")
         same(4, events.count { it.startsWith("typed") })
+    },
+
+    "a word that is composed keeps its letters while a slow engine answers" to {
+        composing {
+            val field = composes(1, 70) { it }
+            for (letter in "かんじ") press(field, "letter", "$letter")
+            press(field, "word", "漢字")
+            for (letter in "です") press(field, "letter", "$letter")
+            press(field, "finish")
+            press(field, "word", "。")
+            holds(field, "漢字です。")
+            press(field, "delete")
+            press(field, "letter", "か")
+            holds(field, "漢字ですか")
+        }
+    },
+
+    "a script that changes a word while it is composed loses and doubles nothing" to {
+        composing {
+            for ((node, late, pause) in listOf(Triple(1, 0L, 150L), Triple(2, 70L, 20L))) {
+                val field = composes(node, late) { it.uppercase() }
+                for (word in listOf("hello ", "you")) {
+                    for (letter in word) {
+                        press(field, "letter", "$letter")
+                        SystemClock.sleep(pause)
+                    }
+                    press(field, "finish")
+                }
+                holds(field, "HELLO YOU")
+                show { focus(0) }
+            }
+        }
+    },
+
+    "a script that keeps four letters keeps the first four of a word that is composed" to {
+        composing {
+            for ((node, late, pause) in listOf(Triple(1, 0L, 150L), Triple(2, 70L, 20L))) {
+                val field = composes(node, late) { it.take(4) }
+                for (letter in "hello") {
+                    press(field, "letter", "$letter")
+                    SystemClock.sleep(pause)
+                }
+                holds(field, "hell")
+                press(field, "finish")
+                press(field, "delete")
+                holds(field, "hel")
+                show { focus(0) }
+            }
+        }
+    },
+
+    "a field that is emptied after a word stays empty, and the next word is a new one" to {
+        composing {
+            val field = composes(1, 0) { it }
+            for (letter in "hello") press(field, "letter", "$letter")
+            holds(field, "hello")
+            // As after a tap on "send".
+            show { input(1, 5, "", "hint", black, Ink.NONE) }
+            holds(field, "")
+            for (letter in "you") press(field, "letter", "$letter")
+            holds(field, "you")
+        }
+    },
+
+    "a field that is emptied while somebody types loses no letter that is on its way" to {
+        composing {
+            for (node in 1..2) {
+                val field = composes(node, 0) { if (it == "hello") "" else it }
+                press(field, "Listen")
+                press(field, "type", "helloyou")
+                SystemClock.sleep(400)
+                holds(field, "you")
+                show { focus(0) }
+            }
+        }
     },
 
     "an engine that always answers late loses no letter" to {
