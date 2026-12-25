@@ -13,8 +13,14 @@ use drip_release::Plugin;
 use std::collections::HashMap;
 use std::path::Path;
 
-/// The targets that can be built, each with the folder that Android looks for its library in. An app that lists none gets these.
-const BUILT: [(&str, &str); 2] = [("android-arm64", "arm64-v8a"), ("android-x86", "x86_64")];
+/// The targets that can be built, each with the folder that Android looks for its library in.
+const BUILT: [(&str, &str); 3] = [
+    ("android-arm64", "arm64-v8a"),
+    ("android-x86", "x86_64"),
+    ("android-arm32", "armeabi-v7a"),
+];
+/// Those of an app that lists none. Old phones make every download larger, or need an APK of their own, so an app asks for them.
+const USUAL: [&str; 2] = ["android-arm64", "android-x86"];
 
 /// The target whose library is in this folder of an APK.
 pub fn of_folder(name: &str) -> Option<&'static str> {
@@ -34,7 +40,7 @@ fn target(name: &str) -> Result<&'static str, String> {
     }
 }
 
-/// The targets that the app lists, or else all.
+/// The targets that the app lists, or else the usual ones.
 fn wanted(app: &App) -> Result<Vec<&'static str>, Vec<String>> {
     let mut all = vec![];
     let mut errors = vec![];
@@ -49,7 +55,7 @@ fn wanted(app: &App) -> Result<Vec<&'static str>, Vec<String>> {
         }
     }
     if app.targets.is_empty() {
-        all.extend(BUILT.map(|it| it.0));
+        all.extend(USUAL);
     }
     if errors.is_empty() {
         Ok(all)

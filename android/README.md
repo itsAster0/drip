@@ -76,8 +76,8 @@ leaves the app without a screen and without anything that runs. `Phone.failed` h
 
 | Command | Does |
 |---|---|
-| `tools/android-library`, `tools/android-library android-x86` | Builds the library for ARM phones and for the emulator, or only for this [target](../docs/spec.md#targets). Needs Rust with both targets, and the NDK |
-| `tools/apk`, `tools/apk release` | Builds the library, the demo and the tests, or the small demo. `--target android-x86` at the end builds the library only for that. Needs `kotlinc`, a JDK and the Android SDK in `ANDROID_HOME` |
+| `tools/android-library`, `tools/android-library android-x86` | Builds the library for ARM phones and for the emulator, or only for this [target](../docs/spec.md#targets), such as `android-arm32`. Needs Rust with the targets, and the NDK |
+| `tools/apk`, `tools/apk release` | Builds the library, the demo and the tests, or the small demo. `--target android-x86` at the end builds the library only for that, and `--target all` also for old phones with 32 bits. Needs `kotlinc`, a JDK and the Android SDK in `ANDROID_HOME` |
 | `tools/emulator` | Starts the emulator on a cloud machine |
 | `tools/android-test`, `tools/android-test scroll` | Runs the tests, or those with that in their name. It first takes back that the demo may use the camera |
 | `tools/android-update` | Updates the demo from a folder on this machine, stops it in the middle, and sends it two bad releases. Run `tools/apk` before |

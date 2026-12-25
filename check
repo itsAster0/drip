@@ -4,6 +4,9 @@ set -eu
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --quiet -- -D warnings
 cargo test --workspace --quiet
+# The library also has to build for an old phone, where a size has 32 bits.
+rustup target add armv7-linux-androideabi 2> /dev/null
+cargo check -p drip-android --quiet --target armv7-linux-androideabi
 # Nothing from outside in the phone's library.
 if cargo tree -p drip-vm -p drip-engine -p drip-android -e normal --prefix none | grep -v -e '^drip-' -e '^$'; then echo "The phone's library uses a crate from outside"; exit 1; fi
 # Only the command measures what runs take.
