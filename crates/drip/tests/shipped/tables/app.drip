@@ -42,6 +42,14 @@ screen Main() {
     courses.List([courses.is(.Open(true))], by: .Name, empty: "Nothing yet") { it => text(it.name) }
   }
 }
+// The list of a page under another one, and a search with a list for each text.
+state search = ""
+screen Search() {
+  column(width: .fill, height: .fill) {
+    text("for {search}")
+    courses.List([courses.holds(.Name(search))], by: .Name, empty: "None") { it => text(it.name) }
+  }
+}
 fn main() { go(Main()) }
 
 // Why this can't be written.
@@ -261,4 +269,46 @@ test "a list shows what was written" {
   check(shows("Another name") && !shows("Added"))
   press("Drop")
   check(shows("Nothing yet") && !shows("Another name"))
+}
+
+test "a page that comes back has its rows after many searches" {
+  answer(Table.write, table_pretend.write)
+  answer(Table.read, table_pretend.read)
+  answer(Table.rows, table_pretend.rows)
+  var all: [table.Change] = []
+  for n in 0..300 { all.push(courses.put(numbered(n))) }
+  table.write(all) else fail
+  go(Main())
+  check(shows("Course 10001"))
+  go(Search())
+  // So many that nothing of an earlier list stays.
+  for n in 0..60 {
+    event { search = "Course {10100 + n}" }
+    check(shows("for Course {10100 + n}") && shows("Course {10100 + n}"))
+  }
+  // Written while another page is above it.
+  event { add(Course { ..numbered(1), name: "Course 10001 is new" }) }
+  back()
+  check(shows("Course 10000") && shows("Course 10001 is new") && shows("Course 10005"))
+  event { table.write([courses.remove(CourseId(0))]) else { return } }
+  check(!shows("Course 10000") && shows("Course 10001 is new"))
+}
+
+test "a search that comes back after many others shows what was written" {
+  answer(Table.write, table_pretend.write)
+  answer(Table.read, table_pretend.read)
+  answer(Table.rows, table_pretend.rows)
+  var all: [table.Change] = []
+  for n in 0..300 { all.push(courses.put(numbered(n))) }
+  table.write(all) else fail
+  open(Search())
+  check(shows("Course 10001"))
+  // So many that nothing of an earlier list stays.
+  for n in 0..60 {
+    event { search = "Course {10100 + n}" }
+    check(shows("for Course {10100 + n}") && shows("Course {10100 + n}"))
+  }
+  event { add(Course { ..numbered(1), name: "Course 10001 is new" }) }
+  event { search = "" }
+  check(shows("Course 10000") && shows("Course 10001 is new") && shows("Course 10005"))
 }

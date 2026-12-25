@@ -59,14 +59,11 @@ pub type Change { plan: Plan, does: Does }
 // Rows come in blocks, because one question to the phone for each row is too slow for a finger that flings.
 let rows_in_block = 50
 type Told {
-  plan: Plan
-  /// As `asking` writes them
+  /// By what `asking` writes. The keys of a list are in its source, so they go when the engine lets go of that. Its entry here goes a little later.
   lists: [text: Listed] = [:]
 }
 type Listed {
-  /// The keys as texts, in the order of the list
-  keys: [text] = []
-  /// Which blocks were read
+  /// Which blocks were read and aren't old
   blocks: [int: bool] = [:]
 }
 /// A key, and the block that its row comes with
@@ -102,20 +99,42 @@ fn is_old(plan: Plan, steps: [Does]) {
     // A row that comes, goes or moves gives other spots, and those say which blocks are old. So this is only about a row that stays.
     spots_of(asked).expire()
     // With many changes, looking for each one takes longer than reading.
-    if changed.len > 20 {
+    if changed.len > 20 || is_gone(asked) {
       blocks_are_old(asked, list, 0)
-    } else if changed.len > 0 {
-      for key, at in list.keys {
-        if changed.has(key) { block_of(asked, div(at, rows_in_block)).expire() }
+    } else {
+      for key in changed {
+        if let spot = spots_of(asked).value.find(key) { block_of(asked, spot.block).expire() }
       }
     }
   }
 }
 fn blocks_are_old(asked: text, list: Listed, from: int) {
+  var left: [int: bool] = [:]
   for block, yes in list.blocks {
-    if block >= from { block_of(asked, block).expire() }
+    if block >= from { block_of(asked, block).expire() } else { left[block] = true }
+  }
+  // One that is read again comes back.
+  list.blocks = left
+}
+// Whether the engine let go of the keys. It keeps those of the lists that a page shows, also one under another, and some of the last others.
+fn is_gone(asked: text) -> bool { spots_of(asked).updated == nil }
+
+// Each search is a list of its own, so somebody who types leaves many behind. One comes and at most two go, those that were looked at longest ago
+// first, so there are never many more than the engine keeps. Its blocks can still be there, and nobody would tell them of a `write`.
+fn forget_gone(own: Told, but: text) {
+  for _ in 0..2 {
+    var first = but
+    for asked, list in own.lists {
+      first = asked
+      break
+    }
+    if first == but { return }
+    let list = own.lists[first] else { return }
+    own.lists.remove(first)
+    if is_gone(first) { blocks_are_old(first, list, 0) } else { own.lists[first] = list }
   }
 }
+
 fn key_place(plan: Plan) -> int {
   for it, at in plan.columns { if it.name == plan.key { return at } }
   return 0
@@ -137,16 +156,16 @@ fn fetch_spots(asked: text) -> [Spot]! {
   let plan = all.plan
   let rows = read(plan, [plan.key], all.where, all.by, all.down, 0) else fail
   let keys = rows.map(it => key_text(it[0]))
-  if told[plan.name] == nil { told[plan.name] = Told { plan } }
+  if told[plan.name] == nil { told[plan.name] = Told { } }
   let own = told[plan.name] else { return [] }
-  let list = own.lists[asked] ?? Listed { }
   // What stands somewhere else now comes with another block.
+  let old = spots_of(asked).value
   var same = 0
-  while same < keys.len && same < list.keys.len && keys[same] == list.keys[same] { same += 1 }
-  let is_other = same < keys.len || same < list.keys.len
-  list.keys = keys
+  while same < keys.len && same < old.len && keys[same] == old[same].id { same += 1 }
+  let list = own.lists[asked] ?? Listed { }
   own.lists[asked] = list
-  if is_other { blocks_are_old(asked, list, div(same, rows_in_block)) }
+  if same < keys.len || same < old.len { blocks_are_old(asked, list, div(same, rows_in_block)) }
+  forget_gone(own, asked)
   var spots: [Spot] = []
   for id, at in keys { spots.push(Spot { id, block: div(at, rows_in_block) }) }
   return spots
@@ -155,13 +174,17 @@ fn fetch_spots(asked: text) -> [Spot]! {
 fn fetch_block(asked: text, block: int) -> [Row]! {
   let all: Asking = json.decode(asked) else fail
   let plan = all.plan
-  let own = told[plan.name] else { return [] }
-  let list = own.lists[asked] else { return [] }
+  // Reads the keys when they are old or gone.
+  let spots = spots_of(asked).get() else fail
   let from = block * rows_in_block
-  if block < 0 || from >= list.keys.len { return [] }
+  if block < 0 || from >= spots.len { return [] }
+  if told[plan.name] == nil { told[plan.name] = Told { } }
+  let own = told[plan.name] else { return [] }
+  let list = own.lists[asked] ?? Listed { }
   list.blocks[block] = true
-  let keys = list.keys.slice(from, min(from + rows_in_block, list.keys.len))
-  let rows = Table.rows(plan, keys.map(it => key_cell(plan, it))) else fail
+  own.lists[asked] = list
+  let keys = spots.slice(from, min(from + rows_in_block, spots.len))
+  let rows = Table.rows(plan, keys.map(it => key_cell(plan, it.id))) else fail
   let place = key_place(plan)
   return rows.map(it => Row { id: key_text(it[place]), cells: it })
 }
@@ -507,4 +530,51 @@ fn case_name(name: text) -> text { name.split("_").map(capital).join("") }
 fn capital(word: text) -> text {
   let first = word.codes().get(0) ?? 0
   return if first >= 97 && first <= 122 { "{character(first - 32)}{word.slice(1, word.len)}" } else { word }
+}
+
+// Answers of the phone: twenty rows for any search.
+fn twenty(plan: Plan, ask: Ask) -> [[Cell]]! {
+  var rows: [[Cell]] = []
+  for n in 0..20 { rows.push([.Whole(n)]) }
+  return rows
+}
+fn their_rows(plan: Plan, keys: [Cell]) -> [[Cell]]! { keys.map(it => [it]) }
+
+let tried = Plan { name: "Tried", key: "id", columns: [Column { name: "id", kind: .Whole, first: nil }] }
+fn searched(word: text) -> text {
+  asking(tried, [If { column: "id", how: .Holds, value: .Words(word) }], "id", false)
+}
+fn lists_held() -> int { if let own = told["Tried"] { own.lists.len } else { 0 } }
+
+test "two hundred searches don't stay in memory" {
+  answer(Table.read, twenty)
+  for n in 0..200 {
+    let spots = spots_of(searched("{n}")).get() else fail
+    check(spots.len == 20)
+  }
+  check(lists_held() <= 40)
+}
+
+// The engine lets go of what was used longest ago, so the keys of a list can go before its rows.
+test "rows without their keys hear of a write" {
+  answer(Table.read, twenty)
+  answer(Table.rows, their_rows)
+  answer(Table.write, nil)
+  let first = searched("first")
+  for others_are_lists in [true, false] {
+    let rows = block_of(first, 0).get() else fail
+    check(rows.len == 20 && !block_of(first, 0).is_old)
+    for n in 0..60 {
+      if others_are_lists {
+        let spots = spots_of(searched("{n}")).get() else fail
+      } else {
+        let none = block_of(searched("other"), 100 + n).get() else fail
+      }
+      // Between two events the engine lets go of some.
+      event { check(block_of(first, 0).value.len == 20) }
+    }
+    check(is_gone(first))
+    write([Change { plan: tried, does: .Put([.Whole(3)]) }]) else fail
+    check(block_of(first, 0).is_old)
+  }
 }
