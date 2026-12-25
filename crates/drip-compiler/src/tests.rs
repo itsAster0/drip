@@ -142,7 +142,7 @@ fn changed(source: &str, random: &mut Random) -> String {
                     "use", "pub", "single", "type", "enum", "key", "private", "new", "state",
                     "saved", "source", "fresh", "keep", "scope", "on", "undo", "screen", "view",
                     "look", "theme", "behavior", "rule", "effect", "needs", "has", "word", "test",
-                    "together", "answer", "with", "from", "was", "worker", "_",
+                    "together", "answer", "with", "from", "was", "worker", "value", "_",
                 ];
                 if !fixed.contains(&name) {
                     out += &"_longer".repeat(random.below(3));

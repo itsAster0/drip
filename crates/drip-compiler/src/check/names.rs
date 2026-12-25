@@ -1777,6 +1777,7 @@ impl<'a> Checker<'a> {
                     generics: self.generics(id),
                     fields: inputs,
                     key,
+                    is_value: it.is_value,
                     rules: self.rules.get(&id).cloned(),
                     defaults: self.given.get(&id).cloned().unwrap_or_default(),
                 }

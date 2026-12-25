@@ -23,7 +23,11 @@ module.exports = grammar({
     ),
 
     // `pub fn`, `on Push`, `saved source`, `test "it opens"`
-    _marked: $ => prec.right(3, seq(alias(choice(...BEFORE), $.keyword), $._after)),
+    _marked: $ => prec.right(3, choice(
+      seq(alias(choice(...BEFORE), $.keyword), $._after),
+      // Everywhere else it's a usual name.
+      seq(alias('value', $.keyword), alias('type', $.keyword), $.type_name),
+    )),
     _after: $ => prec.right(3, choice(
       $._marked, $.function, $.declaration, $.call, $.name, $.type_name, $.text, alias(choice('for', 'let'), $.keyword),
     )),
@@ -49,7 +53,7 @@ module.exports = grammar({
     number: _ => /[0-9]+(\.[0-9]+)?/,
     color: _ => /#[0-9A-Fa-f]{6}/,
     type_name: _ => /[A-Z][A-Za-z0-9_]*/,
-    name: $ => prec.right(1, choice($._word, ...DECLARES, ...BEFORE)),
+    name: $ => prec.right(1, choice($._word, ...DECLARES, ...BEFORE, 'value')),
     _word: _ => /[a-z_][A-Za-z0-9_]*/,
     operator: _ => choice(
       '=>', '->', '==', '!=', '<=', '>=', '&&', '||', '??', '..', '+=', '-=', '*=', '/=',

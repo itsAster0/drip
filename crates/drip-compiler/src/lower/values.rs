@@ -838,6 +838,9 @@ impl<'t> Lower<'t> {
                 }
                 _ if self.types.is_image(*id) => Op::EqT,
                 DeclKind::Scope { .. } | DeclKind::Handle(_) => Op::EqI,
+                DeclKind::Record { is_value: true, .. } => {
+                    return self.same_function(l, left, right);
+                }
                 _ => Op::EqR,
             },
             _ => return self.same_function(l, left, right),

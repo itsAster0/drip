@@ -443,3 +443,32 @@ test "undo leaves what the server said since, and takes back the rest" {
   Clock.move(2s)
   check(one.attended == 12)
 }
+
+value type Place { x: num, y: num }
+type Bus { key id: int, at: Place }
+source busses: [Bus] = fetch_busses()
+source places: [Place] = fetch_places()
+state bus_at = Place { x: 0, y: 0 }
+state moved = 0
+fn fetch_busses() -> [Bus]! { [Bus { id: 1, at: Place { ..bus_at } }] }
+fn fetch_places() -> [Place]! { [Place { ..bus_at }, Place { x: 9, y: 9 }] }
+on busses.changed { changes => moved += changes.len }
+
+test "a value type in an answer is new only when something in it is" {
+  let all = busses.get() else fail
+  let bus = all[0]
+  places.get() else fail
+  check(places.value.has(Place { x: 0, y: 0 }))
+  busses.refresh()
+  places.refresh()
+  Clock.move(1s)
+  check(moved == 0)
+  bus_at = Place { x: 1, y: 0 }
+  busses.refresh()
+  places.refresh()
+  Clock.move(1s)
+  check(moved == 1)
+  check(places.value.has(Place { x: 1, y: 0 }) && !places.value.has(Place { x: 0, y: 0 }))
+  check(busses.value[0] == bus)
+  check(bus.at == Place { x: 1, y: 0 })
+}

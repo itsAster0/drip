@@ -79,6 +79,17 @@ impl<'t> Lower<'t> {
                 self.need_same(of, &first, &second, deep);
                 self.answer(true);
             }
+            Type::Named(id, of) if matches!(self.app.decls[*id].kind, DeclKind::Record { .. }) => {
+                let row = self.types.row(*id, of);
+                self.report_type();
+                for (ty, places) in &row.fields {
+                    let types = self.slots(ty);
+                    let first = self.fields(a[0], places, &types);
+                    let second = self.fields(b[0], places, &types);
+                    self.need_same(ty, &first, &second, deep);
+                }
+                self.answer(true);
+            }
             Type::Named(id, of) => {
                 let cases = self.types.cases(*id, of);
                 let (first, second) = (self.case_of(a, &cases), self.case_of(b, &cases));

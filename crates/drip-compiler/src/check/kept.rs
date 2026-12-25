@@ -111,11 +111,11 @@ impl Checker<'_> {
                     let shown = self.show(ty);
                     let is_record = matches!(ty, Type::Named(rec_id, _) if matches!(self.decls[*rec_id].kind, DeclKind::Record { .. }));
                     let (why, fix) = if is_record {
-                        ("has no `key`", "write `key` before a field of its type")
+                        ("has no `key`", self.key_fix(ty, "a field of its type"))
                     } else {
                         (
                             "can't be one",
-                            "make it an `int`, a `text` or a record with a `key`",
+                            "make it an `int`, a `text` or a record with a `key`".to_string(),
                         )
                     };
                     self.error_in(
@@ -198,11 +198,11 @@ impl Checker<'_> {
                 let shown = self.show(ty);
                 let is_record = matches!(ty, Type::Named(id, _) if matches!(self.decls[*id].kind, DeclKind::Record { .. }));
                 let (why, fix) = if is_record {
-                    ("has no `key`", "write `key` before a field of its type")
+                    ("has no `key`", self.key_fix(ty, "a field of its type"))
                 } else {
                     (
                         "can't be one",
-                        "make it an `int`, a `text` or a record with a `key`",
+                        "make it an `int`, a `text` or a record with a `key`".to_string(),
                     )
                 };
                 self.error_in(

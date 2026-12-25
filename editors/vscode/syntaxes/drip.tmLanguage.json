@@ -102,7 +102,7 @@
           }
         },
         {
-          "match": "(?<!\\.)\\b((?:saved\\s+)?(?:type|enum|state|saved|source|scope|screen|view|theme|behavior|effect))\\s+([A-Za-z_]\\w*)",
+          "match": "(?<!\\.)\\b((?:saved\\s+|value\\s+(?=type\\b))?(?:type|enum|state|saved|source|scope|screen|view|theme|behavior|effect))\\s+([A-Za-z_]\\w*)",
           "captures": {
             "1": {
               "name": "storage.type.drip"

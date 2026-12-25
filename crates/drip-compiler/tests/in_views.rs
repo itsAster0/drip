@@ -517,6 +517,35 @@ fn start() { go(Home()) }
     phone.shows(&["init-2"]);
 }
 
+/// One that is made again is the same, also after a restart.
+#[test]
+fn saved_for_a_value_type_goes_by_what_is_inside() {
+    let app = r#"
+value type Span { from: int, to: int }
+saved to = 2
+view Box(span: Span) {
+  saved note = "new {span.to}" for span
+  text(note)
+  button("Save") { note = "mine" }
+}
+screen Home() {
+  button("Longer") { to += 1 }
+  Box(Span { from: 1, to })
+}
+fn start() { go(Home()) }
+"#;
+    let folder = Folder::new("in-views-for-value");
+    let mut phone = Phone::start(app, &folder, "start");
+    phone.shows(&["new 2"]);
+    phone.press("Save");
+    phone.shows(&["mine"]);
+    drop(phone);
+    let mut phone = Phone::start(app, &folder, "start");
+    phone.shows(&["mine"]);
+    phone.press("Longer");
+    phone.shows(&["new 3"]);
+}
+
 #[test]
 fn saved_for_refuses_record_without_key() {
     let bad = r#"

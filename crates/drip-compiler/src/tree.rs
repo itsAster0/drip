@@ -208,6 +208,8 @@ pub struct Type {
     /// `was Todo, old.Todo`: names from before, for `saved` in generic views filled with this type.
     pub was: Vec<Was>,
     pub kind: TypeKind,
+    /// `value` stands before `type`: two of them are equal when all in them is, and none ever changes.
+    pub is_value: bool,
     /// What each of its records keeps to.
     pub rules: Option<Box<Rules>>,
     /// Each gives the default of a field that has one, for what is made for the type. Nobody can call them by their names.

@@ -1119,3 +1119,52 @@ fn said(it: [int]) -> text {
   return said
 }
 fn main() -> [text] { [[1, 0, 2, 3], [1, 2, 2, 3], [1, 2, 3, 3]].map(it => said(it)) }
+
+// = ["true false true", "true true", "false false", "true", "[1, 3] [1, 2]", "1 true", "true false"]
+// Two of a `value type` are the same when all in them is.
+value type Point { x: num, y: num }
+enum Mark { None, At(Point), Named(text) }
+value type Path {
+  name: text
+  points: [Point]
+  by_name: [text: Point] = [:]
+  mark: Mark = .None
+  next: Path? = nil
+}
+type Pin { at: Point, note: text }
+fn point(x: num, y: num) -> Point { Point { x, y } }
+fn path(last: num) -> Path {
+  Path { name: "a", points: [point(1, 2), point(3, last)], by_name: ["b": point(0, last)], mark: .At(point(1, 1)) }
+}
+fn long(last: num) -> Path { Path { ..path(1), next: path(last) } }
+fn main() -> [text] {
+  let a = point(1, 2)
+  let b = Point { ..a, y: 3 }
+  let nan = a.x / 0 - a.x / 0
+  let odd = point(nan, 1)
+  let pins = [Pin { at: a, note: "a" }, Pin { at: a, note: "b" }]
+  pins[0].at = b
+  return [
+    "{a == point(1, 2)} {a == b} {a != b}"
+    "{path(4) == path(4)} {[a, b] == [point(1, 2), point(1, 3)]}"
+    "{path(4) == path(5)} {path(4) == Path { ..path(4), name: "c" }}"
+    "{long(7) == long(7) && long(7) != long(8) && long(7) != path(1)}"
+    "[1, {pins[0].at.y}] [1, {pins[1].at.y}]"
+    "{[b, a].count(it => it == a)} {[b, a].has(point(1, 2))}"
+    "{odd != odd} {pins[0] == Pin { ..pins[0] }}"
+  ]
+}
+
+// = ["Too short", "2 true"]
+// A `value type` with rules
+value type Span { from: int, to: int, rule to > from, "Too short" }
+fn span(from: int, to: int) -> text! {
+  let one = Span { from, to } else fail
+  let two = Span { ..one, to: to + 0 } else fail
+  return "{two.to} {one == two}"
+}
+fn said(from: int, to: int) -> text {
+  let all = span(from, to) else err { return err.message }
+  return all
+}
+fn main() -> [text] { [said(1, 1), said(1, 2)] }

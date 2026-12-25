@@ -417,6 +417,45 @@ fn an_update_adds_and_removes_fields() {
     }
 }
 
+/// What was saved stays when a type becomes a `value type`, and also the other way.
+#[test]
+fn a_type_becomes_a_value_type() {
+    let with = |word: &str| {
+        format!(
+            "\
+{word} Point {{ x: num, y: num }}
+type Pin {{ key id: int, at: Point }}
+saved home: Point? = nil
+saved pins: [Pin] = []
+fn set() {{ home = Point {{ x: 1, y: 2.5 }}  pins = [Pin {{ id: 1, at: home ?? Point {{ x: 0, y: 0 }} }}] }}
+fn shown() -> [Pin] {{ pins }}
+fn same() -> bool {{ if let it = home {{ it == pins[0].at && it == Point {{ x: 1, y: 2.5 }} }} else {{ false }} }}
+"
+        )
+    };
+    let disk = Disk::new();
+    let mut app = App::start(&with("type"), &disk);
+    app.does("set");
+    let shown = app.does("shown");
+    assert!(shown.contains("2.5"), "{shown}");
+    assert_eq!(app.does("same"), "false");
+    app.stop();
+    let value = with("value type");
+    let mut app = App::start(&value, &disk);
+    assert_eq!(
+        (app.does("shown"), &*app.does("same")),
+        (shown.clone(), "true")
+    );
+    app.update(&with("type"));
+    assert_eq!(
+        (app.does("shown"), &*app.does("same")),
+        (shown.clone(), "false")
+    );
+    app.update(&value);
+    assert_eq!((app.does("shown"), &*app.does("same")), (shown, "true"));
+    assert!(app.lost.is_empty());
+}
+
 /// The value is under its new name after one start, though nobody set it. So a later release needs the old name no more.
 #[test]
 fn a_new_name_takes_the_value_along() {

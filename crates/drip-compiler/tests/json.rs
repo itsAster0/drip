@@ -619,6 +619,26 @@ fn speed() {
     }
 }
 
+/// One that is read is the same as one that was made here.
+#[test]
+fn a_value_type_is_read_and_written() {
+    let text = r#"
+use json
+value type Point { x: num, y: num = 0 }
+value type Way { points: [Point], by_name: [text: Point] as "names" }
+fn main() -> text {
+  let from = "\{\"points\":[\{\"x\":1.5,\"y\":2},\{\"x\":3}],\"names\":\{\"a\":\{\"x\":1,\"y\":1}}}"
+  let way: Way = json.decode(from) else err { return err.message }
+  let same = Way { points: [Point { x: 1.5, y: 2 }, Point { x: 3 }], by_name: ["a": Point { x: 1, y: 1 }] }
+  return "{way == same} {way == Way { ..same, points: [] }} {json.encode(way.points)}"
+}
+"#;
+    assert_eq!(
+        with(text, gave),
+        r#"true false [{"x":1.5,"y":2},{"x":3,"y":0}]"#
+    );
+}
+
 /// A rule is looked at like a missing field, and a default counts only where the text has nothing.
 #[test]
 fn a_record_that_breaks_a_rule_is_a_mistake() {

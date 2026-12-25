@@ -116,19 +116,26 @@ fn a_plugin_needs_code_for_what_it_says() {
 
 #[test]
 fn a_native_view_needs_a_class() {
-    let map = "pub type Spot { name: text, at: [num] }\n\
+    views("views", "pub type");
+    // Native code gets one that never changes as any other.
+    views("value_views", "pub value type");
+}
+
+fn views(name: &str, word: &str) {
+    let map = " Spot { name: text, at: [num] }\n\
                pub view Map(place: text, moved: (Spot, int?) -> nil) {\n  \
                  phone(\"Map\", place: place, moved: moved, in: 2, close: () => { log(\"closed\") })\n}\n\
                pub view Compass() { phone(\"Compass\") }\n\
                pub view Sheet(open: bool, content: view) { phone(\"Sheet\", open: open) { content() } }\n\
                pub view Frame(content: view) { phone(\"Frame\") { content() } }\n";
     let main = "use maps\n\nscreen Home() { maps.Map(\"Vellore\") { spot, zoom => log(\"moved\") } }\n\nfn main() { open(Home()) }\n";
+    let map = format!("{word}{map}");
     let app = App::new(
-        "views",
+        name,
         &[
             ("app.drip", ""),
             ("main.drip", main),
-            ("plugins/maps/maps.drip", map),
+            ("plugins/maps/maps.drip", &map),
         ],
     );
     app.write(
