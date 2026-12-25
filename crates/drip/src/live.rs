@@ -2,7 +2,7 @@
 
 use drip_code::Checked;
 use drip_code::border::{APP, Cell, Interpreter, Value};
-use drip_code::needs::{TELL, heard, without_hosts};
+use drip_code::needs::{TELL, WORKER, heard, without_hosts};
 use drip_compiler::{ANSWERED, EVENT, GAVE, HAPPEN, OLDER, duration, quoted};
 use drip_engine::live::{End, Live, Out, Outside, Views, Watch, Why, WhyFetched, Word, take_older};
 use drip_engine::saved::{Pretend, Saved, ToyVault};
@@ -10,8 +10,10 @@ use drip_engine::timers::{Spans, Timers};
 use drip_engine::window::{
     Asked as Told, Came, Cost, Cut, Letters, Missed, PHONES, Part, Seen, Text, Want, Window,
 };
+use drip_vm::workers::{self, Call, Config, Done, Line, Workers};
 use drip_vm::{Failure, Limits, Vm, profile};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// What the stand-in of a plugin tells the test about a moment.
@@ -491,6 +493,59 @@ impl Jobs {
     }
 }
 
+/// The workers of an app that has some.
+struct Beside {
+    module: Arc<Checked>,
+    workers: Workers,
+    waits: BTreeSet<u64>,
+    came: HashMap<u64, Done>,
+    hears: mpsc::Receiver<Done>,
+}
+
+impl Beside {
+    fn new(module: Arc<Checked>, limits: Limits) -> Self {
+        let (tells, hears) = mpsc::channel();
+        // Nobody hears of what ends after the test.
+        let sink = Arc::new(move |done| _ = tells.send(done));
+        Self {
+            module,
+            workers: Workers::new(Config::new(limits), sink),
+            waits: BTreeSet::new(),
+            came: HashMap::new(),
+            hears,
+        }
+    }
+
+    fn start(&mut self, call: u64, start: &str, inputs: Vec<Value>) {
+        self.waits.insert(call);
+        self.workers.start(Call {
+            call,
+            version: 0,
+            module: self.module.clone(),
+            start: start.into(),
+            inputs,
+        });
+    }
+
+    fn cancel(&mut self, call: u64) {
+        if self.waits.remove(&call) {
+            self.workers.cancel(call);
+        }
+    }
+
+    /// The one that was asked first, also when another one is done before, so that a test always goes the same way.
+    fn next(&mut self) -> Option<Done> {
+        let first = self.waits.pop_first()?;
+        loop {
+            if let Some(done) = self.came.remove(&first) {
+                return Some(done);
+            }
+            let done = self.hears.recv().expect("each call that waits is told");
+            self.came.insert(done.call, done);
+        }
+    }
+}
+
 /// A bug in what gives a state its first value, or in what makes a `saved` from one of another type.
 fn is_bad_start(out: &Out) -> bool {
     matches!(out, Out::BadFirst | Out::BadTurn { .. })
@@ -514,6 +569,7 @@ fn once(
     let hears: Vec<String> = (module.starts.iter().map(|it| it.name.clone()))
         .filter(|name| heard(name).is_some())
         .collect();
+    let mut beside = workers::module(&module).map(|it| Beside::new(it, limits));
     let mut live = Live::new(Vm::empty(limits), module, saved, &mut said);
     live.views.warn_canvas = true;
     let start = live.vm.name(start);
@@ -594,6 +650,9 @@ fn once(
                     }
                 }
                 Out::Cancel { call } => {
+                    if let Some(beside) = &mut beside {
+                        beside.cancel(*call);
+                    }
                     if let Some(at) = answers.remove(call) {
                         let why = match &closed {
                             _ if undone => Some("an `else undo` ended its event".into()),
@@ -769,6 +828,10 @@ fn once(
                         live.happened(&mut said, &event, &starts, inputs);
                         timers.quiet(call, *now);
                     }
+                    (name, _) if name.starts_with(WORKER) => {
+                        let beside = beside.as_mut().expect("its start is in the module");
+                        beside.start(call, without_hosts(name).0, inputs);
+                    }
                     (name, _) if seen.want == Want::Start => {
                         seen.waits.push(without_hosts(name).0.into());
                     }
@@ -778,6 +841,28 @@ fn once(
             }
         }
         if !said.outs.is_empty() {
+            continue;
+        }
+        // Workers take no time of the clock.
+        if let Some(done) = beside.as_mut().and_then(Beside::next) {
+            for line in done.lines {
+                match line {
+                    Line::Log(text) => said.say(Out::Log { text }),
+                    Line::Took(name, time) => eprintln!("span: {name} took {}", shown(time)),
+                }
+            }
+            if done.left_out > 0 {
+                eprintln!("{} more lines of `log` and `span`", done.left_out);
+            }
+            match done.result {
+                Ok(results) => live.answer(&mut said, done.call, results),
+                Err(failure) => {
+                    if let Some((task, _)) = live.asker(done.call) {
+                        live.vm.failed_beside(task, failure);
+                    }
+                    live.failed(&mut said, done.call);
+                }
+            }
             continue;
         }
         let Some(next) = timers.next() else {

@@ -526,10 +526,31 @@ impl<I: Interpreter> Live<I> {
         self.settle(out);
     }
 
+    fn waits_for(&self, call: u64) -> Option<usize> {
+        let waits = |t: &Task| matches!(t.wait, Wait::Call(n) if n == call);
+        self.tasks.iter().position(waits)
+    }
+
+    /// The task that waits for this call, and its version.
+    pub fn asker(&self, call: u64) -> Option<(u64, u64)> {
+        let task = &self.tasks[self.waits_for(call)?];
+        Some((task.number, task.version))
+    }
+
+    /// What was asked for had a bug, so it's a bug of the event that waits for it.
+    pub fn failed(&mut self, out: &mut impl Outside, call: u64) {
+        let Some(at) = self.waits_for(call) else {
+            out.say(Out::Dropped { call });
+            return;
+        };
+        let task = self.tasks.remove(at);
+        self.end(out, task, End::Bug);
+        self.settle(out);
+    }
+
     /// The results of an effect, from the phone or a plugin.
     pub fn answer(&mut self, out: &mut impl Outside, call: u64, mut results: Vec<Value>) {
-        let waits = |t: &Task| matches!(t.wait, Wait::Call(n) if n == call);
-        let Some(at) = self.tasks.iter().position(waits) else {
+        let Some(at) = self.waits_for(call) else {
             out.say(Out::Dropped { call });
             return;
         };

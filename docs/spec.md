@@ -723,6 +723,16 @@ scope closes.
 So whoever calls it may have to wait, also when it never waits for anything itself. It can't be called where nothing can pause, such
 as in the first value of a state.
 
+### Work on another thread
+
+```
+worker fn parse(raw: text) -> [Course]! { json.decode(raw) }
+```
+
+A `worker fn` only works something out, and taps and drawing go on meanwhile. So its call may pause, and its body can use no state, no effect
+and no clock. What goes there and comes back is a copy, and has to be `Save`. A bug in it ends the event that called it. See
+[Workers](workers.md).
+
 ## Screens and views
 
 - A `screen` is a whole page. A `view` is a part. Both only describe what to show.

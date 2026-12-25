@@ -212,14 +212,22 @@ fn run_way(
     limits: Limits,
     (always, event): (Option<usize>, usize),
 ) -> Result<String, Failure> {
-    let mut vm = Vm::new(module.clone(), Limits { event, ..limits });
-    vm.always_clean(always);
-    if (always, event) == WAYS[WAYS.len() - 1] {
-        take_apart(&mut vm);
+    let run = |piece| {
+        let mut vm = Vm::new(module.clone(), Limits { event, ..limits });
+        vm.always_clean(always);
+        vm.in_pieces(piece);
+        if (always, event) == WAYS[WAYS.len() - 1] {
+            take_apart(&mut vm);
+        }
+        let results = vm.run(0, &[]);
+        vm.heap.count();
+        results.map(|results| shown(&vm, module, 0, results))
+    };
+    let result = run(u64::MAX);
+    if (always, event) == WAYS[1] {
+        assert_eq!(run(40), result, "in pieces");
     }
-    let results = vm.run(0, &[]);
-    vm.heap.count();
-    results.map(|results| shown(&vm, module, 0, results))
+    result
 }
 
 /// Undoes what `load` joined, so that the last of the `WAYS` compares both.

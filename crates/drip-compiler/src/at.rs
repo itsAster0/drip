@@ -521,6 +521,7 @@ impl Checker<'_> {
         };
         match self.nodes[owner] {
             Node::Fn(it) if it.kind == FnKind::Word => no("a `word fn` runs in the build"),
+            Node::Fn(it) if it.kind == FnKind::Worker => no("a `worker fn` runs on its own thread"),
             Node::Fn(_) | Node::Test(_) => (true, true, None),
             _ if self.ctx.on_change => (true, false, Some("`on change` can't change state".into())),
             _ if self.ctx.event => (true, true, None),

@@ -66,12 +66,13 @@ fn a_seed_always_gives_the_same_and_bytes_give_it_back() {
 }
 
 /// What function 0 gives, with this much room for an event. With `work` it cleans up all the time, in pieces of this much. With `least` a
-/// loop takes many rows at a time from so many on.
+/// loop takes many rows at a time from so many on. It rests after each `piece` steps.
 fn run(
     module: &Checked,
     event: usize,
     work: Option<usize>,
     least: Option<usize>,
+    piece: u64,
 ) -> Result<Vec<String>, Failure> {
     let limits = Limits {
         steps: 10_000,
@@ -83,23 +84,27 @@ fn run(
     let mut vm = Vm::new(module.clone(), limits);
     vm.always_clean(work);
     vm.many_from(least);
+    vm.in_pieces(piece);
     let results = vm.run(0, &[])?;
     let shown = results.iter().zip(&module.funcs[0].results);
     Ok(shown.map(|(&value, &ty)| vm.show(value, ty)).collect())
 }
 
-/// Runs it in three ways: with room for all, one row or many at a time, and with room for 18 texts, 4 lists and 1 map, and cleanup at every chance.
+/// Runs it in four ways: in pieces, with room for all, one row or many at a time, and with room for 18 texts, 4 lists and 1 map, and cleanup at every chance.
 fn same(module: &Checked, seed: u64) -> Result<Vec<String>, Failure> {
-    let roomy = run(module, 1 << 16, None, None);
-    let many = run(module, 1 << 16, None, Some(1));
+    let roomy = run(module, 1 << 16, None, None, u64::MAX);
+    let many = run(module, 1 << 16, None, Some(1), u64::MAX);
     assert_eq!(roomy, many, "seed {seed}, many rows at a time");
     let work = if seed.is_multiple_of(2) {
         1
     } else {
         usize::MAX
     };
-    let tiny = run(module, 9 << 10, Some(work), None);
+    let tiny = run(module, 9 << 10, Some(work), None, u64::MAX);
     assert_eq!(roomy, tiny, "seed {seed}");
+    let least = seed.is_multiple_of(3).then_some(1);
+    let pieces = run(module, 1 << 16, None, least, 1 + seed % 60);
+    assert_eq!(roomy, pieces, "seed {seed}, in pieces");
     roomy
 }
 

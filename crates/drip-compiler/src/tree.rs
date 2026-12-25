@@ -182,6 +182,8 @@ pub enum FnKind {
     Single,
     /// `word fn`
     Word,
+    /// `worker fn`
+    Worker,
 }
 
 #[derive(Clone, Debug)]

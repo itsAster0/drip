@@ -147,6 +147,9 @@ impl<'t> Lower<'t> {
                 let scope = self.scope_of(decl, None).into_iter().collect();
                 let slots = if self.is_single(decl) {
                     self.single(decl, &[].into(), scope, &result)
+                } else if self.is_worker(decl) {
+                    let stored = self.types.stored(&function.result);
+                    self.worker_call(decl, &[].into(), scope, &stored, &function.result)
                 } else {
                     let func = self.function(Key::Decl(decl, [].into()));
                     self.call_function(func, scope, &result)
@@ -1192,6 +1195,64 @@ impl<'t> Lower<'t> {
         self.gives_all(What::Single(at), from, result)
     }
 
+    /// Unique name without spaces for a `worker fn`'s effect and start, so `without_hosts` and replays keep it whole.
+    pub(super) fn worker_name(&self, id: Id, of: &Rc<[Type]>) -> String {
+        let DeclKind::Fn(function) = &self.app.decls[id].kind else {
+            return format!("{}{}", drip_code::needs::WORKER, self.types.path(id));
+        };
+        let shown = |types: &mut dyn Iterator<Item = Type>| {
+            let all: Vec<String> = types
+                .map(|ty| self.types.means(&ty, &mut vec![]).replace(' ', ""))
+                .collect();
+            all.join(",")
+        };
+        let mut name = format!("{}{}", drip_code::needs::WORKER, self.types.path(id));
+        if !of.is_empty() {
+            name += &format!("<{}>", shown(&mut of.iter().cloned()));
+        }
+        let inputs = &mut function.inputs.iter().map(|input| input.ty.fill(id, of));
+        name += &format!("({})", shown(inputs));
+        name
+    }
+
+    /// Calls a `worker fn` via `Ask`, keeping its wrapper start alive through `Effect::starts`.
+    pub(super) fn worker_call(
+        &mut self,
+        id: Id,
+        of: &Rc<[Type]>,
+        from: Vec<Slot>,
+        result: &Type,
+        raw_result: &Type,
+    ) -> Vec<Slot> {
+        let wrapper = self.function(Key::Worker(id, of.clone()));
+        let start_name = self.worker_name(id, of);
+        self.start_of(wrapper, start_name.clone());
+        let marks = self.types.marks(raw_result);
+        let results = self.types.results(result);
+        let at = self.effect(start_name + &marks, false, &from, results);
+        if !self.tables.effects[at].starts.contains(&wrapper) {
+            self.tables.effects[at].starts.push(wrapper);
+        }
+        self.gives_all(What::Ask(at), from, result)
+    }
+
+    /// Wrapper start that runs a `worker fn` body on a worker thread and hands its packed results to `worker.gave`.
+    pub(super) fn worker_wrapper(&mut self, id: FuncId, decl: Id, of: Rc<[Type]>) {
+        let DeclKind::Fn(function) = &self.app.decls[decl].kind else {
+            unreachable!("only a `worker fn` has a worker wrapper");
+        };
+        self.start_own(id);
+        self.gives(&Type::Nil);
+        let result = self.types.stored(&function.result.fill(decl, &of));
+        let inputs = self.input_types(decl, &function.inputs, &of);
+        let from: Vec<Slot> = inputs.iter().flat_map(|ty| self.input(ty)).collect();
+        let body_fn = self.function(Key::Decl(decl, of));
+        let given = self.call_function(body_fn, from, &result);
+        let packed = self.packed(given, &result);
+        self.ask(drip_code::needs::WORKER_GAVE.into(), packed, &Type::Nil);
+        self.give(vec![]);
+    }
+
     // Several things at once.
 
     /// The parts of a `together` before any of them begins: for each its function, what that takes and what it gives.
@@ -1252,7 +1313,7 @@ impl<'t> Lower<'t> {
     fn inputs_of(&self, call: &'t Call) -> Vec<&'t Expr> {
         let own = match &call.to {
             Target::Effect(..) => true,
-            Target::Decl(id) => self.is_single(*id),
+            Target::Decl(id) => self.is_single(*id) || self.is_worker(*id),
             _ => false,
         };
         let mut all = vec![];
@@ -1651,6 +1712,10 @@ impl<'t> Lower<'t> {
 
     pub(super) fn is_single(&self, id: Id) -> bool {
         matches!(&self.app.decls[id].kind, DeclKind::Fn(function) if function.kind == crate::tree::FnKind::Single)
+    }
+
+    pub(super) fn is_worker(&self, id: Id) -> bool {
+        matches!(&self.app.decls[id].kind, DeclKind::Fn(function) if function.kind == crate::tree::FnKind::Worker)
     }
 
     /// Adds to a state in an event of its own, so that no `else undo` takes it back.

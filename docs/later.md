@@ -1,13 +1,12 @@
 # After version 1
 
 These were in the first draft of the language. Each is useful, but none is needed to show that the idea works. The
-words they need (such as `worker`) aren't in version 1. They mean something only in their place, so adding them
+words they need (such as `cached`) aren't in version 1. They mean something only in their place, so adding them
 later breaks no code.
 
 | Feature | Example | Waits for |
 |---|---|---|
 | Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | See [next](#next) |
-| Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
 | Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | See [next](#next) |
 | Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | See [next](#next) |
 | Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
@@ -29,7 +28,7 @@ needs something else comes after it:
 
 1. **Tools:** the [language server](editor.md) and [replaying what a user did](replay.md). Both are there, and help with everything that is written after them.
 2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background. [All four are there](phone.md)
-3. **Workers.** [Sources that stay connected](sources.md#sources-that-stay-connected) and [calls that have to arrive](arrive.md) are there.
+3. **[Workers](workers.md), [sources that stay connected](sources.md#sources-that-stay-connected) and [calls that have to arrive](arrive.md).** All are there.
 
 The short forms, such as `?.`, short names for inputs and taking a record apart, come [next](#next). Each one makes the language bigger for everybody, so
 each has to show first what it saves in real code.
@@ -144,7 +143,6 @@ Written down on 25 December 2026. Nothing here is designed or decided, and the n
 - **Its choices can be set**, each with a default that is right for most apps, so nobody has to set one. What a line of code means is never a setting: the same code does the same
   in every app.
 - **Saved values:** the old value stays until the new release has started well, so going back finds it.
-- **Workers** get copies, so two threads never share a record. A bug in one also stops the event that called it.
 
 ## Plugins after the language
 

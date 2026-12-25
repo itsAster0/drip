@@ -1692,6 +1692,43 @@ impl<'a> Checker<'a> {
                         "begin its inputs with `name: text`, and end them with one such as `run: () -> nil`",
                     );
                 }
+                if it.kind == tree::FnKind::Worker {
+                    if self.decls[id].scope.is_some() {
+                        let span = it.within.as_ref().map_or(it.name.span, |w| w.span);
+                        self.decls[id].scope = None;
+                        self.error(
+                            "E060",
+                            span,
+                            "A `worker fn` runs on its own thread and can't belong to a scope",
+                            "move it outside the scope and pass the values it needs as inputs",
+                        );
+                    }
+                    let uncopyable = |c: &Self, ty: &Type| match ty {
+                        Type::OrError(ok, err) => c
+                            .unsaved_part(ok)
+                            .or_else(|| c.unsaved_part(&Type::Named(*err, [].into()))),
+                        other => c.unsaved_part(other),
+                    };
+                    for (tree_input, input) in it.inputs.iter().zip(function.inputs.iter()) {
+                        if let Some(part) = uncopyable(self, &input.ty) {
+                            self.error(
+                                "E074",
+                                tree_input.ty.span,
+                                format!("A `worker fn` gets copies, so `{}` can't hold {part}", input.name),
+                                "pass only numbers, text, records, enums, lists and maps (with `T: Save` for a generic type)",
+                            );
+                        }
+                    }
+                    if let Some(part) = uncopyable(self, &function.result) {
+                        let span = it.result.as_ref().map_or(it.name.span, |ty| ty.span);
+                        self.error(
+                            "E074",
+                            span,
+                            format!("A `worker fn` gives copies back, so its result can't hold {part}"),
+                            "return only numbers, text, records, enums, lists and maps (with `T: Save` for a generic type)",
+                        );
+                    }
+                }
                 DeclKind::Fn(function)
             }
             // What it gives is the type of the `saved`, which `body` finds out.

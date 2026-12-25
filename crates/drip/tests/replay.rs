@@ -1,6 +1,6 @@
 //! `drip replay`: an app runs with the engine of a phone, which writes down what happens, and then the command goes through that file.
 
-use drip_android::app::{App, Now, load};
+use drip_android::app::{App, LIMITS, Now, load};
 use drip_android::engine::Phone;
 use drip_android::replay::{Recorder, Replays};
 use drip_android::values::{News, Say};
@@ -9,9 +9,12 @@ use drip_engine::layout::Measure;
 use drip_engine::release::sha256;
 use drip_engine::saved::{Pretend, Saved, ToyVault};
 use drip_engine::window::{Letters, Window};
+use drip_vm::workers::{Config, Done, Workers};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 const APP: &str = r#"use campus
@@ -62,6 +65,7 @@ answer Campus
 struct Screen {
     window: Window,
     calls: Vec<u64>,
+    told: Vec<(String, Vec<Value>)>,
 }
 
 impl Measure for Screen {
@@ -77,8 +81,10 @@ impl Phone for Screen {
     }
 
     fn say(&mut self, say: &Say) {
-        if let Say::Call { call, .. } = say {
-            self.calls.push(*call);
+        match say {
+            Say::Call { call, .. } => self.calls.push(*call),
+            Say::Tell { effect, inputs } => self.told.push(((*effect).into(), inputs.to_vec())),
+            _ => {}
         }
     }
 }
@@ -121,6 +127,7 @@ impl Runs {
         let mut screen = Screen {
             window: Window::default(),
             calls: vec![],
+            told: vec![],
         };
         let app = App::new(
             module,
@@ -182,6 +189,14 @@ impl Runs {
             self.deliver(&events.expect(by));
             self.wait(90);
         }
+    }
+
+    /// The next worker is done.
+    fn works(&mut self, hears: &Receiver<Done>) {
+        let done = hears.recv_timeout(Duration::from_secs(30)).unwrap();
+        self.now.clock += 5;
+        self.now.run += Duration::from_millis(5);
+        self.round(|app, screen| app.worked(done, screen));
     }
 
     fn answers(&mut self, results: Vec<Value>) {
@@ -610,6 +625,149 @@ fn a_file_that_someone_changed_never_ends_the_command() {
             try_it(&lines.join("\n"));
         }
     }
+}
+
+#[test]
+fn workers_replay_without_payload_and_log_once() {
+    let app = r#"
+state shown = ""
+state secret: private text = "my-secret-pin-999"
+
+worker fn compute(x: int) -> int {
+  log("worker-log-once")
+  return span("worker-span-once") { x * 3 + 1 }
+}
+
+worker fn keep_secret(s: private text) -> private text { s }
+
+worker fn boom(xs: [int]) -> int { xs[99] }
+
+screen Home() {
+  text("shown:{shown}")
+  button("Compute") {
+    let v = compute(123456789)
+    shown = "val-{v}"
+  }
+  button("Secret") {
+    secret = keep_secret(secret)
+    shown = "secret-ok"
+  }
+  button("Boom") {
+    let v = boom([1, 2])
+    shown = "bad-{v}"
+  }
+}
+
+fn main() { open(Home()) }
+"#;
+    let mut runs = Runs::of("workers", app, "");
+    let done = beside(&mut runs, Config::new(LIMITS));
+    let deliver_worker = |runs: &mut Runs| runs.works(&done);
+
+    runs.press("Compute");
+    deliver_worker(&mut runs);
+    assert!(runs.screen.window.shows("shown:val-370370368"));
+
+    runs.press("Secret");
+    deliver_worker(&mut runs);
+    assert!(runs.screen.window.shows("shown:secret-ok"));
+
+    runs.press("Boom");
+    deliver_worker(&mut runs);
+
+    // Log and span from the worker each came exactly once on the phone.
+    let logs: Vec<_> = runs
+        .screen
+        .told
+        .iter()
+        .filter(|(n, _)| n == "Log.said")
+        .collect();
+    let spans: Vec<_> = runs
+        .screen
+        .told
+        .iter()
+        .filter(|(n, _)| n == "Log.took")
+        .collect();
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    assert_eq!(spans.len(), 1, "{spans:?}");
+
+    // Recording holds only `worked <effect> <nth>` — no worker payload and no secret!
+    let text = runs.ends();
+    assert!(text.contains("worked worker:app.compute(int) 1"), "{text}");
+    assert!(
+        text.contains("worked worker:app.keep_secret(privatetext) 1"),
+        "{text}"
+    );
+    assert!(text.contains("worked worker:app.boom([int]) 1"), "{text}");
+    assert!(!text.contains("my-secret-pin-999"), "secret leaked: {text}");
+    // So long that they can't be a part of the module's hash by chance.
+    for number in ["123456789", "370370368"] {
+        assert!(!text.contains(number), "{number} leaked: {text}");
+    }
+
+    // Replaying through `drip replay` runs pure workers synchronously without threads and matches exactly.
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
+    assert!(said.contains("The bug at step"), "{said}");
+}
+
+/// Too little memory and too many calls depend on what else runs on the phone, so a replay is told of them.
+#[test]
+fn a_replay_has_the_same_bug_without_the_crowd() {
+    let app = r#"
+state shown = "nothing"
+worker fn grow(rows: int) -> int {
+  var all: [text] = []
+  for i in 0..rows { all.push("{i} is a long line of a list that gets larger and larger") }
+  return all.len
+}
+worker fn spin() -> int! {
+  while true { }
+  return 1
+}
+screen Home() {
+  text(shown)
+  button("Grow") { shown = "{grow(100000)} rows" }
+  button("Crowd") {
+    let a, b, c = together(spin(), spin(), spin()) else { return }
+    shown = "{a + b + c}"
+  }
+}
+fn main() { open(Home()) }
+"#;
+    let mut runs = Runs::of("crowd", app, "");
+    let mut config = Config::new(LIMITS);
+    (config.threads, config.waiting) = (1, 1);
+    // More than a thread without work may keep, or that alone would leave no room for the next call.
+    config.limits.bytes = 4 << 20;
+    let done = beside(&mut runs, config);
+    runs.press("Grow");
+    runs.works(&done);
+    runs.press("Crowd");
+    runs.works(&done);
+    let text = runs.ends();
+    let worked = |name: &str| {
+        let mut lines = text.lines().filter(|it| it.contains("worked worker:app."));
+        lines.find(|it| it.contains(name)).expect(name).to_string()
+    };
+    // Its place in the worker is there, and the one that never ran has none.
+    assert!(worked("grow").contains("1 Memory "), "{text}");
+    assert!(worked("spin").ends_with(" Time"), "{text}");
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
+    assert_eq!(said.matches("The bug at step").count(), 2, "{said}");
+    // A repair of the app is another version, in which the places are others.
+    let file = runs.folder.join("app.drip");
+    fs::write(file, app.replace("rows\"", "lines\"")).unwrap();
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
+}
+
+fn beside(runs: &mut Runs, config: Config) -> Receiver<Done> {
+    let (tells, hears) = channel();
+    let sink = Arc::new(move |done| _ = tells.send(done));
+    runs.app.work_beside(Workers::new(config, sink));
+    hears
 }
 
 #[test]

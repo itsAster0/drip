@@ -1513,7 +1513,7 @@ fn give(
     let Some(want) = want else {
         return 0;
     };
-    let run = |steps, event, clean_always, many_from| {
+    let run_in = |piece, steps, event, clean_always, many_from| {
         let limits = Limits {
             steps,
             depth: 1000,
@@ -1527,6 +1527,7 @@ fn give(
             vm.always_clean(Some(1));
         }
         vm.many_from(many_from);
+        vm.in_pieces(piece);
         match vm.run(func, &[]) {
             Ok(values) => {
                 let hex = vm.show(values[0], built.module.funcs[func].results[0]);
@@ -1539,6 +1540,7 @@ fn give(
             Err(failure) => Err(failure),
         }
     };
+    let run = |steps, event, clean, from| run_in(u64::MAX, steps, event, clean, from);
     const STEPS: u64 = 10_000_000;
     let got = run(STEPS, 1 << 20, false, None);
     // Many rows at a time also have to end with the same bug at the same place, when the steps run out too.
@@ -1558,6 +1560,12 @@ fn give(
     assert!(
         got == cleaned,
         "{text}\nwithout {off:?}\ngave {got:?}\nand with cleanup {cleaned:?}"
+    );
+    // As a worker runs it.
+    let pieces = run_in(1000, STEPS, 1 << 20, false, Some(8));
+    assert!(
+        got == pieces,
+        "{text}\nwithout {off:?}\ngave {got:?}\nand in pieces {pieces:?}"
     );
     let got = got.map_err(|failure| format!("{:?}", failure.bug));
     assert!(

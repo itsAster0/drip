@@ -1,6 +1,6 @@
 //! The engine's thread: takes what happened from the queue, and shows what that changed.
 
-use crate::app::{App, Now, Rust, load};
+use crate::app::{App, LIMITS, Now, Rust, load};
 use crate::replay::{Files, Recorder, Replays};
 use crate::updates::{Inside, Running};
 use crate::values::{News, Say, read};
@@ -8,6 +8,7 @@ use drip_engine::layout::Measure;
 use drip_engine::release::sha256;
 use drip_engine::saved::{Folders, Saved, Vault};
 use drip_plugin::{Plugins, Told};
+use drip_vm::workers::{self, Workers};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::hash::{BuildHasher, RandomState};
@@ -36,6 +37,8 @@ pub enum Came {
     News(Vec<u8>),
     /// From a plugin in Rust.
     Told(Told),
+    /// From a `worker fn`.
+    Worker(workers::Done),
 }
 
 impl From<Told> for News {
@@ -213,6 +216,15 @@ pub fn run<P: Plugins + 'static>(
         recorder,
     };
     let mut app = App::new(module, Some(saved), now(), Some(rust), name, replays, phone);
+    let outside = inbox.clone();
+    let config = workers::Config {
+        begins: crate::in_background,
+        ..workers::Config::new(LIMITS)
+    };
+    let sink = move |done| {
+        outside.send(Came::Worker(done));
+    };
+    app.work_beside(Workers::new(config, Arc::new(sink)));
     let mut most = None;
     // The screen is gone, and the phone doesn't know yet whether the engine goes on.
     let mut left = false;
@@ -275,6 +287,7 @@ pub fn run<P: Plugins + 'static>(
                         }
                     }
                     Came::Told(told) => app.hear(told.into(), phone),
+                    Came::Worker(done) => app.worked(done, phone),
                 }
             }
         }
