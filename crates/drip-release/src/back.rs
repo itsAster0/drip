@@ -280,7 +280,7 @@ fn code_for<'a>(
     fits.or_else(|| made.next())
 }
 
-fn whole(file: &File, bytes: Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+pub(crate) fn whole(file: &File, bytes: Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
     let bytes = bytes?;
     if bytes.len() != file.size as usize || sha256(&bytes) != file.name {
         return Err(format!(

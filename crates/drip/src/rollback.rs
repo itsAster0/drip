@@ -7,7 +7,7 @@ use crate::release::{
 };
 use drip_compiler::Lines;
 use drip_engine::release::{List, file_path};
-use drip_release::{Back, Before, Keys, Manifest, Release, Sent, Way, back};
+use drip_release::{Back, Before, Keys, Manifest, Release, Sent, Way, back, when};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{IsTerminal, Write, stdin, stdout};
@@ -184,26 +184,6 @@ fn changed(kept: &Kept, plan: &Back) -> Vec<String> {
     all.into_iter().collect()
 }
 
-/// `2026-12-24 09:30 UTC`, from seconds since 1970. Two releases of one day have to look different.
-fn when(seconds: u64) -> String {
-    let (days, rest) = (seconds / 86_400, seconds % 86_400);
-    // Counted from 1 March of the year 0, so that a leap day is the last of its year. 400 years always have the same days.
-    let days = days + 719_468;
-    let (ages, day) = (days / 146_097, days % 146_097);
-    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let day = day - (153 * month + 2) / 5 + 1;
-    let (month, next) = if month < 10 {
-        (month + 3, 0)
-    } else {
-        (month - 9, 1)
-    };
-    let year = ages * 400 + year + next;
-    let (hour, minute) = (rest / 3_600, rest % 3_600 / 60);
-    format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
-}
-
 /// The file with the lines of a release that is given by its name, such as `@-1`, for `drip bug`.
 pub fn lines_of(name: &str) -> Result<PathBuf, String> {
     let folder = Path::new("release");
@@ -236,24 +216,4 @@ pub fn lines_of(name: &str) -> Result<PathBuf, String> {
         "Release {number} isn't the same for all app builds. Give the file with the short name that the phone tells:\n{}",
         files.join("\n")
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_date_is_right_around_leap_days() {
-        for (seconds, shown) in [
-            (0, "1970-01-01 00:00 UTC"),
-            (951_782_399, "2000-02-28 23:59 UTC"),
-            (951_782_400, "2000-02-29 00:00 UTC"),
-            (951_868_800, "2000-03-01 00:00 UTC"),
-            (1_704_067_199, "2023-12-31 23:59 UTC"),
-            (1_798_212_600, "2026-12-25 15:30 UTC"),
-            (4_107_542_400, "2100-03-01 00:00 UTC"),
-        ] {
-            assert_eq!(when(seconds), shown);
-        }
-    }
 }

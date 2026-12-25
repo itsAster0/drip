@@ -1155,3 +1155,74 @@ fn going_back_says_what_happens_to_saved_values() {
         ]
     );
 }
+
+#[test]
+fn a_date_is_right_around_leap_days() {
+    for (seconds, shown) in [
+        (0, "1970-01-01 00:00 UTC"),
+        (951_782_399, "2000-02-28 23:59 UTC"),
+        (951_782_400, "2000-02-29 00:00 UTC"),
+        (951_868_800, "2000-03-01 00:00 UTC"),
+        (1_704_067_199, "2023-12-31 23:59 UTC"),
+        (1_798_212_600, "2026-12-25 15:30 UTC"),
+        (4_107_542_400, "2100-03-01 00:00 UTC"),
+    ] {
+        assert_eq!(when(seconds), shown);
+    }
+}
+
+#[test]
+fn a_slip_is_read_in_one_way_only() {
+    let name = |it: u8| Name([it; 32]);
+    let slip = Slip {
+        app: "in.example".into(),
+        number: 9,
+        version: "42.7".into(),
+        at: NOW,
+        by: "Ann B".into(),
+        after: Some(name(1)),
+        back_to: Some(7),
+        lists: vec![
+            Listed {
+                list: name(2),
+                went: Went::Air(name(3)),
+            },
+            Listed {
+                list: name(4),
+                went: Went::Inside,
+            },
+            Listed {
+                list: name(5),
+                went: Went::Past,
+            },
+        ],
+        build: Some((42, name(6), name(7))),
+    };
+    let text = slip.encode();
+    assert_eq!(Slip::decode(text.as_bytes()), Some(slip.clone()));
+    assert_eq!(slip.papers().len(), 5);
+    for (from, to) in [
+        ("number 9", "number 09"),
+        ("number 9", "number +9"),
+        ("by Ann B", "by "),
+        ("by Ann B", "by Ann\tB"),
+        ("by Ann B\n", "by Ann B\r\n"),
+        ("by Ann B\n", "by Ann B\nby Ben\n"),
+        ("back to 7", "back to 7 "),
+        ("app in.example\n", ""),
+        ("drip slip 1", "drip slip 2"),
+        ("build 42", "build 42 1"),
+        ("0101", "01AB"),
+    ] {
+        let other = text.replacen(from, to, 1);
+        assert_ne!(other, text);
+        assert_eq!(Slip::decode(other.as_bytes()), None, "{to}");
+    }
+    // Nobody can take the signature of one thing for that of another.
+    assert_eq!(Slip::decode(permission("in.example", NOW).as_bytes()), None);
+    assert!(List::decode(text.as_bytes()).is_err());
+
+    assert_eq!(called("  Ann\nB \u{7} "), "AnnB");
+    assert_eq!(called("\n"), "somebody");
+    assert_eq!(called(&"a".repeat(100)).len(), 60);
+}
