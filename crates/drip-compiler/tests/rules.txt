@@ -688,6 +688,187 @@ app:2:19: E036: `Span` has rules, so its fields can't be set
   2 | fn f(old: Span) { old.to = 9 }
     |                   ^^^^^^
   Fix: make another record, which looks at them: `Span { ..old, to: .. }`
+=== Records: the fields of a `value type` can't be set, also in its own file
+--- good
+value type Point { x: num, y: num }
+fn f(p: Point) -> Point { Point { ..p, x: 9 } }
+--- bad
+value type Point { x: num, y: num }
+fn f(p: Point) { p.x = 9 }
+--- says
+app:2:18: E037: `Point` is a value type, so its fields can't be set
+  2 | fn f(p: Point) { p.x = 9 }
+    |                  ^^^
+  app:1:20: `x` is declared here
+  1 | value type Point { x: num, y: num }
+    |                    ^
+  Fix: make a changed copy: `Point { ..old, x: .. }`
+=== Records: a list in a `value type` can't change either
+--- good
+value type Path { all: [int] }
+fn f(p: Path) -> Path {
+  var all = p.all
+  all.push(1)
+  return Path { all }
+}
+--- bad
+value type Path { all: [int] }
+fn f(p: Path) { p.all.push(1) }
+--- says
+app:2:17: E037: `Path` is a value type, so its fields can't be set
+  2 | fn f(p: Path) { p.all.push(1) }
+    |                 ^^^^^^^^^^^^^
+  app:1:19: `all` is declared here
+  1 | value type Path { all: [int] }
+    |                   ^^^
+  Fix: make a changed copy: `Path { ..old, all: .. }`
+=== Records: a `value type` holds only values
+--- good
+value type Point { x: num, y: num }
+enum Mark { None, At(Point) }
+value type Pin { at: Point, mark: Mark, all: [text: [Point]], next: Pin? }
+--- bad
+type Card { id: int }
+value type Pin { card: Card }
+--- says
+app:2:24: E038: `Card` isn't a value, so `Pin` can't hold it
+  2 | value type Pin { card: Card }
+    |                        ^^^^
+  Fix: a value type holds numbers, texts, an `enum`, lists, maps and other value types. Leave `value` out, or write `value` before that type too
+=== Records: a `value type` holds only values, also inside of an `enum`
+--- good
+value type Card { id: int }
+enum Mark { None, On(Card) }
+value type Pin { mark: Mark }
+--- bad
+type Card { id: int }
+enum Mark { None, On(Card) }
+value type Pin { mark: Mark }
+--- says
+app:3:24: E038: `Card` in `Mark.On` isn't a value, so `Pin` can't hold it
+  3 | value type Pin { mark: Mark }
+    |                        ^^^^
+  Fix: a value type holds numbers, texts, an `enum`, lists, maps and other value types. Leave `value` out, or write `value` before that type too
+=== Records: a `value type` holds only values, also in a list or map
+--- good
+value type Card { id: int }
+value type Pin { all: [text: [Card]] }
+--- bad
+type Card { id: int }
+value type Pin { all: [text: [Card]] }
+--- says
+app:2:23: E038: `Card` isn't a value, so `Pin` can't hold it
+  2 | value type Pin { all: [text: [Card]] }
+    |                       ^^^^^^^^^^^^^^
+  Fix: a value type holds numbers, texts, an `enum`, lists, maps and other value types. Leave `value` out, or write `value` before that type too
+=== Records: a `value type` holds no function
+--- good
+type Pin { tap: () -> nil }
+--- bad
+value type Pin { tap: () -> nil }
+--- says
+app:1:23: E038: `() -> nil` isn't a value, so `Pin` can't hold it
+  1 | value type Pin { tap: () -> nil }
+    |                       ^^^^^^^^^
+  Fix: a value type holds numbers, texts, an `enum`, lists, maps and other value types. Leave `value` out, or write `value` before that type too
+=== Records: a `value type` has no `key`
+--- good
+value type Item { id: int }
+--- bad
+value type Item { key id: int }
+--- says
+app:1:23: E001: A value type has no `key`, because two with the same in them are the same
+  1 | value type Item { key id: int }
+    |                       ^^
+  Fix: leave `key` out, or leave `value` out when it can change and stay the same one
+=== Records: a `value type` isn't for any type
+--- good
+value type Both { a: int, b: int }
+--- bad
+value type Both<T> { a: T, b: T }
+--- says
+app:1:17: E001: A value type can't be for any `T`, because that can be something that changes
+  1 | value type Both<T> { a: T, b: T }
+    |                 ^
+  Fix: write one for each type that you need
+=== Records: a `value type` has a field
+--- good
+value type Item { id: int }
+--- bad
+value type Item { }
+--- says
+app:1:12: E001: A value type needs a field, because it's equal by what is inside
+  1 | value type Item { }
+    |            ^^^^
+  Fix: write `value type Item { x: int }`
+=== Records: a `new` type is a value already
+--- good
+type Id = new text
+--- bad
+value type Id = new text
+--- says
+app:1:12: E001: A `new` type is a value already
+  1 | value type Id = new text
+    |            ^^
+  Fix: write `type Id = new ..`
+=== Records: a `value type` isn't the key of a map
+--- good
+value type Point { x: num, y: num }
+fn f(p: Point) -> [text: int] { ["{p.x}, {p.y}": 1] }
+--- bad
+value type Point { x: num, y: num }
+fn f(all: [Point: int]) -> int { all.len }
+--- says
+app:2:12: E019: A `Point` can't be the key of a map
+  2 | fn f(all: [Point: int]) -> int { all.len }
+    |            ^^^^^
+  Fix: a key is an `int`, a `text`, an `enum` without values, or a `new` type of these
+=== Records: a `value type` in the answer of a source has no `key` for `changed`
+--- good
+type Stop { key id: int, x: num }
+source stops: [Stop] = load()
+fn load() -> [Stop]! { [] }
+on stops.changed { }
+--- bad
+value type Stop { id: int, x: num }
+source stops: [Stop] = load()
+fn load() -> [Stop]! { [] }
+on stops.changed { }
+--- says
+app:4:4: E073: `changed` tells records apart by their `key`, and a `Stop` has none
+  4 | on stops.changed { }
+    |    ^^^^^^^^^^^^^
+  Fix: leave out `value` before its type, and write `key` before the field that says which one it is
+=== Records: a `value type` has no `key` for what a screen keeps
+--- good
+type Stop { key id: int, x: num }
+screen Home(stop: Stop) {
+  saved open = false
+  button("{stop.x}") { open = !open }
+}
+--- bad
+value type Stop { id: int, x: num }
+screen Home(stop: Stop) {
+  saved open = false
+  button("{stop.x}") { open = !open }
+}
+--- says
+app:2:13: E073: `Home` keeps a `saved` value by its key, but the `Stop` in `stop` has no `key`
+  2 | screen Home(stop: Stop) {
+    |             ^^^^
+  Fix: leave out `value` before its type, and write `key` before a field of its type, or keep the value in a `saved` of the file
+=== Records: comparing a `value type` with something private in it is private
+--- good
+value type Login { name: text, code: private text }
+fn f(a: Login, b: Login) -> private bool { a == b }
+--- bad
+value type Login { name: text, code: private text }
+fn f(a: Login, b: Login) -> bool { a == b }
+--- says
+app:2:36: E090: `a == b` is private, but this function gives a plain `bool`
+  2 | fn f(a: Login, b: Login) -> bool { a == b }
+    |                                    ^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private bool`
 === Records: one `key` at most
 --- good
 type Item { key id: int, count: int }

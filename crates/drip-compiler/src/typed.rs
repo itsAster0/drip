@@ -293,6 +293,8 @@ pub enum DeclKind {
         generics: Rc<[Generic]>,
         fields: Rc<[Input]>,
         key: Option<usize>,
+        /// A `value type`: `==` compares what is inside, and no field is ever set.
+        is_value: bool,
         rules: Option<Rc<Rules>>,
         /// The functions that give the defaults, for what is made for the type.
         defaults: Rc<[(usize, Id)]>,

@@ -7,7 +7,6 @@ later breaks no code.
 | Feature | Example | Waits for |
 |---|---|---|
 | Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | See [next](#next) |
-| Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | See [next](#next) |
 | Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
 | Compiled modules | [Updates replace single ones](#compiled-modules) | Its trial, see [next](#next) |
 | iPhone | A renderer for UIKit, with the same three calls | The owner, see the [backlog](#backlog) |
@@ -44,7 +43,7 @@ each begins with a design.
 | 6 | [Shaders](#shaders) | The device check and the `else` that are written down there. An app without one pays nothing |
 | 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. [Its server](server.md) takes releases, and has channels and shares. The dashboard comes next |
 | 8 | `undo` for single changes: `+=` and `-=` note what they added, not only the old value | [It's there](live.md#what-a-note-holds). Two quick likes from 10, of which one fails, make 11 in any order of the answers |
-| 9 | Records that are values | The compiler alone: `==` by what is inside, and no field that can be set. Then a measurement: does a list that holds them directly save memory or time? |
+| 9 | Records that are values | [They're there](spec.md#records-that-are-values). A list doesn't hold them directly, because [reading would get slower](speed.md#lists-that-hold-values-directly) |
 | 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | What always has to be true in an app, as a test says it. Settings: how many runs, what may go wrong, the number that brings a run back |
 | 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | What `drip test` says about cut-off parts already. Settings: phones, sizes of letters, languages, which checks. A plugin can bring a check of its own |
 

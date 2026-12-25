@@ -39,7 +39,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 }
 ```
 
-- A record can be in several places, and changing it in one changes it in all. **A copied list holds the same records.** `==` on records asks if they are the same record. Everything else compares by value, lists in order.
+- A record can be in several places, and changing it in one changes it in all. **A copied list holds the same records.** `==` on records asks if they are the same record. Everything else compares by value, lists in order. `value type Point { x: num, y: num }` is for what has no life of its own, such as a place or a price. `==` compares what is inside, and nobody can set a field: write `Point { ..p, x: 1 }`. Its fields hold only values, so no record of a `type` and no function. It has no `key`, and can't be the key of a map.
 - Only the file that declares a type can set its fields. Only a `var`, a state or a record's field can change. An input can't.
 - `rule back > leave, "Come back after you leave"` among the fields is looked at whenever a record is made, so that gives a `T!`: `let trip = Trip { leave, back } else fail`. Its fields can't be set later: write `let other = Trip { ..trip, back } else fail`. Only in a `let` of a file it needs no `else`, because the build looks at it.
 

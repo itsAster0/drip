@@ -334,6 +334,17 @@ impl<'a> Checker<'a> {
                 if let tree::TypeKind::Record(trees) = &it.kind {
                     let fields = self.fields(id);
                     self.defaults(id, trees, &fields, &name);
+                    for (tree, field) in trees.iter().zip(fields.iter().filter(|_| it.is_value)) {
+                        if let Some(part) = self.changing_part(&field.ty) {
+                            self.error(
+                                "E038",
+                                tree.ty.span,
+                                format!("{part} isn't a value, so `{name}` can't hold it"),
+                                "a value type holds numbers, texts, an `enum`, lists, maps and other value types. Leave `value` out, or write \
+                                 `value` before that type too",
+                            );
+                        }
+                    }
                 }
             }
             Node::Effect(it) => {
@@ -529,7 +540,9 @@ impl<'a> Checker<'a> {
         }
         let record = self.part_where(ty, &|part| match part {
             Type::Named(id, _)
-                if matches!(self.nodes[*id], Node::Record(_)) && !self.is_handle(*id) =>
+                if matches!(self.nodes[*id], Node::Record(_))
+                    && !self.is_handle(*id)
+                    && !self.is_value(*id) =>
             {
                 Some((self.show(part), ""))
             }
@@ -2396,6 +2409,16 @@ impl<'a> Checker<'a> {
             .note(file, place, format!("`{name}` is declared here"));
             return false;
         }
+        if self.is_value(id) {
+            self.error(
+                "E037",
+                span,
+                format!("`{shown}` is a value type, so its fields can't be set"),
+                format!("make a changed copy: `{shown} {{ ..old, {name}: .. }}`"),
+            )
+            .note(file, place, format!("`{name}` is declared here"));
+            return false;
+        }
         if self.rules.contains_key(&id) {
             self.error(
                 "E036",
@@ -2579,6 +2602,7 @@ impl<'a> Checker<'a> {
             let item = self.known(&opens[0]);
             if !item.is_wrong() && self.key_of(&item).is_none() {
                 let shown = self.show(&item);
+                let fix = self.key_fix(&item, "the field that says which one it is");
                 self.error(
                     "E073",
                     span,
@@ -2587,7 +2611,7 @@ impl<'a> Checker<'a> {
                         name.text,
                         a(&shown)
                     ),
-                    "write `key` before the field that says which one it is",
+                    fix,
                 );
                 return wrong(span);
             }

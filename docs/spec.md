@@ -87,6 +87,7 @@ test "an empty course is 0 percent" {
 | `T?` | A `T` or `nil` |
 | `T!` | A `T` or an error. Only as the result of a function |
 | `type` | A record with named fields |
+| `value type` | [The same](#records-that-are-values), but like a number: nobody can change one, and `==` compares what is inside |
 | `enum` | One of several cases, each with its own values |
 | `(A, B) -> C` | A function. See [Functions as values](#functions-as-values) |
 | `type CourseId = new text` | A `text` that can't be mixed up with another `text` |
@@ -191,7 +192,35 @@ draft[0] = Course { ..draft[0], name: "New" }  // only in draft
 - `first_name: text as "firstName"` has the second name outside of the app, such as in JSON, and so has the case `AtRisk(days: int) as "at_risk"`. A
   default comes after it: `kind: text as "type" = "new"`. In the app, and in what a `saved` keeps, only the first one counts. No two fields can have the
   same name outside.
-- `==` on records asks whether they're the same record. Everything else compares by value.
+- `==` on records asks whether they're the same record. Everything else compares by value, also [records of a `value type`](#records-that-are-values).
+
+### Records that are values
+
+```
+value type Point { x: num, y: num }
+
+let a = Point { x: 1, y: 2 }
+let is_same = a == Point { x: 1, y: 2 }  // true
+let b = Point { ..a, x: 3 }              // a changed copy
+```
+
+- **Two of them are equal when all in them is.** `points.has(Point { x: 1, y: 2 })` finds one that was made somewhere else.
+- **Nobody can set a field**, not even its own file, and a list in one doesn't change either. So whoever gets one keeps it as it is, and a copied
+  list has nothing to do with the old one.
+- A field holds only values: numbers, texts, `bool`, times, dates, an `enum`, lists, maps, a `T?`, `new` types and other value types. A record of a `type`
+  can't be in one, not even inside of an `enum`, and neither can a function or a handle.
+- With a `rule`, making one gives a `T!`, as for [every type](#rules).
+- What an app has saved stays when `value` is written before a `type`, or taken away. JSON, sources and native code get the same as for a `type`.
+
+| Question | Decision | Why |
+|---|---|---|
+| When is it the right one? | For what has no life of its own: a place, a size, a price with its currency, a range of days | A course that somebody pins is the same course before and after. Two prices of ₹5 are the same price |
+| Can it have a `key`? | No | A `key` says which one it is, also after a change. Two values with the same inside are the same one |
+| Can it be the key of a map? | No, as for an `enum` with values | Keys of a map are one number or text, also in JSON and in what is saved. `"{p.x}, {p.y}"` or a `new int` does it |
+| In a source? | A new answer takes the place of the old one. `changed` goes through a list by `key`, so it needs records of a `type`, and these count as changed when a value in them is another one | Nobody holds on to a value to see it change |
+| Can it be for any `<T>`? | No | `T` could be something that changes. It comes when somebody needs it |
+| A number that isn't one, `NaN`? | Not equal to itself, so a value with it in isn't either | As everywhere. Otherwise, one would see if two are the same in memory |
+| `==` on something with a `private` field? | It gives a `private bool` | As for a list with something private in it |
 
 ### Rules
 
@@ -226,7 +255,7 @@ let longer = Outing { ..outing, back: later } else fail
 | A `T!`, and no `is_valid` to ask | Nobody can forget it, and the message is there where it's needed. With `else` it's handled like anything else that can fail |
 | The fields can't be set | Between two that belong together, such as `leave` and `back`, the record would be wrong, and every screen that shows it would see that |
 | One text, of the first rule that is broken | For a person one thing to do is enough. A form looks at each rule by itself, see `rules` in a [`Shape`](#functions-made-from-a-type) |
-| `==` is still about the same record | A rule that somebody adds must not change what a comparison far away means |
+| `==` is still about the same record, unless it's a `value type` | A rule that somebody adds must not change what a comparison far away means |
 | A saved value isn't looked at when it's read | It would have to go, or the app couldn't start. A wrong date in an old draft is better than no draft |
 
 ## Names
@@ -332,7 +361,7 @@ view Section(key title: text, body: view) {
   stops the release.
 - In a view with a type to fill in, each concrete type gets a key of its own, such as `home.Pick<int>.chosen` in `home.Pick<int> saved`.
 - `saved note = "" for version` starts again when `version` changes, also across a restart. `version` has to be saved and compared;
-  a record with a `key` counts by its `key`.
+  a record with a `key` counts by its `key`, and one of a `value type` by what is inside.
 
 ### When an update changes them
 
@@ -1179,7 +1208,7 @@ type Login { user: text, password: private text }
   a password in it is private as a whole.
 - A record isn't private because one field is. Only that field is.
 - **A list, a map and an `enum` are compared by what is in them.** So `==`, `has` and looking for a private key give something private when a private value is
-  in there. Records are only compared by which one it is, and `way == .No` only says which case it is, so these stay plain.
+  in there. Records are only compared by which one it is, except those of a `value type`, and `way == .No` only says which case it is, so these stay plain.
 - A function for any `T` that it can compare, such as `T: Equal`, gives something private when that `T` is, unless the `T` is in its result. What else
   it does with the answer isn't followed.
 - What is read through a `private Account` of a `scope` is private too.
@@ -1332,13 +1361,13 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-37 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+38 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
 |---|---|
 | Files and functions | `use` `as` `pub` `single` |
-| Types | `type` `enum` `key` `rule` `private` `new` |
+| Types | `type` `value` `enum` `key` `rule` `private` `new` |
 | State and events | `state` `saved` `source` `fresh` `keep` `was` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `from` `behavior` |
 | The phone | `effect` `answer` `with` `needs` `has` `targets` |

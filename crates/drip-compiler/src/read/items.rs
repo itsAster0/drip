@@ -112,7 +112,11 @@ impl Reader<'_> {
                 self.bump();
                 self.function(kind)
             }
-            "type" if named => self.type_(),
+            "type" if named => self.type_(false),
+            "value" if next == Kind::Name && self.text(self.at + 1) == "type" => {
+                self.bump();
+                self.type_(true)
+            }
             "enum" if named => self.enum_(),
             "effect" if named => self.effect(),
             "screen" if named => self.screen(),
@@ -730,10 +734,18 @@ impl Reader<'_> {
         self.ty().map(Some)
     }
 
-    fn type_(&mut self) -> Res<ItemKind> {
+    fn type_(&mut self, is_value: bool) -> Res<ItemKind> {
         let start = self.bump();
         let name = self.capital("a type")?;
         let generics = self.generics()?;
+        if let (true, Some(generic)) = (is_value, generics.first()) {
+            let message = format!(
+                "A value type can't be for any `{}`, because that can be something that changes",
+                generic.name.text
+            );
+            let fix = "write one for each type that you need";
+            self.error_at(generic.name.span, message, fix);
+        }
         if self.eat(Kind::Set) {
             self.join();
             if !self.is("new") {
@@ -742,6 +754,11 @@ impl Reader<'_> {
                     "write `type {name} = new text` for a text of its own kind, or `type {name} {{ name: text }}` for a record"
                 );
                 return Err(self.error("A type can't be a second name for another type", &fix));
+            }
+            if is_value {
+                let message = "A `new` type is a value already";
+                let fix = format!("write `type {} = new ..`", name.text);
+                self.error_at(name.span, message, &fix);
             }
             self.bump();
             let kind = TypeKind::New(self.ty()?);
@@ -756,6 +773,7 @@ impl Reader<'_> {
                 generics,
                 was,
                 kind,
+                is_value: false,
                 rules: None,
                 defaults: vec![],
             }));
@@ -786,6 +804,18 @@ impl Reader<'_> {
             }
             Ok(())
         });
+        if is_value && fields.is_empty() {
+            let message = "A value type needs a field, because it's equal by what is inside";
+            let fix = format!("write `value type {} {{ x: int }}`", name.text);
+            self.error_at(name.span, message, &fix);
+        }
+        if let (true, Some(field)) = (is_value, fields.iter().find(|it| it.key)) {
+            let message =
+                "A value type has no `key`, because two with the same in them are the same";
+            let fix =
+                "leave `key` out, or leave `value` out when it can change and stay the same one";
+            self.error_at(field.name.span, message, fix);
+        }
         let rules = self.rules(&name, &generics, &fields, rules);
         let defaults = defaults(&name, &generics, &fields);
         Ok(ItemKind::Type(Type {
@@ -793,6 +823,7 @@ impl Reader<'_> {
             generics,
             was,
             kind: TypeKind::Record(fields),
+            is_value,
             rules,
             defaults,
         }))

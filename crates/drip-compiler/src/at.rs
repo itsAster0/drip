@@ -242,7 +242,8 @@ pub fn choices(sources: &[Source], file: usize, at: usize, run: crate::Runs) -> 
     }
     let of_type = open.iter().position(|it| {
         let line = text[..it.start].rsplit('\n').next().unwrap_or("").trim();
-        line.trim_start_matches("pub ").starts_with("type ")
+        let line = line.trim_start_matches("pub ");
+        line.trim_start_matches("value ").starts_with("type ")
     });
     let in_type = of_type.is_some_and(|it| it + 1 == open.len());
     if let Some(brace) = of_type.map(|it| open[it]) {

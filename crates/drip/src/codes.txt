@@ -334,6 +334,22 @@ fn later(trip: Trip) { trip.back += 1 }
 --- right
 type Trip { leave: int, back: int, rule back > leave, "Come back after you leave" }
 fn later(trip: Trip) -> Trip! { Trip { ..trip, back: trip.back + 1 } }
+=== E037 The fields of a value type can't be set
+A `value type` is like a number: nobody can change one, not even its own file. So a changed copy takes its place.
+--- wrong
+value type Point { x: num, y: num }
+fn right(p: Point) { p.x += 1 }
+--- right
+value type Point { x: num, y: num }
+fn right(p: Point) -> Point { Point { ..p, x: p.x + 1 } }
+=== E038 A value type holds only values
+Two of them are equal when all in them is. A record of a `type` can change, and a function can't be compared, so neither can be in one.
+--- wrong
+type Stop { name: text }
+value type Way { from: Stop, to: Stop }
+--- right
+value type Stop { name: text }
+value type Way { from: Stop, to: Stop }
 === E040 The kind of the error doesn't fit
 An error goes on by itself only when it has the same kind, or when the new kind has a case that holds it.
 --- wrong

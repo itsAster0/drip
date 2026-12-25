@@ -309,6 +309,11 @@ impl<'t> Lower<'t> {
             | Type::Date => true,
             Type::Maybe(of) => self.is_quick(of, depth),
             Type::Named(id, _) => match &self.app.decls[*id].kind {
+                DeclKind::Record {
+                    is_value: true,
+                    fields,
+                    ..
+                } => (fields.iter()).all(|it| depth < 3 && self.is_quick(&it.ty, depth + 1)),
                 DeclKind::Record { .. } | DeclKind::Scope { .. } => true,
                 DeclKind::New(of) => self.is_quick(of, depth),
                 DeclKind::Enum { cases, .. } => cases

@@ -327,7 +327,8 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether comparing two values of this type says something about a private one inside. Records are only compared by which one it is.
+    /// Whether comparing two values of this type says something about a private one inside. Records are only compared by which one it is,
+    /// except those of a `value type`.
     pub fn compares_private(&self, ty: &Type) -> bool {
         let mut left = vec![ty.clone()];
         let mut seen = vec![];
@@ -342,11 +343,41 @@ impl Checker<'_> {
                     let cases = self.cases(*id);
                     let values = cases.iter().flat_map(|case| &case.values);
                     left.extend(values.map(|(_, ty)| ty.clone()));
+                    if self.is_value(*id) {
+                        left.extend(self.fields(*id).iter().map(|field| field.ty.clone()));
+                    }
                 }
                 _ => {}
             }
         }
         false
+    }
+
+    /// How a type gets a `key`, for one that needs it. A `value type` can't have one.
+    pub(super) fn key_fix(&self, ty: &Type, where_: &str) -> String {
+        match ty.open().0 {
+            Type::Named(id, _) if self.is_value(*id) => {
+                format!("leave out `value` before its type, and write `key` before {where_}")
+            }
+            _ => format!("write `key` before {where_}"),
+        }
+    }
+
+    /// A `value type`, which never changes and is compared by what is inside.
+    pub fn is_value(&self, id: Id) -> bool {
+        matches!(&self.nodes[id], Node::Record(tree) if tree.is_value)
+    }
+
+    /// The part of a field that isn't a value: another place can change it, or nobody can compare what is inside.
+    pub(super) fn changing_part(&self, ty: &Type) -> Option<String> {
+        self.part_where(ty, &|ty| match ty {
+            Type::Fn(..) | Type::View | Type::Look(_) => Some((self.show(ty), "")),
+            Type::Named(id, _) if self.is_handle(*id) => Some((self.path_of(*id), "")),
+            Type::Named(id, _) if matches!(self.nodes[*id], Node::Record(_)) => {
+                (!self.is_value(*id)).then(|| (self.path_of(*id), ""))
+            }
+            _ => None,
+        })
     }
 
     pub fn is_handle(&self, id: Id) -> bool {
