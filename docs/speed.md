@@ -71,6 +71,16 @@ compare only within a table.
 | Attendance for one of 6,000 classes | 6,687 | 2,924 |
 | Another name for a course with them | 905 | 368 |
 
+Since then a row that moves stays the same row, for which the engine looks for the most rows that can stay where they are. After a sort of a long list these
+are only rows by chance that nobody sees, and the engine changed the list around each of them. Now only rows that are in the tree count then. When a few rows move,
+all others stay as before. The middle one of twelve runs, which took turns:
+
+| Until the bytes for the renderer, in µs | Before | After |
+|---|---|---|
+| Sort by day | 1,790 | 1,394 |
+| Sort by amount | 1,834 | 1,740 |
+| Sort by name | 2,812 | 2,804 |
+
 ### Answers that a view keeps
 
 [How it works](views.md#answers-that-a-view-keeps). Both columns are from one run:
@@ -144,6 +154,7 @@ says whether it goes there.
 - When a row often needs something else, the next try comes later each time, up to 512 rows, and is a small one. So a loop that gains nothing also
   loses little.
 - Decimals are added in their order, one after the other. Whole numbers of 2^48 and more go one by one.
+- What is added up is added at the end. When the body uses the same register for something else by then, the rows of it are kept in a place of their own.
 - With fewer than 24 rows left they go one by one. A loop with another loop in it always does: the inner one can take many.
 - The profiler also counts one by one, so it shows more time for such a loop than an app takes.
 - A view hears of a column that such a run read a lot of as a whole. Noting each cell took longer than the counting itself.
