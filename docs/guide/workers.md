@@ -9,10 +9,10 @@ worker fn sorted(items: [Item]) -> [int] { items.sort(.name).map(it => it.id) }
 
 state order: [int] = []
 
-fn sort(items: [Item]) { order = sorted(items) }
+fn arrange(items: [Item]) { order = sorted(items) }
 
 test "it gives the places in their order" {
-  sort([Item { id: 1, name: "Pear" }, Item { id: 2, name: "Apple" }])
+  arrange([Item { id: 1, name: "Pear" }, Item { id: 2, name: "Apple" }])
   check(order == [2, 1])
 }
 ```
