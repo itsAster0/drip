@@ -1,4 +1,4 @@
-//! What `drip look` asks about an app that goes through a recording. Nothing on a phone calls this, so no app has it in its library.
+//! What `drip look` asks about an app that goes through a recording. No app for a phone is built with this.
 
 use super::App;
 use drip_engine::live::Live;

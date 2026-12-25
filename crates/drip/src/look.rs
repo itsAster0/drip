@@ -169,37 +169,37 @@ pub fn command(args: &[String]) -> Option<bool> {
             from,
             &app,
             asks.step,
-            &mut |typed, built, seen, sight, wrong| {
-                show(&app, typed, built, seen, sight, (view, &asks), wrong)
+            &mut |typed, built, seen, sight, note| {
+                show(&app, typed, built, seen, sight, (view, &asks), (true, note))
             },
         ),
-        None => {
-            one_of(&app, asks.test, true, |app, built, id, want| {
-                let typed = built.typed();
-                let wanted = theme::wanted(typed);
-                let mut sight = None;
-                let mut end = |live: &mut Live<Vm>, window: &Window| {
-                    sight = Some(Sight::of(live, window, &wanted));
-                };
-                let (outcome, seen) = run_looked(built, want, Some(&mut end));
-                let stopped = want == Want::Start && matches!(outcome, Outcome::Stopped);
-                let good = match (&outcome, asks.json) {
-                    _ if stopped => true,
-                    (Outcome::Gave(results), true) => built.failed(id.0, results).is_none(),
-                    (_, true) => false,
-                    (_, false) => show_wrong(app, built, id, outcome, &seen),
-                };
-                let wrong = (!good).then(|| "The test failed, so this is what was there until then. `drip test` says why".to_string());
-                show(app, typed, built, seen, sight, (view, &asks), wrong)
-            })
-        }
+        None => one_of(&app, asks.test, true, |app, built, id, want| {
+            let typed = built.typed();
+            let wanted = theme::wanted(typed);
+            let mut sight = None;
+            let mut end = |live: &mut Live<Vm>, window: &Window| {
+                sight = Some(Sight::of(live, window, &wanted));
+            };
+            let (outcome, seen) = run_looked(built, want, Some(&mut end));
+            let stopped = want == Want::Start && matches!(outcome, Outcome::Stopped);
+            let good = match (&outcome, asks.json) {
+                _ if stopped => true,
+                (Outcome::Gave(results), true) => built.failed(id.0, results).is_none(),
+                (_, true) => false,
+                (_, false) => show_wrong(app, built, id, outcome, &seen),
+            };
+            let note =
+                "The test failed, so this is what was there until then. `drip test` says why";
+            let note = (!good).then(|| note.to_string());
+            show(app, typed, built, seen, sight, (view, &asks), (good, note))
+        }),
     })
 }
 
 /// One of the three views, as text or as JSON.
 type View = fn(&mut Look) -> String;
 
-/// Prints a view, and gives whether nothing was wrong.
+/// Prints a view, and what else there is to say. Gives whether the app did well.
 fn show(
     app: &App,
     typed: &typed::App,
@@ -207,7 +207,7 @@ fn show(
     seen: Seen,
     sight: Option<Sight>,
     (view, asks): (View, &Asks),
-    wrong: Option<String>,
+    (good, note): (bool, Option<String>),
 ) -> bool {
     let mut look = Look {
         app,
@@ -219,15 +219,15 @@ fn show(
     };
     let shown = view(&mut look);
     if asks.json {
-        let why = json::or_null(wrong.as_deref());
-        println!("{{\"good\":{},\"wrong\":{why},{shown}}}", wrong.is_none());
+        let note = json::or_null(note.as_deref());
+        println!("{{\"good\":{good},\"note\":{note},{shown}}}");
     } else {
         print!("{shown}");
-        if let Some(wrong) = &wrong {
-            println!("\n{wrong}");
+        if let Some(note) = &note {
+            println!("\n{note}");
         }
     }
-    wrong.is_none()
+    good
 }
 
 /// The place of a declaration with this name that draws something.

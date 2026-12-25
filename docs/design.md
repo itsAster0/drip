@@ -440,6 +440,7 @@ match its version and work without a network.
 | `drip replay report.txt app.drip` | [What a user did](replay.md), step by step on this computer, and from where this version of the app does something else. With a number it shows the screen after that step, and with `--test` it writes all of it as a test |
 | `drip show app.drip "a test"` | The screen at the end of that test as text: its parts, their places and states, what a screen reader says and the line behind each. Without a test it's the screen that `main` opens, where no effect gets an answer. No phone needed. Like `drip test`, it also tells [what is cut off](#what-is-cut-off) on other phones |
 | `drip profile app.drip "a test"` | For each step of a test, such as a tap: its time, that of the script and the layout in it, the memory made, which views were drawn and why, and which sources were fetched and why. Then the lines of the script that took the most time. It runs the test [more than once](#the-profiler) |
+| `drip look network app.drip "a test"` | [Inside a running app](look.md): what it asked for, which line did and what came back. `look screen` says why nobody sees a part and what was drawn again, and `look theme` who says what a colour is. Also for a recording from a phone |
 | `drip lsp` | The same in an [editor](editor.md) while someone types |
 | `AGENTS.md` from `drip new` | A short page in each app: the commands, the rules of that app and where to look further |
 

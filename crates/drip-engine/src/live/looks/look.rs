@@ -1,4 +1,4 @@
-//! What `drip look` asks about the themes. Nothing on a phone calls this, so no app has it in its library.
+//! What `drip look` asks about the themes. No app for a phone is built with this.
 
 use super::{DARK, Got, Group, LESS_MOTION, Looks, Theme, WIDE};
 

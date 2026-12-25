@@ -1027,5 +1027,7 @@ fn keep_reads(read: &mut Vec<Cell>, keeps: &mut Vec<Cell>) {
 }
 
 // At the end, so that the lines before it keep their numbers, which are in the library of a phone.
+#[cfg(feature = "look")]
 mod look;
+#[cfg(feature = "look")]
 pub use look::Laid;

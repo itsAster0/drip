@@ -118,7 +118,7 @@ pub fn replay(file: &str, app: &String, until: Option<usize>, as_test: bool) -> 
     true
 }
 
-/// What `drip look` shows: the app with its types, as it was built, what happened, what is there at the end, and what is wrong.
+/// What `drip look` shows: the app with its types, as it was built, what happened, what is there at the end, and what else to say.
 pub type Shows<'a> =
     &'a mut dyn FnMut(&Typed, &mut Built, Seen, Option<Sight>, Option<String>) -> bool;
 
@@ -177,12 +177,25 @@ pub fn look(file: &str, app: &Files, until: Option<usize>, shows: Shows) -> bool
         (seen.asked, seen.costs) = (notes.asked, Some(notes.steps));
     }
     let sight = Sight::of(run.app.live(), &run.screen.window, &wanted(&typed));
-    let differs = run.differs.take().map(|(number, why)| {
+    let last = recording.rounds.last().and_then(|it| it.steps.last());
+    let edited = until.is_none() && last.is_some_and(|it| it.what == "edit");
+    let mut notes = vec![];
+    if !run.is_same {
+        notes.push("Another version of the app wrote this down, so it may differ".to_string());
+    }
+    if edited {
+        notes.push("Then the app was edited, which ends a recording. Start it again".into());
+    }
+    notes.extend(run.ends.take().map(|why| format!("It ends there: {why}")));
+    notes.extend(run.differs.take().map(|(number, why)| {
         format!("From step {number} on it isn't the same as on the phone: {why}")
-    });
-    let wrong = run.ends.take().or(differs);
+    }));
+    if recording.is_full && until.is_none() {
+        notes.push("The rest is missing, because the file got too large".into());
+    }
     drop(run);
-    shows(&typed, &mut built, seen, Some(sight), wrong)
+    let note = (!notes.is_empty()).then(|| notes.join("\n"));
+    shows(&typed, &mut built, seen, Some(sight), note)
 }
 
 /// What became of a step.

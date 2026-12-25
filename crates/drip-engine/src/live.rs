@@ -1848,5 +1848,7 @@ fn forget(notes: &mut Notes, scope: u64, state: &State) {
 }
 
 // At the end, so that the lines before it keep their numbers, which are in the library of a phone.
+#[cfg(feature = "look")]
 pub use looks::{Found, Looks, Placed};
+#[cfg(feature = "look")]
 pub use views::Laid;

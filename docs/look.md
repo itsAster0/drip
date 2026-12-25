@@ -19,11 +19,12 @@ drip look theme   app.drip --from report.txt     what somebody did on a phone, f
 ## The network
 
 ```
-1  0s       Http.get("https://bus.example.com/stops")
-     app.drip:9 for the source `stops`: `Stops` shows it, and it had no answer yet
-     after 1200ms: Page { status: 200, body: "[..]", cookies: private }
-2  6h       Http.get("https://bus.example.com/stops")
-     app.drip:9 for the source `stops`: `Stops` shows it, and it's older than `fresh for`
+1  0s     `stops` was on the phone: ["a", "b"]
+2  0s     Http.get("/stops", private)
+     app.drip:9 in `fetch_stops`, for the source `stops`: `Stops` shows it, and it's older than `fresh for`
+     after 1200ms: Page { body: "[..]", status: 200, cookies: private }
+3  361s   Http.get("/stops", private)
+     app.drip:9 in `fetch_stops`, for the source `stops`: `refresh()` was called
      after 80ms it failed: .Offline
 ```
 
@@ -43,7 +44,7 @@ fetched for the first picture.
 | `invisible: opacity is 0` | Its look, or that of a part around it |
 | `cut after 2 lines` | The text needs more than its `lines` |
 
-Then it says which views were drawn again in each step, and why: `StoryRow, 25 times: a "bookmarked" that it reads changed`.
+Then it says which views were drawn again in each step, and why, such as ``StoryRow of app.drip:123, 25 times: a `bookmarked` that it reads changed``.
 
 ## The theme
 
@@ -61,7 +62,7 @@ Nothing new runs in an app. There are two sources, and both are on the computer:
    the script that wait for it, and what `drip profile` keeps.
 2. **A recording** of a real phone, which [`Replay`](replay.md) writes line by line while the app runs. `drip look` goes through it with the same engine.
    So the times and answers are those of the phone. `tools/android-look network app.drip` gets it from the app that runs on the emulator, without a
-   change in that app.
+   change in that app. A recording ends with an edit, so the app has to be started again after one.
 
 | Decision | Reason |
 |---|---|

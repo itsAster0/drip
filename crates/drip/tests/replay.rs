@@ -865,7 +865,7 @@ fn a_look_into_a_recording() {
         let (_, said) = drip(&runs.folder, &args);
         assert!(!said.contains(SECRET), "{said}");
         // A theme has a 12 of its own.
-        assert!(args[0] == "theme" || !said.contains("\"12\""), "{said}");
+        assert!(args[1] == "theme" || !said.contains("\"12\""), "{said}");
         said
     };
     // The time is that of the phone.
@@ -883,6 +883,12 @@ fn a_look_into_a_recording() {
     assert!(screen.contains(part), "{screen}");
     let again = "  Campus.courses answers\n    Home of app.drip:10: `courses` changed\n";
     assert!(screen.contains(again), "{screen}");
+    // It's the same app, so nothing else is said. For another one it is.
+    let note = |said: &str| said.contains("Another version of the app wrote this down");
+    assert!(!note(&network) && !note(&screen), "{network}");
+    runs.change("Hello", "Hi");
+    let other = look(&["screen", "--step", "10"]);
+    assert!(note(&other) && other.contains("\"Hi Bo\""), "{other}");
     let theme = look(&["theme", "--json"]);
     assert!(
         theme.contains("\"width\":392,\"height\":800,\"dark\":false"),

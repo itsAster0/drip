@@ -1,4 +1,4 @@
-//! What `drip look` asks about the screen that is open. Nothing on a phone calls this, so no app has it in its library.
+//! What `drip look` asks about the screen that is open. No app for a phone is built with this.
 
 use super::super::looks::{Looks, Placed};
 use super::{Means, NONE, Views};

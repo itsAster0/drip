@@ -106,6 +106,14 @@ fn effect(look: &Look, name: &str) -> Option<(usize, usize)> {
     })
 }
 
+/// An `on` has no name.
+fn shown((file, line, name): &From) -> String {
+    match name.is_empty() {
+        true => format!("{file}:{line}"),
+        false => format!("{file}:{line} in `{name}`"),
+    }
+}
+
 fn after(time: Duration) -> String {
     match time.is_zero() {
         true => "at once".into(),
@@ -135,12 +143,12 @@ pub fn text(look: &mut Look) -> String {
         out += &format!("{number:digits$}  {time:wide$}  {call}\n");
         // Nothing waits for one that is told, so nothing says where it came from.
         let mut from = match (&row.from, &row.end) {
-            (Some((file, line, name)), _) => format!("{file}:{line} in `{name}`"),
+            (Some(from), _) => shown(from),
             (None, End::Told) => String::new(),
             (None, _) => "the language itself".into(),
         };
-        if let Some((file, line, name)) = &row.by {
-            from += &format!(", called at {file}:{line} in `{name}`");
+        if let Some(by) = &row.by {
+            from += &format!(", called at {}", shown(by));
         }
         if let Some((name, why)) = &row.fetch {
             from += &format!(", for the source `{name}`: {why}");

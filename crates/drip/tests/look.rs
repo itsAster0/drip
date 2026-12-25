@@ -372,3 +372,34 @@ fn a_question_that_cannot_be_read_shows_how_to_ask() {
         assert!(said.contains("drip look network|screen|theme"), "{said}");
     }
 }
+
+/// `engine.rs` leaves the window of a test out of the name of the engine, because no app has it. So nothing that goes into an app may use it.
+#[test]
+fn no_app_has_the_window_of_a_test() {
+    fn look_at(folder: &std::path::Path) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            if ["tests", "window", "look"].contains(&name) {
+                continue;
+            }
+            if path.is_dir() {
+                look_at(&path);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let own = text.split("mod tests {").next().unwrap();
+            assert!(!own.contains("window::"), "{}", path.display());
+        }
+    }
+    let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    for one in [
+        "drip-code",
+        "drip-vm",
+        "drip-engine",
+        "drip-android",
+        "drip-plugin",
+    ] {
+        look_at(&crates.join(one).join("src"));
+    }
+}
