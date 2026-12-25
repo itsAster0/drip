@@ -1,0 +1,80 @@
+// The scripts of "Speed test". Each `span` says how long some runs of one took and how many they were, and Speed.kt takes the middle one.
+use json
+
+type Row { key id: int, name: text, amount: num, paid: bool }
+
+/// The first rounds only warm the processor up. Speed.kt leaves them out.
+let ROUNDS = 9
+
+state rows: [Row] = []
+/// What the scripts found, so that none of their work is for nothing.
+state found = 0
+
+fn numbers() -> int {
+  var x = 7
+  var sum = 0
+  for i in 0..1000000 {
+    x = (x * 1103 + 12345) % 65537
+    sum += x
+  }
+  return sum
+}
+
+fn fib(n: int) -> int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+
+fn make(count: int) -> [Row] {
+  let names = ["Coffee", "Train", "Lunch", "Books", "Printing", "Cinema", "Laundry", "Phone"]
+  var all: [Row] = []
+  var x = 7
+  for id in 0..count {
+    x = (x * 1103 + 12345) % 65537
+    all.push(Row { id, name: "{names[x % 8]} {x}", amount: x / 100, paid: x % 3 == 0 })
+  }
+  return all
+}
+
+fn sorted() -> int { rows.sort(.name)[0].id }
+
+fn searched() -> int { rows.count(row => row.name.has("ee 1")) }
+
+fn through_json() -> int {
+  let all: [Row] = json.decode(json.encode(rows.slice(0, 1000))) else { return 0 }
+  return all.len
+}
+
+fn repeated(times: int, run: () -> int) -> int {
+  var all = 0
+  for time in 0..times { all += run() }
+  return all
+}
+
+/// Each round is an event of its own, as a tap is. The pause is short, so that the processor keeps its pace.
+fn measure(name: text, times: int, run: () -> int) {
+  for round in 0..ROUNDS {
+    wait(1ms)
+    found += span("{times} {name}") { repeated(times, run) }
+  }
+}
+
+screen Scripts() { text("Scripts") }
+
+fn main() {
+  open(Scripts())
+  rows = make(10000)
+  // Android is still busy with opening the page.
+  wait(1s)
+  measure("Add up 1,000,000 numbers", 2) { numbers() }
+  measure("Call a function 250,000 times", 10) { fib(25) }
+  measure("Make 10,000 records", 5) { make(10000).len }
+  measure("Sort 10,000 records by name", 5) { sorted() }
+  measure("Search 10,000 names", 100) { searched() }
+  measure("1,000 records to JSON and back", 4) { through_json() }
+  log("done")
+}
+
+test "each does its work" {
+  check(numbers() > 0 && fib(10) == 55)
+  rows = make(2000)
+  check(rows.len == 2000 && searched() > 0)
+  check(rows[sorted()].name.has("Books") && through_json() == 1000)
+}
