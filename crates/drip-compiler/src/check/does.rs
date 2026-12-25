@@ -25,9 +25,11 @@ pub(crate) enum Act {
     Undo,
     /// Tells a plugin something, and waits for nothing.
     Tell,
+    /// Opens, closes or forgets a scope, or navigates with `back()`.
+    Scope,
 }
 
-const ACTS: [Act; 7] = [
+const ACTS: [Act; 8] = [
     Act::Pause,
     Act::Wait,
     Act::Change,
@@ -35,6 +37,7 @@ const ACTS: [Act; 7] = [
     Act::Save,
     Act::Undo,
     Act::Tell,
+    Act::Scope,
 ];
 
 /// Where something happens, which decides what is allowed.
@@ -60,6 +63,7 @@ enum Place {
     Wait,
     Kept,
     Word,
+    Worker,
     /// The same as `Kept`, but only when this function keeps this input.
     IfKept(Id, usize),
 }
@@ -82,13 +86,19 @@ impl Place {
             Place::Kept | Place::IfKept(..) => "in a function that is kept in a value",
             Place::OnChange => "in `on change`",
             Place::Word => "in a `word fn`",
+            Place::Worker => "in a `worker fn`, which runs on its own thread",
             Place::Here | Place::Event => "here",
         }
     }
 
     fn forbids(self, act: Act) -> bool {
         match (self, act) {
-            (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait | Act::Undo) => false,
+            (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait) => false,
+            // The event is on another thread, so `else undo` has nothing here that it could end. Its own records may change, and what is
+            // state is also read.
+            (Place::Worker, act) => act != Act::Change,
+            (_, Act::Undo) => false,
+            (_, Act::Scope) => false,
             (Place::OnChange, act) => act == Act::Change,
             (Place::Let | Place::Turn | Place::Rule, Act::Read) => true,
             (Place::Build | Place::Theme | Place::Word, Act::Read) => true,
@@ -124,6 +134,15 @@ impl Place {
             }
             (Place::Wait, _) => "work it out before, and use the name of the value here",
             (Place::Word, _) => "do it in the block that the word gets",
+            (Place::Worker, Act::Pause) => {
+                "do what waits before or after calling the worker, and pass the value in"
+            }
+            (Place::Worker, Act::Undo) => {
+                "give the error back with `else fail`, and use `else undo` where the worker is called"
+            }
+            (Place::Worker, _) => {
+                "pass the values it needs as inputs, and return the result to change state in the caller"
+            }
             _ => "use only constants and functions that work something out",
         }
     }
@@ -677,6 +696,7 @@ impl<'t> Scan<'_, '_, 't> {
                 }
                 self.covered.pop();
                 self.step(Some(Act::Change), None, span, place);
+                self.step(Some(Act::Scope), None, span, place);
             }
             Target::Answer => {
                 // The call that is answered doesn't happen here.
@@ -700,6 +720,7 @@ impl<'t> Scan<'_, '_, 't> {
             Target::Back => {
                 self.values(call, place);
                 self.step(Some(Act::Change), None, span, place);
+                self.step(Some(Act::Scope), None, span, place);
             }
         }
         self.calls.pop();
@@ -830,6 +851,7 @@ impl<'t> Scan<'_, '_, 't> {
                     &function.body,
                     match self.c.nodes[self.id] {
                         _ if word => Place::Word,
+                        _ if function.kind == FnKind::Worker => Place::Worker,
                         _ if function.kind == FnKind::Rule => Place::Rule,
                         _ if function.kind == FnKind::RuleText => Place::RuleText,
                         Node::Turn(..) => Place::Turn,
@@ -851,6 +873,10 @@ impl<'t> Scan<'_, '_, 't> {
                 // Whoever calls it waits for its run, also when that waits for nothing.
                 if self.single {
                     self.step(Some(Act::Pause), None, decl.span, Place::Here);
+                }
+                if function.kind == FnKind::Worker {
+                    self.step(Some(Act::Pause), None, decl.span, Place::Here);
+                    self.step(Some(Act::Wait), None, decl.span, Place::Here);
                 }
             }
             DeclKind::Screen(function)
@@ -1065,11 +1091,26 @@ impl Checker<'_> {
                         step.to,
                         step.place,
                         act,
+                        None,
                     ));
                 }
             }
         }
-        for (file, span, name, to, place, act) in found {
+        // One error for a place is enough.
+        let mut told = found.iter().map(|it| (it.0, it.1)).collect();
+        for (step, act, worker) in self.kept_for_workers(&keeps, &mut told) {
+            let name = step.name.clone();
+            found.push((
+                step.file,
+                step.span,
+                name,
+                step.to,
+                Place::Worker,
+                act,
+                Some(worker),
+            ));
+        }
+        for (file, span, name, to, place, act, worker) in found {
             let code = match (place, act) {
                 (Place::Draw, Act::Pause) => "E050",
                 (Place::Draw, _) => "E052",
@@ -1082,7 +1123,9 @@ impl Checker<'_> {
                 (Act::Pause | Act::Wait, _) => "may pause",
                 (Act::Change, Some(_)) => "changes state",
                 (Act::Change, None) => "is state that changes here",
+                (Act::Scope, _) => "changes a scope or screen",
                 (Act::Tell, _) => "tells a plugin something",
+                (Act::Undo, _) => "ends the whole event",
                 _ if to.is_some() => "uses state",
                 _ => "is state",
             };
@@ -1090,10 +1133,60 @@ impl Checker<'_> {
                 Act::Change if to.is_none() => format!("`{name}` can't change {}", place.shown()),
                 _ => format!("`{name}` {does}, so it can't be used {}", place.shown()),
             };
-            let notes = to.map_or(vec![], |to| self.way_to(to, act));
+            let mut notes = to.map_or(vec![], |to| self.way_to(to, act));
+            if let Some(worker) = worker {
+                let name = &self.decls[worker].name;
+                notes.push(Note {
+                    file: self.decls[worker].file,
+                    span: self.decls[worker].span,
+                    message: format!("`{name}` may call the function that this is in"),
+                });
+            }
             self.error_in(file, code, span, message, place.fix(act))
                 .notes = notes;
         }
+    }
+
+    /// A function that is kept in a value may use state, since it's called while drawing or in an event. A worker gets to it through what it
+    /// calls and each `let` of a file, and nobody knows which one it calls. So all of them have to be as good as the worker itself.
+    fn kept_for_workers(
+        &self,
+        keeps: &HashSet<(Id, usize)>,
+        told: &mut HashSet<(usize, Span)>,
+    ) -> Vec<(&Step, Act, Id)> {
+        let is_worker =
+            |&id: &Id| matches!(self.nodes[id], Node::Fn(it) if it.kind == FnKind::Worker);
+        let mut found = vec![];
+        for worker in (0..self.decls.len()).filter(is_worker) {
+            let (mut seen, mut left) = (HashSet::from([worker]), vec![worker]);
+            while let Some(id) = left.pop() {
+                let unit = &self.acts.units[id];
+                for step in unit.steps.iter().filter(|it| it.place != Place::Build) {
+                    let value = (step.state).filter(|&it| matches!(self.nodes[it], Node::Let(_)));
+                    let next = step.to.into_iter().chain(value);
+                    left.extend(next.filter(|&it| seen.insert(it)));
+                    let is_kept = match step.place {
+                        Place::Kept => true,
+                        Place::IfKept(id, at) => keeps.contains(&(id, at)),
+                        _ => false,
+                    };
+                    if !is_kept || unit.file == self.language {
+                        continue;
+                    }
+                    let act = ACTS.into_iter().find(|&act| {
+                        let has =
+                            step.act == Some(act) || step.to.is_some_and(|to| self.does(to, act));
+                        has && Place::Worker.forbids(act)
+                    });
+                    if let Some(act) = act
+                        && told.insert((step.file, step.span))
+                    {
+                        found.push((step, act, worker));
+                    }
+                }
+            }
+        }
+        found
     }
 
     /// The calls from a function to the nearest place that pauses or changes state.
@@ -1134,12 +1227,22 @@ impl Checker<'_> {
                     format!("`{}` was made for it", self.files[file].name)
                 }
                 (Act::Pause, _) if step.span == self.decls[id].span => {
-                    format!("`{name}` is a `single fn`, so whoever calls it waits for its run")
+                    let kind = match self.nodes[id] {
+                        Node::Fn(it) if it.kind == FnKind::Worker => "worker",
+                        _ => "single",
+                    };
+                    format!("`{name}` is a `{kind} fn`, so whoever calls it waits for its run")
                 }
                 (Act::Pause | Act::Wait, true) => {
                     format!("`{name}` pauses here, at `{}`", step.name)
                 }
                 (Act::Change, true) => format!("`{name}` changes state here, at `{}`", step.name),
+                (Act::Scope, true) => {
+                    format!(
+                        "`{name}` changes a scope or screen here, at `{}`",
+                        step.name
+                    )
+                }
                 (Act::Tell, true) => {
                     format!("`{name}` tells a plugin something here, at `{}`", step.name)
                 }
@@ -1212,7 +1315,9 @@ impl Checker<'_> {
             }
         }
         let worked_out = |c: &Self, id: Id| {
-            matches!(c.nodes[id], Node::Fn(_)) && !c.decls[id].public && c.decls[id].scope.is_none()
+            matches!(c.nodes[id], Node::Fn(it) if it.kind != FnKind::Worker)
+                && !c.decls[id].public
+                && c.decls[id].scope.is_none()
         };
         let mut errors = vec![];
         loop {
@@ -1254,8 +1359,8 @@ impl Checker<'_> {
             let shown = self.within(id, |c| c.path_of(scope));
             let can_say = matches!(
                 self.nodes[id],
-                Node::Fn(_) | Node::Screen(_) | Node::View(_)
-            );
+                Node::Fn(it) if it.kind != FnKind::Worker
+            ) || matches!(self.nodes[id], Node::Screen(_) | Node::View(_));
             let fix = match (can_say, self.decls[id].scope) {
                 (true, None) => {
                     format!(

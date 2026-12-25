@@ -156,6 +156,21 @@ impl Vm {
         used: &mut u64,
         engine: &mut impl Engine,
     ) -> Rest {
+        loop {
+            if let Some(rest) = self.resume_some(task, self.piece, used, engine) {
+                return rest;
+            }
+        }
+    }
+
+    /// The same, but after about `most` steps the task comes to rest between two instructions and it gives nothing. Then this goes on with it.
+    fn resume_some(
+        &mut self,
+        task: &mut Task,
+        mut most: u64,
+        used: &mut u64,
+        engine: &mut impl Engine,
+    ) -> Option<Rest> {
         if self.limits.depth == 0 {
             let failure = Failure {
                 bug: Bug::Depth,
@@ -163,33 +178,33 @@ impl Vm {
             };
             self.failed(task.version, failure);
             task.wait = Wait::Over;
-            return Rest::Bug;
+            return Some(Rest::Bug);
         }
-        task.steps = task.steps.min(self.limits.steps.saturating_sub(*used));
-        let (steps, copies) = (task.steps, task.copies);
-        // SAFETY: `new_task` made the stack long enough. The inputs are good because `begin` or `Vm::run` tested them, or they come
-        // from registers of the same types. The same goes for each answer. All other registers that are set were so when the
-        // task came to rest, and cleanup started from them since then.
-        #[cfg(not(feature = "profile"))]
-        let halt = unsafe { go::<_, false>(&mut self.heap, &mut self.world, task, engine) };
-        #[cfg(feature = "profile")]
-        let halt = {
-            let each = crate::profile::each();
-            crate::profile::enter();
-            // SAFETY: as above.
-            let halt = unsafe {
-                if each {
-                    go::<_, true>(&mut self.heap, &mut self.world, task, engine)
-                } else {
-                    go::<_, false>(&mut self.heap, &mut self.world, task, engine)
-                }
-            };
-            crate::profile::leave();
-            halt
-        };
+        let all = task.steps.min(self.limits.steps.saturating_sub(*used));
+        let copies = task.copies;
         // Copying counts as for `Append`.
-        let took = steps - task.steps + (copies - task.copies) / 64;
-        *used = used.saturating_add(took + RUN);
+        let took = |task: &Task| all - task.steps + (copies - task.copies) / 64;
+        let halt = loop {
+            let steps = all.min(most);
+            task.steps = steps;
+            let halt = self.go(task, engine);
+            task.steps += all - steps;
+            if !matches!(halt, Halt::Bug(Bug::Time)) || steps == all {
+                break halt;
+            }
+            if task.steps < all {
+                // An instruction without steps hasn't begun yet, so the task stands between two, as at a pause.
+                if let Err(bug) = self.leave(task, engine) {
+                    break Halt::Bug(bug);
+                }
+                // Copies count at the end, and those of earlier pieces never. Only the tasks after this one would notice.
+                *used = used.saturating_add(all - task.steps);
+                return None;
+            }
+            // One instruction needs more than that, such as sorting a long list.
+            most = most.saturating_mul(2);
+        };
+        *used = used.saturating_add(took(task) + RUN);
         let rest = match halt {
             Halt::Done => {
                 task.wait = Wait::Done;
@@ -207,7 +222,32 @@ impl Vm {
         if matches!(rest, Rest::Stopped | Rest::Bug) {
             task.wait = Wait::Over;
         }
-        rest
+        Some(rest)
+    }
+
+    fn go(&mut self, task: &mut Task, engine: &mut impl Engine) -> Halt {
+        // SAFETY: `new_task` made the stack long enough. The inputs are good because `begin` or `Vm::run` tested them, or they come
+        // from registers of the same types. The same goes for each answer. All other registers that are set were so when the
+        // task came to rest, and cleanup started from them since then.
+        #[cfg(not(feature = "profile"))]
+        unsafe {
+            go::<_, false>(&mut self.heap, &mut self.world, task, engine)
+        }
+        #[cfg(feature = "profile")]
+        {
+            let each = crate::profile::each();
+            crate::profile::enter();
+            // SAFETY: as above.
+            let halt = unsafe {
+                if each {
+                    go::<_, true>(&mut self.heap, &mut self.world, task, engine)
+                } else {
+                    go::<_, false>(&mut self.heap, &mut self.world, task, engine)
+                }
+            };
+            crate::profile::leave();
+            halt
+        }
     }
 
     fn failed(&mut self, version: u64, failure: Failure) {
@@ -518,6 +558,20 @@ impl Vm {
         done.expect("nothing had to move");
     }
 
+    /// This task waits for a worker that had a bug, so it's a bug of the task too. The places in the worker come first, then those of the
+    /// task. Both are in the same version.
+    pub fn failed_beside(&mut self, task: u64, mut failure: Failure) {
+        let task = self.world.task(task);
+        let number = task.version;
+        let version = &self.world.versions[self.world.version(number)];
+        // SAFETY: the task stands where its last run left it.
+        let frames = unsafe { frames(self.world.spot(task)) };
+        let places = frames.map(|(_, at, _)| version.place(at));
+        let left = Failure::MOST.saturating_sub(failure.places.len());
+        failure.places.extend(places.take(left));
+        self.failed(number, failure);
+    }
+
     /// The bugs since the last call of this, each with the number of the version that its places are in. They stay when other tasks end
     /// well after them, because the engine runs all that can go on before the app hears of any of it. An answer of the wrong type
     /// isn't here, because no instruction is at fault.
@@ -771,44 +825,8 @@ impl Interpreter for Vm {
     }
 
     fn run(&mut self, task: u64, used: &mut u64, engine: &mut impl Engine) -> Rest {
-        let mut task = self.take(task);
-        assert_eq!(task.wait, Wait::Nothing, "the task can't go on yet");
-        std::mem::swap(&mut self.world.began, &mut task.began);
-        let mut rest = self.resume(&mut task, used, engine);
-        std::mem::swap(&mut self.world.began, &mut task.began);
-        if rest == Rest::Done {
-            let version = &self.world.versions[self.world.version(task.version)];
-            let results = &version.module.funcs[task.func].results;
-            let first = FIRST - results.len();
-            let kinds = (results.iter()).map(|&ty| version.type_kinds[usize::from(ty)]);
-            let stack = task.stack.as_mut_ptr();
-            // SAFETY: the results are good, right before place `FIRST`, and all that is still used of this task. They may go over
-            // the limit, and then the next run cleans up.
-            let moved = unsafe {
-                let roots = kinds
-                    .enumerate()
-                    .map(|(at, kind)| (kind, stack.add(first + at)));
-                self.heap.empty_arena(roots)
-            };
-            if let Err(bug) = moved {
-                task.wait = Wait::Over;
-                let failure = Failure {
-                    bug,
-                    places: Vec::new(),
-                };
-                self.failed(task.version, failure);
-                rest = Rest::Bug;
-            }
-        }
-        if matches!(rest, Rest::Stopped | Rest::Bug) {
-            self.end_event();
-        }
-        if matches!(rest, Rest::Close { .. } | Rest::Forget { .. } | Rest::Undo) {
-            self.ready(task);
-        } else {
-            self.world.tasks.push(task);
-        }
-        rest
+        let rest = self.run_some(task, u64::MAX, used, engine);
+        rest.expect("it had all of its steps")
     }
 
     fn inside(&self, task: u64) -> Vec<u64> {
@@ -956,6 +974,67 @@ impl Interpreter for Vm {
 }
 
 impl Vm {
+    /// How many bytes [`Interpreter::asked`] would take.
+    pub(crate) fn asked_size(&self, task: u64) -> usize {
+        let task = self.world.task(task);
+        let row = self.row(task);
+        let inputs = row.takes.iter().zip(&task.stack[row.inputs..]);
+        let sizes = inputs.map(|(&ty, &value)| self.heap.size_outside(value, ty));
+        sizes.sum()
+    }
+
+    /// [`Interpreter::run`] for about `most` steps. It gives nothing when the task isn't over by then, and can go on.
+    pub(crate) fn run_some(
+        &mut self,
+        task: u64,
+        most: u64,
+        used: &mut u64,
+        engine: &mut impl Engine,
+    ) -> Option<Rest> {
+        let mut task = self.take(task);
+        assert_eq!(task.wait, Wait::Nothing, "the task can't go on yet");
+        std::mem::swap(&mut self.world.began, &mut task.began);
+        let rest = self.resume_some(&mut task, most, used, engine);
+        std::mem::swap(&mut self.world.began, &mut task.began);
+        let Some(mut rest) = rest else {
+            self.world.tasks.push(task);
+            return None;
+        };
+        if rest == Rest::Done {
+            let version = &self.world.versions[self.world.version(task.version)];
+            let results = &version.module.funcs[task.func].results;
+            let first = FIRST - results.len();
+            let kinds = (results.iter()).map(|&ty| version.type_kinds[usize::from(ty)]);
+            let stack = task.stack.as_mut_ptr();
+            // SAFETY: the results are good, right before place `FIRST`, and all that is still used of this task. They may go over
+            // the limit, and then the next run cleans up.
+            let moved = unsafe {
+                let roots = kinds
+                    .enumerate()
+                    .map(|(at, kind)| (kind, stack.add(first + at)));
+                self.heap.empty_arena(roots)
+            };
+            if let Err(bug) = moved {
+                task.wait = Wait::Over;
+                let failure = Failure {
+                    bug,
+                    places: Vec::new(),
+                };
+                self.failed(task.version, failure);
+                rest = Rest::Bug;
+            }
+        }
+        if matches!(rest, Rest::Stopped | Rest::Bug) {
+            self.end_event();
+        }
+        if matches!(rest, Rest::Close { .. } | Rest::Forget { .. } | Rest::Undo) {
+            self.ready(task);
+        } else {
+            self.world.tasks.push(task);
+        }
+        Some(rest)
+    }
+
     pub(crate) fn begin_with(
         &mut self,
         number: u64,

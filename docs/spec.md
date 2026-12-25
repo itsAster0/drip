@@ -731,6 +731,16 @@ scope closes.
 So whoever calls it may have to wait, also when it never waits for anything itself. It can't be called where nothing can pause, such
 as in the first value of a state.
 
+### Work on another thread
+
+```
+worker fn parse(raw: text) -> [Course]! { json.decode(raw) }
+```
+
+A `worker fn` only works something out, and taps and drawing go on meanwhile. So its call may pause, and its body can use no state, no effect
+and no clock. What goes there and comes back is a copy, and has to be `Save`. A bug in it ends the event that called it. See
+[Workers](workers.md).
+
 ## Screens and views
 
 - A `screen` is a whole page. A `view` is a part. Both only describe what to show.
@@ -1300,15 +1310,14 @@ Simple means that it reads fields, constants and names from outside, and uses nu
   An overflow is still a bug at that line. `num` values are added in order, on every phone.
 - The editor marks a loop over a list that can't work this way and says why.
 
-### Three ways to run
+### Two ways to run
 
 | Way | When |
 |---|---|
 | Interpreter | Everything that comes over the air, and everything while developing |
 | Compiled to Rust | Scripts that ship inside the app, on Android and iPhone. An update of a module replaces it with the interpreted one until the next app release. [Planned](later.md#next) |
-| JIT | Later, on Android only |
 
-All of them give the same answers, stop at the same bugs and have the same limits. Tests run in the
+Both give the same answers, stop at the same bugs and have the same limits. Tests run in the
 interpreter and compiled, and both have to agree. Steps that often come together are joined into one
 instruction at build time, which changes speed only.
 

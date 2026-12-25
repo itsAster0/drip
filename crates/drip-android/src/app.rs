@@ -7,20 +7,22 @@ use crate::engine::Phone;
 use crate::replay::{Recorder, Replays};
 use crate::values::{News, Say};
 use drip_code::border::{APP, Interpreter, Value};
-use drip_code::needs::{ANSWER, allow, for_plugin, heard, without_hosts};
+use drip_code::needs::{ANSWER, WORKER, allow, for_plugin, heard, without_hosts};
 use drip_code::{Checked, Refused, Type};
 use drip_engine::layout::Mistake;
 use drip_engine::live::{End, Live, Out, Outside, Views};
 use drip_engine::saved::{Reads, Saved};
 use drip_engine::timers::{Spans, Timers};
 use drip_plugin::Plugins;
-use drip_vm::{Limits, Vm};
-use std::collections::{BTreeSet, HashMap};
+use drip_vm::workers::{self, Call, Done, Line, Workers};
+use drip_vm::{Failure, Limits, Vm};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasher, RandomState};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A script that never ends stops here, after about a second on a phone.
-const LIMITS: Limits = Limits {
+pub const LIMITS: Limits = Limits {
     steps: 100_000_000,
     depth: 1_000,
     copies: 100_000_000,
@@ -124,6 +126,12 @@ pub struct App {
     release: String,
     jobs: Jobs,
     replays: Replays,
+    /// Nothing in a replay, which does the work itself, and in `main`, which runs before they are there.
+    workers: Option<Workers>,
+    /// The modules of the versions that have a `worker fn`.
+    works: Vec<(u64, Arc<Checked>)>,
+    /// The calls that a worker has to do, until the app hears of them. Nothing in one says that `workers` have it.
+    asked: BTreeMap<u64, Option<Call>>,
     /// There may be something to clean up.
     untidy: bool,
     /// The user left the last screen.
@@ -245,6 +253,7 @@ impl App {
         }
         let hears = Hears::new(&module);
         let main = module.starts.first().map(|it| it.name.clone());
+        let works = workers::module(&module).map(|it| (0, it));
         let mut said = Said::default();
         let mut live = Live::new(Vm::empty(LIMITS), module, saved, &mut said);
         live.tick(&mut said, now.clock);
@@ -265,6 +274,9 @@ impl App {
             release,
             jobs: Jobs::default(),
             replays,
+            workers: None,
+            works: works.into_iter().collect(),
+            asked: BTreeMap::new(),
             untidy: true,
             done: false,
             restarts: Vec::new(),
@@ -292,9 +304,9 @@ impl App {
         }
     }
 
-    /// Nothing waits for an answer from outside, and no job runs. So a start anew cuts nothing off.
+    /// Nothing waits for an answer from outside or for a worker, and no job runs. So a start anew cuts nothing off.
     pub fn is_idle(&self) -> bool {
-        self.calls.is_empty() && !self.has_jobs()
+        self.calls.is_empty() && self.asked.is_empty() && !self.has_jobs()
     }
 
     /// The end of a recording, because the next release begins its own.
@@ -414,13 +426,78 @@ impl App {
         self.note(line);
     }
 
+    /// From now on, others do what a `worker fn` has to do.
+    pub fn work_beside(&mut self, workers: Workers) {
+        self.workers = Some(workers);
+        let asked: Vec<Call> = self.asked.values_mut().filter_map(Option::take).collect();
+        asked.into_iter().for_each(|call| self.beside(call));
+    }
+
+    fn beside(&mut self, call: Call) {
+        match &self.workers {
+            Some(workers) => workers.start(call),
+            None => _ = self.asked.insert(call.call, Some(call)),
+        }
+    }
+
+    /// A worker is done, which is an event like an answer of a plugin.
+    pub fn worked(&mut self, done: Done, phone: &mut dyn Phone) {
+        self.untidy = true;
+        if self.asked.remove(&done.call).is_none() {
+            // It was cancelled after the worker was done.
+            return;
+        }
+        let recorder = self.replays.recorder.as_mut();
+        let line = recorder.and_then(|it| it.worked(&done));
+        for line in done.lines {
+            self.said.line(match line {
+                Line::Log(text) => Heard::Out(Out::Log { text }),
+                Line::Took(name, time) => Heard::Took(name, time),
+            });
+        }
+        self.said.left_out += done.left_out;
+        match done.result {
+            Ok(results) => self.live.answer(&mut self.said, done.call, results),
+            Err(failure) => {
+                if let Some((task, _)) = self.live.asker(done.call) {
+                    self.live.vm.failed_beside(task, failure);
+                }
+                self.live.failed(&mut self.said, done.call);
+            }
+        }
+        self.settle(phone);
+        self.note(line);
+    }
+
+    /// A replay does this call now, or has it end with this bug. Says whether the app waits for it.
+    pub fn work_now(&mut self, call: u64, bug: Option<Failure>, phone: &mut dyn Phone) -> bool {
+        let Some(Some(asked)) = self.asked.get_mut(&call).map(Option::take) else {
+            return false;
+        };
+        let done = match bug {
+            Some(failure) => Done::failed(call, failure),
+            None => workers::run(asked, workers::Config::new(LIMITS)),
+        };
+        self.worked(done, phone);
+        true
+    }
+
+    #[cfg(any(test, feature = "edits"))]
+    fn load(&mut self, module: Checked, now: bool) {
+        let works = workers::module(&module);
+        self.live.load(&mut self.said, module, now);
+        let all: Vec<u64> = self.live.versions().collect();
+        self.works.retain(|it| all.contains(&it.0));
+        self.works.extend(works.map(|it| (all[0], it)));
+    }
+
     /// The next version, while developing. State, saved values and pages stay. Tasks that are in its way end.
     #[cfg(any(test, feature = "edits"))]
     fn edit(&mut self, module: Checked) {
         // A replay has only one version.
         self.replays.recorder = None;
         let hears = Hears::new(&module);
-        self.live.load(&mut self.said, module, true);
+        self.load(module, true);
         self.hears = hears.numbers(&mut self.live.vm);
         (self.jobs.same, self.jobs.known) = (false, None);
         // They were in code that is gone.
@@ -468,6 +545,12 @@ impl App {
                         self.calls.retain(|it| *it != call);
                         if let Some(recorder) = &mut self.replays.recorder {
                             recorder.cancels(call);
+                        }
+                        if self.asked.remove(&call).is_some() {
+                            if let Some(workers) = &self.workers {
+                                workers.cancel(call);
+                            }
+                            continue;
                         }
                         let own = self
                             .plugins
@@ -524,6 +607,25 @@ impl App {
         let name = self.live.vm.text(effect).to_string();
         if self.jobs.hear(&name, &inputs) {
             return self.live.answer(&mut self.said, call, Vec::new());
+        }
+        if name.starts_with(WORKER) {
+            if let Some(recorder) = &mut self.replays.recorder {
+                recorder.asks(call, &name);
+            }
+            self.asked.insert(call, None);
+            // Nobody when the task was stopped right after it asked. Then the call is cancelled next.
+            if let Some((_, version)) = self.live.asker(call)
+                && let Some((_, module)) = self.works.iter().find(|it| it.0 == version)
+            {
+                self.beside(Call {
+                    call,
+                    version,
+                    module: module.clone(),
+                    start: without_hosts(&name).0.into(),
+                    inputs,
+                });
+            }
+            return;
         }
         let own = match (&*name, &*inputs) {
             ("Clock.now", _) => Value::Int(self.now.clock),
@@ -719,6 +821,8 @@ pub mod tests {
     use drip_compiler::{Source, build_for, check};
     use drip_engine::layout::Measure;
     use drip_engine::window::{Letters, Window};
+    use drip_vm::workers::Config;
+    use std::sync::mpsc::{Receiver, channel};
 
     const DEMO: &str = include_str!("../../../android/demo/demo.drip");
     const SIGNIN: &str = include_str!("../../../docs/examples/signin.drip");
@@ -1386,5 +1490,557 @@ pub mod tests {
         assert!(runs.shows("1 tap") && runs.phone.window.screen.nodes.len() < 400);
         runs.write("Ada", "Your name");
         assert!(runs.shows("Hello, Ada"));
+    }
+
+    fn enable_test_workers(runs: &mut Runs, config: Config) -> Receiver<Done> {
+        let (tx, rx) = channel();
+        let sink = Arc::new(move |done| _ = tx.send(done));
+        runs.app.work_beside(Workers::new(config, sink));
+        rx
+    }
+
+    fn recv_worker(runs: &mut Runs, rx: &Receiver<Done>) {
+        let done = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("worker done");
+        runs.app.at(runs.now, &mut runs.phone);
+        runs.app.worked(done, &mut runs.phone);
+        runs.app.present(&mut runs.phone).unwrap();
+    }
+
+    #[test]
+    fn app_without_workers_spawns_no_threads() {
+        let mut runs = Runs::new(DEMO);
+        let _rx = enable_test_workers(&mut runs, Config::new(LIMITS));
+        runs.press("Row 3");
+        runs.write("Ada", "Your name");
+        assert!(runs.shows("Hello, Ada"));
+        assert!(runs.app.works.is_empty(), "not even a copy of the module");
+        assert_eq!(runs.app.workers.as_ref().unwrap().threads(), 0);
+    }
+
+    #[test]
+    fn a_worker_that_main_calls_waits_for_the_threads() {
+        let mut runs = Runs::new(
+            r#"
+            state shown = "nothing"
+            worker fn twice(n: int) -> int { n * 2 }
+            screen Home() { text(shown) }
+            fn main() {
+              open(Home())
+              shown = "{twice(21)}"
+            }
+            "#,
+        );
+        assert!(runs.shows("nothing"));
+        let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
+        recv_worker(&mut runs, &rx);
+        assert!(runs.shows("42"));
+    }
+
+    /// Whether the thread is warm or new, a call finds what the app began with.
+    #[test]
+    fn what_a_worker_changes_in_a_let_is_gone_with_the_call() {
+        let mut runs = Runs::new(
+            r#"
+            type Count { n: int }
+            let count = Count { n: 0 }
+            state shown = "nothing"
+            worker fn more() -> int {
+              count.n += 1
+              return count.n
+            }
+            screen Home() {
+              text(shown)
+              button("More") {
+                count.n = 10
+                let a = more()
+                let b = more()
+                shown = "{a} {b} {count.n}"
+              }
+            }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let one = Config {
+            threads: 1,
+            ..Config::new(LIMITS)
+        };
+        let rx = enable_test_workers(&mut runs, one);
+        runs.press("More");
+        recv_worker(&mut runs, &rx);
+        recv_worker(&mut runs, &rx);
+        assert!(runs.shows("1 1 10"), "{}", runs.phone.window.screen);
+    }
+
+    #[test]
+    fn worker_answer_after_scope_closed_is_dropped() {
+        let code = r#"
+            state leaked = ""
+            scope Account(key id: text) {
+              state result = ""
+            }
+            fn run_work() in Account {
+              let got = compute(id)
+              result = got
+              leaked = got
+            }
+            worker fn compute(who: text) -> text {
+              var s = 0
+              for i in 0..200000 { s += i }
+              return "from-{who}-{s}"
+            }
+            screen Home() {
+              button("OpenA") { Account.open("a") }
+              button("OpenB") { Account.open("b") }
+              button("Start") {
+                if let a = Account.current { a.run_work() }
+              }
+              text("leaked:{leaked}")
+            }
+            fn main() { open(Home()) }
+        "#;
+        let mut runs = Runs::new(code);
+        let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
+        runs.press("OpenA");
+        runs.press("Start");
+        // Wait for the worker to finish so we explicitly test a late answer arriving AFTER Account("a") closed.
+        let done = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        runs.press("OpenB");
+        assert!(
+            runs.phone.cancelled.is_empty(),
+            "worker cancel stays internal"
+        );
+        runs.app.worked(done, &mut runs.phone);
+        runs.app.present(&mut runs.phone).unwrap();
+        assert!(runs.shows("leaked:"), "late answer must be dropped");
+        assert!(!runs.shows("from-a"), "must not mutate after scope closed");
+        assert!(runs.phone.troubles.is_empty(), "{:?}", runs.phone.troubles);
+    }
+
+    #[test]
+    fn new_release_and_edit_while_worker_runs() {
+        let v0 = r#"
+            state out = ""
+            worker fn compute(x: int) -> int {
+              var s = 0
+              for i in 0..50000 { s += 1 }
+              return x + 100
+            }
+            screen Home() {
+              button("Go1") { out = "{compute(7)}" }
+              button("Go2") { out = "{compute(7)}" }
+              text("out:{out}")
+            }
+            fn main() { open(Home()) }
+        "#;
+        let v1 = v0.replace("x + 100", "x + 200");
+        let mut runs = Runs::new(v0);
+        let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
+
+        // Compatible release load (`now = false`) keeps v0 running while v1 handles new calls.
+        runs.press("Go1");
+        runs.app.load(load(&module(&v1)).unwrap(), false);
+        runs.app.settle(&mut runs.phone);
+        runs.app.present(&mut runs.phone).unwrap();
+        recv_worker(&mut runs, &rx);
+        assert!(
+            runs.shows("out:107"),
+            "v0 worker should finish with v0 code"
+        );
+
+        runs.press("Go2");
+        recv_worker(&mut runs, &rx);
+        assert!(runs.shows("out:207"), "new call should run v1 code");
+
+        // Hot edit (`News::Edit`) while a worker is running isolates cleanly and new calls run v2 code.
+        let v2 = v0.replace("x + 100", "x + 300");
+        runs.press("Go1");
+        runs.hear(News::Edit(module(&v2)));
+        runs.press("Go2");
+        // Drain until v2's answer updates the screen.
+        for _ in 0..2 {
+            if runs.shows("out:307") {
+                break;
+            }
+            recv_worker(&mut runs, &rx);
+        }
+        assert!(runs.shows("out:307"), "{}", runs.phone.window.screen);
+        assert!(runs.phone.troubles.is_empty(), "{:?}", runs.phone.troubles);
+    }
+
+    #[test]
+    fn worker_queue_full_is_bug_at_call_line() {
+        let code = r#"
+            state done = 0
+            worker fn slow(n: int) -> int {
+              var s = 0
+              for i in 0..5000000 { s += 1 }
+              return n + s - s
+            }
+            screen Home() {
+              button("R0") {
+                let v = slow(1)
+                done += v
+              }
+              button("R1") {
+                let v = slow(1)
+                done += v
+              }
+              button("R2") {
+                let v = slow(1)
+                done += v
+              }
+              button("R3") {
+                let v = slow(1)
+                done += v
+              }
+              text("done:{done}")
+            }
+            fn main() { open(Home()) }
+        "#;
+        let mut runs = Runs::new(code);
+        let cfg = Config {
+            threads: 1,
+            waiting: 2,
+            ..Config::new(LIMITS)
+        };
+        let rx = enable_test_workers(&mut runs, cfg);
+        // One runs and two wait. The thread may not have taken the first one yet when the third one comes, and then two are too many.
+        for what in ["R0", "R1", "R2", "R3"] {
+            runs.press(what);
+        }
+        // Nothing ends inside of the press: that a call is refused comes as an event too.
+        assert!(runs.phone.troubles.is_empty(), "{:?}", runs.phone.troubles);
+        assert!(!runs.app.is_idle());
+        for _ in 0..4 {
+            recv_worker(&mut runs, &rx);
+        }
+        assert!(runs.app.is_idle());
+        let refused = &runs.phone.troubles;
+        assert!((1..=2).contains(&refused.len()), "{refused:?}");
+        // It has the place of the call, also without a `!`.
+        let has_place = |it: &String| it.starts_with("bug Time ");
+        assert!(refused.iter().all(has_place), "{refused:?}");
+        let done = format!("done:{}", 4 - refused.len());
+        assert!(runs.shows(&done), "{}", runs.phone.window.screen);
+    }
+
+    #[test]
+    fn worker_shared_budget_reached_by_two_workers_at_once() {
+        // `grow` fits in the 1.4 MB when it's alone, and not next to what `hold` never gives back.
+        let code = r#"
+            state ok = 0
+            fn parts(n: int) -> [text] {
+              var parts: [text] = []
+              var s = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+              for i in 0..n { parts.push("{s}-{i}") }
+              return parts
+            }
+            worker fn hold(n: int) -> int {
+              let all = parts(n)
+              var i = 0
+              while true { i += 1 }
+              return all.len
+            }
+            worker fn grow(n: int) -> int { parts(n).len }
+            worker fn echo(t: text) -> int { t.len }
+            screen Home() {
+              button("Hold") { ok = hold(6000) }
+              button("Grow") { ok = grow(8000) }
+              button("Huge") {
+                var s = "a"
+                for i in 0..21 { s = "{s}{s}" }
+                ok = echo(s)
+              }
+              text("ok:{ok}")
+            }
+            fn main() { open(Home()) }
+        "#;
+        let cfg = Config {
+            threads: 2,
+            limits: Limits {
+                steps: u64::MAX >> 1,
+                depth: 1_000,
+                copies: 100_000_000,
+                bytes: 1_400_000,
+                event: 128 << 10,
+            },
+            ..Config::new(LIMITS)
+        };
+        let mut alone = Runs::new(code);
+        let rx = enable_test_workers(&mut alone, cfg);
+        alone.press("Grow");
+        recv_worker(&mut alone, &rx);
+        assert!(alone.shows("ok:8000"), "{:?}", alone.phone.troubles);
+
+        // An input that is larger than the budget never gets there.
+        assert!(alone.phone.troubles.is_empty());
+        alone.press("Huge");
+        recv_worker(&mut alone, &rx);
+        assert!(
+            alone
+                .phone
+                .troubles
+                .iter()
+                .any(|t| t.starts_with("bug Memory")),
+            "expected queued input Bug::Memory, got {:?}",
+            alone.phone.troubles
+        );
+
+        let mut runs = Runs::new(code);
+        let rx = enable_test_workers(&mut runs, cfg);
+        runs.press("Hold");
+        // From here on there is too little left for the other one, whichever gets the rest.
+        while runs.app.workers.as_ref().unwrap().held() < 650_000 {
+            std::thread::yield_now();
+        }
+        runs.press("Grow");
+        recv_worker(&mut runs, &rx);
+        assert!(
+            runs.phone
+                .troubles
+                .iter()
+                .any(|t| t.starts_with("bug Memory")),
+            "expected shared budget Bug::Memory, got troubles={:?}, screen={}",
+            runs.phone.troubles,
+            runs.phone.window.screen
+        );
+    }
+
+    /// One text a hundred times takes little inside, and a hundred copies outside.
+    #[test]
+    fn a_result_that_is_too_large_outside_is_a_bug() {
+        let module = module(
+            r#"
+            state got = 0
+            worker fn many(n: int) -> [text] {
+              var long = "a"
+              for i in 0..20 { long = "{long}{long}" }
+              var all: [text] = []
+              for i in 0..n { all.push(long) }
+              return all
+            }
+            screen Home() {
+              button("Few") { got = many(3).len }
+              button("Many") { got = many(100).len }
+              text("got {got}")
+            }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let mut runs = Runs::of(&module);
+        let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
+        runs.press("Few");
+        recv_worker(&mut runs, &rx);
+        assert!(runs.shows("got 3"), "{}", runs.phone.window.screen);
+        runs.press("Many");
+        recv_worker(&mut runs, &rx);
+        assert!(runs.shows("got 3"), "{}", runs.phone.window.screen);
+        let troubles = &runs.phone.troubles;
+        assert!(troubles[0].starts_with("bug Memory"), "{troubles:?}");
+
+        // A replay has no pool that counts what comes back, and it's a bug there too. So the size is looked at before anything is copied.
+        let mut runs = Runs::of(&module);
+        runs.press("Many");
+        let call = *runs.app.asked.keys().next().unwrap();
+        assert!(runs.app.work_now(call, None, &mut runs.phone));
+        let troubles = &runs.phone.troubles;
+        assert!(troubles[0].starts_with("bug Memory"), "{troubles:?}");
+    }
+
+    #[test]
+    fn cancelled_infinite_loop_stops_quickly_and_worker_stays_reusable() {
+        let code = r#"
+            state answer = 0
+            scope Work(key id: text) { }
+            fn start_spin() in Work {
+              answer = spin()
+            }
+            worker fn spin() -> int {
+              var i = 0
+              while true { i += 1 }
+              return i
+            }
+            worker fn quick(n: int) -> int { n + 1 }
+            screen Home() {
+              button("Open") { Work.open("a") }
+              button("Close") { Work.close() }
+              button("Spin") { if let w = Work.current { w.start_spin() } }
+              button("Quick") { answer = quick(41) }
+              text("answer:{answer}")
+            }
+            fn main() { open(Home()) }
+        "#;
+        let mut runs = Runs::new(code);
+        let cfg = Config {
+            threads: 1,
+            ..Config::new(LIMITS)
+        };
+        let rx = enable_test_workers(&mut runs, cfg);
+        runs.press("Open");
+        runs.press("Spin");
+        // Let the single worker thread enter the infinite loop.
+        std::thread::sleep(Duration::from_millis(10));
+        let began = Instant::now();
+        runs.press("Close");
+        // Submit a normal call on the same 1-thread pool: it can only run once `spin()` exits its slice.
+        runs.press("Quick");
+        recv_worker(&mut runs, &rx);
+        let elapsed = began.elapsed();
+        assert!(runs.shows("answer:42"), "{}", runs.phone.window.screen);
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "cancelled worker took {elapsed:?} (limit 200 ms)"
+        );
+        assert!(runs.phone.troubles.is_empty(), "{:?}", runs.phone.troubles);
+    }
+
+    #[test]
+    fn many_concurrent_calls_and_bug_inside_together() {
+        let code = r#"
+            state total = 0
+            let ids = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+            worker fn add1(n: int) -> int { n + 1 }
+            worker fn bad(xs: [int]) -> int! { xs[9] }
+            worker fn slow() -> int! {
+              var i = 0
+              while true { i += 1 }
+              return i
+            }
+            screen Home() {
+              for n in ids {
+                button("Job{n}") {
+                  let v = add1(n)
+                  total += v
+                }
+              }
+              button("Both") {
+                let a, b = together(bad([1]), slow()) else { return }
+                total = a + b
+              }
+              text("total:{total}")
+            }
+            fn main() { open(Home()) }
+        "#;
+        let mut runs = Runs::new(code);
+        let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
+        for n in 0..20 {
+            runs.press(&format!("Job{n}"));
+        }
+        for _ in 0..20 {
+            recv_worker(&mut runs, &rx);
+        }
+        // Sum of 1..=20 = 210
+        assert!(runs.shows("total:210"), "{}", runs.phone.window.screen);
+        assert!(runs.phone.troubles.is_empty(), "{:?}", runs.phone.troubles);
+
+        // Bug inside `together` stops event and cancels the infinite-loop sibling.
+        let began = Instant::now();
+        runs.press("Both");
+        recv_worker(&mut runs, &rx);
+        assert!(
+            runs.phone
+                .troubles
+                .iter()
+                .any(|t| t.starts_with("bug Range")),
+            "{:?}",
+            runs.phone.troubles
+        );
+        assert!(began.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Measures fling frame times with 0 workers vs 4 busy `nice 10` workers:
+    /// `cargo test --release -p drip-android -- --ignored --nocapture a_fling_with_busy_workers`
+    #[test]
+    #[ignore = "it only measures"]
+    fn a_fling_with_busy_workers() {
+        let measure = |busy_workers: bool| {
+            let mut runs = Runs::new(DEMO);
+            let _pool = if busy_workers {
+                let spinner = load(&module(
+                    r#"
+                    worker fn spin() -> int {
+                      var s = 0
+                      for i in 0..20000000 { s += 1 }
+                      return s
+                    }
+                    fn main() {
+                      let n = spin()
+                      log("{n}")
+                    }
+                    "#,
+                ))
+                .unwrap();
+                let start = spinner
+                    .starts
+                    .iter()
+                    .find(|s| s.name.starts_with(WORKER))
+                    .unwrap()
+                    .name
+                    .clone();
+                let spinner = Arc::new(spinner);
+                let cfg = Config {
+                    threads: 4,
+                    ..Config::new(LIMITS)
+                };
+                let pool = Workers::new(cfg, Arc::new(|_| {}));
+                for call in 1..=16u64 {
+                    pool.start(Call {
+                        call,
+                        version: 0,
+                        module: spinner.clone(),
+                        start: start.clone(),
+                        inputs: vec![],
+                    });
+                }
+                // Let all 4 busy workers start spinning.
+                std::thread::sleep(Duration::from_millis(15));
+                Some(pool)
+            } else {
+                None
+            };
+            let nodes = &runs.phone.window.screen.nodes;
+            let list = *nodes
+                .iter()
+                .find(|(_, node)| node.scroll.is_some())
+                .unwrap()
+                .0;
+            let mut times = Vec::with_capacity(400);
+            for at in 1..=400i32 {
+                let mut event = vec![4];
+                event.extend(list.to_le_bytes());
+                event.extend(0i32.to_le_bytes());
+                event.extend((at * 400).to_le_bytes());
+                let began = Instant::now();
+                runs.app.deliver(&event, &mut runs.phone).unwrap();
+                runs.app.present(&mut runs.phone).unwrap();
+                times.push(began.elapsed());
+            }
+            times.sort();
+            let late_120 = times
+                .iter()
+                .filter(|d| **d > Duration::from_micros(8_333))
+                .count();
+            let late_60 = times
+                .iter()
+                .filter(|d| **d > Duration::from_micros(16_667))
+                .count();
+            println!(
+                "busy_workers={busy_workers}: median={:?}, p90={:?}, p99={:?}, max={:?}, late(>8.3ms)={late_120}, late(>16.7ms)={late_60}",
+                times[200], times[360], times[395], times[399]
+            );
+            (late_120, late_60)
+        };
+        let (base_120, base_60) = measure(false);
+        let (busy_120, busy_60) = measure(true);
+        assert!(
+            busy_60 <= base_60,
+            "60 Hz late frames regressed: {busy_60} > {base_60}"
+        );
+        assert!(
+            busy_120 <= base_120,
+            "120 Hz late frames regressed: {busy_120} > {base_120}"
+        );
     }
 }

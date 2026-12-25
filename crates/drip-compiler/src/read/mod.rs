@@ -385,7 +385,7 @@ impl Reader<'_> {
             "fn" => true,
             "test" => next == Kind::Quote,
             "pub" => matches!(next, Kind::Name | Kind::Fn | Kind::Let),
-            "single" | "word" => next == Kind::Fn,
+            "single" | "word" | "worker" => next == Kind::Fn,
             "view" => next == Kind::Name && !self.theme,
             "use" | "needs" | "type" | "enum" | "screen" | "scope" | "effect" | "theme"
             | "behavior" => next == Kind::Name,

@@ -60,6 +60,14 @@ fn show(why: text) { }
 fn example(a: bool, b: bool, c: bool, load: Load, items: [int], waiting: bool) {
 HERE
 }
+=== spec.md: worker fn parse(raw: text) -> [Course]! { json.decode(raw) }
+use json
+type Course { name: text }
+HERE
+test "it reads what json has" {
+  let courses = parse("[\{\"name\":\"Physics\"}]") else fail
+  check(courses.map(it => it.name) == ["Physics"])
+}
 === spec.md: use html
 type Course { name: text, attended: int, total: int }
 HERE

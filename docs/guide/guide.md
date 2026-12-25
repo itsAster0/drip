@@ -1,8 +1,7 @@
 # Drip on one page
 
-This describes version 1 of the language. `drip run` calls `main`, `drip test` runs the tests, `drip show stops.drip` shows the screen as text, `drip profile stops.drip` says what takes time, and `drip build stops.drip out/stops` makes
-what a phone runs, from `fn main() { open(Stops()) }`. `drip check` finds mistakes and ends with 0 when there are only warnings, `drip explain E013` says more, `drip fix` makes changes with
-one right answer, `drip at stops.drip:12:7` tells what fits there, and `drip docs http` what a file offers. `check`, `at` and `docs` take `--json`.
+This describes version 1 of the language. `drip run` calls `main`, `drip test` runs the tests, `drip show stops.drip` shows the screen as text, `drip profile stops.drip` says what takes time, and `drip build stops.drip out/stops` makes what a phone runs, from `fn main() { open(Stops()) }`.
+`drip check` finds mistakes and ends with 0 when there are only warnings, `drip explain E013` says more, `drip fix` makes changes with one right answer, `drip at stops.drip:12:7` tells what fits there, and `drip docs http` what a file offers. `check`, `at` and `docs` take `--json`.
 
 ## What people get wrong
 
@@ -170,7 +169,7 @@ A call pauses when it waits for something outside, such as `Http.get(url)`, `wai
 | `on change(x) { }` | Yes | No. It only brings something outside in step |
 | What a `source` fetches with, a `job`, a `test` | Yes | Yes |
 | Drawing: a `screen` or `view`, and what it calls | No | No |
-| `fresh for` and `keep for`, a `let` at the top of a file | No | No |
+| `fresh for` and `keep for`, a `let` at the top of a file, inside a `worker fn` | No | No |
 | A function kept in a record, a list or a state | No | No |
 
 ## Where a value lives
