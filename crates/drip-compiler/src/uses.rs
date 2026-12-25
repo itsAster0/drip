@@ -28,6 +28,16 @@ pub fn ignored(text: &str) -> Vec<String> {
     codes.collect()
 }
 
+/// The targets that this file lists with `targets android-arm64, android-arm32`.
+pub fn targets(text: &str) -> Vec<String> {
+    let read = crate::read_once(text);
+    let names = read.file.items.iter().flat_map(|item| match &item.kind {
+        ItemKind::Targets(names) => names.iter().map(|it| it.text.clone()).collect(),
+        _ => vec![],
+    });
+    names.collect()
+}
+
 /// A place in the app that uses something of a plugin.
 struct Found<'t> {
     /// What is used.

@@ -39,6 +39,8 @@ pub enum ItemKind {
     UseMade(UseMade),
     /// `ignore http/1`: the app doesn't want this warning of a plugin.
     Ignore(Ignore),
+    /// `targets android-arm64, android-arm32`: what the app is built for.
+    Targets(Vec<Name>),
     /// `needs Http("example.com")`
     Needs(Expr),
     /// `answer Http with http_android` in the app, or `answer Http` in the plugin that does it.

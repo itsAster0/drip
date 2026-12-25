@@ -548,6 +548,7 @@ impl<'a> Checker<'a> {
                 inputs,
                 result: Type::View,
                 body: None,
+                needs: None,
                 does: Does::default(),
             });
             c.built.push((theme, view, id));

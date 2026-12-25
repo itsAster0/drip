@@ -47,7 +47,7 @@ each begins with a design.
 |---|---|---|
 | 1 | Updates from a script, with a weight and a note for each release | [It's there](release.md#updates-from-a-script) |
 | 2 | [Compiled modules](#compiled-modules) | The trial, which decides whether the rest is built |
-| 3 | [Build targets](#targets) | The processors of Android phones: arm64, arm32 and x86. The name of iOS is kept free |
+| 3 | [Build targets](#targets) | arm64 and x86 [are there](spec.md#targets). Next is arm32, and the name of iOS is kept free |
 | 4 | Short forms: `?.`, short names for inputs, taking a record apart | The apps in `samples`: each place that gets shorter, and whether it's still easy to read. One that saves little stays out |
 | 5 | Looking into the network, screens and themes, in the developer's tools | What `drip run` and `drip profile` know already. Nothing `private` is shown, and a released app has none of it |
 | 6 | [Shaders](#shaders) | The device check and the `else` that are written down there. An app without one pays nothing |
@@ -377,7 +377,7 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 | What | Decision | Why |
 |---|---|---|
 | The web | In the [backlog](#backlog) | It's a third renderer. What it needs from the language is there |
-| `--target` | One of the [next three](#next) | With one target there is nothing to choose, so first it needs a second one |
+| `--target` | [In version 1](spec.md#targets), for Android | iOS gets its name there when it has a renderer |
 | Tablets and foldables | `wide` in version 1. The rest later | [One condition](spec.md#themes-and-looks) covers a list next to its detail |
 | Several windows of one app, and where the fold is | After version 1 | Each window needs open screens of its own. The fold is one more field of `window` |
 | Mouse and keyboard | [The basics](screen.md#a-mouse-and-a-keyboard) in version 1 | People who can't use a finger need them too |
@@ -398,20 +398,12 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 
 ### Targets
 
-- **For now a target is a processor of an Android phone** (the owner's list of 25 December 2026):
+[The spec](spec.md#targets) has what is there: `targets` in `app.drip`, `--target`, and arm64 and x86 with 64 bits. The rest of the owner's list of 25 December 2026:
 
-  | Target | For | Today |
-  |---|---|---|
-  | `android-arm64` | Nearly every phone | Built |
-  | `android-arm32` | Old and cheap phones | New. Pointers have 32 bits there, so every `unsafe` and every size has to be tried on such a machine first |
-  | `android-x86` | Emulators and Chromebooks, with 64 bits | Built |
-  | `ios` | Later. The name is kept, and `--target ios` says that it can't be built yet | - |
-
-- **Modules don't know the processor.** One release over the air fits all three, and only the engine and native plugins are built for each.
-- **`app.drip` lists what the app is for**, and `drip build` builds all of them. `--target android-arm64` builds only one.
-- **`needs` and `has` are checked for every target in that list**, from the same [list of what a build can do](release.md) that already
-  tells two Android builds apart. So `screen Scanner() needs Camera.scan` needs an `else` when one target has no camera.
-- **The modules stay the same for all targets.** Each target gets its own signed release, because "Made for" names the builds, and what is the same is stored once.
+- **`android-arm32`, for old and cheap phones, comes next.** Pointers have 32 bits there, so every `unsafe` and every size has to be tried on such a machine first.
+- **`ios` comes later.** Its name is kept.
+- **A release for targets that can't do the same.** "Made for" names what a build can do, so each kind of build would get a list of its own, as two versions of an app do today. Until an
+  app needs it, `drip release` wants every plugin on every target.
 
 ## A release manager
 

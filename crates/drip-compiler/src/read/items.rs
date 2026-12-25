@@ -41,6 +41,7 @@ impl Reader<'_> {
                 ItemKind::Use(_)
                     | ItemKind::UseMade(_)
                     | ItemKind::Ignore(_)
+                    | ItemKind::Targets(_)
                     | ItemKind::Needs(_)
                     | ItemKind::Answer { .. }
                     | ItemKind::On(_)
@@ -85,6 +86,7 @@ impl Reader<'_> {
                 Ok(ItemKind::Use(file))
             }
             "ignore" if next == Kind::Name && self.ahead(2) != Kind::ParenOpen => self.ignore(),
+            "targets" if next == Kind::Name && self.ahead(2) != Kind::ParenOpen => self.targets(),
             "needs" if named => {
                 self.bump();
                 Ok(ItemKind::Needs(
@@ -249,6 +251,30 @@ impl Reader<'_> {
         };
         self.bump();
         Ok(ItemKind::Ignore(Ignore { plugin, code }))
+    }
+
+    /// `targets android-arm64, android-arm32, android-x86`
+    fn targets(&mut self) -> Res<ItemKind> {
+        self.bump();
+        let mut all = vec![];
+        loop {
+            let mut part = self.name("a target")?;
+            while self.kind() == Kind::Minus {
+                self.tighten();
+                self.bump();
+                self.tighten();
+                let next = self.name("the rest of the target's name")?;
+                part.text.push('-');
+                part.text.push_str(&next.text);
+                part.span.end = next.span.end;
+            }
+            all.push(part);
+            if !self.eat(Kind::Comma) {
+                break;
+            }
+            self.join();
+        }
+        Ok(ItemKind::Targets(all))
     }
 
     /// Words from other languages, before a name.

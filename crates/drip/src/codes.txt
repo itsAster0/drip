@@ -850,6 +850,12 @@ let largest = sizes[2]
 --- right
 let sizes = [8, 12]
 let largest = sizes[sizes.len - 1]
+=== E096 A mistake in `targets`
+An app lists the targets that it's built for in one line of `app.drip`, each once. A plugin has no such line, and says it in its `plugin.drip`.
+--- wrong
+targets android-arm
+--- right
+targets android-arm64, android-x86
 === E087 An answer that doesn't fit its effect
 A plugin can do the work of an effect in Drip. Then `answer Track { }` has every function of the effect, with the same inputs and the
 same result. What the web needs, what sends something, what opens something for a block and what hears of `log` needs native code.

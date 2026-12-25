@@ -968,6 +968,23 @@ answer Track {
 }
 ```
 
+### Targets
+
+A target is a kind of phone that an app is built for:
+
+| Target | For |
+|---|---|
+| `android-arm64` | Nearly every phone |
+| `android-x86` | Emulators and Chromebooks, with 64 bits |
+| `android-arm32`, `ios` | Known names that can't be built yet |
+
+- **`targets android-arm64, android-x86` in `app.drip`** lists them. Without that line, an app is built for all that can be built.
+- `drip build app.drip out/app` checks `has` and `needs` for each of them, and `--target android-arm64` only for this one.
+- **A plugin runs on all targets**, or says on which: `targets: android-arm64` in the block `android` of its `plugin.drip`. On the others `has` is false for its effects and
+  its native views. Who uses them there without asking `has` first gets an error with the name of the target.
+- A module is the same for every processor. So `drip build` writes one, and one for each target only when a plugin makes a difference.
+- **A release is for all targets of the app**, so `drip release` stops when a plugin doesn't run on one of them.
+
 ### A stand-in for tests
 
 ```
@@ -1301,7 +1318,7 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-36 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+37 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
@@ -1310,7 +1327,7 @@ they are ordinary names, so `let key = 1` is fine. Any word can name an input, a
 | Types | `type` `enum` `key` `rule` `private` `new` |
 | State and events | `state` `saved` `source` `fresh` `keep` `was` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `from` `behavior` |
-| The phone | `effect` `answer` `with` `needs` `has` |
+| The phone | `effect` `answer` `with` `needs` `has` `targets` |
 | Plugins | `word` `made` `by` `checked` `ignore` |
 | Tests | `test` |
 

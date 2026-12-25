@@ -131,7 +131,20 @@ impl<'a> Checker<'a> {
     pub(super) fn declare(&mut self) {
         let trees = self.trees;
         for (file, tree) in trees.iter().enumerate() {
+            let mut saw_targets = false;
             for item in &tree.file.items {
+                if matches!(item.kind, ItemKind::Targets(_)) {
+                    if saw_targets && !matches!(self.files[file].from, From::Plugin) {
+                        self.error_in(
+                            file,
+                            "E096",
+                            item.span,
+                            "There are two `targets` lines",
+                            "list all targets in one line",
+                        );
+                    }
+                    saw_targets = true;
+                }
                 self.declare_item(file, item, None);
             }
         }
@@ -249,6 +262,28 @@ impl<'a> Checker<'a> {
                     let message = "Only the app turns warnings off, and not a plugin";
                     let fix = "leave it out, and write it in the `app.drip` of an app";
                     self.error_in(file, "E059", it.plugin.span, message, fix);
+                }
+                return;
+            }
+            ItemKind::Targets(names) => {
+                if matches!(self.files[file].from, From::Plugin) {
+                    let message = "Only the app lists its targets, and not a plugin";
+                    let fix = "leave it out, and write it in the `app.drip` of an app";
+                    self.error_in(file, "E096", item.span, message, fix);
+                    return;
+                }
+                let mut seen = Vec::new();
+                for name in names {
+                    if !crate::KNOWN_TARGETS.contains(&name.text.as_str()) {
+                        let message = format!("Unknown target `{}`", name.text);
+                        let fix = format!("use one of: {}", crate::KNOWN_TARGETS.join(", "));
+                        self.error_in(file, "E096", name.span, message, fix);
+                    } else if seen.contains(&name.text.as_str()) {
+                        let message = format!("`{}` is listed twice", name.text);
+                        self.error_in(file, "E096", name.span, message, "leave out the second one");
+                    } else {
+                        seen.push(name.text.as_str());
+                    }
                 }
                 return;
             }
@@ -1797,6 +1832,7 @@ impl<'a> Checker<'a> {
             inputs: self.inputs(inputs),
             result,
             body: None,
+            needs: None,
             does: Does::default(),
         }
     }

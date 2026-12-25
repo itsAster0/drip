@@ -8,12 +8,24 @@
 //! }
 //! ```
 
+/// What `targets` in the block `android` can name.
+const ANDROID_TARGETS: &[&str] = &["android-arm64", "android-arm32", "android-x86"];
+
 /// What the native half of a plugin needs. Without the file, it needs nothing.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Plugin {
     pub permissions: Vec<Permission>,
     /// The oldest version of Android that it runs on.
     pub oldest: Option<u32>,
+    /// The targets that it runs on. None means all.
+    pub targets: Option<Vec<String>>,
+}
+
+impl Plugin {
+    pub fn runs_on(&self, target: &str) -> bool {
+        let all = self.targets.as_ref();
+        all.is_none_or(|all| all.iter().any(|it| it == target))
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -100,7 +112,7 @@ pub fn asks_user(permission: &str) -> bool {
 }
 
 const FORM: &str = "it's one of `permission: \"android.permission.CAMERA\" for Camera.scan`, with `up_to 28` before `for` when newer versions of Android \
-     don't want it, and `min: 24`";
+     don't want it, `min: 24`, and `targets: android-arm64, android-x86`";
 
 impl Plugin {
     pub fn read(text: &str) -> Result<Self, String> {
@@ -128,6 +140,11 @@ impl Plugin {
                             Err(_) => return wrong(FORM),
                         },
                         ("min", _) => return wrong("`min` is there twice"),
+                        ("targets", value) if plugin.targets.is_none() => match targets(value) {
+                            Ok(all) => plugin.targets = Some(all),
+                            Err(why) => return wrong(&why),
+                        },
+                        ("targets", _) => return wrong("`targets` is there twice"),
                         _ => return wrong(FORM),
                     }
                 }
@@ -139,6 +156,24 @@ impl Plugin {
         }
         Ok(plugin)
     }
+}
+
+fn targets(value: &str) -> Result<Vec<String>, String> {
+    let mut all: Vec<String> = vec![];
+    for name in value.split(',').map(str::trim) {
+        if name.is_empty() {
+            return Err(FORM.into());
+        }
+        if !ANDROID_TARGETS.contains(&name) {
+            let known = ANDROID_TARGETS.join(", ");
+            return Err(format!("`{name}` isn't one of {known}"));
+        }
+        if all.iter().any(|it| it == name) {
+            return Err(format!("`{name}` is there twice"));
+        }
+        all.push(name.into());
+    }
+    Ok(all)
 }
 
 fn permission(value: &str, line: usize) -> Option<Permission> {
@@ -189,9 +224,17 @@ mod tests {
                 permission("x.Y", &["Camera"], 5),
             ],
             oldest: Some(24),
+            targets: None,
         };
         assert_eq!(Plugin::read(text), Ok(want));
         assert_eq!(Plugin::read(""), Ok(Plugin::default()));
+        let limited =
+            Plugin::read("android {\n  targets: android-arm64, android-x86\n}\n").unwrap();
+        assert!(limited.runs_on("android-arm64"));
+        assert!(!limited.runs_on("android-arm32"));
+        assert!(limited.runs_on("android-x86"));
+        assert!(!limited.runs_on("ios"));
+        assert!(Plugin::default().runs_on("android-arm32"));
         let old = Plugin::read("android {\n  permission: \"x.Y\" up_to 28 for Files.save\n}");
         let old = old.unwrap().permissions.remove(0);
         assert_eq!((&*old.name, old.up_to), ("x.Y", Some(28)));
@@ -213,10 +256,24 @@ mod tests {
             "permissions: \"CAMERA\" for Camera",
             "min: old",
             "min 24",
+            "targets:",
+            "targets: android-arm64,",
         ] {
             assert_eq!(wrong(line), format!("line 2: {FORM}"), "{line}");
         }
         assert_eq!(wrong("min: 2\nmin: 3"), "line 3: `min` is there twice");
+        assert_eq!(
+            wrong("targets: android-arm64\ntargets: android-x86"),
+            "line 3: `targets` is there twice"
+        );
+        assert_eq!(
+            wrong("targets: android-arm64, android-arm64"),
+            "line 2: `android-arm64` is there twice"
+        );
+        assert_eq!(
+            wrong("targets: ios"),
+            "line 2: `ios` isn't one of android-arm64, android-arm32, android-x86"
+        );
         assert_eq!(wrong("}"), "line 3: only one `android { }` stands here");
         assert!(Plugin::read("android {").is_err());
         assert!(Plugin::read("min: 24").is_err());

@@ -1,0 +1,220 @@
+//! What an app is built for: `targets` in `app.drip`, or `drip build --target`.
+
+use crate::app::App;
+use crate::count;
+use crate::lists::phone_name;
+use crate::native::{self, shown_part};
+use crate::needs;
+use crate::run::{built_for_phone, only, typed_for_phone};
+use drip_compiler::native::phones;
+use drip_compiler::typed::{self, DeclKind, From, Id};
+use drip_compiler::{KNOWN_TARGETS, Spot, show_place};
+use drip_release::Plugin;
+use std::collections::HashMap;
+use std::path::Path;
+
+/// The targets that can be built, each with the folder that Android looks for its library in. An app that lists none gets these.
+const BUILT: [(&str, &str); 2] = [("android-arm64", "arm64-v8a"), ("android-x86", "x86_64")];
+
+/// The target whose library is in this folder of an APK.
+pub fn of_folder(name: &str) -> Option<&'static str> {
+    BUILT.iter().find(|it| it.1 == name).map(|it| it.0)
+}
+
+fn target(name: &str) -> Result<&'static str, String> {
+    match BUILT.iter().find(|it| it.0 == name) {
+        Some(it) => Ok(it.0),
+        None if KNOWN_TARGETS.contains(&name) => {
+            Err(format!("The target `{name}` can't be built yet"))
+        }
+        None => Err(format!(
+            "Unknown target `{name}`\n  Fix: use one of: {}",
+            KNOWN_TARGETS.join(", ")
+        )),
+    }
+}
+
+/// The targets that the app lists, or else all.
+fn wanted(app: &App) -> Result<Vec<&'static str>, Vec<String>> {
+    let mut all = vec![];
+    let mut errors = vec![];
+    for name in &app.targets {
+        match target(name) {
+            // `app.drip` lists it, and another file of the app too.
+            Ok(target) if all.contains(&target) => {
+                errors.push(format!("The target `{name}` is listed twice"));
+            }
+            Ok(target) => all.push(target),
+            Err(why) => errors.push(why),
+        }
+    }
+    if app.targets.is_empty() {
+        all.extend(BUILT.map(|it| it.0));
+    }
+    if errors.is_empty() {
+        Ok(all)
+    } else {
+        Err(errors)
+    }
+}
+
+/// Reads `plugin.drip` for each plugin file of the app that has a folder of its own.
+fn plugins_of(app: &App) -> Result<HashMap<usize, Plugin>, Vec<String>> {
+    let mut all = HashMap::new();
+    let mut errors = vec![];
+    for (file, entry) in app.files.iter().enumerate() {
+        if !entry.plugin {
+            continue;
+        }
+        let path = Path::new(&entry.path);
+        if !path
+            .parent()
+            .is_some_and(|folder| folder.ends_with(&entry.name))
+        {
+            continue;
+        }
+        match needs::read(&path.with_file_name("native")) {
+            Ok((_, plugin)) => {
+                all.insert(file, plugin);
+            }
+            Err(why) => errors.push(why),
+        }
+    }
+    if errors.is_empty() {
+        Ok(all)
+    } else {
+        Err(errors)
+    }
+}
+
+/// One release goes to all targets of the app, with one list of what its builds can do. So every plugin has to run on each of them, or a phone
+/// would get scripts that ask for what isn't there.
+pub fn one_release(app: &App) -> Result<(), Vec<String>> {
+    let plugins = plugins_of(app)?;
+    let mut problems = vec![];
+    for target in wanted(app)? {
+        let missing = plugins.iter().filter(|it| !it.1.runs_on(target));
+        problems.extend(missing.map(|(file, _)| {
+            format!(
+                "The plugin `{}` doesn't run on `{}`, and a release is for all targets of the app\n  \
+                 Fix: write `targets` in app.drip without `{1}`, or take the plugin out",
+                app.files[*file].name,
+                target
+            )
+        }));
+    }
+    problems.sort();
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+/// Checks and compiles the app for `target`, and gives the module with its lines.
+fn build_one(
+    app: &App,
+    typed: &typed::App,
+    main: Id,
+    plugins: &HashMap<usize, Plugin>,
+    target: &str,
+) -> Result<(Vec<u8>, Vec<u8>), Vec<String>> {
+    let phones = phones(typed).0;
+    // A plugin of a single file has no `plugin.drip`, and runs everywhere.
+    let runs = |file: usize| {
+        let plugin = plugins.get(&file);
+        plugin.is_none_or(|it| it.runs_on(target))
+    };
+    let has = |of: Id, part: usize| {
+        if matches!(typed.decls[of].kind, DeclKind::View(_)) {
+            let mut all = phones.iter().filter(|it| it.decl == of);
+            return all.all(|it| runs(it.file));
+        }
+        typed.files[typed.decls[of].file].from == From::Language
+            || typed.answer_of(of, part).is_some()
+            || typed.doer(of).is_some_and(|doer| runs(doer.file))
+            || native::never_comes(typed, of, part)
+    };
+    let built = built_for_phone(app, typed, main, &has).ok_or(vec![])?;
+    let shown = app.shown();
+    let report = |what: &str, name: &str, place: Spot| {
+        let why = format!("{what} isn't there on `{target}`");
+        let shown = show_place(&shown, place.file, place.span, &why);
+        format!(
+            "{}\n  Fix: write `if has {name} {{ .. }} else {{ .. }}` around it",
+            shown.trim_end()
+        )
+    };
+    let asks = built.asks().into_iter();
+    let asks = asks.filter_map(|ask| Some((ask.of?, ask.place)));
+    let parts = asks.chain(built.screen_needs()).chain(built.events());
+    let mut missing: Vec<String> = parts
+        .filter(|((effect, part), _)| !has(*effect, *part))
+        .map(|((effect, part), place)| {
+            let name = shown_part(typed, effect, part);
+            report(&format!("`{name}`"), &name, place)
+        })
+        .collect();
+    for (view, place) in built.phones() {
+        let of = |it: &&_| phone_name(typed, it) == view;
+        if phones.iter().find(of).is_some_and(|it| !runs(it.file)) {
+            missing.push(report(&format!("The native view `{view}`"), view, place));
+        }
+    }
+    if !missing.is_empty() {
+        missing.dedup();
+        return Err(missing);
+    }
+    let lines = built.lines(&shown).encode();
+    Ok((drip_code::encode(&built.module), lines))
+}
+
+/// `drip build app.drip out/app [--target <name>]`: the modules that phones run, for trying the app. Targets that can do the same get one
+/// together. Next to each is a file for `drip bug`, which stays on this computer because the sources are in it.
+pub fn build(file: &String, to: &str, only: Option<&str>) -> bool {
+    let done = build_all(file, to, only);
+    if let Err(errors) = &done {
+        errors.iter().for_each(|it| eprintln!("{it}"));
+    }
+    done.is_ok()
+}
+
+/// Mistakes in the app are shown already, and then the list is empty.
+fn build_all(file: &String, to: &str, chosen: Option<&str>) -> Result<(), Vec<String>> {
+    let one = |why| vec![why];
+    let chosen = chosen.map(target).transpose().map_err(one)?;
+    let app = &only(file).ok_or(vec![])?;
+    let (typed, main) = typed_for_phone(app).ok_or(vec![])?;
+    let all = chosen.map_or_else(|| wanted(app), |target| Ok(vec![target]))?;
+    let plugins = plugins_of(app)?;
+    let build =
+        |&target: &&'static str| Ok((target, build_one(app, &typed, main, &plugins, target)?));
+    let built: Vec<_> = all.iter().map(build).collect::<Result<_, Vec<String>>>()?;
+    let (_, first) = &built[0];
+    if built.iter().all(|(_, it)| it.0 == first.0) {
+        write_module(to, first).map_err(one)?;
+        let names: Vec<&str> = built.iter().map(|it| it.0).collect();
+        let size = count(first.0.len(), "byte");
+        // Whoever listed targets wants to see that all are done.
+        if app.targets.is_empty() || names.len() == 1 {
+            println!("{to}: {size}");
+        } else {
+            println!("{to}: {size} ({})", names.join(", "));
+        }
+        return Ok(());
+    }
+    for (target, one_built) in &built {
+        let to = format!("{to}-{target}");
+        write_module(&to, one_built).map_err(one)?;
+        println!("{to}: {}", count(one_built.0.len(), "byte"));
+    }
+    Ok(())
+}
+
+fn write_module(to: &str, (module, lines): &(Vec<u8>, Vec<u8>)) -> Result<(), String> {
+    let path = Path::new(to);
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new("")))
+        .and_then(|()| std::fs::write(path, module))
+        .and_then(|()| std::fs::write(path.with_added_extension("lines"), lines))
+        .map_err(|error| format!("{to}: {error}"))
+}

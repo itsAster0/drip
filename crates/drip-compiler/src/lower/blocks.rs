@@ -54,6 +54,14 @@ impl<'t> Lower<'t> {
                 otherwise: Some(otherwise),
             } => {
                 for branch in branches {
+                    if let Condition::Is(cond) = &branch.condition
+                        && let Some(known) = self.known_has(cond)
+                    {
+                        if known {
+                            return self.body(&branch.body);
+                        }
+                        continue;
+                    }
                     let no = self.branch(branch);
                     self.body(&branch.body);
                     self.begin(no);
@@ -349,18 +357,49 @@ impl<'t> Lower<'t> {
         no
     }
 
+    /// Whether this condition's truth is already known at build time (from `has`), without running anything.
+    fn known_has(&self, value: &Expr) -> Option<bool> {
+        match &value.kind {
+            ExprKind::Has(effect, part) => Some(self.has(*effect, *part)),
+            ExprKind::Unary(Unary::Not, of) => self.known_has(of).map(|b| !b),
+            ExprKind::Binary(Binary::And, left, right) => match self.known_has(left)? {
+                false => Some(false),
+                true => self.known_has(right),
+            },
+            ExprKind::Binary(Binary::Or, left, right) => match self.known_has(left)? {
+                true => Some(true),
+                false => self.known_has(right),
+            },
+            _ => None,
+        }
+    }
+
     pub(super) fn if_(&mut self, branches: &'t [Branch], otherwise: Option<&'t Block>, into: Into) {
         let done = self.block();
+        let mut fell_through = true;
         for branch in branches {
+            if let Condition::Is(cond) = &branch.condition
+                && let Some(known) = self.known_has(cond)
+            {
+                if known {
+                    self.branch_body(&branch.body, into);
+                    self.jump(done);
+                    fell_through = false;
+                    break;
+                }
+                continue;
+            }
             let no = self.branch(branch);
             self.branch_body(&branch.body, into);
             self.jump(done);
             self.begin(no);
         }
-        if let Some(block) = otherwise {
-            self.branch_body(block, into);
+        if fell_through {
+            if let Some(block) = otherwise {
+                self.branch_body(block, into);
+            }
+            self.jump(done);
         }
-        self.jump(done);
         self.begin(done);
     }
 

@@ -2,9 +2,16 @@
 # Builds the library, the renderer, the demo, its apps in Drip and the tests into out/. Needs the Android SDK and NDK, a JDK, kotlinc and Rust.
 #   tools/apk            out/demo.apk and out/test.apk, to work with
 #   tools/apk release    out/release.apk, as small as it gets, and out/phone.apk with only the library for ARM
+#   `--target android-x86` at the end builds the library only for that target, and then there is no out/phone.apk
 set -eu
 cd "$(dirname "$0")/.."
-kind=${1:-debug}
+kind=debug
+if [ "${1:-}" = release ]; then kind=release; shift; fi
+case "$#:${1:-}" in
+  0:) target= ;;
+  2:--target) target=$2 ;;
+  *) echo "tools/apk [release] [--target <name>]"; exit 1 ;;
+esac
 sdk=${ANDROID_HOME:-$HOME/android}
 tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)
 android=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)
@@ -83,7 +90,7 @@ fi
 manifest=out/native/AndroidManifest.xml
 
 if [ "$kind" = release ]; then edits=; else edits=1; fi
-EDITS=$edits DRIP_PLUGINS="$PWD/out/native/rust/plugins.rs" tools/android-library > out/library.txt &
+EDITS=$edits DRIP_PLUGINS="$PWD/out/native/rust/plugins.rs" tools/android-library $target > out/library.txt &
 library=$!
 rm -rf "out/$kind-dex" out/test-dex && mkdir -p "out/$kind-dex" out/test-dex
 # The files of the plugins have no spaces in their names.
@@ -121,11 +128,15 @@ release_all() {
 if [ "$kind" = release ]; then
   java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api $min --lib "$android/android.jar" \
     --pg-conf android/demo/keep.pro --output out/release-dex out/demo.jar "$stdlib"
-  rm -rf out/phone && mkdir -p out/phone/lib && cp -r out/lib/arm64-v8a out/phone/lib
+  rm -rf out/phone out/phone.apk
   pack release $manifest out/release-dex "out/$kind-assets" out
-  pack phone $manifest out/release-dex "out/$kind-assets" out/phone
+  if [ -z "$target" ]; then
+    mkdir -p out/phone/lib && cp -r out/lib/arm64-v8a out/phone/lib
+    pack phone $manifest out/release-dex "out/$kind-assets" out/phone
+  fi
   [ -z "$(traces release)" ] || { echo "nobody uses these, and they are in the release:" $(traces release); exit 1; }
-  wc -c out/release-dex/classes.dex out/release.apk out/phone.apk
+  wc -c out/release-dex/classes.dex out/release.apk
+  [ "$target" ] || wc -c out/phone.apk
 else
   "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --output out/debug-dex out/demo.jar "$stdlib"
   "$drip" built out/updates/main.drip $manifest out/lib/*/libdrip.so out/debug-dex/classes*.dex

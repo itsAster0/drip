@@ -47,7 +47,10 @@ pub use outline::{Outline, outline};
 pub use rename::{Renamed, Renames};
 pub use show::{Half, Looked, Why, duration, quoted};
 pub use texts::{IN_TEXTS, Missing, ORIGINAL, Texts, missing, translate, untranslated};
-pub use uses::{ignored, warnings};
+pub use uses::{ignored, targets, warnings};
+
+/// Every target name that `targets` in `app.drip` knows.
+pub const KNOWN_TARGETS: &[&str] = &["android-arm64", "android-arm32", "android-x86", "ios"];
 
 /// The effect by which a function that was built to run tells what it gave.
 pub const GAVE: &str = "gave";

@@ -261,6 +261,7 @@ the build is `drip built app.drip AndroidManifest.xml <each libdrip.so> <each cl
 - The manifest has the same app id and the same permissions as the list. A permission that a library adds later is found here.
 - **The finished files were built from the native code that the list describes.** `drip native` makes a name out of each native half, the engine, and
   every feature and type that the scripts can ask them for. The name goes into `Plugins.kt` and into the library, and `drip built` looks for it in the bytes.
+- Every plugin of the build runs on the [target](spec.md#targets) of each `libdrip.so`, which its folder says, such as `arm64-v8a`.
 
 | Decision | Reason |
 |---|---|
