@@ -109,7 +109,10 @@ view Sheet() {
 /// Draws update progress or a restart button from `Updates.state`. No weight restarts the app by itself.
 view UpdateBanner() {
   match Updates.state {
-    .Loading(done) => progress(done, "Downloading update")
+    .Loading(done) => column(gap: 4) {
+      text("Downloading update ({round(done * 100)}%)")
+      progress(done, "Downloading update")
+    }
     .Ready(.Urgent, note) => card {
       text(if note != "" { note } else { "An urgent update is ready" }, .title)
       button("Update now") {
@@ -250,7 +253,7 @@ test "an important update shows its note and restarts on tap" {
   press("Check for updates")
   check(shows("Up to date") && calls(Updates.check) == 1)
   happen(Updates.changed, .Loading(0.5))
-  check(shows("Downloading update"))
+  check(shows("Downloading update (50%)"))
   happen(Updates.changed, .Ready(.Important, "Fixes mark totals"))
   check(shows("Fixes mark totals"))
   press("Restart to update")
