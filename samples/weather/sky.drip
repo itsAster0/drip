@@ -1,0 +1,146 @@
+// The time of the day, and what light it gives: the colours of the sky, and how bright each side of a house is.
+
+/// The page begins at 5 in the morning and ends at 5 the next one, in minutes.
+pub let DAWN = 300.0
+pub let DAY = 1440.0
+
+let BLACK: Color = #0B0E2A
+pub let WHITE: Color = #FFFFFF
+
+/// What the light does to a colour: each part times `keep`, and then something of its own.
+pub type Paint { keep: num, red: num, green: num, blue: num }
+
+pub type Light {
+  top: Color
+  low: Color
+  /// For words near the top and near the bottom. Each is dark on a light sky and white on a dark one.
+  ink: Color
+  ink_low: Color
+  /// From 0 at noon to 1 at midnight.
+  night: num
+  above: Paint
+  street: Paint
+  side: Paint
+  /// A roof looks up and to the street.
+  slope: Paint
+}
+
+type Hour { at: num, top: Color, low: Color }
+
+let HOURS = [
+  Hour { at: 5, top: #232A63, low: #7C5C93 }
+  Hour { at: 6.3, top: #6C79BE, low: #F7B89A }
+  Hour { at: 8, top: #7DB2EC, low: #F3E6D3 }
+  Hour { at: 13, top: #68A8EC, low: #E3F0F5 }
+  Hour { at: 16.5, top: #86B4E6, low: #F6E7C6 }
+  Hour { at: 18.3, top: #8E7CBB, low: #FFC08A }
+  Hour { at: 19.4, top: #54418B, low: #EE7F72 }
+  Hour { at: 20.8, top: #232560, low: #6B4A8E }
+  Hour { at: 23, top: #0E1240, low: #2C2F6E }
+  Hour { at: 27, top: #0E1240, low: #2B2D69 }
+  Hour { at: 29, top: #232A63, low: #7C5C93 }
+]
+
+pub state minute = 560.0
+pub state light = light_at(560)
+
+pub fn set_minute(to: num) {
+  minute = to
+  light = light_at(to)
+}
+
+/// 0 below `from`, 1 above `to`, and a soft way between them.
+pub fn soft(value: num, from: num, to: num) -> num {
+  let at = max(0.0, min(1.0, (value - from) / (to - from)))
+  return at * at * (3 - 2 * at)
+}
+
+/// A sine for a part of a whole turn: 0, then 1 at a quarter, 0 at a half and -1 at three quarters.
+pub fn wave(turn: num) -> num {
+  let part = turn - floor(turn)
+  let half = if part < 0.5 { part * 2 } else { part * 2 - 1 }
+  let hump = half * (1 - half)
+  let high = 16 * hump / (5 - 4 * hump)
+  return if part < 0.5 { high } else { 0 - high }
+}
+
+fn join(red: num, green: num, blue: num) -> Color {
+  let r = floor(max(0.0, min(255.0, red)))
+  let g = floor(max(0.0, min(255.0, green)))
+  let b = floor(max(0.0, min(255.0, blue)))
+  return Color(r * 65536 + g * 256 + b)
+}
+
+pub fn mix(from: Color, to: Color, share: num) -> Color {
+  let one = from.raw
+  let two = to.raw
+  let r = div(one, 65536)
+  let g = div(one, 256) % 256
+  let b = one % 256
+  return join(
+    r + (div(two, 65536) - r) * share,
+    g + (div(two, 256) % 256 - g) * share,
+    b + (two % 256 - b) * share
+  )
+}
+
+pub fn painted(color: Color, by: Paint) -> Color {
+  let all = color.raw
+  return join(
+    div(all, 65536) * by.keep + by.red,
+    div(all, 256) % 256 * by.keep + by.green,
+    all % 256 * by.keep + by.blue
+  )
+}
+
+fn paint(bright: num, warm: num, night: num) -> Paint {
+  // Evening light is orange and what the night leaves is blue.
+  let glow = warm * 0.24
+  let dark = night * 0.66
+  let keep = bright * (1 - glow) * (1 - dark)
+  return Paint {
+    keep
+    red: 255 * glow * bright * (1 - dark) + 22 * dark
+    green: 132 * glow * bright * (1 - dark) + 24 * dark
+    blue: 92 * glow * bright * (1 - dark) + 78 * dark
+  }
+}
+
+fn ink_on(back: Color) -> Color {
+  let all = back.raw
+  let bright = (div(all, 65536) * 0.3 + div(all, 256) % 256 * 0.59 + all % 256 * 0.11) / 255
+  return mix(WHITE, #17213A, soft(bright, 0.53, 0.58))
+}
+
+pub fn light_at(minute: num) -> Light {
+  let hour = minute / 60
+  var before = HOURS[0]
+  var after = HOURS[1]
+  for i in 1..HOURS.len {
+    if hour >= HOURS[i - 1].at {
+      before = HOURS[i - 1]
+      after = HOURS[i]
+    }
+  }
+  let share = max(0.0, min(1.0, (hour - before.at) / (after.at - before.at)))
+  let top = mix(before.top, after.top, share)
+  let low = mix(before.low, after.low, share)
+  let night = 1 - soft(hour, 5, 7.2) + soft(hour, 18.2, 21)
+  let warm = soft(hour, 5, 6.3) * (1 - soft(hour, 6.8, 9)) + soft(hour, 16, 18.4) * (1 - soft(hour, 19, 20.6))
+  // The sun goes from the right side of the houses over to the street.
+  let evening = soft(hour, 8, 17)
+  return Light {
+    top
+    low
+    ink: ink_on(top)
+    ink_low: ink_on(low)
+    night
+    above: paint(1, warm * 0.7, night)
+    street: paint(0.78 + 0.2 * evening, warm * (0.3 + 0.7 * evening), night)
+    slope: paint(0.92 + 0.08 * evening, warm * (0.4 + 0.5 * evening), night)
+    side: paint(0.92 - 0.24 * evening, warm * (1 - 0.7 * evening), night)
+  }
+}
+
+/// The colour of the sky at this height, from 0 at the top to 1.
+pub fn at(light: Light, down: num) -> Color { mix(light.top, light.low, down) }

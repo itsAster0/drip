@@ -1787,9 +1787,19 @@ fn a_slot_without_memory() {
         func(0, None, &[INT, INTS, LISTS], &other),
     ];
     let module = checked(module(funcs));
-    // Each limit ends the copying at another place.
-    for bytes in (0..1000).step_by(if cfg!(miri) { 100 } else { 8 }) {
-        let limits = Limits { bytes, ..LIMITS };
+    // Each limit ends the copying at another place. With another number of places for the event, the tables grow at another moment.
+    let small = if cfg!(miri) { EVENT } else { 8 << 10 };
+    let events = (small..=EVENT).step_by(1 << 10);
+    let limits = events.flat_map(|event| {
+        let all = (0..1000).step_by(if cfg!(miri) { 100 } else { 8 });
+        all.map(move |bytes| (event, bytes))
+    });
+    for (event, bytes) in limits {
+        let limits = Limits {
+            bytes,
+            event,
+            ..LIMITS
+        };
         let mut vm = Vm::new(module.clone(), limits);
         let slot = vm.add_slot(LISTS);
         let mut right = "[]";

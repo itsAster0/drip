@@ -124,7 +124,7 @@ One block for each event. It starts with a `u8`:
 | 6 | `submit` | node. The enter key of a one-line input |
 | 7 | `focus` | node, on `bool`. A field, or a box that the Tab key reached |
 | 8 | `back` | The phone's back |
-| 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool`. What lies on the window goes on behind the free edges and the keyboard, and the engine keeps what is inside clear of them |
+| 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool`. What lies on the window goes on behind the free edges and the keyboard, and the engine keeps what is inside clear of them. When one part with a colour fills a page from edge to edge, that part goes on behind them too |
 | 10 | `pictured` | node, width, height `i32`. An image is ready. 0 and 0 is a failure |
 | 11 | `rests` | node, place `u16`. A finger has let go, and the part goes to this place |
 | 12 | `link` | node, link `u16`. A tap on a link in a text |
@@ -342,3 +342,28 @@ From a list of the owner's of 23 December 2026, and from [what Mate needed](plan
 - **Copying a room number** is a long press and an effect of a small plugin for the clipboard.
 - **A menu next to a button** is a [`popover`](views.md#next-to-a-part). The engine knows where the button is. A `scroll` that nobody listens to
   tells its place just before a tap in it, because the engine can't know how far a finger went.
+
+## Older Android and accessibility
+
+The renderer supports Android 8 (API 26) and newer. Where an older version lacks a platform feature, it falls back cleanly:
+
+| Before | What Android lacks | Fallback |
+|---|---|---|
+| Android 9 (API 28) | Hardware-accelerated blurred shadows | A 1 dp border in the shadow's colour (at most 16% opacity) when the box has no border of its own |
+| Android 9 (API 28) | `accessibilityPaneTitle` and `isAccessibilityHeading` | Dialogs call `announceForAccessibility`; headings are read as plain text |
+| Android 9 (API 28) | Custom font weights (`Typeface.create` with weight) and `ImageDecoder` | Bold at weight >= 600; `BitmapFactory` for images |
+| Android 10 (API 29) | Tinted text cursor drawable | System default cursor colour |
+| Android 11 (API 30) | `stateDescription` | Value is joined to `contentDescription` and fires `CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION` |
+| Android 11 (API 30) | `NumberFormatter` minimum grouping digits | Four-digit numbers in Spanish get a grouping sign (`331` instead of `332`) |
+| Android 11 (API 30) | `WindowInsets.Type` and `WindowInsetsController` | `systemWindowInset*`, `stableInsetBottom`, and `systemUiVisibility` |
+| Android 12 (API 31) | Blur behind (`RenderEffect`), stretch overscroll, bold text setting | Blur behind omitted; glow `EdgeEffect`; normal font weight |
+| Android 13 (API 33) | Per-app language (`LocaleManager`) and `OnBackInvokedCallback` | App keeps picked language in `SharedPreferences`; `onBackPressed` handles back |
+| Android 14 (API 34) | Predictive back gesture (`OnBackAnimationCallback`) and `LocaleConfig` | Plain back on release; app language list not exposed to system settings |
+
+### Tested on emulators
+
+| Android | Image | Tests | Passed | Failed | Accessibility and display checks |
+|---|---|---|---|---|---|
+| Android 8.0 (API 26) | `android-26;google_apis;x86_64` | 167 full (`3c7cd67`) + 16 targeted (`b8d46c4`) | 166 full-equivalent (165 on `3c7cd67`, `table_android` full-disk test fixed and 3/3 on `b8d46c4`), 16/16 targeted | 1 (`typing goes on while an old value arrives`, 3/3: `abcd` instead of `ABCd` while `InputPart.kt` omits IME restart) | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, 540 dpi, remove animations, shadow hairline fallback |
+| Android 11 (API 30) | `android-30;google_apis;x86_64` | 167 full (`3c7cd67`) + 16 targeted (`b8d46c4`) | 167/167 full, 16/16 targeted | 0 | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, 540 dpi, remove animations |
+| Android 16 (API 36) | `android-36;google_apis;x86_64` | 167 full (`3c7cd67`) + 16 targeted (`b8d46c4`) | 167/167 full, 16/16 targeted | 0 | Live TalkBack (`com.google.android.marvin.talkback`) on `phone`, `demo`, `kit` + dialog; live `font_scale=2.0`, 540 dpi, bold +300, colour inversion, remove animations |

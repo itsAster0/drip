@@ -221,6 +221,10 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     }
 
     override fun step(now: Long): Boolean {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            moved()
+            return false
+        }
         var goesOn = false
         for (i in follows.indices) {
             if (follows[i].along != Follow.TIME) continue
@@ -335,13 +339,17 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         }
         val border = now[Look.BORDER]
         val line = colour(Look.EDGE)
-        if (border > 0 && line ushr 24 != 0) {
+        // Android 8 omits blurred shadows, so an elevated box without a border gets a thin edge to stay distinct over other cards.
+        val edgeFallback = !able && border == 0f && shadow ushr 24 != 0 && (now[Look.BLUR] > 0 || now[Look.DOWN] != 0f)
+        if (border > 0 && line ushr 24 != 0 || edgeFallback) {
+            val width = if (edgeFallback) resources.displayMetrics.density else border
             val paint = screen.line
-            paint.color = line
-            paint.strokeWidth = border
+            paint.color = if (edgeFallback) (minOf(shadow ushr 24, 0x29) shl 24) or (shadow and 0x00FFFFFF) else line
+            paint.strokeWidth = width
             paint.strokeCap = Paint.Cap.BUTT
             paint.strokeJoin = Paint.Join.MITER
-            shape(canvas, edge, border / 2, paint)
+            if (edgeFallback && !even) trace(edge, width / 2)
+            shape(canvas, edge, width / 2, paint)
         }
     }
 

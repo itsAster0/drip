@@ -1,0 +1,39 @@
+#!/bin/sh
+# Builds samples/weather/weather.apk, to try on a phone. Needs the same tools as tools/apk.
+# KEYSTORE and OUT_APK can be set, as in samples/trial/build.
+set -eu
+cd "$(dirname "$0")/../.."
+sdk=${ANDROID_HOME:-$HOME/android}
+tools=$(ls -d "$sdk"/build-tools/*/ | sort -V | tail -1)
+android=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)/android.jar
+stdlib=$(dirname "$(readlink -f "$(command -v kotlinc)")")/../lib/kotlin-stdlib.jar
+min=26
+out=$PWD/out/weather
+keystore=${KEYSTORE:-.keys/trial.jks}
+apk=${OUT_APK:-samples/weather/weather.apk}
+rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" "$(dirname "$keystore")"
+
+cargo build --quiet -p drip
+drip="${CARGO_TARGET_DIR:-target}/debug/drip"
+"$drip" build samples/weather/main.drip "$out/assets/app"
+"$drip" native samples/weather/main.drip "$out/native"
+DRIP_PLUGINS="$out/native/rust/plugins.rs" tools/android-library &
+library=$!
+kotlinc -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d "$out/app.jar" \
+  android/renderer/*.kt android/plugin/*.kt android/engine/*.kt samples/weather/Weather.kt \
+  "$out"/native/kotlin/*.kt $(cat "$out/native/kotlin/files")
+"$tools/d8" --release --min-api $min --lib "$android" --output "$out/dex" "$out/app.jar" "$stdlib"
+wait $library
+
+"$tools/aapt2" link -o "$out/app.base" --manifest samples/weather/AndroidManifest.xml -I "$android" --min-sdk-version $min \
+  --target-sdk-version 36 -A "$out/assets"
+(cd "$out/dex" && zip -q -X ../app.base classes*.dex)
+(cd out && zip -q -X -0 -r weather/app.base lib)
+"$tools/zipalign" -f -P 16 4 "$out/app.base" "$out/aligned"
+# A key for trying things only. It isn't in git, so an app from another computer has to be removed before this one fits.
+[ -f "$keystore" ] || keytool -genkeypair -keystore "$keystore" -storepass android -keypass android -alias trial \
+  -keyalg RSA -validity 10000 -dname CN=drip-trial 2> /dev/null
+"$tools/apksigner" sign --ks "$keystore" --ks-pass pass:android --min-sdk-version $min --v4-signing-enabled false \
+  --out "$apk" "$out/aligned"
+"$tools/apksigner" verify "$apk"
+ls -l "$apk"

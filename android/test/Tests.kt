@@ -370,14 +370,20 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
     "enter submits one line and breaks several" to {
         show { field(1, 500).field(2, 800, lines = 0).focus(1) }
         heard("focus 1 1")
+        // Wait for the keyboard to finish opening so keys sent mid-open aren't dropped or split across down/up.
+        until("the keyboard") { keyboardOpen() }
+        settle()
         type("a")
+        heard("typed 1 1 a")
         key(KeyEvent.KEYCODE_ENTER)
         heard("submit 1")
         same(1, events.count { it.startsWith("submit") })
         show { focus(2) }
         heard("focus 1 0")
         heard("focus 2 1")
+        settle()
         type("b")
+        heard("typed 2 1 b")
         key(KeyEvent.KEYCODE_ENTER)
         type("c")
         until("the lines") { (find(2) as EditText).text.toString() == "b\nc" }
@@ -424,6 +430,9 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         main { edit(1).onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT) }
         heard("focus 2 1")
         check(events.none { it.startsWith("submit") }) { "$events" }
+        // On Android 8 the keyboard binds asynchronously when focus changes, and keys sent mid-open are lost.
+        until("the keyboard") { keyboardOpen() }
+        settle()
         // No more letters than fit, and what is hidden can be shown without losing any.
         type("s3cret789")
         heard("typed 2 8 s3cret78")
@@ -566,8 +575,9 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(RED.toInt(), image.getPixel(850, 1250), "a box without it")
         val near = image.getPixel(250, 1710) and 255
         val far = image.getPixel(250, 1790) and 255
-        // Android 8 can't draw one.
+        // Android 8 draws a thin edge instead of a blurred shadow.
         if (Build.VERSION.SDK_INT >= 28) check(near < 200 && far > near) { "the shadow is $near near and $far far" }
+        else check((image.getPixel(250, 1401) and 255) < 240) { "no fallback edge on Android 8: ${image.getPixel(250, 1401) and 255}" }
     },
 
     "what is behind a box is blurred, also in a box like it and in the window" to {

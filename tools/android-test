@@ -12,11 +12,20 @@ old=$($adb shell getprop debug.checkjni)
 trap '$adb shell "setprop debug.checkjni \"$old\""' EXIT
 $adb shell setprop debug.checkjni 1
 # Some tests answer Android's own questions, so the app begins without what it got the last time.
-for name in CAMERA POST_NOTIFICATIONS; do
-  $adb shell pm revoke drip.demo android.permission.$name
-  $adb shell pm clear-permission-flags drip.demo android.permission.$name user-set user-fixed
-done
-$adb shell appops set drip.demo SCHEDULE_EXACT_ALARM deny
+sdk=$($adb shell getprop ro.build.version.sdk | tr -d '\r')
+$adb shell pm revoke drip.demo android.permission.CAMERA
+if [ "$sdk" -lt 29 ]; then
+  $adb shell pm revoke drip.demo android.permission.WRITE_EXTERNAL_STORAGE || true
+  $adb shell pm revoke drip.demo android.permission.READ_EXTERNAL_STORAGE || true
+fi
+if [ "$sdk" -ge 31 ]; then
+  $adb shell pm clear-permission-flags drip.demo android.permission.CAMERA user-set user-fixed
+  $adb shell appops set drip.demo SCHEDULE_EXACT_ALARM deny
+fi
+if [ "$sdk" -ge 33 ]; then
+  $adb shell pm revoke drip.demo android.permission.POST_NOTIFICATIONS
+  $adb shell pm clear-permission-flags drip.demo android.permission.POST_NOTIFICATIONS user-set user-fixed
+fi
 $adb shell am instrument -w ${1:+-e only "'$1'"} drip.test/.Runner | tee out/tests.txt
 # What the app looked like, and what a screen reader found. Not every test leaves something.
 rm -rf out/shots

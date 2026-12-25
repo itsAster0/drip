@@ -300,7 +300,8 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         let tree = self.views.tree.as_mut().expect("drawing gave it back");
         tree.set_colors(self.views.looks.colors());
-        tree.set_light(self.views.looks.is_light());
+        let looks = &self.views.looks;
+        tree.set_light(looks.is_light(tree.behind_bars()));
         tree.set_now(self.sources.now);
         let mut tree = self.views.tree.take().expect("drawing gave it back");
         let bytes = good.and_then(|()| {

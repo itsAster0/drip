@@ -290,15 +290,17 @@ impl Budget {
     }
 
     /// Gives memory back when a large table is mostly empty. A small one would only grow again until the next cleanup, so it
-    /// stays as it is unless little memory is left.
+    /// stays as it is unless little memory is left. Over the limit no run would start any more, so then only what is used stays.
     fn cut<T>(&mut self, table: &mut Vec<T>) {
         let len = table.len();
         let before = table.capacity() * size_of::<T>();
         let small = if before > self.left() { 0 } else { PAUSE };
-        if before > small && table.capacity() / 4 > len {
+        if self.is_over() {
+            table.shrink_to(len);
+        } else if before > small && table.capacity() / 4 > len {
             table.shrink_to((len * 2).max(small / size_of::<T>()));
-            self.gives(block_size(before) - block_size(table.capacity() * size_of::<T>()));
         }
+        self.gives(block_size(before) - block_size(table.capacity() * size_of::<T>()));
     }
 
     /// Cleanup ended.
@@ -591,10 +593,15 @@ impl Places {
         };
         self.free += gone.count_ones() as usize;
         self.from = self.from.min(at);
-        if word.used == 0 && at + 1 == self.words.len() {
-            self.words.pop();
-            self.free -= self.len - at * 64;
-            self.len = at * 64;
+        let used = word.used;
+        if at + 1 == self.words.len() {
+            if used == 0 {
+                self.words.pop();
+            }
+            // Up to the last place in use, so that `Budget::cut` can give back the rest.
+            let len = at * 64 + (64 - used.leading_zeros() as usize);
+            self.free -= self.len - len;
+            self.len = len;
         }
         Some((self.first + at * 64, gone))
     }
