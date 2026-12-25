@@ -65,6 +65,16 @@ impl Folder {
     }
 }
 
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if let Some(lock) = &self._lock {
+            // Release explicitly so a concurrent fork/exec in another thread cannot hold the lock
+            // until execve closes O_CLOEXEC descriptors.
+            let _ = lock.unlock();
+        }
+    }
+}
+
 impl Disk for Folder {
     fn read(&self, name: &str) -> io::Result<Vec<u8>> {
         fs::read(self.path.join(name))
