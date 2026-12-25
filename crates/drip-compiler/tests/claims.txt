@@ -111,6 +111,27 @@ let name = "Milk"
 let old = Item { id, name }
 let new = Item { ..old, count: 2 }
 check(old.id == 1 && old.name == "Milk" && new.name == "Milk" && new.count == 2 && old.count == 1)
+=== spec.md: `area(w:, h: 3)` is short for `area(w: w, h: 3)`
+fn area(w: int, h: int) -> int { w * h }
+---
+let w = 2
+check(area(w:, h: 3) == 6)
+=== spec.md: `let { attended, total } = course` takes two fields out by their own names
+type Course { attended: int, total: int }
+state made = 0
+fn make() -> Course { made += 1  return Course { attended: 9, total: 12 } }
+---
+let { total, attended } = make()
+check(attended == 9 && total == 12 && made == 1)
+=== spec.md: What comes after the `?.` is left out when there is no mentor, also the inputs of a call
+type Student { name: text, mentor: Student? = nil }
+state said = 0
+fn say(n: int) -> int { said += n  return n }
+---
+let ada = Student { name: "Ada" }
+let ben = Student { name: "Ben", mentor: ada }
+check(ben.mentor?.name.upper() == "ADA" && ada.mentor?.name.upper() == nil)
+check(ben.mentor?.mentor?.name.slice(0, say(1)) == nil && said == 0)
 === spec.md: `courses.find("AP1")` then looks it up directly
 type Course { key id: text, name: text }
 ---

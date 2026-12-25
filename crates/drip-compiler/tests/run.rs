@@ -276,6 +276,41 @@ main.drip:11:10: Something was divided by zero
     assert_eq!(explained(program, "DivZero", drip_code::Op::DivI), want);
 }
 
+#[test]
+fn a_bug_in_a_short_form_keeps_its_line() {
+    let far = "\
+fn main() -> int {
+  let zero = 0
+  let all: [int]? = if zero == 0 { [1, 2] } else { nil }
+  return all
+    ?.filter(it => it > zero)
+    .slice(0, div(2, zero)).len ?? 0
+}";
+    let apart = "\
+type Pair { one: int, two: int }
+fn pair(n: int) -> Pair { Pair { one: n, two: n } }
+fn main() -> int {
+  let zero = 0
+  let { one, two } =
+    pair(div(2, zero))
+  return one + two
+}";
+    for (program, place) in [
+        (
+            far,
+            "6:15: Something was divided by zero\n  6 |     .slice(",
+        ),
+        (
+            apart,
+            "6:10: Something was divided by zero\n  6 |     pair(",
+        ),
+    ] {
+        assert_eq!(run(program), "bug DivZero");
+        let got = explained(program, "DivZero", drip_code::Op::DivI);
+        assert!(got.starts_with(&format!("main.drip:{place}")), "{got}");
+    }
+}
+
 /// `count` calls a function that is a value. Built in, it's the test itself: four instructions for each item.
 #[test]
 fn a_small_function_that_is_a_value_makes_no_call() {

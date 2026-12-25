@@ -1,4 +1,5 @@
-//! Writes source the one way it should look. It never changes the words, except for a comma before a closing bracket.
+//! Writes source the one way it should look. It never changes the words, except for a comma before a closing bracket
+//! and a name that says the same twice: `Row(name: name)` becomes `Row(name:)`.
 //!
 //! Something stays on one line when it was on one and fits. Otherwise it breaks at its points: a list after each
 //! thing, a block after each statement, signs after each sign. A broken list was written with line breaks the next
@@ -32,7 +33,7 @@ struct Writer<'a> {
     open: Vec<bool>,
     /// The first word of a statement.
     first: Vec<bool>,
-    /// Commas that are left out.
+    /// Words that are left out.
     dropped: Vec<bool>,
     /// The width of all words before this one, with their spaces, as if they were on one line.
     widths: Vec<usize>,
@@ -59,6 +60,7 @@ pub(crate) fn write(source: &str, mut layout: Layout) -> String {
     layout.parts = parts.into_iter().map(|(_, part)| part).collect();
 
     let (mut first, mut dropped) = (vec![false; count], vec![false; count]);
+    layout.short.iter().for_each(|&at| dropped[at] = true);
     for part in &layout.parts {
         if part.kind == PartKind::Block {
             part.points.iter().for_each(|&at| first[at] = true);

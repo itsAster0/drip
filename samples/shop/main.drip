@@ -95,10 +95,7 @@ fn money(amount: num) -> text {
 fn find_product(id: text) -> Product? { catalog.find(id) }
 fn basket_count() -> int { basket.sum(.qty) }
 
-fn basket_qty(product_id: text) -> int {
-  let line = basket.find(product_id) else { return 0 }
-  return line.qty
-}
+fn basket_qty(product_id: text) -> int { basket.find(product_id)?.qty ?? 0 }
 
 fn basket_subtotal() -> num {
   var sum = 0.0

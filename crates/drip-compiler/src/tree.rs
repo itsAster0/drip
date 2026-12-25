@@ -92,7 +92,9 @@ pub struct Ignore {
 #[derive(Clone, Debug)]
 pub struct Let {
     pub var: bool,
-    /// More than one only with `together`.
+    /// `let { attended, total } = course`
+    pub apart: bool,
+    /// More than one only with `together`, or when it takes a record apart.
     pub names: Vec<Name>,
     pub ty: Option<Ty>,
     pub value: Expr,
@@ -501,6 +503,13 @@ pub enum ExprKind {
         of: Box<Expr>,
         name: Name,
     },
+    /// `a?.b.c`: `then` is all that comes after the `?`, and is worked out only when `of` is there.
+    IfThere {
+        of: Box<Expr>,
+        then: Box<Expr>,
+    },
+    /// What is there: where the `then` of the closest `IfThere` around this begins.
+    There,
     Index {
         of: Box<Expr>,
         index: Box<Expr>,
@@ -548,14 +557,30 @@ pub enum Piece {
 #[derive(Clone, Debug)]
 pub struct Arg {
     pub name: Option<Name>,
+    /// For `Row(name:)`, which is short for `name: name`, it's at the place of the name.
     pub value: Expr,
 }
 
 #[derive(Clone, Debug)]
 pub struct RecordField {
     pub name: Name,
-    /// Nothing for `Item { id }`, which is short for `id: id`.
-    pub value: Option<Expr>,
+    /// For `Item { id }`, which is short for `id: id`, it's at the place of the name.
+    pub value: Expr,
+}
+
+impl Name {
+    /// The value of what is written with only its name.
+    pub fn as_value(&self) -> Expr {
+        Expr {
+            kind: ExprKind::Name(self.text.clone()),
+            span: self.span,
+        }
+    }
+
+    /// Whether this value is only the name before it, as in `Item { id }` and `Row(name:)`.
+    pub fn is_all(&self, value: &Expr) -> bool {
+        value.span == self.span
+    }
 }
 
 /// The right side of `=>`.

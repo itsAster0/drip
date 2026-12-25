@@ -428,7 +428,7 @@ pub fn of(shape: Shape) -> text! {
     "/// A list of them that reads only the rows that are seen, and reads again what was written"
     "pub view List({ask}, empty: text = \"\", row: ({shape.name}) -> view) \{"
     "  let asked = asking(plan(), where, column(by), down)"
-    "  page(spots_of(asked), empty: empty) \{ spots =>"
+    "  page(spots_of(asked), empty:) \{ spots =>"
     "    list(spots, width: .fill, height: .fill) \{ spot => ListRow(cells_of(asked, spot), row) }"
     "  }"
     "}"
@@ -548,7 +548,7 @@ let tried = Plan { name: "Tried", key: "id", columns: [Column { name: "id", kind
 fn searched(word: text) -> text {
   asking(tried, [If { column: "id", how: .Holds, value: .Words(word) }], "id", false)
 }
-fn lists_held() -> int { if let own = told["Tried"] { own.lists.len } else { 0 } }
+fn lists_held() -> int { told["Tried"]?.lists.len ?? 0 }
 
 test "two hundred searches don't stay in memory" {
   answer(Table.read, twenty)

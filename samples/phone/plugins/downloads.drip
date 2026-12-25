@@ -69,7 +69,7 @@ pub fn all() -> [Download] { now }
 
 pub fn get(name: text) -> Download? { now.find(name) }
 
-pub fn is_done(name: text) -> bool { if let it = now.find(name) { it.state == .Done } else { false } }
+pub fn is_done(name: text) -> bool { now.find(name)?.state == .Done }
 
 fn is_open(it: Download) -> bool { it.state == .Waiting || it.state == .Loading }
 

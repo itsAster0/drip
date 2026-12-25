@@ -4,6 +4,7 @@ use super::marks::{Means, ON_OPEN};
 use super::values::{Role, a, expr, wrong};
 use super::walk::{Part, each_expr};
 use super::{Checker, Node, kept};
+use crate::at::Fit;
 use crate::error::Span;
 use crate::tree::{self, ExprKind as Tree};
 use crate::typed::*;
@@ -969,6 +970,12 @@ impl<'a> Checker<'a> {
         let (visible, there) = (self.ctx.visible.len(), self.ctx.there.len());
         let mut statements = vec![];
         for statement in &block.statements {
+            if let tree::StmtKind::Let(it) = &statement.kind
+                && it.apart
+            {
+                self.apart(it, statement.span, &mut statements);
+                continue;
+            }
             let done = self.statement(statement);
             // After `if x == nil { return }` it's there.
             if let StmtKind::Expr {
@@ -1230,7 +1237,8 @@ impl<'a> Checker<'a> {
     fn statement(&mut self, statement: &'a tree::Stmt) -> Stmt {
         let span = statement.span;
         let kind = match &statement.kind {
-            tree::StmtKind::Let(it) => return self.let_(it, span),
+            tree::StmtKind::Let(it) if it.names.len() > 1 => return self.together(it, span),
+            tree::StmtKind::Let(it) => return self.let_(it, &it.names[0], span),
             tree::StmtKind::Expr { value, handler } => {
                 return Stmt {
                     span,
@@ -1385,11 +1393,7 @@ impl<'a> Checker<'a> {
             .unwrap_or_default()
     }
 
-    fn let_(&mut self, it: &'a tree::Let, span: Span) -> Stmt {
-        if it.names.len() > 1 {
-            return self.together(it, span);
-        }
-        let name = &it.names[0];
+    fn let_(&mut self, it: &'a tree::Let, name: &tree::Name, span: Span) -> Stmt {
         let written = it.ty.as_ref().map(|ty| self.ty(ty));
         let kind = if it.var {
             LocalKind::Var
@@ -1436,6 +1440,125 @@ impl<'a> Checker<'a> {
             },
             span,
         }
+    }
+
+    /// `let { attended, total } = course` is a `let` for each field. What isn't a name yet gets one that nobody sees, so it's worked out
+    /// once.
+    fn apart(&mut self, it: &'a tree::Let, span: Span, into: &mut Vec<Stmt>) {
+        let of = it.value.span;
+        let hidden = tree::Name {
+            text: "_".into(),
+            span: of,
+        };
+        let first = self.let_(it, &hidden, span);
+        let StmtKind::Let {
+            local,
+            value,
+            handler,
+        } = &first.kind
+        else {
+            return;
+        };
+        let local = *local;
+        let source = self.source(of);
+        let ty = self.known(&self.ctx.locals[local].ty.clone());
+        match ty.open().0 {
+            Type::Named(id, types)
+                if matches!(self.nodes[*id], Node::Record(_)) && !self.is_handle(*id) =>
+            {
+                let wants = format!("a field of `{}`", self.path_of(*id));
+                for name in &it.names {
+                    self.probe_name(name.span, &wants, |c| c.fields_left(*id, types, it, name));
+                }
+            }
+            ty if ty.is_wrong() => {}
+            Type::Maybe(_) => {
+                self.error(
+                    "E013",
+                    of,
+                    format!("`{source}` can be `nil`, so it may have no fields to take"),
+                    "add `else { return }`, or look inside with `if let` first",
+                );
+                self.ctx.locals[local].ty = Type::Wrong;
+            }
+            _ => {
+                let shown = self.show(&ty);
+                self.error(
+                    "E010",
+                    of,
+                    format!(
+                        "`{source}` is {}, and only a record can be taken apart",
+                        a(&shown)
+                    ),
+                    "write one `let` for each value",
+                );
+                self.ctx.locals[local].ty = Type::Wrong;
+            }
+        }
+        // A name can be read as often as needed.
+        let (local, ty, is_name) = match value.kind {
+            ExprKind::Local(id) if handler.is_none() && !self.ctx.locals[local].ty.is_wrong() => {
+                (id, value.ty.clone(), true)
+            }
+            _ => {
+                into.push(first);
+                (local, self.ctx.locals[local].ty.clone(), false)
+            }
+        };
+        for name in &it.names {
+            let record = expr(ExprKind::Local(local), ty.clone(), of);
+            let value = self.field_apart(record, name, it);
+            let ty = value.ty.clone();
+            let before = self.errors.len();
+            let local = self.place(name, ty, LocalKind::Let);
+            if let Some(error) = self.errors[before..].first_mut() {
+                let name = &name.text;
+                error.fix = Some(match is_name {
+                    true => format!("write `let other = {source}.{name}` on a line of its own"),
+                    false => format!(
+                        "name the record with `let x = ..`, and then write `let other = x.{name}`"
+                    ),
+                });
+            }
+            into.push(Stmt {
+                kind: StmtKind::Let {
+                    local,
+                    value,
+                    handler: None,
+                },
+                span: name.span,
+            });
+        }
+    }
+
+    /// One field of a record that is taken apart.
+    fn field_apart(&mut self, of: Expr, name: &tree::Name, it: &tree::Let) -> Expr {
+        let ty = self.known(&of.ty);
+        if let Type::Named(id, _) = ty.open().0
+            && self.fields(*id).iter().all(|field| field.name != name.text)
+        {
+            let taken: Vec<&str> = it.names.iter().map(|name| &*name.text).collect();
+            self.no_field(*id, name, &taken);
+            return wrong(name.span);
+        }
+        self.member_of(of, name, name.span)
+    }
+
+    /// The fields that a `let { }` can still take at one of its names.
+    fn fields_left(&self, id: Id, types: &[Type], it: &tree::Let, at: &tree::Name) -> Vec<Fit> {
+        let taken = |name: &str| {
+            it.names
+                .iter()
+                .any(|it| it.text == name && it.span != at.span)
+        };
+        let fields = self.fields(id);
+        let left = fields.iter().filter(|field| !taken(&field.name));
+        left.map(|field| Fit {
+            name: field.name.clone(),
+            ty: self.show(&field.ty.fill(id, types)),
+            kind: "field",
+        })
+        .collect()
     }
 
     fn handled_unless(&mut self, value: Expr, handler: bool) -> Expr {
@@ -1561,6 +1684,16 @@ impl<'a> Checker<'a> {
     /// Reports a value that goes nowhere, and a part that isn't drawn.
     pub fn unused(&mut self, value: &Expr) {
         let ty = self.known(&value.ty);
+        // `a?.b` is an `if` with the same place as what it gives.
+        if let ExprKind::If { branches, .. } = &value.kind
+            && let Some(mut given) = branches[0].body.value.as_deref()
+            && given.span == value.span
+        {
+            if let ExprKind::Some(of) = &given.kind {
+                given = of;
+            }
+            return self.unused(given);
+        }
         if ty.is_wrong() || matches!(value.kind, ExprKind::If { .. } | ExprKind::Match { .. }) {
             return;
         }
@@ -2080,6 +2213,17 @@ impl<'a> Checker<'a> {
                         );
                         false
                     }
+                    // What a `?.` looks into has no name to say.
+                    LocalKind::Let if name == "_" => {
+                        let of = self.texts[file][place.start..place.end].to_string();
+                        self.error(
+                            "E030",
+                            span,
+                            format!("What `{of}?.` looks into never changes, as with `if let`"),
+                            format!("copy it first: `if let x = {of} {{ var copy = x  .. }}`"),
+                        );
+                        false
+                    }
                     LocalKind::Let => {
                         // The word before the name, when it's really a `let` and not a `for`.
                         let text = &self.texts[file][..place.start];
@@ -2464,7 +2608,7 @@ impl<'a> Checker<'a> {
 }
 
 /// The value inside a `T!` or a `T?`.
-fn inside(ty: &Type) -> Type {
+pub(super) fn inside(ty: &Type) -> Type {
     match ty {
         Type::OrError(of, _) | Type::Maybe(of) => (**of).clone(),
         Type::Private(of) => match &**of {

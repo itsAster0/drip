@@ -171,7 +171,9 @@ until one of them changes.
 ### Records
 
 - `Item { id: 1, name: "Milk" }`. Fields with a default can be left out. Commas can be line breaks.
-- `Item { id, name }` is short for `Item { id: id, name: name }`.
+- `Item { id, name }` is short for `Item { id: id, name: name }`. `drip fmt` writes the short one.
+- `let { attended, total } = course` takes two fields out by their own names, in a function or a view. `course` is worked out once. Another name, or a
+  field of a field, is a `let` of its own. What can be `nil` or fail has its `else` after it: `let { total } = load() else fail`.
 - A record can be in several places. Changing it in one changes it everywhere. **That also holds for a copied list:** it is a
   new list of the same records. To change one only in the copy, put a changed copy of it there:
 
@@ -406,12 +408,17 @@ Both use `else`:
 let note = item.note else { return }          // T?
 let page = Http.get(url) else err { return }  // T!
 let name = item.nickname ?? item.name
+let mentor = student.mentor?.name ?? "None"
 
 if let note = item.note { text(note) }        // in a view
 ```
 
 - `else` comes after the value of a `let` or an `=`, or after a call on its own line. Its block has to leave
   with `return`, `break`, `continue` or `fail`.
+- `student.mentor?.name` looks inside only when it's there, and gives a `T?`. It's short for `if let x = student.mentor { x.name } else { nil }`.
+  What comes after the `?.` is left out when there is no mentor, also the inputs of a call: `student.mentor?.name.upper()`. A field that is a `T?` itself
+  doesn't become a `T??`.
+- `?.` is for reading and calling. It can't be set, a value that is always there doesn't take it, and what can fail is handled before it.
 - `fail("why")` ends a function that gives a `T!`. When its errors have a kind, that is `Other(.Failed("why"))`.
 - `let page = Http.get(url) else fail` hands the error to the caller as it is. After `else err { }`, `fail(err)` does the
   same, so being offline stays `.Offline`. `fail(err, "Couldn't load your marks")` keeps the kind and changes the message. A new text alone, as in
@@ -651,7 +658,8 @@ let liked = cards.filter(c => c.likes > 0)
 ```
 
 - A body with one expression gives its value. A longer body uses `return`.
-- Inputs can be given by name.
+- Inputs can be given by name. `area(w:, h: 3)` is short for `area(w: w, h: 3)`. `drip fmt` writes the short one. The `:` stays, because `area(w)` gives the first
+  input, whatever its name is. A line that ends with this `:` doesn't go on.
 - A small function can read the names around it but can't set them. It can change state.
 
 ### Calls with a dot

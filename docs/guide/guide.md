@@ -128,7 +128,7 @@ fn tell(load: Load) -> text {
 ```
 
 - A body of one expression gives its value. A longer one uses `return`. `if` and `match` give values too.
-- Inputs can be named: `area(2, h: 3)`. An input can't be changed, so a function that changes a list gives the new one back.
+- Inputs can be named: `area(2, h: 3)`, and `area(w:, h: 3)` is short for `area(w: w, h: 3)`. An input can't be changed, so a function that changes a list gives the new one back.
 - `stop.label()` is the same as `label(stop)`, for a function of this file or a `pub fn` of the file where the type is written.
 - A small function is `s => s.minutes < 3`. `stops.sum(.minutes)` is short for `stops.sum(s => s.minutes)`.
 - Loops: `for item in items { }`, `for item, i in items { }`, `for i in 0..3 { }` for 0, 1 and 2, and `while waiting { }`.
@@ -154,7 +154,7 @@ fn show_first(stops: [Stop]) {
 ```
 
 - The block after `else` has to leave: `return`, `break`, `continue` or `fail`. `else fail` alone hands the error on as it is.
-- Other ways into a `T?`: `item.note ?? "None"` and `if let note = item.note { text(note) }`.
+- Other ways into a `T?`: `item.note ?? "None"`, `if let note = item.note { text(note) }` and `item.note?.len ?? 0`. After `?.` everything is left out when it isn't there.
 - A plain `T!` has the kinds `.Offline` `.TimedOut` `.Denied` `.Full` and `.Failed(message)`, which `fail("why")` makes. After `.Offline`, `.Denied` and `.Full` the call surely had no effect. After the others it may have had one.
 - `Http.post(url) else undo` takes back what this event changed in state when the call fails, and ends the event.
 - A bug, such as `xs[99]`, stops the event and undoes its changes since the last pause. What it said with `log("text")` stays.

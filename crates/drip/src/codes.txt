@@ -117,7 +117,7 @@ fn f(xs: List<text>) -> int { xs.len }
 --- right
 fn f(xs: [text]) -> int { xs.len }
 === E013 This can be `nil`
-A `T?` may have nothing in it. Give another value with `??`, look inside with `if let`, or leave with `else { return }`.
+A `T?` may have nothing in it. Give another value with `??`, look inside with `?.` or `if let`, or leave with `else { return }`.
 --- wrong
 fn f(m: [text: int]) -> int { m["a"] }
 --- right
@@ -139,7 +139,7 @@ fn f() -> text! {
   return page.body
 }
 === E015 Nothing can be missing or fail here
-`??`, `if let` and `else` are for values that may not be there. On others they would never do anything.
+`??`, `?.`, `if let` and `else` are for values that may not be there. On others they would never do anything.
 --- wrong
 view Note(note: text) { if let it = note { text(it) } }
 --- right

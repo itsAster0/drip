@@ -108,11 +108,12 @@ test "both branches" {
 use http
 needs Http("a.com")
 type Item { name: text, nickname: text?, note: text? }
+type Student { mentor: Item? }
 let url = "/"
-fn example(item: Item) {
+fn example(item: Item, student: Student) {
 HERE
 }
-view Example(item: Item) {
+view Example(item: Item, student: Student) {
 HERE
 }
 === spec.md: enum LoginError {

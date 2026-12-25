@@ -2,7 +2,7 @@
 
 | What | Type | What to do |
 |---|---|---|
-| It may not be there | `T?` | `else`, `??` or `if let` |
+| It may not be there | `T?` | `else`, `??`, `?.` or `if let` |
 | It may go wrong, such as no network | `T!` | `else`, always |
 | A mistake in the code, such as `xs[99]` | | Repair the code. It stops the event and undoes its changes since the last pause |
 

@@ -128,7 +128,7 @@ pub view item(label: text, note: text = "", run: () -> nil) {
 pub view switch(label: text, value: bool, disabled: bool = false, set: (bool) -> nil) {
   divider()
   column(.body) {
-    toggle(value, label, disabled: disabled) { on => set(on) }
+    toggle(value, label, disabled:) { on => set(on) }
   }
 }
 

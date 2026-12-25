@@ -185,17 +185,17 @@ fn sun() -> Sun {
 
 /// The picture is painted for a sun that comes at 6:30 and goes at 18:30. This says which of its minutes belongs to one of the real day.
 pub fn painted_minute(minute: num) -> num {
-  let sun = sun()
-  if minute < sun.rise { return 300 + (minute - 300) / (sun.rise - 300) * 90 }
-  if minute < sun.set { return 390 + (minute - sun.rise) / (sun.set - sun.rise) * 720 }
-  return 1110 + (minute - sun.set) / (1740 - sun.set) * 630
+  let { rise, set } = sun()
+  if minute < rise { return 300 + (minute - 300) / (rise - 300) * 90 }
+  if minute < set { return 390 + (minute - rise) / (set - rise) * 720 }
+  return 1110 + (minute - set) / (1740 - set) * 630
 }
 
 /// How high the line of the day is, from about -1 to 1. A long day is higher than a short night is low, so the line has no corner at the
 /// horizon.
 pub fn height(minute: num) -> num {
-  let sun = sun()
-  let day = sun.set - sun.rise
+  let { rise, set } = sun()
+  let day = set - rise
   let up = sky.wave((painted_minute(minute) - 390) / 1440)
   return up * (if up >= 0 { day } else { 1440 - day }) / 720
 }

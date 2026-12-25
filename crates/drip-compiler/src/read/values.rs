@@ -2,7 +2,7 @@
 
 use super::{Limits, PartKind, Place, Reader, Res, Stop};
 use crate::tree::*;
-use crate::words::{Kind, milliseconds};
+use crate::words::{Kind, Word, milliseconds};
 
 /// The sign, and how strongly it holds: more is stronger.
 fn sign(kind: Kind) -> Option<(Binary, u8)> {
@@ -120,6 +120,9 @@ impl Reader<'_> {
                 });
             }
         };
+        if let ExprKind::IfThere { .. } = &value.kind {
+            return Err(self.sets_if_there(&value));
+        }
         if !matches!(
             value.kind,
             ExprKind::Name(_) | ExprKind::Member { .. } | ExprKind::Index { .. }
@@ -195,6 +198,14 @@ impl Reader<'_> {
         let word = self.at;
         let var = self.raw() == Kind::Var;
         self.bump();
+        match self.kind() {
+            Kind::BraceOpen => return self.apart(word),
+            Kind::BracketOpen | Kind::ParenOpen => {
+                let message = "`let` takes only a record apart, as in `let { id, name } = item`";
+                return Err(self.error(message, "write one `let` for each value"));
+            }
+            _ => {}
+        }
         let mut names = vec![self.name("a name")?];
         while self.eat(Kind::Comma) {
             self.join();
@@ -220,8 +231,85 @@ impl Reader<'_> {
         }
         Ok(Let {
             var,
+            apart: false,
             names,
             ty,
+            value,
+            handler: self.handler()?,
+        })
+    }
+
+    /// `let { attended, total } = course`: fields by their own names, and nothing else. The next word is the `{`.
+    fn apart(&mut self, word: usize) -> Res<Let> {
+        let (open, errors) = (self.at, self.errors.len());
+        if self.words[word].kind == Kind::Var {
+            let fix = "write `let { .. }`, and a `var` of its own for what changes";
+            self.error_at(self.word_span(word), "Only `let` takes a record apart", fix);
+        }
+        // The names after a `:`, or nothing when it goes on with something else
+        let mut others: Vec<(Name, Option<Name>)> = vec![];
+        let names = self.list(Kind::BraceClose, |r| {
+            if r.raw() == Kind::DotDot {
+                let message = "`let { }` only names the fields it takes";
+                return Err(r.error(message, "leave the `..` out"));
+            }
+            let name = r.name("the name of a field")?;
+            if r.eat(Kind::Colon) {
+                r.join();
+                let other = match r.kind() {
+                    Kind::Name => Some(r.name("a name")?),
+                    _ => {
+                        r.skip(true);
+                        None
+                    }
+                };
+                others.push((name.clone(), other));
+            }
+            Ok(name)
+        });
+        if names.is_empty() && self.errors.len() == errors {
+            let message = "This takes no field out of the record";
+            self.error_at(
+                self.word_span(open),
+                message,
+                "name them, as in `let { id, name } = item`",
+            );
+        }
+        if self.kind() == Kind::Colon {
+            let message = "The fields have their types already";
+            return Err(self.error(message, "leave the type out"));
+        }
+        self.expect(Kind::Set, "`=` and a record")?;
+        self.join();
+        let value = self.value()?;
+        let of = match &value.kind {
+            ExprKind::Name(_) | ExprKind::Member { .. } => {
+                &self.source[value.span.start..value.span.end]
+            }
+            // Written twice, it would be worked out twice.
+            _ => "it",
+        };
+        let of = of.to_string();
+        for (name, other) in others {
+            let (span, name) = (name.span, name.text);
+            let fix = match other {
+                Some(other) if other.text == name => format!("write only `{name}`"),
+                Some(other) => {
+                    format!(
+                        "write `let {} = {of}.{name}` on a line of its own",
+                        other.text
+                    )
+                }
+                None => format!("write `let {{ .. }} = {of}.{name}` on a line of its own"),
+            };
+            let message = format!("`{name}` keeps its own name in a `let {{ }}`");
+            self.error_at(span, message, &fix);
+        }
+        Ok(Let {
+            var: false,
+            apart: true,
+            names,
+            ty: None,
             value,
             handler: self.handler()?,
         })
@@ -525,6 +613,11 @@ impl Reader<'_> {
                     r.join();
                     return Ok(Condition::Case(pattern, r.value()?));
                 }
+                if r.kind() == Kind::BraceOpen {
+                    let message = "`if let` gives one value a name, and takes no record apart";
+                    let fix = "write `if let x = .. { }`, and in it `let { id, name } = x`";
+                    return Err(r.error(message, fix));
+                }
                 let name = r.name("a name")?;
                 r.expect(Kind::Set, "`=` and a value that can be `nil`")?;
                 r.join();
@@ -670,22 +763,40 @@ impl Reader<'_> {
         let start = self.at;
         let mut left = self.first()?;
         let (mut dots, mut calls) = (vec![], vec![]);
+        // What stands before each `?.`
+        let mut asked = vec![];
         loop {
             let ended = matches!(&left.kind, ExprKind::Call { block: Some(_), .. });
+            let asks = self.asks_if_there();
             let kind = match self.kind() {
                 // A line that starts with a dot goes on with the one before.
-                Kind::Line if self.raw() == Kind::Dot && !self.limits.dot_line => Kind::Dot,
+                Kind::Line if (self.raw() == Kind::Dot || asks) && !self.limits.dot_line => {
+                    Kind::Dot
+                }
+                Kind::Question if asks => Kind::Dot,
                 kind => kind,
             };
             let of = match kind {
                 Kind::Dot => {
                     self.join();
                     self.tighten();
-                    dots.push(self.bump());
+                    let dot = self.at;
+                    if asks {
+                        self.bump();
+                        self.tighten();
+                        let there = Expr {
+                            kind: ExprKind::There,
+                            span: self.span(start),
+                        };
+                        asked.push(std::mem::replace(&mut left, there));
+                        self.wrap()?;
+                    }
+                    self.bump();
+                    dots.push(dot);
                     self.tighten();
                     let name = self.name("a name after the dot")?;
                     if self.kind() == Kind::ParenOpen {
-                        calls.push(self.at - 2);
+                        calls.push(dot);
                     }
                     ExprKind::Member {
                         of: Box::new(left),
@@ -734,12 +845,6 @@ impl Reader<'_> {
                         _ => break,
                     },
                 },
-                Kind::Question if self.ahead(1) == Kind::Dot => {
-                    return Err(self.error(
-                        "There is no `?.`",
-                        "use `if let` to look inside something that can be `nil`",
-                    ));
-                }
                 Kind::Question => {
                     return Err(
                         self.error("There is no `a ? b : c`", "write `if a { b } else { c }`")
@@ -767,10 +872,51 @@ impl Reader<'_> {
                 self.part(PartKind::Dots, start, points);
             }
         }
+        for of in asked.into_iter().rev() {
+            let (of, then) = (Box::new(of), Box::new(left));
+            left = Expr {
+                kind: ExprKind::IfThere { of, then },
+                span: self.span(start),
+            };
+        }
         Ok(left)
     }
 
-    /// `(a, name: b)`
+    /// Whether `?.` comes next. With a space in it, it's the habit `a ? .Full : .Empty`.
+    fn asks_if_there(&self) -> bool {
+        let dot = self.words.get(self.at + 1);
+        self.raw() == Kind::Question
+            && dot.is_some_and(|it| it.kind == Kind::Dot && it.start == self.words[self.at].end)
+    }
+
+    /// `a?.b = c`, which could do nothing in silence.
+    fn sets_if_there(&mut self, to: &Expr) -> Stop {
+        let mut last = to;
+        while let ExprKind::IfThere { then, .. } = &last.kind
+            && let ExprKind::IfThere { .. } = &then.kind
+        {
+            last = then;
+        }
+        let ExprKind::IfThere { of, .. } = &last.kind else {
+            return Stop;
+        };
+        let text = |from: usize, to: usize| &self.source[from..to];
+        let (before, after) = (
+            text(of.span.start, of.span.end),
+            text(of.span.end, to.span.end)
+                .trim_start()
+                .trim_start_matches('?'),
+        );
+        let sign = self.text(self.at);
+        let fix = format!("write `if let x = {before} {{ x{after} {sign} .. }}`");
+        self.error_at(
+            to.span,
+            "What comes after `?.` can't be set, because it may not be there",
+            &fix,
+        )
+    }
+
+    /// `(a, name: b, id:)`. A line that ends with the `:` doesn't go on, so the short form never takes what is below it.
     pub(super) fn call_inputs(&mut self) -> Vec<Arg> {
         self.tighten();
         self.list(Kind::ParenClose, |r| {
@@ -780,18 +926,49 @@ impl Reader<'_> {
                 && (r.raw() == Kind::Name || crate::words::reserved(r.text(r.at)).is_some())
             {
                 let at = r.bump();
-                name = Some(Name {
+                let own = Name {
                     text: r.text(at).to_string(),
                     span: r.word_span(at),
-                });
+                };
                 r.bump();
-                r.join();
+                if matches!(r.kind(), Kind::Comma | Kind::Line) || super::closes(r.raw()) {
+                    if crate::words::reserved(&own.text).is_some() {
+                        let message = format!(
+                            "`{}` is a word of the language, so no value has this name",
+                            own.text
+                        );
+                        let fix = format!("write `{}: ..` with its value", own.text);
+                        return Err(r.error_at(own.span, message, &fix));
+                    }
+                    let value = own.as_value();
+                    let name = Some(own);
+                    return Ok(Arg { name, value });
+                }
+                r.says_twice(&own, at + 2, at + 2);
+                name = Some(own);
             }
             Ok(Arg {
                 name,
                 value: r.value()?,
             })
         })
+    }
+
+    /// The next word is a value. When it's only `name` again, the formatter leaves out the words `from` to `to`. A comment stays where
+    /// it is, and so do the words around it.
+    fn says_twice(&mut self, name: &Name, from: usize, to: usize) {
+        let value = self.at;
+        let again = self.raw() == Kind::Name && self.text(value) == name.text;
+        // A line that starts with a dot goes on with the one before.
+        let ends = |word: &Word| match word.kind {
+            Kind::Comma => true,
+            Kind::Dot | Kind::Question => false,
+            kind => word.line || super::closes(kind),
+        };
+        let noted = |word: &Word| word.comments.0 < word.comments.1;
+        if again && ends(&self.words[value + 1]) && !self.words[from..=to].iter().any(noted) {
+            self.short.extend(from..=to);
+        }
     }
 
     /// One value in brackets.
@@ -881,11 +1058,27 @@ impl Reader<'_> {
                     &format!("write `{}: ..`", name.text),
                 ));
             }
-            let mut value = None;
-            if r.eat(Kind::Colon) {
-                r.join();
-                value = Some(r.value()?);
+            let colon = r.at;
+            if !r.eat(Kind::Colon) {
+                let value = name.as_value();
+                return Ok(Some(RecordField { name, value }));
             }
+            if r.kind() == Kind::Comma || super::closes(r.raw()) {
+                let span = r.word_span(colon);
+                let fix = format!("write only `{}`", name.text);
+                r.error_at(
+                    span,
+                    "A field that is named like its value has no `:`",
+                    &fix,
+                );
+                if let Some(error) = r.errors.last_mut() {
+                    error.edit(span, "");
+                }
+                return Err(Stop);
+            }
+            r.join();
+            r.says_twice(&name, colon, colon + 1);
+            let value = r.value()?;
             Ok(Some(RecordField { name, value }))
         });
         Ok(ExprKind::Record {

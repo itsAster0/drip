@@ -123,6 +123,10 @@ fn it_says_what_a_name_is() {
             "Tue | a case of `Day`",
         ),
         (
+            "use bus\nfn f(it: bus.Stop?) -> text? { it?.@name }",
+            "name: text | a field of `bus.Stop`, from `bus`",
+        ),
+        (
             "use http\nfn f() -> text { let page = http.Http.@get(\"a\") else { return \"\" }  return page.text }",
             "may pause, may fail",
         ),
@@ -197,6 +201,18 @@ fn it_finds_who_uses_a_name() {
             "type A { id: int }\nfn f([=id]: int) -> int { A { [id] }.id }",
         ),
         (
+            "type A { @id: int }\nfn f(a: A?) -> int { a?.id ?? 0 }",
+            "type A { [=id]: int }\nfn f(a: A?) -> int { a?.[id] ?? 0 }",
+        ),
+        (
+            "type A { id: int }\nfn f(a: A) -> int { let { @id } = a  return id }",
+            "type A { id: int }\nfn f(a: A) -> int { let { [=id] } = a  return [id] }",
+        ),
+        (
+            "type A { @id: int }\nfn f(a: A) -> int { let { id } = a  return id }",
+            "type A { [=id]: int }\nfn f(a: A) -> int { let { [id] } = a  return id }",
+        ),
+        (
             "use bus\nfn f(it: bus.@Stop) { }",
             "use bus\nfn f(it: bus.[Stop]) { }",
         ),
@@ -225,6 +241,23 @@ fn a_new_name_goes_everywhere() {
             "type A { @id: int }\nfn f(id: int) -> int { A { id }.id }",
             "n",
             "type A { n: int }\nfn f(id: int) -> int { A { n: id }.n }",
+        ),
+        // The same with the short input, whose `:` is there already.
+        (
+            "fn g(id: int) -> int { id }\nfn f(id: int) -> int { g(@id:) }",
+            "n",
+            "fn g(id: int) -> int { id }\nfn f(n: int) -> int { g(id: n) }",
+        ),
+        (
+            "fn g(@id: int) -> int { id }\nfn f(id: int) -> int { g(id :) }",
+            "n",
+            "fn g(n: int) -> int { n }\nfn f(id: int) -> int { g(n: id) }",
+        ),
+        // The names that a `let` takes from the fields go along, also where they are an input.
+        (
+            "type A { @id: int, n: int }\nfn g(id: int) -> int { id }\nfn f(a: A) -> int { let { id, n } = a  return g(id:) + id + n }",
+            "key_id",
+            "type A { key_id: int, n: int }\nfn g(id: int) -> int { id }\nfn f(a: A) -> int { let { key_id, n } = a  return g(id: key_id) + key_id + n }",
         ),
         (
             "enum Day { Mon, @Tue }\nfn f(it: Day) -> int { match it { .Mon => 1, .Tue => 2 } }",
@@ -262,6 +295,11 @@ fn a_new_name_that_would_change_the_app_is_refused() {
             "means something else",
         ),
         ("let @a = 1\nlet b = 2", "b", "can't be used"),
+        (
+            "type A { id: int }\nfn f(a: A) -> int { let { id } = a  return @id }",
+            "n",
+            "`id` has the name of the field that is taken here. Write `let n = ..id` on a line of its own for another one",
+        ),
         ("let @a = 1", "match", "can't be a name"),
         ("let @a = 1", "a b", "can't be a name"),
         (

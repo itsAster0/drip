@@ -18,7 +18,7 @@ scope Account(key number: text) {
 fn put(number: text, call: outbox.Call<Note>) -> nil! {
   let note = call.value
   let form = ["id": call.id, "account": number, "course": note.course, "text": note.text]
-  let answer = Http.post("/notes", form: form) else fail
+  let answer = Http.post("/notes", form:) else fail
   if answer.status == 422 {
     call.refuse(answer.body)
   } else if answer.status != 200 {
