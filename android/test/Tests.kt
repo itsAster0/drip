@@ -479,6 +479,23 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "a late engine and a late keyboard bring no old word back and lose no letter" to {
+        composing {
+            var node = 0
+            for (slow in listOf("0", "100")) for (listens in listOf(false, true)) for (late in listOf(0L, 70L, 150L)) {
+                val field = composes(++node, late) { if (it == "hello") "" else it }
+                if (listens) press(field, "Listen") else press(field, "Deaf")
+                press(field, "Slow", slow)
+                press(field, "type", "helloyou")
+                try { holds(field, "you") } catch (wrong: Wrong) { throw Wrong("engine $late ms, keyboard $slow ms, listens $listens: ${wrong.message}") }
+                // The engine has the same as the field.
+                val last = events.last { it.startsWith("typed") }
+                check(last.startsWith("typed $node ") && last.endsWith(" you")) { "the engine heard \"$last\" last" }
+                show { focus(0) }
+            }
+        }
+    },
+
     "an engine that always answers late loses no letter" to {
         show { field(1, 500).focus(1) }
         heard("focus 1 1")

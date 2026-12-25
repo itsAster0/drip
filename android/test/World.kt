@@ -393,7 +393,7 @@ class World(val runner: Runner, private val app: String?) {
         }
     }
 
-    /** Tells the [Keyboard] to do something in [field]: `letter`, `word`, `type`, `finish`, `delete` or `Listen`. */
+    /** Tells the [Keyboard] to do something in [field]: `letter`, `word`, `type`, `finish`, `delete`, `Listen`, `Deaf` or `Slow`. */
     fun press(field: View, what: String, text: String = "") = main {
         activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             .sendAppPrivateCommand(field, what, android.os.Bundle().apply { putString("text", text) })
