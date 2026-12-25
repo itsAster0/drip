@@ -60,7 +60,7 @@ screen Home() {
       button("Loop") {
         var n = 0
         for _ in 0..5 {
-          let _ = Updates.check()
+          Updates.check()
           n += 1
         }
         checked = "loop {n}"
