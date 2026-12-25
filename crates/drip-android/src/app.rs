@@ -1803,7 +1803,7 @@ pub mod tests {
     /// One text a hundred times takes little inside, and a hundred copies outside.
     #[test]
     fn a_result_that_is_too_large_outside_is_a_bug() {
-        let mut runs = Runs::new(
+        let module = module(
             r#"
             state got = 0
             worker fn many(n: int) -> [text] {
@@ -1821,6 +1821,7 @@ pub mod tests {
             fn main() { open(Home()) }
             "#,
         );
+        let mut runs = Runs::of(&module);
         let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
         runs.press("Few");
         recv_worker(&mut runs, &rx);
@@ -1828,6 +1829,14 @@ pub mod tests {
         runs.press("Many");
         recv_worker(&mut runs, &rx);
         assert!(runs.shows("got 3"), "{}", runs.phone.window.screen);
+        let troubles = &runs.phone.troubles;
+        assert!(troubles[0].starts_with("bug Memory"), "{troubles:?}");
+
+        // A replay has no pool that counts what comes back, and it's a bug there too. So the size is looked at before anything is copied.
+        let mut runs = Runs::of(&module);
+        runs.press("Many");
+        let call = *runs.app.asked.keys().next().unwrap();
+        assert!(runs.app.work_now(call, None, &mut runs.phone));
         let troubles = &runs.phone.troubles;
         assert!(troubles[0].starts_with("bug Memory"), "{troubles:?}");
     }

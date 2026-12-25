@@ -20,8 +20,8 @@ const TEXTS: u16 = 1;
 const INT: u16 = 2;
 const INTS: u16 = 3;
 
-/// Four starts that take a list of texts and give it back: `same` at once, and `loop`, `bug` and `sorts` never. `sorts` sorts it before it goes
-/// round and round, which is one instruction with many steps.
+/// Starts that take a list of texts and give it back: `same` at once, `makes` with 300 more, and `loop`, `bug` and `sorts` never. `sorts` sorts
+/// it before it goes round and round, which is one instruction with many steps.
 fn works() -> Arc<Checked> {
     let i = |op, a, b, k| Ins { op, a, b, c: 0, k };
     let gives = [i(Op::Ask, 0, 0, 0), i(Op::Ret, 0, 0, 0)];
@@ -29,7 +29,7 @@ fn works() -> Arc<Checked> {
         inputs: 1,
         lent: vec![false],
         results: vec![],
-        regs: vec![TEXTS, INT, INT, INTS],
+        regs: vec![TEXTS, INT, INT, INTS, TEXT],
         code: [code, &gives].concat(),
         pauses: true,
         sets: false,
@@ -41,6 +41,13 @@ fn works() -> Arc<Checked> {
         i(Op::Int, 2, 0, 1000),
         i(Op::Loop, 1, 2, 0),
         i(Op::Jump, 0, 0, -3),
+    ];
+    let makes = [
+        i(Op::Int, 1, 0, 0),
+        i(Op::Int, 2, 0, 300),
+        i(Op::IntT, 4, 1, 0),
+        i(Op::Push, 0, 4, 0),
+        i(Op::Loop, 1, 2, -2),
     ];
     let sorts = [&[i(Op::SortL, 3, 0, 0)], &forever[..]].concat();
     let start = |(name, func): (&str, u32)| Start {
@@ -57,8 +64,22 @@ fn works() -> Arc<Checked> {
             inputs: vec![TEXTS],
             results: vec![],
         }],
-        starts: [("same", 0), ("loop", 1), ("bug", 2), ("sorts", 3)].map(start).into(),
-        funcs: vec![func(&[]), func(&forever), func(&[i(Op::Stop, 0, 0, 7)]), func(&sorts)],
+        starts: [
+            ("same", 0),
+            ("loop", 1),
+            ("bug", 2),
+            ("sorts", 3),
+            ("makes", 4),
+        ]
+        .map(start)
+        .into(),
+        funcs: vec![
+            func(&[]),
+            func(&forever),
+            func(&[i(Op::Stop, 0, 0, 7)]),
+            func(&sorts),
+            func(&makes),
+        ],
         ..Module::default()
     };
     Arc::new(check(module).unwrap())
@@ -229,6 +250,31 @@ fn a_thread_without_work_ends_and_another_one_begins() {
         assert_eq!(workers.held(), 0);
     }
     end(workers, hears);
+}
+
+/// What a task made stays good while it rests in the middle, also when another one needs the memory of the event.
+#[test]
+fn two_tasks_take_turns_in_pieces() {
+    let (first, second) = (call(1, "makes", &["a"]), call(2, "makes", &["b"]));
+    let mut vm = Vm::empty(LIMITS);
+    vm.load(0, (*first.module).clone());
+    let start = vm.name(&first.start);
+    let mut waits = Vec::new();
+    for call in [first, second] {
+        assert!(vm.begin(call.call, 0, start, APP, call.inputs));
+        waits.push((call.call, 0));
+    }
+    while !waits.is_empty() {
+        waits.retain_mut(|(task, used)| {
+            let rest = vm.run_some(*task, 40, used, &mut Log::default());
+            rest.is_none()
+        });
+    }
+    for (task, begins) in [(1, "a"), (2, "b")] {
+        let made = (0..300).map(|it| Value::Text(it.to_string()));
+        let all = [Value::Text(begins.into())].into_iter().chain(made);
+        assert_eq!(vm.asked(task), [Value::List(all.collect())]);
+    }
 }
 
 /// The pieces after a long instruction are as short as before it.
