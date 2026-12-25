@@ -940,6 +940,18 @@ mod tests {
         let op = code.len() - 8;
         code[op] = Op::COUNT;
         assert_eq!(why(&code), "an instruction is unknown");
+        // `Of::Scope` holds a u16 in 4 bytes; anything above 65535 is refused at decode.
+        let mut was = encode(&Module {
+            was: vec![Was {
+                of: Of::Scope(1),
+                name: "a".into(),
+                turn: None,
+            }],
+            ..Module::default()
+        });
+        let scope_at = 8 + 9 * 4 + 4 + 1;
+        was[scope_at..scope_at + 4].copy_from_slice(&65536u32.to_le_bytes());
+        assert_eq!(why(&was), "there is no such kind of scope");
     }
 
     /// Each of the thirteen lists says it has four billion items. Reserving that would end the test.
