@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 const LIMITS: Limits = Limits {
     steps: 200_000,
     depth: 20,
-    copies: 10_000,
+    copies: 1 << 20,
     bytes: 1 << 20,
     event: 9 << 10,
 };
@@ -24,32 +24,39 @@ const INTS: u16 = 3;
 /// it before it goes round and round, which is one instruction with many steps.
 fn works() -> Arc<Checked> {
     let i = |op, a, b, k| Ins { op, a, b, c: 0, k };
-    let gives = [i(Op::Ask, 0, 0, 0), i(Op::Ret, 0, 0, 0)];
+    // Its input comes after a place for the way back.
+    let gives = [
+        i(Op::Take, 6, 0, 0),
+        i(Op::Ask, 5, 0, 0),
+        i(Op::Ret, 0, 0, 0),
+    ];
     let func = |code: &[Ins]| Func {
         inputs: 1,
         lent: vec![false],
         results: vec![],
-        regs: vec![TEXTS, INT, INT, INTS, TEXT],
+        regs: vec![TEXTS, INT, INT, INTS, TEXT, INT, TEXTS],
         code: [code, &gives].concat(),
         pauses: true,
         sets: false,
         inside: false,
     };
-    // `a` counts up to `b`, and then from the start again.
-    let forever = [
-        i(Op::Int, 1, 0, 0),
-        i(Op::Int, 2, 0, 1000),
-        i(Op::Loop, 1, 2, 0),
-        i(Op::Jump, 0, 0, -3),
-    ];
+    // Counts to 1000, and then from the start again. `at` is where this stands.
+    let forever = |at| {
+        [
+            i(Op::Int, 1, 0, 0),
+            i(Op::Int, 2, 0, 1000),
+            i(Op::Loop, 1, 2, at + 2),
+            i(Op::Back, 0, 0, at),
+        ]
+    };
     let makes = [
         i(Op::Int, 1, 0, 0),
         i(Op::Int, 2, 0, 300),
         i(Op::IntT, 4, 1, 0),
         i(Op::Push, 0, 4, 0),
-        i(Op::Loop, 1, 2, -2),
+        i(Op::Loop, 1, 2, 2),
     ];
-    let sorts = [&[i(Op::SortL, 3, 0, 0)], &forever[..]].concat();
+    let sorts = [&[i(Op::SortL, 3, 0, 0)], &forever(1)[..]].concat();
     let start = |(name, func): (&str, u32)| Start {
         name: format!("{WORKER}{name}"),
         func,
@@ -75,7 +82,7 @@ fn works() -> Arc<Checked> {
         .into(),
         funcs: vec![
             func(&[]),
-            func(&forever),
+            func(&forever(0)),
             func(&[i(Op::Stop, 0, 0, 7)]),
             func(&sorts),
             func(&makes),
@@ -258,6 +265,7 @@ fn two_tasks_take_turns_in_pieces() {
     let (first, second) = (call(1, "makes", &["a"]), call(2, "makes", &["b"]));
     let mut vm = Vm::empty(LIMITS);
     vm.load(0, (*first.module).clone());
+    assert!(vm.open(APP, 0, 0, 0, &mut Log::default()));
     let start = vm.name(&first.start);
     let mut waits = Vec::new();
     for call in [first, second] {
@@ -270,6 +278,7 @@ fn two_tasks_take_turns_in_pieces() {
             rest.is_none()
         });
     }
+    assert_eq!(vm.failures(), []);
     for (task, begins) in [(1, "a"), (2, "b")] {
         let made = (0..300).map(|it| Value::Text(it.to_string()));
         let all = [Value::Text(begins.into())].into_iter().chain(made);

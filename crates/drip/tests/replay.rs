@@ -735,7 +735,8 @@ fn main() { open(Home()) }
     let mut runs = Runs::of("crowd", app, "");
     let mut config = Config::new(LIMITS);
     (config.threads, config.waiting) = (1, 1);
-    config.limits.bytes = 1 << 20;
+    // More than a thread without work may keep, or that alone would leave no room for the next call.
+    config.limits.bytes = 4 << 20;
     let done = beside(&mut runs, config);
     runs.press("Grow");
     runs.works(&done);

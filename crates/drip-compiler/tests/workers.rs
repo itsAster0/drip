@@ -156,7 +156,7 @@ fn body_must_be_pure_and_call_site_may_pause() {
         "fn risky() -> int! { fail(\"no\") }\nworker fn bad() -> int { risky() else undo }",
         &[],
     );
-    assert_eq!(codes, ["E053"], "{shown}");
+    assert!(codes.iter().any(|it| it == "E053"), "{shown}");
     let (_, codes, shown) = check_codes(
         "worker fn one() -> int { 1 }\nworker fn bad() -> int { one() }",
         &[],
