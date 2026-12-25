@@ -547,7 +547,7 @@ fn computer_and_phone_agree() {
             return;
         };
         if let Some(folder) = &folder {
-            phone.as_mut().unwrap().finish().unwrap();
+            phone.take().unwrap().finish().unwrap();
             phone = Some(on_phone(folder, &app.list));
             phone.as_mut().unwrap().shown().unwrap();
         }
