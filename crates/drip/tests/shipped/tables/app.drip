@@ -312,3 +312,18 @@ test "a search that comes back after many others shows what was written" {
   event { search = "" }
   check(shows("Course 10000") && shows("Course 10001 is new") && shows("Course 10005"))
 }
+
+test "a list that was cleared fills again" {
+  answer(Table.write, table_pretend.write)
+  answer(Table.read, table_pretend.read)
+  answer(Table.rows, table_pretend.rows)
+  var all: [table.Change] = []
+  for n in 0..200 { all.push(courses.put(numbered(n))) }
+  table.write(all) else fail
+  open(Main())
+  check(shows("Course 10001"))
+  event { table.write([courses.clear()]) else { return } }
+  check(shows("Nothing yet"))
+  event { table.write(all) else { return } }
+  check(shows("Course 10001"))
+}

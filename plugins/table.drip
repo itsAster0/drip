@@ -176,13 +176,15 @@ fn fetch_block(asked: text, block: int) -> [Row]! {
   let plan = all.plan
   // Reads the keys when they are old or gone.
   let spots = spots_of(asked).get() else fail
-  let from = block * rows_in_block
-  if block < 0 || from >= spots.len { return [] }
+  if block < 0 { return [] }
   if told[plan.name] == nil { told[plan.name] = Told { } }
   let own = told[plan.name] else { return [] }
   let list = own.lists[asked] ?? Listed { }
+  // Also one without rows, because some can come.
   list.blocks[block] = true
   own.lists[asked] = list
+  let from = block * rows_in_block
+  if from >= spots.len { return [] }
   let keys = spots.slice(from, min(from + rows_in_block, spots.len))
   let rows = Table.rows(plan, keys.map(it => key_cell(plan, it.id))) else fail
   let place = key_place(plan)
@@ -532,10 +534,12 @@ fn capital(word: text) -> text {
   return if first >= 97 && first <= 122 { "{character(first - 32)}{word.slice(1, word.len)}" } else { word }
 }
 
-// Answers of the phone: twenty rows for any search.
-fn twenty(plan: Plan, ask: Ask) -> [[Cell]]! {
+// Answers of the phone, for any search.
+fn twenty(plan: Plan, ask: Ask) -> [[Cell]]! { so_many(20) }
+fn sixty(plan: Plan, ask: Ask) -> [[Cell]]! { so_many(60) }
+fn so_many(count: int) -> [[Cell]] {
   var rows: [[Cell]] = []
-  for n in 0..20 { rows.push([.Whole(n)]) }
+  for n in 0..count { rows.push([.Whole(n)]) }
   return rows
 }
 fn their_rows(plan: Plan, keys: [Cell]) -> [[Cell]]! { keys.map(it => [it]) }
@@ -577,4 +581,19 @@ test "rows without their keys hear of a write" {
     write([Change { plan: tried, does: .Put([.Whole(3)]) }]) else fail
     check(block_of(first, 0).is_old)
   }
+}
+
+test "a block that had no rows gets those that come" {
+  answer(Table.read, twenty)
+  answer(Table.rows, their_rows)
+  answer(Table.write, nil)
+  let asked = searched("")
+  let none = block_of(asked, 1).get() else fail
+  check(none.len == 0)
+  answer(Table.read, sixty)
+  write([Change { plan: tried, does: .Put([.Whole(59)]) }]) else fail
+  let spots = spots_of(asked).get() else fail
+  check(spots.len == 60)
+  let some = block_of(asked, 1).get() else fail
+  check(some.len == 10)
 }
