@@ -96,6 +96,12 @@ struct Heard {
 }
 
 impl Heard {
+    /// Whether to go on after so many rounds. A busy machine says yes seldom, so there it takes more of them.
+    fn wants_more(&self, rounds: usize, at_least: usize) -> bool {
+        assert!(rounds < 500, "hardly any yes in {rounds} rounds");
+        rounds < at_least || self.names.lock().unwrap().len() <= at_least
+    }
+
     /// Adds channels as fast as it can, and keeps the names of those that the server said yes to.
     fn add_many(&self, address: &str, login: &str, ends: &AtomicBool) {
         let get = format!("GET /api/{APP}");
@@ -141,7 +147,9 @@ fn whoever_heard_yes_finds_the_change_after_a_kill() {
     let heard = Heard::default();
     let mut rng = drip_fuzz::Rng::new(3);
     let mut stopped_early = 0;
-    for _ in 0..25 {
+    let mut rounds = 0;
+    while heard.wants_more(rounds, 25) {
+        rounds += 1;
         let (mut child, address) = run(&home.0);
         let added = ask(&address, &format!("POST /api/{APP}"), &login, &app).unwrap();
         assert_eq!(added.0, 200, "{added:?}");
@@ -176,7 +184,9 @@ fn of_two_programs_with_a_bucket_one_is_killed() {
     let ends = AtomicBool::new(false);
     thread::scope(|scope| {
         scope.spawn(|| heard.add_many(&stays_at, &login, &ends));
-        for _ in 0..8 {
+        let mut rounds = 0;
+        while heard.wants_more(rounds, 8) {
+            rounds += 1;
             let (mut child, address) = run(&home.0);
             let ends = AtomicBool::new(false);
             thread::scope(|scope| {
