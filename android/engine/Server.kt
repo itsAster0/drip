@@ -270,9 +270,9 @@ internal class Server(
                 listener?.invoke(UpdateState.Loading(done))
             }
         }
-        val toldText: String
-        val scriptOutcome: UpdateState
-        val notifyState: UpdateState?
+        var toldText: String
+        var scriptOutcome: UpdateState
+        var notifyState: UpdateState?
         try {
             val ready = updates.lookReady(::get, onProgress)
             clock.looked = System.currentTimeMillis()
