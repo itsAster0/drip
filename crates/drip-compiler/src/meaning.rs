@@ -451,8 +451,7 @@ mod tests {
         "device", "effect", "enum", "fonts", "fresh", "from", "has", "ignore", "keep", "key",
         "look", "made", "needs", "new", "on", "private", "pub", "rule", "saved", "scope", "screen",
         "single", "source", "space", "state", "targets", "test", "theme", "together", "type",
-        "undo", "use", "view", "was", "with", "word",
-        "worker",
+        "undo", "use", "view", "was", "with", "word", "worker",
     ];
 
     const NET: &str = "\
