@@ -19,6 +19,9 @@ pub struct LocalSaved {
 /// By the screen or the view, and its name in there.
 pub type AllSaved = BTreeMap<(Id, LocalId), LocalSaved>;
 
+/// For each concrete use of a view and local `saved .. for`: the stored key type and optional record field.
+pub type ViewRestarts = HashMap<(Id, Vec<Type>, LocalId), (Type, Option<usize>)>;
+
 /// The most concrete instantiations of one generic view with `saved`.
 const MOST_USES: usize = 1000;
 
@@ -40,7 +43,7 @@ impl Checker<'_> {
             self.collect_generic_views(&has_generic)
         };
         // Non-generic views once, plus every concrete use of a generic view.
-        let mut targets: Vec<(Id, Vec<Type>, Option<(usize, Span)>)> = vec![];
+        let mut targets = vec![];
         for &id in &all {
             if !has_generic.contains(&id) {
                 targets.push((id, vec![], None));
@@ -89,9 +92,8 @@ impl Checker<'_> {
             DeclKind::View(_) | DeclKind::Behavior(_) => (decl.file, decl.name.clone(), false),
             _ => return,
         };
-        let (DeclKind::Screen(function)
-        | DeclKind::View(function)
-        | DeclKind::Behavior(function)) = &decl.kind
+        let (DeclKind::Screen(function) | DeclKind::View(function) | DeclKind::Behavior(function)) =
+            &decl.kind
         else {
             return;
         };
@@ -152,9 +154,8 @@ impl Checker<'_> {
             DeclKind::View(_) | DeclKind::Behavior(_) => (decl.file, decl.name.clone(), false),
             _ => return,
         };
-        let (DeclKind::Screen(function)
-        | DeclKind::View(function)
-        | DeclKind::Behavior(function)) = &decl.kind
+        let (DeclKind::Screen(function) | DeclKind::View(function) | DeclKind::Behavior(function)) =
+            &decl.kind
         else {
             return;
         };
@@ -313,10 +314,9 @@ impl Checker<'_> {
                     .iter()
                     .map(|ty| ty.fill(caller, &caller_of))
                     .collect();
-                if filled
-                    .iter()
-                    .any(|ty| ty.any(&mut |t| matches!(t, Type::Generic(..) | Type::Open(_) | Type::Wrong)))
-                {
+                if filled.iter().any(|ty| {
+                    ty.any(&mut |t| matches!(t, Type::Generic(..) | Type::Open(_) | Type::Wrong))
+                }) {
                     continue;
                 }
                 if !seen.insert((to, filled.clone())) {
@@ -346,10 +346,18 @@ impl Checker<'_> {
 
     /// Whether nothing tells this concrete use of a generic view with a `saved` apart from the others.
     pub(super) fn is_kept_alone_for(&self, id: Id, of: &[Type]) -> bool {
-        if !self.local_saved.range((id, 0)..=(id, LocalId::MAX)).next().is_some() {
+        if !self
+            .local_saved
+            .range((id, 0)..=(id, LocalId::MAX))
+            .next()
+            .is_some()
+        {
             return false;
         }
-        if of.iter().any(|ty| ty.any(&mut |t| matches!(t, Type::Generic(..) | Type::Open(_) | Type::Wrong))) {
+        if of
+            .iter()
+            .any(|ty| ty.any(&mut |t| matches!(t, Type::Generic(..) | Type::Open(_) | Type::Wrong)))
+        {
             return false;
         }
         self.view_keys
@@ -371,10 +379,7 @@ fn each_decl_call(decl: &Decl, f: &mut dyn FnMut(&Call, Span)) {
         });
     };
     match &decl.kind {
-        DeclKind::Fn(it)
-        | DeclKind::View(it)
-        | DeclKind::Screen(it)
-        | DeclKind::Behavior(it) => {
+        DeclKind::Fn(it) | DeclKind::View(it) | DeclKind::Screen(it) | DeclKind::Behavior(it) => {
             if let Some(body) = &it.body {
                 visit(&body.block);
             }
@@ -451,7 +456,7 @@ pub(super) fn add_places(
     language: usize,
     saved: AllSaved,
     mut keys: HashMap<(Id, Vec<Type>), Vec<KeyPart>>,
-    mut restarts: HashMap<(Id, Vec<Type>, LocalId), (Type, Option<usize>)>,
+    mut restarts: ViewRestarts,
 ) {
     let is = |name: &str| {
         app.decls
@@ -480,9 +485,8 @@ pub(super) fn add_places(
         let file = app.decls[view].file;
         let span = app.decls[view].span;
         let scope = app.decls[view].scope;
-        let (DeclKind::Screen(function)
-        | DeclKind::View(function)
-        | DeclKind::Behavior(function)) = &app.decls[view].kind
+        let (DeclKind::Screen(function) | DeclKind::View(function) | DeclKind::Behavior(function)) =
+            &app.decls[view].kind
         else {
             continue;
         };
@@ -530,9 +534,9 @@ pub(super) fn add_places(
             };
             let restart_info = restarts.remove(&(view, of.clone(), *local));
             let ty = match &restart_info {
-                Some((for_ty, _)) => Type::Maybe(
-                    Type::named(kept_for, &[filled_ty, for_ty.clone()]).into(),
-                ),
+                Some((for_ty, _)) => {
+                    Type::Maybe(Type::named(kept_for, &[filled_ty, for_ty.clone()]).into())
+                }
                 None => Type::Maybe(Type::named(kept, &[filled_ty]).into()),
             };
             if let Some(info) = restart_info {

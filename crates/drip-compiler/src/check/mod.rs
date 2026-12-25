@@ -267,7 +267,7 @@ pub(crate) struct Checker<'a> {
     /// What tells each view with a `saved` apart, by view and concrete type arguments.
     pub view_keys: HashMap<(Id, Vec<Type>), Vec<KeyPart>>,
     /// For each `saved .. for` in a view: the saved key type and optional record key field.
-    pub view_restarts: HashMap<(Id, Vec<Type>, LocalId), (Type, Option<usize>)>,
+    pub view_restarts: kept::ViewRestarts,
     /// Generic views that keep a `saved` value, or call one with a type parameter of theirs.
     pub view_exact: HashSet<Id>,
     pub words: Vec<Words>,

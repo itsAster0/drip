@@ -494,7 +494,12 @@ impl<'a> Checker<'a> {
     }
 
     /// What follows `for` on a `saved` has to be saved and compared by value across restarts. A record with a `key` counts by its `key`.
-    pub(super) fn can_be_saved_for(&mut self, name: &str, ty: &Type, span: Span) -> (Type, Option<usize>) {
+    pub(super) fn can_be_saved_for(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        span: Span,
+    ) -> (Type, Option<usize>) {
         let (inner, is_private) = match ty {
             Type::Private(of) => (&**of, true),
             _ => (ty, false),
@@ -518,7 +523,9 @@ impl<'a> Checker<'a> {
             );
         }
         let record = self.part_where(ty, &|part| match part {
-            Type::Named(id, _) if matches!(self.nodes[*id], Node::Record(_)) && !self.is_handle(*id) => {
+            Type::Named(id, _)
+                if matches!(self.nodes[*id], Node::Record(_)) && !self.is_handle(*id) =>
+            {
                 Some((self.show(part), ""))
             }
             _ => None,

@@ -1566,9 +1566,7 @@ impl<I: Interpreter> Live<I> {
                 store.close(scope);
             }
         }
-        if good
-            && let Some(store) = &self.store
-        {
+        if good && let Some(store) = &self.store {
             for start in &self.versions[0].after {
                 if start.kind == kind
                     && let Some(base) = self.vm.text(start.name).strip_suffix(" for")

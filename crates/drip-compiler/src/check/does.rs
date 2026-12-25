@@ -1457,7 +1457,11 @@ impl Checker<'_> {
                 continue;
             }
             let name = self.decls[id].name.clone();
-            let notes = if direct { vec![] } else { self.way_to(id, Act::Save) };
+            let notes = if direct {
+                vec![]
+            } else {
+                self.way_to(id, Act::Save)
+            };
             self.error_in(
                 file,
                 "E073",

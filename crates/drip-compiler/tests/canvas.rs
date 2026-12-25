@@ -203,11 +203,17 @@ fn main() { go(Home()) }
     let Step::Move([sx, sy]) = steps[0] else {
         panic!("starts with move");
     };
-    assert!((sx - 80.0).abs() < 0.01 && (sy - 8.0).abs() < 0.01, "{sx},{sy}");
+    assert!(
+        (sx - 80.0).abs() < 0.01 && (sy - 8.0).abs() < 0.01,
+        "{sx},{sy}"
+    );
     let Step::Curve([_, _, _, _, ex, ey]) = steps[2] else {
         panic!("ends with curve");
     };
-    assert!((ex - 152.0).abs() < 0.01 && (ey - 80.0).abs() < 0.01, "{ex},{ey}");
+    assert!(
+        (ex - 152.0).abs() < 0.01 && (ey - 80.0).abs() < 0.01,
+        "{ex},{ey}"
+    );
     assert!(shapes[2].round);
 
     // Line
@@ -265,7 +271,10 @@ fn main() { go(Home()) }
     let phone = Phone::with(text, &window(400, 1.0, false, true));
     let shapes = &phone.canvases()[0].0;
     assert_eq!(shapes[0].form, Form::Line([90.0, 20.0, 70.0, 40.0]));
-    assert_eq!(shapes[1].form, Form::Rectangle([65.0, 20.0, 25.0, 30.0, 4.0]));
+    assert_eq!(
+        shapes[1].form,
+        Form::Rectangle([65.0, 20.0, 25.0, 30.0, 4.0])
+    );
     assert_eq!(shapes[2].form, Form::Circle([80.0, 50.0, 10.0]));
     // Arc from top (-90) sweeping 90 deg mirrored goes to left (x=20, y=50)
     let Form::Path(arc) = &shapes[3].form else {
@@ -274,7 +283,10 @@ fn main() { go(Home()) }
     let Step::Curve([_, _, _, _, ex, ey]) = arc[2] else {
         panic!("ends with curve");
     };
-    assert!((ex - 20.0).abs() < 0.01 && (ey - 50.0).abs() < 0.01, "{ex},{ey}");
+    assert!(
+        (ex - 20.0).abs() < 0.01 && (ey - 50.0).abs() < 0.01,
+        "{ex},{ey}"
+    );
     let Form::Path(p) = &shapes[4].form else {
         panic!("path");
     };
@@ -374,7 +386,10 @@ fn main() { go(Sign()) }
     let Form::Path(steps) = &phone.canvases()[0].0[0].form else {
         panic!("signature path");
     };
-    assert_eq!(steps[..], [Step::Move([20.0, 30.0]), Step::Line([80.0, 60.0])]);
+    assert_eq!(
+        steps[..],
+        [Step::Move([20.0, 30.0]), Step::Line([80.0, 60.0])]
+    );
 }
 
 #[test]
@@ -509,5 +524,7 @@ fn main() { go(Home()) }
     };
     let redraw = measure("Next");
     let skip = measure("Other");
-    println!("1,000-point line chart frame median: redraw {redraw:.0} µs, unrelated tap {skip:.0} µs");
+    println!(
+        "1,000-point line chart frame median: redraw {redraw:.0} µs, unrelated tap {skip:.0} µs"
+    );
 }

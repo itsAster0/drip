@@ -289,13 +289,27 @@ fn forget_a() { Account.forget("a") }
 fn saved_in_a_generic_view_persists_per_type_renames_and_forgets() {
     let folder = Folder::new("in-views-generic");
     let mut phone = Phone::start(GENERIC_AND_FOR, &folder, "open_a");
-    phone.shows(&["num=none", "word=none", "day=none", "box-n=1", "Ada:false", "Bay:false"]);
+    phone.shows(&[
+        "num=none",
+        "word=none",
+        "day=none",
+        "box-n=1",
+        "Ada:false",
+        "Bay:false",
+    ]);
     phone.press("Pick num");
     phone.press("Pick word");
     phone.press("Pick day");
     phone.press("Box n");
     phone.press("Open Bay");
-    phone.shows(&["num=20", "word=two", "day=2026-12-25", "box-n=9", "Ada:false", "Bay:true"]);
+    phone.shows(&[
+        "num=20",
+        "word=two",
+        "day=2026-12-25",
+        "box-n=9",
+        "Ada:false",
+        "Bay:true",
+    ]);
     drop(phone);
 
     // Persists across restart, and adding a field with a default to `Stop` keeps `Row<Stop>`'s key!
@@ -304,26 +318,45 @@ fn saved_in_a_generic_view_persists_per_type_renames_and_forgets() {
         "type Stop { key id: text, name: text, note: text = \"\" }",
     );
     let mut phone = Phone::start(&with_field, &folder, "open_a");
-    phone.shows(&["num=20", "word=two", "day=2026-12-25", "box-n=9", "Ada:false", "Bay:true"]);
+    phone.shows(&[
+        "num=20",
+        "word=two",
+        "day=2026-12-25",
+        "box-n=9",
+        "Ada:false",
+        "Bay:true",
+    ]);
     // `saved .. for` inside a generic view resets when `box_ver` changes.
     phone.press("Next box");
     phone.shows(&["box-n=1"]);
     drop(phone);
 
     // `was` renames `chosen` across every concrete type of `Pick<T>`.
-    let renamed = with_field
-        .replace("chosen", "picked")
-        .replace(
-            "saved picked: T? = nil",
-            "saved picked: T? = nil was chosen",
-        );
+    let renamed = with_field.replace("chosen", "picked").replace(
+        "saved picked: T? = nil",
+        "saved picked: T? = nil was chosen",
+    );
     let mut phone = Phone::start(&renamed, &folder, "open_a");
-    phone.shows(&["num=20", "word=two", "day=2026-12-25", "box-n=1", "Ada:false", "Bay:true"]);
+    phone.shows(&[
+        "num=20",
+        "word=two",
+        "day=2026-12-25",
+        "box-n=1",
+        "Ada:false",
+        "Bay:true",
+    ]);
     // `Account.forget` removes all saved values of generic views inside it.
     phone.does("forget_a");
     drop(phone);
     let phone = Phone::start(&renamed, &folder, "open_a");
-    phone.shows(&["num=none", "word=none", "day=none", "box-n=1", "Ada:false", "Bay:false"]);
+    phone.shows(&[
+        "num=none",
+        "word=none",
+        "day=none",
+        "box-n=1",
+        "Ada:false",
+        "Bay:false",
+    ]);
 }
 
 #[test]
@@ -431,18 +464,12 @@ fn saved_for_persists_resets_and_upgrades() {
     phone.press("Set tag");
     phone.press("Next stop");
     phone.press("Bump top");
-    phone.shows(&[
-        "top=top-2",
-        "Ada: init-2-Ada | empty | fresh | start 0",
-    ]);
+    phone.shows(&["top=top-2", "Ada: init-2-Ada | empty | fresh | start 0"]);
     drop(phone);
 
     // Even if `version` goes back to 1 after a restart, the reset persisted so old "kept" does not return!
     let mut phone = Phone::start(SAVED_FOR, &folder, "start");
-    phone.shows(&[
-        "top=top-2",
-        "Ada: init-2-Ada | empty | fresh | start 0",
-    ]);
+    phone.shows(&["top=top-2", "Ada: init-2-Ada | empty | fresh | start 0"]);
     phone.press("Back ver");
     phone.shows(&["Ada: init-1-Ada | empty | fresh | start 0"]);
 
@@ -468,7 +495,10 @@ fn start() { go(Home()) }
     drop(phone);
 
     // Release 2 adds `for v`: keeps "user-note" and adopts `v = 1`, then resets when `v` becomes 2.
-    let with_for = plain.replace("saved note = \"init-{v}\"", "saved note = \"init-{v}\" for v");
+    let with_for = plain.replace(
+        "saved note = \"init-{v}\"",
+        "saved note = \"init-{v}\" for v",
+    );
     let phone = Phone::start(&with_for, &folder2, "start");
     phone.shows(&["user-note"]);
     drop(phone);

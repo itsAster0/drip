@@ -1733,7 +1733,8 @@ impl<I: Interpreter + Draws> Live<I> {
             let Some(size) = tree.drawn_size(node) else {
                 continue;
             };
-            let needs = one.stale || one.size != size || one.unit != unit || one.right_to_left != rtl;
+            let needs =
+                one.stale || one.size != size || one.unit != unit || one.right_to_left != rtl;
             if !needs {
                 continue;
             }
@@ -2008,7 +2009,12 @@ fn arc_steps(
     width_px: f64,
     rtl: bool,
 ) -> Option<Vec<Step>> {
-    if ![cx, cy, r, from_deg, by_deg].into_iter().all(f64::is_finite) || r <= 0.0 || by_deg == 0.0 {
+    if ![cx, cy, r, from_deg, by_deg]
+        .into_iter()
+        .all(f64::is_finite)
+        || r <= 0.0
+        || by_deg == 0.0
+    {
         return None;
     }
     let sweep = by_deg.clamp(-360.0, 360.0);
