@@ -45,8 +45,8 @@ test "a failure keeps its kind" {
 | `answer(f, value, after: 2s)` | Answers later. Calls that wait already keep the answer they had |
 | `event { like(card) }` | Runs the block as a tap does, as an event of its own. Gives `true` when it came to its end |
 | `open(Stops())` | Opens a screen, 400 units wide. `resize(600)` makes the window `wide` |
-| `press("Add")` | Taps what shows this text, also a `toggle` by its label. Of several, the first from the top. `press("Pin", by: "Harbour")` takes the closest to another text: the one that shares the smallest part of the screen with it, and then the nearest |
-| `write("Ada", by: "Your name")` | Types into the field that shows this text or is closest to it, and gives it the focus. Without `by`, into the first one |
+| `press("Add")` | Taps what shows this exact text, also a `toggle` by its label. Of several, the first from the top. `press("Pin", by: "Harbour")` takes the closest to another exact text: the one that shares the smallest part of the screen with it, and then the nearest |
+| `write("Ada", by: "Your name")` | Types into the field that shows this exact text (such as its hint) or is closest to it, and gives it the focus. Without `by`, into the first one |
 | `shows("text")` | Whether the screen shows it, also as a part of a longer text or in a toast |
 | `calls(f)` | How often `f` was called, also when an `else undo` took everything else back |
 | `earlier { add("Milk") }` | An earlier start of the app. Then it closed, and the test begins with what is saved. Comes first in a test |
@@ -75,6 +75,6 @@ test "without network a like goes back" {
 
 - `event { }` gives `false` when the block still waits, or when `else undo` or a closed scope ended it. A bug inside fails the test.
 - Answers come in the order of their times, and at the same time in the order of the calls. So two events at once can be tested.
-- A test's name has no values in it. A test can end with an error, so `let a = f() else fail` works in it. In `event { }` not.
+- A test's name has no values in it. A test can end with an error, so `let a = f() else fail` works in it, but not inside `event { }` or `earlier { }`.
 - `Account.open("a")` opens a scope. Its functions are then called as `account.page(path)`.
 - Each test begins with nothing saved. What it saves then stays, also when it opens another screen. `drip guide release` shows how one begins with what an older release saved.

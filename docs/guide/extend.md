@@ -32,7 +32,7 @@ pub behavior Swipe(away: () -> nil) {
 }
 ```
 
-- An effect only says what it looks like. Whoever does the work is apart, so an app can bring its own and tests can answer it.
+- An effect only says what it looks like. Whoever does the work is apart, so an app can bring its own and tests can answer it. An effect checked against a host takes an input, as in `pub effect Http(host: text) { get(url: text) -> Page! }`, with `url: text` first.
 - A function without `->`, such as `event(name: text)`, is only told: nobody waits for it. With `-> nil` the caller waits until it's done.
 - `answer Track { event(name: text) { send(name) } }` does the work in Drip, with every function of the effect. Beside the effect it's the default. `answer Bugs { found(bug: text, release: text) { } }` hears of [each bug](../native.md#the-log-and-bugs) once. After `Replay.record(true)`, `Replay.now()` in it gives [what the user did](../replay.md), without anything private.
 - What has to be closed takes a block that gets it: `(Session) -> T!`, with a `type Session { }`. The engine closes it however the block ends, and nothing can keep it: `Camera.open() { camera => Camera.scan(camera) }`. A test says `answer(Camera.open, nil)`.
