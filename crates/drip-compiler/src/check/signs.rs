@@ -577,14 +577,14 @@ impl<'a> Checker<'a> {
                 Condition::Let(..) | Condition::Case(..) => (vec![], vec![]),
             };
             self.ctx.there.extend(yes);
-            let body = self.branch(&branch.body, hint, gives);
+            let body = self.branch(&branch.body, hint, gives, "if");
             self.ctx.visible.truncate(scope.0);
             self.ctx.there.truncate(scope.1);
             // What comes after knows that this one was false.
             self.ctx.there.extend(no);
             done.push(Branch { condition, body });
         }
-        let otherwise = otherwise.map(|block| self.branch(block, hint, gives));
+        let otherwise = otherwise.map(|block| self.branch(block, hint, gives, "if"));
         self.ctx.visible.truncate(visible);
         self.ctx.there.truncate(there);
         if !gives {
@@ -626,7 +626,13 @@ impl<'a> Checker<'a> {
     }
 
     /// A branch of an `if` or a `match`. When a value is wanted, it's one expression or it leaves.
-    fn branch(&mut self, block: &'a tree::Block, hint: Option<&Type>, gives: bool) -> Block {
+    fn branch(
+        &mut self,
+        block: &'a tree::Block,
+        hint: Option<&Type>,
+        gives: bool,
+        in_what: &str,
+    ) -> Block {
         if !gives {
             return self.block(block);
         }
@@ -663,7 +669,7 @@ impl<'a> Checker<'a> {
                 } else {
                     "This branch has to give a value, so it's one expression or it leaves"
                 },
-                "write only the value, or work it out before the `if`",
+                format!("write only the value, or work it out before the `{in_what}`"),
             );
             return Block {
                 value: Some(Box::new(wrong(block.span))),
@@ -1083,7 +1089,7 @@ impl<'a> Checker<'a> {
 
     fn arm_body(&mut self, arm: &'a tree::Arm, hint: Option<&Type>, gives: bool) -> Block {
         match &arm.body {
-            tree::SmallBody::Block(block) => self.branch(block, hint, gives),
+            tree::SmallBody::Block(block) => self.branch(block, hint, gives, "match"),
             tree::SmallBody::Expr(value) if gives => {
                 let value = self.branch_value(value, hint);
                 Block {

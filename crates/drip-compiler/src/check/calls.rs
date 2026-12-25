@@ -1534,6 +1534,14 @@ impl<'a> Checker<'a> {
         if wrong.len() < 2 || wrong.len() != self.errors.len() - before {
             return;
         }
+        // Reordering values helps only when the inputs don't all want the same type.
+        let types: Vec<Type> = sig.inputs[skip..]
+            .iter()
+            .map(|input| self.known(&input.ty))
+            .collect();
+        if types.len() < 2 || types.iter().all(|ty| *ty == types[0]) {
+            return;
+        }
         let span = Span {
             start: self.errors[wrong[0]].span.start,
             end: self.errors[wrong[wrong.len() - 1]].span.end,

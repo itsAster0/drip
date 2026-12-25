@@ -3964,6 +3964,24 @@ maps:2:51: E094: Native code can't make a record with rules, because only script
   2 | pub view map(spot: Spot, tapped: (Spot) -> nil) { phone("Map", spot: spot, tapped: tapped) }
     |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   Fix: let it give a `type` without the rules, and make this one from it
+=== Match: a branch block that gives a value names `match`
+--- good
+enum Kind { A, B }
+fn f(k: Kind) -> int { match k { .A => 1, .B => 2 } }
+--- bad
+enum Kind { A, B }
+fn f(k: Kind) -> int {
+  let n = match k {
+    .A => { let a = 1 }
+    .B => 2
+  }
+  return n
+}
+--- says
+app:4:11: E044: This branch has to give a value, so it's one expression or it leaves
+  4 |     .A => { let a = 1 }
+    |           ^
+  Fix: write only the value, or work it out before the `match`
 === Native code: it fails only with `Error`
 --- good
 pub fn f() { }
