@@ -6,6 +6,7 @@ Jobs at a moment, notifications, links to a place in the app and downloads that 
 - **An app that uses none of them has nothing of them**: no class, no permission, no byte in its module. `tools/apk` looks at the finished APK for that.
 - **Each brings its own stand-in for tests**, a [`test answer`](spec.md#a-stand-in-for-tests). So a test of an app sees the work without a phone.
 - The app in [samples/phone](../samples/phone/main.drip) uses each of them once.
+- [Calls that have to arrive](arrive.md) are a plugin on top of `background`.
 
 | Plugin | Status |
 |---|---|

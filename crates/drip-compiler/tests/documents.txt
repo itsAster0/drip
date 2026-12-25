@@ -468,3 +468,11 @@ test "the page reads like what it shows" {
   press("Courses, 7")
   check(shows("Physics"))
 }
+=== arrive.md: use background
+needs Http("notes.example.com")
+=== arrive.md: enum Step { Draft, Sending, Confirmed, Rejected(why: text), Unknown }
+use http
+needs Http("school.example.com")
+type Outing { place: text, day: text }
+saved outing = Outing { place: "", day: "" }
+HERE

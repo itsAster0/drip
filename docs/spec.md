@@ -458,7 +458,7 @@ and every plugin has to keep to it:
 - When a plugin isn't sure, it gives `.TimedOut` or `.Failed`. A wrong maybe costs a question, a wrong "surely none" a second order.
 - A kind that is added later counts as a maybe, because the `_` of an older script knows nothing about it.
 - The kind speaks of the call that failed. What a function did before that call is done.
-- After a maybe, a script asks the server first, or sends a number of its own with the order that the server knows again.
+- After a maybe, a script asks the server first, or sends a number of its own with the order that the server knows again. [arrive.md](arrive.md) has an app for each.
 
 ### `else undo`
 

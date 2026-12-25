@@ -51,6 +51,7 @@ import plugin.http_android.HttpAnswer
 import plugin.http_android.LinesAnswer
 import plugin.http_android.PicturesAnswer
 import plugin.lines.Line
+import plugin.stand_in.Vtop
 
 /** Asks a plugin without a script, as the engine does. */
 private class Script(world: World, private val effect: String = "test") : Outlet {
@@ -621,6 +622,31 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("done stubborn slow")
         android.os.SystemClock.sleep(4000)
         same(true, main { renderer.view.words() }.contains("done stubborn slow"), "it ran once")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "notes: one written without a signal arrives while the app is closed" to {
+        Vtop.online = false
+        write("Read chapter 3", "A note")
+        press("Save")
+        shows("1 not sent yet")
+        until("the first try") { Vtop.tried.size == 1 }
+        until("the next one") { planned("SendNotes", "notes").isNotEmpty() }
+        // The job that failed has ended before Android begins it again.
+        android.os.SystemClock.sleep(1000)
+        restart {
+            Vtop.online = true
+            begins(planned("SendNotes", "notes").first())
+            until("the note") { Vtop.notes.toList() == listOf("Read chapter 3") }
+        }
+        until("nothing to send") { renderer.view.words().none { "not sent yet" in it } }
+        // The next one goes at once.
+        write("Bring a lens", "A note")
+        press("Save")
+        until("the second note") { Vtop.notes.toList() == listOf("Read chapter 3", "Bring a lens") }
+        until("nothing to send") { renderer.view.words().none { "not sent yet" in it } }
+        val tried = Vtop.tried.toList()
+        same(true, tried.size >= 3 && tried.dropLast(1).distinct().size == 1 && tried.distinct().size == 2, "the same id at each try: $tried")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 

@@ -20,7 +20,7 @@ mod live;
 #[path = "../../drip/src/maker.rs"]
 mod maker;
 
-const DOCUMENTS: [(&str, &str); 19] = [
+const DOCUMENTS: [(&str, &str); 20] = [
     ("README.md", include_str!("../../../README.md")),
     ("spec.md", include_str!("../../../docs/spec.md")),
     ("guide.md", include_str!("../../../docs/guide/guide.md")),
@@ -43,6 +43,7 @@ const DOCUMENTS: [(&str, &str); 19] = [
     ("forms.md", include_str!("../../../docs/forms.md")),
     ("editing.md", include_str!("../../../docs/editing.md")),
     ("pages.md", include_str!("../../../docs/pages.md")),
+    ("arrive.md", include_str!("../../../docs/arrive.md")),
 ];
 const EXAMPLES: [(&str, &str); 3] = [
     (
@@ -76,6 +77,18 @@ const OTHERS: [(&str, &str, bool); 14] = [
     ("bus", include_str!("plugins/bus.drip"), false),
     ("vtop", include_str!("plugins/vtop.drip"), false),
     ("vtop_pages", include_str!("plugins/vtop_pages.drip"), false),
+];
+
+/// `outbox` needs the real plugin for jobs, so whoever uses it gets both.
+const FOR_OUTBOX: [(&str, &str); 2] = [
+    (
+        "background",
+        include_str!("../../../samples/phone/plugins/background.drip"),
+    ),
+    (
+        "outbox",
+        include_str!("../../../samples/phone/plugins/outbox.drip"),
+    ),
 ];
 
 const LIMITS: Limits = Limits {
@@ -190,6 +203,10 @@ fn sources<'t>(name: &'t str, code: &'t str) -> Vec<Source<'t>> {
             .strip_suffix(" plugin")
             .map_or((name, false), |name| (name, true));
         sources.push(Source { name, text, plugin });
+    }
+    if code.lines().any(|line| line == "use outbox") {
+        let plugin = true;
+        sources.extend(FOR_OUTBOX.map(|(name, text)| Source { name, text, plugin }));
     }
     for (name, text, plugin) in OTHERS {
         if !sources.iter().any(|source| source.name == name) {

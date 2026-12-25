@@ -1,0 +1,179 @@
+// Notes that get to the server, also when they were written without a signal. `docs/arrive.md` says what that can count on.
+use background
+use http
+use outbox
+needs Http("notes.example.com")
+
+type Note { course: text, text: text }
+
+scope Account(key number: text) {
+  saved notes: outbox.Calls<Note> = outbox.Calls { }
+
+  job SendNotes(network: true) {
+    notes.send { it => put(number, it) else fail } else fail
+  }
+}
+
+/// The server knows an `id` again, and answers 200 when it has that note already.
+fn put(number: text, call: outbox.Call<Note>) -> nil! {
+  let note = call.value
+  let form = ["id": call.id, "account": number, "course": note.course, "text": note.text]
+  let answer = Http.post("/notes", form: form) else fail
+  if answer.status == 422 {
+    call.refuse(answer.body)
+  } else if answer.status != 200 {
+    fail("The server says {answer.status}")
+  }
+}
+
+fn save_note(course: text, text: text) in Account {
+  notes.add(Note { course, text }, SendNotes.name) else undo
+}
+
+screen Notes() in Account {
+  state words = ""
+
+  // For what waited while nobody was signed in.
+  on open { notes.wake(SendNotes.name) }
+
+  column(pad: 16, gap: 12, height: .fill) {
+    row(gap: 8) {
+      input(value: words, hint: "A note") { new => words = new }
+      button("Save", disabled: words == "") {
+        save_note("Compilers", words)
+        words = ""
+      }
+    }
+    if notes.all.len > 0 { text("{notes.all.len} not sent yet") }
+    for call in notes.all { Waits(call) }
+  }
+}
+
+view Waits(call: outbox.Call<Note>) in Account {
+  row(gap: 8) {
+    text(call.value.text)
+    if call.stopped {
+      text(call.problem ?? "", .bad)
+      button("Send again") { notes.again(call.id) }
+      button("Delete") { notes.drop(call.id) }
+    }
+  }
+}
+
+fn main() {
+  let account = Account.current ?? Account.open("ada")
+  open(Notes())
+}
+
+test "a note without a signal arrives later" {
+  answer(Http.post, fail(.Offline))
+  let ada = Account.open("ada")
+  open(Notes())
+  write("Read chapter 3", by: "A note")
+  press("Save")
+  Clock.move(1m)
+  check(shows("1 not sent yet"))
+  check(shows("Read chapter 3"))
+  answer(Http.post, http.Page { body: "", status: 200 })
+  Clock.move(1h)
+  check(!shows("not sent yet"))
+  check(ada.notes.all.len == 0)
+}
+
+test "one that the server refuses stops, and the next one goes" {
+  answer(Http.post, http.Page { body: "This course is over", status: 422 })
+  let ada = Account.open("ada")
+  open(Notes())
+  ada.save_note("Physics", "Bring a lens")
+  Clock.move(1m)
+  check(shows("This course is over"))
+  answer(Http.post, http.Page { body: "", status: 200 })
+  ada.save_note("Compilers", "Read chapter 3")
+  Clock.move(1h)
+  check(ada.notes.all.map(it => it.value.course) == ["Physics"])
+  press("Send again")
+  Clock.move(1m)
+  check(ada.notes.all.len == 0)
+}
+
+test "a phone that says no isn't asked for months" {
+  answer(Http.post, fail(.Denied))
+  let ada = Account.open("ada")
+  ada.save_note("Physics", "Bring a lens")
+  Clock.move(3d)
+  check(calls(Http.post) == 1)
+  check(ada.notes.all[0].stopped)
+}
+
+test "nothing goes out while nobody is signed in, or under another account" {
+  answer(Http.post, http.Page { body: "", status: 200 })
+  let ada = Account.open("ada")
+  ada.save_note("Physics", "Bring a lens")
+  Account.close()
+  Clock.move(1d)
+  let bob = Account.open("bob")
+  Clock.move(1d)
+  check(calls(Http.post) == 0)
+}
+
+test "one too many is taken back" {
+  answer(Http.post, fail(.Offline))
+  let ada = Account.open("ada")
+  for i in 1..1001 { ada.save_note("Physics", "Note {i}") }
+  check(ada.notes.all.len == 1000)
+}
+
+/// Their order doesn't matter, and there may be many.
+type Photo { name: text }
+saved photos: outbox.Calls<Photo> = outbox.Calls { }
+job SendPhotos(network: true) {
+  photos.send_apart { it =>
+    let answer = Http.post("/photos/{it.value.name}", form: ["id": it.id]) else fail
+    if answer.status == 422 {
+      it.refuse(answer.body)
+    } else if answer.status != 200 {
+      fail("The server says {answer.status}")
+    }
+  } else fail
+}
+
+test "photos go four at a time, and a bad one holds up none" {
+  answer(Http.post, one_is_bad, after: 1s)
+  for name in ["bad", "1", "2", "3", "4", "5"] {
+    photos.add(Photo { name }, SendPhotos.name) else fail
+  }
+  Clock.move(1m)
+  check(calls(Http.post) == 4)
+  Clock.move(2s)
+  check(calls(Http.post) == 6)
+  check(photos.all.map(it => it.value.name) == ["bad"])
+  answer(Http.post, http.Page { body: "", status: 200 })
+  Clock.move(1h)
+  check(photos.all.len == 0)
+}
+
+test "one that is wanted again while the others still go isn't forgotten" {
+  answer(Http.post, one_is_refused, after: 2s)
+  for name in ["refused", "1", "2", "3", "4", "5"] {
+    photos.add(Photo { name }, SendPhotos.name) else fail
+  }
+  Clock.move(1m + 3s)
+  let first = photos.all[0]
+  check(first.stopped && photos.all.len == 3)
+  photos.again(first.id)
+  Clock.move(2s)
+  check(photos.all.len == 1)
+  answer(Http.post, http.Page { body: "", status: 200 })
+  Clock.move(1h)
+  check(photos.all.len == 0)
+}
+
+fn one_is_bad(url: text, form: private [text: text], cookies: private text) -> http.Page! {
+  if url.has("bad") { fail(.TimedOut) }
+  return http.Page { body: "", status: 200 }
+}
+
+fn one_is_refused(url: text, form: private [text: text], cookies: private text) -> http.Page! {
+  if url.has("refused") { return http.Page { body: "Too large", status: 422 } }
+  return http.Page { body: "", status: 200 }
+}
