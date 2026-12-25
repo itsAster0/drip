@@ -342,3 +342,28 @@ From a list of the owner's of 23 December 2026, and from [what Mate needed](plan
 - **Copying a room number** is a long press and an effect of a small plugin for the clipboard.
 - **A menu next to a button** is a [`popover`](views.md#next-to-a-part). The engine knows where the button is. A `scroll` that nobody listens to
   tells its place just before a tap in it, because the engine can't know how far a finger went.
+
+## Older Android and accessibility
+
+The renderer supports Android 8 (API 26) and newer. Where an older version lacks a platform feature, it falls back cleanly:
+
+| Before | What Android lacks | Fallback |
+|---|---|---|
+| Android 9 (API 28) | Hardware-accelerated blurred shadows | A 1 dp border in the shadow's colour (at most 16% opacity) when the box has no border of its own |
+| Android 9 (API 28) | `accessibilityPaneTitle` and `isAccessibilityHeading` | Dialogs call `announceForAccessibility`; headings are read as plain text |
+| Android 9 (API 28) | Custom font weights (`Typeface.create` with weight) and `ImageDecoder` | Bold at weight >= 600; `BitmapFactory` for images |
+| Android 10 (API 29) | Tinted text cursor drawable | System default cursor colour |
+| Android 11 (API 30) | `stateDescription` | Value is joined to `contentDescription` and fires `CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION` |
+| Android 11 (API 30) | `NumberFormatter` minimum grouping digits | Four-digit numbers in Spanish get a grouping sign (`331` instead of `332`) |
+| Android 11 (API 30) | `WindowInsets.Type` and `WindowInsetsController` | `systemWindowInset*`, `stableInsetBottom`, and `systemUiVisibility` |
+| Android 12 (API 31) | Blur behind (`RenderEffect`), stretch overscroll, bold text setting | Blur behind omitted; glow `EdgeEffect`; normal font weight |
+| Android 13 (API 33) | Per-app language (`LocaleManager`) and `OnBackInvokedCallback` | App keeps picked language in `SharedPreferences`; `onBackPressed` handles back |
+| Android 14 (API 34) | Predictive back gesture (`OnBackAnimationCallback`) and `LocaleConfig` | Plain back on release; app language list not exposed to system settings |
+
+### Tested on emulators
+
+| Android | Image | Suite | Accessibility and display checks |
+|---|---|---|---|
+| Android 8.0 (API 26) | `android-26;google_apis;x86_64` | Full instrumentation suite | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, largest display size (540 dpi), remove animations, shadow hairline fallback |
+| Android 11 (API 30) | `android-30;google_apis;x86_64` | Full instrumentation suite | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, largest display size (540 dpi), remove animations |
+| Android 16 (API 36) | `android-36;google_apis;x86_64` | Full instrumentation suite | Live TalkBack (`com.google.android.marvin.talkback`), accessibility nodes and events (`phone`, `demo`, `kit`), font scale 2.0, largest display size (540 dpi), bold text (+300), colour inversion, remove animations |
