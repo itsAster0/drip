@@ -4,17 +4,14 @@
 use crate::release::{Result, one};
 use drip_engine::release::{Key, Name, Verify, sha256};
 use drip_release::{Keys, permission, signed_by, verify};
+use drip_server::curl::{Aside, basics, curl, is_address};
 use drip_server::{
     Book, Change, Part, hex, new_app, read_parts, shown_ask, shown_parts, shown_span, span,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, DirBuilder};
-use std::io::Write;
-use std::os::unix::fs::DirBuilderExt;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The most bytes of an answer. Ten thousand releases fit.
 const MOST: usize = 64 << 20;
@@ -61,7 +58,9 @@ impl Server {
             }
             let wrong = |why: String| one(format!("{}:{}: {why}", path.display(), at + 1));
             match line.split_once(' ') {
-                Some(("server", it)) => address = Some(is_address(it.trim()).map_err(wrong)?),
+                Some(("server", it)) => {
+                    address = Some(is_address("server", it.trim()).map_err(wrong)?)
+                }
                 Some(("wait", it)) => {
                     let time = span(it.trim()).filter(|it| (1..=600).contains(it));
                     wait = time.ok_or_else(|| {
@@ -158,13 +157,10 @@ impl Server {
             status: None,
             why: format!("{} can't be reached: {why}", self.address),
         };
-        let kind = self.address.split(':').next().unwrap_or("https");
         let mut config = format!(
-            "url = \"{}/{path}\"\nrequest = \"{method}\"\nproto = \"={kind}\"\nmax-time = {}\nconnect-timeout = {}\n\
-             max-filesize = {MOST}\nsilent\nshow-error\nheader = \"Expect:\"\nuser-agent = \"drip\"\nwrite-out = \"\\n%{{http_code}}\"\n",
+            "{}url = \"{}/{path}\"\nrequest = \"{method}\"\nmax-filesize = {MOST}\n",
+            basics(&self.address, self.wait),
             self.address,
-            self.wait,
-            self.wait.min(15),
         );
         if let Some(permission) = permission {
             let plain = |c: char| c.is_ascii_alphanumeric() || " .:-_".contains(c);
@@ -176,40 +172,17 @@ impl Server {
             }
             config += &format!("header = \"Authorization: {permission}\"\n");
         }
-        let kept;
+        let aside;
         if let Some(body) = body {
-            kept = Body::new(body).map_err(|error| unreached(&error.to_string()))?;
-            config += &format!("data-binary = \"@{}\"\n", kept.0.join("body").display());
+            let failed = |error: std::io::Error| unreached(&error.to_string());
+            aside = Aside::new().map_err(failed)?;
+            config += &aside.body(body).map_err(failed)?;
         }
-        // The first argument keeps it from reading `~/.curlrc`. All others go over its input, because everybody on this computer can read
-        // the arguments of a program.
-        let child = Command::new("curl")
-            .args(["-q", "--config", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
-        let mut child =
-            child.map_err(|error| unreached(&format!("`curl` can't be started: {error}")))?;
-        let _ = child
-            .stdin
-            .take()
-            .expect("it was asked for")
-            .write_all(config.as_bytes());
-        let out = child.wait_with_output();
-        let mut out = out.map_err(|error| unreached(&error.to_string()))?;
-        if !out.status.success() {
-            let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(unreached(&why));
-        }
-        let end = out.stdout.iter().rposition(|it| *it == b'\n').unwrap_or(0);
-        let status = String::from_utf8_lossy(&out.stdout[end..]).trim().parse();
-        let status = status.map_err(|_| unreached("`curl` said something unknown"))?;
-        out.stdout.truncate(end);
+        let (status, body) = curl(&config, MOST).map_err(|broken| unreached(&broken.why))?;
         if status == 200 {
-            return Ok(out.stdout);
+            return Ok(body);
         }
-        let mut why = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let mut why = String::from_utf8_lossy(&body).trim().to_string();
         // A page of something else that is in front of it.
         if why.is_empty() || why.len() > 2000 || why.starts_with('<') {
             why = format!("{} answers with {status}", self.address);
@@ -361,47 +334,6 @@ fn late(said: &[u8]) -> String {
     }
 }
 
-/// `https`, or this very computer for tests.
-fn is_address(text: &str) -> std::result::Result<String, String> {
-    let text = text.trim_end_matches('/');
-    let plain = |c: char| c.is_ascii_alphanumeric() || ".:/-_[]".contains(c);
-    let host = |rest: &str| !rest.is_empty() && !rest.starts_with(['/', '-']);
-    let far = text.strip_prefix("https://").is_some_and(host);
-    let near = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
-    let near = near.iter().any(|it| {
-        let rest = text.strip_prefix(it);
-        rest.is_some_and(|it| it.is_empty() || it.starts_with([':', '/']))
-    });
-    if (far || near) && text.chars().all(plain) {
-        return Ok(text.into());
-    }
-    Err(format!(
-        "`server` is an address such as `https://releases.example.com`, not `{text}`"
-    ))
-}
-
-/// What goes to the server, as a file that only this user can read, for as long as it takes.
-struct Body(PathBuf);
-
-impl Body {
-    fn new(bytes: &[u8]) -> std::io::Result<Self> {
-        static COUNT: AtomicU64 = AtomicU64::new(0);
-        let count = COUNT.fetch_add(1, Ordering::Relaxed);
-        let folder = std::env::temp_dir().join(format!("drip-send-{}-{count}", process::id()));
-        // One that is there already isn't ours.
-        DirBuilder::new().mode(0o700).create(&folder)?;
-        let body = Body(folder);
-        fs::write(body.0.join("body"), bytes)?;
-        Ok(body)
-    }
-}
-
-impl Drop for Body {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 /// ``10% of the phones of `main`, 50% after 6h, 100% after 1d``
 pub fn shown_shares(shares: &drip_server::Shares, channels: &[String]) -> String {
     let channels: Vec<String> = channels.iter().map(|it| format!("`{it}`")).collect();
@@ -413,35 +345,4 @@ pub fn shown_shares(shares: &drip_server::Shares, channels: &[String]) -> String
     let then = shares.then.iter();
     let then = then.map(|it| format!(", {}% after {}", it.share, shown_span(it.wait)));
     now + &then.collect::<String>()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_https_goes_far() {
-        for good in [
-            "https://releases.example.com",
-            "https://example.com:8443/drip",
-            "http://127.0.0.1:8087",
-            "http://localhost",
-        ] {
-            assert_eq!(is_address(good).unwrap(), good);
-        }
-        assert_eq!(is_address("https://a.com/").unwrap(), "https://a.com");
-        for bad in [
-            "",
-            "releases.example.com",
-            "http://releases.example.com",
-            "http://127.0.0.1.example.com",
-            "http://localhost@a.com",
-            "https://",
-            "https://a.com\" --output x",
-            "https://a.com?x",
-            "file:///etc/passwd",
-        ] {
-            assert!(is_address(bad).is_err(), "{bad}");
-        }
-    }
 }

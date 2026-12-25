@@ -1,6 +1,7 @@
 //! The release server: keeps every release of every app, and gives phones what their channel has. `docs/server.md` says what it does, why,
 //! and who can do what. The signing keys never come here.
 
+pub mod curl;
 mod http;
 mod keeper;
 mod settings;
@@ -21,10 +22,9 @@ use drip_engine::release::{Key, MAX_FILE, Name};
 use drip_release::{MAX_SLIP, permission, signed_by, when};
 use http::{Answer, Connection, Head};
 use keeper::Done;
-use settings::random;
 
 pub use keeper::{Check, Keeper, PLAN, Part, Trouble};
-pub use settings::{Log, Logins, Settings, new};
+pub use settings::{Log, Logins, Settings, new, random};
 pub use state::{
     Book, Change, Channel, Entry, Going, Landed, MAIN, Shares, State, Step, hex, is_app,
     is_channel, shown_span, span, unhex,
