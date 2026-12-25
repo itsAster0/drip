@@ -171,6 +171,7 @@ A call pauses when it waits for something outside, such as `Http.get(url)`, `wai
 | Drawing: a `screen` or `view`, and what it calls | No | No |
 | `fresh for` and `keep for`, a `let` at the top of a file | No | No |
 | A function kept in a record, a list or a state | No | No |
+| A `worker fn`, which works something out on another thread | No, but its call does | No |
 
 ## Where a value lives
 
