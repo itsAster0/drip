@@ -537,14 +537,14 @@ impl Place<'_> {
         regs.iter().try_for_each(|&r| self.is(r, want))
     }
 
-    /// `r` has the type with this number.
-    /// What is added to a value of type t
+    /// What is added to a value of type `t`.
     fn number(&self, r: u8, t: u16) -> Rule {
         let is_number = matches!(self.m.types[usize::from(t)], Type::Int | Type::Num);
         need(is_number, NO_NUMBER)?;
         self.holds(r, t)
     }
 
+    /// `r` has the type with this number.
     fn holds(&self, r: u8, t: u16) -> Rule {
         self.is(r, self.m.types[usize::from(t)])
     }
