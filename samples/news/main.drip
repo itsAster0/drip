@@ -1,47 +1,73 @@
-// News: fetches stories over HTTPS, keeps an offline copy, supports pull to refresh, search, and clear errors.
+// News: fetches Hacker News front page over HTTPS, keeps an offline copy, supports pull to refresh, search, and clear errors.
 
 use http
 use json
 
-needs Http("news.example.com")
+needs Http("hn.algolia.com")
 
 type Story {
-  key id: text
-  title: text
-  summary: text
-  body: text
-  topic: text
-  published: text
+  key id: text as "objectID"
+  title: text? = nil
+  url: text? = nil
+  author: text? = nil
+  points: int? = nil
+  num_comments: int? = nil
+  created_at: text? = nil
+  story_text: text? = nil
   bookmarked: bool = false
   read: bool = false
 }
+
+type Feed { hits: [Story] = [] }
 
 saved source stories: [Story] = fetch_stories() fresh for 15m keep for 7d
 saved bookmarks_only = false
 
 fn fetch_stories() -> [Story]! {
-  let page = Http.get("/v1/stories.json") else fail
-  let decoded: [Story] = json.decode(page.body) else err {
+  let page = Http.get("/api/v1/search?tags=front_page&hitsPerPage=25") else fail
+  if page.status != 200 { fail("The news server returned {page.status}") }
+  let feed: Feed = json.decode(page.body) else err {
     fail(err, "Could not read the news feed")
   }
-  return decoded
+  return feed.hits
 }
 
-fn ascii_lower(s: text) -> text {
-  var out = ""
-  for code in s.codes() {
-    let ch = if code >= 65 && code <= 90 { character(code + 32) } else { character(code) }
-    out = "{out}{ch}"
-  }
-  return out
+fn story_title(story: Story) -> text {
+  let raw = (story.title ?? "").trim()
+  return if raw.len > 0 { raw } else { "(Untitled)" }
+}
+
+fn host_of(url: text?) -> text {
+  let raw = url else { return "news.ycombinator.com" }
+  let parts = raw.split("://")
+  let after = parts.get(1) ?? raw
+  let host = after.split("/").get(0) ?? "news.ycombinator.com"
+  return if host.len > 0 { host } else { "news.ycombinator.com" }
+}
+
+fn day_of(raw: text?) -> text {
+  let text_val = raw else { return "" }
+  let at = text_val.time() else { return "" }
+  return at.date(in: Clock.zone()).show()
+}
+
+fn meta_line(story: Story) -> text {
+  var parts: [text] = []
+  if let pts = story.points { parts.push("{pts.show()} pts") }
+  if let comments = story.num_comments { parts.push("{comments.show()} comments") }
+  if let who = story.author { parts.push("by {who}") }
+  let day = day_of(story.created_at)
+  if day.len > 0 { parts.push(day) }
+  return parts.join(" · ")
 }
 
 fn matches_query(story: Story, query: text) -> bool {
-  if query.len == 0 { return true }
-  let q = ascii_lower(query)
-  return ascii_lower(story.title).has(q) ||
-      ascii_lower(story.summary).has(q) ||
-      ascii_lower(story.topic).has(q)
+  let q = query.trim().lower()
+  if q.len == 0 { return true }
+  let title = story_title(story).lower()
+  let host = host_of(story.url).lower()
+  let author = (story.author ?? "").lower()
+  return title.has(q) || host.has(q) || author.has(q)
 }
 
 fn visible_stories(all: [Story], query: text, only_saved: bool) -> [Story] {
@@ -65,22 +91,15 @@ fn friendly_error(err: Error, has_offline: bool) -> text {
   }
 }
 
-fn toggle_bookmark(story: Story) {
-  story.bookmarked = !story.bookmarked
-}
-
-fn mark_read(story: Story) {
-  story.read = true
-}
+fn toggle_bookmark(story: Story) { story.bookmarked = !story.bookmarked }
+fn mark_read(story: Story) { story.read = true }
 
 behavior PullToRefresh(on_refresh: () -> nil) {
   let drag = drag(.Upright, rest: [0, 88])
   action("Pull to refresh") { on_refresh() }
   look { move_down: drag.y }
   on drag.end {
-    if drag.y >= 60 {
-      on_refresh()
-    }
+    if drag.y >= 60 { on_refresh() }
   }
 }
 
@@ -88,27 +107,26 @@ view ErrorBanner(err: Error, has_offline: bool) {
   card(.warning_card) {
     column(gap: .small) {
       text(friendly_error(err, has_offline), .warning_text)
-      row(gap: .small) {
-        button("Try again", .main) { stories.refresh() }
-      }
+      button("Try again", .main) { stories.refresh() }
     }
   }
 }
 
 view StoryRow(story: Story) {
+  let meta = meta_line(story)
+
   card {
     tap { go(StoryDetail(story)) }
     row(justify: .between, align: .center) {
-      badge(story.topic)
+      badge(host_of(story.url))
       row(gap: .small) {
         if story.read { text("Read", .muted) }
         if story.bookmarked { text("Saved", .accent) }
       }
     }
-    text(story.title, if story.read { .read_title } else { .story_title })
-    text(story.summary, .muted)
-    row(justify: .between, align: .center) {
-      text(story.published, .small_muted)
+    text(story_title(story), if story.read { .read_title } else { .story_title })
+    if meta.len > 0 { text(meta, .small_muted) }
+    row(justify: .end) {
       button(if story.bookmarked { "Unsave" } else { "Save" }, .quiet) {
         toggle_bookmark(story)
       }
@@ -118,20 +136,34 @@ view StoryRow(story: Story) {
 
 screen StoryDetail(story: Story) {
   on open { mark_read(story) }
+  let meta = meta_line(story)
+  let discuss = "https://news.ycombinator.com/item?id={story.id}"
 
-  column(pad: .large, gap: .medium, height: .fill, fill: .page) {
-    top_bar(story.topic) {
-      button("Back") { back() }
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    top_bar("Story") {
+      button("Back", .quiet) { back() }
       button(if story.bookmarked { "Saved" } else { "Save" }, .main) {
         toggle_bookmark(story)
       }
     }
     scroll {
       card {
-        text(story.title, .title)
-        text("Published {story.published}", .small_muted)
+        badge(host_of(story.url))
+        text(story_title(story), .title)
+        if meta.len > 0 { text(meta, .small_muted) }
         divider()
-        text(story.body, .body)
+        if let link = story.url {
+          text("Article link", .label)
+          text(link, .accent)
+        }
+        if let body = story.story_text {
+          if body.trim().len > 0 {
+            text("Post", .label)
+            text(body.trim(), .body)
+          }
+        }
+        text("Discussion", .label)
+        text(discuss, .small_muted)
       }
     }
   }
@@ -143,23 +175,16 @@ screen News() {
   let has_offline = all.len > 0
   let shown = visible_stories(all, query, bookmarks_only)
 
-  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
-    top_bar("News") {
-      button(if bookmarks_only { "All" } else { "Saved" }, .quiet) {
-        bookmarks_only = !bookmarks_only
-      }
-      button("Refresh", .main) { stories.refresh() }
+  column(pad: .medium, gap: .small, height: .fill, fill: .page) {
+    top_bar("News") { button("Refresh", .main) { stories.refresh() } }
+    input(value: query, hint: "Search headlines, sites, or authors") { v => query = v }
+    row(gap: .small) {
+      button("All", if !bookmarks_only { .main } else { .quiet }) { bookmarks_only = false }
+      button("Saved", if bookmarks_only { .main } else { .quiet }) { bookmarks_only = true }
     }
-    input(value: query, hint: "Search headlines or topics") { v => query = v }
-    if stories.loading && has_offline {
-      text("Refreshing feed...", .accent)
-    }
-    if let err = stories.error {
-      ErrorBanner(err, has_offline)
-    }
-    if let updated = stories.updated {
-      text("Updated {updated.show()}", .small_muted)
-    }
+    if let updated = stories.updated { text("Updated {updated.show()}", .small_muted) }
+    if stories.loading && has_offline { text("Refreshing feed...", .accent) }
+    if let err = stories.error { ErrorBanner(err, has_offline) }
     box(height: .fill) {
       PullToRefresh(() => { stories.refresh() })
       if stories.loading && !has_offline {
@@ -169,8 +194,8 @@ screen News() {
         }
       } else if shown.len == 0 {
         card {
-          if query.len > 0 {
-            text("No stories match \"{query}\".", .muted)
+          if query.trim().len > 0 {
+            text("No stories match \"{query.trim()}\".", .muted)
             button("Clear search", .quiet) { query = "" }
           } else if bookmarks_only {
             text("No saved stories yet.", .muted)
@@ -187,32 +212,18 @@ screen News() {
 
 theme Base {
   colors {
-    page: #F6F7F9
-    card: #FFFFFF
-    ink: #14171F
-    muted: #5C6470
-    accent: #1D4ED8
-    on_accent: #FFFFFF
-    warn_bg: #FEF3C7
-    warn_ink: #92400E
-    quiet_bg: #E8ECF4
+    page: #F6F7F9  card: #FFFFFF  ink: #14171F  muted: #5C6470
+    accent: #1D4ED8  on_accent: #FFFFFF  warn_bg: #FEF3C7  warn_ink: #92400E  quiet_bg: #E8ECF4
   }
   dark {
-    page: #0E1117
-    card: #181D27
-    ink: #F2F4F8
-    muted: #98A2B3
-    warn_bg: #3B270C
-    warn_ink: #FDE68A
-    quiet_bg: #232A38
+    page: #0E1117  card: #181D27  ink: #F2F4F8  muted: #98A2B3
+    accent: #60A5FA  on_accent: #0B1220  warn_bg: #3B270C  warn_ink: #FDE68A  quiet_bg: #232A38
   }
   space { small: 8  medium: 12  large: 16 }
   corners { card: 12 }
   fonts {
-    body: font("Sans", 16)
-    small: font("Sans", 13)
-    story_title: font("Sans", 17, bold: true)
-    title: font("Sans", 22, bold: true)
+    body: font("Sans", 15)  small: font("Sans", 13)  label: font("Sans", 14, bold: true)
+    story_title: font("Sans", 17, bold: true)  title: font("Sans", 21, bold: true)
   }
 }
 
@@ -221,6 +232,7 @@ look card.warning_card { fill: .warn_bg  corners: .card  pad: .medium  gap: .sma
 look text.title { font: .title  ink: .ink }
 look text.story_title { font: .story_title  ink: .ink }
 look text.read_title { font: .story_title  ink: .muted }
+look text.label { font: .label  ink: .ink }
 look text.body { font: .body  ink: .ink }
 look text.muted { font: .body  ink: .muted }
 look text.small_muted { font: .small  ink: .muted }
@@ -229,57 +241,55 @@ look text.warning_text { font: .body  ink: .warn_ink }
 look button.main { fill: .accent  ink: .on_accent  corners: 8 }
 look button.quiet { fill: .quiet_bg  ink: .ink  corners: 8 }
 
-fn main() {
+fn main() { open(News()) }
+
+let sample_json = "\{\"hits\":[\{\"objectID\":\"51025885\",\"title\":\"Shellvetica\",\"url\":\"https://eieio.games/shellvetica/\",\"author\":\"samwho\",\"points\":1348,\"num_comments\":165,\"created_at\":\"2026-12-23T17:13:48Z\"},\{\"objectID\":\"51029999\",\"title\":\"Ask HN: Best local tools?\",\"author\":\"ada\",\"story_text\":\"Share your favourite offline utilities.\"}]}"
+
+test "fetches HN feed, handles missing fields, searches, and shows detail" {
+  answer(Http.get, http.Page { status: 200, body: sample_json })
   open(News())
-}
+  check(shows("Shellvetica") && shows("Ask HN: Best local tools?"))
+  check(shows("eieio.games") && shows("1,348 pts"))
 
-let sample_json = "[\{\"id\":\"1\",\"title\":\"Solar Ferry Opens\",\"summary\":\"Clean crossing across the bay.\",\"body\":\"The new ferry runs every 20 minutes.\",\"topic\":\"Transport\",\"published\":\"2026-12-25\"},\{\"id\":\"2\",\"title\":\"Rain Expected Tonight\",\"summary\":\"Carry an umbrella after dusk.\",\"body\":\"Light rain will arrive around 19:00.\",\"topic\":\"Weather\",\"published\":\"2026-12-25\"}]"
-
-test "fetches, searches, and reads stories" {
-  answer(Http.get, http.Response { body: sample_json })
-  open(News())
-  check(shows("Solar Ferry Opens"))
-  check(shows("Rain Expected Tonight"))
-
-  write("ferry")
-  check(shows("Solar Ferry Opens"))
-  check(!shows("Rain Expected Tonight"))
+  write("  SHELLVETICA ")
+  check(shows("Shellvetica") && !shows("Ask HN"))
   write("")
 
-  press("Solar Ferry Opens")
-  check(shows("The new ferry runs every 20 minutes."))
+  press("Ask HN: Best local tools?")
+  check(shows("Share your favourite offline utilities."))
+  check(shows("news.ycombinator.com/item?id=51029999"))
   press("Back")
   check(shows("Read"))
 }
 
 test "keeps offline copy and shows offline banner when refresh fails" {
-  answer(Http.get, http.Response { body: sample_json })
+  answer(Http.get, http.Page { status: 200, body: sample_json })
   open(News())
-  check(shows("Solar Ferry Opens"))
-  press("Save", by: "Solar Ferry Opens")
+  press("Save", by: "Shellvetica")
 
   answer(Http.get, fail(.Offline))
   press("Refresh")
   check(shows("You are offline. Showing your saved offline copy."))
-  check(shows("Solar Ferry Opens"))
-  check(shows("Saved"))
+  check(shows("Shellvetica") && shows("Saved"))
 }
 
 test "shows timeout error when feed fails with no cached copy" {
   answer(Http.get, fail(.TimedOut))
   open(News())
-  check(shows("The server took too long to answer."))
-  check(shows("Try again"))
+  check(shows("The server took too long to answer.") && shows("Try again"))
 }
 
-test "saved offline copy survives restart while offline" {
+test "saved offline copy survives restart and handles narrow, wide, and large text" {
   earlier {
-    answer(Http.get, http.Response { body: sample_json })
+    answer(Http.get, http.Page { status: 200, body: sample_json })
     open(News())
   }
   answer(Http.get, fail(.Offline))
   Clock.move(20m)
+  resize(320)
+  Theme.use(Base.with(font_scale: 2.0))
   open(News())
-  check(shows("Solar Ferry Opens"))
-  check(shows("You are offline. Showing your saved offline copy."))
+  check(shows("Shellvetica") && shows("You are offline. Showing your saved offline copy."))
+  resize(600)
+  check(shows("Shellvetica"))
 }
