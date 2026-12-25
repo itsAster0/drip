@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::Instant;
 use std::{env, fs, process, thread};
 
+use super::state::State;
 use super::store::Releases;
 use super::*;
 use crate::saved::pretend::{Pretend, Rng};
@@ -1391,11 +1393,13 @@ fn measure() {
     let (mut releases, _) = start();
     let begun = Instant::now();
     download(&mut releases, &big).unwrap();
+    drop(releases);
     println!("taking 50 files of 20 KB: {:?}", begun.elapsed());
     let begun = Instant::now();
     let (mut releases, _) = start();
     println!("the first start with it: {:?}", begun.elapsed());
     releases.shown().unwrap();
+    drop(releases);
 
     let median = |mut run: Box<dyn FnMut() + '_>| {
         let mut times: Vec<_> = (0..300)
@@ -1472,4 +1476,140 @@ fn what_is_gone_leaves_when_no_release_here_has_it() {
     // The next one brings it back.
     download(&mut releases, &with(8, &["app.a"], &["app.b", "app.dark"])).unwrap();
     assert_eq!(releases.gone(), names(&[]));
+}
+
+#[test]
+fn two_processes_can_not_use_the_same_releases_folder() {
+    let folder = env::temp_dir().join(format!("drip-release-lock-{}", process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    let (releases, _) = Releases::start(&folder, sample(), SECOND.into(), verify()).unwrap();
+    let again = Releases::start(&folder, sample(), SECOND.into(), verify());
+    assert_eq!(again.err(), Some(Error::Disk(ErrorKind::WouldBlock)));
+    let child = process::Command::new(env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "release::tests::second_process_releases_helper",
+        ])
+        .env("DRIP_TEST_RELEASES_FOLDER", &folder)
+        .status()
+        .unwrap();
+    assert!(
+        child.success(),
+        "second process must be refused with WouldBlock"
+    );
+    drop(releases);
+    let (releases, _) = Releases::start(&folder, sample(), SECOND.into(), verify()).unwrap();
+    drop(releases);
+    let names: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert!(names.iter().all(|name| !name.contains("lock")), "{names:?}");
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+#[ignore = "child process helper for two_processes_can_not_use_the_same_releases_folder"]
+fn second_process_releases_helper() {
+    let folder = PathBuf::from(env::var_os("DRIP_TEST_RELEASES_FOLDER").unwrap());
+    let again = Releases::start(&folder, sample(), SECOND.into(), verify());
+    assert_eq!(again.err(), Some(Error::Disk(ErrorKind::WouldBlock)));
+}
+
+#[test]
+fn duplicate_enum_cases_and_malformed_state_are_refused() {
+    let mut list = sample();
+    list.types.insert(
+        "Dup".into(),
+        Shape::Enum(vec![("Same".into(), vec![]), ("Same".into(), vec![])]),
+    );
+    assert!(list.encode().is_err());
+
+    // `State::decode` must reject non-boolean `is_some` flags and an empty public key even with a valid SHA-256.
+    let state = State::new(key(0));
+    let mut bad_flag = state.encode();
+    let body_len = bad_flag.len() - 32;
+    // The four optional `Id`s sit right at the end of the body when `failed` is empty (4 * 41 bytes).
+    bad_flag[body_len - 4 * 41] = 2;
+    let sum = sha256(&bad_flag[..body_len]);
+    bad_flag[body_len..].copy_from_slice(&sum.0);
+    assert_eq!(State::decode(&bad_flag), None);
+
+    let mut empty_key = State::new(Key {
+        turn: 0,
+        public: vec![],
+    })
+    .encode();
+    let body_len = empty_key.len() - 32;
+    let sum = sha256(&empty_key[..body_len]);
+    empty_key[body_len..].copy_from_slice(&sum.0);
+    assert_eq!(State::decode(&empty_key), None);
+}
+
+#[test]
+fn hostile_signed_list_lying_lengths_and_keys() {
+    let verify = verify();
+    let first = key(0).public;
+    // Lying signature lengths in `open()`, including `u32::MAX` and `MAX_SIGNATURE + 1`.
+    for length in [u32::MAX, (MAX_SIGNATURE + 1) as u32, 10] {
+        let mut bytes = length.to_le_bytes().to_vec();
+        bytes.extend([0u8; 4]);
+        assert_eq!(
+            open(&bytes, &first, SECOND, &*verify),
+            Err(Error::Signature)
+        );
+    }
+    // Lying `u32::MAX` counts in every list of `List::decode` must fail cleanly without allocating.
+    let base = sample().encode().unwrap();
+    for at in 0..base.len().saturating_sub(4) {
+        let mut bad = base.clone();
+        bad[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let _ = List::decode(&bad);
+    }
+    // Truncated at every byte after valid signature prefix.
+    let good = signed(&release(4, &["a"]).list);
+    for cut in 0..good.len() {
+        assert_eq!(
+            open(&good[..cut], &first, SECOND, &*verify),
+            Err(Error::Signature)
+        );
+    }
+
+    // Wrong keys, illegal turn changes, wrong build, and old releases sent again.
+    let disk = Pretend::new(1);
+    let (mut releases, _) = start(&disk, sample());
+    let next = release(4, &["a"]);
+    assert_eq!(
+        releases.offer(&signed_by(b"stranger", &next.list)),
+        Err(Error::Signature)
+    );
+    // First key cannot bump `key.turn`.
+    let mut bump = next.clone();
+    bump.list.key = key(1);
+    assert_eq!(
+        releases.offer(&signed_by(&first, &bump.list)),
+        Err(Error::Key)
+    );
+    // Second key cannot sign a release with `turn <= current`.
+    assert_eq!(
+        releases.offer(&signed_by(SECOND, &next.list)),
+        Err(Error::Key)
+    );
+    // Wrong build short name.
+    let mut other_build = next.clone();
+    other_build.list.made_for = "0000000000000000".into();
+    assert_eq!(
+        releases.offer(&signed(&other_build.list)),
+        Err(Error::OtherBuild("0000000000000000".into()))
+    );
+    // Equal or older than the release inside the app.
+    let same_number = release(sample().number, &["a"]);
+    assert_eq!(
+        releases.offer(&signed(&same_number.list)),
+        Err(Error::Older {
+            offered: sample().number,
+            has: sample().number
+        })
+    );
 }

@@ -1,6 +1,6 @@
 //! The few things a store asks of a disk, so that tests can put a pretend one in its place.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
@@ -25,6 +25,8 @@ pub struct Folder {
     path: PathBuf,
     /// The folder is new, so its own name isn't safe yet.
     new: bool,
+    /// Held while a store uses the folder, so two processes can't damage the same files.
+    _lock: Option<File>,
 }
 
 impl Folder {
@@ -32,7 +34,34 @@ impl Folder {
         let new = !path.exists();
         fs::create_dir_all(path)?;
         let path = path.canonicalize()?;
-        Ok(Folder { path, new })
+        Ok(Folder {
+            path,
+            new,
+            _lock: None,
+        })
+    }
+
+    /// Takes an exclusive non-blocking lock on the folder itself, without adding a file to it.
+    pub fn locked(path: &Path) -> io::Result<Self> {
+        let mut folder = Self::new(path)?;
+        folder.lock()?;
+        Ok(folder)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn lock(&mut self) -> io::Result<()> {
+        let dir = File::open(&self.path)?;
+        dir.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => {
+                io::Error::new(ErrorKind::WouldBlock, "the folder is in use")
+            }
+            TryLockError::Error(error) => error,
+        })?;
+        self._lock = Some(dir);
+        Ok(())
     }
 }
 

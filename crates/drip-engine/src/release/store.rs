@@ -71,7 +71,13 @@ impl Releases {
         second: Vec<u8>,
         verify: Box<Verify>,
     ) -> Result<(Self, Option<Release>), Error> {
-        Self::start_on(Box::new(Folder::new(folder)?), inside, second, verify, true)
+        Self::start_on(
+            Box::new(Folder::locked(folder)?),
+            inside,
+            second,
+            verify,
+            true,
+        )
     }
 
     /// For work without a screen, which nobody sees. That says nothing about a release: a new one isn't tried here, and the start of a good
@@ -83,7 +89,7 @@ impl Releases {
         verify: Box<Verify>,
     ) -> Result<(Self, Option<Release>), Error> {
         Self::start_on(
-            Box::new(Folder::new(folder)?),
+            Box::new(Folder::locked(folder)?),
             inside,
             second,
             verify,
