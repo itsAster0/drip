@@ -70,6 +70,27 @@ pub(crate) const HABITS: [(&str, &str); 46] = [
 ];
 
 impl Checker<'_> {
+    /// `type Token = new private text`: wherever `Token` stands, it means a `private Token`, so that nobody has to say it each time.
+    fn made_from_private(&mut self) {
+        loop {
+            let before = self.private_new.len();
+            for (&id, of) in &mut self.inside {
+                *of = of.with(&mut |ty| match ty {
+                    Type::Named(id, _) if self.private_new.contains(id) => {
+                        Some(Type::private(ty.clone()))
+                    }
+                    _ => None,
+                });
+                if of.open().1 {
+                    self.private_new.insert(id);
+                }
+            }
+            if self.private_new.len() == before {
+                return;
+            }
+        }
+    }
+
     /// `type A = new B` and `type B = new A`: nobody could ever make one.
     fn made_from_itself(&mut self) {
         let needs = |id: Id| {
@@ -1273,7 +1294,11 @@ impl<'a> Checker<'a> {
                     );
                     return Type::Wrong;
                 }
-                Type::Named(id, of_types.into())
+                let named = Type::Named(id, of_types.into());
+                match self.private_new.contains(&id) {
+                    true => Type::private(named),
+                    false => named,
+                }
             }
         }
     }
@@ -1434,6 +1459,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.made_from_itself();
+        self.made_from_private();
         // Scopes first, because what is `in` one asks which others are around it.
         for id in 0..self.nodes.len() {
             if let Node::Scope(it) = self.nodes[id] {

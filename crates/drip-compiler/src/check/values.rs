@@ -634,6 +634,9 @@ impl<'a> Checker<'a> {
             Tree::Fail(why, message) => self.fail(why, message.as_deref(), span),
             Tree::Paren(of) => {
                 let value = self.infer(of, hint.as_ref());
+                if self.plain.contains(&(self.ctx.file, value.span)) {
+                    self.plain.insert((self.ctx.file, span));
+                }
                 Expr { span, ..value }
             }
         }

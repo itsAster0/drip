@@ -276,7 +276,7 @@ impl<'a> Checker<'a> {
                 };
                 let value = self.value(&arg.value, &of, Role::Input("", &shown));
                 let ty = Type::named(id, &[]);
-                let ty = if value.ty.open().1 && !of.open().1 {
+                let ty = if value.ty.open().1 || of.open().1 {
                     Type::private(ty)
                 } else {
                     ty
@@ -1532,6 +1532,14 @@ impl<'a> Checker<'a> {
             })
             .collect();
         if wrong.len() < 2 || wrong.len() != self.errors.len() - before {
+            return;
+        }
+        // Reordering values helps only when the inputs don't all want the same type.
+        let types: Vec<Type> = sig.inputs[skip..]
+            .iter()
+            .map(|input| self.known(&input.ty))
+            .collect();
+        if types.len() < 2 || types.iter().all(|ty| *ty == types[0]) {
             return;
         }
         let span = Span {

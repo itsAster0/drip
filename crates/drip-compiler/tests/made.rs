@@ -221,3 +221,45 @@ fn nothing_is_made_without_something_that_runs_it() {
     let errors = built.runs[0].func.as_ref().unwrap_err();
     assert_eq!(errors[0].message, "Nothing made `show` for this type");
 }
+
+/// What the plugin `asks` needs, and nothing else, whichever way its code came to be.
+#[test]
+fn what_was_made_reaches_only_the_hosts_of_its_plugin() {
+    let text = "use asks
+use asks.of(Mark) as marks
+type Mark { name: text }
+fn main() -> text {
+  let first = asks.load(Mark { name: \"a\" }) else err { return err.message }
+  let second = marks.load() else err { return err.message }
+  return \"{first}{second}\"
+}
+>>> asks plugin
+use http
+needs http.Http(\"b.com\")
+needs http.Http(\"a.com\")
+pub fn load<T>(of: T) -> text! made by loads
+fn loads(shape: Shape) -> text { \"let page = http.Http.get(\\\"https://a.com/\\\") else fail\\nreturn page.body\" }
+pub fn of(shape: Shape) -> text { \"pub fn load() -> text! \\{\\nlet page = http.Http.get(\\\"https://b.com/\\\") else fail\\nreturn page.body\\n}\" }
+>>> http plugin
+pub type Page { body: text }
+pub effect Http(host: text) { get(url: text) -> Page! }";
+    let checked = made(text);
+    let shown = show(text, &checked, &checked.errors);
+    let app = checked.app.as_ref().unwrap_or_else(|| panic!("{shown}"));
+    let main = app.decls.iter().position(|it| it.name == "main").unwrap();
+    let built = build(app, &[main]).unwrap_or_else(|all| panic!("{}", show(text, &checked, &all)));
+    let asks = built.asks();
+    assert_eq!(asks.len(), 2);
+    for ask in asks {
+        assert_eq!(
+            (&*ask.name, ask.hosts),
+            ("http.Http.get", vec!["a.com".into(), "b.com".into()])
+        );
+    }
+    // The engine looks at the name in the module.
+    let names = built.module.effects.iter().map(|it| &*it.name);
+    let names: Vec<&str> = names.filter(|it| it.starts_with("http.")).collect();
+    assert_eq!(names, ["http.Http.get a.com b.com"]);
+    let mut other = [drip_code::border::Value::Text("https://evil.com/".into())];
+    assert!(drip_code::needs::allow(names[0], &mut other).is_err());
+}

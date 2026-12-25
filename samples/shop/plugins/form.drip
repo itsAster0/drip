@@ -1,0 +1,807 @@
+/// A form for any record. `use form.of(Outing) as outing` gives
+///
+/// - `outing.Draft`, what was typed so far. Keep it in a `saved`, and it's still there after a restart
+/// - `outing.draft()` for a new one, and `outing.edit(old)` for one that begins with a record
+/// - the view `outing.Form(draft) { new => .. }` with every field and a button. Its block gets the record when all of it is right
+/// - the views `outing.Field(draft, .Place)` and `outing.Send(draft) { new => .. }`, for a form in an order of your own
+///
+/// A field that a form can't show, such as a list, and one that is the `key`, is an input of `draft`. What is `private` isn't in the draft but
+/// in `state secret = outing.secret()`, which all of these views then take as well, so it's gone with the screen.
+///
+/// The text of a rule stands at the first field that the rule names, once the user was there or pressed the button.
+
+/// Where the user was in a draft
+pub type Seen {
+  been: [text: bool] = [:]
+  first: text = ""
+  sent: bool = false
+}
+
+/// Writes the file for a record.
+pub fn of(shape: Shape) -> text! {
+  if let .Record(fields) = shape.kind {
+    let groups = all_groups(shape)
+    if groups[0].parts.count(part => part.kind.how != .Held) == 0 {
+      fail("a form can't show any field of `{shape.name}`")
+    }
+    var out = beginning(groups[0])
+    for group in groups {
+      out.push(if group.how == .Choice { chosen(group) } else { typed(group) })
+    }
+    return out.join("\n")
+  }
+  fail("only a record has a form")
+}
+
+// What is there in the app.
+
+fn go_on(seen: Seen, name: text) {
+  seen.been[name] = true
+  if seen.first == name { seen.first = "" }
+}
+fn begin(seen: Seen) {
+  seen.sent = true
+  seen.first = ""
+}
+fn is_done(seen: Seen) { seen.sent = false }
+// The first field with a mistake gets the focus. `found` is true after it.
+fn marked(seen: Seen, name: text, wrong: text?, found: bool) -> bool {
+  if found || wrong == nil { return found }
+  seen.first = name
+  return true
+}
+// What to say at a field, which is nothing before the user was there.
+fn said(seen: Seen, name: text, wrong: text?) -> text {
+  if seen.sent || seen.been[name] == true { wrong ?? "" } else { "" }
+}
+fn called(label: text, wrong: text) -> text { if wrong == "" { label } else { "{label}, {wrong}" } }
+fn named(label: text, own: text) -> text { if label == "" { own } else { label } }
+
+// After the button only the first mistake is read out, and not all of them at once.
+view message(seen: Seen, name: text, wrong: text) {
+  if wrong != "" {
+    box {
+      says(.None, wrong, live: !seen.sent || seen.first == name)
+      text(wrong, .bad)
+    }
+  }
+}
+view labelled(seen: Seen, name: text, label: text, wrong: text, body: view) {
+  column(gap: .small, width: .fill) {
+    text(label, .small)
+    body()
+    message(seen, name, wrong)
+  }
+}
+view typing(
+  seen: Seen
+  name: text
+  label: text
+  wrong: text
+  value: private text
+  how: Typing
+  secret: bool = false
+  set: (text) -> nil
+) {
+  labelled(seen, name, label, wrong) {
+    input(
+      value: value
+      keyboard: how.keyboard
+      hint: how.hint
+      secret: secret
+      purpose: how.purpose
+      most: how.most
+      about: called(label, wrong)
+      autofocus: seen.first == name
+      leave: () => go_on(seen, name)
+    ) { new => set(new) }
+  }
+}
+/// How a text is typed: which keyboard, and what `input` can have besides
+pub type Typing { keyboard: Keyboard = .Text, hint: text = "", purpose: Purpose = .Any, most: int = 0 }
+
+fn for_number(how: Typing) -> Typing {
+  if how.keyboard == .Text { Typing { ..how, keyboard: .Number } } else { how }
+}
+fn some(chosen: text) -> text? { if chosen == "" { nil } else { chosen } }
+view removing(name: text, run: () -> nil) { button(tr("Remove"), about: tr("Remove {name}")) { run() } }
+// The day and the time of the day.
+view pick_moment(value: time?, about: text, set: (time) -> nil) {
+  let zone = Clock.zone()
+  let day = if let at = value { at.date(in: zone) } else { nil }
+  row(gap: .small) {
+    pick_date(day, about: about) { new =>
+      set((value ?? Clock.now()).with(new, in: zone))
+    }
+    pick_time(value, about: about) { new => set(new) }
+  }
+}
+
+fn missing() -> text { tr("This is missing", about: "At an empty field of a form") }
+fn whole(typed: text) -> int! {
+  let all = plain(typed)
+  if all == "" { fail(missing()) }
+  let it = all.int() else { fail(no_int()) }
+  return it
+}
+fn number(typed: text) -> num! {
+  let all = plain(typed)
+  if all == "" { fail(missing()) }
+  let it = all.num() else { fail(no_num()) }
+  return it
+}
+fn no_int() -> text { tr("Write a whole number, such as {12.show()}") }
+fn no_num() -> text { tr("Write a number, such as {1.5.show()}") }
+// A draft keeps a number with a point, and only its field shows it as the language writes it. So it stays right in another language. Twice is
+// the same text again: a point that is typed where the language has a comma becomes a comma here, which no number has.
+fn swapped(typed: text) -> text {
+  let sign = sign()
+  return if sign == "." { typed }
+    else { typed.split(".").join("\n").split(sign).join(".").split("\n").join(sign) }
+}
+fn sign() -> text {
+  let point = 1.5.show()
+  return point.slice(1, point.len - 1)
+}
+// In the way that `"..".num()` reads.
+fn plain(typed: text) -> text {
+  var out = typed
+  for one in signs() { out = out.split(one[0]).join(one[1]) }
+  return out
+}
+// What to put for a sign
+fn signs() -> [[text]] {
+  var all = [[" ", ""], ["\u{a0}", ""], ["\u{2212}", "-"]]
+  for digit in 0..10 { all.push([digit.show(), "{digit}"]) }
+  return all
+}
+// The same for what is private, because what comes out is private as well.
+fn hidden_whole(typed: private text) -> private int! {
+  let all = hidden_plain(typed)
+  if all == "" { fail(missing()) }
+  let it = all.int() else { fail(no_int()) }
+  return it
+}
+fn hidden_number(typed: private text) -> private num! {
+  let all = hidden_plain(typed)
+  if all == "" { fail(missing()) }
+  let it = all.num() else { fail(no_num()) }
+  return it
+}
+fn hidden_swapped(typed: private text) -> private text {
+  let sign = sign()
+  return if sign == "." { typed }
+    else { typed.split(".").join("\n").split(sign).join(".").split("\n").join(sign) }
+}
+fn hidden_plain(typed: private text) -> private text {
+  var out = typed
+  for one in signs() { out = out.split(one[0]).join(one[1]) }
+  return out
+}
+// Keyboards leave a space after a word that they offer.
+fn trimmed(typed: text) -> text {
+  var from = 0
+  var to = typed.len
+  while from < to && typed.slice(from, from + 1) == " " { from += 1 }
+  while to > from && typed.slice(to - 1, to) == " " { to -= 1 }
+  return typed.slice(from, to)
+}
+
+// What is written in the build.
+
+// What a field is typed or chosen with. `Held` is one that a form can't show, so the draft only keeps it.
+enum How { Words, Whole, Number, Yes, Day, Moment, Pick, Choice, Inside, Held }
+type Kind {
+  how: How
+  /// The type without a `?`, a `private` or its own name
+  type: text
+  new: text = ""
+  maybe: bool = false
+  secret: bool = false
+  /// The names of the cases of an `enum`
+  cases: [text] = []
+}
+type Part {
+  name: text
+  /// The end of the names of its functions
+  id: text
+  type: text
+  /// What it's called for people
+  words: text
+  kind: Kind
+  /// What gives its default
+  otherwise: text?
+  /// The group of what is inside it
+  group: text = ""
+  /// Whether it's private, or something inside it
+  secret: bool = false
+  /// The values of a case
+  inside: [Part] = []
+}
+/// A record, an `enum` with values, or one case of it. Each has a type for its draft.
+type Group {
+  /// What its type is called: `Draft`, and `AppStayDraft` for one inside
+  id: text
+  type: text
+  how: How
+  parts: [Part]
+  /// How one is made: `app.Outing`, or `.Hotel` for a case
+  make: text
+  rules: [ShapeRule] = []
+  secret: bool = false
+}
+
+fn kind_of(shape: Shape, type: text, around: [text]) -> Kind {
+  var it = type
+  var new = ""
+  var maybe = false
+  var secret = false
+  while true {
+    match shape.types[it] ?? .Other {
+      .Maybe(of) => {
+        maybe = true
+        it = of
+        continue
+      }
+      .Private(of) => {
+        secret = true
+        it = of
+        continue
+      }
+      .New(of) if new == "" => {
+        new = it
+        it = of
+        continue
+      }
+      _ => { break }
+    }
+  }
+  var how = match shape.types[it] ?? .Other {
+    .Text => How.Words
+    .Int => How.Whole
+    .Num => How.Number
+    .Bool => How.Yes
+    .Date => How.Day
+    .Time => How.Moment
+    .Record(fields) => if around.has(it) || !all_shown(shape, fields, [it].joined(around)) { How.Held }
+      else { How.Inside }
+    .Enum(cases) => enum_how(shape, it, cases, around)
+    _ => How.Held
+  }
+  let is_typed = how == .Words || how == .Whole || how == .Number
+  if secret && !is_typed { how = .Held }
+  if maybe && (how == .Yes || how == .Inside || how == .Choice) { how = .Held }
+  return Kind { how, type: it, new, maybe, secret, cases: cases_of(shape, it).map(one => one.name) }
+}
+fn joined(some: [text], others: [text]) -> [text] {
+  var all = some
+  for one in others { all.push(one) }
+  return all
+}
+fn enum_how(shape: Shape, type: text, cases: [ShapeCase], around: [text]) -> How {
+  if cases.count(one => one.values.len > 0) == 0 { return .Pick }
+  if around.has(type) { return .Held }
+  for one in cases {
+    for value in one.values {
+      if kind_of(shape, value.type, [type].joined(around)).how == .Held { return .Held }
+    }
+  }
+  return .Choice
+}
+// Whether a form can make one of these. What it can't show has to have a default then.
+fn all_shown(shape: Shape, fields: [ShapeField], around: [text]) -> bool {
+  for field in fields {
+    let is_held = field.key || kind_of(shape, field.type, around).how == .Held
+    if is_held && field.default == nil { return false }
+  }
+  return true
+}
+
+fn all_groups(shape: Shape) -> [Group] {
+  var groups = [record_group(shape, shape.name, "Draft")]
+  var at = 0
+  while at < groups.len {
+    let group = groups[at]
+    at += 1
+    for part in group.parts {
+      if part.group == "" || groups.count(it => it.id == part.group) > 0 { continue }
+      if group.how == .Choice {
+        let one = case_group(shape, group, part)
+        part.inside = one.parts
+        groups.push(one)
+      } else if part.kind.how == .Inside {
+        groups.push(record_group(shape, part.kind.type, part.group))
+      } else {
+        groups.push(enum_group(shape, part.kind.type, part.group))
+      }
+    }
+  }
+  // What holds something private is known only when all are there. One inside another one inside another needs a round for each.
+  for _ in groups {
+    for group in groups {
+      for part in group.parts { part.secret = part.kind.secret || is_secret(groups, part.group) }
+      group.secret = group.parts.count(part => part.secret) > 0
+    }
+  }
+  return groups
+}
+fn is_secret(groups: [Group], id: text) -> bool {
+  let group = groups.find(it => it.id == id) else { return false }
+  return group.secret
+}
+fn record_group(shape: Shape, type: text, id: text) -> Group {
+  var parts: [Part] = []
+  if let .Record(fields) = shape.types[type] ?? .Other {
+    for field in fields {
+      let kind = kind_of(shape, field.type, [type])
+      if field.key { kind.how = .Held }
+      let otherwise = if field.default == nil { nil } else { field.otherwise ?? "nil" }
+      parts.push(
+        Part {
+          name: field.name,
+          id: "{snake(id)}_{field.name}",
+          type: field.type,
+          words: words_of(field.name),
+          kind,
+          otherwise,
+          group: id_of(kind)
+        }
+      )
+    }
+  }
+  return Group { id, type, how: .Inside, parts, make: type, rules: shape.rules[type] ?? [] }
+}
+fn id_of(kind: Kind) -> text {
+  if kind.how == .Inside || kind.how == .Choice { "{clean(kind.type)}Draft" } else { "" }
+}
+fn enum_group(shape: Shape, type: text, id: text) -> Group {
+  var parts: [Part] = []
+  for one in cases_of(shape, type) {
+    parts.push(
+      Part {
+        name: one.name
+        id: "{snake(id)}_{snake(one.name)}"
+        type: ""
+        words: words_of(snake(one.name))
+        kind: Kind { how: .Inside, type }
+        otherwise: nil
+        group: if one.values.len > 0 { "{id}{one.name}" } else { "" }
+      }
+    )
+  }
+  return Group { id, type, how: .Choice, parts, make: "" }
+}
+fn case_group(shape: Shape, of: Group, case: Part) -> Group {
+  var parts: [Part] = []
+  for one in cases_of(shape, of.type) {
+    if one.name != case.name { continue }
+    for value, i in one.values {
+      let kind = kind_of(shape, value.type, [of.type])
+      let name = if value.name == "" { "value_{i + 1}" } else { value.name }
+      let words = if value.name == "" { case.words } else { words_of(value.name) }
+      parts.push(Part {
+        name,
+        id: "{snake(case.group)}_{name}",
+        type: value.type,
+        words,
+        kind,
+        otherwise: nil,
+        group: id_of(kind)
+      })
+    }
+  }
+  return Group { id: case.group, type: of.type, how: .Inside, parts, make: ".{case.name}" }
+}
+fn cases_of(shape: Shape, type: text) -> [ShapeCase] {
+  if let .Enum(cases) = shape.types[type] ?? .Other { cases } else { [] }
+}
+
+// `app.Stay` is `AppStay`, and `[app.Stay]` can't come here.
+fn clean(type: text) -> text {
+  var out = ""
+  var first = true
+  for code in type.codes() {
+    let small = code >= 97 && code <= 122
+    let letter = small || code >= 65 && code <= 90 || code >= 48 && code <= 57
+    if letter { out = "{out}{character(if first && small { code - 32 } else { code })}" }
+    first = !letter
+  }
+  return out
+}
+// `AtRisk` is `at_risk`.
+fn snake(name: text) -> text {
+  var out = ""
+  for code, i in name.codes() {
+    let large = code >= 65 && code <= 90
+    if large && i > 0 { out = "{out}_" }
+    out = "{out}{character(if large { code + 32 } else { code })}"
+  }
+  return out
+}
+// `first_name` is `First name`.
+fn words_of(name: text) -> text {
+  let all = name.split("_").join(" ")
+  let first = all.codes()[0]
+  return if first >= 97 && first <= 122 { "{character(first - 32)}{all.slice(1, all.len)}" } else { all }
+}
+
+// The inputs that nearly every function takes.
+fn takes(group: Group) -> text {
+  if group.secret { "draft: {group.id}, secret: {group.id}Secret" } else { "draft: {group.id}" }
+}
+fn passes(group: Group) -> text { if group.secret { "draft, secret" } else { "draft" } }
+// The same for what is inside.
+fn inside(part: Part) -> text {
+  if part.secret { "draft.{field(part)}, secret.{field(part)}" } else { "draft.{field(part)}" }
+}
+fn field(part: Part) -> text { if part.type == "" { "in_{snake(part.name)}" } else { part.name } }
+fn shown(group: Group) -> [Part] { group.parts.filter(part => part.kind.how != .Held) }
+// Where the draft of a field is.
+fn place(part: Part) -> text { if part.kind.secret { "secret.{field(part)}" } else { "draft.{field(part)}" } }
+
+// The type of a field in the draft.
+fn typed_as(part: Part) -> text {
+  return match part.kind.how {
+    .Words => "text"
+    .Whole => "text"
+    .Number => "text"
+    .Yes => "bool"
+    .Day => "date?"
+    .Moment => "time?"
+    .Pick => "{part.kind.type}?"
+    .Inside => part.group
+    .Choice => part.group
+    .Held => part.type
+  }
+}
+fn empty(part: Part) -> text {
+  return match part.kind.how {
+    .Words => "\"\""
+    .Whole => "\"\""
+    .Number => "\"\""
+    .Yes => "false"
+    .Inside => "new_{snake(part.group)}()"
+    .Choice => "new_{snake(part.group)}()"
+    _ => "nil"
+  }
+}
+
+// The types of a draft and of what is private in it.
+fn types(group: Group) -> [text] {
+  let is_whole = group.id == "Draft"
+  var lines = ["{if is_whole { "/// What was typed so far\n" } else { "" }}pub type {group.id} \{"]
+  if group.how == .Choice { lines.push("  chosen: text") }
+  for part in group.parts {
+    if part.type == "" && part.group == "" || part.kind.secret { continue }
+    lines.push("  {field(part)}: {typed_as(part)}")
+  }
+  lines.push("  form_state: Seen\n}")
+  if group.secret {
+    lines.push(
+      "{if is_whole { "/// What was typed into the fields that are private\n" } else { "" }}pub type {group.id}Secret \{"
+    )
+    for part in group.parts {
+      if part.kind.secret {
+        lines.push("  {part.name}: private text")
+      } else if part.secret {
+        lines.push("  {field(part)}: {part.group}Secret")
+      }
+    }
+    lines.push("}")
+  }
+  return lines
+}
+// Makes a draft, with one text for each field.
+fn draft_of(group: Group, value: (Part) -> text, chosen: text = "") -> text {
+  var all: [text] = []
+  if group.how == .Choice { all.push("chosen: {chosen}") }
+  for part in group.parts {
+    if part.type == "" && part.group == "" || part.kind.secret { continue }
+    all.push("{field(part)}: {value(part)}")
+  }
+  all.push("form_state: Seen \{ }")
+  return "{group.id} \{ {all.join(", ")} }"
+}
+// Nothing private is taken from a record, because it would be on the screen for whoever holds the phone.
+fn new_secret(group: Group) -> [text] {
+  if !group.secret { return [] }
+  let all = group.parts
+    .filter(part => part.secret)
+    .map(
+      part => if part.kind.secret { "{part.name}: \"\"" }
+        else { "{field(part)}: secret_{snake(part.group)}()" }
+    )
+  return ["fn secret_{snake(group.id)}() -> {group.id}Secret \{ {group.id}Secret \{ {all.join(", ")} } }"]
+}
+
+// What only the outer record has.
+fn beginning(group: Group) -> [text] {
+  let given = group.parts
+    .filter(part => part.kind.how == .Held)
+    .map(part => {
+      let default = if let it = part.otherwise { " = {it}" } else { "" }
+      return "{part.name}: {part.type}{default}"
+    })
+  let new = draft_of(group, part => if part.kind.how == .Held { part.name } else { first(part) })
+  let names = shown(group).map(part => "{case_name(part.name)}")
+  let how = "label: text = \"\", how: Typing = Typing \{ }"
+  var lines = [
+    "/// An empty draft, with the defaults of the fields"
+    "pub fn draft({given.join(", ")}) -> Draft \{ {new} }"
+    "/// A draft that begins with this record"
+    "pub fn edit(from: {group.type}) -> Draft \{ put_draft({group.parts.filter(is_open).map(part => "from.{part.name}").join(", ")}) }"
+    "/// The fields that can be shown"
+    "pub enum Name \{ {names.join(", ")} }"
+    "/// One field, with its message. Without a `label` it's called as in the type. `how` says which keyboard it gets."
+    "pub view Field({takes(group)}, of: Name, {how}) \{"
+    "  match of \{"
+  ]
+  for part in shown(group) {
+    lines.push("    .{case_name(part.name)} => field_{part.id}({passes(group)}, label, how)")
+  }
+  lines.push("  }\n}")
+  lines.push(
+    [
+      "/// Hands the record to its block when all of it is right. Otherwise each field says what is wrong with it."
+      "pub view Send({takes(group)}, label: text = tr(\"Save\"), disabled: bool = false, set: ({group.type}) -> nil) \{"
+      "  button(label, .main, disabled: disabled) \{"
+      "    send_draft({passes(group)}, false)"
+      "    let new = read_draft({passes(group)}) else \{ return }"
+      "    is_done(draft.form_state)"
+      "    set(new)"
+      "  }"
+      "}"
+      "/// Every field in its order, and the button"
+      "pub view Form({takes(group)}, send: text = tr(\"Save\"), set: ({group.type}) -> nil) \{"
+      "  column(gap: .large, width: .fill) \{"
+      "    fields_draft({passes(group)})"
+      "    Send({passes(group)}, send) \{ new => set(new) }"
+      "  }"
+      "}"
+    ].join("\n")
+  )
+  if group.secret {
+    lines.push("/// The empty private fields. Keep them in a `state`, so that they are gone with the screen.")
+    lines.push("pub fn secret() -> DraftSecret \{ secret_draft() }")
+  }
+  return lines
+}
+fn is_open(part: Part) -> bool { !part.kind.secret }
+fn case_name(name: text) -> text {
+  return name.split("_").map(word => if word == "" { "" } else { words_of(word) }).join("")
+}
+// What a field begins with.
+fn first(part: Part) -> text {
+  if let it = part.otherwise { if part.kind.how == .Held { it } else { put(part, it) } } else { empty(part) }
+}
+// The draft of a value.
+fn put(part: Part, value: text) -> text {
+  return if part.kind.how == .Held { value } else { "put_{part.id}({value})" }
+}
+
+// The functions and views for a record or a case.
+fn typed(group: Group) -> text {
+  let id = group.id
+  let open = group.parts.filter(is_open)
+  let given = open.map(part => "{part.name}: {part.type}").join(", ")
+  var lines = types(group)
+  if id != "Draft" { lines.push("fn new_{snake(id)}() -> {id} \{ {draft_of(group, first)} }") }
+  if id != "Draft" && group.make.slice(0, 1) != "." {
+    lines.push(
+      "fn edit_{snake(id)}(from: {group.type}) -> {id} \{ put_{snake(id)}({open.map(part => "from.{part.name}").join(", ")}) }"
+    )
+  }
+  lines.push("fn put_{snake(id)}({given}) -> {id} \{ {draft_of(group, part => put(part, part.name))} }")
+  for line in new_secret(group) { lines.push(line) }
+
+  let takes = takes(group)
+  let passes = passes(group)
+  for part in group.parts {
+    if part.kind.how != .Held && !part.kind.secret { lines.push(putting(part)) }
+    lines.push("fn read_{part.id}({takes}) -> {part.type}! \{\n{reading(part)}\n}")
+  }
+  for rule, i in group.rules {
+    lines.push("fn rule_{snake(id)}_{i}({takes}) -> text? \{")
+    for name in rule.fields {
+      lines.push("  let the_{name} = read_{snake(id)}_{name}({passes}) else \{ return nil }")
+    }
+    lines.push("  return {rule.broken}({rule.fields.map(name => "the_{name}").join(", ")})\n}")
+  }
+  for part in shown(group) { lines.push(wrong(group, part)) }
+
+  lines.push("fn read_{snake(id)}({takes}) -> {group.type}! \{")
+  for part in group.parts { lines.push("  let the_{part.name} = read_{part.id}({passes}) else fail") }
+  let is_case = group.make.slice(0, 1) == "."
+  let made = if is_case {
+    "{group.make}({group.parts.map(part => "the_{part.name}").join(", ")})"
+  } else {
+    "{group.make} \{ {group.parts.map(part => "{part.name}: the_{part.name}").join(", ")} }"
+  }
+  let ruled = group.rules.len > 0
+  lines.push(if ruled { "  let all = {made} else fail\n  return all\n}" } else { "  return {made}\n}" })
+
+  lines.push(
+    "fn send_{snake(id)}({takes}, before: bool) -> bool \{\n  begin(draft.form_state)\n  var found = before"
+  )
+  for part in shown(group) {
+    lines.push("  found = marked(draft.form_state, \"{part.name}\", wrong_{part.id}({passes}), found)")
+    if part.group != "" { lines.push("  found = send_{snake(part.group)}({inside(part)}, found)") }
+  }
+  lines.push("  return found\n}")
+
+  lines.push("view fields_{snake(id)}({takes}) \{")
+  for part in shown(group) { lines.push("  field_{part.id}({passes}, \"\", Typing \{ })") }
+  lines.push("}")
+  for part in shown(group) { lines.push(field_view(group, part)) }
+  return lines.join("\n")
+}
+
+// What the draft of a field is when it has this value.
+fn putting(part: Part) -> text {
+  let how = part.kind.how
+  let raw = if part.kind.new == "" { "it" } else { "it.raw" }
+  let value = match how {
+    .Whole => "\"\{{raw}}\""
+    .Number => "\"\{{raw}}\""
+    .Inside => ""
+    .Choice => "put_{snake(part.group)}(it)"
+    _ => raw
+  }
+  let head = "fn put_{part.id}(it: {part.type}) -> {typed_as(part)} \{"
+  if how == .Inside { return "{head} edit_{snake(part.group)}(it) }" }
+  if !part.kind.maybe { return "{head} {value} }" }
+  if part.kind.new == "" && how != .Whole && how != .Number { return "{head} it ?? {empty(part)} }" }
+  return "fn put_{part.id}(from: {part.type}) -> {typed_as(part)} \{ if let it = from \{ {value} } else \{ {empty(part)} } }"
+}
+
+// The body that gives the value of a field, or says what is wrong with it.
+fn reading(part: Part) -> text {
+  let at = place(part)
+  let kind = part.kind
+  let made = if kind.new == "" { "it" } else { "{kind.new}(it)" }
+  let hidden = if kind.secret { "hidden_" } else { "" }
+  let empty_is_nil = if kind.maybe { "  if {at} == \"\" \{ return nil }\n" } else { "" }
+  return match kind.how {
+    .Words => "{empty_is_nil}  let it = {if kind.secret { at } else { "trimmed({at})" }}\n  return {made}"
+    .Whole => "{empty_is_nil}  let it = {hidden}whole({at}) else fail\n  return {made}"
+    .Number => "{empty_is_nil}  let it = {hidden}number({at}) else fail\n  return {made}"
+    .Inside => "  let it = read_{snake(part.group)}({inside(part)}) else fail\n  return it"
+    .Choice => "  let it = read_{snake(part.group)}({inside(part)}) else fail\n  return it"
+    .Yes => "  let it = {at}\n  return {made}"
+    .Held => "  return {at}"
+    _ => if kind.maybe && kind.new == "" {
+      "  return {at}"
+    } else {
+      "  let it = {at} else \{ {if kind.maybe { "return nil" } else { "fail(missing())" }} }\n  return {made}"
+    }
+  }
+}
+
+// What to say at a field: that it's no such value, or the first broken rule that begins with it.
+fn wrong(group: Group, part: Part) -> text {
+  let passes = passes(group)
+  var lines = ["fn wrong_{part.id}({takes(group)}) -> text? \{"]
+  match part.kind.how {
+    // The fields inside say it themselves.
+    .Inside => { }
+    .Choice => lines.push("  if draft.{part.name}.chosen == \"\" \{ return missing() }")
+    _ => lines.push("  read_{part.id}({passes}) else err \{ return err.message }")
+  }
+  for rule, i in group.rules {
+    if rule.fields[0] != part.name { continue }
+    lines.push("  if let why = rule_{snake(group.id)}_{i}({passes}) \{ return why }")
+  }
+  lines.push("  return nil\n}")
+  return lines.join("\n")
+}
+
+fn field_view(group: Group, part: Part) -> text {
+  let kind = part.kind
+  let at = place(part)
+  let state = "draft.form_state, \"{part.name}\""
+  let lines = [
+    "view field_{part.id}({takes(group)}, label: text, how: Typing) \{"
+    "  let name = named(label, {to_translate(part.words, "The name of a field")})"
+    "  let wrong = said({state}, wrong_{part.id}({passes(group)}))"
+    showing(part, at, state)
+    "}"
+  ]
+  return if kind.how == .Pick { "{lines.join("\n")}\n{naming(part)}" } else { lines.join("\n") }
+}
+fn showing(part: Part, at: text, state: text) -> text {
+  let kind = part.kind
+  let set = "\{ new =>\n      {at} = new\n      go_on({state})\n    }"
+  let removing = if kind.maybe { "\n    if {at} != nil \{ removing(name) \{ {at} = nil } }" } else { "" }
+  let around = "  labelled({state}, name, wrong) \{\n    "
+  let end = " {set}{removing}\n  }"
+  let keys = if kind.how == .Words { "how" } else { "for_number(how)" }
+  let is_secret = if kind.secret { ", secret: true" } else { "" }
+  return match kind.how {
+    .Yes => "  column(gap: .small, width: .fill) \{\n    toggle({at}, name) {set}\n    message({state}, wrong)\n  }"
+    .Day => "{around}pick_date({at}, about: called(name, wrong)){end}"
+    .Moment => "{around}pick_moment({at}, called(name, wrong)){end}"
+    .Pick => "{around}select({at}, [{options(kind)}], name_{part.id}, about: called(name, wrong)){end}"
+    .Inside => [
+      "  column(gap: .medium, width: .fill) \{"
+      "    text(name, .title)"
+      "    message({state}, wrong)"
+      "    fields_{snake(part.group)}({inside(part)})"
+      "  }"
+    ].join("\n")
+    .Choice => "  choosing_{snake(part.group)}({inside(part)}, {state}, name, wrong)"
+    .Number => "  typing({state}, name, wrong, {if kind.secret { "hidden_" } else { "" }}swapped({at}), {keys}{is_secret}) \{ new => {at} = swapped(new) }"
+    _ => "  typing({state}, name, wrong, {at}, {keys}{is_secret}) \{ new => {at} = new }"
+  }
+}
+fn options(kind: Kind) -> text { kind.cases.map(one => "{kind.type}.{one}").join(", ") }
+fn naming(part: Part) -> text {
+  let lines = part.kind.cases.map(
+    one => "    .{one} => {to_translate(words_of(snake(one)), "A choice in a form")}"
+  )
+  return "fn name_{part.id}(it: {part.kind.type}) -> text \{\n  return match it \{\n{lines.join("\n")}\n  }\n}"
+}
+// The app's translators get it with the other texts.
+fn to_translate(words: text, about: text) -> text { "tr(\"{words}\", about: \"{about}\")" }
+
+// The functions and views for an `enum` with values. What was typed into one case stays when another one is chosen, but only the chosen one counts.
+fn chosen(group: Group) -> text {
+  let id = group.id
+  let takes = takes(group)
+  let passes = passes(group)
+  let filled = group.parts.filter(part => part.group != "")
+  var lines = types(group)
+  lines.push("fn new_{snake(id)}() -> {id} \{ {draft_of(group, empty, chosen: "\"\"")} }")
+  for line in new_secret(group) { lines.push(line) }
+
+  lines.push("fn put_{snake(id)}(it: {group.type}) -> {id} \{\n  return match it \{")
+  for part in group.parts {
+    let names = part.inside.map(one => if one.kind.secret { "_" } else { "the_{one.name}" })
+    let given = part.inside.filter(is_open).map(one => "the_{one.name}")
+    let values = if names.len == 0 { "" } else { "({names.join(", ")})" }
+    let draft = draft_of(
+      group
+      one => if one.name == part.name { "put_{snake(one.group)}({given.join(", ")})" } else { empty(one) }
+      chosen: "\"{part.name}\""
+    )
+    lines.push("    .{part.name}{values} => {draft}")
+  }
+  lines.push("  }\n}")
+
+  lines.push("fn read_{snake(id)}({takes}) -> {group.type}! \{")
+  for part in group.parts {
+    let gives = if part.group == "" {
+      "return .{part.name}"
+    } else {
+      "\n    let it = read_{snake(part.group)}({inside(part)}) else fail\n    return it\n "
+    }
+    lines.push("  if draft.chosen == \"{part.name}\" \{ {gives} }")
+  }
+  lines.push("  fail(missing())\n}")
+
+  lines.push("fn send_{snake(id)}({takes}, before: bool) -> bool \{")
+  for part in filled {
+    lines.push(
+      "  if draft.chosen == \"{part.name}\" \{ return send_{snake(part.group)}({inside(part)}, before) }"
+    )
+  }
+  lines.push("  return before\n}")
+
+  lines.push("fn name_{snake(id)}(it: text) -> text \{")
+  for part in group.parts {
+    lines.push("  if it == \"{part.name}\" \{ return {to_translate(part.words, "A choice in a form")} }")
+  }
+  lines.push("  return it\n}")
+
+  let names = group.parts.map(part => "\"{part.name}\"").join(", ")
+  lines.push("view choosing_{snake(id)}({takes}, seen: Seen, at: text, name: text, wrong: text) \{")
+  lines.push("  column(gap: .medium, width: .fill) \{\n    labelled(seen, at, name, wrong) \{")
+  lines.push(
+    "      select(some(draft.chosen), [{names}], name_{snake(id)}, about: called(name, wrong)) \{ new =>"
+  )
+  lines.push("        draft.chosen = new\n        go_on(seen, at)\n      }\n    }")
+  for part in filled {
+    lines.push("    if draft.chosen == \"{part.name}\" \{ fields_{snake(part.group)}({inside(part)}) }")
+  }
+  lines.push("  }\n}")
+  return lines.join("\n")
+}

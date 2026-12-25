@@ -1,0 +1,164 @@
+# Replaying what a user did
+
+A user says "I tapped on my course and it was empty". The app can write down what happened, and with that file a developer sees the same on a
+computer:
+
+```
+$ drip replay report.txt app.drip
+1     0.0s  the app starts          asks Http.get
+2     0.0s  the window is 392x800
+3     0.4s  Http.get answers
+4     2.1s  press("Attendance")     asks Http.get
+5     2.9s  Http.get answers        has the bug Range 12:34 7:5
+
+The bug at step 5:
+app.drip:21:35: There is no item at this place of a list
+```
+
+`drip replay report.txt app.drip 3` shows the screen after step 3, as [`drip show`](design.md#docs-for-agents-and-people) does. `drip replay report.txt app.drip --test` writes the
+whole thing as a `test` of the app.
+
+## In an app
+
+```
+view Help() {
+  toggle("Write down what I do, to find a mistake", on: helps) { on => helps = on; Replay.record(on) }
+}
+answer Bugs {
+  found(bug: text, release: text) {
+    let said = Replay.now() else { return }
+    reports.push(Report { bug, release, said })
+  }
+}
+```
+
+| Call | What it does |
+|---|---|
+| `Replay.record(on)` | Writes down what happens from the next start of the app on, or stops at once and deletes all of it |
+| `Replay.now() -> text?` | What happened since this start |
+| `Replay.before() -> text?` | What happened in the start before, for after a crash |
+
+- **Nothing is written before the app asks for it, and nothing leaves the phone by itself.** The app asks the user, shows the text if it wants, and
+  sends it, as with [`Bugs`](native.md#the-log-and-bugs).
+- It begins with the next start, because a replay needs all that happened from the beginning.
+- The text can be read. So an app can show a user what it sends, and a developer can change a line of it.
+
+## What is in it
+
+Everything that the engine hears from outside, because the rest follows from that:
+
+```
+drip replay 1
+release 3-1f0c
+module 8d0c2b1e..
+clock 1780000000000
+random 1234567890
+5 start
+saved main.name "Ada"
+> ask http.Http.get 1
+9 window 1080 2340 2.75 1.0 0 84 0 48 0 0 0 0
+412 answer http.Http.get 1 false 0 nil "" ("[]", 200)
+2100 tap 4f2a.0/99.0#3/77.1 500 500
+> ask http.Http.get 2
++ active
+9000 typed 11.0+0 hidden
+9100 wake
+```
+
+- A line begins with the milliseconds since the engine began. `+` is the same moment as the line before, without a look at the screen between them. `>` is what the app did
+  then: what it asked for, and its bugs. A replay needs none of the `>` lines. It compares them.
+- **A part of the screen** is named by the calls in the source that drew it, from the outside in, each with how many of the same there were before it. `#3` is the row of
+  a list, and `+0` the first thing inside a part. These names stay when other code changes. Only a new `button` before other `button`s of the same view
+  moves those on.
+- **A list tells which row is at its top**, as in `scrolled 99.0 row 50 250`, where a quarter of that row is gone. It doesn't tell how far it is scrolled, because the
+  letters on a computer have another size.
+- `wake` is a moment when only time went by, such as the end of a `wait`.
+- `saved` is what the phone had kept, when the app read it. Without a value there was nothing. Its records come at the end: `@0 | ("Ada", 3)`.
+- `before` in the first lines says that the app also has the start before.
+- `clock` comes again when the user changed the time of the phone. Random numbers all come from the one after `random`.
+
+**What isn't in it:** what an effect was asked with, `log` lines, the size of any text, and how the screen looked. The first is known again in the
+replay, and the last two would say something about a private text.
+
+## Nothing private
+
+The build knows what is [`private`](spec.md), so nobody has to think of it here:
+
+| What | What the file has |
+|---|---|
+| A private part of an answer, of an event or of a `saved` | `hidden`. Whether there is a value at all is told |
+| Text in a field that is `secret` or shows something private | `typed .. hidden`, not even its length |
+| A tap, a drag or a choice that gave something private a value at once, such as a key of an app's own PIN pad | `hidden`, without where it was |
+| An event of a plugin that nothing in the app listens to | Its name, and `hidden` for each value |
+
+A replay puts something in place of what is hidden: `"hidden"`, 0, `false` or an empty list. It says where, and whoever knows a better value for the case can
+write it into the file. A tap that is hidden does nothing in the replay until a part is written there.
+
+What isn't `private` is in the file, such as the name in an answer. So a type that holds a password or a session has to say `private`, as for
+[`log`](native.md#the-log-and-bugs) and the files of `saved`.
+
+## Where it is, and what it costs
+
+- In the folder of the app that is in no backup: `replay/now` and `replay/before`, at most 2 MB each. After that comes a last line `full`, and the rest of the start is
+  missing. Whoever wants to see more of it starts the app again.
+- Each line goes to the file at once, so it's there after a crash. It isn't forced onto the disk, because only the app crashes and not the phone.
+- **Off**, it costs a look at one file at the start and one comparison for each event and each changed value. **On**, it costs one short write for each event.
+  A drag or a scroll that changed nothing is only written once.
+
+### Measured
+
+On 25 December 2026, on a server with 4 cores, so a phone takes longer. The time of the engine for one event, without what Android does with it. Each number is a median of 10 to 25 runs.
+
+| | Before | Off | On |
+|---|---|---|---|
+| A tap that changes a text | 19.0 µs | 19.4 µs | 3 µs more |
+| A letter in a field | 55.5 µs | 53.5 µs | 6 µs more |
+| A step of a scroll | 17.2 µs | 16.4 µs | less than 1 µs more |
+
+- **Off**, the difference is smaller than the one between two runs of the same version, which is up to 5 µs.
+- The library for a phone with 64 bits is 62 kB larger, 1674 kB instead of 1611, or 31 kB of the download.
+- `cargo test --release -p drip-android -- --ignored --nocapture what_it_costs` measures off and on again. It wasn't measured on a phone, where the
+  storage is slower.
+
+## Which release it needs
+
+`Replay` is part of the engine, so it comes with an app from the store. The marks for what is private are in the module, so each update brings its own. An app that also runs with
+an older engine asks with `has Replay`.
+
+## The replay
+
+- **It's the same code as on the phone**, with the renderer that tests have. Only the letters are others, so a list can have some more or fewer rows on
+  the screen, and ask for the next page earlier or later.
+- **With another version of the app** it goes on as far as it can, and says at which step the app first did something else: asked for something that it didn't ask
+  for then or the other way round, had another bug, or has nothing at the place of a tap. So a developer sees whether a repair helps, with the file from
+  before the repair.
+- An answer goes to the same call of the same effect: the third answer of `Http.get` to the third call.
+- A call without an answer in the file stays open, as it did on the phone.
+
+**As a test:** `--test` writes what a person did with `press` and `write`, what came with `answer`, what was saved with `earlier`, and the time with `Clock.move`. It has a
+comment where something was hidden, and where no test can do a step, such as a drag, an event of a plugin or a `saved` of another file. A test has one answer for all calls of an effect in
+the same step, so a comment is also where there were more. The last line is a `check` to fill in.
+
+| It shows | When |
+|---|---|
+| The steps, each with what the app did then | Always |
+| The line of each bug | It had one in this version |
+| `From step 4 on it isn't the same as on the phone: ..` | The app did something else than its `>` lines say, or a step isn't possible |
+| `Another version of the app wrote this down` | The module isn't the one that ran on the phone |
+
+## Decisions
+
+| Decision | Reason |
+|---|---|
+| It's written where events come into the engine, not in Kotlin and not in a script | Every event passes there once, with its order, and a replay is the same code from there on |
+| It begins at the next start | From the middle, the state would have to be in it, with everything that somebody typed before they agreed |
+| The window has one pixel for each unit in the replay | Places are the numbers of the source then, as in `drip show`, and not those of one phone |
+| Text, and not bytes | A user can see what is sent, and a developer can change it. It's a third larger, and nobody sends many |
+| `>` lines, although they follow from the rest | Without them, a replay couldn't say that it differs |
+| Marks for private values are in names in the module: ` ~2` after the name of an effect, a record or a state is its third place | The format of a module stays, and so does what is proved about it. An engine that knows no marks doesn't look at them |
+| A tap that sets something private is hidden, also when it's harmless | A PIN pad of the app itself looks like any other buttons. Whether a tap says something can only be seen by what it did. One that only empties something is told, so "Sign out" is there |
+| Inputs of effects aren't written down | They are the largest part and often what a user typed, and the replay has them anyway |
+| 2 MB, and the beginning stays, not the end | A replay from the middle is none. It's a day of taps or some forty large pages |
+| `Replay.record(false)` deletes | Someone who says no doesn't want the old ones there either |
+| No list of recordings, only this start and the one before | The app that wants more can save the text |
+| No question to the user in the engine | How an app asks belongs to its design, and `Bugs` does the same |

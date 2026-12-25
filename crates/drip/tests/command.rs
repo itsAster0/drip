@@ -1511,8 +1511,13 @@ enum Error {
     assert_eq!((code, text.as_str()), (0, want));
     let has = [
         ("App", "\neffect App { on active: nil  on background: nil }"),
+        ("App", "\nstate App.wide: bool\n"),
         ("App", "\n`drip guide state` says more\n"),
         ("Clock.now", "\n  now() -> time\n"),
+        ("Clock", "\nfn Clock.zone() -> Zone\n"),
+        ("Clock", "\nfn Clock.epoch() -> time\n"),
+        ("text", "\nfn has(self: text, part: text) -> bool\n"),
+        ("text", "\nfn codes(self: text) -> [int]\n"),
         (
             "Source",
             "\nfn refresh<T>(self: Source<T>)  // may change state\n",
@@ -1709,6 +1714,34 @@ Still waits for an answer, which a test can give with `answer(..)`:
     ] {
         assert_eq!(show(&[name]), (1, want.into()));
     }
+}
+
+#[test]
+fn show_keeps_plain_branches_public_and_private_ones_hidden() {
+    let app = r#"
+enum Kind { A, B }
+state kind = Kind.A
+state secret: private text = "top-secret"
+state note: text? = nil
+
+screen Home(flag: bool) {
+  column {
+    text(if flag { "Public yes" } else { "Public no" })
+    text(match kind { .A => "Case A", .B => "Case B" })
+    text((if flag { note } else { nil }) ?? "Fallback")
+    text(if flag { secret } else { "Other" })
+  }
+}
+
+fn main() { open(Home(true)) }
+"#;
+    let (_, code, shown) = drip("show-plain-branch", &[("a.drip", app)], &["show", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.contains("\"Public yes\""), "{shown}");
+    assert!(shown.contains("\"Case A\""), "{shown}");
+    assert!(shown.contains("\"Fallback\""), "{shown}");
+    assert!(shown.contains("a private text"), "{shown}");
+    assert!(!shown.contains("top-secret"), "{shown}");
 }
 
 const ASKS: &str = r#"

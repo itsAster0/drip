@@ -424,6 +424,33 @@ impl List {
         self.row_at(self.at - self.pad(tree), tree.gap(slot(self.scroll)) as i64)
     }
 
+    /// The first row that can be seen, and how much of it is scrolled away, in thousandths. A length in pixels would be another one with
+    /// other letters.
+    pub fn top(&self, tree: &Tree) -> Option<(usize, u16)> {
+        let (row, start) = self.visible(tree);
+        let length = i64::from(*self.lengths.get(row)?).max(1);
+        let away = (self.at - self.pad(tree) - start).clamp(0, length);
+        Some((row, (away * 1000 / length) as u16))
+    }
+
+    /// Where the renderer has to be for this row to be at the top, as `Event::Scrolled` says it.
+    pub fn scroll_for(&self, tree: &Tree, (row, away): (usize, u16)) -> [i32; 2] {
+        let row = row.min(self.lengths.len().saturating_sub(1));
+        let length = i64::from(self.lengths.get(row).copied().unwrap_or(0));
+        let gap = tree.gap(slot(self.scroll)) as i64;
+        let start = self.start_of(row) + gap * row as i64;
+        let mut at = self.pad(tree) + start + length * i64::from(away.min(1000)) / 1000;
+        if row == 0 && away == 0 {
+            at = 0;
+        }
+        if self.axis == X && tree.right_to_left {
+            at = i64::from(tree.paint[slot(self.scroll)].furthest) - at;
+        }
+        let mut to = [0; 2];
+        to[self.axis] = at.clamp(0, i64::from(i32::MAX)) as i32;
+        to
+    }
+
     fn wanted(&mut self, tree: &Tree) -> Range<usize> {
         let n = slot(self.scroll);
         let (gap, pads) = (tree.gap(n) as i64, tree.pads(n, self.axis));
