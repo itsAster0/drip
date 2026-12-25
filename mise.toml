@@ -1,0 +1,11 @@
+# `mise trust` once, then `mise run build`. From then on the command `drip` is there, in this folder and all below it.
+[settings]
+# The version of Rust stands only in rust-toolchain.toml.
+idiomatic_version_file_enable_tools = ["rust"]
+
+[env]
+_.path = ["{{config_root}}/target/release"]
+
+[tasks.build]
+description = "Build the command drip"
+run = "cargo build --release --locked -p drip"
