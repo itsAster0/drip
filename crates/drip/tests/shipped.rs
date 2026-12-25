@@ -53,7 +53,20 @@ fn a_copy_is_edited_and_put_back() {
 #[test]
 fn a_table_keeps_records_and_reads_what_is_seen() {
     let plugins = ["table", "table_pretend", "json"];
-    passes("tables", &["app.drip"], &plugins, 8);
+    passes("tables", &["app.drip"], &plugins, 11);
+}
+
+/// What only the plugin itself sees, such as how much it keeps.
+#[test]
+fn a_table_forgets_lists_that_are_gone() {
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_drip"));
+    let out = command
+        .current_dir(own)
+        .args(["test", "plugins/table.drip"]);
+    let out = out.output().unwrap();
+    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    assert!(said.ends_with("3 tests: 3 passed\n"), "{said}");
 }
 
 #[test]

@@ -144,7 +144,7 @@ pub fn topic_of(name: &str, view: bool) -> Option<&'static str> {
         "Source" | "Change" => "sources",
         "Error" => "errors",
         "App" | "Event" | "change" | "every" => "state",
-        "earlier" | "older" => "release",
+        "earlier" | "older" | "Updates" | "Update" | "UpdateWeight" | "UpdateSetup" => "release",
         _ if view => "screens",
         _ => {
             let all = TOPICS.iter().filter(|(topic, _, _)| *topic != HABITS);

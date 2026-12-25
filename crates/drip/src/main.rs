@@ -44,7 +44,8 @@ drip lsp                                   Answers an editor over standard input
 drip docs <file, plugin or name> [--json]  What a file offers to others, such as `drip docs http`, or the language under a name such as `Error`
 drip expand <file> [function]              What was made for the types of an app, such as `'json.decode<Mark>'`
                                            or the `outing` of `use form.of(Outing) as outing`
-drip release <app.drip> <manifest> [--try] Makes an update for each app build in use, or says why the store is needed.
+drip release <app.drip> <manifest> [--try] [--weight usual|important|urgent] [--note <text>] [--note-in <lang> <text>]
+                                           Makes an update for each app build in use, or says why the store is needed.
                                            With --try it says the same, needs no key and writes nothing.
                                            After a change of the first key, the file of the second one follows
 drip built <app.drip> <manifest> <files>   Says whether the finished app is the one that its list promises. The files are each `libdrip.so`
@@ -61,11 +62,20 @@ fn main() -> ExitCode {
     let (command, rest) = args
         .split_first()
         .map_or(("", &[][..]), |(first, rest)| (first.as_str(), rest));
+    if command == "release" {
+        return match release::command(rest) {
+            Some(true) => ExitCode::SUCCESS,
+            Some(false) => ExitCode::FAILURE,
+            None => {
+                eprintln!("{USAGE}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let known: &[&str] = match command {
         "fmt" => &["--check"],
         "check" => &["--json", "--texts"],
         "at" | "docs" => &["--json"],
-        "release" => &["--try"],
         "replay" => &["--test"],
         _ => &[],
     };
@@ -86,10 +96,6 @@ fn main() -> ExitCode {
         ("fmt", [_, ..]) => Some(fmt_all(&rest, flag)),
         ("check", [_, ..]) => Some(check(&rest, flag, has("--texts"))),
         ("fix", [_, ..]) => Some(fix(&rest)),
-        ("release", [file, manifest]) => Some(release::release(file, manifest, None, has("--try"))),
-        ("release", [file, manifest, second]) => {
-            Some(release::release(file, manifest, Some(second), has("--try")))
-        }
         ("built", [file, manifest, files @ ..]) => Some(built::built(file, manifest, files)),
         ("lsp", []) => Some(lsp::serve()),
         ("keys", [file]) => Some(release::keys(file)),

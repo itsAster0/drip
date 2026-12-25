@@ -1,12 +1,41 @@
 # Where the time of a script goes
 
-Measured for step 8 of the [plan](plan.md#8-speed), on a cloud machine with an AMD Ryzen 9 9950X. No phone was measured: one takes several times as long. Compare times
+Measured for step 8 of the [plan](plan.md#8-speed), on a cloud machine with an AMD Ryzen 9 9950X. [Two phones](#two-phones) were measured, and only with the trial app. Compare times
 only within one table, because the machine isn't always equally fast.
 
 | What | How |
 |---|---|
 | A test or an app of one's own | `drip profile stops.drip "a test"`: each step, line and instruction |
 | [trials/speed](../trials/speed) | `cargo run --release -p drip-compiler --example scripts`: the middle one of 12 rounds, next to the same in Rust. With `code by_day` it shows the instructions of a function |
+
+## Two phones
+
+"Speed test" in the [trial app](../samples/trial/README.md), version 6, on 25 December 2026. Battery saver off, not hot. The fast one has a Snapdragon 8 Gen 3,
+Android 17 and 120 Hz, and ran it once. The older one is a mid-range phone from 2020 with Android 11 and 60 Hz, and ran it twice, one right after the other.
+
+| Script, median of 7 | Fast phone | Phone from 2020 |
+|---|---|---|
+| Add up 1,000,000 numbers | 10.3 ms | 20.3 and 19.3 ms |
+| Call a function 250,000 times | 1.5 ms | 2.7 and 2.6 ms |
+| Make 10,000 records | 2.3 ms | 4.7 and 4.7 ms |
+| Sort 10,000 records by name | 1.3 ms | 3.1 and 2.7 ms |
+| Search 10,000 names | 125 µs | 345 and 345 µs |
+| 1,000 records to JSON and back | 5.9 ms | 11.1 and 11.4 ms |
+
+| Screens | Fast phone | From 2020, first run | From 2020, second run |
+|---|---|---|---|
+| Opening one of nine examples, first time | 18 to 35 ms | 43 to 135 ms | 29 to 50 ms |
+| The same, median of 5 more | 20 to 27 ms | 45 to 85 ms | 32 to 54 ms |
+| Frames in 8 flings through 10,000 rows | 1,112 at 90 Hz | 731 at 60 Hz | 679 at 60 Hz |
+| Late ones | 3 (0.3%) | 7 (1.0%) | 0 |
+| Median and longest frame | 6.0 and 23.7 ms | 5.1 and 21.2 ms | 4.7 and 15.9 ms |
+
+- **Scripts take about twice as long on the older phone,** and a search nearly three times.
+- **Opening** counts from making the engine to the first frame. Android's own start isn't in it. The first run on the older phone was much slower than the second, and
+  nobody has looked for the reason.
+- **The fast phone showed 90 Hz and not 120.** Drip never asks for a rate. At 120 Hz a frame has 8.3 ms, so the median fits, but there is less room.
+- The interpreter in that version was still built to be small. [Since then](#the-interpreter-in-the-library-for-phones) it's built to be fast.
+- A phone for the lowest price, with 2 or 3 GB of memory, hasn't been measured.
 
 ## Ordinary screens
 
@@ -212,6 +241,26 @@ So a question about 1,000 parts takes about 0.3 ms, and most of that is giving t
 of 8 parts took 1.43 ms to lay out, before 1.45, and with known texts 0.58 both times. The best of 16 runs each, in turns.
 
 `cargo test --release -p drip-compiler --test layouts -- --ignored --nocapture speed` measures it.
+
+### The interpreter in the library for phones
+
+The library is built to be small, but since then its interpreter to be fast (`opt-level = 3` for `drip-vm`). It costs 33 kB in the library for ARM, 1,782 kB instead of
+1,750, or 16 kB of the download. Medians of 6 rounds in turns, on a server without the flags of [config.toml](../.cargo/config.toml), because these change nothing on ARM:
+
+| 10,000 rows | Small, µs | Fast, µs |
+|---|---|---|
+| Filter, then sum | 109 | 82 |
+| Count | 76 | 49 |
+| Count with two conditions | 151 | 110 |
+| The largest | 164 | 127 |
+| Search in two texts | 672 | 558 |
+| Sort by a text | 2,163 | 1,680 |
+
+- A tap on the screens of these scripts takes as long as before. The rounds differ by more than that.
+- `opt-level = 2` needs about as long as 3, or a little longer.
+- **No phone was measured with it yet.** [The two phones](#two-phones) still had the small one.
+- On ARM all instructions share one jump to the next one, which small processors guess badly. LLVM never copies a jump through a table there. Another
+  way needs the tail calls of Rust, and these aren't stable yet.
 
 ## What isn't built, and why
 

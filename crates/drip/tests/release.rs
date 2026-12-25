@@ -1632,3 +1632,194 @@ fn the_finished_app_can_do_what_its_list_says() {
     std::fs::write(project.0.join("release/app/release.list"), old).unwrap();
     wrong("release/app: this isn't the list of build 2, the newest one");
 }
+
+#[test]
+fn weight_and_notes_through_cli_and_phone() {
+    let project = Project::new("weights");
+    let app = |label: &str| {
+        format!(
+            "use http\nneeds Http(\"a.com\")\nsaved found = \"\"\n\
+             screen Home() {{ text(tr(\"Hello\"))  text(\"{label}\") }}\n\
+             fn main() {{ open(Home()) }}\n"
+        )
+    };
+    project.write("app.drip", &app("v1"));
+    project.write("texts/hi.txt", "\"Hello\" = \"नमस्ते\"\n");
+    project.release();
+
+    // Try with weight and notes writes nothing and prints them.
+    project.write("app.drip", &app("v2"));
+    let before = project.files();
+    let (ok, said) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--try",
+        "--weight",
+        "urgent",
+        "--note",
+        "Security fix",
+        "--note-in",
+        "hi",
+        "सुरक्षा सुधार",
+    ]);
+    assert!(ok, "{said}");
+    assert_eq!(project.files(), before);
+    assert!(said.contains("Weight: Urgent"), "{said}");
+    assert!(said.contains("Note (en): Security fix"), "{said}");
+    assert!(said.contains("Note (hi): सुरक्षा सुधार"), "{said}");
+
+    // Bad flags / unknown language / 301 Hindi chars are refused cleanly.
+    let (ok, err) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--weight",
+        "huge",
+    ]);
+    assert!(!ok && err.contains("usual"), "{err}");
+    let (ok, err) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--note-in",
+        "fr",
+        "Bonjour",
+    ]);
+    assert!(!ok && err.contains("no language `fr`"), "{err}");
+    let long_hindi = "क".repeat(301);
+    let (ok, err) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--note-in",
+        "hi",
+        &long_hindi,
+    ]);
+    assert!(!ok && err.contains("301 characters"), "{err}");
+
+    // Real release 2 (Urgent) -> release 3 (Important) -> release 4 (Usual with newest note).
+    let (ok, said) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--weight",
+        "urgent",
+        "--note",
+        "Security fix",
+        "--note-in",
+        "hi",
+        "सुरक्षा सुधार",
+    ]);
+    assert!(ok, "{said}");
+    project.write("app.drip", &app("v3"));
+    let (ok, said) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--weight",
+        "important",
+        "--note",
+        "Better screen",
+    ]);
+    assert!(ok, "{said}");
+    project.write("app.drip", &app("v4"));
+    let (ok, said) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--note",
+        "Small fix",
+    ]);
+    assert!(ok, "{said}");
+
+    // A phone on build 1 (release 1) jumping directly to release 4 sees Urgent + newest note.
+    let (mut phone, running) = project.phone("p1", 1);
+    assert!(running.is_none());
+    assert_eq!(project.look(&mut phone), Ok(Next::Ready));
+    let ready = phone.ready().unwrap();
+    assert_eq!(ready.number, 4);
+    assert_eq!(ready.weight, drip_engine::release::Weight::Urgent);
+    assert_eq!(ready.notes.get("en").map(String::as_str), Some("Small fix"));
+    assert_eq!(ready.notes.get("hi"), None);
+    // Looking again while waiting still says Ready.
+    assert_eq!(project.look(&mut phone), Ok(Next::Ready));
+    assert_eq!(phone.ready(), Some(ready));
+}
+
+#[test]
+fn updates_effect_works_in_drip_test() {
+    let project = Project::new("script_updates");
+    let source = r#"
+state seen = ""
+
+fn refresh() {
+  let got = Updates.check()
+  seen = match got {
+    .Nothing => "nothing"
+    .Loading(done) => "loading {done}"
+    .Ready(.Urgent, note) => "urgent: {note}"
+    .Ready(.Important, note) => "important: {note}"
+    .Ready(.Usual, note) => "usual: {note}"
+    .Failed(why) => "failed: {why.message}"
+    _ => "other"
+  }
+}
+
+screen Home() {
+  column {
+    match Updates.state {
+      .Nothing => text("up to date")
+      .Loading(done) => text("downloading {round(done * 100)}%")
+      .Ready(.Urgent, note) => {
+        text("Required: {note}")
+        button("Update now") { Updates.restart() }
+      }
+      .Ready(.Important, note) => {
+        text("Ready: {note}")
+        button("Restart") { Updates.restart() }
+      }
+      .Ready(.Usual, _) => text("quiet")
+      .Failed(why) => text("error: {why.message}")
+      _ => { }
+    }
+    button("Check") { refresh() }
+  }
+}
+
+fn main() {
+  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true })
+  open(Home())
+}
+
+test "default check answers nothing and setup counts" {
+  Updates.setup(UpdateSetup { after: 1s, every: 5m, on_leave: true })
+  check(calls(Updates.setup) == 1)
+  refresh()
+  check(seen == "nothing")
+}
+
+test "answered check and changed events drive the screen" {
+  answer(Updates.check, .Ready(.Important, "Fixes sign-in"))
+  open(Home())
+  check(shows("up to date"))
+  press("Check")
+  check(seen == "important: Fixes sign-in" && calls(Updates.check) == 1)
+  happen(Updates.changed, .Loading(0.5))
+  check(shows("downloading 50%"))
+  happen(Updates.changed, .Ready(.Urgent, "Security fix"))
+  check(shows("Required: Security fix"))
+  press("Update now")
+  check(calls(Updates.restart) == 1)
+  happen(Updates.changed, .Failed(.Offline))
+  check(shows("error: There is no connection"))
+}
+"#;
+    project.write("updates_app.drip", source);
+    let (ok, out) = project.drip(&["test", "updates_app.drip"]);
+    assert!(ok, "{out}");
+    let (ok, out) = project.drip(&["docs", "Updates"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("Updates.state"), "{out}");
+    assert!(out.contains("drip guide release"), "{out}");
+}

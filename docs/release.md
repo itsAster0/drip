@@ -11,12 +11,12 @@ build can do, and the rest describes the release inside the app.
 ## The list
 
 Numbers are little-endian. A list is its length as `u32`, then its items. A text is its length as one byte, 1 to 255, then
-UTF-8 without control characters. Types, features (first by kind), saved values, addresses and permissions are in the order of
-their names' bytes, and none comes twice. So each list has only one way to be written. Nothing may follow.
+UTF-8 without control characters. Types, features (first by kind), saved values, addresses, permissions and notes are in the order of
+their names' bytes, and none comes twice. So each list has only one way to be written.
 
 | Part | Bytes |
 |---|---|
-| Start | `DREL`, then the version as `u32`, now 1 |
+| Start | `DREL`, then the version as `u32`, 1 |
 | App | Its id as a text |
 | Number | `u64`, goes up with each release |
 | Made for | The short name of the builds that this is for, as a text |
@@ -29,6 +29,8 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Web addresses | A list of texts from `a-z 0-9 . - : *` |
 | Permissions | A list of texts |
 | Files | A list: 32 bytes of SHA-256, size as `u32` |
+| Weights | The number of the newest release up to this one that is `Important` or `Urgent`, and of the newest that is `Urgent`, each as `u64`, or 0. The second is never higher than the first |
+| Notes | A list: the language, and the note as its length in bytes as `u16`, then UTF-8 without control characters |
 
 A type is one byte: `nil` 0, `int` 1, `num` 2, `bool` 3, `text` 4, `duration` 5, `time` 6, `date` 7. With types after it:
 `[T]` 8, `T?` 9, `private T` 10, `[K: V]` 11, `T!E` 12, a function 13 with a list of inputs and a result. And 14 with a name from
@@ -41,6 +43,12 @@ What is sent is the signature's length as `u32`, the signature (ECDSA with P-256
 | The list, its signature | 256 KB, 72 bytes |
 | Files, one file, all files | 1,000, 4 MB, 16 MB |
 | Types inside each other | 16 |
+| A note | 300 characters |
+
+**An app reads the lists of every later Drip.** A new part goes to the end, and an app that doesn't know it leaves it out. What can't
+be left out is a kind of feature or a type that the app doesn't know, or a higher version. Then the app says that it needs the one from the
+store. `drip release` sends no such list, because it knows what each build can do. The version only goes up when older apps mustn't
+follow a list any more. The short name of a build only covers its types, features and permissions, so a new part changes no short name.
 
 ## On the phone
 
@@ -170,7 +178,7 @@ phone was measured. If it's too slow there, the phone's own SHA-256 can take its
 ### The download
 
 [`Download`](../crates/drip-engine/src/release/download.rs) says which bytes it wants, and the app's native code asks the server for
-them. A script has no part in it, so a broken one can't stop its own repair. The server is a folder of files:
+them. A script can only [ask for more looks](#updates-from-a-script), so a broken one can't stop its own repair. The server is a folder of files:
 
 | File | Holds |
 |---|---|
@@ -189,7 +197,7 @@ The turn is in the name, so that a plain server still has the release with a new
 
 | Decision | Reason |
 |---|---|
-| It looks **at the start and each time the user comes back**, but not within 30 minutes of the last look that went through | A repair arrives soon, and a user who changes between two apps doesn't ask each time. A look costs one small file |
+| It looks **at the start, each time the user comes back, and while the app stays open**, but not within 30 minutes of the last look that went through | A repair arrives soon, and a user who changes between two apps doesn't ask each time. A look costs one small file |
 | **After a crash, the next start looks at once.** The time of the last look is only on the disk while the app is in the background | That is when a repair is needed most |
 | An engine that can't go on makes it look at once too | The user sees a page with "Try again", and that can already be the repaired release |
 | After a look that didn't go through, a minute passes before the next one | Being offline costs nothing, and a server that is broken gets some rest |
@@ -366,7 +374,83 @@ stops.drip:12:9: There is no item at this place of a list
 - A damaged `state` forgets the new first key, which releases failed and which numbers are too old. The phone then takes
   the old first key again, until the release with the new one comes once more.
 
+## Updates from a script
+
+Native code finds, checks, tries and undoes every update. A script can look sooner, hear how far it is, and start the ready one. [The guide](guide/release.md)
+says how, and [language.drip](../crates/drip-compiler/src/language.drip) has the words. Decided by the owner on 25 December 2026: **the app draws all of it**, and
+**no weight starts an update by itself**.
+
+### The weight and the note
+
+`drip release app.drip AndroidManifest.xml --weight urgent --note "Fixes sign-in" --note-in hi ".."` sets both. They are in the list, so they are signed with it.
+
+- **A phone that skips releases takes the highest weight of those.** For that a list has two numbers: the newest release up to it that is `Important` or `Urgent`, and
+  the newest that is `Urgent`. A phone compares them with the release that it runs. That is 16 bytes, however many releases there were.
+- It counts too when the skipped one didn't work on this phone, because the phone still doesn't have what was urgent.
+- **Only the newest note is shown**, in the language that the app is in, or else in its main one. A phone that skipped releases reads nothing about those.
+- `drip release` refuses a note in a language that the app doesn't have, and one that is longer than 300 letters.
+
+### What a script can do
+
+| Call | Does |
+|---|---|
+| `Updates.check()` | Looks now, or waits for the look that runs, and gives what came of it |
+| `Updates.restart()` | Starts the ready release. It goes on only when nothing was started |
+| `Updates.setup(..)` | Looks earlier or more often, and may start a ready release when the user comes back |
+| `Updates.state`, `on Updates.changed` | How far it is. An app that doesn't use them doesn't have them |
+
+| Decision | Reason |
+|---|---|
+| `setup` takes `after` from 0 to 3 s and `every` from 1 to 30 minutes, once for each start. Any other time becomes the nearest of these | A release that is broken or stolen can't keep its own repair away |
+| A look of native code never waits because a script has just looked | The same |
+| **The server hears a script at most once a minute.** Until then `check` gives what came of the last look. That also counts after a start anew | A loop in a script would ask all the time |
+| After `.Offline` it's five seconds | Nobody was asked, and the user may have a connection by now |
+| `Updates.state` is `.Failed` only after a `check` | Nobody can do anything about a look that nobody asked for. The developer hears of it |
+| `check` says `.Ready` when one waits, also when this look failed | That one is on the phone, so the button works without a connection |
+| A release that was undone here is `.Nothing` | For the user the app is the newest one that works. The developer hears why |
+| `.Loading` comes for each whole percent, and not for each piece | A page is drawn at most 101 times for it |
+
+### Starting it now
+
+`Updates.restart()` and a return with `on_leave` end the engine as when the user closes the app, and the next one picks the release as at any other start. So the
+[trial](#on-the-phone) is the same: what it saves is held back until its first screen, and it's undone after two tries.
+
+| Decision | Reason |
+|---|---|
+| **`restart` goes on when nothing was started** | An app with a loading screen could otherwise stay on it for ever |
+| It starts nothing when something can't be saved, as on a full phone | What the user just wrote would be gone |
+| What comes to the engine while it ends is still done | The same |
+| While the release that runs is on trial itself, `restart` waits until its first screen was seen | Until then what it saved isn't on the disk |
+| It goes on when the screen that asked is closed, and a second tap changes nothing | A loading screen often takes the place of the one with the button |
+| In a job without a screen it starts nothing | A new release is never tried without a user. Android would also wake the app for the same job again and again |
+| **`on_leave` starts it when the user comes back**, not when they leave | A first screen that nobody sees counts as a try that didn't work |
+| Not while a call waits, such as `Permission.open_settings()` | The user comes back with an answer that the app waits for. The next return starts it |
+| A job that runs is cut off, and Android asks for it again | The user would look at a picture that doesn't move, for up to nine minutes |
+
+**The last picture stays** until the new release has drawn its first. The engine can't do that alone, because it's a view in the activity: see `Phone.restart`
+in [Engine.kt](../android/engine/Engine.kt) and what [DemoActivity](../android/demo/DemoActivity.kt) does there. An activity without it just closes, and the next start
+shows the update.
+
+A [recording](replay.md) ends at `restart`, because the next release begins its own.
+
+### What it costs
+
+Measured on 25 December 2026 with the release build on the emulator, 40 cold starts of each in a random order. All had a look that was due, and the server
+had no update. The time runs from the window's event until the first screen is there:
+
+| | Median | 90% under |
+|---|---|---|
+| Before, an app without a word about updates | 549 ms | 753 ms |
+| Now, the same app | 573 ms | 723 ms |
+| Now, with a bar, `check` and `restart` | 549 ms | 684 ms |
+| The same with `after: 0ms` | 538 ms | 778 ms |
+
+- **No difference shows, but the emulator is noisy.** From start to start the time changes by more than 100 ms. So this only rules out a difference of about
+  90 ms and more, not a small one. A phone has to show that.
+- What is new on the engine's thread at the start took 0.04 ms in the middle, and 9 of 10 times less than 0.13 ms.
+- **`after: 0ms` stays**, because nobody can feel what was measured. It isn't the default: then the look always ended before the first screen, so on a slow
+  phone it would compete with what the app itself fetches.
+
 ## Still open
 
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
-- Taking a release into use while the app runs. Now it's always at the next start.

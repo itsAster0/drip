@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import drip.app.Plugins
@@ -36,6 +38,13 @@ class DemoActivity : Activity(), Phone {
     @Volatile
     private var edits: Edits? = null
 
+    /** An update has to wait until the user is back. */
+    private var restartOnStart = false
+
+    /** What the release before showed last, while the new one hasn't drawn anything. */
+    @Volatile
+    private var last: View? = null
+
     /** Reaches 0 when the engine has written everything and is over, or goes on without this activity. */
     @Volatile
     var over = CountDownLatch(1)
@@ -56,15 +65,23 @@ class DemoActivity : Activity(), Phone {
         begin(lastNonConfigurationInstance as Engine?)
     }
 
-    /** With a new engine, or with the one of the activity before. */
-    private fun begin(old: Engine?) {
+    /**
+     * With a new engine, or with the one of the activity before. For an update always with another one ([updates]), and [keep] stays on top until
+     * that has drawn something.
+     */
+    private fun begin(old: Engine?, keep: View? = null, updates: Boolean = keep != null) {
         left = false
         over = CountDownLatch(1)
         intent.getStringExtra("server")?.let { if (server == null) server = it }
         // One that is edited gets its app from the computer, and has no jobs.
         val edited = intent.hasExtra("edits")
-        (application as? DemoApp)?.opens(intent.getStringExtra("app") ?: "demo")
-        val engine = old ?: if (edited) Engine(this, Plugins(App(this))) else engine(this, intent.getStringExtra("app") ?: "demo").open(this, this)
+        val appName = intent.getStringExtra("app") ?: "demo"
+        (application as? DemoApp)?.opens(appName)
+        val engine = old ?: when {
+            edited -> Engine(this, Plugins(App(this)))
+            updates -> engine(this, appName).restart(this, this)
+            else -> engine(this, appName).open(this, this)
+        }
         this.engine = engine
         val plugins = engine.plugins!!
         plugins.app.activity = this
@@ -78,6 +95,9 @@ class DemoActivity : Activity(), Phone {
         renderer.mirrored = engine.mirrored
         if (old != null) engine.attach(this) else if (edited) Edits(engine, this, intent.getIntExtra("edits", 0)).also { edits = it }.start()
         renderer.open()
+        // `open` has taken it out of the window.
+        if (keep != null) addContentView(keep, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        last = keep
         if (started) engine.active()
     }
 
@@ -92,6 +112,10 @@ class DemoActivity : Activity(), Phone {
     override fun present(changes: ByteBuffer) {
         watch?.invoke("block", changes)
         bench?.present(renderer, changes) ?: renderer.present(changes)
+        if (last != null) runOnUiThread {
+            (last?.parent as? ViewGroup)?.removeView(last)
+            last = null
+        }
         edits?.given()
     }
 
@@ -109,6 +133,18 @@ class DemoActivity : Activity(), Phone {
         runOnUiThread(::finish)
     }
 
+    override fun restart() {
+        over.countDown()
+        runOnUiThread {
+            if (!left) {
+                left = true
+                renderer.close()
+                // Nobody would see its first screen now, so it would count as one that doesn't work.
+                if (started) begin(null, keep = renderer.view) else restartOnStart = true
+            }
+        }
+    }
+
     override fun failed(why: Throwable) {
         Log.e("drip", "the engine can't go on", why)
         troubles += "$why"
@@ -118,7 +154,7 @@ class DemoActivity : Activity(), Phone {
             if (!left) {
                 left = true
                 renderer.close()
-                if (engine.goesBack) begin(null) else setContentView(FailedPage(this, "$why") { begin(null) })
+                if (engine.goesBack) begin(null, last) else setContentView(FailedPage(this, "$why") { begin(null) })
             }
         }
     }
@@ -128,7 +164,12 @@ class DemoActivity : Activity(), Phone {
     override fun onStart() {
         super.onStart()
         started = true
-        if (!left) engine.active()
+        if (restartOnStart) {
+            restartOnStart = false
+            begin(null, updates = true)
+        } else if (!left) {
+            engine.active()
+        }
     }
 
     override fun onStop() {

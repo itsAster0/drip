@@ -1,12 +1,14 @@
 //! The releases on the phone. `docs/release.md` says why the steps are in this order.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::time::Duration;
 
 use super::state::{Id, State};
-use super::{Error, File, List, Name, Signer, Verify, accept, can_run, list_path, open, sha256};
+use super::{
+    Error, File, List, Name, Signer, Verify, Weight, accept, can_run, list_path, open, sha256,
+};
 use crate::saved::disk::{Disk, Folder};
 
 const STATE: &str = "state";
@@ -21,6 +23,16 @@ pub struct Release {
     pub list: List,
     /// In the order of `list.files`.
     pub files: Vec<Vec<u8>>,
+}
+
+/// A release that is whole on the phone and waiting to start.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Ready {
+    pub number: u64,
+    /// The highest of all releases after the one that runs.
+    pub weight: Weight,
+    /// Only its own, by language.
+    pub notes: BTreeMap<String, String>,
 }
 
 pub struct Releases {
@@ -338,6 +350,20 @@ impl Releases {
             }
         }
         gone
+    }
+
+    /// The release that the next start would try.
+    pub fn ready(&self) -> Option<Ready> {
+        let id = self.state.next?;
+        let (name, list) = self.read_list(id).ok()??;
+        if name != id.name || list.key != self.state.key || can_run(&self.inside, &list).is_err() {
+            return None;
+        }
+        Some(Ready {
+            number: list.number,
+            weight: list.weight_since(self.running.number),
+            notes: list.notes,
+        })
     }
 
     /// How many seconds ago the newest list was made that this phone could take, when it's `now` in seconds since 1970.

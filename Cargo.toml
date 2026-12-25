@@ -22,3 +22,7 @@ lto = "fat"
 codegen-units = 1
 # `drip-android` and `drip-plugin` catch panics at the native border with `catch_unwind`.
 panic = "unwind"
+
+# The library for phones is built to be small, but not its interpreter.
+[profile.release.package.drip-vm]
+opt-level = 3

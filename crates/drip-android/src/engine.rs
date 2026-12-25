@@ -216,6 +216,8 @@ pub fn run<P: Plugins + 'static>(
     let mut most = None;
     // The screen is gone, and the phone doesn't know yet whether the engine goes on.
     let mut left = false;
+    // A ready release starts after this one. It ends as when it's closed, so what came before is still done.
+    let mut restarts = false;
     loop {
         let (mut all, closed) = inbox.take(most);
         if closed && all.is_empty() {
@@ -237,6 +239,15 @@ pub fn run<P: Plugins + 'static>(
                     Came::News(bytes) => {
                         let news =
                             read(&bytes).map_err(|at| format!("news with a mistake at {at}"))?;
+                        if news == News::Returns {
+                            let ready = (release.as_ref())
+                                .is_some_and(|it| it.has_ready() && !it.is_unsure());
+                            restarts |= screen && ready && app.is_idle() && app.flush(phone);
+                            if !restarts {
+                                app.hear(News::Active, phone);
+                            }
+                            continue;
+                        }
                         if release.is_some() && matches!(news, News::Edit(_)) {
                             // Whoever comes that far in an app with updates must not get around the signature.
                             phone.say(&Say::Trouble("an app with updates takes no edit"));
@@ -302,6 +313,23 @@ pub fn run<P: Plugins + 'static>(
                 app.stays(gone);
             }
         }
+        if app.wants_restart() {
+            // A job has no screen, and a new release is never tried without one.
+            let ready = release.as_ref().filter(|it| screen && it.has_ready());
+            // What nobody has seen may still be undone, and holds back what it saves. So this waits until it's good.
+            if !ready.is_some_and(Running::is_unsure) {
+                restarts |= ready.is_some() && app.flush(phone);
+                if !restarts {
+                    app.no_restart(phone);
+                    most = Some(Duration::ZERO);
+                    continue;
+                }
+            }
+        }
+        if restarts {
+            inbox.close();
+            continue;
+        }
         // The first round only shows. Cleanup waits until nothing else came.
         let more = if idle { app.clean() } else { true };
         most = if more {
@@ -313,6 +341,10 @@ pub fn run<P: Plugins + 'static>(
     }
     if let Some(release) = &mut release {
         release.ended(&mut |it| phone.say(it));
+    }
+    if restarts {
+        app.record_restart();
+        phone.say(&Say::Restart);
     }
     Ok(())
 }

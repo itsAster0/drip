@@ -8,6 +8,7 @@ import android.util.Log
 import android.view.Choreographer
 import drip.plugin.Outlet
 import drip.plugin.Plugins
+import drip.plugin.Record
 import drip.plugin.Slots
 import drip.plugin.Wakes
 import drip.plugin.Word
@@ -36,6 +37,12 @@ interface Phone {
 
     /** For `Renderer.mirrored`, whenever the app has asked for its language. */
     fun mirrored(mirrored: Boolean?) {}
+
+    /**
+     * As [ended], but an update is ready, and the script or the user's return asked for it. So [AppEngine.restart] comes next, and the last picture
+     * stays until the new engine has one. The app may also just end: then the next start shows the update.
+     */
+    fun restart() = ended()
 }
 
 /**
@@ -115,6 +122,9 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     @Volatile
     private var server: Server? = null
 
+    /** The engine ends for an update. Only its thread uses this. */
+    private var restarts = false
+
     /**
      * Starts the thread, which runs a [module] that `drip build` made. [phone] hears how it ended. With [nobody] the engine is here for the
      * jobs that it got before.
@@ -125,7 +135,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun start(updates: Updates, phone: Phone) = start(updates.module, updates, phone)
 
     private fun start(module: ByteArray, updates: Updates?, phone: Phone) {
-        server = updates?.server
+        server = updates?.server?.also { it.hears = ::tellUpdate }
         synchronized(this) { newest = phone }
         // Laying out calls itself for each node inside another, up to 200 times.
         Thread(null, {
@@ -143,6 +153,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             server?.failed()
             error
         }
+        server?.ends()
         close()
         // Nobody can add one any more.
         for (work in synchronized(jobs) { jobs.entries.sortedBy { it.key }.map { it.value }.also { jobs.clear() } }) {
@@ -150,7 +161,13 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             work.moved = true
             if (!again || !elsewhere { it.takes(work) }) work.done("the app was closed")
         }
-        val end: (Phone) -> Unit = { if (why == null) it.ended() else it.failed(why) }
+        val end: (Phone) -> Unit = {
+            when {
+                why != null -> it.failed(why)
+                restarts -> it.restart()
+                else -> it.ended()
+            }
+        }
         synchronized(this) {
             this.end = end
             leaving.filterNotNull() + listOfNotNull(newest)
@@ -246,13 +263,15 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     }
 
     private var seen = false
+    private var wasAway = false
 
     /** The app can be seen, for `on App.active`. Again without [background] in between does nothing. On the main thread, as [background]. */
     fun active() {
         if (seen) return
         seen = true
-        tell(Bytes().byte(2))
         server?.active()
+        tell(Bytes().byte(if (wasAway && server?.onLeave == true) 13 else 2))
+        wasAway = false
     }
 
     /**
@@ -261,6 +280,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      */
     fun background() {
         seen = false
+        wasAway = true
         tell(Bytes().byte(3))
         server?.background()
     }
@@ -343,6 +363,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 gone.forEach(Phone::ended)
             }
             11 -> synchronized(jobs) { jobs[bytes.getLong()] }?.begun = true
+            12 -> {
+                restarts = true
+                // This start was no crash, so the next one has no reason to look at once.
+                server?.background()
+            }
             10 -> plugins?.words(List(bytes.getInt()) { Word(bytes.text(), bytes.text(), bytes.fields()) })
             else -> throw IllegalStateException("the engine said $kind")
         }
@@ -362,7 +387,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         // Here and now, so that the first frame is in the right language.
         languages?.asked(effect, inputs)?.let {
             phone.mirrored(languages.mirrored)
-            return answer(call, listOf(it))
+            answer(call, listOf(it))
+            // The note may be there in this one too.
+            if (effect == "Phone.language") server?.waits?.let(::tellUpdate)
+            return
         }
         if (plugins?.asked(call, effect, Slots(inputs.toMutableList())) == true) return
         when (effect) {
@@ -371,8 +399,22 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             "Log.took" -> Log.i("drip", "${inputs[0]} took ${inputs[1]} ms")
             "Bugs.found" -> {}
             "Phone.has_screen" -> answer(call, listOf(plugins?.app?.activity != null))
+            "Updates.check" -> server?.check { answer(call, slots(it)) } ?: answer(call, slots(UpdateState.Nothing))
+            "Updates.setup" -> (inputs[0] as Record).fields.let { (after, every, onLeave) ->
+                server?.setup(after as Long, every as Long, onLeave as Boolean)
+            }
             else -> if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
         }
+    }
+
+    private fun tellUpdate(state: UpdateState) = happened("Updates.changed", slots(state))
+
+    /** As `Update` in the file of the language: which case, `done`, the number of the weight or of the error, the note or what went wrong, and no own message. */
+    private fun slots(state: UpdateState): List<Any?> = when (state) {
+        UpdateState.Nothing -> listOf(0L, 0.0, 0L, "", null)
+        is UpdateState.Loading -> listOf(1L, state.done, 0L, "", null)
+        is UpdateState.Ready -> listOf(2L, 0.0, state.weight.toLong(), languages?.note(state.notes) ?: "", null)
+        is UpdateState.Failed -> listOf(3L, 0.0, state.kind.toLong(), state.message, null)
     }
 
     @Suppress("unused")
