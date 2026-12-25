@@ -25,6 +25,7 @@ use crate::error::{Error, Span};
 use crate::ir::{BlockId, End, Func, FuncId, Place, Slot, Step, What};
 use crate::typed::*;
 use drip_code::{Op, Type as Raw};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use types::{Shared, Types};
@@ -75,6 +76,8 @@ enum Key {
     Apply(usize),
     /// The first values of a state.
     First(Hidden),
+    /// Makes the value of a `saved source` from an older one that the function of this declaration takes, when there is one.
+    Turn(Id),
     /// The default of a field, for a `saved` from before it was there.
     Default(Id, Rc<[Type]>, usize),
     /// Runs after an event: what starts a state again, or an `on change`.
@@ -111,6 +114,8 @@ enum Key {
     Shows(Id, Rc<[Type]>),
     /// Calls a function of this type that the engine kept.
     Calls(Type),
+    /// Tells what a layout of this type gives, for the `arranged` at this place.
+    Arranges(Type, Id, Span),
     /// Tells a look or a theme.
     Dress(Id),
     /// `refresh()` of a source, for the button of a `page`.
@@ -161,10 +166,10 @@ pub(crate) struct State {
     pub means: String,
     pub scope: Option<Id>,
     /// The names of a `saved` in older releases.
-    pub was: Vec<String>,
+    pub was: Vec<Old>,
     /// The shape of a `saved`. There once its first values are.
     pub saved: Option<u16>,
-    /// The functions for fields that an older release may not have saved.
+    /// The functions for fields that an older release may not have saved, also in the types of `was`.
     pub defaults: Vec<FuncId>,
     pub private: bool,
     pub place: drip_code::Place,
@@ -175,6 +180,25 @@ pub(crate) struct State {
     pub source: Option<usize>,
     /// The start that keeps it as the phone says.
     pub heard: Option<usize>,
+}
+
+pub(crate) struct Old {
+    pub name: String,
+    /// The shape that it had when that was another one, and what makes the value of now from it. There once the first values are.
+    pub turn: Option<(u16, FuncId)>,
+}
+
+impl State {
+    /// What the engine calls while no state is there yet.
+    pub fn early(&self) -> impl Iterator<Item = FuncId> {
+        let turns = self.was.iter().filter_map(|old| old.turn);
+        self.defaults.iter().copied().chain(turns.map(|it| it.1))
+    }
+
+    pub fn early_mut(&mut self) -> impl Iterator<Item = &mut FuncId> {
+        let turns = self.was.iter_mut().filter_map(|old| old.turn.as_mut());
+        self.defaults.iter_mut().chain(turns.map(|it| &mut it.1))
+    }
 }
 
 pub(crate) struct Effect {
@@ -212,10 +236,10 @@ impl Tables {
                 let own = |state: &State| {
                     let after = state.after.map(|at| self.starts[at].func);
                     let own = [Some(state.first), after].into_iter().flatten();
-                    own.chain(state.defaults.clone())
+                    own.chain(state.early()).collect::<Vec<_>>()
                 };
                 let state = &self.states[at];
-                let mut all: Vec<FuncId> = own(state).collect();
+                let mut all = own(state);
                 all.extend(state.heard.map(|at| self.starts[at].func));
                 if let Some(source) = state.source.map(|at| &self.sources[at]) {
                     all.extend(source.states().flat_map(|at| own(&self.states[at])));
@@ -282,6 +306,8 @@ struct Frame<'t> {
     test: Option<Id>,
     /// It is a `single fn` itself, so its callers get the error of an `else undo`.
     single: bool,
+    /// It is [`crate::tree::Rules::sure`], where `fail` stops.
+    sure: bool,
     /// It is the body of a screen or a view.
     view: bool,
     /// Of a view that may keep answers.
@@ -334,7 +360,7 @@ pub enum Of {
 
 /// Why a function ends with [`drip_code::Bug::Stop`].
 pub struct Stop {
-    pub why: &'static str,
+    pub why: Cow<'static, str>,
 }
 
 /// What a test shows of something that it can answer.
@@ -664,6 +690,7 @@ impl<'t> Lower<'t> {
                 let locals = function.body.as_ref().map_or(&[][..], |body| &body.locals);
                 self.start(id, code(decl, of, locals), app.decls[decl].span);
                 self.f.single = function.kind == crate::tree::FnKind::Single;
+                self.f.sure = function.kind == crate::tree::FnKind::Sure;
                 self.runs_in(app.decls[decl].scope);
                 let result = self.ty(&function.result);
                 self.gives(&result);
@@ -740,6 +767,7 @@ impl<'t> Lower<'t> {
                 self.give_value(value, &ty);
             }
             Job::Key(Key::First(state)) => self.first(id, &state),
+            Job::Key(Key::Turn(decl)) => self.turn_there(id, decl),
             Job::Key(Key::Default(decl, of, at)) => self.field_default(id, decl, of, at),
             Job::Key(Key::After(decl)) => self.after(id, decl),
             Job::Key(Key::On(decl)) => self.on(id, decl),
@@ -777,6 +805,10 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Calls(ty)) => {
                 self.start_own(id);
                 self.calls_body(&ty);
+            }
+            Job::Key(Key::Arranges(ty, owner, span)) => {
+                self.start(id, code(owner, [].into(), &[]), span);
+                self.arranges_body(&ty);
             }
             Job::Key(key) => self.make_own(id, key),
         }
@@ -1042,8 +1074,8 @@ impl<'t> Lower<'t> {
     }
 
     /// Ends with a bug.
-    fn stop(&mut self, why: &'static str) {
-        self.stops.push(Stop { why });
+    fn stop(&mut self, why: impl Into<Cow<'static, str>>) {
+        self.stops.push(Stop { why: why.into() });
         self.end(End::Stop(self.stops.len() as i32 - 1));
     }
 
@@ -1150,6 +1182,7 @@ impl<'t> Frame<'t> {
             loops: vec![],
             test: None,
             single: false,
+            sure: false,
             view: false,
             keeping: None,
             told: 0,

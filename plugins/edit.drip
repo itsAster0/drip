@@ -1,0 +1,211 @@
+/// Edits a copy of a record, and says what became of the original meanwhile.
+///
+/// - `state draft = edit.draft_of(profile)` has the copy in `draft.now`. Its fields are set like any others: `draft.now.name = "Ada"`
+/// - `draft.changed()` is whether something is different, and `draft.reset()` begins anew
+/// - `draft.commit(profile)` gives a new record: what was changed in the draft, and everything else as the original has it now
+/// - `draft.clashes(profile)` has the names of the fields that were changed in both. The draft wins there, unless the app does something else
+///
+/// A record inside that has a `key` stands for something of its own, so the copy has the same one. One without a `key` is copied too.
+
+pub type Draft<T> { was: T, now: T }
+
+pub fn draft_of<T>(of: T) -> Draft<T> made by beginning
+pub fn changed<T>(self: Draft<T>) -> bool { if equal(self.was, self.now) { false } else { true } }
+pub fn reset<T>(self: Draft<T>) { self.now = copied(self.was) }
+/// Puts another record there, for a type with rules, whose fields can't be set.
+pub fn put<T>(self: Draft<T>, now: T) { self.now = now }
+/// It fails only when the fields of both together break a rule of the type.
+pub fn commit<T>(self: Draft<T>, to: T) -> T! { mixed(self.was, self.now, to) }
+pub fn clashes<T>(self: Draft<T>, with: T) -> [text] made by clashing
+
+fn beginning(shape: Shape) -> text! {
+  fields_of(shape) else fail
+  return "return Draft \{ was: copied(of), now: copied(of) }"
+}
+fn clashing(shape: Shape) -> text! {
+  let fields = fields_of(shape) else fail
+  var lines = ["var all: [text] = []"]
+  for it in fields {
+    if it.key { continue }
+    let is_new = "!({same_as(shape, it.type, "self.was.{it.name}", "with.{it.name}")})"
+    let is_set = "!({same_as(shape, it.type, "self.was.{it.name}", "self.now.{it.name}")})"
+    let is_other = "!({same_as(shape, it.type, "self.now.{it.name}", "with.{it.name}")})"
+    lines.push("if {is_new} && {is_set} && {is_other} \{ all.push(\"{it.name}\") }")
+  }
+  lines.push("return all")
+  return lines.join("\n")
+}
+
+fn fields_of(shape: Shape) -> [ShapeField]! {
+  if let .Record(fields) = shape.kind {
+    for field in fields {
+      if !can_compare(shape, field.type, []) {
+        fail("a copy of `{shape.name}` can't be edited, because `{field.name}` is `{field.type}`")
+      }
+    }
+    return fields
+  }
+  fail("only a record can be edited")
+}
+// Functions and what the engine owns have nothing to compare.
+fn can_compare(shape: Shape, type: text, around: [text]) -> bool {
+  if around.has(type) { return true }
+  for it in inside(shape, type) { if !can_compare(shape, it, more(around, type)) { return false } }
+  return match shape.types[type] ?? .Other {
+    .Other => false
+    _ => true
+  }
+}
+fn more(around: [text], type: text) -> [text] {
+  var all = around
+  all.push(type)
+  return all
+}
+// The types in this one. A record with a `key` counts as one value.
+fn inside(shape: Shape, type: text) -> [text] {
+  match shape.types[type] ?? .Other {
+    .Record(fields) => { return if is_whole(shape, type) { [] } else { fields.map(it => it.type) } }
+    .Enum(cases) => {
+      var all: [text] = []
+      for one in cases { for value in one.values { all.push(value.type) } }
+      return all
+    }
+    .New(of) => { return [of] }
+    .List(of) => { return [of] }
+    .Map(key, of) => { return [key, of] }
+    .Maybe(of) => { return [of] }
+    .Private(of) => { return [of] }
+    _ => { return [] }
+  }
+}
+fn is_whole(shape: Shape, type: text) -> bool {
+  if let .Record(fields) = shape.types[type] ?? .Other { fields.count(it => it.key) > 0 } else { false }
+}
+// Whether a record without a `key` is in it. Everything else is copied by itself, and `==` compares what is inside.
+fn is_deep(shape: Shape, type: text, around: [text]) -> bool {
+  if around.has(type) { return false }
+  if let .Record(fields) = shape.types[type] ?? .Other { return !is_whole(shape, type) }
+  for it in inside(shape, type) { if is_deep(shape, it, more(around, type)) { return true } }
+  return false
+}
+
+// For each type inside.
+
+fn copied<T>(of: T) -> T made by copier
+fn equal<T>(a: T, b: T) -> bool made by comparer
+fn mixed<T>(was: T, now: T, to: T) -> T! made by mixer
+
+fn copy(shape: Shape, type: text, value: text) -> text {
+  if is_deep(shape, type, []) { "copied({value})" } else { value }
+}
+fn same_as(shape: Shape, type: text, a: text, b: text) -> text {
+  return if is_deep(shape, type, []) { "equal({a}, {b})" } else { "{a} == {b}" }
+}
+
+fn copier(shape: Shape) -> text {
+  return match shape.kind {
+    .Record(fields) => copied_record(shape, fields)
+    .Enum(cases) => {
+      let lines = cases.map(
+        one => ".{one.name}{names(one, "a")} => .{one.name}{values(one, (i, it) => copy(shape, it.type, "a{i}"))}"
+      )
+      return "return match of \{\n{lines.join("\n")}\n}"
+    }
+    .New(it) => "return {shape.name}({copy(shape, it, "of.raw")})"
+    .Private(it) => "return {copy(shape, it, "of")}"
+    .Maybe(it) => "return if let it = of \{ {copy(shape, it, "it")} } else \{ nil }"
+    .List(it) => "return of.map(it => {copy(shape, it, "it")})"
+    .Map(key, it) => "var all: {shape.name} = [:]\nfor key, it in of \{ all[key] = {copy(shape, it, "it")} }\nreturn all"
+    _ => "return of"
+  }
+}
+fn copied_record(shape: Shape, fields: [ShapeField]) -> text {
+  let made = "{shape.name} \{ {fields.map(it => "{it.name}: {copy(shape, it.type, "of.{it.name}")}").join(", ")} }"
+  if shape.rules[shape.name] == nil { return "return {made}" }
+  // Nobody can set its fields. It keeps to its rules already, unless they came later, and then it's as good as before.
+  if fields.count(it => is_deep(shape, it.type, [])) == 0 { return "return of" }
+  return "let all = {made} else \{ return of }\nreturn all"
+}
+
+fn comparer(shape: Shape) -> text {
+  return match shape.kind {
+    .Record(fields) => {
+      let all = fields.map(it => same_as(shape, it.type, "a.{it.name}", "b.{it.name}")).join(" && ")
+      return "return {if all == "" { "true" } else { all }}"
+    }
+    .Enum(cases) => compared_cases(shape, cases)
+    .New(it) => "return {same_as(shape, it, "a.raw", "b.raw")}"
+    .Maybe(it) => [
+      "let one = a else \{ return b == nil }"
+      "let other = b else \{ return false }"
+      "return {same_as(shape, it, "one", "other")}"
+    ].join("\n")
+    .List(it) => [
+      "if a.len != b.len \{ return false }"
+      "for one, i in a \{ if !({same_as(shape, it, "one", "b[i]")}) \{ return false } }"
+      "return true"
+    ].join("\n")
+    .Map(key, it) => [
+      "if a.len != b.len \{ return false }"
+      "for key, one in a \{"
+      "let other = b[key] else \{ return false }"
+      "if !({same_as(shape, it, "one", "other")}) \{ return false }"
+      "}"
+      "return true"
+    ].join("\n")
+    _ => "return a == b"
+  }
+}
+fn compared_cases(shape: Shape, cases: [ShapeCase]) -> text {
+  var lines = ["match a \{"]
+  for one in cases {
+    if one.values.len == 0 {
+      lines.push(".{one.name} => \{ return b == .{one.name} }")
+      continue
+    }
+    var all: [text] = []
+    for it, i in one.values { all.push(same_as(shape, it.type, "a{i}", "b{i}")) }
+    lines.push(
+      ".{one.name}{names(one, "a")} => \{\nif let .{one.name}{names(one, "b")} = b \{ return {all.join(" && ")} }\nreturn false\n}"
+    )
+  }
+  lines.push("}")
+  return lines.join("\n")
+}
+fn names(one: ShapeCase, letter: text) -> text { values(one, (i, it) => "{letter}{i}") }
+fn values(one: ShapeCase, of: (int, ShapeField) -> text) -> text {
+  if one.values.len == 0 { return "" }
+  var all: [text] = []
+  for it, i in one.values { all.push(of(i, it)) }
+  return "({all.join(", ")})"
+}
+
+// What was changed in the draft, and everything else as the other one has it now. The `key` stays as it is there.
+fn mixer(shape: Shape) -> text {
+  if let .Record(fields) = shape.kind {
+    var lines: [text] = []
+    var all: [text] = []
+    for it, i in fields {
+      let name = it.name
+      if it.key {
+        all.push("{name}: to.{name}")
+      } else if is_record(shape, it.type) {
+        lines.push("let part_{i} = mixed(was.{name}, now.{name}, to.{name}) else fail")
+        all.push("{name}: part_{i}")
+      } else {
+        all.push(
+          "{name}: if {same_as(shape, it.type, "was.{name}", "now.{name}")} \{ to.{name} } else \{ {copy(shape, it.type, "now.{name}")} }"
+        )
+      }
+    }
+    let made = "{shape.name} \{ {all.join(", ")} }"
+    lines.push(
+      if shape.rules[shape.name] == nil { "return {made}" } else { "let all = {made} else fail\nreturn all" }
+    )
+    return lines.join("\n")
+  }
+  return "return if equal(was, now) \{ to } else \{ now }"
+}
+fn is_record(shape: Shape, type: text) -> bool {
+  if let .Record(fields) = shape.types[type] ?? .Other { !is_whole(shape, type) } else { false }
+}

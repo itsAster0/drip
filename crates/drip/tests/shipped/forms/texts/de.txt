@@ -1,0 +1,54 @@
+Place
+  about The name of a field
+  = Ort
+
+Leave
+  about The name of a field
+  = Abfahrt
+
+Back
+  about The name of a field
+  = Zurück
+
+Price
+  about The name of a field
+  = Preis
+
+Kind
+  about The name of a field
+  = Art
+
+Night
+  about The name of a field
+  = Nacht
+
+First name
+  about The name of a field
+  = Vorname
+
+High mountain
+  about A choice in a form
+  = Hochgebirge
+
+Home
+  about A choice in a form
+  = Zu Hause
+
+This is missing
+  about At an empty field of a form
+  = Das fehlt
+
+Say where you go
+  = Sag, wohin es geht
+
+Save
+  = Speichern
+
+Choose
+  = Wählen
+
+Choose a day
+  = Tag wählen
+
+Write a number, such as {1.5.show()}
+  = Schreib eine Zahl, etwa {1.5.show()}

@@ -542,7 +542,7 @@ fn the_plugin_that_was_picked_does_the_work() {
 fn a_native_view_needs_the_store() {
     let project = Project::new("view");
     project.release();
-    let map = "pub view Map(place: text) { phone(\"Map\", place) }\n";
+    let map = "pub view Map(place: text) { phone(\"Map\", place: place) }\n";
     let needs = "android {\n  permission: \"android.permission.NFC\" for Map\n}\n";
     project.write("plugins/maps/maps.drip", map);
     project.write("plugins/maps/plugin.drip", needs);
@@ -578,6 +578,28 @@ fn a_native_view_needs_the_store() {
         refused.contains("The native view `maps.Map` isn't in build 1"),
         "{refused}"
     );
+    // An update that gives it something else needs another build too, and `has` tells the two apart.
+    shows("");
+    let more =
+        "pub view Map(place: text) { phone(\"Map\", place: place, pick: () => { return }) }\n";
+    project.write("plugins/maps/maps.drip", more);
+    let text = decided(&project.release());
+    assert!(text.contains("The store needs build 3:"), "{text}");
+    // Nobody uses the first build any more, which hasn't the view at all.
+    std::fs::remove_file(project.0.join("release/builds/1.list")).unwrap();
+    shows("maps.Map(\"Chennai\")");
+    let refused = project.refused();
+    assert!(
+        refused.contains("The native view `maps.Map` in build 2 of the app gets other inputs"),
+        "{refused}"
+    );
+    // So does one that holds other views now.
+    shows("");
+    let holds = "pub view Map(place: text) {\n  \
+                   phone(\"Map\", place: place, pick: () => { return }) { text(place) }\n}\n";
+    project.write("plugins/maps/maps.drip", holds);
+    let text = decided(&project.release());
+    assert!(text.contains("The store needs build 4:"), "{text}");
 }
 
 /// An answer in Drip is in the scripts, so an app from before it takes it over the air. An effect that is only told is in the list,
@@ -912,6 +934,113 @@ saved `app.weekly` is gone. `app.show_week` has its value since release 2, so wh
     project.release();
 }
 
+/// `drip release` knows what each release had, so it says how to take a value along to another type, and when the source has that wrong.
+#[test]
+fn a_release_takes_a_value_along_to_another_type() {
+    let project = Project::new("turned");
+    let script = |types: &str, dark: &str, me: &str| {
+        format!(
+            "enum Theme {{ Light, Dark }}\n{types}\nsaved {dark}\n\
+             scope Account(key id: text) {{ saved {me} }}\n\
+             fn main() -> int {{\n  let account = Account.open(\"a\")\n  return SHOW\n}}\n"
+        )
+    };
+    let old = script(
+        "type Mark { at: int }\ntype Profile { name: text, marks: [Mark] }",
+        "dark = false",
+        "me: Profile? = nil",
+    );
+    let shown = |text: &str, show: &str| text.replace("SHOW", show);
+    let show = "if dark && account.me != nil { 1 } else { 2 }";
+    project.write("app.drip", &shown(&old, show));
+    project.release();
+
+    // The same names with other types.
+    let types = "type Mark { at: int }\ntype Profile { first: text, marks: [Mark] }";
+    let new = script(types, "dark: Theme = .Light", "me: Profile? = nil");
+    let show = "if dark == .Dark && account.me != nil { 1 } else { 2 }";
+    project.write("app.drip", &shown(&new, show));
+    let why = "\
+saved app.dark: it has another type, unlike in release 1. Give the new value a new name, and make it from the old one: `was dark: bool => ..`
+saved app.me in app.Account(text): app.Profile.first is new and has no default, unlike in release 1. Give the new value a new name, and make it from the old one: `was me: OldProfile? => ..`. `OldProfile` is the type `Profile` as it was, which you write next to the new one
+";
+    assert_eq!(project.refused(), why);
+    assert_eq!(project.tried(), (false, why.into()));
+
+    // New ones that say nothing of the old ones.
+    let show = "if theme == .Dark && account.my != nil { 1 } else { 2 }";
+    let new = script(types, "theme: Theme = .Light", "my: Profile? = nil");
+    project.write("app.drip", &shown(&new, show));
+    let why = project.refused();
+    for says in [
+        "  If a new one with another type takes its place, write `was dark: bool => ..` at the end of its line\n",
+        "write `was me: OldProfile? => ..` at the end of its line. `OldProfile` is the type `Profile` as it was, which you write next to the new one\n",
+    ] {
+        assert!(why.contains(says), "{why}");
+    }
+
+    // The old types as the phones have them, and not quite.
+    let with = |old: &str, dark: &str| {
+        let types = format!(
+            "{types}\n{old}\nfn to_profile(old: OldProfile?) -> Profile? {{\n  if let it = old {{ Profile {{ first: it.name, marks: it.marks }} }} else {{ nil }}\n}}"
+        );
+        let theme = format!("theme: Theme = .Light was dark: {dark}");
+        let me = "my: Profile? = nil was me: OldProfile? => to_profile(me)";
+        shown(&script(&types, &theme, me), show)
+    };
+    let right = "type OldProfile { name: text, marks: [Mark] }";
+    let is = "bool => if dark { .Dark } else { .Light }";
+    project.write(
+        "app.drip",
+        &with(right, "int => if dark > 0 { .Dark } else { .Light }"),
+    );
+    let why = project.refused();
+    assert_eq!(
+        why,
+        "saved app.dark: it has another type, unlike in release 1. Say after its old name what it was, and what makes the new value from it: `was dark: bool => ..`\n"
+    );
+    project.write(
+        "app.drip",
+        &with(
+            "type OldProfile { name: text, age: int, marks: [Mark] }",
+            is,
+        ),
+    );
+    let why = project.refused();
+    assert!(why.starts_with("saved app.me in app.Account(text): app.OldProfile.age is new and has no default, unlike in release 1. Say"), "{why}");
+    project.write("app.drip", &with(right, is));
+    let (good, said) = project.tried();
+    assert!(good && said.contains("Over the air"), "{said}");
+    let text = project.release();
+    for says in [
+        "Release 2",
+        "saved `app.theme` was `app.dark` before release 2. Its `was` has to stay",
+        "saved `app.my in app.Account(text)` was `app.me in app.Account(text)` before release 2.",
+    ] {
+        assert!(text.contains(says), "{text}");
+    }
+
+    // Two releases later an old phone still gets it in one step, and the source still can't say it wrong.
+    let last = with(right, is)
+        .replace("saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }",
+                 "saved size = 1 was theme: Theme => if theme == .Dark { 2 } else { 3 }, dark: bool => if dark { 4 } else { 5 }")
+        .replace("theme == .Dark &&", "size == 2 &&");
+    project.write("app.drip", &last);
+    project.release();
+    project.write(
+        "app.drip",
+        &last.replace(
+            "enum Theme { Light, Dark }",
+            "enum Theme { Light, Dark, Black }",
+        ),
+    );
+    let why = project.refused();
+    assert!(
+        why.contains("saved app.theme: ") && why.contains("unlike in release 3"),
+        "{why}"
+    );
+}
+
 /// The old line goes at once, and the release says so when a phone would lose something.
 #[test]
 fn a_release_takes_a_value_along_to_its_new_name() {
@@ -962,7 +1091,7 @@ saved `app.pins in app.Account(text)` was `app.pins in app.User(text)` before re
     );
     let why = project.refused();
     assert!(
-        why.contains("saved app.a: it has another type, unlike in release 2. `was` takes"),
+        why.contains("saved app.a: it has another type, unlike in release 2. Say after its old name what it was, and what makes the new value from it: `was a: int => ..`"),
         "{why}"
     );
 
@@ -1274,7 +1403,7 @@ fn what_the_app_set_in_a_source_stops_the_release_too() {
     // Then the old value can't be read, and with it goes what is pinned.
     change(&[("name: text", "name: [text]"), ("name: one", "name: [one]")]);
     let why = project.refused();
-    let line = "saved app.courses: app.Course.name has another type, unlike in release 1. Give the new value a new name";
+    let line = "saved app.courses: app.Course.name has another type, unlike in release 1. Give the new value a new name, and make it from the old one: `was courses: [OldCourse] => ..`. `OldCourse` is the type `Course` as it was, which you write next to the new one";
     assert!(why.contains(line), "{why}");
 
     // One in which all is fetched changes freely, and a field that is gone needs no word anywhere.

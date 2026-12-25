@@ -135,7 +135,7 @@ has**: not the good one before, not the one inside the app, and not one that wai
 release it gives none.
 
 A name that a [`was`](saved.md#a-new-name) has is among them by itself, without a line in `release/gone`. It's in the list as a saved value too, with
-the type that it has now, because this release still reads it. So another release with the same `was` keeps it as well, and types are compared as
+the type that this release reads it with: the one that it has now, or [the one after the `:`](saved.md#a-new-type). So another release with the same `was` keeps it as well, and types are compared as
 always. The engine removes such a value only when it's there under its new name, so an account that hasn't been opened since keeps its own.
 
 The app hands them to `Live::remove_gone` after the first screen, and `Live::clean` removes them in small steps. When one has to
@@ -271,6 +271,9 @@ It can't see Kotlin of the engine that was compiled earlier and put beside a new
   inside a native half only shows in its SHA-256, which is kept next to the build's list.
 - Saved types are compared with every build and every release ever sent. A wrong change stops everything. Making a value `private`, or
   not any more, is no change of its type.
+- **A value that needs another type gets a new name**, and [a function makes it from the old one](saved.md#a-new-type). The type of the old name is
+  compared like any other, so a release in which the function would get something else than what phones have doesn't pass. The names of the
+  app's types don't count there, only what is in them. The message for a wrong change shows the line to write.
 - **A saved name that is gone stops everything too**, because the phone finds a value only by its name, file and scopes:
 
 ```text

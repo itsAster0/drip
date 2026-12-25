@@ -347,8 +347,7 @@ fn a_wrong_change_of_a_saved_type_stops_everything() {
             Ok(made)
         }
     };
-    let why =
-        "saved app.dark: it has another type, unlike in release 2. Give the new value a new name";
+    let why = "saved app.dark: it has another type, unlike in release 2. Give the new value a new name, and make it from the old one: `was dark: bool => ..`";
     let wrong = plan(&builds, &http(0), &[], saves(Some(Type::Int)));
     assert_eq!(wrong, Err(vec![why.into()]));
     assert!(plan(&builds, &http(0), &[], saves(Some(Type::Bool))).is_ok());

@@ -319,13 +319,13 @@ impl Window {
     }
 
     /// Types this into the field that shows `by`, or into the one that is closest to that text as for [`press`](Self::press). Without `by`,
-    /// it's the first one. The field shows it at once, as on a phone.
+    /// it's the first one. The field shows it at once, as on a phone, and has the focus from then on.
     pub fn write(
         &mut self,
         what: &str,
         by: &str,
         parent: impl Fn(Id) -> Option<Id>,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<Vec<Vec<u8>>> {
         let input = |id: Id| match &self.screen.nodes[&id].content {
             Some(Content::Input(input)) => Some(input),
             _ => None,
@@ -350,7 +350,15 @@ impl Window {
         bytes.extend(input.run.to_le_bytes());
         bytes.extend((what.len() as u32).to_le_bytes());
         bytes.extend(what.as_bytes());
-        Some(bytes)
+        let mut events = vec![];
+        let before = std::mem::replace(&mut self.screen.focus, node);
+        if before != node {
+            let focus = |id: Id, on: u8| [&[7][..], &id.to_le_bytes(), &[on]].concat();
+            events.extend((before != WINDOW).then(|| focus(before, 0)));
+            events.push(focus(node, 1));
+        }
+        events.push(bytes);
+        Some(events)
     }
 
     /// A person sees the first one first.

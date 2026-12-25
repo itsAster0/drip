@@ -206,9 +206,11 @@ view When(at: time, set: (time) -> nil) {
 ```
 
 - **Both are a button that shows the value**, and a tap opens a screen, as with `select`. So back leaves without a change.
+- **A value that nobody chose yet is `nil`**, also for `select`, and the button shows `hint` then. `about` says to a screen reader what it is, as the field has its name above it.
 - **`pick_date` shows a month.** The arrows go to the one before and after it, and a tap on the title shows twelve years at a time, so a year of birth is a few
   taps away. Days before `from` and after `to` take no tap. Today is bold.
 - **`pick_time` shows all hours, and every fifth minute.** The arrows go minute by minute. It keeps the day, in the phone's time zone, and leaves out the seconds.
+  `at.with(day, in: zone)` is the same time on another day.
   When the clocks go forward, a time that isn't there becomes one an hour later. When they go back, it's the first of the two. A time that nobody changed isn't set.
 - **The phone says how**: the first day of the week, 12 or 24 hours, the names, the digits and where the year stands. "Earlier", "Later", "Hour", "Minute"
   and "Done" are texts to translate, as "Loading" is.
@@ -385,6 +387,7 @@ views faster, but makes every drawing a third slower, and with 20 or 40 views on
   events are as fast as before. The price is the size of that loop in the library.
 - An event that changes 2,000 fields sorts them once. Then each view looks up its own cells: 10 µs together.
 - `Current` counts as a read too: whether an account is open is a cell of its scope.
+- What the functions of an [`arranged`](layout.md#a-layout-of-ones-own) read is kept with it. A change of that asks them again and doesn't draw the view.
 
 ## Answers that a view keeps
 

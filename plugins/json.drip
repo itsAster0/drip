@@ -124,23 +124,30 @@ fn record_reader(shape: Shape, fields: [ShapeField]) -> text {
     }
   }
   let name = shape.name.split("<")[0]
+  let ruled = shape.rules[shape.name] != nil
   let given = needed.map(it => "{it.name}: {if can_miss(shape, it) { "got" } else { "the" }}_{it.name}")
     .join(", ")
   let others = fields.filter(it => has_default(it))
   if others.len == 0 {
-    lines.push("return {name} \{ {given} }")
+    lines.push(gives(ruled, "{name} \{ {given} }"))
     return lines.join("\n")
   }
-  // The defaults come from the type itself, because they can use what only its own file sees.
-  lines.push("let base: {shape.name} = {name} \{ {given} }")
   let set = others.map(it => {
+    let default = it.otherwise ?? "nil"
     if needs_mark(shape, it) {
-      return "{it.name}: if has_{it.name} \{ got_{it.name} } else \{ base.{it.name} }"
+      return "{it.name}: if has_{it.name} \{ got_{it.name} } else \{ {default} }"
     }
-    return "{it.name}: got_{it.name} ?? base.{it.name}"
+    return "{it.name}: got_{it.name} ?? {default}"
   })
-  lines.push("return {name} \{ ..base, {set.join(", ")} }")
+  let first = if given == "" { "" } else { "{given}, " }
+  lines.push(gives(ruled, "{name} \{ {first}{set.join(", ")} }"))
   return lines.join("\n")
+}
+
+// A record that breaks a rule of its type is as wrong as one with a missing field.
+fn gives(ruled: bool, record: text) -> text {
+  if !ruled { return "return {record}" }
+  return "let all = {record} else err \{ fail(err, \" breaks a rule: \{err.message}\") }\nreturn all"
 }
 
 fn can_miss(shape: Shape, field: ShapeField) -> bool {

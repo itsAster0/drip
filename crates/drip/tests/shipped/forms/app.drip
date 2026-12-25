@@ -1,0 +1,270 @@
+// Two forms as an app has them, for tests of `plugins/form.drip`.
+
+use form
+use form.of(Outing) as outing
+use form.of(Login) as login
+
+type Outing {
+  key id: int
+  place: text
+  leave: date
+  back: date
+  seats: int = 1
+  price: num? = nil
+  sure: bool
+  kind: Kind
+  mood: Kind?
+  begins: time?
+  night: Night
+  who: Person
+  tags: [text] = ["new"]
+  rule back > leave, "Come back after you leave"
+  rule place != "", "Say where you go"
+  rule seats > 0, "Take at least one seat"
+}
+enum Kind { Beach, HighMountain }
+enum Night { Home, Hotel(name: text, stars: int), Friend(Person), Bus(text) }
+type Person {
+  first_name: text
+  phone: text
+  rule first_name != "", "Everybody has a name"
+}
+type Email = new text
+type Login {
+  user: Email
+  password: private text
+  code: private int?
+  rule password.len > 3, "Take a longer one"
+}
+
+saved draft = outing.draft(id: 7)
+state planned: [Outing] = []
+
+screen Plan() {
+  scroll {
+    outing.Form(draft) { new =>
+      planned.push(new)
+      draft = outing.draft(id: 8)
+    }
+  }
+}
+
+saved entered = login.draft()
+state sent = ""
+state had_code = false
+
+screen Enter() {
+  state secret = login.secret()
+  column {
+    login.Field(entered, secret, .Password, tr("Your password"))
+    login.Field(entered, secret, .User, how: form.Typing { keyboard: .Email, hint: "you@example.com" })
+    login.Field(entered, secret, .Code)
+    login.Send(entered, secret, tr("Sign in")) { new =>
+      sent = new.user.raw
+      had_code = if new.code == nil { false } else { true }
+    }
+  }
+}
+
+fn choose(what: text, by: text) {
+  press("Choose", by: by)
+  press(what)
+}
+fn pick(day: text, by: text) {
+  press("Choose a day", by: by)
+  press(day)
+}
+fn fill() {
+  write("Ooty ", by: "Place")
+  pick("24", by: "Leave")
+  pick("26", by: "Back")
+  choose("High mountain", by: "Kind")
+  choose("Home", by: "Night")
+  write("Ada", by: "First name")
+}
+
+fn fill_german() {
+  press("Speichern")
+  check(shows("Sag, wohin es geht") && shows("Das fehlt"))
+  write("Ooty", by: "Ort")
+  press("Tag wählen", by: "Abfahrt")
+  press("24")
+  press("Tag wählen", by: "Zurück")
+  press("26")
+  press("Wählen", by: "Art")
+  press("Hochgebirge")
+  press("Wählen", by: "Nacht")
+  press("Zu Hause")
+  write("Ada", by: "Vorname")
+}
+
+fn main() { open(Plan()) }
+
+test "a right form gives the record, and the draft is new" {
+  open(Plan())
+  fill()
+  press("Save")
+  check(planned.len == 1)
+  let new = planned.get(0) else { fail("nothing came") }
+  check(new.id == 7 && new.place == "Ooty" && new.seats == 1 && new.price == nil)
+  check(new.kind == .HighMountain && new.mood == nil && new.night == .Home)
+  check(new.who.first_name == "Ada" && new.tags == ["new"])
+  check(new.back > new.leave)
+  check(draft.id == 8 && draft.place == "")
+}
+
+test "a mistake is said once the user was there" {
+  open(Plan())
+  check(!shows("Say where you go"))
+  write("", by: "Seats")
+  check(!shows("This is missing"))
+  write("two", by: "Seats")
+  check(!shows("Write a whole number"))
+  write("1", by: "Price")
+  check(shows("Write a whole number, such as 12"))
+  check(!shows("Say where you go"))
+}
+
+test "the button says all that is left, and goes to the first" {
+  open(Plan())
+  press("Save")
+  check(planned.len == 0)
+  check(shows("Say where you go") && shows("Everybody has a name") && shows("This is missing"))
+  // The keyboard is there.
+  write("Ooty")
+  check(draft.place == "Ooty")
+}
+
+test "a rule waits until each of its fields is there" {
+  open(Plan())
+  pick("24", by: "Back")
+  check(!shows("Come back after you leave"))
+  pick("26", by: "Leave")
+  check(shows("Come back after you leave"))
+}
+
+test "numbers" {
+  open(Plan())
+  fill()
+  write(" 3 ", by: "Seats")
+  write("-1.25", by: "Price")
+  press("Save")
+  let new = planned.get(0) else { fail("nothing came") }
+  check(new.seats == 3 && new.price == -1.25)
+}
+
+test "only the fields of the chosen case count" {
+  open(Plan())
+  fill()
+  check(!shows("Stars"))
+  press("Home")
+  press("Hotel")
+  check(shows("Stars"))
+  press("Save")
+  check(planned.len == 0 && shows("This is missing"))
+  write("Savoy", by: "Name")
+  write("4", by: "Stars")
+  press("Hotel")
+  press("Bus")
+  check(!shows("Stars"))
+}
+
+test "what was typed for another case stays" {
+  open(Plan())
+  fill()
+  press("Home")
+  press("Hotel")
+  write("Savoy", by: "Name")
+  write("4", by: "Stars")
+  press("Hotel")
+  press("Home")
+  check(!shows("Savoy"))
+  press("Home")
+  press("Hotel")
+  check(shows("Savoy"))
+  press("Save")
+  check(planned.count(it => it.night == .Hotel("Savoy", 4)) == 1)
+}
+
+test "a day that can be missing goes again" {
+  open(Plan())
+  choose("Beach", by: "Mood")
+  check(draft.mood == .Beach)
+  press("Remove", by: "Mood")
+  check(draft.mood == nil)
+}
+
+test "a draft stays over a restart, and what is private doesn't" {
+  earlier {
+    open(Enter())
+    write("ada@example.com", by: "you@example.com")
+    write("secret", by: "Your password")
+  }
+  open(Enter())
+  check(shows("ada@example.com"))
+  press("Sign in")
+  check(shows("Take a longer one") && sent == "")
+  write("secret", by: "Your password")
+  write("12a", by: "Code")
+  press("Sign in")
+  check(shows("Write a whole number, such as 12") && sent == "")
+  write("", by: "Code")
+  press("Sign in")
+  check(sent == "ada@example.com" && !had_code)
+  write("12", by: "Code")
+  press("Sign in")
+  check(had_code)
+}
+
+test "it speaks the language of the user" {
+  Language.use("de")
+  open(Plan())
+  check(shows("Ort") && !shows("Hochgebirge"))
+  fill_german()
+  write("eins", by: "Preis")
+  press("Speichern")
+  check(planned.len == 0 && shows("Schreib eine Zahl, etwa 1.5"))
+  write("1.5", by: "Preis")
+  press("Speichern")
+  check(planned.count(it => it.price == 1.5 && it.kind == .HighMountain) == 1)
+}
+
+test "a draft of a record gives the same record" {
+  let who = Person { first_name: "Ada", phone: "1" } else fail
+  let leave = Clock.now().date(in: Clock.zone())
+  Clock.move(48h)
+  let back = Clock.now().date(in: Clock.zone())
+  let old = Outing {
+    id: 3,
+    place: "Goa",
+    leave,
+    back,
+    seats: 2,
+    price: 1.5,
+    sure: true,
+    kind: .Beach,
+    mood: nil,
+    begins: Clock.now(),
+    night: .Bus("7A"),
+    who,
+    tags: ["old"]
+  } else fail
+  draft = outing.edit(old)
+  open(Plan())
+  check(shows("Goa") && shows("7A") && shows("1.5"))
+  press("Save")
+  let new = planned.get(0) else { fail("nothing came") }
+  check(
+    new.place == old.place && new.leave == leave && new.back == back && new.seats == 2 && new.price == 1.5
+  )
+  check(
+    new.sure &&
+        new.kind == .Beach &&
+        new.mood == nil &&
+        new.begins == old.begins &&
+        new.night == .Bus("7A") &&
+        new.tags == ["old"] &&
+        new.id == 3
+  )
+  check(new.who.phone == "1")
+}

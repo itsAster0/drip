@@ -25,6 +25,37 @@ const TYPED: &str = "call (text) -> nil";
 /// The one for a function that takes the number of a page.
 const PAGED: &str = "call (int) -> nil";
 
+/// What the native view of a plugin may call.
+struct Native {
+    node: Id,
+    view: u32,
+    functions: Vec<Function>,
+}
+
+#[derive(Clone, Copy)]
+struct Function {
+    /// What the native view calls it. No other function ever has it, so one from before does nothing.
+    number: i64,
+    held: Held,
+    /// The start that calls it.
+    start: u32,
+    /// The last one that it began.
+    task: u64,
+}
+
+/// The functions of an `arranged`, which say where its parts go.
+struct Arranged {
+    node: Id,
+    view: u32,
+    /// Across, then down.
+    functions: [Held; 2],
+    /// The start that calls them.
+    start: u32,
+    version: u64,
+    /// What they read, besides what they got.
+    reads: Vec<Cell>,
+}
+
 /// What follows a track in one box. What it runs along is looked up when everything is there.
 struct Trails {
     node: Id,
@@ -80,6 +111,12 @@ enum Means {
     Image,
     /// A native view of a plugin.
     Phone,
+    /// One that has other parts inside.
+    PhoneHolder,
+    /// Functions of the app say where its parts go.
+    Arranged,
+    /// What such a function said.
+    Placed,
     Tap,
     /// The same, for a block that gets the place.
     TapAt,
@@ -118,13 +155,22 @@ impl Means {
         use Means::*;
         matches!(
             self,
-            Holder(_) | Card | Dressed | Themed | Above | Pages | Zoom | Paragraph
+            Holder(_)
+                | Card
+                | Dressed
+                | Themed
+                | Above
+                | Pages
+                | Zoom
+                | Paragraph
+                | PhoneHolder
+                | Arranged
         )
     }
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 52] = {
+const MEANS: [(&str, Means); 55] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -148,6 +194,9 @@ const MEANS: [(&str, Means); 52] = {
         ("draw.icon", Means::Icon),
         ("draw.image", Means::Image),
         ("draw.phone", Means::Phone),
+        ("draw.holder", Means::PhoneHolder),
+        ("draw.arranged", Means::Arranged),
+        ("draw.placed", Means::Placed),
         ("draw.tap", Means::Tap),
         ("draw.tap_at", Means::TapAt),
         ("draw.says", Means::Says),
@@ -216,7 +265,7 @@ struct Part {
     end: u32,
     /// In the tree, or `NONE` while it isn't there.
     node: Id,
-    /// The view, the list or the `on` that it stands for.
+    /// The view, the list, the `on`, the native view or the `arranged` that it stands for.
     of: u32,
 }
 
@@ -356,6 +405,12 @@ pub struct Views {
     lists: Vec<Option<Rows>>,
     ons: Vec<Option<On>>,
     free_ons: Vec<u32>,
+    natives: Vec<Option<Native>>,
+    free_natives: Vec<u32>,
+    arranged: Vec<Option<Arranged>>,
+    free_arranged: Vec<u32>,
+    /// The number of the last function that a native view got.
+    functions: i64,
     /// How many lines of `look { }` in behaviours there are.
     wearing: usize,
     /// The views that get their looks again, because a behaviour in them says something else now.
@@ -423,6 +478,8 @@ pub struct Views {
     left: bool,
     /// The screen can be seen already, so a new part in it comes in the way that its look says.
     coming: bool,
+    /// How often a layout of the app was asked where its parts go.
+    pub arranges: usize,
     /// How often a view was drawn.
     pub drawn: usize,
     /// The nodes of views that are gone.
@@ -448,6 +505,11 @@ impl Views {
             lists: Vec::new(),
             ons: Vec::new(),
             free_ons: Vec::new(),
+            natives: Vec::new(),
+            free_natives: Vec::new(),
+            arranged: Vec::new(),
+            free_arranged: Vec::new(),
+            functions: 0,
             wearing: 0,
             dress_again: Vec::new(),
             screens: Vec::new(),
@@ -483,6 +545,7 @@ impl Views {
             busy: Vec::new(),
             left: false,
             coming: false,
+            arranges: 0,
             drawn: 0,
             hidden: false,
             dead: Vec::new(),
@@ -574,6 +637,10 @@ impl Views {
                 for row in (0..rows.len()).filter(|&row| rows.is_near(row)) {
                     self.each_read(rows.view(row), each);
                 }
+            } else if part.means == Means::Arranged {
+                let arranged = self.arranged[part.of as usize].as_ref();
+                let reads = arranged.map_or(&[][..], |it| &it.reads);
+                reads.iter().copied().for_each(&mut *each);
             }
         }
     }
@@ -619,6 +686,12 @@ impl Views {
         }
         for list in self.lists.iter().flatten() {
             list.each_held(each);
+        }
+        for native in self.natives.iter().flatten() {
+            native.functions.iter().for_each(|it| each(it.held));
+        }
+        for arranged in self.arranged.iter().flatten() {
+            arranged.functions.iter().for_each(|it| each(*it));
         }
     }
 
@@ -708,12 +781,13 @@ impl Views {
     }
 
     /// Marks the views that read something that changed. `lost` gets the answers that they can't keep: the view and the place among its own.
-    fn mark(&mut self, lost: &mut Vec<(u32, usize)>) {
+    /// The layouts that read such a thing are asked again, without drawing their view.
+    fn mark(&mut self, lost: &mut Vec<(u32, usize)>, tree: &mut Tree) {
         let mut changed = std::mem::take(&mut self.changed);
         changed.sort_unstable_by_key(|it| (order(it.0), it.1));
         changed.dedup();
         // The first values of its own state are no news to a view.
-        let news = |v: usize, reads: &[Cell]| {
+        let news = |v: Option<u32>, reads: &[Cell]| {
             let new = |&cell: &Cell| {
                 let from = order(cell);
                 let at = changed.partition_point(|it| order(it.0) < from);
@@ -723,22 +797,27 @@ impl Views {
                     }
                     (cell, other) => cell == other,
                 });
-                found.any(|it| it.1 != v as u32)
+                found.any(|it| Some(it.1) != v)
             };
             reads.iter().copied().find(new)
         };
+        for arranged in self.arranged.iter().flatten() {
+            if news(None, &arranged.reads).is_some() {
+                tree.arrange_again(arranged.node);
+            }
+        }
         for (v, view) in self.all.iter_mut().enumerate() {
             let Some(view) = view else { continue };
             // Each by what it read itself. The last drawing may not have come to it, and then the view doesn't know these cells.
             for (at, kept) in view.kept.iter().enumerate() {
-                if kept.good && news(v, &kept.reads).is_some() {
+                if kept.good && news(Some(v as u32), &kept.reads).is_some() {
                     lost.push((v as u32, at));
                 }
             }
             if view.stale {
                 continue;
             }
-            let Some(cell) = news(v, &view.reads) else {
+            let Some(cell) = news(Some(v as u32), &view.reads) else {
                 continue;
             };
             view.stale = true;

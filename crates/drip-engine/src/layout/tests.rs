@@ -76,6 +76,56 @@ impl Ruler {
     }
 }
 
+impl Measure for Ruler {
+    fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+        self.measure(questions)
+    }
+
+    fn place(&mut self, _node: Id, down: bool, area: Area) -> Option<Placed> {
+        Some(steps(down, &area))
+    }
+}
+
+/// Every answer about a text is damaged.
+struct Broken;
+
+impl Measure for Broken {
+    fn measure(&mut self, _questions: &[u8]) -> Vec<u8> {
+        vec![0]
+    }
+
+    fn place(&mut self, _node: Id, down: bool, area: Area) -> Option<Placed> {
+        Some(steps(down, &area))
+    }
+}
+
+/// A layout from outside that uses all that it's told: each part starts below the last one and a bit further in.
+fn steps(down: bool, area: &Area) -> Placed {
+    let count = area.parts.len() as f64;
+    let mut placed = Placed::default();
+    let mut end = 0.0;
+    for (i, part) in area.parts.iter().enumerate() {
+        let room = area.room.unwrap_or(part.wants);
+        let size = if part.fills {
+            room / count
+        } else if part.part > 0.0 {
+            room * part.part
+        } else if part.bends && i % 3 == 2 {
+            room
+        } else {
+            part.wants.min(room.max(part.least))
+        };
+        let at = if down {
+            end + (part.base / 4.0).min(part.size) + part.at / 8.0
+        } else {
+            i as f64 * area.gap
+        };
+        end = at + size;
+        placed.parts.push([at, size]);
+    }
+    placed
+}
+
 fn words(text: &str) -> Content {
     Content::Text(Paragraph {
         pieces: vec![Piece {
@@ -1048,6 +1098,14 @@ fn a_part_hears_only_what_it_can() {
     assert_eq!(tree.set_hears(list, 1), Err(Refused::OtherPart));
     assert_eq!(tree.set_hears(text, 1), Err(Refused::OtherPart));
     assert_eq!(tree.set_hears(text, 0), Ok(()));
+    // A native view that holds others is a box to all but the renderer.
+    let holder = tree.add_holder();
+    tree.insert(WINDOW, 0, holder).unwrap();
+    assert_eq!(tree.insert(holder, 0, text), Ok(()));
+    assert_eq!(tree.set_hears(holder, 15), Ok(()));
+    assert_eq!(tree.set_look(holder, None), Ok(()));
+    assert_eq!(tree.set_kind(holder, Kind::Row), Err(Refused::OtherPart));
+    assert_eq!(tree.part(slot(holder)), 8);
 }
 
 #[test]
@@ -1225,11 +1283,15 @@ fn random_content(rng: &mut Rng) -> Content {
             enter: rng.pick(&[Enter::Auto, Enter::Send]),
             ..Input::default()
         }),
-        2 => Content::Phone {
-            name: "map".into(),
-            data: vec![1; rng.below(3)],
-        },
+        2 => random_phone(rng),
         _ => random_text(rng),
+    }
+}
+
+fn random_phone(rng: &mut Rng) -> Content {
+    Content::Phone {
+        name: "map".into(),
+        data: vec![1; rng.below(3)],
     }
 }
 
@@ -1250,6 +1312,8 @@ fn random_kind(rng: &mut Rng) -> Kind {
         Kind::Box,
         Kind::Stack,
         Kind::Grid(columns),
+        Kind::Own,
+        Kind::Own,
         scroll,
     ])
 }
@@ -1266,6 +1330,11 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
             let new = match rng.below(9) {
                 0..4 => tree.add(random_kind(rng)),
                 4 => tree.add(Kind::Space),
+                5 => {
+                    let new = tree.add_holder();
+                    tree.set_content(new, random_phone(rng)).unwrap();
+                    new
+                }
                 _ => tree.add_leaf(random_content(rng)),
             };
             tree.set_values(new, random_values(rng)).unwrap();
@@ -1385,7 +1454,13 @@ fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
         for &kid in tree.kids(old_parent) {
             let (node, paint) = (&tree.nodes[slot(kid)], &tree.paint[slot(kid)]);
             let id = match (node.kind, &paint.content.now) {
-                (Some(kind), _) => new.add(kind),
+                (Some(kind), None) => new.add(kind),
+                (Some(kind), Some(content)) => {
+                    let id = new.add_holder();
+                    assert_eq!(kind, Kind::Box);
+                    new.set_content(id, content.clone()).unwrap();
+                    id
+                }
                 (None, content) => new.add_leaf(content.clone().unwrap()),
             };
             new.set_values(id, node.values).unwrap();
@@ -1522,11 +1597,10 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
             let mut ruler = Ruler::default();
             if rng.percent(5) {
                 // One that fails in between changes nothing about what comes out later.
-                let _ = tree.layout(&mut |_: &[u8]| vec![0]);
+                let _ = tree.layout(&mut Broken);
             }
             if rng.percent(20) {
-                tree.layout(&mut |block: &[u8]| ruler.measure(block))
-                    .unwrap();
+                tree.layout(&mut ruler).unwrap();
                 random_change(&mut tree, &mut rng, &mut known);
                 ruler.calls = 0;
             }
@@ -1534,9 +1608,7 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
                 tree.begin_again();
                 screen = Screen::new();
             }
-            let block = tree
-                .present(&mut |block: &[u8]| ruler.measure(block))
-                .unwrap();
+            let block = tree.present(&mut ruler).unwrap();
             assert!(ruler.calls <= 2);
             screen
                 .apply(&block)
@@ -1550,8 +1622,9 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
             }
             let (mut new, pairs) = copy(&tree);
             let mut fresh = Screen::new();
-            let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
-            fresh.apply(&new.present(ruler).unwrap()).unwrap();
+            fresh
+                .apply(&new.present(&mut Ruler::default()).unwrap())
+                .unwrap();
             assert_eq!(
                 noticed(&screen),
                 noticed(&fresh),
@@ -2435,6 +2508,14 @@ fn events() -> Vec<(Vec<u8>, Event)> {
             Event::Pictured {
                 node: 5,
                 size: None,
+            },
+        ),
+        (
+            [&[17][..], &five, &five, &[0; 4], &[1, 0, 0, 0], &[3, 1]].concat(),
+            Event::Called {
+                node: 5,
+                function: 5,
+                inputs: vec![drip_code::border::Value::Bool(true)],
             },
         ),
     ]

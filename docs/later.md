@@ -1,31 +1,30 @@
 # After version 1
 
 These were in the first draft of the language. Each is useful, but none is needed to show that the idea works. The
-words they need (`rule` `worker`) aren't in version 1. They mean something only in their place, so adding them
+words they need (such as `worker`) aren't in version 1. They mean something only in their place, so adding them
 later breaks no code.
 
 | Feature | Example | Waits for |
 |---|---|---|
-| Rules on records, and forms made from them | `rule back > leave, "Come back after you leave"` with `form(Outing)` | A screen with a real form |
-| Changing the type of saved values | `saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }` | A second release that needs it. Until then, a new name |
-| Tools: a language server, replaying events, looking into the network, screens and themes | "may pause" and "changes state" shown next to a call in the editor, from what the compiler already knows | The language standing still for a while |
+| Tools: replaying events, looking into the network, screens and themes | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | The language standing still for a while |
 | Calls that have to arrive | `saved fn save_note(id: CourseId, note: text) -> nil!` | A decision about waiting calls whose inputs change in an update |
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
 | Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
 | Asking whether a field changed during a pause | `let seen = watch(account.balance)`, then `seen.changed`. It counts changes, so going back to the old value counts too | A case that the warning and `source` don't solve. It costs memory and time while running |
-| Editing a copy | `state draft = draft_of(profile)` with `changed`, `reset` and `commit`, and what to do when the original changed meanwhile | A screen that edits a saved record |
 | Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | Real code where it helps |
 | Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | A case that an `enum` with one case, or a list, doesn't cover |
 | Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
 | A promise that a function only works things out | `pure fn percent(..)`. The compiler knows it already without the word, so this only stops a later change | A public function where that matters |
-| Types with a limit | `type Percent = new int where 0..100`, checked once where the value is made | The rules on records above. It's the same idea |
+| Types with a limit | `type Percent = new int where 0..100`, checked once where the value is made | Someone who needs it. It's the same idea as a [`rule`](spec.md#rules) in a type |
 | Looking into something that can be `nil` | `student.mentor?.name ?? "None"` | Real code where `if let` is too long |
 | Taking a record apart | `let { attended, total } = course` | The same |
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
 | JIT on Android | | Measurements on a phone that show the interpreter is too slow |
-| Compiled modules | [Updates replace single ones](#compiled-modules) | The owner, see the [backlog](#backlog) |
+| Compiled modules | [Updates replace single ones](#compiled-modules) | Its trial, see [next](#next) |
 | iPhone | A renderer for UIKit, with the same three calls | The owner, see the [backlog](#backlog) |
-| The web, build targets, desktop | [Other screens](#other-screens) | The same |
+| The web, desktop | [Other screens](#other-screens) | The same |
+| Build targets | [`--target`](#targets) | See [next](#next) |
+| Updates that a script starts or sets up | [With a weight and a note](#updates-from-a-script) | See [next](#next) |
 | More for tablets, foldables and a mouse | [Other screens](#other-screens) | An app that needs it |
 | Widgets and the lock screen | | |
 | Sending a user's screen, with their consent | The change blocks, without private values | Tracing |
@@ -35,25 +34,22 @@ later breaks no code.
 The owner wants these after steps 5 to 10 and 12 of the [plan](plan.md), before a real screen of an app. What helps most apps comes first, and what
 needs something else comes after it:
 
-1. **Saved values that change their type**, because `was` for a new name is there already.
-2. **Tools:** a language server, and replaying events. They help with everything that is written after them.
-3. **Rules on records, and forms**, with the `derive` of [open.md](open.md). Then editing a copy, which a form needs for something that is saved.
-4. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
-5. **Calls that have to arrive, workers, and sources that stay connected.**
+1. **Tools:** the [language server](editor.md), which is there, and replaying events. They help with everything that is written after them.
+2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
+3. **Calls that have to arrive, workers, and sources that stay connected.**
 
 The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
 one makes the language bigger for everybody.
 
-## Backlog
+## Next
 
-**Nobody works on these until the owner brings them back** (decided on 24 December 2026). Android stays the only renderer. What is decided about
-them stays as it is, and nothing in version 1 or in step 12 of the plan waits for them or gets another shape because of them.
+The owner took these three out of the backlog on 25 December 2026. They come after [the order](#the-order) above, and each begins with a design.
 
-- **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
-- **Build targets** and [`--target`](#targets), since they only matter with a second renderer.
-- **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
-- **[Compiled modules](#compiled-modules)** in the app from the store, with updates that replace single ones. The owner's idea. To be discussed first.
-- **[Updates that a script starts or sets up](#updates-from-a-script).** The owner's idea too.
+| | What | Begins with |
+|---|---|---|
+| 1 | [Updates from a script](#updates-from-a-script), with a weight and a note for each release | The answers to what is open there. Phone, signed list, tools and script exist, so it adds to all four |
+| 2 | [Compiled modules](#compiled-modules) | The trial, which decides whether the rest is built |
+| 3 | [Build targets](#targets) | A second thing to choose. With Android alone there is none |
 
 ### Compiled modules
 
@@ -122,10 +118,16 @@ app needs that code before the first release where it matters, and an older one 
 
 **Measure first** what an early look costs the first screen. If a user can feel it, that choice stays out.
 
+## Backlog
+
+**Nobody works on these until the owner brings them back** (decided on 24 December 2026). Android stays the only renderer. What is decided about
+them stays as it is, and nothing before them waits for them or gets another shape because of them.
+
+- **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
+- **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
+
 ## Rules for these
 
-- **Rules:** making a record of a type with a `rule` gives a `T!`, and its fields can't be set later. A message belongs
-  to the first field that its rule names.
 - **Saved values:** the old value stays until the new release has started well, so going back finds it.
 - **Calls that have to arrive** may run more than once with the same `call.id`. The other side has to ignore repeats.
   Before building them, decide what happens on a conflict, and to waiting calls when the user signs out.
@@ -143,7 +145,7 @@ wrong. The code here is only an example of how it could look.
 | 3 | Downloads that go on in the background | Course files, a few at a time, with one progress for all screens | [Effects](spec.md#effects), `saved` | A native plugin. Files as handles |
 | 4 | Sources that stay connected | Community: posts arrive by themselves and are there offline | `saved source`, the end of a fetch when nobody shows it | A source whose effect answers more than once |
 | 5 | Changes to single fields | One entry and one notification for a new room, mark or attendance | `on courses.changed` with the old and new record | An inbox plugin. A notification plugin |
-| 6 | Forms | Outings: which fields count depends on the kind, then a review before sending | "Rules on records" [above](#after-version-1) | Those rules, and `bind`, an [open question](plan.md#decisions-still-needed) |
+| 6 | Forms | Outings: which fields count depends on the kind, then a review before sending | The plugin [`form`](forms.md) | Nothing new. The review is a screen that shows the record before it's sent |
 | 7 | Sending what must not be sent twice | An outing whose reply got lost | [Kinds of errors](spec.md#kinds-of-errors), `single fn`, `saved` | A plugin for the steps below. "Calls that have to arrive" [above](#after-version-1) is the other case, where a repeat is safe |
 | 8 | Widgets | The next class on the home screen | Views and looks | "Widgets and the lock screen" [above](#after-version-1): a renderer for the few parts that Android allows there |
 | 9 | A view as PNG or PDF | Sharing Wrapped, a timetable or grades | Views, themes, the [private values](spec.md#private-values) | A renderer that can draw off the screen |
@@ -365,7 +367,7 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 | What | Decision | Why |
 |---|---|---|
 | The web | In the [backlog](#backlog) | It's a third renderer. What it needs from the language is there |
-| `--target` | In the [backlog](#backlog), together with the second renderer | With one target there is nothing to choose |
+| `--target` | One of the [next three](#next) | With one target there is nothing to choose, so first it needs a second one |
 | Tablets and foldables | `wide` in version 1. The rest later | [One condition](spec.md#themes-and-looks) covers a list next to its detail |
 | Several windows of one app, and where the fold is | After version 1 | Each window needs open screens of its own. The fold is one more field of `window` |
 | Mouse and keyboard | [The basics](screen.md#a-mouse-and-a-keyboard) in version 1 | People who can't use a finger need them too |

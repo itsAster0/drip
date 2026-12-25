@@ -390,8 +390,13 @@ mod tests {
             if matches!(say, Say::First) && self.draws {
                 self.inbox.send(Came::News(vec![8]));
             }
-            if let Say::Release { is_new: false, .. } = say {
-                let _ = self.shown.send("good".into());
+            let told = match say {
+                Say::Release { is_new: false, .. } => "good",
+                Say::Left => "left",
+                _ => "",
+            };
+            if !told.is_empty() {
+                let _ = self.shown.send(told.into());
             }
             self.test.say(say);
         }
@@ -730,7 +735,8 @@ mod tests {
     /// The user closes the app, or goes back from the last screen.
     #[test]
     fn a_job_goes_on_when_the_user_leaves() {
-        let app = release(1, &works("one", "wait(300ms)  done += 10"));
+        // Long enough that a busy computer brings the user back before it's over.
+        let app = release(1, &works("one", "wait(1s)  done += 10"));
         let job = || Came::News(job_news(7, "main.Count", 60_000));
         for leaves in [|| Came::News(vec![11]), || Came::Event(vec![8])] {
             let place = Place::new("leaves");
@@ -750,7 +756,7 @@ mod tests {
                 inbox.send(job());
                 sees(screens, "one 12");
                 inbox.send(leaves());
-                std::thread::sleep(Duration::from_millis(50));
+                sees(screens, "left");
                 inbox.send(Came::News(vec![7]));
                 inbox.send(Came::Event(Window::begins()));
                 sees(screens, "one 22");

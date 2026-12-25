@@ -3,7 +3,8 @@
 use drip_code::border::{APP, Interpreter, Value};
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{
-    Source, Texts, build, build_for, build_to_run, check, missing, translate, untranslated,
+    Source, Texts, build, build_for, build_to_run, check, check_and_make, missing, translate,
+    untranslated,
 };
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
@@ -13,6 +14,8 @@ use std::num::IntErrorKind;
 
 #[path = "../../drip/src/live.rs"]
 mod live;
+#[path = "../../drip/src/maker.rs"]
+mod maker;
 
 const LIMITS: Limits = Limits {
     steps: 10_000_000,
@@ -386,6 +389,28 @@ fn the_message_of_an_error_is_translated_too() {
     assert_eq!(run(text, &[("de", german)]), "\"Es ist kein Geld mehr da\"");
 }
 
+/// The text of a rule is for people too, also one with a number in it, and when the field is private.
+#[test]
+fn the_text_of_a_rule_is_translated_too() {
+    let text = "let most = 4\n\
+        type Trip {\n  leave: int\n  back: int\n  people: int\n  pin: private text\n  \
+        rule back > leave, \"Come back after you leave\"\n  \
+        rule people <= most, tr(\"At most {most} people\", one: \"One at most\")\n  \
+        rule pin.len == 4, \"4 digits\"\n}\n\
+        fn trip(back: int, people: int, pin: private text) -> text {\n  \
+        let trip = Trip { leave: 1, back, people, pin } else err { return err.message }\n  \
+        return \"{trip.people}\"\n}\n\
+        fn main() -> [text] {\n  Language.use(\"de\")\n  \
+        return [trip(1, 1, \"1234\"), trip(2, 5, \"1234\"), trip(2, 1, \"1\"), trip(2, 1, \"1234\")]\n}";
+    let german = "Come back after you leave\n  = Komm nach der Abfahrt zurück\n\n\
+        At most {most} people\n  one = Höchstens einer\n  other = Höchstens {most} Leute\n\n\
+        4 digits\n  = 4 Ziffern\n";
+    assert_eq!(
+        run(text, &[("de", german)]),
+        "[\"Komm nach der Abfahrt zurück\", \"Höchstens 4 Leute\", \"4 Ziffern\", \"1\"]"
+    );
+}
+
 #[test]
 fn an_app_knows_its_languages() {
     let text = "fn main() -> [text] {\n  let first = Language.now()\n  Language.use(first)\n  \
@@ -546,7 +571,15 @@ fn app(text: &str, texts: &[(&str, &str)]) -> (App, usize) {
         text,
         plugin: false,
     };
-    let checked = check(&[source]);
+    let form = Source {
+        name: "form",
+        text: include_str!("../../../plugins/form.drip"),
+        plugin: true,
+    };
+    let checked = match text.contains("use form.of") {
+        true => check_and_make(&[source, form], &maker::run),
+        false => check(&[source]),
+    };
     let shown = checked.errors.iter().map(|it| it.show("main", text));
     let shown: String = shown.collect();
     let mut app = checked.app.unwrap_or_else(|| panic!("{shown}"));
@@ -696,6 +729,14 @@ impl Phone {
 
     fn press(&mut self, what: &str) -> usize {
         self.press_by(what, "")
+    }
+
+    fn write(&mut self, what: &str, by: &str) {
+        let parent = |node| self.live.views.parent(node);
+        for event in self.window.write(what, by, parent).expect(by) {
+            self.does(|live, out| live.deliver(out, &event).unwrap());
+        }
+        self.draw();
     }
 
     fn press_by(&mut self, what: &str, by: &str) -> usize {
@@ -982,6 +1023,29 @@ fn a_time_is_shown_in_its_zone() {
 }
 
 /// Each text as a `num` and as an `int`, written again. `!` stands before a mistake.
+/// The clock on the wall says the same on the other day, also when it was set forward or back between them.
+#[test]
+fn a_time_goes_to_another_day() {
+    let text = r#"
+fn at(from: text) -> time { let it = from.time() else { return Clock.epoch() }  return it }
+fn moved(from: text, day: text) -> text {
+  let zone = Zone { ahead: [3600000, 1774746000000, 7200000, 1792890000000, 3600000] }
+  return "{at(from).with(at(day).date(in: zone), in: zone)}"
+}
+fn main() -> text {
+  [
+    moved("2026-01-05T09:15:00Z", "2026-06-01T12:00:00Z")
+    moved("2026-06-01T22:30:00Z", "2026-01-05T12:00:00Z")
+    moved("2026-01-05T01:30:00Z", "2026-03-29T12:00:00Z")
+    moved("2026-06-01T00:30:00Z", "2026-10-25T12:00:00Z")
+    moved("2026-01-05T09:15:00Z", "1969-12-31T12:00:00Z")
+  ].join(" ")
+}
+"#;
+    let want = "2026-06-01T08:15:00Z 2026-01-04T23:30:00Z 2026-03-29T01:30:00Z 2026-10-25T00:30:00Z 1969-12-31T09:15:00Z";
+    assert_eq!(run(text, &[]), format!("{want:?}"));
+}
+
 #[test]
 fn a_number_from_a_text() {
     let mut seed = 0x1234_5678_9abc_def1u64;
@@ -1393,6 +1457,72 @@ fn days_and_times_are_picked_as_the_phone_writes_them() {
     phone.press("३ जून २०२६");
     assert!(place(&phone, "७ जून २०२६")[0] < place(&phone, "१ जून २०२६")[0]);
     assert!(place(&phone, "७ जून २०२६")[1] > place(&phone, "६ जून २०२६")[1]);
+}
+
+/// A number in a form is read as the phone writes it, and a sign that means something else there is a mistake, not a guess.
+#[test]
+fn a_form_reads_numbers_as_people_write_them() {
+    let source = r#"
+use form.of(Fare) as fare
+type Fare { price: num, seats: int, fee: private num? = nil }
+state draft = fare.edit(OLD)
+state secret = fare.secret()
+state all = "none"
+let OLD = Fare { price: 7.25, seats: 3 }
+screen Pay() {
+  fare.Form(draft, secret, "Pay") { new =>
+    let has_fee = if new.fee == 0.5 { "with a fee" } else { "without" }
+    all = "{new.price} for {new.seats} {has_fee}"
+  }
+  text(all)
+}
+fn main() { go(Pay()) }
+"#;
+    let german = "Write a number, such as {1.5.show()}\n  = Schreib eine Zahl, etwa {1.5.show()}\n";
+    let texts = [("de", german), ("hi", "")];
+    let typed = |phone: &Phone, what: &str| {
+        let screen = phone.window.screen.to_string();
+        screen.contains(&format!("input 12,12 376x20 {what:?}"))
+    };
+    // The draft was made before the phone said how it writes, and it follows another language.
+    let mut phone = Phone::new(source, &texts, &["de"]);
+    phone.press("Pay");
+    assert!(phone.has("7.25 for 3 without"), "{}", phone.window.screen);
+    phone.wants = vec!["hi"];
+    phone.active();
+    phone.draw();
+    assert!(typed(&phone, "7.25"), "{}", phone.window.screen);
+    for (language, old, bad, new, seats, fee) in [
+        ("de", "7,25", "2.5", "\u{2212}2,5", "12", "0,5"),
+        ("hi", "7.25", "2,5", "-२.५", "१२", "०.५"),
+        ("en", "7.25", "2,5", "-2.5", " 12", "0.5"),
+    ] {
+        let mut phone = Phone::new(source, &texts, &[language]);
+        assert!(typed(&phone, old), "{}", phone.window.screen);
+        phone.write(bad, "Price");
+        phone.press("Pay");
+        let says = match language {
+            "de" => "Schreib eine Zahl, etwa 1,5",
+            "hi" => "Write a number, such as १.५",
+            _ => "Write a number, such as 1.5",
+        };
+        assert!(
+            phone.has(says) && phone.has("none"),
+            "{}",
+            phone.window.screen
+        );
+        phone.write(new, "Price");
+        phone.write(seats, "Seats");
+        phone.press("Pay");
+        assert!(phone.has("-2.5 for 12 without"), "{}", phone.window.screen);
+        phone.write(fee, "Fee");
+        phone.press("Pay");
+        assert!(
+            phone.has("-2.5 for 12 with a fee"),
+            "{}",
+            phone.window.screen
+        );
+    }
 }
 
 #[test]

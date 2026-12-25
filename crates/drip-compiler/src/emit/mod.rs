@@ -9,7 +9,7 @@ mod shapes;
 use crate::ir::{self, FuncId, Place, Slot};
 use crate::lower::Tables;
 use crate::lower::types::Types;
-use drip_code::{Ins, Module, Of, Op, Type as Raw, Was};
+use drip_code::{Ins, Module, Of, Op, Turn, Type as Raw, Was};
 use live::{Live, can_lend};
 use select::{K, Selected};
 use std::collections::{HashMap, HashSet};
@@ -378,7 +378,11 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
         })
         .map(|(at, old)| Was {
             of: Of::State(at as u32),
-            name: old.clone(),
+            name: old.name.clone(),
+            turn: old.turn.map(|(shape, turn)| Turn {
+                shape,
+                func: func(turn),
+            }),
         })
         .collect();
     module.states = states
@@ -394,7 +398,7 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
             first: func(state.first),
         })
         .collect();
-    module.shapes = shapes::used(&tables.shapes, &mut module.states, func);
+    module.shapes = shapes::used(&tables.shapes, &mut module.states, &mut module.was, func);
     module.effects = effects
         .iter()
         .map(|&at| &tables.effects[at])
@@ -576,7 +580,8 @@ fn used_types(module: &mut Module, types: &Types) {
         let was = types.app.decls[types.declared(scope).0].was.iter();
         was.map(move |old| Was {
             of: Of::Scope(kind),
-            name: old.clone(),
+            name: old.name.clone(),
+            turn: None,
         })
     });
     module.was.extend(olds);

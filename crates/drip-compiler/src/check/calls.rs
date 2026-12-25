@@ -1,5 +1,6 @@
 //! Calls: which declaration is meant, and which value goes to which input.
 
+use super::marks::{ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, Means, OPEN};
 use super::names::Found;
 use super::values::{Head, Role, a, capital, expr, wrong};
 use super::{Checker, Node, all_of, closest, count};
@@ -14,15 +15,30 @@ struct Sig {
     shown: String,
     /// The declaration with the `T`s.
     owner: Option<Id>,
+    /// What has the inputs.
+    of: Of,
     /// A view can also get looks.
     view: Option<Id>,
     inputs: Rc<[Input]>,
     result: Type,
 }
 
+/// Where the inputs of a call are written.
+#[derive(Clone, Copy)]
+enum Of {
+    Decl(Id),
+    /// A part of an effect.
+    Part(Id, usize),
+    /// The inputs of a source inside a view.
+    Local,
+    /// They have no names.
+    Value,
+}
+
 /// What a call was given, in the order of the inputs.
 struct Given {
     inputs: Vec<Option<Expr>>,
+    names: Vec<String>,
     of: Vec<Type>,
     result: Type,
     looks: Vec<(usize, Expr)>,
@@ -40,6 +56,7 @@ fn call(to: Target, given: Given, scope: Option<Box<Expr>>, span: Span) -> Expr 
     let call = Call {
         to,
         inputs: given.inputs,
+        names: given.names,
         of: given.of,
         scope,
         looks: given.looks,
@@ -55,6 +72,7 @@ fn call(to: Target, given: Given, scope: Option<Box<Expr>>, span: Span) -> Expr 
 fn simple(result: Type, inputs: Vec<Option<Expr>>) -> Given {
     Given {
         inputs,
+        names: vec![],
         of: vec![],
         result,
         looks: vec![],
@@ -80,9 +98,18 @@ impl<'a> Checker<'a> {
                 self.dot(name, args, want.as_ref(), span)
             }
             Tree::Name(name) => match self.find(name, of.span) {
-                None if name == "back" => self.back(args, span),
-                None if name == "answer" => self.answer(args, span),
-                None if name == "calls" => self.calls(args, span),
+                None if name == "back" => {
+                    self.mark(of.span, || Means::Word(BACK));
+                    self.back(args, span)
+                }
+                None if name == "answer" => {
+                    self.mark(of.span, || Means::Word(ANSWER));
+                    self.answer(args, span)
+                }
+                None if name == "calls" => {
+                    self.mark(of.span, || Means::Word(CALLS));
+                    self.calls(args, span)
+                }
                 None if name == "together" => {
                     self.error(
                         "E015",
@@ -201,6 +228,7 @@ impl<'a> Checker<'a> {
                 let sig = Sig {
                     shown,
                     owner: Some(id),
+                    of: Of::Decl(id),
                     view: matches!(self.nodes[id], Node::View(_)).then_some(id),
                     inputs: function.inputs.clone(),
                     result,
@@ -263,6 +291,7 @@ impl<'a> Checker<'a> {
                 let sig = Sig {
                     shown: shown.clone(),
                     owner: None,
+                    of: Of::Decl(id),
                     view: None,
                     inputs: inputs.clone(),
                     result: Type::named(self.known.source, &[ty]),
@@ -395,6 +424,9 @@ impl<'a> Checker<'a> {
         let DeclKind::Fn(function) = &self.decls[id].kind else {
             return false;
         };
+        if function.tells_private() {
+            return false;
+        }
         function.inputs.iter().any(|input| {
             let ty = input.ty.fill(id, of);
             ty.any(&mut |ty| matches!(ty, Type::Generic(..))) || self.private_part(&ty).is_some()
@@ -429,6 +461,7 @@ impl<'a> Checker<'a> {
                 let sig = Sig {
                     shown: source,
                     owner: None,
+                    of: Of::Value,
                     view: None,
                     inputs: inputs.iter().map(|ty| unnamed(ty.clone())).collect(),
                     result: (**result).clone(),
@@ -478,6 +511,7 @@ impl<'a> Checker<'a> {
                 let sig = Sig {
                     shown: source,
                     owner: None,
+                    of: Of::Local,
                     view: None,
                     inputs,
                     result: ty.clone(),
@@ -514,6 +548,7 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> Expr {
         if let Some(own) = self.belongs_to(id, &name.text) {
+            self.mark(name.span, || Means::Decl(own));
             return self.call_decl(own, None, None, args, block, hint, span, name.span);
         }
         let shown = self.path_of(id);
@@ -538,6 +573,7 @@ impl<'a> Checker<'a> {
                 let sig = Sig {
                     shown: format!("{shown}.{}", name.text),
                     owner: opens(inputs).then_some(id),
+                    of: Of::Part(id, at),
                     view: None,
                     inputs: inputs.clone(),
                     result: result.clone(),
@@ -567,6 +603,7 @@ impl<'a> Checker<'a> {
                 });
                 match found {
                     Some(method) if self.decls[method].file == self.language => {
+                        self.mark(name.span, || Means::Decl(method));
                         self.call_decl(method, None, None, args, block, hint, span, name.span)
                     }
                     _ => {
@@ -638,6 +675,7 @@ impl<'a> Checker<'a> {
             "close" => (ScopeCall::Close, Type::Nil),
             "forget" => (ScopeCall::Forget, Type::Nil),
             "current" => {
+                self.mark(name.span, || Means::Word(CURRENT));
                 let brackets = Span {
                     start: name.span.end,
                     end: span.end,
@@ -661,9 +699,17 @@ impl<'a> Checker<'a> {
                 return wrong(span);
             }
         };
+        self.mark(name.span, || {
+            Means::Word(match kind {
+                ScopeCall::Open => OPEN,
+                ScopeCall::Close => CLOSE,
+                ScopeCall::Forget => FORGET,
+            })
+        });
         let sig = Sig {
             shown: format!("{shown}.{}", name.text),
             owner: None,
+            of: Of::Decl(id),
             view: None,
             inputs: if kind == ScopeCall::Close {
                 Rc::new([])
@@ -690,6 +736,7 @@ impl<'a> Checker<'a> {
     /// The inputs of `needs Http("example.com")`.
     pub fn effect_inputs(
         &mut self,
+        id: Id,
         shown: &str,
         inputs: &Rc<[Input]>,
         args: &'a [tree::Arg],
@@ -699,6 +746,7 @@ impl<'a> Checker<'a> {
         let sig = Sig {
             shown,
             owner: None,
+            of: Of::Decl(id),
             view: None,
             inputs,
             result: Type::Nil,
@@ -720,6 +768,7 @@ impl<'a> Checker<'a> {
         let sig = Sig {
             shown,
             owner: Some(id),
+            of: Of::Decl(id),
             view: None,
             inputs: function.inputs.clone(),
             result: function.result.clone(),
@@ -834,10 +883,12 @@ impl<'a> Checker<'a> {
             return wrong(span);
         }
         if let Some(id) = in_scope {
+            self.mark(name.span, || Means::Decl(id));
             let scope = Some(Box::new(value));
             return self.call_decl(id, scope, None, args, block, hint, span, name.span);
         }
         if let [id] = here[..] {
+            self.mark(name.span, || Means::Decl(id));
             return self.call_decl(id, None, Some(value), args, block, hint, span, name.span);
         }
         if field || candidates.is_empty() {
@@ -896,6 +947,7 @@ impl<'a> Checker<'a> {
                 f.inputs.len() == given + 1 && (candidates.len() == 1 || takes == function)
             })
             .unwrap_or(candidates[0]);
+        self.mark(name.span, || Means::Decl(id));
         let DeclKind::Fn(function) = &self.decls[id].kind else {
             return wrong(span);
         };
@@ -928,6 +980,7 @@ impl<'a> Checker<'a> {
         let sig = Sig {
             shown: name.text.clone(),
             owner: Some(id),
+            of: Of::Decl(id),
             view: None,
             inputs,
             result,
@@ -1097,6 +1150,20 @@ impl<'a> Checker<'a> {
 
     // Inputs.
 
+    /// Notes what the name before the colon of an input means.
+    fn mark_input(&mut self, span: Span, sig: &Sig, at: usize) {
+        match sig.of {
+            Of::Decl(id) => self.mark(span, || Means::Field(id, at)),
+            Of::Part(id, part) => self.mark(span, || Means::PartInput(id, part, at)),
+            Of::Local => {
+                let input = &sig.inputs[at];
+                let (own, ty, file) = (input.span, input.ty.clone(), self.ctx.file);
+                self.mark(span, || Means::Local(file, own, LocalKind::Input, ty));
+            }
+            Of::Value => {}
+        }
+    }
+
     fn apply(
         &mut self,
         sig: &Sig,
@@ -1118,6 +1185,11 @@ impl<'a> Checker<'a> {
             given[0] = Some(self.fit(me, &types[0], role));
         }
         let (mut looks, mut look) = (vec![], None);
+        // Only a `phone` can also do without its block.
+        let of_phone = sig.owner == Some(self.known.phone);
+        let content = types.iter().position(|ty| of_phone && *ty == Type::View);
+        // What a `phone` gets besides its name.
+        let mut more: Vec<(String, Expr)> = vec![];
         let mut good = true;
         // A block is always the last input.
         if let Some(block) = block {
@@ -1140,20 +1212,27 @@ impl<'a> Checker<'a> {
                     .iter()
                     .skip(skip)
                     .position(|input| input.name == name.text);
-                match at.map(|at| at + skip) {
+                let at = at.map(|at| at + skip);
+                if let Some(at) = at {
+                    self.mark_input(name.span, sig, at);
+                }
+                match at {
                     Some(at) if slots[at].is_some() => {
                         good = false;
-                        self.error(
-                            "E020",
-                            name.span,
-                            format!("The input `{}` is given twice", name.text),
-                            "leave out one of them",
-                        );
+                        self.given_twice(name);
                     }
                     Some(at) => slots[at] = Some(Arg::Tree(&arg.value)),
                     None if sig.view.is_some() && self.look_field(&name.text).is_some() => {
                         if let Some((at, value)) = self.look_input(name, &arg.value) {
                             looks.push((at, value));
+                        }
+                    }
+                    None if of_phone => {
+                        if more.iter().any(|it| it.0 == name.text) {
+                            good = false;
+                            self.given_twice(name);
+                        } else if let Some(value) = self.phone_input(name, &arg.value) {
+                            more.push((name.text.clone(), value));
                         }
                     }
                     None => {
@@ -1164,6 +1243,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let next = (skip..slots.len()).find(|&at| slots[at].is_none());
+            let next = next.filter(|&at| Some(at) != content);
             // `text("Hello", .title)`: after the inputs of a view comes the name of a look.
             if let Some(view) = sig.view
                 && look.is_none()
@@ -1189,10 +1269,13 @@ impl<'a> Checker<'a> {
                             arg.value.span,
                             format!(
                                 "`{shown}` takes {}, so `{}` is left over",
-                                count(slots.len() - skip, "input"),
+                                count(slots.len() - skip - usize::from(content.is_some()), "input"),
                                 source.lines().next().unwrap_or("")
                             ),
-                            if takes.is_empty() {
+                            if of_phone {
+                                "write a name before it, as in `phone(\"Map\", place: place)`"
+                                    .into()
+                            } else if takes.is_empty() {
                                 format!("write `{shown}()`")
                             } else {
                                 format!("its inputs are `{takes}`")
@@ -1260,7 +1343,7 @@ impl<'a> Checker<'a> {
         }
         self.all_in_one(before, sig, skip, args);
         let missing: Vec<String> = (skip..slots.len())
-            .filter(|&at| slots[at].is_none() && !sig.inputs[at].has_default)
+            .filter(|&at| slots[at].is_none() && !sig.inputs[at].has_default && Some(at) != content)
             .map(|at| sig.inputs[at].name.clone())
             .collect();
         if good && !missing.is_empty() {
@@ -1291,13 +1374,41 @@ impl<'a> Checker<'a> {
         if good && before == self.errors.len() {
             self.swapped_neighbours(sig, skip, args);
         }
+        let (names, more): (Vec<_>, Vec<_>) = more.into_iter().unzip();
+        given.extend(more.into_iter().map(Some));
         Given {
             inputs: given,
+            names,
             of: opens.iter().map(|ty| self.known(ty)).collect(),
             result,
             looks,
             look,
         }
+    }
+
+    fn given_twice(&mut self, name: &tree::Name) {
+        let message = format!("The input `{}` is given twice", name.text);
+        self.error("E020", name.span, message, "leave out one of them");
+    }
+
+    /// Something that a native view gets. Nothing declares its type, so the value has to say it.
+    fn phone_input(&mut self, name: &tree::Name, tree: &'a tree::Expr) -> Option<Expr> {
+        // `close: () => { open = false }` does something, and gives nothing.
+        let hint = matches!(&tree.kind, Tree::Small { names, .. } if names.is_empty());
+        let hint = hint.then(|| Type::Fn([].into(), Rc::new(Type::Nil)));
+        let before = self.errors.len();
+        let value = self.plain(tree, hint.as_ref());
+        let ty = self.known(&value.ty);
+        if (ty == Type::Nil || ty.has_open()) && before == self.errors.len() {
+            self.error(
+                "E011",
+                tree.span,
+                format!("Nothing here says which type `{}` has", name.text),
+                "make it an input of the view around this, with its type, and pass that on",
+            );
+            return None;
+        }
+        Some(value)
     }
 
     /// Whether a dot means something for this input already, so it isn't a look.
@@ -1926,6 +2037,9 @@ impl<'a> Checker<'a> {
             _ => self.fit(value, &of, Role::Other(&role)),
         };
         let after = after.map(|arg| {
+            if let Some(name) = &arg.name {
+                self.mark(name.span, || Means::Word(super::marks::AFTER));
+            }
             let role = Role::Input("after", "answer");
             self.value(&arg.value, &Type::Duration, role)
         });

@@ -3,10 +3,12 @@
 use super::sources::Own;
 use super::*;
 use crate::check::walk::{Part, each_expr};
+use crate::native::{content, named_inputs};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 27] = [
+const PARTS: [&str; 28] = [
+    "arranged",
     "paragraph",
     "link",
     "action",
@@ -157,6 +159,65 @@ impl<'t> Lower<'t> {
         self.give(vec![]);
     }
 
+    /// A function of an `arranged` as the engine calls it: one that tells what the other gives. And the start for it.
+    fn arranges(
+        &mut self,
+        call: &'t Call,
+        at: usize,
+        ty: &Type,
+        id: Id,
+        span: Span,
+    ) -> (Slot, FuncId) {
+        let own = match call.inputs.get(at) {
+            Some(Some(value)) => self.expr_as(value, ty),
+            _ => self.zeros(ty),
+        };
+        let told = told_only(ty);
+        // It has a place of its own, for a layout that gives something that can't be used.
+        let tells = self.function(Key::Arranges(ty.clone(), self.f.code.owner, span));
+        let called = format!("arranged {}", self.types.path(id));
+        (
+            self.closure(tells, &told, own, called),
+            self.call_start(&told),
+        )
+    }
+
+    pub(super) fn arranges_body(&mut self, ty: &Type) {
+        self.gives(&Type::Nil);
+        let Type::Fn(inputs, result) = ty else {
+            unreachable!("a layout is a function");
+        };
+        let mut from = self.input(ty);
+        let area = self.input(&inputs[0]);
+        from.extend(&area);
+        let at = self.types.function(ty);
+        self.report_type();
+        let apply = self.function(Key::Apply(at));
+        let placed = self.call_function(apply, from, result);
+        for (test, why) in [
+            (
+                "places_each",
+                "This layout has to give one `Place` for each part, in their order",
+            ),
+            (
+                "places_are_numbers",
+                "This layout gave a place that is no number",
+            ),
+        ] {
+            let mut slots = placed.clone();
+            slots.extend(&area);
+            let good = self.call_language(test, &[], slots, &Type::Bool);
+            let (yes, no) = (self.block(), self.block());
+            let test = good[0];
+            self.end(End::If { test, yes, no });
+            self.begin(no);
+            self.stop(why);
+            self.begin(yes);
+        }
+        self.tell("draw.placed", placed, vec![]);
+        self.give(vec![]);
+    }
+
     // Sites.
 
     /// Which call in the source this is. It stays the same when something else there changes.
@@ -302,6 +363,12 @@ impl<'t> Lower<'t> {
         let mut starts = vec![];
         for &at in &inputs {
             let ty = &types[at];
+            if name == "arranged" && matches!(ty, Type::Fn(..)) {
+                let (function, start) = self.arranges(call, at, ty, id, span);
+                starts.push(start);
+                values.push(vec![function]);
+                continue;
+            }
             if matches!(ty, Type::Fn(..)) {
                 starts.push(self.call_start(ty));
             }
@@ -312,6 +379,10 @@ impl<'t> Lower<'t> {
                     None => self.zeros(ty),
                 },
             });
+        }
+        if name == "arranged" {
+            let ty = self.types.means(&told_only(&types[0]), &mut vec![]);
+            values.push(vec![self.text_of(&format!("call {ty}"))]);
         }
         if name == "tap_at" {
             let ty = self.types.means(&types[0], &mut vec![]);
@@ -324,6 +395,26 @@ impl<'t> Lower<'t> {
             let class = class.and_then(written).unwrap_or_default();
             let class = format!("{}.{class}", self.app.files[self.f.code.file].name);
             values[0] = vec![self.text_of(&class)];
+            // The engine has to know which of the slots are functions, and what calls them. So it gets a line for each: the name of the
+            // start that calls it, or nothing for a value.
+            let mut lines = String::new();
+            let mut slots = vec![];
+            for (_, value) in named_inputs(call) {
+                let ty = self.ty(&value.ty);
+                let from = self.expr_as(value, &ty);
+                let is_fn = matches!(ty, Type::Fn(..));
+                for _ in &from {
+                    if is_fn {
+                        lines += &format!("call {}", self.types.means(&ty, &mut vec![]));
+                    }
+                    lines.push('\n');
+                }
+                if is_fn {
+                    starts.push(self.call_start(&ty));
+                }
+                slots.extend(from);
+            }
+            values.extend([vec![self.text_of(&lines)], slots]);
             let place = Place {
                 span,
                 ..self.f.place
@@ -355,15 +446,21 @@ impl<'t> Lower<'t> {
         }
         if name == "input" {
             // The engine can't see that `nothing` does nothing.
-            let submit = function.inputs.iter().position(|it| it.name == "submit");
-            let has = submit.is_some_and(|at| matches!(call.inputs.get(at), Some(Some(_))));
-            from.push(self.bool(has));
+            for name in ["submit", "leave"] {
+                let at = function.inputs.iter().position(|it| it.name == name);
+                let has = at.is_some_and(|at| matches!(call.inputs.get(at), Some(Some(_))));
+                from.push(self.bool(has));
+            }
         }
         for (field, value) in &call.looks {
             from.extend(self.look_value(*field, value));
         }
+        let holds = name == "phone" && content(call).is_some();
+        let name = if holds { "holder" } else { name };
         self.tell(format!("draw.{name}"), from, starts);
-        let Some(body) = body else { return };
+        let Some(body) = body.filter(|_| name != "phone") else {
+            return;
+        };
         match call.inputs.get(body) {
             Some(Some(Expr {
                 kind: ExprKind::Small { body, .. },
@@ -1059,5 +1156,13 @@ impl<'t> Lower<'t> {
         self.write_state(&of(Keeps::Begun), scope, vec![yes]);
         self.jump(done);
         self.begin(done);
+    }
+}
+
+/// A function with the same inputs that gives nothing.
+fn told_only(ty: &Type) -> Type {
+    match ty {
+        Type::Fn(inputs, _) => Type::Fn(inputs.clone(), Type::Nil.into()),
+        _ => unreachable!("only a function is called"),
     }
 }

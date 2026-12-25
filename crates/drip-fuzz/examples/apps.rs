@@ -305,6 +305,15 @@ impl Interpreter for Recorder {
     ) -> Option<Vec<Value>> {
         self.vm.default_value(version, func, engine)
     }
+    fn turn(
+        &mut self,
+        version: u64,
+        func: u32,
+        old: &Kept,
+        engine: &mut impl Engine,
+    ) -> Option<Kept> {
+        self.vm.turn(version, func, old, engine)
+    }
     fn begin(
         &mut self,
         task: u64,

@@ -55,7 +55,7 @@ pub fn docs(sources: &[Source], file: usize) -> Result<Docs, Vec<Error>> {
         needs: vec![],
         offers: vec![],
     };
-    for item in &trees[file].items {
+    for item in &trees[file].file.items {
         if let ItemKind::Needs(what) = &item.kind {
             docs.needs.push(checker.source(what.span).to_string());
         }
@@ -110,7 +110,7 @@ pub fn built_in(name: &str) -> Option<Docs> {
         item.public
             && first.is_some_and(|it| it.name.text == "self" && called_on(&it.ty) == Some(name))
     };
-    let items = &trees[file].items;
+    let items = &trees[file].file.items;
     let all = items.iter().filter(own).chain(items.iter().filter(with));
     for item in all {
         // Several functions can share a name here, so this one is found by its place.
@@ -139,7 +139,7 @@ fn called_on(ty: &tree::Ty) -> Option<&str> {
     })
 }
 
-fn about(text: &str) -> Option<String> {
+pub(crate) fn about(text: &str) -> Option<String> {
     let lines = text.lines().map_while(|line| {
         let line = line.strip_prefix("//")?;
         (!line.starts_with('/')).then(|| line.trim())
@@ -148,7 +148,7 @@ fn about(text: &str) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-fn name_of(kind: &ItemKind) -> Option<&tree::Name> {
+pub(crate) fn name_of(kind: &ItemKind) -> Option<&tree::Name> {
     Some(match kind {
         ItemKind::Let(it) => &it.names[0],
         ItemKind::State(it) => &it.name,
@@ -167,7 +167,7 @@ fn name_of(kind: &ItemKind) -> Option<&tree::Name> {
 }
 
 impl Checker<'_> {
-    fn offer(&self, item: &tree::Item, id: Option<Id>) -> Option<Offer> {
+    pub(crate) fn offer(&self, item: &tree::Item, id: Option<Id>) -> Option<Offer> {
         let until = |end: usize| {
             let start = item.span.start;
             let text = self.source(Span { start, end }).trim();

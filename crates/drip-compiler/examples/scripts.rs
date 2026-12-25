@@ -327,13 +327,15 @@ impl Phone {
 
     fn does(&mut self, what: &str, typed: Option<&str>) -> f64 {
         let parent = |node| self.live.views.parent(node);
-        let event = match typed {
-            None => self.window.press(what, "", parent),
+        let events = match typed {
+            None => self.window.press(what, "", parent).map(|it| vec![it]),
             Some(typed) => self.window.write(typed, "", parent),
         };
-        let event = event.unwrap_or_else(|| panic!("no {what} on the screen"));
+        let events = events.unwrap_or_else(|| panic!("no {what} on the screen"));
         let start = Instant::now();
-        self.live.deliver(&mut Quiet, &event).expect("a good event");
+        for event in &events {
+            self.live.deliver(&mut Quiet, event).expect("a good event");
+        }
         let bytes = self.live.present(&mut Quiet, &mut Letters);
         let time = start.elapsed().as_secs_f64() * 1e6;
         let bytes = bytes.expect("it can be drawn");

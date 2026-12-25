@@ -4,6 +4,7 @@
 mod deliver;
 mod list;
 mod moves;
+mod own;
 mod screen;
 mod show;
 mod solve;
@@ -15,6 +16,7 @@ mod write;
 
 pub use list::List;
 pub use moves::{Along, Changes, Follow, Places, Rest};
+pub use own::{Area, Piece as OwnPiece, Placed};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
@@ -84,6 +86,8 @@ pub enum Kind {
     },
     /// A column that is always drawn.
     Box,
+    /// A function outside says where everything goes: [`Measure::place`].
+    Own,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -163,7 +167,7 @@ impl Default for Values {
     }
 }
 
-/// What a node without children shows.
+/// What a node without children shows. A native view can also be around some.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Content {
     Text(Paragraph),
@@ -314,7 +318,7 @@ struct Node {
 
 /// What only the renderer needs, and what it has.
 struct Paint {
-    /// `None` for a node that holds others.
+    /// `None` for a node that holds others, unless a native view is around them.
     content: Field<Option<Content>>,
     look: Field<Option<Box<Look>>>,
     hears: Field<u8>,
@@ -328,6 +332,8 @@ struct Paint {
     ways: Ways,
     /// What it follows, and where it rests. Few have any.
     moves: Option<Box<moves::Moves>>,
+    /// What a function outside said about the places in it.
+    own: Option<Box<own::Own>>,
     /// It has to be sent as it begins, and it isn't only out of sight when it's removed.
     comes: bool,
     goes: bool,
@@ -392,6 +398,8 @@ pub struct Tree {
     answers: HashMap<Vec<u8>, [i32; 3]>,
     older_answers: HashMap<Vec<u8>, [i32; 3]>,
     visited: usize,
+    /// Those whose function had a bug just now.
+    failed: Vec<Id>,
     room: Room,
 }
 
@@ -405,6 +413,7 @@ struct Room {
     spots: Vec<(f64, f64)>,
     lengths: Vec<f64>,
     line: solve::Line,
+    pieces: Vec<own::Piece>,
 }
 
 /// What a part is to a screen reader, as in [`Says`].
@@ -481,6 +490,11 @@ fn put_text(to: &mut String, text: &str) {
 /// can't, it gives none, and `present` fails without having changed anything.
 pub trait Measure {
     fn measure(&mut self, questions: &[u8]) -> Vec<u8>;
+
+    /// Where the parts of a [`Kind::Own`] go, across or down. Nothing when nobody knows, and then they are below each other.
+    fn place(&mut self, _node: Id, _down: bool, _area: Area) -> Option<Placed> {
+        None
+    }
 }
 
 impl<F: FnMut(&[u8]) -> Vec<u8>> Measure for F {
@@ -524,6 +538,7 @@ impl Tree {
             answers: HashMap::new(),
             older_answers: HashMap::new(),
             visited: 0,
+            failed: Vec::new(),
             room: Room::default(),
         };
         tree.new_node(Some(Kind::Stack), None);
@@ -567,6 +582,7 @@ impl Tree {
             motion: 0,
             ways: Ways::default(),
             moves: None,
+            own: None,
             comes: false,
             goes: false,
             leaving: false,
@@ -601,6 +617,15 @@ impl Tree {
     /// A new node that shows something.
     pub fn add_leaf(&mut self, content: Content) -> Id {
         self.new_node(None, Some(content))
+    }
+
+    /// A new node like a box, whose children are inside a native view.
+    pub fn add_holder(&mut self) -> Id {
+        let content = Content::Phone {
+            name: String::new(),
+            data: vec![],
+        };
+        self.new_node(Some(Kind::Box), Some(content))
     }
 
     fn known(&self, id: Id) -> Result<usize, Refused> {
@@ -783,7 +808,11 @@ impl Tree {
             node.dirty = true;
             node.span = [None; 2];
             node.size = [-1; 2];
-            up = node.parent;
+            let own = node.kind == Some(Kind::Own);
+            let at = std::mem::replace(&mut up, node.parent);
+            if own {
+                self.try_own_again(slot(at));
+            }
         }
     }
 
@@ -826,14 +855,15 @@ impl Tree {
             || paint.moves.is_some()
     }
 
-    /// Turns a row into a column, for example. A scroll stays a scroll.
+    /// Turns a row into a column, for example. A scroll stays a scroll, and a holder a box.
     pub fn set_kind(&mut self, id: Id, kind: Kind) -> Result<(), Refused> {
         let n = self.known(id)?;
         let Some(old) = self.nodes[n].kind else {
             return Err(Refused::OtherPart);
         };
         let scrolls = |kind| matches!(kind, Kind::Scroll { .. });
-        if scrolls(old) != scrolls(kind) || id == WINDOW {
+        let holder = self.paint[n].content.now.is_some();
+        if scrolls(old) != scrolls(kind) || id == WINDOW || holder {
             return Err(Refused::OtherPart);
         }
         if kind == Kind::Space && !self.nodes[n].kids.is_empty() {
@@ -1042,7 +1072,9 @@ impl Tree {
     /// Lets two fingers make the only child of a box so much larger. It stays as large as they made it.
     pub fn set_zoom(&mut self, id: Id, most: f32) -> Result<(), Refused> {
         let n = self.known(id)?;
-        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+        let holder = self.paint[n].content.now.is_some();
+        if id == WINDOW || holder || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. }))
+        {
             return Err(Refused::OtherPart);
         }
         // Also what isn't a number becomes 1.
@@ -1280,18 +1312,29 @@ impl Tree {
         if result.is_err() {
             // Half of it is done. The next try starts again.
             self.asks.clear();
+            self.failed.clear();
             self.forget();
         }
         result
     }
 
     fn solve(&mut self, measure: &mut dyn Measure) -> Result<(), Mistake> {
-        self.collect(0);
-        self.ask(measure)?;
-        self.arrange(0, X, self.window[X].max(0));
-        self.ask(measure)?;
-        self.arrange(0, Y, self.window[Y].max(0));
-        Ok(())
+        loop {
+            self.collect(0);
+            self.ask(measure)?;
+            self.arrange(0, X, self.window[X].max(0), measure);
+            self.ask(measure)?;
+            self.arrange(0, Y, self.window[Y].max(0), measure);
+            if self.failed.is_empty() {
+                return Ok(());
+            }
+            // They are columns now, and each has only a few bugs before it stays one. So this ends.
+            let failed = std::mem::take(&mut self.failed);
+            for &id in &failed {
+                self.mark_dirty(id);
+            }
+            self.break_own(&failed);
+        }
     }
 
     fn forget(&mut self) {

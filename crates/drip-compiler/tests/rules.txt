@@ -548,6 +548,122 @@ app:2:19: E033: `id` is the `key` of `Item`, so it can't change
   2 | fn f(old: Item) { old.id = 2 }
     |                   ^^^^^^
   Fix: make another record: `Item { ..old, id: .. }`
+=== Records: a rule names a field
+--- good
+type Trip { leave: int, back: int, rule back > leave, "Come back after you leave" }
+--- bad
+type Trip { leave: int, back: int, rule 3 > 2, "Come back after you leave" }
+--- says
+app:1:36: E001: This rule names no field of `Trip`
+  1 | type Trip { leave: int, back: int, rule 3 > 2, "Come back after you leave" }
+    |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: name one, because the text of a rule is shown at the first field that it names
+=== Records: a rule has a text
+--- good
+type Trip { leave: int, back: int, rule back > leave, "Come back after you leave" }
+--- bad
+type Trip { leave: int, back: int, rule back > leave }
+--- says
+app:1:54: E001: A rule needs a text for people, which says what is wrong
+  1 | type Trip { leave: int, back: int, rule back > leave }
+    |                                                      ^
+  Fix: write it after the rule, as in `rule back > leave, "Come back after you leave"`
+=== Records: the text of a rule stands there
+--- good
+type Trip { leave: int, back: int, rule back > leave, "Come back after you leave" }
+--- bad
+let LATE = "Come back after you leave"
+type Trip { leave: int, back: int, rule back > leave, LATE }
+--- says
+app:2:55: E001: The text of a rule stands right there, so that it can be translated
+  2 | type Trip { leave: int, back: int, rule back > leave, LATE }
+    |                                                       ^^^^
+  Fix: write it between `"`, as in `rule back > leave, "Come back after you leave"`
+=== Records: a rule is a `bool`
+--- good
+type Trip { people: int, rule people > 0, "Nobody goes" }
+--- bad
+type Trip { people: int, rule people, "Nobody goes" }
+--- says
+app:1:31: E010: `people` is an `int`, but a rule is a `bool`
+  1 | type Trip { people: int, rule people, "Nobody goes" }
+    |                               ^^^^^^
+=== Records: a rule looks at the fields alone
+--- good
+type Trip { people: int, rule people <= 4, "Too many" }
+--- bad
+state most = 4
+type Trip { people: int, rule people <= most, "Too many" }
+--- says
+app:2:41: E055: `most` is state, so it can't be used in a rule
+  2 | type Trip { people: int, rule people <= most, "Too many" }
+    |                                         ^^^^
+  Fix: a rule is about the fields alone. Look at anything else where the record is made
+=== Records: a rule only works something out
+--- good
+type Trip { people: int, rule people <= 4, "Too many" }
+--- bad
+state asked = 0
+fn is_free(people: int) -> bool {
+  asked += 1
+  return people < 4
+}
+type Trip { people: int, rule is_free(people), "Too many" }
+--- says
+app:6:31: E053: `is_free` changes state, so it can't be used in a rule
+  6 | type Trip { people: int, rule is_free(people), "Too many" }
+    |                               ^^^^^^^^^^^^^^^
+  app:3:3: `is_free` changes state here, at `asked`
+  3 |   asked += 1
+    |   ^^^^^
+  Fix: a rule is about the fields alone. Look at anything else where the record is made
+=== Records: a type for any `T` has no rules
+--- good
+type Span { from: int, to: int, rule to > from, "Too early" }
+--- bad
+type Span<T> { from: int, to: int, what: T, rule to > from, "Too early" }
+--- says
+app:1:45: E001: A type for any `T` can't have rules
+  1 | type Span<T> { from: int, to: int, what: T, rule to > from, "Too early" }
+    |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: write a type for the one that you need, or look at it in a function that makes the record
+=== Records: one with rules can fail
+--- good
+type Span { from: int, to: int, rule to > from, "Too early" }
+fn f(to: int) -> Span! { Span { from: 1, to } }
+--- bad
+type Span { from: int, to: int, rule to > from, "Too early" }
+fn f(to: int) -> Span { Span { from: 1, to } }
+--- says
+app:2:25: E014: `Span` can fail, and nothing handles that
+  2 | fn f(to: int) -> Span { Span { from: 1, to } }
+    |                         ^^^^^^^^^^^^^^^^^^^^
+  Fix: write `else err { }` after it, as in `let x = f() else err { return }`, and say in the block what happens then
+=== Records: one with rules can't be a first value without a `let`
+--- good
+type Span { from: int, to: int, rule to > from, "Too early" }
+let FIRST = Span { from: 1, to: 2 }
+state span = FIRST
+--- bad
+type Span { from: int, to: int, rule to > from, "Too early" }
+state span = Span { from: 1, to: 2 }
+--- says
+app:2:14: E014: `Span` can fail, and nothing handles that
+  2 | state span = Span { from: 1, to: 2 }
+    |              ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: make it in a `let` of the file, where a broken rule is a mistake of the build, and use that here
+=== Records: the fields of one with rules can't be set
+--- good
+type Span { from: int, to: int, rule to > from, "Too early" }
+fn f(old: Span) -> Span! { Span { ..old, to: 9 } }
+--- bad
+type Span { from: int, to: int, rule to > from, "Too early" }
+fn f(old: Span) { old.to = 9 }
+--- says
+app:2:19: E036: `Span` has rules, so its fields can't be set
+  2 | fn f(old: Span) { old.to = 9 }
+    |                   ^^^^^^
+  Fix: make another record, which looks at them: `Span { ..old, to: .. }`
 === Records: one `key` at most
 --- good
 type Item { key id: int, count: int }
@@ -907,6 +1023,132 @@ app:2:33: E078: `app.User` is still there, so nothing can take its place
   1 | scope User(key id: text) { saved a = 1 }
     |       ^^^^
   Fix: take the old line out, or leave it there and start the new value with it, without `was`
+=== Saved: another type needs a new name
+--- good
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+--- bad
+enum Theme { Light, Dark }
+saved dark: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+--- says
+app:2:32: E078: `dark` needs a new name to get another type
+  2 | saved dark: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+    |                                ^^^^
+  Fix: give it one, and write the old one after `was`. An older release that comes back looks for its value under the old name, and would find it with a type that it doesn't know
+=== Saved: the function gives the new type
+--- good
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+--- bad
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => dark
+--- says
+app:2:47: E010: `dark` is a `bool`, but this function gives a `Theme`
+  2 | saved theme: Theme = .Light was dark: bool => dark
+    |                                               ^^^^
+  Fix: `.Light`, `.Dark` and `theme` fit here
+=== Saved: the old value has the old type
+--- good
+saved size = 1 was width: num => floor(width)
+--- bad
+saved size = 1 was width: num => width
+--- says
+app:1:34: E010: `width` is a `num`, but this function gives an `int`
+  1 | saved size = 1 was width: num => width
+    |                                  ^^^^^
+  Fix: write `round(width)`, or use `floor` or `ceil`
+=== Saved: a new value is made from the old one alone
+--- good
+let SCALE = 2
+saved size = 1 was width: int => width * SCALE
+--- bad
+state scale = 2
+saved size = 1 was width: int => width * scale
+--- says
+app:2:42: E055: `scale` is state, so it can't be used in what makes the new value from the old one
+  2 | saved size = 1 was width: int => width * scale
+    |                                          ^^^^^
+  Fix: work it out from the old value, with constants and functions that only do that
+=== Saved: a new value is made without a pause
+--- good
+saved size = 1 was width: int => width * 2
+--- bad
+use bus
+saved size = 1 was width: int => {
+  let seats = bus.fetch_seats(bus.StopId("a")) else { return width }
+  return seats
+}
+--- says
+app:3:15: E051: `bus.fetch_seats` may pause, so it can't be used in what makes the new value from the old one
+  3 |   let seats = bus.fetch_seats(bus.StopId("a")) else { return width }
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  bus:15:14: `fetch_seats` pauses here, at `Http.get`
+  15 |   let page = Http.get("/seats/{id}") else fail
+     |              ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: work it out from the old value, with constants and functions that only do that
+=== Saved: making a new value changes nothing
+--- good
+saved size = 1 was width: int => width * 2
+--- bad
+state count = 0
+fn add(n: int) -> int { count += n  return n }
+saved size = 1 was width: int => add(width)
+--- says
+app:3:34: E053: `add` changes state, so it can't be used in what makes the new value from the old one
+  3 | saved size = 1 was width: int => add(width)
+    |                                  ^^^^^^^^^^
+  app:2:25: `add` changes state here, at `count`
+  2 | fn add(n: int) -> int { count += n  return n }
+    |                         ^^^^^
+  Fix: work it out from the old value, with constants and functions that only do that
+=== Saved: an old type can be saved
+--- good
+type Old { name: text }
+saved name = "" was login: Old => login.name
+--- bad
+type Old { name: text, press: () -> nil }
+saved name = "" was login: Old => login.name
+--- says
+app:2:28: E074: `login` can't be saved, because it holds `() -> nil` in `Old.press`
+  2 | saved name = "" was login: Old => login.name
+    |                            ^^^
+  Fix: functions and what the engine owns can't be saved. Use `state`, or leave that part out
+=== Saved: a scope has no value to make another from
+--- good
+scope Account(key id: int) was User { saved a = 1 }
+--- bad
+scope Account(key id: int) was User: int => 3 { saved a = 1 }
+--- says
+app:1:38: E001: A scope has no type
+  1 | scope Account(key id: int) was User: int => 3 { saved a = 1 }
+    |                                      ^^^
+  Fix: write only its old name here, and the types at each `saved` in it
+=== Saved: one in a view isn't made from another type
+--- good
+screen Home() {
+  saved size = 1 was width
+  text("{size}")
+}
+--- bad
+screen Home() {
+  saved size = 1 was width: num => floor(width)
+  text("{size}")
+}
+--- says
+app:2:22: E078: A `saved` in a view can't be made from one of another type
+  2 |   saved size = 1 was width: num => floor(width)
+    |                      ^^^^^
+  Fix: leave out the `was`, and it starts anew. One in a file or a scope can be made from an old one
+=== Saved: an old type needs what makes the new value
+--- good
+saved size = 1 was width: int => width * 2
+--- bad
+saved size = 1 was width: int
+--- says
+app:1:30: E001: Nothing makes the new value from the old `width`
+  1 | saved size = 1 was width: int
+    |                              ^
+  Fix: write how after its type, as in `was width: bool => ..`. When the type is the same, only `was width`
 === Saved: a view in a `list` needs a `key` to keep a value
 --- good
 type Item { key id: int }
@@ -3243,6 +3485,26 @@ app:2:29: E081: `earlier { }` comes first in a `test`
   2 | test "it stays" { earlier { earlier { n = 1 } } }
     |                             ^^^^^^^^^^^^^^^^^
   Fix: write it on a line of its own at the start of the test, because the app closes after it
+=== Tests: `older` gives what `was` says
+--- good
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+test "it stays" {
+  earlier { older("dark", true) }
+  check(theme == .Dark)
+}
+--- bad
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+test "it stays" {
+  earlier { older("dark", 1) }
+  check(theme == .Dark)
+}
+--- says
+app:4:27: E081: `dark` was a `bool`, as its `was` says, but this is an `int`
+  4 |   earlier { older("dark", 1) }
+    |                           ^
+  Fix: give it a value of the old type
 === Tests: `older` is in `earlier`
 --- good
 saved n = 0 was m
@@ -3487,40 +3749,145 @@ app:1:10: E031: `App.wide` changes only with the window of the app
 use maps
 screen Home() { if has maps.map { maps.map("Vellore") } }
 >>> maps plugin
-pub view map(place: text) { phone("Map", place) }
+pub view map(place: text) { phone("Map", place: place) }
 --- bad
-screen Home() { phone("Map", "Vellore") }
+screen Home() { phone("Map", place: "Vellore") }
 --- says
 app:1:17: E094: Only a plugin can show a native view
-  1 | screen Home() { phone("Map", "Vellore") }
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^
+  1 | screen Home() { phone("Map", place: "Vellore") }
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   Fix: put it into a plugin, as a view that calls `phone`
 === Native code: the class of a native view is written out
 --- good
 pub fn f() { }
 >>> maps plugin
-pub view map(place: text) { phone("Map", place) }
+pub view map(place: text) { phone("Map", place: place) }
 --- bad
 pub fn f() { }
 >>> maps plugin
-pub view map(place: text, class: text) { phone(class, place) }
+pub view map(place: text, class: text) { phone(class, place: place) }
 --- says
 maps:1:42: E094: The build can't see which native view this is
-  1 | pub view map(place: text, class: text) { phone(class, place) }
-    |                                          ^^^^^^^^^^^^^^^^^^^
+  1 | pub view map(place: text, class: text) { phone(class, place: place) }
+    |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^
   Fix: write the name of its class here, such as `"Map"`
+=== Native code: a native view gets values and functions, each with its name
+--- good
+pub fn f() { }
+>>> maps plugin
+pub type Place { name: text, at: [num] }
+pub view map(place: Place, zoom: int?, moved: (Place, num) -> nil) {
+  phone("Map", place: place, zoom: zoom, moved: moved, close: () => { log("closed") }, height: 200)
+}
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place: place, place: "b") }
+--- says
+maps:1:56: E020: The input `place` is given twice
+  1 | pub view map(place: text) { phone("Map", place: place, place: "b") }
+    |                                                        ^^^^^
+  Fix: leave out one of them
+=== Native code: what a native view gets has a name
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place: place) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place) }
+--- says
+maps:1:42: E020: `phone` takes 1 input, so `place` is left over
+  1 | pub view map(place: text) { phone("Map", place) }
+    |                                          ^^^^^
+  Fix: write a name before it, as in `phone("Map", place: place)`
+=== Native code: what a native view gets has a type
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view map(pins: [text] = []) { phone("Map", pins: pins) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map() { phone("Map", pins: nil) }
+--- says
+maps:1:37: E011: Nothing here says which type `pins` has
+  1 | pub view map() { phone("Map", pins: nil) }
+    |                                     ^^^
+  Fix: make it an input of the view around this, with its type, and pass that on
+=== Native code: a native view gets no answer
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view map(moved: (text) -> nil) { phone("Map", moved: moved) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map(name: (int) -> text) { phone("Map", name: name) }
+--- says
+maps:1:37: E094: Nobody could wait for what `name` gives
+  1 | pub view map(name: (int) -> text) { phone("Map", name: name) }
+    |                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: pass a function that gives nothing
+=== Native code: a native view gets no other view
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place: place) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map(key: view) { phone("Map", key: key) }
+--- says
+maps:1:27: E094: Native code can't get a value of this type
+  1 | pub view map(key: view) { phone("Map", key: key) }
+    |                           ^^^^^^^^^^^^^^^^^^^^^^
+  Fix: use plain values, or a `type` without `<T>` that holds them
+=== Native code: one class gets the same everywhere
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place: place, far: false) }
+pub view world() { phone("Map", place: "", far: true) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place: place, far: false) }
+pub view world() { phone("Map", far: true, place: "") }
+--- says
+maps:2:20: E094: `Map` gets other inputs here than before
+  2 | pub view world() { phone("Map", far: true, place: "") }
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: give it the same names with the same types, in the same order
+=== Native code: one class holds other views everywhere or nowhere
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view sheet(open: bool, content: view) { phone("Sheet", open: open) { content() } }
+pub view hint(content: view) { phone("Sheet", content: content, open: true) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view sheet(open: bool, content: view) { phone("Sheet", open: open) { content() } }
+pub view hint() { phone("Sheet", open: true) }
+--- says
+maps:2:19: E094: `Sheet` holds other views only in one of two places
+  2 | pub view hint() { phone("Sheet", open: true) }
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: give it a block everywhere or nowhere, or make a second class
 === Native code: `has` asks for the view that shows a native one
 --- good
 use maps
 screen Home() { if has maps.map { maps.town("Vellore") } }
 >>> maps plugin
-pub view map(place: text) { phone("Map", place) }
+pub view map(place: text) { phone("Map", place: place) }
 pub view town(name: text) { map("{name}, India") }
 --- bad
 use maps
 screen Home() { if has maps.town { maps.town("Vellore") } }
 >>> maps plugin
-pub view map(place: text) { phone("Map", place) }
+pub view map(place: text) { phone("Map", place: place) }
 pub view town(name: text) { map("{name}, India") }
 --- says
 app:2:24: E094: `maps.town` shows no native view itself, so there is nothing to ask for
@@ -3563,6 +3930,40 @@ doors:2:20: E094: Native code can't get an `enum` that can be an error
   2 | pub effect Doors { last() -> Why? }
     |                    ^^^^
   Fix: take out the messages of its cases, or use `Error`
+=== Native code: it makes no record with rules
+--- good
+pub fn f() { }
+>>> doors plugin
+pub type Door { key id: int, wide: int, rule wide > 0, "Too narrow" }
+pub effect Doors { open(door: Door) -> nil! }
+answer Doors
+--- bad
+pub fn f() { }
+>>> doors plugin
+pub type Door { key id: int, wide: int, rule wide > 0, "Too narrow" }
+pub effect Doors { all() -> [Door]! }
+answer Doors
+--- says
+doors:2:20: E094: Native code can't make a record with rules, because only scripts look at them
+  2 | pub effect Doors { all() -> [Door]! }
+    |                    ^^^
+  Fix: let it give a `type` without the rules, and make this one from it
+=== Native code: a view that it has passes no record with rules either
+--- good
+pub fn f() { }
+>>> maps plugin
+pub type Spot { key id: int, at: int, rule at > 0, "Nowhere" }
+pub view map(spot: Spot, tapped: (int) -> nil) { phone("Map", spot: spot, tapped: tapped) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub type Spot { key id: int, at: int, rule at > 0, "Nowhere" }
+pub view map(spot: Spot, tapped: (Spot) -> nil) { phone("Map", spot: spot, tapped: tapped) }
+--- says
+maps:2:51: E094: Native code can't make a record with rules, because only scripts look at them
+  2 | pub view map(spot: Spot, tapped: (Spot) -> nil) { phone("Map", spot: spot, tapped: tapped) }
+    |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: let it give a `type` without the rules, and make this one from it
 === Native code: it fails only with `Error`
 --- good
 pub fn f() { }

@@ -4,17 +4,20 @@ use drip_code::Bug;
 use drip_code::border::{APP, Interpreter, Value};
 use drip_compiler::improve::{Improvement, without};
 use drip_compiler::typed::{App, DeclKind};
-use drip_compiler::{Source, build_to_run, check};
+use drip_compiler::{Source, build_to_run, check_and_make};
 use drip_engine::layout::{
     Along, Changes, Color, Content, Enter, InputKind, Purpose, Shown, WINDOW, hears,
 };
 use drip_engine::live::{End, Live, Out, Outside};
+use drip_engine::values::{Reader, put_all};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
 use live::{MadeUp, Outcome};
 
 #[path = "../../drip/src/live.rs"]
 mod live;
+#[path = "../../drip/src/maker.rs"]
+mod maker;
 
 const LIMITS: Limits = Limits {
     steps: 10_000_000,
@@ -41,7 +44,7 @@ fn app_with(text: &str, plugin: Option<(&str, &str)>) -> App {
         text,
         plugin: true,
     }));
-    let checked = check(&sources);
+    let checked = check_and_make(&sources, &maker::run);
     let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
     let errors = checked.errors.iter();
     let shown: String = errors.map(|it| it.show_in(&files)).collect();
@@ -186,6 +189,15 @@ impl Phone {
         let tap = tap.expect(what);
         self.live.deliver(&mut self.said, &tap).unwrap();
         self.draw()
+    }
+
+    /// Types into the field that is closest to `by`, which has the focus then.
+    fn write(&mut self, what: &str, by: &str) {
+        let parent = |node| self.live.views.parent(node);
+        for event in self.window.write(what, by, parent).expect(by) {
+            self.live.deliver(&mut self.said, &event).unwrap();
+        }
+        self.draw();
     }
 
     /// The same for a view that a bug can leave empty.
@@ -430,34 +442,215 @@ fn main() { go(Home()) }
     assert!(phone.has("Level 90"));
 }
 
-/// The renderer gets the name of its class with the plugin before it, and the text whenever it's another one.
+/// What the native views on the screen got, by the class with its plugin before it.
+fn natives(phone: &Phone) -> Vec<(u32, String, Vec<Value>)> {
+    let nodes = phone.window.screen.nodes.iter();
+    let phones = nodes.filter_map(|(id, node)| match &node.content {
+        Some(Content::Phone { name, data }) => {
+            let mut left = Reader::new(data, 0);
+            let all = left.all(0).unwrap();
+            assert_eq!(left.at, data.len());
+            Some((*id, name.clone(), all))
+        }
+        _ => None,
+    });
+    phones.collect()
+}
+
+/// A native view calls a function that it got.
+fn call(phone: &mut Phone, node: u32, function: &Value, inputs: &[Value]) {
+    let Value::Int(function) = function else {
+        panic!("{function:?} is no function");
+    };
+    let mut bytes = vec![17];
+    bytes.extend(node.to_le_bytes());
+    bytes.extend(function.to_le_bytes());
+    put_all(&mut bytes, inputs);
+    phone.live.deliver(&mut phone.said, &bytes).unwrap();
+}
+
+fn text_value(text: &str) -> Value {
+    Value::Text(text.into())
+}
+
+/// A script changes a record, and the native view that has it hears of it, although no script ever read the field for it.
 #[test]
-fn a_native_view_gets_its_text() {
+fn a_native_view_gets_values() {
     let main = r#"
 use maps
-state place = "Vellore"
+state town = maps.Town { name: "Vellore", at: [12.9, 79.1] }
+state far: int? = nil
+state other = 0
 screen Home() {
-  maps.town(place)
-  button("Go") { place = "Chennai" }
+  text("{other}")
+  maps.show(town, far)
+  button("Rename") { maps.rename(town) }
+  button("Far") { far = 3 }
+  button("Other") { other += 1 }
 }
 fn main() { go(Home()) }
 "#;
-    let maps = r#"pub view town(name: text) { phone("Map", data: "{name}, India") }"#;
+    let maps = r#"
+pub type Town { name: text, at: [num] }
+pub fn rename(town: Town) { town.name = "Chennai" }
+pub view show(town: Town, far: int?) {
+  phone("Map", town: town, name: "{town.at.len} numbers", far: far, note: if far == nil { nil } else { "far" }, height: 100)
+}
+"#;
     let mut phone = Phone::of(app_with(main, Some(("maps", maps))));
-    let shown = |phone: &Phone| -> Vec<(String, String)> {
-        let nodes = phone.window.screen.nodes.values();
-        let phones = nodes.filter_map(|node| match &node.content {
-            Some(Content::Phone { name, data }) => {
-                Some((name.clone(), String::from_utf8(data.clone()).unwrap()))
-            }
-            _ => None,
-        });
-        phones.collect()
+    let map = |name: &str, far: [Value; 2], note: Value| {
+        let at = [12.9, 79.1].map(Value::Num).to_vec();
+        let town = Value::Record(vec![text_value(name), Value::List(at)]);
+        let [there, far] = far;
+        vec![town, text_value("2 numbers"), there, far, note]
     };
-    let map = |text: &str| vec![("maps.Map".to_string(), text.to_string())];
-    assert_eq!(shown(&phone), map("Vellore, India"));
-    phone.press("Go", "");
-    assert_eq!(shown(&phone), map("Chennai, India"));
+    let shown = |phone: &Phone| {
+        let [(_, name, all)] = &natives(phone)[..] else {
+            panic!("one native view");
+        };
+        assert_eq!(name, "maps.Map");
+        all.clone()
+    };
+    let none = || [Value::Bool(false), Value::Int(0)];
+    assert_eq!(shown(&phone), map("Vellore", none(), Value::Nil));
+    phone.press("Rename", "");
+    assert_eq!(shown(&phone), map("Chennai", none(), Value::Nil));
+    phone.press("Far", "");
+    let far = [Value::Bool(true), Value::Int(3)];
+    assert_eq!(shown(&phone), map("Chennai", far, text_value("far")));
+    // What isn't for it draws only the screen, and nothing goes to the renderer for the native view.
+    phone.press("Other", "");
+    let before = phone.live.present(&mut phone.said, &mut Letters).unwrap();
+    assert!(!before.windows(8).any(|it| it == b"maps.Map"));
+}
+
+/// A function works as long as the script gives the same one. After that, and when the view is gone, it does nothing.
+#[test]
+fn a_native_view_calls_functions() {
+    let main = r#"
+use maps
+state said: [text] = []
+state turn = 1
+state open = true
+screen Home() {
+  text(said.join(", "))
+  if open {
+    maps.show("{turn}", (town, zoom) => said.push("{turn} {town.name} {zoom ?? 0}")) { open = false }
+  }
+  button("Turn") { turn += 1 }
+}
+fn main() { go(Home()) }
+"#;
+    let maps = r#"
+pub type Town { name: text }
+pub view show(words: text, moved: (Town, int?) -> nil, close: () -> nil) {
+  let start = words
+  phone("Map", words: words, moved: moved, tell: () => { log(start) }, close: close)
+}
+"#;
+    let mut phone = Phone::of(app_with(main, Some(("maps", maps))));
+    let town = || {
+        let far = Value::Record(vec![Value::Bool(true), Value::Int(7)]);
+        [Value::Record(vec![text_value("Vellore")]), far]
+    };
+    let (node, _, first) = natives(&phone).remove(0);
+    call(&mut phone, node, &first[1], &town());
+    call(&mut phone, node, &first[1], &town());
+    phone.draw();
+    assert!(phone.has("1 Vellore 7, 1 Vellore 7"));
+    // The screen was drawn again, and the functions are still the same.
+    assert_eq!(natives(&phone)[0].2, first);
+
+    phone.press("Turn", "");
+    let (_, _, second) = natives(&phone).remove(0);
+    assert_eq!((&second[0], &second[1]), (&text_value("2"), &first[1]));
+    // This one took something along that is another one now.
+    assert_ne!(second[2], first[2]);
+    let count = phone.said.0.len();
+    call(&mut phone, node, &first[2], &[]);
+    assert_eq!(phone.said.0.len(), count);
+    call(&mut phone, node, &second[2], &[]);
+    let log = |out: &Out| matches!(out, Out::Log { text } if text == "2");
+    assert!(phone.said.0[count..].iter().any(log));
+
+    call(&mut phone, node, &second[3], &[]);
+    phone.draw();
+    assert_eq!(natives(&phone), []);
+    let count = phone.said.0.len();
+    call(&mut phone, node, &second[1], &town());
+    assert_eq!(phone.said.0.len(), count);
+}
+
+/// What is inside a native view is like anything else on the screen, and the native view hears nothing of it.
+#[test]
+fn a_native_view_holds_others() {
+    let main = r#"
+use maps
+state open = true
+state n = 0
+state tapped = 0
+screen Home() {
+  if open {
+    maps.sheet("{n / 10}", () => { open = false }) {
+      text("At {n}")
+      button("More") { n += 1 }
+      tap { tapped += 1 }
+    }
+  }
+  text("tapped {tapped}")
+}
+fn main() { go(Home()) }
+"#;
+    let maps = r#"
+pub view sheet(title: text, close: () -> nil, content: view) {
+  phone("Sheet", title: title, close: close, pad: 10) { content() }
+}
+"#;
+    let mut phone = Phone::of(app_with(main, Some(("maps", maps))));
+    let (node, name, first) = natives(&phone).remove(0);
+    assert_eq!(name, "maps.Sheet");
+    let shown = |phone: &Phone| phone.window.screen.nodes[&node].clone();
+    let holder = shown(&phone);
+    assert_eq!((holder.part, holder.kids.len()), (8, 2));
+    // As large as what is in it, with its pad.
+    let last = &phone.window.screen.nodes[&holder.kids[1]].place;
+    assert_eq!(holder.place[3], last[1] + last[3] + 10);
+    phone.press("More", "");
+    assert!(phone.has("At 1"));
+    let bytes = phone.live.present(&mut phone.said, &mut Letters).unwrap();
+    assert!(!bytes.windows(10).any(|it| it == b"maps.Sheet"));
+    // A tap beside all that hears one is for the whole.
+    let mut tap = vec![1];
+    tap.extend(node.to_le_bytes());
+    tap.extend([0; 8]);
+    phone.live.deliver(&mut phone.said, &tap).unwrap();
+    phone.draw();
+    assert!(phone.has("tapped 1"));
+    call(&mut phone, node, &first[1], &[]);
+    phone.draw();
+    assert_eq!(natives(&phone), []);
+    assert!(!phone.has("At 1"));
+}
+
+/// A bug in native code is no bug of the script: a function that gets something else than it takes doesn't run.
+#[test]
+fn a_function_gets_what_it_takes() {
+    let main = r#"
+use maps
+state at = 0
+screen Home() { text("At {at}")  maps.show { it => at = it } }
+fn main() { go(Home()) }
+"#;
+    let maps = r#"pub view show(moved: (int) -> nil) { phone("Map", moved: moved) }"#;
+    let mut phone = Phone::of(app_with(main, Some(("maps", maps))));
+    let (node, _, all) = natives(&phone).remove(0);
+    for wrong in [vec![], vec![text_value("1")], vec![Value::Int(1); 2]] {
+        call(&mut phone, node, &all[0], &wrong);
+        assert!(matches!(phone.said.0.last(), Some(Out::Refused)));
+    }
+    call(&mut phone, node, &all[0], &[Value::Int(5)]);
+    phone.draw();
+    assert!(phone.has("At 5"));
 }
 
 #[test]
@@ -932,12 +1125,82 @@ fn main() { go(Search()) }
     phone.draw();
     assert!(phone.window.screen.to_string().contains("border=3"));
 
-    let typed = phone.window.write("ab", "", |_| None).unwrap();
-    phone.live.deliver(&mut phone.said, &typed).unwrap();
-    phone.draw();
+    phone.write("ab", "");
     assert!(phone.window.shows("ab") && phone.has("query "));
     phone.answer();
     assert!(phone.window.shows("ab") && phone.has("query ab"));
+}
+
+/// `leave` runs when the focus goes, `autofocus` that becomes true later brings it, and a screen reader says `about`.
+#[test]
+fn a_field_knows_when_the_user_goes_on() {
+    let text = r#"
+state left = ""
+state first = false
+screen Names() {
+  column {
+    input(value: "a", about: "First name", autofocus: first, leave: () => { left = "{left}a" }) { _ => }
+    input(value: "b", about: "Last name", hint: "as in the passport", leave: () => { left = "{left}b" }) { _ => }
+    text("left {left}")
+    button("First") { first = !first }
+    button("Remove", about: "Remove the last name") { }
+  }
+}
+fn main() { open(Names()) }
+"#;
+    let mut phone = Phone::new(text);
+    assert_eq!(phone.window.screen.focus, 0, "nobody asked for the focus");
+    phone.write("x", "a");
+    assert!(phone.has("left "), "{}", phone.window.screen);
+    phone.write("y", "a");
+    assert!(phone.has("left "), "it's still there");
+    phone.write("z", "b");
+    assert!(phone.has("left a"), "{}", phone.window.screen);
+    let last = phone.window.screen.focus;
+    phone.press("First", "");
+    let now = phone.window.screen.focus;
+    assert!(now != last && now != 0, "{}", phone.window.screen);
+    // It stays where the user goes, also when the view is drawn again.
+    phone.write("z", "b");
+    phone.press("First", "");
+    assert_eq!(phone.window.screen.focus, last);
+    phone.press("First", "");
+    assert_eq!(phone.window.screen.focus, now);
+
+    let said: Vec<String> = phone.window.parts().into_iter().map(|it| it.says).collect();
+    for name in ["First name", "Last name", "Remove the last name"] {
+        assert!(said.iter().any(|it| it == name), "{said:?}");
+    }
+}
+
+/// The form of `plugins/form.drip` in a language that is written from right to left: the engine turns each row around.
+#[test]
+fn a_form_can_go_from_right_to_left() {
+    let text = r#"
+use form.of(Trip) as trip
+type Trip { place: text, begins: time, rule place != "", "Where to?" }
+state draft = trip.draft()
+screen Plan() { trip.Form(draft) { _ => } }
+fn main() { open(Plan()) }
+"#;
+    let form = include_str!("../../../plugins/form.drip");
+    let mut phone = Phone::of(app_with(text, Some(("form", form))));
+    phone.press("Save", "");
+    assert!(phone.has("Where to?"), "{}", phone.window.screen);
+    let left = |phone: &Phone, what: &str| {
+        let part = phone.window.parts().into_iter().rev();
+        let mut around = part.filter(|it| it.text.as_ref().is_some_and(|it| it.1 == what));
+        around.next().expect(what).place[0]
+    };
+    let places = |phone: &Phone| ["Choose a day", "Choose a time"].map(|it| left(phone, it));
+    let [day, time] = places(&phone);
+    assert!(day == 0 && day < time, "{}", phone.window.screen);
+    let mut event = Window::begins();
+    event[39] = 1;
+    phone.live.deliver(&mut phone.said, &event).unwrap();
+    phone.draw();
+    let [day, time] = places(&phone);
+    assert!(day == 400 - 120 && time < day, "{}", phone.window.screen);
 }
 
 #[test]

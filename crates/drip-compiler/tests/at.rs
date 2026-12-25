@@ -1,6 +1,6 @@
 //! What `drip at` says about a place, which is marked with `@`.
 
-use drip_compiler::{Place, Source, at};
+use drip_compiler::{Place, Source, at, choices};
 
 // Nothing here has time or effects, so only a part of it is used.
 #[allow(dead_code)]
@@ -19,7 +19,7 @@ fn ask(code: &str) -> Option<Place> {
         source("app", app.as_str(), false),
         source("bus", bus, false),
         source("http", http, true),
-        source("form", include_str!("plugins/form.drip"), true),
+        source("pane", include_str!("plugins/pane.drip"), true),
     ];
     at(&sources, 0, place, &maker::run)
 }
@@ -73,7 +73,7 @@ fn it_offers_the_names_that_fit() {
 
 #[test]
 fn it_offers_names_that_a_plugin_added() {
-    let before = "use form.of(Outing) as outing\ntype Outing { place: text }\n";
+    let before = "use pane.of(Outing) as outing\ntype Outing { place: text }\n";
     let wants_draft = format!("{before}fn f() -> outing.Draft {{ @ }}\n");
     assert_eq!(wants(&wants_draft).as_deref(), Some("outing.Draft"));
     assert!(fits(&wants_draft).contains(&"outing.start(..): outing.Draft".into()));
@@ -281,4 +281,76 @@ fn the_value_of_a_list_is_never_missing() {
         ["[int]", "[text: int]", "int"].map(value),
         ["[int]", "[text: int]", "int?"]
     );
+}
+
+/// What an editor offers at `@`, with a `*` for what fits.
+fn offered(code: &str) -> Vec<String> {
+    let place = code.find('@').unwrap();
+    let app = code.replacen('@', "", 1);
+    let source = |name, text, plugin| Source { name, text, plugin };
+    let sources = [
+        source("app", app.as_str(), false),
+        source("bus", include_str!("plugins/bus.drip"), false),
+    ];
+    let all = choices(&sources, 0, place, &maker::run).into_iter();
+    all.map(|it| format!("{}{}", it.name, if it.fits { "*" } else { "" }))
+        .collect()
+}
+
+#[test]
+fn an_editor_gets_what_fits_first_and_then_the_rest() {
+    let code = "use bus\nlet size = 3\nlet name = \"a\"\nfn many() -> int { 1 }\nfn f(n: int) -> int { @ }";
+    let all = offered(code);
+    let at = |name: &str| {
+        all.iter()
+            .position(|it| it == name)
+            .unwrap_or_else(|| panic!("no {name} in {all:?}"))
+    };
+    for (first, then) in [
+        ("n*", "name"),
+        ("size*", "name"),
+        ("many(..)*", "name"),
+        ("name", "wait(..)"),
+        ("wait(..)", "return"),
+    ] {
+        assert!(at(first) < at(then), "{first} {then}");
+    }
+    let has = |code: &str, name: &str| {
+        let all = offered(code);
+        assert!(
+            all.iter().any(|it| it == name),
+            "{code}\nno {name} in {all:?}"
+        );
+    };
+    // A name that is only half there.
+    has("let size = 3\nfn f() -> int { si@ }", "size*");
+    has("use bus\nfn f(it: bus.Stop) -> text { it.na@ }", "name*");
+    has("use bus\nfn f() { bus.@ }", "Stop");
+    has("use bus\nfn f(it: bus.@) { }", "Stop*");
+    has("enum Day { Mon, Tue }\nfn f() -> Day { .@ }", ".Tue*");
+    has("fn f(it: @) { }", "int*");
+    has("@", "screen");
+    has("let a = 1\n@\n", "fn");
+    has("type A {\n  a: int\n  @\n}", "rule");
+    has("pub type A {\n  a: int\n  ru@\n}", "rule");
+    has("type A { a: int, b: int\n  rule a > @, \"No\" }", "b");
+    has("type A { a: int, b: int\n  rule a > @, \"No\" }", "a*");
+    has("type A {\n  a: int\n  b: int\n  rule @\n}", "b");
+    has("fn f() { @ }", "let");
+    assert!(!offered("fn f() { @ }").contains(&"rule".to_string()));
+}
+
+#[test]
+fn an_editor_gets_nothing_where_no_name_can_stand() {
+    for code in [
+        "// a note @",
+        "let a = \"some @text\"",
+        "let @",
+        "fn f() { let a@ = 1 }",
+        "type @",
+        "pub fn @",
+        "let a = 12@",
+    ] {
+        assert_eq!(offered(code), [""; 0], "{code}");
+    }
 }

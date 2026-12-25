@@ -52,7 +52,8 @@ pub fn lacks(build: &List, release: &List) -> Vec<Lack> {
 }
 
 /// Why values that `old` saved can't be read by `new`. The rules are in `docs/spec.md`, "When an update changes them": a
-/// field may go, and a new one needs a default. Nothing else may change.
+/// field may go, and a new one needs a default. Nothing else may change. Under a name from before, a type of the app may be called
+/// something else.
 pub fn saved_changes(old: &List, new: &List) -> Vec<String> {
     let mut out = Vec::new();
     for (name, ty) in &new.saved {
@@ -60,6 +61,7 @@ pub fn saved_changes(old: &List, new: &List) -> Vec<String> {
             continue;
         };
         let mut compare = Compare::new(old, new, true);
+        compare.names = !new.gone.contains(name);
         if !compare.same(before, ty) {
             let why = compare.why;
             let why = why.unwrap_or_else(|| "it has another type".into());
@@ -74,8 +76,10 @@ struct Compare<'a> {
     new: &'a List,
     /// Follows the rules for saved values instead of asking for the same type.
     saved: bool,
+    /// Whether the types of the app have to have the same names.
+    names: bool,
     /// Names that are being compared or were. A type can lead back to itself, and one difference is enough to end it all.
-    seen: BTreeSet<&'a str>,
+    seen: BTreeSet<(&'a str, &'a str)>,
     /// The innermost place where a saved record or enum differs.
     why: Option<String>,
 }
@@ -86,6 +90,7 @@ impl<'a> Compare<'a> {
             old,
             new,
             saved,
+            names: true,
             seen: BTreeSet::new(),
             why: None,
         }
@@ -96,7 +101,10 @@ impl<'a> Compare<'a> {
             // How a value is sealed can change: see "What is private" in `docs/saved.md`.
             (Type::Private(a), b) if self.saved => self.same(a, b),
             (a, Type::Private(b)) if self.saved => self.same(a, b),
-            (Type::Named(a), Type::Named(b)) => a == b && self.same_shape(a),
+            (Type::Named(a), Type::Named(b)) => {
+                let own = !self.names && a.contains('.') && b.contains('.');
+                (own || a == b) && self.same_shape(a, b)
+            }
             (Type::List(a), Type::List(b))
             | (Type::Opt(a), Type::Opt(b))
             | (Type::Private(a), Type::Private(b)) => self.same(a, b),
@@ -113,11 +121,11 @@ impl<'a> Compare<'a> {
         old.len() == new.len() && old.iter().zip(new).all(|(a, b)| self.same(a, b))
     }
 
-    fn same_shape(&mut self, name: &'a str) -> bool {
-        if !self.seen.insert(name) {
+    fn same_shape(&mut self, before: &'a str, name: &'a str) -> bool {
+        if !self.seen.insert((before, name)) {
             return true;
         }
-        let (Some(old), Some(new)) = (self.old.types.get(name), self.new.types.get(name)) else {
+        let (Some(old), Some(new)) = (self.old.types.get(before), self.new.types.get(name)) else {
             return false;
         };
         let same = match (old, new) {
@@ -319,6 +327,29 @@ mod tests {
             back(&|l| _ = fields(l, "Course").remove(0)),
             ["app.courses: Course.name is new and has no default"]
         );
+    }
+
+    /// Under a name from before only what is in a type of the app counts. One of the language stays what it is.
+    #[test]
+    fn a_type_can_be_called_something_else_under_an_old_name() {
+        let named = |name: &str| Type::Named(name.into());
+        let shape =
+            |ty: &str| Shape::Record(vec![field("next", Type::Opt(named(ty).into()), false)]);
+        let mut old = sample();
+        old.types.insert("app.A".into(), shape("app.A"));
+        old.saved.insert("app.a".into(), named("app.A"));
+        let mut new = sample();
+        new.types.insert("app.Old".into(), shape("app.Old"));
+        // The good name has another type now.
+        new.types.insert("app.A".into(), Shape::Enum(vec![]));
+        new.saved.insert("app.a".into(), named("app.Old"));
+        assert_eq!(saved_changes(&old, &new), ["app.a: it has another type"]);
+        new.gone.insert("app.a".into());
+        assert!(saved_changes(&old, &new).is_empty());
+        new.types.insert("app.Old".into(), shape("app.A"));
+        assert_eq!(saved_changes(&old, &new), ["app.a: app.A changed"]);
+        new.saved.insert("app.a".into(), named("Course"));
+        assert_eq!(saved_changes(&old, &new), ["app.a: it has another type"]);
     }
 
     /// `Course` leads back to itself, and so does this one through another name.

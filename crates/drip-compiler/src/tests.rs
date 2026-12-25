@@ -141,7 +141,7 @@ fn changed(source: &str, random: &mut Random) -> String {
                 let fixed = [
                     "use", "pub", "single", "type", "enum", "key", "private", "new", "state",
                     "saved", "source", "fresh", "keep", "scope", "on", "undo", "screen", "view",
-                    "look", "theme", "behavior", "effect", "needs", "has", "word", "test",
+                    "look", "theme", "behavior", "rule", "effect", "needs", "has", "word", "test",
                     "together", "answer", "with", "from", "was", "_",
                 ];
                 if !fixed.contains(&name) {
@@ -453,7 +453,7 @@ fn a_good_tree_is_whole() {
                         return;
                     };
                     assert_eq!(
-                        call.inputs.len(),
+                        call.inputs.len() - call.names.len(),
                         to.inputs.len(),
                         "{} in:\n{text}",
                         app.decls[id].name

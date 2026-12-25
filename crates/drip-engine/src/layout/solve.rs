@@ -1,7 +1,7 @@
 //! The rules of docs/layout.md. Widths first, then heights, both by the same two functions: `span` asks from the leaves up
 //! how much room a node wants, `arrange` gives it out from the window down. Both stop at what hasn't changed.
 
-use super::{Align, Columns, Content, Id, Justify, Kind, Size, Tree, WINDOW, slot};
+use super::{Align, Columns, Content, Id, Justify, Kind, Measure, Size, Tree, WINDOW, slot};
 
 pub(super) const X: usize = 0;
 pub(super) const Y: usize = 1;
@@ -13,9 +13,9 @@ const MOST_COLUMNS: f64 = 1000.0;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Span {
     /// When there is enough.
-    natural: f64,
+    pub(super) natural: f64,
     /// It can't get smaller.
-    least: f64,
+    pub(super) least: f64,
 }
 
 /// The nearest whole pixel. The small part more keeps a sum that should end in .5 from going down.
@@ -36,7 +36,7 @@ fn axis_of(kind: Kind) -> Option<usize> {
     match kind {
         Kind::Row | Kind::Scroll { across: true } => Some(X),
         Kind::Column | Kind::Box | Kind::Scroll { across: false } => Some(Y),
-        Kind::Stack | Kind::Grid(_) | Kind::Space => None,
+        Kind::Stack | Kind::Grid(_) | Kind::Space | Kind::Own => None,
     }
 }
 
@@ -132,12 +132,12 @@ impl Tree {
         (least, most.max(least))
     }
 
-    fn is_image(&self, n: usize) -> bool {
+    pub(super) fn is_image(&self, n: usize) -> bool {
         matches!(self.paint[n].content.now, Some(Content::Image { .. }))
     }
 
     /// The share of a child that takes what is left along the axis of its parent.
-    fn share(&self, n: usize, axis: usize) -> Option<f64> {
+    pub(super) fn share(&self, n: usize, axis: usize) -> Option<f64> {
         let node = &self.nodes[n];
         match node.values.size[axis] {
             Size::Fill(share) if share > 0.0 => Some(f64::from(share).clamp(1e-3, 1e3)),
@@ -147,7 +147,7 @@ impl Tree {
         }
     }
 
-    pub(super) fn span(&mut self, n: usize, axis: usize) -> Span {
+    pub(super) fn span(&mut self, n: usize, axis: usize, with: &mut dyn Measure) -> Span {
         if let Some(known) = self.nodes[n].span[axis] {
             return known;
         }
@@ -157,11 +157,11 @@ impl Tree {
             (self.px(units), self.px(units))
         } else {
             let pads: f64 = self.pads(n, axis).iter().sum();
-            let (natural, least) = match self.nodes[n].kind {
+            let (natural, least) = match self.kind_now(n) {
                 None => self.leaf(n, axis),
                 Some(kind) => {
                     let kids = std::mem::take(&mut self.nodes[n].kids);
-                    let found = self.content(n, kind, &kids, axis);
+                    let found = self.content(n, kind, &kids, axis, with);
                     self.nodes[n].kids = kids;
                     found
                 }
@@ -202,29 +202,42 @@ impl Tree {
     }
 
     /// The room for what is inside a node, without its pad.
-    fn content(&mut self, n: usize, kind: Kind, kids: &[Id], axis: usize) -> (f64, f64) {
+    fn content(
+        &mut self,
+        n: usize,
+        kind: Kind,
+        kids: &[Id],
+        axis: usize,
+        with: &mut dyn Measure,
+    ) -> (f64, f64) {
         if kids.is_empty() && self.nodes[n].rest == [0; 2] {
             return (0.0, 0.0);
         }
+        if kind == Kind::Own {
+            if let Some(found) = self.own_content(n, kids, axis, with) {
+                return found;
+            }
+            return self.content(n, Kind::Column, kids, axis, with);
+        }
         if let Kind::Grid(columns) = kind {
-            return self.grid_content(n, columns, kids, axis);
+            return self.grid_content(n, columns, kids, axis, with);
         }
         let (mut natural, mut least) = (0.0f64, 0.0f64);
         if axis == Y && kind == Kind::Row && self.nodes[n].values.align == Some(Align::Baseline) {
             // As much as sticks out above the line of writing, and below it.
             let (mut above, mut below) = (0.0f64, 0.0f64);
             for &kid in kids {
-                let span = self.span(slot(kid), Y);
-                let base = self.base(slot(kid));
+                let span = self.span(slot(kid), Y, with);
+                let base = self.base(slot(kid), with);
                 above = above.max(base);
                 below = below.max(span.natural - base);
-                least = least.max(span.least);
+                least = least.max(span.least - base);
             }
-            return (above + below, least);
+            return (above + below, above + least);
         }
         if axis_of(kind) != Some(axis) {
             for &kid in kids {
-                let span = self.span(slot(kid), axis);
+                let span = self.span(slot(kid), axis, with);
                 natural = natural.max(span.natural);
                 least = least.max(span.least);
             }
@@ -234,7 +247,7 @@ impl Tree {
         // Children that share what is left get enough for the one that needs the most.
         let (mut shares, mut one_share) = (0.0, 0.0f64);
         for &kid in kids {
-            let span = self.span(slot(kid), axis);
+            let span = self.span(slot(kid), axis, with);
             if let Some(share) = self.share(slot(kid), axis) {
                 shares += share;
                 one_share = one_share.max(span.natural / share);
@@ -254,11 +267,12 @@ impl Tree {
     }
 
     /// From the top of a node to its first line of writing, when it's as tall as it wants to be. What has no words stands on the line.
-    fn base(&mut self, n: usize) -> f64 {
-        let tall = self.span(n, Y).natural;
+    pub(super) fn base(&mut self, n: usize, with: &mut dyn Measure) -> f64 {
+        let tall = self.span(n, Y, with).natural;
         let pads = self.pads(n, Y);
+        let kind = self.kind_now(n);
         let node = &self.nodes[n];
-        let (kind, first) = (node.kind, node.kids.first().map(|&kid| slot(kid)));
+        let (kind, first) = (kind, node.kids.first().map(|&kid| slot(kid)));
         let (Some(kind), Some(first)) = (kind, first) else {
             let has_words = self.is_text(n) && node.base > 0;
             return if has_words {
@@ -272,35 +286,51 @@ impl Tree {
         let inner = (tall - pads[0] - pads[1]).max(0.0);
         let values = &self.nodes[n].values;
         let (align, justify) = (values.align, values.justify);
-        let own = self.span(first, Y).natural;
-        let part = |free: f64, align: Align| match align {
-            Align::Start | Align::Baseline => 0.0,
-            Align::Centre => free.max(0.0) / 2.0,
-            Align::End => free.max(0.0),
-        };
+        let spots = self.room.spots.len();
         // Each child is asked once, or rows inside each other would take longer and longer.
         let base = match kind {
             Kind::Row if align == Some(Align::Baseline) => {
-                let bases = kids.iter().map(|&kid| self.base(slot(kid)));
+                let bases = kids.iter().map(|&kid| self.base(slot(kid), with));
                 bases.fold(0.0, f64::max)
             }
-            Kind::Row => part(inner - own, align.unwrap_or(Align::Centre)) + self.base(first),
-            Kind::Stack => part(inner - own, justify.as_align()) + self.base(first),
+            Kind::Row | Kind::Stack => {
+                let align = match kind {
+                    Kind::Row => align.unwrap_or(Align::Centre),
+                    _ => justify.as_align(),
+                };
+                let from = self.across(first, Y, inner, align, false, with).0;
+                from + self.base(first, with)
+            }
+            Kind::Scroll { .. } => self.base(first, with),
             _ => {
-                let all = self.content(n, kind, &kids, Y).0;
-                part(inner - all, justify.as_align()) + self.base(first)
+                match kind {
+                    // After a bug it's laid out once more anyway.
+                    Kind::Own => _ = self.own_spots(n, &kids, Y, inner, with),
+                    Kind::Grid(columns) => self.cells(n, columns, &kids, Y, inner, with),
+                    _ => _ = self.line(n, kind, &kids, Y, inner, with),
+                }
+                let from = self.room.spots.get(spots).map_or(0.0, |it| it.0);
+                self.room.spots.truncate(spots);
+                from + self.base(first, with)
             }
         };
         self.nodes[n].kids = kids;
         (pads[0] + base).min(tall)
     }
 
-    fn grid_content(&mut self, n: usize, columns: Columns, kids: &[Id], axis: usize) -> (f64, f64) {
+    fn grid_content(
+        &mut self,
+        n: usize,
+        columns: Columns,
+        kids: &[Id],
+        axis: usize,
+        with: &mut dyn Measure,
+    ) -> (f64, f64) {
         let gap = self.gap(n);
         if axis == X {
             let (mut natural, mut least) = (0.0f64, 0.0f64);
             for &kid in kids {
-                let span = self.span(slot(kid), X);
+                let span = self.span(slot(kid), X, with);
                 natural = natural.max(span.natural);
                 least = least.max(span.least);
             }
@@ -323,7 +353,7 @@ impl Tree {
         let gaps = gap * (kids.len().div_ceil(count) - 1) as f64;
         let (mut natural, mut least) = (gaps, gaps);
         for row in kids.chunks(count) {
-            let spans = row.iter().map(|&kid| self.span(slot(kid), Y));
+            let spans = row.iter().map(|&kid| self.span(slot(kid), Y, with));
             let (tallest, smallest) = spans.fold((0.0f64, 0.0f64), |(a, b), span| {
                 (a.max(span.natural), b.max(span.least))
             });
@@ -354,7 +384,8 @@ impl Tree {
     }
 
     /// Gives a node its size, and the ones inside it their size and place.
-    pub(super) fn arrange(&mut self, n: usize, axis: usize, size: i32) {
+    pub(super) fn arrange(&mut self, n: usize, axis: usize, size: i32, with: &mut dyn Measure) {
+        let kind = self.kind_now(n);
         let node = &mut self.nodes[n];
         if node.size[axis] == size {
             return;
@@ -367,7 +398,7 @@ impl Tree {
             node.span[Y] = None;
             node.size[Y] = -1;
         }
-        let Some(kind) = node.kind else {
+        let Some(mut kind) = kind else {
             if axis == X {
                 self.wrap(n);
             }
@@ -378,10 +409,18 @@ impl Tree {
         let kids = std::mem::take(&mut self.nodes[n].kids);
         let mut inside = size;
         let first = self.room.spots.len();
+        if kind == Kind::Own
+            && !kids.is_empty()
+            && self.own_spots(n, &kids, axis, inner, with).is_none()
+        {
+            // It had a bug just now, and is laid out once more after this.
+            kind = Kind::Column;
+        }
         match kind {
-            Kind::Grid(columns) => self.cells(n, columns, &kids, axis, inner),
+            Kind::Own => {}
+            Kind::Grid(columns) => self.cells(n, columns, &kids, axis, inner, with),
             _ if axis_of(kind) == Some(axis) => {
-                let used = self.line(n, kind, &kids, axis, inner);
+                let used = self.line(n, kind, &kids, axis, inner, with);
                 if matches!(kind, Kind::Scroll { .. }) && used > inner {
                     inside = (used + pads[0] + pads[1]).min(1e9) as i32;
                 }
@@ -396,12 +435,12 @@ impl Tree {
                 let line = kind == Kind::Row && align == Align::Baseline;
                 let mut lowest = 0.0f64;
                 for &kid in kids.iter().filter(|_| line) {
-                    lowest = lowest.max(self.base(slot(kid)));
+                    lowest = lowest.max(self.base(slot(kid), with));
                 }
                 for &kid in &kids {
-                    let mut spot = self.across(slot(kid), axis, inner, align, stretch);
+                    let mut spot = self.across(slot(kid), axis, inner, align, stretch, with);
                     if line {
-                        spot.0 = lowest - self.base(slot(kid));
+                        spot.0 = lowest - self.base(slot(kid), with);
                     }
                     self.room.spots.push(spot);
                 }
@@ -420,7 +459,7 @@ impl Tree {
                 from as i32
             };
             self.nodes[slot(kid)].at[axis] = at;
-            self.arrange(slot(kid), axis, length);
+            self.arrange(slot(kid), axis, length, with);
         }
         self.room.spots.truncate(first);
         self.nodes[n].kids = kids;
@@ -448,13 +487,14 @@ impl Tree {
         inner: f64,
         align: Align,
         stretch: bool,
+        with: &mut dyn Measure,
     ) -> (f64, f64) {
         let length = match self.nodes[kid].values.size[axis] {
             Size::Fill(_) => inner,
             Size::Part(part) => part_of(inner, part),
             Size::Fit if stretch && !self.is_image(kid) => inner,
             Size::Fit | Size::Fixed(_) => {
-                let span = self.span(kid, axis);
+                let span = self.span(kid, axis, with);
                 span.natural.min(inner.max(span.least))
             }
         };
@@ -469,7 +509,15 @@ impl Tree {
     }
 
     /// Puts start and length of children one after the other into `spots`, and gives how much room they use.
-    fn line(&mut self, n: usize, kind: Kind, kids: &[Id], axis: usize, inner: f64) -> f64 {
+    fn line(
+        &mut self,
+        n: usize,
+        kind: Kind,
+        kids: &[Id],
+        axis: usize,
+        inner: f64,
+        with: &mut dyn Measure,
+    ) -> f64 {
         let scrolls = matches!(kind, Kind::Scroll { .. });
         let rest = self.nodes[n].rest.map(|pixels| pixels as f64);
         let mut gap = self.gap(n);
@@ -477,7 +525,7 @@ impl Tree {
         let usable = (inner - gaps - rest[0] - rest[1]).max(0.0);
         // The gaps of a scroll go past its edge, so they take nothing from a part of it.
         let whole_room = if scrolls { inner } else { usable };
-        let mut lengths = self.lengths(kids, axis, usable, whole_room, scrolls);
+        let mut lengths = self.lengths(kids, axis, usable, whole_room, scrolls, with);
         if scrolls {
             // Each on its own, so that a row of a list has the same height wherever it is.
             lengths
@@ -516,6 +564,7 @@ impl Tree {
         usable: f64,
         whole_room: f64,
         scrolls: bool,
+        with: &mut dyn Measure,
     ) -> Vec<f64> {
         let mut lengths = std::mem::take(&mut self.room.lengths);
         let mut line = std::mem::take(&mut self.room.line);
@@ -525,7 +574,7 @@ impl Tree {
         fillers.clear();
         for (i, &kid) in kids.iter().enumerate() {
             let kid = slot(kid);
-            let span = self.span(kid, axis);
+            let span = self.span(kid, axis, with);
             let length = if let Some(share) = self.share(kid, axis) {
                 fillers.push((i, share, span));
                 0.0
@@ -545,7 +594,7 @@ impl Tree {
                 .map(|(_, _, span)| span.natural.min(quarter).max(span.least))
                 .sum();
             if used + kept > usable + 1e-3 {
-                self.shrink(kids, axis, usable - kept, &mut lengths, &mut line);
+                self.shrink(kids, axis, usable - kept, &mut lengths, &mut line, with);
                 used = lengths.iter().sum();
             }
         }
@@ -575,6 +624,7 @@ impl Tree {
         room: f64,
         lengths: &mut [f64],
         line: &mut Line,
+        with: &mut dyn Measure,
     ) {
         let mut fixed = 0.0;
         let Line {
@@ -586,7 +636,7 @@ impl Tree {
         takers.clear();
         places.clear();
         for (i, &kid) in kids.iter().enumerate() {
-            let span = self.span(slot(kid), axis);
+            let span = self.span(slot(kid), axis, with);
             let gives_way =
                 self.nodes[slot(kid)].values.size[axis] == Size::Fit && span.least < lengths[i];
             if gives_way {
@@ -607,7 +657,15 @@ impl Tree {
     }
 
     /// Puts start and length of each child in the cells of a grid into `spots`.
-    fn cells(&mut self, n: usize, columns: Columns, kids: &[Id], axis: usize, inner: f64) {
+    fn cells(
+        &mut self,
+        n: usize,
+        columns: Columns,
+        kids: &[Id],
+        axis: usize,
+        inner: f64,
+        with: &mut dyn Measure,
+    ) {
         let count = self.columns(n, columns);
         let gap = self.gap(n);
         if axis == X {
@@ -615,7 +673,8 @@ impl Tree {
             let cell = ((inner - gap * (count - 1) as f64) / count as f64).max(0.0);
             for (i, &kid) in kids.iter().enumerate() {
                 let align_or = align.unwrap_or(Align::Start);
-                let (start, length) = self.across(slot(kid), X, cell, align_or, align.is_none());
+                let (start, length) =
+                    self.across(slot(kid), X, cell, align_or, align.is_none(), with);
                 let start = (i % count) as f64 * (cell + gap) + start;
                 self.room.spots.push((start, length));
             }
@@ -626,7 +685,7 @@ impl Tree {
         for row in kids.chunks(count) {
             tall.push(
                 row.iter()
-                    .map(|&kid| self.span(slot(kid), Y).natural)
+                    .map(|&kid| self.span(slot(kid), Y, with).natural)
                     .fold(0.0, f64::max),
             );
         }
@@ -647,7 +706,7 @@ impl Tree {
         };
         for (row, tall) in kids.chunks(count).zip(tall.drain(..)) {
             for &kid in row {
-                let (start, length) = self.across(slot(kid), Y, tall, Align::Start, false);
+                let (start, length) = self.across(slot(kid), Y, tall, Align::Start, false, with);
                 self.room.spots.push((at + start, length));
             }
             at += tall + gap + more;

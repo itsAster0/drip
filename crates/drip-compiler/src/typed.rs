@@ -222,8 +222,24 @@ pub struct Decl {
     /// It is written inside `scope`, so there is one for each time the scope is open.
     pub member: bool,
     /// Of something `saved`, or a scope: the names that the phone may still have it under, as [`App::path`] gives them.
-    pub was: Vec<String>,
+    pub was: Vec<Old>,
     pub kind: DeclKind,
+}
+
+impl Decl {
+    /// Each of the names from before, with this after it.
+    pub fn names_before(&self, part: &str) -> Vec<String> {
+        let all = self.was.iter();
+        all.map(|old| format!("{}{part}", old.name)).collect()
+    }
+}
+
+/// A name from before.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Old {
+    pub name: String,
+    /// The function that makes the value of now when it had another type. Its only input is the old value.
+    pub turn: Option<Id>,
 }
 
 pub enum DeclKind {
@@ -256,6 +272,9 @@ pub enum DeclKind {
         generics: Rc<[Generic]>,
         fields: Rc<[Input]>,
         key: Option<usize>,
+        rules: Option<Rc<Rules>>,
+        /// The functions that give the defaults, for what is made for the type.
+        defaults: Rc<[(usize, Id)]>,
     },
     /// `= new text`
     New(Type),
@@ -412,6 +431,23 @@ pub struct Function {
     pub body: Option<Body>,
     /// What it does itself. What it does with the functions it gets is up to each call.
     pub does: Does,
+}
+
+impl Function {
+    /// Whether the type of the result says what is private in it, for a function that is made: each `T` that it takes is in there too, and
+    /// a field that is private is so on both sides. The code that was made is checked against that type.
+    pub fn tells_private(&self) -> bool {
+        let given = |it: &Type| self.result.any(&mut |ty| ty == it);
+        let hides = |input: &Input| {
+            input.ty.any(&mut |ty| match ty {
+                Type::Private(_) => true,
+                Type::Named(_, of) => of.is_empty(),
+                Type::Generic(..) => !given(ty),
+                _ => false,
+            })
+        };
+        !self.inputs.iter().any(hides)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -723,6 +759,8 @@ pub enum Piece {
 pub struct Call {
     pub to: Target,
     pub inputs: Vec<Option<Expr>>,
+    /// Those of the last inputs, which only a `phone` has: it takes more than its declaration says.
+    pub names: Vec<String>,
     /// The types of the `T`s, in their order.
     pub of: Vec<Type>,
     /// A function that is `in` a scope, called through a value: `account.page(path)`.
@@ -731,6 +769,27 @@ pub struct Call {
     pub looks: Vec<(usize, Expr)>,
     pub look: Option<Box<Expr>>,
     pub does: Does,
+}
+
+/// The rules of a type: see [`crate::tree::Rules`].
+#[derive(Clone, PartialEq, Debug)]
+pub struct Rules {
+    /// The places of the fields that each names, and the functions that take them.
+    pub each: Vec<RuleOf>,
+    pub keeps: Id,
+    pub sure: Id,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct RuleOf {
+    pub fields: Vec<usize>,
+    pub test: Id,
+    pub broken: Id,
+}
+
+/// What such a function is called in what was made.
+pub fn made_name(hidden: &str) -> String {
+    hidden.replace(' ', "_")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -779,5 +838,5 @@ pub struct Pattern {
     pub case: Option<usize>,
     pub names: Vec<Option<LocalId>>,
     /// What also has to be true. For `.Page(0)` the value has a local without a name, which is compared here.
-    pub test: Option<Expr>,
+    pub test: Option<Box<Expr>>,
 }

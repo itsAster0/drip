@@ -88,7 +88,8 @@ the engine takes what is there under the old one and writes it under the new one
 - It works for each `saved` and `saved source`, in a scope too. `scope Account(key id: text) was User { }` is for all that is saved in it. From another
   file it's `was app.weekly`. With a source go the time when its answer came and what the user set in it.
 - **A value under the new name wins.** Of `was b, a`, the first one that the phone has counts, so the last name comes first.
-- The type fits by the same rules as in an update. One that doesn't fit stays where it is, and the new name begins with its first value.
+- The type fits by the same rules as in an update, but what a type of the app is called doesn't count there. So `type Profile` can become
+  `type Person` in the same release. One that doesn't fit stays where it is, and the new name begins with its first value.
 - When nobody ever set the old one, nothing is written. So a release can still change what a value begins with.
 - One in a scope is written when that scope opens, also long after. `Account.forget` removes what is there under the old names too.
 - What is private is sealed under the new name too. If it wasn't private under the old one, that one is sealed as well.
@@ -109,9 +110,9 @@ A test tries it with [`earlier { older("weekly", true) }`](spec.md#tests-and-tra
 
 Not there: a value that moves into a scope or out of it, or whose scope gets another key. Only the app knows which account it belongs to.
 A `saved` in a view has the name of the view too: `saved memo = "" was note` in `Row` was `home.Row.note`. A view has no `was` itself, so
-`drip release` stops when a view with a `saved` in it gets another name.
+`drip release` stops when a view with a `saved` in it gets another name. It can't be [made from another type](#a-new-type) either.
 
-**A value that is worked out from the old one** starts with it instead, and the old line stays: `saved view = if weekly { View.Week } else { View.Day }`.
+**A value that is worked out from another one that stays** starts with it: `saved view = if weekly { View.Week } else { View.Day }`.
 When the phone has a value under the old name and none under the new one, the first start writes it there. So the old line can go in a later
 release, and `drip release` says [when](release.md#on-the-computer).
 
@@ -121,11 +122,61 @@ release, and `drip release` says [when](release.md#on-the-computer).
 
 | Decision | Reason |
 |---|---|
-| `was` stands at the end, after the value | The rest of the line is already what it will be without it, and taking it out later changes nothing else. A [rule for another type](later.md) can go there too |
+| `was` stands at the end, after the value | The rest of the line is already what it will be without it, and taking it out later changes nothing else |
 | It's a word only there | `was` stays free as a name |
 | Copied, not moved | The release before finds its value |
 | Copied at once, not with the next change | A later release can do without the old name after one start |
 | `was` on the scope, not on each value in it | One word is enough for all of them, and none is forgotten |
+
+## A new type
+
+```
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+```
+
+After an old name can stand the type that it had, and what makes the new value from it. In there the last part of the old name is the old
+value. Everything in [A new name](#a-new-name) holds here too: it's a copy, a value under the new name wins, and it works in a scope, for a
+`saved source`, for what is private and for another place.
+
+```
+type OldProfile { name: text, born: int }
+type Profile { first: text, last: text, born: date? }
+
+/// `person` was in release 1, `profile` in 2 and 3.
+saved me: Profile = Profile { first: "", last: "" }
+    was profile, person: OldProfile => to_profile(person)
+```
+
+- **Each old name says how the value of now is made**, whatever was in between. So a phone that goes from release 1 to 4 does one step, and
+  nobody has to keep the steps between.
+- **The old type is written next to the new one**, under any name. Only what is in it counts, so `OldProfile` reads what `Profile` once was.
+  `drip release` compares it with each release that was sent, and says it when a field is wrong.
+- It sees the old value, constants, each `let` of a file, and functions that only work something out. It can't read a state, ask or pause:
+  it runs before anything of the app is there, so what comes out never depends on what runs first.
+- It runs once. What it gives is written under the new name in the same start, or when the scope opens.
+- A `saved source` gets its value, with the time when it came. Its fetch takes over at the usual time. When its type is a record, the
+  old one is that record too, without `?`, and nothing runs when there was none.
+- **A bug in it, or one that never ends, loses nothing.** The new name has its first value, the old one stays as it is, and the bug is told
+  as any other. The next start tries again, also one of a later release that mends it. What the user sets meanwhile counts, because a
+  value under the new name wins. A source is fetched again.
+- **When a release goes back by itself, the older one finds its value under the old name**, with the type that it knows.
+- A [scope](#a-new-name) has no value, so its `was` has no type. When the type of its key changes, only the app knows which one was which.
+- A `saved` in a view starts anew when it gets another type. What has to stay belongs in a `saved` of a file or a scope.
+
+A test tries it with [`earlier { older("dark", true) }`](spec.md#tests-and-tracing). A bug in it fails the test, and so does the build when the
+old value has another type than the one after `was`.
+
+The module has the shape of the old type and the number of the function next to the old name, and the check looks whether they fit the
+state. The engine reads the old value as in an update and gives it to the function alone, with no state and no scope.
+
+| Decision | Reason |
+|---|---|
+| **Another type always needs another name** | Under the same name the older release would find a value that it can't read, and begin anew. It would also write its own there, and then nobody could tell which of the two is in the file. A name that's new has none of that, and it's one rule for all |
+| The old type is written out | The value on the phone has the type of then. If the build took it from the last release, the same source would mean something else on another computer |
+| What the types are called doesn't count under an old name | Otherwise a type could never have a new version next to it with its good name, and the good name is what the rest of the app uses |
+| Only the old value goes in | What it read could be converted itself, in the same start. With an order between them a cycle would be possible, and an account that opens later would see other values than one that is open |
+| Two old values never become one | Which one is there first depends on the phone. A `saved` that starts with both can do it, and both stay there |
+| No word for the way back | The older release has its own value, as after each new name. Making the old one from the new one would lose what doesn't fit, without anybody seeing it |
 
 ## What is private
 

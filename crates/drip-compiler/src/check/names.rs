@@ -1,5 +1,6 @@
 //! Declarations of all files: what they are called, who sees them and which types they have.
 
+use super::marks::{Means, about_ability};
 use super::{Ask, Checker, Ctx, Known, NOT_MADE, Names, Node, Of, all_of, closest, needed_first};
 use crate::error::Span;
 use crate::tree::{self, Item, ItemKind, ThemePart, TyKind};
@@ -109,12 +110,12 @@ impl<'a> Checker<'a> {
     pub(super) fn declare(&mut self) {
         let trees = self.trees;
         for (file, tree) in trees.iter().enumerate() {
-            for item in &tree.items {
+            for item in &tree.file.items {
                 self.declare_item(file, item, None);
             }
         }
         for (file, tree) in trees.iter().enumerate() {
-            for item in &tree.items {
+            for item in &tree.file.items {
                 match &item.kind {
                     ItemKind::Use(name) => self.use_file(file, name),
                     ItemKind::UseMade(it) => self.use_made(file, it),
@@ -222,27 +223,40 @@ impl<'a> Checker<'a> {
             }
             ItemKind::Use(_) | ItemKind::UseMade(_) | ItemKind::Statement(_) => return,
         };
-        let was: &[tree::Path] = match node {
+        let was: &'a [tree::Was] = match node {
             Node::State(it) => &it.was,
             Node::Source(it) => &it.was,
             Node::Scope(it) => &it.was,
             _ => &[],
         };
         let own = &self.files[file].name;
-        let was = was.iter().map(|path| match path.names.as_slice() {
+        let was_name = |path: &tree::Path| match path.names.as_slice() {
             [name] => format!("{own}.{}", name.text),
             names => {
                 let names = names.iter().map(|name| &*name.text);
                 names.collect::<Vec<_>>().join(".")
             }
-        });
-        let was = was.collect();
+        };
+        let olds: Vec<String> = was.iter().map(|was| was_name(&was.path)).collect();
         let id = self.add_decl(file, name, span, scope, node);
+        let turns = was.iter().zip(olds).map(|(was, old)| {
+            let turn = was.turn.as_ref().map(|turn| {
+                // Nobody can call it by this name.
+                let called = format!("{name} was {}", turn.inputs[0].name.text);
+                self.add_decl(file, &called, was.path.span, None, Node::Turn(turn, id))
+            });
+            Old { name: old, turn }
+        });
+        let was = turns.collect();
+        if let ItemKind::Type(it) = &item.kind {
+            self.declare_hidden(file, id, it);
+        }
         self.decls[id].public = item.public;
         self.decls[id].doc.clone_from(&item.doc);
         self.checked.extend(item.checker.iter().map(|it| (id, it)));
         self.decls[id].was = was;
         if let Node::Scope(it) = node {
+            self.scopes[file].push(id);
             for inner in &it.items {
                 self.declare_item(file, inner, Some(id));
             }
@@ -279,6 +293,35 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What the reader wrote for a type.
+    fn declare_hidden(&mut self, file: usize, of: Id, it: &'a tree::Type) {
+        let mut declare = |it: &'a tree::Fn| {
+            let name = &*it.name.text;
+            let id = self.add_decl(file, name, it.name.span, None, Node::Fn(it));
+            self.hidden.insert((file, name.to_string()), id);
+            self.hidden.insert((file, made_name(name)), id);
+            id
+        };
+        let defaults = it.defaults.iter().map(|(at, it)| (*at, declare(it)));
+        let defaults: Vec<_> = defaults.collect();
+        let rules = it.rules.as_ref().map(|it| {
+            let each = it.each.iter().map(|rule| RuleOf {
+                fields: rule.fields.clone(),
+                test: declare(&rule.test),
+                broken: declare(&rule.broken),
+            });
+            Rules {
+                each: each.collect(),
+                keeps: declare(&it.keeps),
+                sure: declare(&it.sure),
+            }
+        });
+        if !defaults.is_empty() {
+            self.given.insert(of, defaults.into());
+        }
+        self.rules.extend(rules.map(|rules| (of, Rc::new(rules))));
+    }
+
     fn twice(&mut self, before: Id, file: usize, span: Span) {
         let (name, first) = (self.decls[before].name.clone(), self.decls[before].span);
         self.error_in(
@@ -309,7 +352,8 @@ impl<'a> Checker<'a> {
                 _ => continue,
             };
             for (at, tree) in was.iter().enumerate() {
-                let name = self.decls[id].was[at].clone();
+                let span = tree.path.span;
+                let name = self.decls[id].was[at].name.clone();
                 let file = self.decls[id].file;
                 let kept = |c: &Self, other: Id| {
                     let kept = matches!(
@@ -321,25 +365,34 @@ impl<'a> Checker<'a> {
                 let there = (0..self.nodes.len())
                     .find(|&other| kept(self, other) && self.whole_name(other) == name);
                 if let Some(there) = there {
-                    let (of, span) = (self.decls[there].file, self.decls[there].span);
+                    let (of, place) = (self.decls[there].file, self.decls[there].span);
+                    if there == id && tree.turn.is_some() {
+                        let message = format!(
+                            "`{}` needs a new name to get another type",
+                            self.decls[id].name
+                        );
+                        let fix = "give it one, and write the old one after `was`. An older release that comes back looks for its value under the old name, and would find it with a type that it doesn't know";
+                        self.error_in(file, "E078", span, message, fix);
+                        continue;
+                    }
                     self.error_in(
                         file,
                         "E078",
-                        tree.span,
+                        span,
                         format!("`{name}` is still there, so nothing can take its place"),
                         "take the old line out, or leave it there and start the new value with it, without `was`",
                     )
-                    .note(of, span, "here it is");
+                    .note(of, place, "here it is");
                     continue;
                 }
-                let twice = self.decls[id].was[..at].contains(&name)
-                    || (0..id)
-                        .any(|other| kept(self, other) && self.decls[other].was.contains(&name));
+                let has = |all: &[Old]| all.iter().any(|old| old.name == name);
+                let twice = has(&self.decls[id].was[..at])
+                    || (0..id).any(|other| kept(self, other) && has(&self.decls[other].was));
                 if twice {
                     self.error_in(
                         file,
                         "E078",
-                        tree.span,
+                        span,
                         format!("`{name}` is the old name of something else already"),
                         "leave out one of the two",
                     );
@@ -359,7 +412,10 @@ impl<'a> Checker<'a> {
                     "leave out one of the two lines",
                 );
             }
-            Some(at) => self.uses[file].push(at),
+            Some(at) => {
+                self.mark_in(file, name.span, || Means::File(at));
+                self.uses[file].push(at);
+            }
             None => {}
         }
     }
@@ -399,7 +455,12 @@ impl<'a> Checker<'a> {
         let used = || {
             let is_it =
                 |item: &&tree::Item| matches!(&item.kind, ItemKind::Use(it) if it.text == name);
-            self.trees[file].items.iter().find(is_it).map(|it| it.span)
+            self.trees[file]
+                .file
+                .items
+                .iter()
+                .find(is_it)
+                .map(|it| it.span)
         };
         let before = own.or_else(|| Some(made?.tree.name.span)).or_else(used);
         if let Some(before) = before {
@@ -414,6 +475,10 @@ impl<'a> Checker<'a> {
         };
         let made = self.written.iter().position(is_it);
         let made = made.map_or(NOT_MADE, |at| self.given() + at);
+        if let Some(from) = from {
+            self.mark_in(file, tree.file.span, || Means::File(from));
+        }
+        self.mark_in(file, tree.name.span, || Means::File(made));
         self.names[file].push(Names { tree, from, made });
     }
 
@@ -460,22 +525,29 @@ impl<'a> Checker<'a> {
     }
 
     /// The screen with this name. A mistake in it is found when it's read as a type.
-    fn screen_at(&self, ty: &tree::Ty) -> Option<Id> {
+    fn screen_at(&mut self, ty: &tree::Ty) -> Option<Id> {
         let TyKind::Named { path, of } = &ty.kind else {
             return None;
         };
         let file = self.ctx.file;
-        let id = match &path.names[..] {
-            [name] => *self.own[file].get(&*name.text)?,
+        let (id, within) = match &path.names[..] {
+            [name] => (*self.own[file].get(&*name.text)?, None),
             [of, name] => {
                 let mut files = self.uses[file].iter();
                 let at = *files.find(|&&at| self.files[at].name == of.text)?;
                 let id = *self.own[at].get(&*name.text)?;
-                self.decls[id].public.then_some(id)?
+                (self.decls[id].public.then_some(id)?, Some(at))
             }
             _ => return None,
         };
-        (of.is_empty() && matches!(self.nodes[id], Node::Screen(_))).then_some(id)
+        if !of.is_empty() || !matches!(self.nodes[id], Node::Screen(_)) {
+            return None;
+        }
+        if let Some(at) = within {
+            self.mark(path.names[0].span, || Means::File(at));
+        }
+        self.mark(path.names[path.names.len() - 1].span, || Means::Decl(id));
+        Some(id)
     }
 
     /// The function that writes the names.
@@ -522,6 +594,7 @@ impl<'a> Checker<'a> {
                 self.error_in(file, "E059", name.span, message, FIX);
                 continue;
             };
+            self.mark_in(file, name.span, || Means::Decl(by));
             if self.looks_at_uses(by) {
                 self.checked_by.insert(id, by);
                 continue;
@@ -576,6 +649,7 @@ impl<'a> Checker<'a> {
                 .collect();
             names.push(format!("`{}`", self.files[next].name));
             let span = self.trees[file]
+                .file
                 .items
                 .iter()
                 .find_map(|item| match &item.kind {
@@ -625,6 +699,7 @@ impl<'a> Checker<'a> {
             earlier: id("earlier"),
             older: id("older"),
             list_view: id("list"),
+            phone: id("phone"),
             drag: id("drag"),
             text: id("Text"),
             num: id("Num"),
@@ -683,7 +758,8 @@ impl<'a> Checker<'a> {
         let seen = sees
             .iter()
             .find(|it| it.module == file && it.name == name)?;
-        self.own[seen.file].get(name).copied()
+        let hidden = self.hidden.get(&(seen.file, name.to_string()));
+        hidden.or_else(|| self.own[seen.file].get(name)).copied()
     }
 
     /// The name of a language's or plugin's declaration, when this file sees it without the plugin's name before it.
@@ -742,6 +818,12 @@ impl<'a> Checker<'a> {
     /// What a name means here. The nearest one counts: a local one, one of the scope, of the file, of a plugin, and then of the
     /// language. That way a new word of the language takes nothing away.
     pub fn find(&mut self, name: &str, span: Span) -> Option<Found> {
+        let found = self.look_up(name, span)?;
+        self.mark_found(span, found);
+        Some(found)
+    }
+
+    fn look_up(&mut self, name: &str, span: Span) -> Option<Found> {
         let local = self
             .ctx
             .visible
@@ -751,6 +833,13 @@ impl<'a> Checker<'a> {
             .find(|&id| self.ctx.locals[id].name == name);
         if let Some(id) = local {
             return Some(Found::Local(id));
+        }
+        if name == tree::TRANSLATED {
+            return Some(Found::Decl(self.known.tr));
+        }
+        if name.contains(' ') {
+            let id = self.hidden.get(&(self.ctx.file, name.to_string())).copied();
+            return id.map(Found::Decl);
         }
         for scope in self.scopes_around(self.ctx.scope) {
             if let Some(found) = self.in_scope(scope, name) {
@@ -772,9 +861,8 @@ impl<'a> Checker<'a> {
             return Some(Found::File(at));
         }
         // Whether the function may use this is decided when it's known who calls it.
-        let mut scopes = (0..self.nodes.len())
-            .filter(|&id| matches!(self.nodes[id], Node::Scope(_)) && self.decls[id].file == file);
-        let inside = scopes.find_map(|scope| self.in_scope(scope, name));
+        let mut scopes = self.scopes[file].iter();
+        let inside = scopes.find_map(|&scope| self.in_scope(scope, name));
         if inside.is_some() {
             return inside;
         }
@@ -804,6 +892,7 @@ impl<'a> Checker<'a> {
         }
         let from = self.called(file).to_string();
         if let Some(&id) = self.own[file].get(name) {
+            self.mark(span, || Means::Decl(id));
             if self.decls[id].public {
                 return Some(id);
             }
@@ -874,6 +963,7 @@ impl<'a> Checker<'a> {
     fn item_start(&self, id: Id) -> Option<usize> {
         let decl = &self.decls[id];
         self.trees[decl.file]
+            .file
             .items
             .iter()
             .find(|item| item.span.start <= decl.span.start && decl.span.end <= item.span.end)
@@ -1113,6 +1203,7 @@ impl<'a> Checker<'a> {
                 if let [name] = path.names.as_slice()
                     && let Some(plain) = self.plain_type(&name.text)
                 {
+                    self.mark_plain(name, &plain);
                     if !of.is_empty() {
                         let name = &name.text;
                         self.error(
@@ -1380,6 +1471,7 @@ impl<'a> Checker<'a> {
 
     fn ability(&mut self, id: Id, name: &'a tree::Name) -> Option<Ability> {
         let file = self.decls[id].file;
+        self.mark_in(file, name.span, || Means::Word(about_ability(&name.text)));
         Some(match &*name.text {
             "Equal" => Ability::Equal,
             "Order" => Ability::Order,
@@ -1516,6 +1608,10 @@ impl<'a> Checker<'a> {
                 }
                 DeclKind::Fn(function)
             }
+            // What it gives is the type of the `saved`, which `body` finds out.
+            Node::Turn(it, _) => {
+                DeclKind::Fn(self.function(id, tree::FnKind::Plain, &it.inputs, Type::Wrong))
+            }
             Node::Screen(it) => {
                 let result = it.result.as_ref().map_or(Type::Nil, |ty| self.ty(ty));
                 let scope = it.within.as_ref().and_then(|path| self.scope_path(path));
@@ -1558,6 +1654,8 @@ impl<'a> Checker<'a> {
                     generics: self.generics(id),
                     fields: inputs,
                     key,
+                    rules: self.rules.get(&id).cloned(),
+                    defaults: self.given.get(&id).cloned().unwrap_or_default(),
                 }
             }
             Node::New(_) => DeclKind::New(self.inside.get(&id).cloned().unwrap_or(Type::Wrong)),

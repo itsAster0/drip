@@ -50,6 +50,11 @@ enum Place {
     Build,
     Theme,
     First,
+    /// What makes a `saved` from one that had another type.
+    Turn,
+    /// A rule of a type, and its text, which is only made when the rule is broken.
+    Rule,
+    RuleText,
     Default,
     Age,
     Wait,
@@ -68,6 +73,9 @@ impl Place {
             Place::Build => "here, because the build works this out",
             Place::Theme => "in a theme",
             Place::First => "in the first value of a state",
+            Place::Turn => "in what makes the new value from the old one",
+            Place::Rule => "in a rule",
+            Place::RuleText => "in the text of a rule",
             Place::Default => "in the default of an input or a field",
             Place::Age => "in `fresh for` or `keep for`",
             Place::Wait => "in what an `on` waits for",
@@ -82,7 +90,8 @@ impl Place {
         match (self, act) {
             (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait | Act::Undo) => false,
             (Place::OnChange, act) => act == Act::Change,
-            (Place::Let | Place::Build | Place::Theme | Place::Word, Act::Read) => true,
+            (Place::Let | Place::Turn | Place::Rule, Act::Read) => true,
+            (Place::Build | Place::Theme | Place::Word, Act::Read) => true,
             (_, act) => matches!(act, Act::Pause | Act::Change | Act::Tell),
         }
     }
@@ -95,6 +104,14 @@ impl Place {
             (Place::Draw, _) => "do it in an event, such as `button(..) { }` or `on open { }`",
             (Place::First, _) => {
                 "start with a plain value, and set it in an event such as `on open { }`"
+            }
+            // Nothing of the app is there yet when it runs.
+            (Place::Turn, _) => {
+                "work it out from the old value, with constants and functions that only do that"
+            }
+            // What is made once is never looked at again.
+            (Place::Rule | Place::RuleText, _) => {
+                "a rule is about the fields alone. Look at anything else where the record is made"
             }
             (Place::Let, _) => {
                 "use a `state` and set it in an event, or write a function that works it out"
@@ -228,6 +245,27 @@ struct Scan<'c, 'a, 't> {
     undone: Vec<(usize, usize, Span)>,
     /// `else undo` in a `single fn` whose error can't be handed on, and whether the function can fail at all.
     unsaid: Vec<(usize, Span, bool)>,
+}
+
+impl<'c, 'a> Scan<'c, 'a, 'c> {
+    fn new(c: &'c Checker<'a>, id: Id) -> Self {
+        Scan {
+            c,
+            id,
+            unit: Unit {
+                file: c.decls[id].file,
+                ..Unit::default()
+            },
+            locals: &[],
+            bound: HashMap::new(),
+            calls: vec![],
+            covered: vec![],
+            undone: vec![],
+            unsaid: vec![],
+            single: false,
+            small: false,
+        }
+    }
 }
 
 impl<'t> Scan<'_, '_, 't> {
@@ -752,7 +790,13 @@ impl<'t> Scan<'_, '_, 't> {
                 one(
                     self,
                     &function.body,
-                    if word { Place::Word } else { Place::Here },
+                    match self.c.nodes[self.id] {
+                        _ if word => Place::Word,
+                        _ if function.kind == FnKind::Rule => Place::Rule,
+                        _ if function.kind == FnKind::RuleText => Place::RuleText,
+                        Node::Turn(..) => Place::Turn,
+                        _ => Place::Here,
+                    },
                 );
                 if let Some(maker) = function.maker {
                     self.step(
@@ -825,27 +869,44 @@ fn gives_nothing(ty: &Type) -> bool {
 }
 
 impl Checker<'_> {
+    /// Works out what this function does, also when not all bodies were checked. Those that it reaches are checked now.
+    pub fn does_alone(&mut self, id: Id) {
+        let units = self.decls.iter().map(|it| Unit {
+            file: it.file,
+            ..Unit::default()
+        });
+        let mut units: Vec<Unit> = units.collect();
+        let (mut left, mut seen) = (vec![id], HashSet::from([id]));
+        while let Some(at) = left.pop() {
+            self.body(at);
+            let mut scan = Scan::new(self, at);
+            scan.decl(&self.decls[at]);
+            let unit = scan.unit;
+            left.extend(
+                unit.steps
+                    .iter()
+                    .filter_map(|it| it.to)
+                    .filter(|it| seen.insert(*it)),
+            );
+            units[at] = unit;
+        }
+        self.acts = Acts {
+            far: distances(&units),
+            units,
+        };
+        let (pauses, changes) = (self.does(id, Act::Pause), self.does(id, Act::Change));
+        if let DeclKind::Fn(function) = &mut self.decls[id].kind {
+            function.does.pauses = pauses;
+            function.does.changes = changes;
+        }
+    }
+
     pub(super) fn what_it_does(&mut self) {
         let mut undone = vec![];
         let mut unsaid = vec![];
         let mut units = vec![];
         for id in 0..self.decls.len() {
-            let mut scan = Scan {
-                c: self,
-                id,
-                unit: Unit {
-                    file: self.decls[id].file,
-                    ..Unit::default()
-                },
-                locals: &[],
-                bound: HashMap::new(),
-                calls: vec![],
-                covered: vec![],
-                undone: vec![],
-                unsaid: vec![],
-                single: false,
-                small: false,
-            };
+            let mut scan = Scan::new(self, id);
             scan.decl(&self.decls[id]);
             undone.extend(scan.undone);
             unsaid.extend(scan.unsaid);
