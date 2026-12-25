@@ -277,6 +277,14 @@ impl App {
             &["native", "main.drip", "out", "AndroidManifest.xml"],
         );
         assert!(out.status.success(), "{out:?}");
+        // A store reads it, so a phone compiles all of this at the install.
+        let ahead = self.read("out/baseline-prof.txt");
+        for package in ["drip", "plugin"] {
+            assert!(
+                ahead.contains(&format!("\nHSPL{package}/**->**(**)**\nL{package}/**;\n")),
+                "{ahead}"
+            );
+        }
         let module = fs::read(self.0.join("out/app")).unwrap();
         let known = drip_code::decode(&module).unwrap();
         let saved = known.states.iter().map(|it| format!("saved {}\n", it.name));

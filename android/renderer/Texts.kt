@@ -98,7 +98,9 @@ internal class Texts(private val context: Context, private val colours: Colours)
 
     private var madeMirrored = false
     private var madeBolder = bolder
-    private val breaks = BreakIterator.getLineInstance()
+
+    /** Making it takes milliseconds, and only larger letters need it. */
+    private val breaks by lazy(LazyThreadSafetyMode.NONE) { BreakIterator.getLineInstance() }
     private val faces = HashMap<Triple<String, Int, Boolean>, Typeface>()
 
     // A screen is measured first and shown afterwards, so this has to hold the texts of a few screens.
@@ -178,7 +180,7 @@ internal class Texts(private val context: Context, private val colours: Colours)
             builder.setMaxLines(paragraph.lines).setEllipsize(TextUtils.TruncateAt.END).setEllipsizedWidth(width)
         }
         // Without it, letters of a taller font such as Arabic run into the line above.
-        if (Build.VERSION.SDK_INT >= 28) builder.setUseLineSpacingFromFallbacks(true)
+        if (Build.VERSION.SDK_INT >= 28) From28.tallFonts(builder)
         return Lines(paragraph, builder.build(), width, side, shrunk = part < 1f)
     }
 
@@ -239,7 +241,7 @@ internal class Texts(private val context: Context, private val colours: Colours)
         if (Build.VERSION.SDK_INT >= 28) {
             // The user can ask for bolder text in the phone's settings.
             val weight = if (madeBolder in 1..1000) minOf(style.weight + madeBolder, 1000) else style.weight
-            Typeface.create(family, weight, style.slanted)
+            From28.face(family, weight, style.slanted)
         } else {
             val bold = if (style.weight >= 600) Typeface.BOLD else 0
             Typeface.create(family, bold or if (style.slanted) Typeface.ITALIC else 0)

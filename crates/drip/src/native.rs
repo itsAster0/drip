@@ -99,6 +99,7 @@ fn write_all(
         }
         let all: String = all.iter().map(|it| format!("{}\n", it.display())).collect();
         files.push(("kotlin/files".into(), all));
+        files.push(("baseline-prof.txt".into(), PROFILE.into()));
         files.push((
             MANIFEST.into(),
             manifest(&code, own).map_err(|it| vec![it])?,
@@ -142,6 +143,16 @@ fn clear(folder: &Path) -> Result<(), String> {
 
 /// The one in the folder `native` of a plugin, and the one that `drip native` puts together for the build of the app.
 const MANIFEST: &str = "AndroidManifest.xml";
+
+/// Which code a phone compiles when a store installs the app. Without it the phone does that only after some days, and until then the user waits
+/// longer for each new screen. It names all of Drip and of the plugins, because which part a first screen needs differs between apps.
+const PROFILE: &str = "\
+# `drip native` wrote this file. A change here is lost.
+HSPLdrip/**->**(**)**
+Ldrip/**;
+HSPLplugin/**->**(**)**
+Lplugin/**;
+";
 
 /// What a plugin puts into the manifest of its app, such as a `service`, with the file that says so.
 pub fn manifest_of(native: &Path) -> Result<Option<(PathBuf, Manifest)>, String> {

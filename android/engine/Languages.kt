@@ -1,5 +1,6 @@
 package drip.engine
 
+import android.annotation.TargetApi
 import android.app.LocaleConfig
 import android.app.LocaleManager
 import android.content.Context
@@ -26,7 +27,6 @@ import java.util.Locale
  */
 internal class Languages(private val context: Context, private val keeps: Boolean = Build.VERSION.SDK_INT < 33) {
     private val kept = context.getSharedPreferences("drip", Context.MODE_PRIVATE)
-    private val manager get() = context.getSystemService(LocaleManager::class.java)
 
     /**
      * Whether the app's language goes from right to left, when the phone's goes the other way, and otherwise null. Known from the last
@@ -64,7 +64,7 @@ internal class Languages(private val context: Context, private val keeps: Boolea
         if (of.isEmpty()) return emptyList()
         if (pick.isNotEmpty()) keep(pick)
         offer(of)
-        val phone = if (Build.VERSION.SDK_INT >= 33) manager.systemLocales else Resources.getSystem().configuration.locales
+        val phone = if (Build.VERSION.SDK_INT >= 33) From33.phone(context) else Resources.getSystem().configuration.locales
         val best = best(LocaleList.forLanguageTags(pick).all() + picked().all() + phone.all(), of)
         spoken = best to of.first()
         turn(TextUtils.getLayoutDirectionFromLocale(Locale.forLanguageTag(best)) == View.LAYOUT_DIRECTION_RTL)
@@ -77,23 +77,21 @@ internal class Languages(private val context: Context, private val keeps: Boolea
         if (keeps) return LocaleList.forLanguageTags(own ?: "")
         // The phone got Android 13 since then.
         if (own != null) {
-            if (manager.applicationLocales.isEmpty) keep(own)
+            if (From33.picked(context).isEmpty) keep(own)
             kept.edit().remove(PICK).apply()
         }
-        return manager.applicationLocales
+        return From33.picked(context)
     }
 
     private fun keep(pick: String) {
         if (keeps) return kept.edit().putString(PICK, pick).apply()
-        val all = LocaleList.forLanguageTags(pick)
-        if (manager.applicationLocales != all) manager.applicationLocales = all
+        From33.keep(context, LocaleList.forLanguageTags(pick))
     }
 
     /** The phone's settings show these for the app. They change with a release, so no file in the app can say them. */
     private fun offer(of: List<String>) {
         if (Build.VERSION.SDK_INT < 34 || of.size < 2) return
-        val all = LocaleList.forLanguageTags(of.joinToString(","))
-        if (manager.overrideLocaleConfig?.supportedLocales != all) manager.overrideLocaleConfig = LocaleConfig(all)
+        From33.offer(context, LocaleList.forLanguageTags(of.joinToString(",")))
     }
 
     private fun turn(mirrored: Boolean) {
@@ -133,7 +131,7 @@ internal class Languages(private val context: Context, private val keeps: Boolea
             val signs = numbers.decimalFormatSymbols
             val group = numbers.groupingSize
             // Only the newer way to write numbers knows that Spanish has no sign in 1234. Before Android 11 it gets one.
-            val thousand = if (Build.VERSION.SDK_INT >= 30) NumberFormatter.withLocale(locale).format(1234).toString() else numbers.format(1234)
+            val thousand = if (Build.VERSION.SDK_INT >= 30) From30.write(1234, locale) else numbers.format(1234)
             val groups = when {
                 !numbers.isGroupingUsed || group !in 1..9 -> "000"
                 else -> "$group${numbers.secondaryGroupingSize.takeIf { it in 1..9 } ?: group}${if (thousand.length > 4) 1 else 2}"
@@ -170,5 +168,29 @@ internal class Languages(private val context: Context, private val keeps: Boolea
             }
             return all
         }
+    }
+}
+
+// On their own, because an older phone would check all of [Languages] again at every start. `Newer.kt` of the renderer says why.
+
+@TargetApi(30)
+private object From30 {
+    fun write(number: Int, locale: ULocale) = NumberFormatter.withLocale(locale).format(number).toString()
+}
+
+@TargetApi(34)
+private object From33 {
+    private val Context.manager get() = getSystemService(LocaleManager::class.java)
+
+    fun phone(context: Context): LocaleList = context.manager.systemLocales
+    fun picked(context: Context): LocaleList = context.manager.applicationLocales
+
+    fun keep(context: Context, all: LocaleList) {
+        if (picked(context) != all) context.manager.applicationLocales = all
+    }
+
+    /** From Android 14 on. */
+    fun offer(context: Context, all: LocaleList) {
+        if (context.manager.overrideLocaleConfig?.supportedLocales != all) context.manager.overrideLocaleConfig = LocaleConfig(all)
     }
 }

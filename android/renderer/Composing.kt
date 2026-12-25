@@ -13,7 +13,7 @@ import android.view.inputmethod.TextAttribute
  * Android would tell the keyboard at once that the word is gone. That can cross with a letter, and then some keyboards write the
  * next one in its place. So it hears nothing until its next letter is here, or until none has come for a while.
  */
-internal class Composing(field: InputConnection, private val input: InputPart) : InputConnectionWrapper(field, false) {
+internal class Composing(private val field: InputConnection, private val input: InputPart) : InputConnectionWrapper(field, false) {
     /** The word as the keyboard has it, which begins with what the engine has taken out of the field. */
     private var word = ""
     private var taken = 0
@@ -79,15 +79,15 @@ internal class Composing(field: InputConnection, private val input: InputPart) :
 
     override fun setComposingText(text: CharSequence, cursor: Int) = writes(text, true) { super.setComposingText(it, cursor) }
     override fun setComposingText(text: CharSequence, cursor: Int, more: TextAttribute?) =
-        writes(text, true) { super.setComposingText(it, cursor, more) }
+        writes(text, true) { From33.composes(field, it, cursor, more) }
 
     override fun commitText(text: CharSequence, cursor: Int) = writes(text, false) { super.commitText(it, cursor) }
-    override fun commitText(text: CharSequence, cursor: Int, more: TextAttribute?) = writes(text, false) { super.commitText(it, cursor, more) }
+    override fun commitText(text: CharSequence, cursor: Int, more: TextAttribute?) = writes(text, false) { From33.commits(field, it, cursor, more) }
 
     override fun finishComposingText() = writes("", false) { super.finishComposingText() }
 
     override fun setComposingRegion(start: Int, end: Int) = takesUp(super.setComposingRegion(start, end))
-    override fun setComposingRegion(start: Int, end: Int, more: TextAttribute?) = takesUp(super.setComposingRegion(start, end, more))
+    override fun setComposingRegion(start: Int, end: Int, more: TextAttribute?) = takesUp(From33.takesUp(field, start, end, more))
 
     /** The keyboard goes on with a word that is in the field. */
     private fun takesUp(good: Boolean): Boolean {

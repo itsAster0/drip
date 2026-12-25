@@ -201,7 +201,7 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         val ink = screen.colours.of(form.style.colour)
         if (currentTextColor != ink) {
             setTextColor(ink)
-            if (Build.VERSION.SDK_INT >= 29) textCursorDrawable = textCursorDrawable?.mutate()?.apply { setTint(ink) }
+            if (Build.VERSION.SDK_INT >= 29) From29.cursor(this, ink)
         }
         val hint = screen.colours.of(form.hintColour)
         if (currentHintTextColor != hint) setHintTextColor(hint)
