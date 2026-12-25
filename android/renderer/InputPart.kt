@@ -3,7 +3,6 @@ package drip.renderer
 import android.annotation.SuppressLint
 import android.graphics.Rect
 import android.os.Build
-import android.os.SystemClock
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
@@ -15,8 +14,8 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.widget.EditText
 
 /** A field. It always shows what was typed, and takes the engine's value only when the engine has seen all of it. */
@@ -30,7 +29,10 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     /** A password that the user has typed, and not one that only was there. */
     val signsIn get() = form?.purpose in 2..3 && run > 0
     private var run = 0
-    private var typed = 0L
+
+    /** How long the text was after each of the last runs, or -1 when that part of it isn't as it was any more. */
+    private val lengths = IntArray(16) { -1 }
+    private var composing: Composing? = null
     private var byEngine = false
     private val natural = TextPaint()
 
@@ -78,7 +80,22 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         if (field.run - run >= 0) {
             run = field.run
             setValue(field.value)
+            remember()
+        } else if (field.value.isEmpty() && run - field.run < lengths.size) {
+            empty(lengths[field.run and lengths.size - 1])
         }
+    }
+
+    /**
+     * The engine has emptied the field, as after a tap on "send", and more letters came before that was here. Those stay. Any other
+     * value would be out of date, but nobody would empty it again.
+     */
+    private fun empty(first: Int) {
+        if (first <= 0) return
+        change(0, first, "", true)
+        run++
+        remember()
+        node?.let { screen.events.typed(it, run, text) }
     }
 
     private fun setKind(form: Form, oneLine: Boolean) {
@@ -141,14 +158,42 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         while (same < minOf(value.length, text.length) - start && value[value.length - 1 - same] == text[text.length - 1 - same]) {
             same++
         }
-        val composed = BaseInputConnection.getComposingSpanStart(text) >= 0
-        byEngine = true
-        text.replace(start, text.length - same, value, start, value.length - same)
-        byEngine = false
-        // The word that was being composed is gone. Some keyboards, such as Samsung's, would write all of it again with the
-        // next letter, unless they begin anew. That cuts off a letter on its way, so it isn't done while somebody types.
-        val gone = composed && BaseInputConnection.getComposingSpanStart(text) < 0
-        if (gone && SystemClock.uptimeMillis() - typed > PAUSE) screen.restartInput(this)
+        change(start, text.length - same, value.substring(start, value.length - same), false)
+    }
+
+    private fun change(from: Int, to: Int, new: String, emptied: Boolean) {
+        val change = {
+            byEngine = true
+            text.replace(from, to, new)
+            byEngine = false
+        }
+        composing?.around(emptied, change) ?: change()
+        lengths.fill(-1)
+    }
+
+    private fun remember() {
+        lengths[run and lengths.size - 1] = text.length
+    }
+
+    /** The keyboard begins anew with what the field holds now. */
+    fun restart() = screen.restartInput(this)
+
+    override fun onCreateInputConnection(info: EditorInfo): InputConnection? {
+        composing?.letGo()
+        composing = super.onCreateInputConnection(info)?.let { Composing(it, this) }
+        return composing
+    }
+
+    // Android ends what it holds back in these two, and would count wrong if it was ended later.
+
+    override fun onWindowFocusChanged(on: Boolean) {
+        composing?.letGo()
+        super.onWindowFocusChanged(on)
+    }
+
+    override fun onDetachedFromWindow() {
+        composing?.letGo()
+        super.onDetachedFromWindow()
     }
 
     override fun recolour() {
@@ -168,17 +213,33 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         recolour()
     }
 
-    override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) = Unit
+    /** The part that changes and where it is, only until it has changed. */
+    private var old = ""
+    private var oldAt = 0
+
+    override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) {
+        if (byEngine) return
+        old = text.substring(start, start + count)
+        oldAt = start
+    }
+
+    // `TextView` has one with this name too, so it's called twice.
     override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) = Unit
 
     override fun afterTextChanged(text: Editable) {
         if (byEngine) return
         run++
-        typed = SystemClock.uptimeMillis()
+        // A keyboard writes the whole word again for each letter. What comes before the first other letter is as it was.
+        var same = oldAt
+        while (same < text.length && same - oldAt < old.length && old[same - oldAt] == text[same]) same++
+        old = ""
+        for (i in lengths.indices) if (lengths[i] > same) lengths[i] = -1
+        remember()
         node?.let { screen.events.typed(it, run, text) }
     }
 
     override fun onFocusChanged(on: Boolean, direction: Int, from: Rect?) {
+        composing?.letGo()
         super.onFocusChanged(on, direction, from)
         if (!screen.quiet) node?.let { screen.events.focus(it, on) }
     }
@@ -215,9 +276,6 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     }
 
     private companion object {
-        /** Longer than from one letter to the next, and shorter than the way from the last letter to a button, in ms. */
-        const val PAUSE = 200
-
         /** The names that Android's password managers know, by what a field is for. */
         val HINTS = arrayOf(null, AUTOFILL_HINT_USERNAME, AUTOFILL_HINT_PASSWORD, "newPassword", "smsOTPCode")
     }
