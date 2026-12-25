@@ -10,7 +10,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 | A | [Functions made from a type](#functions-made-from-a-type), for JSON, forms and tables | Yes | **Built**, see the [spec](spec.md#functions-made-from-a-type) |
 | B | [Names that a plugin adds](#names-that-a-plugin-adds) to a file (`derive`) | Yes, with what A builds | **Built**, see the [spec](spec.md#names-made-from-a-type) |
 | C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things. Built | After version 1 |
-| D | [Layouts](#layouts) | Yes | After version 1, first of the hooks on the phone |
+| D | [Layouts](#layouts) | Yes, as functions. **Built** | After version 1, first of the hooks on the phone |
 | E | [Work that nobody waits for](#work-that-nobody-waits-for) | Yes, and it needs no new hook. Built | **Version 1** |
 | F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins. [The interface and the tests for stores](saved.md#another-store) are there | After version 1 |
 | G | [Kernels](#kernels): one kind of function for tracks, shaders and hard motion | Yes. Tracks come first | Tracks in **version 1**, the rest after it |
@@ -202,14 +202,32 @@ that is called from `Account` tells for `Account`. A screen doesn't count, becau
 
 ## Layouts
 
-`pub layout Masonry(columns: int = 2) { .. }` is a pure function that the engine calls while it lays out a screen. A timetable, a circle of icons and lines of tags become plugins.
+A timetable, a circle of icons and lines of tags become plugins. **A layout is an ordinary view around the part `arranged`, which gets two functions:**
 
-- It works in the [two rounds](layout.md) that the engine has: first widths, then heights and places. So each part is measured once, however deep layouts are inside each other.
-- It can't pause, read a state or change anything. What it needs is an input, so the engine knows when to call it again.
+```
+pub view masonry(columns: int = 2, body: view) {
+  arranged(area => in_columns(area, columns), area => below_each(area, columns), gap: 8) { body() }
+}
+
+fn in_columns(area: Area, columns: int) -> Placed { .. }
+fn below_each(area: Area, columns: int) -> Placed { .. }
+```
+
+The first says where each part begins across and how wide it is, the second the same for down. [layout.md](layout.md#a-layout-of-ones-own) has all that they get and give.
+
+| Decision | Reason |
+|---|---|
+| Two functions, and no `pub layout Masonry(..) { }` | A `view` has inputs with defaults, a block and a place in a file already. A new word would be a second way to say all of that, and the module needs no new instruction |
+| Across first, then down | The [two rounds](layout.md) that the engine has. So each part is measured once, however deep layouts are inside each other |
+| They get sizes and give a list of places, in the same order. They can't ask a part for anything | So none can be asked twice. What can still go wrong is a wrong number of places, and that is a bug |
+| Places count from where reading begins, in units | From right to left needs no word in a plugin, and neither does another screen |
+| They may read a state or a record, but can't change one or pause | The engine notes [what a view reads](views.md#what-a-view-reads) anyway. With the same notes for a layout it knows when to ask again, and doesn't even draw the view |
+
 - **It never runs in a frame.** Scrolling, a motion and another theme don't lay out anything, and that stays.
-- When it has a bug or goes over its steps, its parts are placed like in a `column`, and the bug is reported. A screen is never empty because of it.
-- **`column`, `row`, `stack` and `grid` stay in Rust.** They work out only what has changed, and every screen is made of them. But they have no other abilities: a test writes each of them as a
-  plugin and compares every place. That is how we know that the interface is enough.
+- When it has a bug, goes over its steps, or gives a wrong number of places or a place that is no number, its parts are placed like in a `column`, and the bug is reported. A screen is never
+  empty because of it.
+- **`column`, `row`, `stack` and `grid` stay in Rust.** They work out only what has changed, and every screen is made of them. But they have no other abilities: [a test](../crates/drip-compiler/tests/layouts.rs)
+  writes [each of them as a plugin](../crates/drip-compiler/tests/boxes.drip) and compares every place in random screens. That is how we know that the interface is enough.
 
 ## Tables
 

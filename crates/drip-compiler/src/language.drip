@@ -1457,6 +1457,49 @@ pub view stack(body: view) { }
 pub view grid(columns: int, body: view) { }
 pub view space(size: num = 0) { }
 
+// Layouts of one's own.
+
+/// A part that a layout places, along the way that it's asked for.
+pub type Piece {
+  /// How much it takes when there is room for it.
+  wants: num
+  /// It can't get smaller than that.
+  least: num
+  /// Its look says `.fill`, or it's a `space`: it takes what the others leave.
+  fills: bool
+  /// Its look says `.part(0.5)`: this part of the room. Otherwise 0.
+  part: num
+  /// Its look says nothing about it, so it may as well be larger. A picture keeps its shape.
+  bends: bool
+  /// For `down`: from its top to its first line of writing.
+  base: num
+  /// For `down`: where `across` put it, and how wide it is.
+  at: num
+  size: num
+}
+/// How large it is in so much room. With `stretch`, one that `bends` takes all of it.
+pub fn size_in(self: Piece, room: num, stretch: bool = false) -> num {
+  // A `space` has no look, so next to others it's as small as it wants to be.
+  if if self.bends { stretch } else { self.fills } { return room }
+  if self.part > 0 { return room * self.part }
+  return min(self.wants, max(room, self.least))
+}
+/// What a layout works with. `room` is `nil` when the question is how much it would like to have. `gap` is the one in the look of the `arranged`.
+pub type Area { room: num?, gap: num, parts: [Piece] }
+/// Where a part begins, from where reading begins or from the top, and how much it takes.
+pub type Place { at: num, size: num }
+/// A place for each part, in their order. A layout takes as much as its parts do, or `size` when that is more.
+pub type Placed { parts: [Place], size: num = 0 }
+/// Its parts go where these two functions say. `across` comes first, and then `down` for all parts at the width that they got. Both only work
+/// something out. The engine asks them again when a part, the room, or something that they use has changed.
+pub view arranged(across: (Area) -> Placed, down: (Area) -> Placed, body: view) { }
+fn places_each(placed: Placed, area: Area) -> bool { placed.parts.len == area.parts.len }
+// One that is no number, or too large to be one, leaves something in this sum.
+fn places_are_numbers(placed: Placed, area: Area) -> bool {
+  let all = placed.parts.sum(it => it.at) + placed.parts.sum(it => it.size) + placed.size
+  return all - all == 0
+}
+
 pub view card(body: view) { }
 /// A screen reader says `about` in place of the label, for one that only makes sense next to something else.
 pub view button(label: text, disabled: bool = false, about: text = "", run: () -> nil) { }

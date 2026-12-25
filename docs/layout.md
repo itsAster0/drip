@@ -53,6 +53,45 @@ visible part, and what it needs when there is nothing left.
   on the side it goes to, because a slow phone shows what the engine made two or three frames later. So it can't be as tall as its rows, and has
   `fill` or a fixed size.
 
+## A layout of one's own
+
+`arranged(across, down) { .. }` asks two functions of the app or a plugin where its parts go. `across` comes first, for all parts, and then `down`. Each gets an `Area` and gives a `Placed`:
+
+```
+fn in_columns(area: Area, columns: int) -> Placed {
+  let room = area.room ?? 400
+  let wide = (room - area.gap * (columns - 1)) / columns
+  var parts: [Place] = []
+  for _, at in area.parts { parts.push(Place { at: (at % columns) * (wide + area.gap), size: wide }) }
+  return Placed { parts }
+}
+```
+
+| Of an `Area` | Is |
+|---|---|
+| `room` | How much there is without the pad, or `nil` when the question is how much it would like to have |
+| `gap` | The `gap:` of the `arranged` |
+| `parts` | What there is to place |
+
+| Of a `Piece` | Is |
+|---|---|
+| `wants` `least` | How much it takes when there is enough, and what it can't get smaller than |
+| `fills` `part` `bends` | What its look says: `.fill`, `.part(0.5)`, or nothing |
+| `size_in(room)` | How much it takes in so much room, by all of the above. `stretch: true` makes one that `bends` as large as the room |
+| `base` | For `down`: from its top to its first line of writing |
+| `at` `size` | For `down`: where `across` put it |
+
+- **A `Placed` has one `Place { at, size }` for each part, in their order.** `at` counts from where reading begins, or from the top. All are units.
+- The layout is as large as its parts reach, or `size` when that is more.
+- There are up to three questions for each direction: how much it wants, how much it needs, for which `room` is 0 and each part wants its least, and where everything goes in the room that it
+  got. When it got what it wanted, the first answer counts again.
+- **An answer is kept until something about it changes:** a size of a part, the room, the gap, the function with what it took along, or a state or field that it read.
+- After a bug the parts are below each other. It's asked again once something in it has changed, and after three bugs only when the function is another one.
+- An `arranged` without parts isn't asked.
+- **A look belongs at the `arranged`, so a view with a layout has inputs for it,** such as `gap: num = 8`. `gap:` at the view itself is for a box around it.
+
+**What it costs:** [the times](speed.md#a-layout-of-ones-own) of a grid with 1,000 parts. A screen without one pays nothing.
+
 ## Pixels
 
 - Pads and gaps are rounded to whole pixels. For everything else **the edges are rounded and not the sizes**, so neighbours

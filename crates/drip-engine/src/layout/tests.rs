@@ -76,6 +76,56 @@ impl Ruler {
     }
 }
 
+impl Measure for Ruler {
+    fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+        self.measure(questions)
+    }
+
+    fn place(&mut self, _node: Id, down: bool, area: Area) -> Option<Placed> {
+        Some(steps(down, &area))
+    }
+}
+
+/// Every answer about a text is damaged.
+struct Broken;
+
+impl Measure for Broken {
+    fn measure(&mut self, _questions: &[u8]) -> Vec<u8> {
+        vec![0]
+    }
+
+    fn place(&mut self, _node: Id, down: bool, area: Area) -> Option<Placed> {
+        Some(steps(down, &area))
+    }
+}
+
+/// A layout from outside that uses all that it's told: each part starts below the last one and a bit further in.
+fn steps(down: bool, area: &Area) -> Placed {
+    let count = area.parts.len() as f64;
+    let mut placed = Placed::default();
+    let mut end = 0.0;
+    for (i, part) in area.parts.iter().enumerate() {
+        let room = area.room.unwrap_or(part.wants);
+        let size = if part.fills {
+            room / count
+        } else if part.part > 0.0 {
+            room * part.part
+        } else if part.bends && i % 3 == 2 {
+            room
+        } else {
+            part.wants.min(room.max(part.least))
+        };
+        let at = if down {
+            end + (part.base / 4.0).min(part.size) + part.at / 8.0
+        } else {
+            i as f64 * area.gap
+        };
+        end = at + size;
+        placed.parts.push([at, size]);
+    }
+    placed
+}
+
 fn words(text: &str) -> Content {
     Content::Text(Paragraph {
         pieces: vec![Piece {
@@ -1262,6 +1312,8 @@ fn random_kind(rng: &mut Rng) -> Kind {
         Kind::Box,
         Kind::Stack,
         Kind::Grid(columns),
+        Kind::Own,
+        Kind::Own,
         scroll,
     ])
 }
@@ -1545,11 +1597,10 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
             let mut ruler = Ruler::default();
             if rng.percent(5) {
                 // One that fails in between changes nothing about what comes out later.
-                let _ = tree.layout(&mut |_: &[u8]| vec![0]);
+                let _ = tree.layout(&mut Broken);
             }
             if rng.percent(20) {
-                tree.layout(&mut |block: &[u8]| ruler.measure(block))
-                    .unwrap();
+                tree.layout(&mut ruler).unwrap();
                 random_change(&mut tree, &mut rng, &mut known);
                 ruler.calls = 0;
             }
@@ -1557,9 +1608,7 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
                 tree.begin_again();
                 screen = Screen::new();
             }
-            let block = tree
-                .present(&mut |block: &[u8]| ruler.measure(block))
-                .unwrap();
+            let block = tree.present(&mut ruler).unwrap();
             assert!(ruler.calls <= 2);
             screen
                 .apply(&block)
@@ -1573,8 +1622,9 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
             }
             let (mut new, pairs) = copy(&tree);
             let mut fresh = Screen::new();
-            let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
-            fresh.apply(&new.present(ruler).unwrap()).unwrap();
+            fresh
+                .apply(&new.present(&mut Ruler::default()).unwrap())
+                .unwrap();
             assert_eq!(
                 noticed(&screen),
                 noticed(&fresh),

@@ -387,6 +387,7 @@ views faster, but makes every drawing a third slower, and with 20 or 40 views on
   events are as fast as before. The price is the size of that loop in the library.
 - An event that changes 2,000 fields sorts them once. Then each view looks up its own cells: 10 µs together.
 - `Current` counts as a read too: whether an account is open is a cell of its scope.
+- What the functions of an [`arranged`](layout.md#a-layout-of-ones-own) read is kept with it. A change of that asks them again and doesn't draw the view.
 
 ## Answers that a view keeps
 
