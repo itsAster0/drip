@@ -224,6 +224,26 @@ fn a_warm_thread_doesnt_keep_the_next_call_from_another_one() {
     end(workers, hears);
 }
 
+/// The moment between a call and the thread that wakes for it is too short to meet with a real thread, so here the pool only believes in one.
+#[test]
+fn a_thread_that_wakes_counts_for_one_call() {
+    let (workers, hears) = workers(endless);
+    {
+        let mut state = workers.0.lock();
+        (state.threads, state.idle) = (1, 1);
+    }
+    workers.start(call(1, "loop", &[]));
+    assert_eq!(workers.threads(), 1);
+    workers.start(call(2, "loop", &[]));
+    assert_eq!(workers.threads(), 2);
+    {
+        let mut state = workers.0.lock();
+        state.threads -= 1;
+        state.idle -= 1;
+    }
+    end(workers, hears);
+}
+
 #[test]
 fn too_many_and_too_much_are_bugs() {
     let (workers, hears) = workers(|it| {
