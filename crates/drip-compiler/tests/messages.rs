@@ -3,7 +3,7 @@
 use drip_compiler::{format, read};
 
 /// Source with one mistake, where and what the error is, and how to fix it.
-const MISTAKES: [(&str, &str, &str); 89] = [
+const MISTAKES: [(&str, &str, &str); 91] = [
     (
         "fn (a: int) { }",
         "1:4 Expected the name of a function, but found `(`",
@@ -429,6 +429,16 @@ const MISTAKES: [(&str, &str, &str); 89] = [
         "1:20 Expected a block, but found `}`",
         "put it in `{ }`",
     ),
+    (
+        "let x = decode<[int]>(s)",
+        "1:21 A call doesn't take type inputs in `< >`",
+        "write the type on `let`, as in `let x: T = f(..)`",
+    ),
+    (
+        "let _ = 1",
+        "1:5 `_` isn't a name",
+        "only `match`, `for` and small functions take `_`; pick a name here",
+    ),
 ];
 
 #[test]
@@ -507,5 +517,20 @@ fn last() { a ! }
     assert_eq!(
         lines,
         [1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 14, 15, 16, 19, 20, 23]
+    );
+}
+
+#[test]
+fn backslash_inside_text_braces_suggests_escaping_brace() {
+    let source = "let s = \"{\\\"a\\\":1}\"\n";
+    let errors = read(source).errors;
+    assert!(!errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        errors[0].message,
+        "`\\` means nothing inside `{ }` of a text"
+    );
+    assert_eq!(
+        errors[0].fix.as_deref(),
+        Some("write `\\{` for a literal `{` in a text")
     );
 }

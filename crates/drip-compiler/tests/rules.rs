@@ -274,3 +274,17 @@ view Row() { text('{size}') }
         both
     );
 }
+
+#[test]
+fn same_type_inputs_are_not_blamed_on_order() {
+    let shown = show(&sources("fn f() -> int { div(1s, 1m) }\n"));
+    assert!(
+        shown.contains("`1s` is a `duration`, but the input `a` of `div` takes an `int`"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("`1m` is a `duration`, but the input `b` of `div` takes an `int`"),
+        "{shown}"
+    );
+    assert!(!shown.contains("in the order of the inputs"), "{shown}");
+}

@@ -1,0 +1,285 @@
+// News: fetches stories over HTTPS, keeps an offline copy, supports pull to refresh, search, and clear errors.
+
+use http
+use json
+
+needs Http("news.example.com")
+
+type Story {
+  key id: text
+  title: text
+  summary: text
+  body: text
+  topic: text
+  published: text
+  bookmarked: bool = false
+  read: bool = false
+}
+
+saved source stories: [Story] = fetch_stories() fresh for 15m keep for 7d
+saved bookmarks_only = false
+
+fn fetch_stories() -> [Story]! {
+  let page = Http.get("/v1/stories.json") else fail
+  let decoded: [Story] = json.decode(page.body) else err {
+    fail(err, "Could not read the news feed")
+  }
+  return decoded
+}
+
+fn ascii_lower(s: text) -> text {
+  var out = ""
+  for code in s.codes() {
+    let ch = if code >= 65 && code <= 90 { character(code + 32) } else { character(code) }
+    out = "{out}{ch}"
+  }
+  return out
+}
+
+fn matches_query(story: Story, query: text) -> bool {
+  if query.len == 0 { return true }
+  let q = ascii_lower(query)
+  return ascii_lower(story.title).has(q) ||
+      ascii_lower(story.summary).has(q) ||
+      ascii_lower(story.topic).has(q)
+}
+
+fn visible_stories(all: [Story], query: text, only_saved: bool) -> [Story] {
+  var result: [Story] = []
+  for s in all {
+    if only_saved && !s.bookmarked { continue }
+    if matches_query(s, query) { result.push(s) }
+  }
+  return result
+}
+
+fn friendly_error(err: Error, has_offline: bool) -> text {
+  let suffix = if has_offline { " Showing your saved offline copy." } else { "" }
+  return match err {
+    .Offline => "You are offline.{suffix}"
+    .TimedOut => "The server took too long to answer.{suffix}"
+    .Denied => "Access to the news server was denied.{suffix}"
+    .Full => "Not enough space on this phone.{suffix}"
+    .Failed(msg) => "{msg}.{suffix}"
+    _ => "Could not refresh the feed.{suffix}"
+  }
+}
+
+fn toggle_bookmark(story: Story) {
+  story.bookmarked = !story.bookmarked
+}
+
+fn mark_read(story: Story) {
+  story.read = true
+}
+
+behavior PullToRefresh(on_refresh: () -> nil) {
+  let drag = drag(.Upright, rest: [0, 88])
+  action("Pull to refresh") { on_refresh() }
+  look { move_down: drag.y }
+  on drag.end {
+    if drag.y >= 60 {
+      on_refresh()
+    }
+  }
+}
+
+view ErrorBanner(err: Error, has_offline: bool) {
+  card(.warning_card) {
+    column(gap: .small) {
+      text(friendly_error(err, has_offline), .warning_text)
+      row(gap: .small) {
+        button("Try again", .main) { stories.refresh() }
+      }
+    }
+  }
+}
+
+view StoryRow(story: Story) {
+  card {
+    tap { go(StoryDetail(story)) }
+    row(justify: .between, align: .center) {
+      badge(story.topic)
+      row(gap: .small) {
+        if story.read { text("Read", .muted) }
+        if story.bookmarked { text("Saved", .accent) }
+      }
+    }
+    text(story.title, if story.read { .read_title } else { .story_title })
+    text(story.summary, .muted)
+    row(justify: .between, align: .center) {
+      text(story.published, .small_muted)
+      button(if story.bookmarked { "Unsave" } else { "Save" }, .quiet) {
+        toggle_bookmark(story)
+      }
+    }
+  }
+}
+
+screen StoryDetail(story: Story) {
+  on open { mark_read(story) }
+
+  column(pad: .large, gap: .medium, height: .fill, fill: .page) {
+    top_bar(story.topic) {
+      button("Back") { back() }
+      button(if story.bookmarked { "Saved" } else { "Save" }, .main) {
+        toggle_bookmark(story)
+      }
+    }
+    scroll {
+      card {
+        text(story.title, .title)
+        text("Published {story.published}", .small_muted)
+        divider()
+        text(story.body, .body)
+      }
+    }
+  }
+}
+
+screen News() {
+  state query = ""
+  let all = stories.value
+  let has_offline = all.len > 0
+  let shown = visible_stories(all, query, bookmarks_only)
+
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    top_bar("News") {
+      button(if bookmarks_only { "All" } else { "Saved" }, .quiet) {
+        bookmarks_only = !bookmarks_only
+      }
+      button("Refresh", .main) { stories.refresh() }
+    }
+    input(value: query, hint: "Search headlines or topics") { v => query = v }
+    if stories.loading && has_offline {
+      text("Refreshing feed...", .accent)
+    }
+    if let err = stories.error {
+      ErrorBanner(err, has_offline)
+    }
+    if let updated = stories.updated {
+      text("Updated {updated.show()}", .small_muted)
+    }
+    box(height: .fill) {
+      PullToRefresh(() => { stories.refresh() })
+      if stories.loading && !has_offline {
+        card {
+          loading()
+          text("Loading stories...", .muted)
+        }
+      } else if shown.len == 0 {
+        card {
+          if query.len > 0 {
+            text("No stories match \"{query}\".", .muted)
+            button("Clear search", .quiet) { query = "" }
+          } else if bookmarks_only {
+            text("No saved stories yet.", .muted)
+          } else if stories.error == nil {
+            text("No stories available yet.", .muted)
+          }
+        }
+      } else {
+        list(shown) { story => StoryRow(story) }
+      }
+    }
+  }
+}
+
+theme Base {
+  colors {
+    page: #F6F7F9
+    card: #FFFFFF
+    ink: #14171F
+    muted: #5C6470
+    accent: #1D4ED8
+    on_accent: #FFFFFF
+    warn_bg: #FEF3C7
+    warn_ink: #92400E
+    quiet_bg: #E8ECF4
+  }
+  dark {
+    page: #0E1117
+    card: #181D27
+    ink: #F2F4F8
+    muted: #98A2B3
+    warn_bg: #3B270C
+    warn_ink: #FDE68A
+    quiet_bg: #232A38
+  }
+  space { small: 8  medium: 12  large: 16 }
+  corners { card: 12 }
+  fonts {
+    body: font("Sans", 16)
+    small: font("Sans", 13)
+    story_title: font("Sans", 17, bold: true)
+    title: font("Sans", 22, bold: true)
+  }
+}
+
+look card { fill: .card  corners: .card  pad: .medium  gap: .small }
+look card.warning_card { fill: .warn_bg  corners: .card  pad: .medium  gap: .small }
+look text.title { font: .title  ink: .ink }
+look text.story_title { font: .story_title  ink: .ink }
+look text.read_title { font: .story_title  ink: .muted }
+look text.body { font: .body  ink: .ink }
+look text.muted { font: .body  ink: .muted }
+look text.small_muted { font: .small  ink: .muted }
+look text.accent { font: .small  ink: .accent }
+look text.warning_text { font: .body  ink: .warn_ink }
+look button.main { fill: .accent  ink: .on_accent  corners: 8 }
+look button.quiet { fill: .quiet_bg  ink: .ink  corners: 8 }
+
+fn main() {
+  open(News())
+}
+
+let sample_json = "[\{\"id\":\"1\",\"title\":\"Solar Ferry Opens\",\"summary\":\"Clean crossing across the bay.\",\"body\":\"The new ferry runs every 20 minutes.\",\"topic\":\"Transport\",\"published\":\"2026-12-25\"},\{\"id\":\"2\",\"title\":\"Rain Expected Tonight\",\"summary\":\"Carry an umbrella after dusk.\",\"body\":\"Light rain will arrive around 19:00.\",\"topic\":\"Weather\",\"published\":\"2026-12-25\"}]"
+
+test "fetches, searches, and reads stories" {
+  answer(Http.get, http.Response { body: sample_json })
+  open(News())
+  check(shows("Solar Ferry Opens"))
+  check(shows("Rain Expected Tonight"))
+
+  write("ferry")
+  check(shows("Solar Ferry Opens"))
+  check(!shows("Rain Expected Tonight"))
+  write("")
+
+  press("Solar Ferry Opens")
+  check(shows("The new ferry runs every 20 minutes."))
+  press("Back")
+  check(shows("Read"))
+}
+
+test "keeps offline copy and shows offline banner when refresh fails" {
+  answer(Http.get, http.Response { body: sample_json })
+  open(News())
+  check(shows("Solar Ferry Opens"))
+  press("Save", by: "Solar Ferry Opens")
+
+  answer(Http.get, fail(.Offline))
+  press("Refresh")
+  check(shows("You are offline. Showing your saved offline copy."))
+  check(shows("Solar Ferry Opens"))
+  check(shows("Saved"))
+}
+
+test "shows timeout error when feed fails with no cached copy" {
+  answer(Http.get, fail(.TimedOut))
+  open(News())
+  check(shows("The server took too long to answer."))
+  check(shows("Try again"))
+}
+
+test "saved offline copy survives restart while offline" {
+  earlier {
+    answer(Http.get, http.Response { body: sample_json })
+    open(News())
+  }
+  answer(Http.get, fail(.Offline))
+  Clock.move(20m)
+  open(News())
+  check(shows("Solar Ferry Opens"))
+  check(shows("You are offline. Showing your saved offline copy."))
+}

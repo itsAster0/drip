@@ -338,14 +338,25 @@ impl Reader<'_> {
     fn signs(&mut self, weakest: u8) -> Res<Expr> {
         let start = self.at;
         let mut left = self.single()?;
-        // The last strength, and the part that breaks lines at these signs.
-        let mut last: Option<(u8, usize)> = None;
+        // The last strength, the part that breaks lines at these signs, and the sign before.
+        let mut last: Option<(u8, usize, Binary)> = None;
         while let Some((with, strength)) = sign(self.kind()) {
             if strength <= weakest {
                 break;
             }
             let again = last.filter(|last| last.0 == strength);
-            if again.is_some() && strength == COMPARE {
+            if let Some((_, _, before)) = again
+                && strength == COMPARE
+            {
+                if before == Binary::Less
+                    && with == Binary::More
+                    && self.ahead(1) == Kind::ParenOpen
+                {
+                    return Err(self.error(
+                        "A call doesn't take type inputs in `< >`",
+                        "write the type on `let`, as in `let x: T = f(..)`",
+                    ));
+                }
                 return Err(self.error(
                     "Only two values can be compared at a time",
                     "write `a < b && b < c`",
@@ -366,12 +377,12 @@ impl Reader<'_> {
             let point = self.at;
             let right = self.signs(strength)?;
             match again {
-                Some((_, part)) => {
+                Some((_, part, _)) => {
                     self.parts[part].points.push(point);
                     self.parts[part].end = self.at - 1;
                 }
                 None => {
-                    last = Some((strength, self.parts.len()));
+                    last = Some((strength, self.parts.len(), with));
                     self.part(
                         PartKind::Signs,
                         start,
