@@ -34,6 +34,11 @@ pub(crate) struct Func {
 }
 
 impl Lines {
+    /// The path and the text of each file, as they were then.
+    pub fn files(&self) -> &[(String, String)] {
+        &self.files
+    }
+
     /// What the phone tells of a bug, such as `Range 12:34 7:5`: what it is, and the function and instruction of each place. The
     /// first one had the bug, and the others called it. `None` when it can't be read.
     pub fn explain(&self, report: &str) -> Option<String> {

@@ -797,3 +797,361 @@ fn every_build_hears_the_weight_of_skipped_releases_and_the_newest_note() {
     let why = plan(&past, &too_long, 6).unwrap_err();
     assert!(why[0].contains("301 characters"), "{why:?}");
 }
+
+/// Releases with these numbers. Each pair went back to the second one.
+fn history(last: u64, backs: &[(u64, u64)]) -> History {
+    let all = (1..=last).map(|number| {
+        let back = backs.iter().find(|it| it.0 == number);
+        let sent = Sent {
+            version: format!("1.{}", number - 1),
+            back_to: back.map(|it| it.1),
+        };
+        (number, sent)
+    });
+    History::new(all.collect())
+}
+
+#[test]
+fn an_undone_release_does_not_count_when_going_back() {
+    let good = |history: &History| {
+        let all = (0..).map_while(|back| history.find(&format!("@-{back}")).ok());
+        all.collect::<Vec<_>>()
+    };
+    assert_eq!(good(&history(3, &[])), [3, 2, 1]);
+    assert_eq!(history(3, &[]).find("@"), Ok(3));
+    // The example of `docs/release.md`.
+    let back = history(9, &[(9, 7)]);
+    assert_eq!(good(&back), [9, 6, 5, 4, 3, 2, 1]);
+    assert_eq!((back.code_of(9), back.code_of(8)), (7, 8));
+    // Once more, from there and after a new one.
+    assert_eq!(good(&history(10, &[(9, 7), (10, 6)])), [10, 5, 4, 3, 2, 1]);
+    assert_eq!(
+        good(&history(11, &[(9, 7), (11, 7)])),
+        [11, 6, 5, 4, 3, 2, 1]
+    );
+    // To the one that was undone: before it comes what it replaced.
+    let forth = history(10, &[(9, 7), (10, 8)]);
+    assert_eq!(good(&forth), [10, 9, 6, 5, 4, 3, 2, 1]);
+}
+
+#[test]
+fn a_release_has_a_name() {
+    let all = history(4, &[(4, 2)]);
+    assert_eq!(all.find("1.2"), Ok(3));
+    let newest = "The newest are 1.3 (`@`), 1.2 (undone), 1.1 (undone), 1.0 (`@-1`)";
+    assert_eq!(
+        all.find("4").unwrap_err(),
+        format!("There is no release `4`. {newest}")
+    );
+    assert_eq!(
+        all.find("@-2").unwrap_err(),
+        "`@-2` is before the first release. The newest are 1.3 (`@`), 1.0 (`@-1`)"
+    );
+    assert_eq!(
+        all.find("beta@-1").unwrap_err(),
+        "There are no channels yet, so `beta@-1` is nothing. `@-1` is without one"
+    );
+    for wrong in [
+        "@1",
+        "@-",
+        "@-x",
+        "@-+1",
+        "@--1",
+        "@-99999999999999999999999",
+    ] {
+        assert!(
+            all.find(wrong).unwrap_err().contains("is no release"),
+            "{wrong}"
+        );
+    }
+    let none = History::new(BTreeMap::new());
+    assert_eq!(none.find("@").unwrap_err(), "Nothing was released here yet");
+}
+
+/// A release as `drip release` keeps it, with one module.
+fn kept(number: u64, can: &App, change: impl FnOnce(&mut List)) -> List {
+    let bytes = module(number as i64);
+    let mut list = can.list.clone();
+    list.number = number;
+    list.made_for = can.list.short_name();
+    list.files = vec![File {
+        name: sha256(&bytes),
+        size: bytes.len() as u32,
+    }];
+    change(&mut list);
+    list
+}
+
+fn go_back(
+    builds: &[Build],
+    past: &[List],
+    history: &History,
+    to: u64,
+) -> Result<Back, Vec<String>> {
+    let moved = BTreeMap::from([(
+        "app.dark".to_string(),
+        BTreeMap::from([("app.night".to_string(), 3)]),
+    )]);
+    let before = Before {
+        past,
+        history,
+        moved: &moved,
+    };
+    let file = |name| {
+        let mut all = (0..20).map(module);
+        let found = all.find(|it| sha256(it) == name);
+        found.ok_or_else(|| "There is no such file".to_string())
+    };
+    back(
+        builds,
+        &key(0, b"first"),
+        &before,
+        to,
+        NOW,
+        &About::default(),
+        file,
+    )
+}
+
+fn the_list(back: &Back) -> &List {
+    match &back.plan.groups[..] {
+        [
+            Group {
+                way: Way::Air(it), ..
+            },
+        ] => &it.list,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What a phone that runs any of the older releases says to this one.
+fn every_phone_takes(build: &Build, past: &[List], back: &Back) {
+    let inside = &build.app.list;
+    for running in past.iter().chain([inside]) {
+        let taken = accept(inside, running, &inside.key, Signer::First, the_list(back));
+        assert_eq!(taken, Ok(()), "with release {}", running.number);
+    }
+}
+
+fn profile(fields: &[(&str, Type, bool)]) -> Shape {
+    let fields = fields.iter().map(|(name, ty, default)| Field {
+        name: (*name).into(),
+        ty: ty.clone(),
+        default: *default,
+    });
+    Shape::Record(fields.collect())
+}
+
+fn named(name: &str) -> Type {
+    Type::Named(name.into())
+}
+
+#[test]
+fn going_back_is_a_new_release_with_the_old_code() {
+    let app = http(1);
+    let builds = [build(1, app.clone())];
+    let past = [
+        kept(1, &app, |_| ()),
+        kept(2, &app, |it| {
+            it.gone = BTreeSet::from(["app.old".into(), "app.size".into()])
+        }),
+        kept(3, &app, |it| {
+            it.hosts = BTreeSet::from(["b.com".into()]);
+            it.saved.insert("app.size".into(), Type::Int);
+            it.features.clear();
+        }),
+    ];
+    let done = go_back(&builds, &past, &history(3, &[]), 2).unwrap();
+    let list = the_list(&done);
+    assert_eq!((list.number, list.made_at), (4, NOW));
+    assert_eq!(list.files, past[1].files);
+    // Release 3 has `size` again, so the phone has to keep it.
+    assert_eq!(list.gone, BTreeSet::from(["app.old".into()]));
+    every_phone_takes(&builds[0], &past, &done);
+    assert_eq!(done.plan.version, "1.3");
+    assert_eq!(
+        done.to_string(),
+        "Over the air to build 1: 1 file, 76 bytes\n  \
+           again with the effect Http.get\n  \
+           again with the web address vtop.vitap.ac.in\n  \
+           without the web address b.com\n\
+         What people have saved:\n  \
+           `app.size` came with release 3. It stays on the phone, and a later release finds it\n"
+    );
+    // From there, the same code once more is no release.
+    let past = [&past[..], std::slice::from_ref(list)].concat();
+    let after = history(4, &[(4, 2)]);
+    let again = go_back(&builds, &past, &after, 4).unwrap();
+    assert_eq!(again.plan.groups[0].way, Way::Nothing);
+    // A file that isn't there, and a damaged one.
+    let far = [
+        kept(1, &app, |it| it.files[0].name = sha256(b"away")),
+        past[2].clone(),
+    ];
+    let why = go_back(&builds, &far, &history(3, &[]), 1).unwrap_err();
+    assert_eq!(why, ["There is no such file"]);
+    let bad = [kept(1, &app, |it| it.files[0].size += 1), past[2].clone()];
+    let why = go_back(&builds, &bad, &history(3, &[]), 1).unwrap_err();
+    assert!(
+        why[0].ends_with("is damaged: its SHA-256 is another one than its name"),
+        "{why:?}"
+    );
+}
+
+#[test]
+fn a_build_that_cannot_run_the_old_code_says_why() {
+    let (old, new) = (http(1), with_camera(http(3)));
+    let past = [
+        kept(1, &old, |_| ()),
+        kept(2, &old, |_| ()),
+        kept(3, &new, |_| ()),
+        kept(4, &new, |_| ()),
+        kept(4, &old, |_| ()),
+    ];
+    let all = history(4, &[]);
+    // The newer build never had release 2. It can run what the older one got.
+    let builds = [build(1, old.clone()), build(2, new.clone())];
+    let done = go_back(&builds, &past, &all, 2).unwrap();
+    let files = done.plan.groups.iter().map(|group| match &group.way {
+        Way::Air(it) => (it.list.made_for.clone(), it.list.files.clone()),
+        other => panic!("{other:?}"),
+    });
+    let same = [&old, &new].map(|it| (it.list.short_name(), past[1].files.clone()));
+    assert_eq!(files.collect::<Vec<_>>(), same);
+    // The older one ran release 2 when 3 was new, and goes back to that.
+    let done = go_back(&builds, &past, &all, 3).unwrap();
+    let text = done.to_string();
+    assert!(
+        text.contains(
+            "to build 1: 1 file, 76 bytes\n  These had release 2 when release 3 was new\n"
+        ),
+        "{text}"
+    );
+    // One without the web.
+    let mut without = with_camera(http(3));
+    without.list.features.remove(&effect("Http.get"));
+    let done = go_back(&[build(2, without)], &past, &all, 2).unwrap();
+    assert_eq!(
+        done.to_string(),
+        "Not for build 2, which can't run it and keeps what it has:\n  the effect Http.get is missing\n"
+    );
+}
+
+/// Each is said by name, and the phone takes the release all the same.
+#[test]
+fn going_back_says_what_happens_to_saved_values() {
+    let app = http(1);
+    let builds = [build(1, app.clone())];
+    let said = |old: &dyn Fn(&mut List), new: &dyn Fn(&mut List)| {
+        let past = [
+            kept(1, &app, |_| ()),
+            kept(2, &app, old),
+            kept(3, &app, new),
+        ];
+        let done = go_back(&builds, &past, &history(3, &[]), 2);
+        done.map(|it| {
+            every_phone_takes(&builds[0], &past, &it);
+            (it.saved.clone(), the_list(&it).saved.clone())
+        })
+    };
+    let me = |shape: Shape| {
+        move |it: &mut List| {
+            it.types.insert("app.Profile".into(), shape.clone());
+            it.saved
+                .insert("app.me".into(), Type::Opt(named("app.Profile").into()));
+        }
+    };
+    let name = ("name", Type::Text, false);
+    let both = me(profile(&[name.clone(), ("pinned", Type::Bool, true)]));
+
+    // A field without a default is gone.
+    let (lines, saved) = said(&both, &me(profile(&[("pinned", Type::Bool, true)]))).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "`app.me` begins with its first value where release 3 saved it, because that is without `Profile.name`. What is there stays on the phone until the app sets `app.me`, and is lost then"
+        ]
+    );
+    assert!(!saved.contains_key("app.me"));
+    // One with a default comes back with that, so nothing is hidden.
+    let (lines, saved) = said(&both, &me(profile(std::slice::from_ref(&name)))).unwrap();
+    assert!(
+        lines.is_empty() && saved.contains_key("app.me"),
+        "{lines:?}"
+    );
+    // One got a default. The old code reads it, but a phone compares the lists.
+    let (lines, saved) = said(
+        &both,
+        &me(profile(&[
+            ("name", Type::Text, true),
+            ("pinned", Type::Bool, true),
+        ])),
+    )
+    .unwrap();
+    assert!(
+        lines.is_empty() && !saved.contains_key("app.me"),
+        "{lines:?}"
+    );
+    // A new one.
+    let (lines, _) = said(&me(profile(std::slice::from_ref(&name))), &both).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "`app.me` has `Profile.pinned` since release 3. That is lost once the app changes the value"
+        ]
+    );
+    // Private since then.
+    let hidden = ("name", Type::Private(Type::Text.into()), false);
+    let (lines, _) = said(
+        &me(profile(std::slice::from_ref(&name))),
+        &me(profile(&[hidden])),
+    )
+    .unwrap();
+    assert_eq!(
+        lines,
+        [
+            "`app.me` is private since release 3. What the app saves there from now on can be read in its files"
+        ]
+    );
+
+    // A new name, also with another type, of which the phone has the old one under another name.
+    let (lines, saved) = said(&both, &|it| {
+        it.types.insert(
+            "app.Old".into(),
+            profile(&[name.clone(), ("pinned", Type::Bool, true)]),
+        );
+        it.saved
+            .insert("app.me".into(), Type::Opt(named("app.Old").into()));
+        it.saved.insert("app.night".into(), Type::Bool);
+        it.gone = BTreeSet::from(["app.dark".into(), "app.me".into()]);
+    })
+    .unwrap();
+    assert_eq!(
+        lines,
+        [
+            "`app.dark` is `app.night` since release 3. People see what they had before that, or its first value. What is in `app.night` stays on the phone, and a later release finds it",
+            "`app.me` has another name since release 3. People see what they had before that, or its first value. What is under that one stays on the phone, and a later release finds it",
+        ]
+    );
+    assert!(!saved.contains_key("app.me") && saved.contains_key("app.dark"));
+    // Gone, because the developer said so.
+    let (lines, _) = said(&both, &|it| {
+        it.gone.insert("app.me".into());
+    })
+    .unwrap();
+    assert_eq!(
+        lines,
+        [
+            "`app.me` could go since release 3, because it's in `release/gone`. Where a phone has removed it, it begins with its first value"
+        ]
+    );
+
+    // Another type under the same name stops it. `drip release` never makes one.
+    let why = said(&both, &me(profile(&[("name", Type::Int, false)]))).unwrap_err();
+    assert_eq!(
+        why,
+        [
+            "saved app.me: app.Profile.name has another type between release 2 and release 3, so the old code can't read what people have\n  Fix: repair it in a new release, with `drip release`"
+        ]
+    );
+}

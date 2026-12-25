@@ -6,12 +6,14 @@ use crate::count;
 use crate::live::{self, MadeUp, Outcome, Time};
 use crate::native::unanswered;
 use crate::needs;
+use crate::rollback::lines_of;
 use crate::seen;
 use drip_code::Bug;
 use drip_compiler::typed::{self, DeclKind, Id};
 use drip_compiler::{Built, Error, Lines, Looked, Spot, Why, build_for, build_to_run, show_place};
 use drip_engine::window::{Seen, Want};
 use drip_vm::{Failure, Limits};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 /// Enough for a test that works hard for about a second. A script that never ends stops here.
@@ -75,9 +77,23 @@ fn show_bug(app: &App, built: &Built, failure: &Failure) {
     print!("{}", built.lines(&app.shown()).show(failure.bug, &places));
 }
 
-/// `drip bug <file of lines> <report>`: the line of a bug on a phone.
+/// `drip bug <file of lines> <report>`: the line of a bug on a phone. In place of the file it can be a release, such as `@-1` or `42.7`.
 pub fn bug(file: &str, report: &str) -> bool {
-    let lines = match std::fs::read(file) {
+    let is_version = |name: &str| {
+        let numbers = name.split_once('.');
+        numbers.is_some_and(|(a, b)| a.parse::<u32>().is_ok() && b.parse::<u64>().is_ok())
+    };
+    let mut path = PathBuf::from(file);
+    if !path.exists() && (file.contains('@') || is_version(file)) {
+        path = match lines_of(file) {
+            Ok(path) => path,
+            Err(why) => {
+                eprintln!("{why}");
+                return false;
+            }
+        };
+    }
+    let lines = match std::fs::read(&path) {
         Ok(bytes) => Lines::decode(&bytes),
         Err(error) => {
             eprintln!("{file}: {error}");

@@ -225,11 +225,11 @@ release says, and `check` runs after every edit and stays quick.
 
 | In the folder `release` | |
 |---|---|
-| `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there |
+| `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there. The modules of older app builds are here too, for [going back](#going-back) |
 | `app/` | What goes into the app for the store: `release.list`, `files`, `second.der` and `version` |
 | `builds/` | Each app build in use: what it can do, and the SHA-256 of its native halves. Take a build out when nobody uses it any more |
 | `gone` | The names of saved values that may be lost, one in a line. You write it, and it stays. The phones [remove them](#what-is-gone-leaves-the-phone) |
-| `sent/` | The list of every release. Never remove one, because phones can still hold what it saved. And which line each instruction comes from, with the sources, so it never goes to the server |
+| `sent/` | The list of every release. Never remove one, because phones can still hold what it saved. Its version and [what it went back to](#going-back), in `9.about`. And which line each instruction comes from, with the sources, so it never goes to the server |
 
 `builds`, `gone` and `sent` belong in git. Decided here:
 
@@ -319,6 +319,66 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
 - With the command: move `.keys/release.pem` away, call `drip keys`, and give `drip release` the file of the second key once, after the
   manifest.
 
+## Going back
+
+`drip rollback app.drip AndroidManifest.xml` makes a new release with the code of an older one. It has a new number, because a phone never takes an older one, so nothing
+is different on the phone. It says what will happen, asks, and then signs and writes as `drip release` does. `--yes` doesn't ask, `--try` writes nothing.
+
+| Name | Release |
+|---|---|
+| `@` | The newest |
+| `@-1`, `@-2` | The good one before it, and the one before that. Without `--to` it's `@-1` |
+| `42.7` | The one with this version |
+
+**One that was undone doesn't count, and one that went back counts as the release whose code it has.** After 5, 6, 7, 8 and 9, which went back to 7, `@` is 9 and
+`@-1` is 6. `drip bug @-1 "Range 3:7"` takes the same names. `release/sent/9.about` says `back to 7`, so everybody with the repository has the same `@-1`.
+
+```text
+$ drip rollback app.drip AndroidManifest.xml
+Release 3, version 1.2, brings back release 1, version 1.0, of 2026-12-25 17:37 UTC
+Now it's release 2, version 1.1, of 2026-12-25 17:37 UTC: Plans
+Files that are as they were then: app.drip
+Over the air to build 1: 1 file, 13156 bytes
+What people have saved:
+  `app.me` begins with its first value where release 2 saved it, because that is without `Profile.name`. What is there stays on the phone until the app sets `app.me`, and is lost then
+  `app.plan` came with release 2. It stays on the phone, and a later release finds it
+The files of the app stay as they are here, so repair them before the next `drip release`
+Go back? Type `yes`:
+```
+
+**What people have saved** is compared with every release since the older one, because a phone can hold what any of them saved:
+
+| Since then | The old code | Said |
+|---|---|---|
+| A value is new | Doesn't know it. It stays, and is never among [what is gone](#what-is-gone-leaves-the-phone) | Yes |
+| It got a new name with `was` | Finds what was there before that, or nothing | Yes |
+| It could go, by `release/gone` | Finds it, or nothing where a phone has removed it | Yes |
+| A field without a default is gone | Begins with the first value. What is there stays until the app sets it | Yes |
+| A field is new | Reads the rest. The new field is lost once the app changes the value | Yes |
+| It became private | Reads it, and doesn't seal what it writes | Yes |
+| It has another type | Can't read it | It stops. `drip release` never sends such a change |
+
+| Decision | Reason |
+|---|---|
+| A value that the phone would refuse isn't in the new list | A phone takes no release with a saved type that doesn't fit what it runs. It would keep the broken release, and nobody would hear of it. The code itself still finds the value and leaves alone what it can't read |
+| The scripts aren't read | They are often in the middle of the repair, and a mistake there mustn't keep anybody from going back |
+| The old modules are sent, from `server` or else `app`, once their SHA-256 is right | Another compiler makes other bytes, which nobody has tried |
+| Each build goes back to what it had when that release was the newest | A build that couldn't run it had an older one. A build that came later gets what was made for others, when it can run that |
+| A build that can't run the old code keeps what it has, and the message says why | It's the only thing that surely runs there |
+| It goes back however old the release is | Only the developer knows which one was good |
+
+After it, the next `drip release` sends the files as they are then. The values that the newer release saved are there again, but what people changed meanwhile under an
+old name isn't in the new one: see [a new name](saved.md#a-new-name).
+
+### Two developers
+
+Two people could both make release 9, and phones would keep the first that they see. So before `drip release` and `drip rollback` choose a number, they ask git for the
+upstream branch and compare `release/sent`. When a release there is missing here, or is another one with the same number, they stop and say so. **Commit and push `release` after each one.**
+
+- It's `git fetch` and nothing else: no file, branch or setting changes. Only what git remembers of the server does, as `origin/main`.
+- Without git, an upstream branch or an answer within 20 seconds, one line says that nobody looked, and it goes on. A repair can't wait for that.
+- Two who do it in the same minute aren't stopped. Only [the server](server.md) can do that.
+
 ## The line of a bug
 
 A module has no lines, so the app never loads them. The developer keeps them in a file for each module: which place in the source
@@ -372,6 +432,8 @@ stops.drip:12:9: There is no item at this place of a list
   has the server, or the network of a phone, can keep the new key away for as long as that lasts.
 - **The app has to look for updates in native code.** If a script did it, the thief's release would just not look.
 - The keys aren't encrypted on the disk. `make` writes the second one to the computer first, so for a moment it's there.
+- **After going back, a value that isn't in the list has less protection.** Say a new release takes `me` along to another name, `me` goes from the phone, and that
+  release crashes three times. Then the one that went back runs again and finds no `me`. A release that never went back keeps it for this.
 - A damaged `state` forgets the new first key, which releases failed and which numbers are too old. The phone then takes
   the old first key again, until the release with the new one comes once more.
 

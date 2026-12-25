@@ -4,6 +4,7 @@
 //! [`plan`] decides, and its result shows itself as text. [`Plan::sign`] signs what goes over the air, and checks it again
 //! as a phone would.
 
+mod back;
 mod manifest;
 mod message;
 mod plugin;
@@ -16,10 +17,11 @@ use std::path::Path;
 
 use drip_code::{check, decode};
 use drip_engine::release::{
-    File, Lack, List, MAX_FILE, MAX_NOTE_CHARS, Name, Signer, Type, Verify, Weight, accept, join,
-    lacks, open, saved_changes, sha256,
+    File, Key, Lack, List, MAX_FILE, MAX_NOTE_CHARS, Name, Signer, Type, Verify, Weight, accept,
+    join, lacks, open, saved_changes, sha256,
 };
 
+pub use back::{Back, Before, History, Sent, back};
 pub use manifest::{Manifest, covers, line_for};
 pub use plugin::{Permission, Plugin, asks_user};
 pub use sign::{Keys, verify};
@@ -127,47 +129,15 @@ pub fn plan(
     about: &About,
     mut make: impl FnMut(&List, &str) -> Result<Made, String>,
 ) -> Result<Plan, Vec<String>> {
-    // The list refuses these too, but can't say which note it is.
-    for (lang, note) in &about.notes {
-        let chars = note.chars().count();
-        if chars == 0 || chars > MAX_NOTE_CHARS || note.contains(char::is_control) {
-            return Err(vec![format!(
-                "the note for `{lang}` has {chars} characters. It has to be one line of 1 to {MAX_NOTE_CHARS}"
-            )]);
-        }
-    }
     let inside = builds.iter().map(|build| &build.app.list);
     let old: Vec<&List> = inside.chain(past).collect();
-    if let Some(other) = old.iter().find(|list| list.app != now.list.app) {
-        return Err(vec![format!(
-            "{} is another app than {}",
-            other.app, now.list.app
-        )]);
-    }
-    let last = old.iter().map(|list| list.number).max().unwrap_or(0);
-    let number = last
-        .checked_add(1)
-        .ok_or(vec!["there is no higher number left".to_string()])?;
-    let newest_with = |weight, at: fn(&List) -> u64| {
-        if about.weight >= weight {
-            return number;
-        }
-        old.iter().map(|list| at(list)).max().unwrap_or(0)
-    };
-    let important_at = newest_with(Weight::Important, |list| list.important_at);
-    let urgent_at = newest_with(Weight::Urgent, |list| list.urgent_at);
+    let next = next(&now.list.app, &now.list.key, &old, made_at, about)?;
+    let number = next.number;
     let mut finish = |can: &List, who: &str| {
         let made = make(can, who).map_err(|why| vec![why])?;
         let list = List {
-            app: now.list.app.clone(),
-            number,
             made_for: can.short_name(),
-            made_at,
-            key: now.list.key.clone(),
-            important_at,
-            urgent_at,
-            notes: about.notes.clone(),
-            ..List::default()
+            ..next.clone()
         };
         let release = Release::new(made, list)?;
         // Every one, not only the last: a phone can still hold what an old release saved.
@@ -183,12 +153,8 @@ pub fn plan(
         let changes = changes.into_iter();
         Err(changes
             .map(|(why, number)| {
-                let is = |name: &String| {
-                    why.strip_prefix(&**name)
-                        .is_some_and(|it| it.starts_with(':'))
-                };
                 let list = old.iter().find(|list| list.number == number);
-                let name = release.list.saved.keys().find(|name| is(name));
+                let name = release.list.saved.keys().find(|name| is_about(&why, name));
                 let fix = match (list, name) {
                     (Some(list), Some(name)) => message::other_type(name, list, &release.list),
                     _ => String::new(),
@@ -198,30 +164,12 @@ pub fn plan(
             .collect::<Vec<_>>())
     };
 
-    // What a build runs now, if it's up to date.
-    let runs = |build| -> &List {
-        let build: &Build = build;
-        let inside = &build.app.list;
-        let short_name = inside.short_name();
-        let sent = past.iter().filter(|past| past.made_for == short_name);
-        let sent = sent.max_by_key(|list| list.number);
-        sent.filter(|sent| sent.number > inside.number)
-            .unwrap_or(inside)
-    };
-    let mut by_list: BTreeMap<String, Vec<&Build>> = BTreeMap::new();
-    for build in builds {
-        by_list
-            .entry(build.app.list.short_name())
-            .or_default()
-            .push(build);
-    }
     let mut groups = Vec::new();
     let mut new_hosts = BTreeSet::new();
-    for (short_name, mut same) in by_list {
-        same.sort_by_key(|build| build.number);
+    for (short_name, same) in alike(builds) {
         let numbers = same.iter().map(|build| build.number);
         let release = finish(&same[0].app.list, &message::builds(numbers))?;
-        let has: Vec<&List> = same.iter().map(|build| runs(build)).collect();
+        let has: Vec<&List> = same.iter().map(|build| runs(build, past)).collect();
         let lacks = lacks(&same[0].app.list, &release.list);
         let way = if !lacks.is_empty() {
             Way::Store(lacks.iter().map(ToString::to_string).collect())
@@ -256,7 +204,7 @@ pub fn plan(
                 .map(|lack| format!("in the new build {lack}"))
                 .collect());
         }
-        let before = newest.map(|build| &runs(build).hosts);
+        let before = newest.map(|build| &runs(build, past).hosts);
         let fresh = inside.list.hosts.iter();
         new_hosts.extend(
             fresh
@@ -271,10 +219,7 @@ pub fn plan(
     }
     let version = match (&store, newest) {
         (Some(store), _) => format!("{}.0", store.build),
-        (None, Some(newest)) => {
-            let after = number - newest.app.list.number;
-            format!("{}.{after}", newest.number)
-        }
+        (None, Some(newest)) => version(newest, number),
         (None, None) => unreachable!("without a build, the store needs one"),
     };
     Ok(Plan {
@@ -285,6 +230,81 @@ pub fn plan(
         store,
         new_hosts,
     })
+}
+
+/// What every list of the next release has in common.
+fn next(
+    app: &str,
+    key: &Key,
+    old: &[&List],
+    made_at: u64,
+    about: &About,
+) -> Result<List, Vec<String>> {
+    // The list refuses these too, but can't say which note it is.
+    for (lang, note) in &about.notes {
+        let chars = note.chars().count();
+        if chars == 0 || chars > MAX_NOTE_CHARS || note.contains(char::is_control) {
+            return Err(vec![format!(
+                "the note for `{lang}` has {chars} characters. It has to be one line of 1 to {MAX_NOTE_CHARS}"
+            )]);
+        }
+    }
+    if let Some(other) = old.iter().find(|list| list.app != app) {
+        return Err(vec![format!("{} is another app than {app}", other.app)]);
+    }
+    let last = old.iter().map(|list| list.number).max().unwrap_or(0);
+    let number = last
+        .checked_add(1)
+        .ok_or(vec!["there is no higher number left".to_string()])?;
+    let newest_with = |weight, at: fn(&List) -> u64| {
+        if about.weight >= weight {
+            return number;
+        }
+        old.iter().map(|list| at(list)).max().unwrap_or(0)
+    };
+    Ok(List {
+        app: app.into(),
+        number,
+        made_at,
+        key: key.clone(),
+        important_at: newest_with(Weight::Important, |list| list.important_at),
+        urgent_at: newest_with(Weight::Urgent, |list| list.urgent_at),
+        notes: about.notes.clone(),
+        ..List::default()
+    })
+}
+
+/// `42.3`, for a release without a new app build.
+fn version(newest: &Build, number: u64) -> String {
+    format!("{}.{}", newest.number, number - newest.app.list.number)
+}
+
+/// What a build runs now, if it's up to date.
+fn runs<'a>(build: &'a Build, past: &'a [List]) -> &'a List {
+    let inside = &build.app.list;
+    let short_name = inside.short_name();
+    let sent = past.iter().filter(|past| past.made_for == short_name);
+    let sent = sent.max_by_key(|list| list.number);
+    sent.filter(|sent| sent.number > inside.number)
+        .unwrap_or(inside)
+}
+
+/// The builds that get the same release, by their short name.
+fn alike(builds: &[Build]) -> BTreeMap<String, Vec<&Build>> {
+    let mut all: BTreeMap<String, Vec<&Build>> = BTreeMap::new();
+    for build in builds {
+        let short_name = build.app.list.short_name();
+        all.entry(short_name).or_default().push(build);
+    }
+    for same in all.values_mut() {
+        same.sort_by_key(|build| build.number);
+    }
+    all
+}
+
+/// Whether this line of [`saved_changes`] is about the value with this name.
+fn is_about(why: &str, name: &str) -> bool {
+    why.strip_prefix(name).is_some_and(|it| it.starts_with(':'))
 }
 
 impl Release {
