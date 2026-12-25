@@ -11,6 +11,7 @@ fn weight_name(w: UpdateWeight) -> text {
     .Usual => "usual"
     .Important => "important"
     .Urgent => "urgent"
+    _ => "usual"
   }
 }
 
@@ -25,7 +26,9 @@ fn show_update(u: Update) -> text {
       .Denied => "denied"
       .Full => "full"
       .Failed(msg) => "failed: {msg}"
+      _ => "failed"
     }
+    _ => "other"
   }
 }
 
@@ -47,6 +50,7 @@ screen Home() {
           }
         }
         .Failed(why) => text("Failed {why.message}")
+        _ => { }
       }
       button("Tap") {
         taps += 1

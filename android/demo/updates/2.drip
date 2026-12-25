@@ -10,6 +10,7 @@ fn weight_name(w: UpdateWeight) -> text {
     .Usual => "usual"
     .Important => "important"
     .Urgent => "urgent"
+    _ => "usual"
   }
 }
 

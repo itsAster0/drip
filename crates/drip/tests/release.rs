@@ -1735,6 +1735,7 @@ fn refresh() {
     .Ready(.Important, note) => "important: {note}"
     .Ready(.Usual, note) => "usual: {note}"
     .Failed(why) => "failed: {why.message}"
+    _ => "other"
   }
 }
 
@@ -1753,6 +1754,7 @@ screen Home() {
       }
       .Ready(.Usual, _) => text("quiet")
       .Failed(why) => text("error: {why.message}")
+      _ => { }
     }
     button("Check") { refresh() }
   }
