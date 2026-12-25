@@ -953,6 +953,66 @@ fn what_lies_on_the_window_keeps_clear_of_the_bars() {
 }
 
 #[test]
+fn the_one_part_that_fills_a_page_goes_on_behind_the_bars() {
+    let mut tree = Tree::new();
+    tree.set_window(200, 400, 1.0, false);
+    tree.set_covered([0, 20, 0, 40]);
+    let page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
+    let sky = put(&mut tree, page, Kind::Stack, sized(FILL, FILL));
+    let inside = put(&mut tree, sky, Kind::Column, sized(FILL, FILL));
+    let clear = |tree: &mut Tree, sky_is: [i32; 4]| {
+        lay_out(tree);
+        assert_eq!(place(tree, page), [0, 0, 200, 400]);
+        assert_eq!(place(tree, sky), sky_is);
+        // Wherever its colour ends, what is in it stands on the same place of the window.
+        let [_, y, _, height] = place(tree, inside);
+        assert_eq!([sky_is[1] + y, height], [20, 340]);
+    };
+    let (whole, less) = ([0, 0, 200, 400], [0, 20, 200, 340]);
+    clear(&mut tree, less);
+    assert_eq!(tree.behind_bars(), None);
+    let blue = Look {
+        fill: Color::Is(0xff00_00ff),
+        ..Look::default()
+    };
+    tree.set_look(sky, Some(blue.clone())).unwrap();
+    clear(&mut tree, whole);
+    assert_eq!(tree.behind_bars(), Some(Color::Is(0xff00_00ff)));
+    // Round corners would show what is behind it, and so would another part.
+    let round = Look {
+        corners: [8.0; 4],
+        ..blue.clone()
+    };
+    tree.set_look(sky, Some(round)).unwrap();
+    clear(&mut tree, less);
+    tree.set_look(sky, Some(blue)).unwrap();
+    clear(&mut tree, whole);
+    let other = put(&mut tree, page, Kind::Column, sized(Size::Fit, Size::Fit));
+    clear(&mut tree, less);
+    tree.remove(other).unwrap();
+    clear(&mut tree, whole);
+    tree.set_values(
+        page,
+        Values {
+            align: Some(Align::Centre),
+            ..sized(FILL, FILL)
+        },
+    )
+    .unwrap();
+    clear(&mut tree, whole);
+    tree.set_values(sky, sized(Size::Fit, FILL)).unwrap();
+    lay_out(&mut tree);
+    assert_eq!(place(&tree, sky)[1], 20);
+    tree.set_values(page, sized(FILL, FILL)).unwrap();
+    clear(&mut tree, whole);
+    // The keyboard makes less room for what is in it.
+    tree.set_covered([0, 20, 0, 140]);
+    lay_out(&mut tree);
+    assert_eq!(place(&tree, sky), whole);
+    assert_eq!(place(&tree, inside)[3], 240);
+}
+
+#[test]
 fn few_changes_for_moves_and_removals() {
     let (mut tree, _, scroll) = many_rows(1000);
     let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
@@ -1361,6 +1421,9 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
         13..15 => {
             let _ = tree.set_content(id, random_content(rng));
         }
+        15 if rng.percent(10) => {
+            tree.set_covered([0, rng.below(20) as i32, 0, rng.below(40) as i32])
+        }
         15 => {
             let look = Look {
                 angle: rng.below(3) as f32,
@@ -1440,6 +1503,7 @@ fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
         tree.unit,
         tree.right_to_left,
     );
+    new.set_covered(tree.covered);
     new.set_values(WINDOW, tree.nodes[0].values).unwrap();
     new.set_look(WINDOW, tree.paint[0].look.now.as_deref().cloned())
         .unwrap();
