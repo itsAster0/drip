@@ -272,7 +272,10 @@ screen Habits() {
         text("{done_count} / {total_count}", .accent)
       }
       progress(ratio, "Daily progress")
-      row(justify: .end) { button("Settings", .quiet) { go(Settings()) } }
+      row(justify: .between, align: .center) {
+        text(if reminders_on { "Reminders on" } else { "Reminders off" }, .muted)
+        button("Settings", .quiet) { go(Settings()) }
+      }
     }
     if due.len > 0 {
       column(gap: .small) {
