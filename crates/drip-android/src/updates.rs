@@ -177,6 +177,13 @@ impl Running {
         self.is_new
     }
 
+    /// Whether another release waits for the next start.
+    pub fn has_ready(&self) -> bool {
+        let held = lock(&self.updates);
+        held.as_ref()
+            .is_some_and(|it| it.releases.ready().is_some())
+    }
+
     /// The user opens the app, `now` after a start for a job.
     pub fn opens(&mut self, now: Duration) {
         if self.opened.is_none() {
@@ -295,7 +302,14 @@ pub fn look(folder: &Path) -> Result<(i64, Wants), String> {
     let number = LAST.fetch_add(1, Ordering::Relaxed) + 1;
     let (download, want) = Download::new(&updates.releases);
     updates.look = Some((number, download));
-    Ok((number, Wants::Get(want)))
+    Ok((
+        number,
+        Wants::Get {
+            want,
+            loaded: 0,
+            total: 0,
+        },
+    ))
 }
 
 /// Does something with the look that has this number. After a mistake it's over.
@@ -321,13 +335,27 @@ pub fn piece(folder: &Path, look: i64, at: u64, bytes: &[u8]) -> Result<(), Stri
     })
 }
 
-/// The server has sent all of them. Gives what to ask for next.
+/// The server has sent all of them. Gives what to ask for next. Without a look, which is 0, it only says what waits for the next start.
 pub fn came(folder: &Path, look: i64) -> Result<Wants, String> {
-    let next = with(folder, look, |download, releases| download.ended(releases))?;
-    Ok(match next {
-        Next::Get(want) => Wants::Get(want),
-        Next::Ready => Wants::Ready,
-        Next::Nothing => Wants::Nothing,
+    if look == 0 {
+        let updates = find(folder);
+        let held = lock(&updates);
+        let ready = held.as_ref().and_then(|it| it.releases.ready());
+        return Ok(ready.map_or(Wants::Nothing, Wants::Ready));
+    }
+    with(folder, look, |download, releases| {
+        Ok(match download.ended(releases)? {
+            Next::Get(want) => {
+                let (loaded, total) = download.progress();
+                Wants::Get {
+                    want,
+                    loaded,
+                    total,
+                }
+            }
+            Next::Ready => releases.ready().map_or(Wants::Nothing, Wants::Ready),
+            Next::Nothing => Wants::Nothing,
+        })
     })
 }
 
@@ -341,13 +369,29 @@ mod tests {
     use crate::values::tests::job as job_news;
     use drip_engine::layout::Measure;
     use drip_engine::release::{File, Key, Want, join, list_path};
-    use drip_engine::saved::{Folders, ToyVault};
+    use drip_engine::saved::{Folders, Opened, ToyVault, Vault};
     use drip_engine::window::Window;
     use std::fs;
     use std::sync::mpsc::{Receiver, Sender, channel};
 
+    /// Says whether the phone's secure store works now.
+    type Seals = Arc<Mutex<Box<dyn FnMut() -> bool + Send>>>;
+
+    struct TestVault(ToyVault, Seals);
+
+    impl Vault for TestVault {
+        fn seal(&mut self, value: &[u8]) -> Option<Vec<u8>> {
+            let works = lock(&self.1)();
+            works.then(|| self.0.seal(value)).flatten()
+        }
+
+        fn open(&mut self, sealed: &[u8]) -> Opened {
+            self.0.open(sealed)
+        }
+    }
+
     /// A phone with one app. Its files go when the test is over.
-    struct Place(PathBuf);
+    struct Place(PathBuf, Seals);
 
     impl Drop for Place {
         fn drop(&mut self) {
@@ -409,12 +453,14 @@ mod tests {
                 self.inbox.send(Came::News(vec![8]));
             }
             let told = match say {
-                Say::Release { is_new: false, .. } => "good",
-                Say::Left => "left",
-                _ => "",
+                Say::Release { is_new: false, .. } => "good".into(),
+                Say::Left => "left".into(),
+                Say::Restart => "restart".into(),
+                Say::Call { call, effect, .. } => format!("call {call} {effect}"),
+                _ => String::new(),
             };
             if !told.is_empty() {
-                let _ = self.shown.send(told.into());
+                let _ = self.shown.send(told);
             }
             self.test.say(say);
         }
@@ -433,7 +479,7 @@ mod tests {
             let name = format!("drip-updates-{name}-{}", std::process::id());
             let folder = std::env::temp_dir().join(name);
             let _ = fs::remove_dir_all(&folder);
-            Place(folder)
+            Place(folder, Arc::new(Mutex::new(Box::new(|| true))))
         }
 
         fn releases(&self) -> PathBuf {
@@ -487,7 +533,7 @@ mod tests {
                     let mut phone = phone;
                     let folders = Folders::one(&files);
                     let runs = Runs::Releases(self.inside(app));
-                    let vault = ToyVault::default();
+                    let vault = TestVault(ToyVault::default(), self.1.clone());
                     let ended = run(
                         &inbox,
                         runs,
@@ -522,7 +568,11 @@ mod tests {
             let bytes = join(&sign(&bytes), &bytes);
             let (look, mut wants) = look(&self.releases())?;
             let mut asked = vec![];
-            while let Wants::Get(Want { path, from, .. }) = &wants {
+            while let Wants::Get {
+                want: Want { path, from, .. },
+                ..
+            } = &wants
+            {
                 let is_list = *path == list_path(&new.0.made_for, 0);
                 let all = if is_list { &bytes } else { &new.1 };
                 // In two pieces, and the first of them again.
@@ -534,6 +584,13 @@ mod tests {
                 wants = came(&self.releases(), look)?;
             }
             Ok(wants)
+        }
+
+        fn brings_ready(&self, new: &Made) -> drip_engine::release::Ready {
+            match self.brings(new) {
+                Ok(Wants::Ready(ready)) => ready,
+                other => panic!("expected Ready, got {other:?}"),
+            }
         }
     }
 
@@ -572,10 +629,15 @@ mod tests {
             sees(screens, "good");
             inbox.send(Came::News(vec![3]));
             sees(screens, "one 1");
-            assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
-            // It's here now, and the older one isn't taken.
-            assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Nothing));
-            assert_eq!(place.brings(&app), Ok(Wants::Nothing));
+            let ready = place.brings_ready(&release(2, ADDS));
+            assert_eq!(ready.number, 2);
+            // It's here now and waiting, so looking again still says Ready without taking an older one.
+            assert_eq!(
+                place.brings(&release(2, ADDS)),
+                Ok(Wants::Ready(ready.clone()))
+            );
+            assert_eq!(place.brings(&app), Ok(Wants::Ready(ready.clone())));
+            assert_eq!(came(&place.releases(), 0), Ok(Wants::Ready(ready)));
         });
         assert_eq!((ended, test.troubles), (Ok(()), vec![]));
         assert_eq!(test.releases, [(1, false); 2], "nothing is new about it");
@@ -589,6 +651,8 @@ mod tests {
         let (ended, test) = place.runs(&app, true, |_, screens| {
             sees(screens, "two 11");
             sees(screens, "good");
+            assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Nothing));
+            assert_eq!(place.brings(&app), Ok(Wants::Nothing));
         });
         assert_eq!(ended, Ok(()));
         assert_eq!(test.releases, [(2, true), (2, false)]);
@@ -639,7 +703,7 @@ mod tests {
             (refused, "refused"),
         ] {
             let number = bad.0.number;
-            assert_eq!(place.brings(&bad), Ok(Wants::Ready));
+            assert_eq!(place.brings_ready(&bad).number, number);
             for _ in 0..2 {
                 let (ended, test) = place.runs(&app, true, |_, screens| {
                     // Until the engine has ended by itself. One that only shows nothing goes on, and the user leaves.
@@ -661,7 +725,7 @@ mod tests {
         let place = Place::new("crashes");
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
-        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(2, ADDS)).number, 2);
         place.shows(&app, "two 10");
         let crash = |background: bool, text: &str| {
             let (ended, _) = place.runs(&app, true, |inbox, screens| {
@@ -691,7 +755,7 @@ mod tests {
         place.shows(&app, "one 70");
         assert!(place.brings(&release(2, ADDS)).is_err());
         let repaired = ADDS.replace("two", "three");
-        assert_eq!(place.brings(&release(3, &repaired)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(3, &repaired)).number, 3);
         place.shows(&app, "three 80");
     }
 
@@ -723,7 +787,7 @@ mod tests {
         job(&app, 1, None);
         place.shows(&app, "one 1");
         let bug = release(2, &works("two", "let all: [int] = []  done = all[done]"));
-        assert_eq!(place.brings(&bug), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&bug).number, 2);
         job(&app, 1, None);
         place.shows(&app, "two 2");
         // The app itself works, so no number of bad jobs undoes it.
@@ -793,7 +857,7 @@ mod tests {
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
         let new = release(2, &works("two", "wait(300ms)"));
-        assert_eq!(place.brings(&new), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&new).number, 2);
         let (ended, test) = place.starts(&app, false, first(), |inbox, screens| {
             inbox.send(Came::News(job_news(7, "main.Count", 60_000)));
             sees(screens, "two 1");
@@ -824,7 +888,7 @@ mod tests {
         let place = Place::new("well");
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
-        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(2, ADDS)).number, 2);
         place.shows(&app, "two 10");
         let starts = || {
             let files = fs::read_dir(place.releases()).unwrap();
@@ -864,12 +928,12 @@ mod tests {
         let place = Place::new("gone");
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
-        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(2, ADDS)).number, 2);
         place.shows(&app, "two 10");
         let without = "screen Home() { text(\"three\") }\nfn main() { open(Home()) }";
         let mut without = release(3, without);
         without.0.gone = ["main.visits".to_string()].into();
-        assert_eq!(place.brings(&without), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&without).number, 3);
         // Not one that was never seen.
         let (_, test) = place.runs(&app, false, |_, screens| sees(screens, "three"));
         assert_eq!(test.releases, [(3, true)]);
@@ -881,7 +945,7 @@ mod tests {
             inbox.send(Came::News(vec![3]));
         });
         assert_eq!(ended, Ok(()));
-        assert_eq!(place.brings(&release(4, COUNTS)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(4, COUNTS)).number, 4);
         place.shows(&app, "one 0");
     }
 
@@ -917,12 +981,282 @@ mod tests {
         assert!(ended.unwrap_err().contains("isn't the one of its list"));
     }
 
+    /// Its loading screen is there from the tap on, and goes when nothing was started.
+    const UPDATES: &str = r#"
+        saved count = 0
+        saved pass: private text = ""
+        state starts = false
+        on App.active {
+          count += 1
+          pass = "secret {count}"
+          starts = true
+          Updates.restart()
+          starts = false
+        }
+        on App.background { count += 100 }
+        screen Home() {
+          if starts { text("starts {count}") } else { text("one {count}") }
+        }
+        fn main() { open(Home()) }
+    "#;
+
+    const UPDATED: &str = r#"
+        saved count = 0
+        state starts = false
+        screen Home() { text("two {count} {starts}") }
+        fn main() { open(Home()) }
+    "#;
+
+    #[test]
+    fn a_script_starts_the_ready_release_once() {
+        let place = Place::new("restart");
+        let app = release(1, UPDATES);
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "good");
+            // Nothing is ready, so the script goes on.
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "starts 1");
+            sees(screens, "one 1");
+            assert!(inbox.send(Came::News(vec![4])));
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 0));
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "good");
+            place.brings_ready(&release(2, UPDATED));
+            // Twice. The second waits behind the first, as in every `on`, so it never begins.
+            inbox.send(Came::News(vec![2]));
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "starts");
+            sees(screens, "restart");
+            ends(inbox);
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 1));
+        let (ended, test) = place.runs(&app, true, |_, screens| {
+            sees(screens, "two 2 false");
+            sees(screens, "good");
+        });
+        // It's on trial, as after any other start.
+        assert_eq!(
+            (ended, test.releases),
+            (Ok(()), vec![(2, true), (2, false)])
+        );
+    }
+
+    /// As when a loading screen takes the place of the one with the button.
+    #[test]
+    fn a_restart_goes_on_when_what_asked_for_it_is_gone() {
+        let place = Place::new("asked");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        let two = r#"
+            saved visits = 0
+            scope Page(key id: int) { state taps = 0 }
+            fn update() in Page { taps += 1  Updates.restart() }
+            on App.active { Page.open(1).update() }
+            on App.background { Page.close()  visits += 1 }
+            screen Home() { text("two {visits}") }
+            fn main() { open(Home()) }
+        "#;
+        place.brings_ready(&release(2, two));
+        let (ended, test) = place.runs(&app, false, |inbox, screens| {
+            sees(screens, "two 0");
+            place.brings_ready(&release(3, &COUNTS.replace("one", "three")));
+            inbox.send(Came::News(vec![2]));
+            inbox.send(Came::News(vec![3]));
+            sees(screens, "two 1");
+            inbox.send(Came::News(vec![8]));
+            sees(screens, "restart");
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 1));
+        place.shows(&app, "three 1");
+    }
+
+    #[test]
+    fn what_comes_while_the_engine_ends_for_a_release_is_still_done() {
+        let place = Place::new("late");
+        let app = release(1, UPDATES);
+        let (sealing, seals) = channel();
+        let (works, waits) = channel();
+        let (ended, _) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "good");
+            place.brings_ready(&release(2, UPDATED));
+            *lock(&place.1) =
+                Box::new(move || sealing.send(()).is_err() || waits.recv() != Ok(false));
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "starts 1");
+            // The engine waits for the disk here, and has looked at everything that came before.
+            seals.recv().unwrap();
+            inbox.send(Came::News(vec![3]));
+            works.send(true).unwrap();
+            drop((works, seals));
+            sees(screens, "restart");
+        });
+        assert_eq!(ended, Ok(()));
+        place.shows(&app, "two 101 false");
+    }
+
+    #[test]
+    fn what_cannot_be_saved_holds_the_release_back() {
+        let place = Place::new("full");
+        let app = release(1, UPDATES);
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "good");
+            place.brings_ready(&release(2, UPDATED));
+            *lock(&place.1) = Box::new(|| false);
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "starts 1");
+            sees(screens, "one 1");
+            *lock(&place.1) = Box::new(|| true);
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "restart");
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 1));
+        assert!(
+            test.troubles[0].starts_with("not saved: "),
+            "{:?}",
+            test.troubles
+        );
+        place.shows(&app, "two 2 false");
+    }
+
+    #[test]
+    fn a_release_on_trial_starts_no_other_one_before_it_was_seen() {
+        let place = Place::new("trial");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        let two = r#"
+            saved visits = 0
+            on App.active { visits += 10  Updates.restart()  visits += 100 }
+            screen Home() { text("two {visits}") }
+            fn main() { open(Home()) }
+        "#;
+        place.brings_ready(&release(2, two));
+        let (ended, test) = place.runs(&app, false, |inbox, screens| {
+            sees(screens, "two 0");
+            let three = COUNTS.replace("one", "three");
+            place.brings_ready(&release(3, &three));
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "two 10");
+            inbox.send(Came::News(vec![4]));
+            assert!(screens.recv_timeout(Duration::from_millis(200)).is_err());
+            // The user sees it.
+            inbox.send(Came::News(vec![8]));
+            sees(screens, "good");
+            sees(screens, "restart");
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 1));
+        place.shows(&app, "three 10");
+    }
+
+    /// Android would wake the app for it again and again, and each time it would end before it's done.
+    #[test]
+    fn a_job_without_a_screen_starts_no_release() {
+        let place = Place::new("job-restart");
+        let app = release(1, &works("one", "Updates.restart()  done += 10"));
+        place.shows(&app, "one 0");
+        place.brings_ready(&release(2, &works("two", "")));
+        let job = vec![Came::News(job_news(7, "main.Count", 60_000))];
+        let (ended, test) = place.starts(&app, true, job, |inbox, _| ends(inbox));
+        assert_eq!((ended, test.restarts), (Ok(()), 0));
+        assert_eq!(test.worked, [(7, None)]);
+        place.shows(&app, "two 11");
+    }
+
+    #[test]
+    fn a_return_starts_the_ready_release_unless_a_call_waits() {
+        let place = Place::new("returns");
+        let app = r#"
+            effect Net { get() -> text }
+            saved got = ""
+            saved seen = 0
+            on App.active { seen += 1 }
+            on App.background { got = Net.get() }
+            screen Home() { text("one {got} {seen}") }
+            fn main() { open(Home()) }
+        "#;
+        let new = r#"
+            saved got = ""
+            saved seen = 0
+            screen Home() { text("two {got} {seen}") }
+            fn main() { open(Home()) }
+        "#;
+        let app = release(1, app);
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "good");
+            // Without a new release it's a return as any other.
+            inbox.send(Came::News(vec![13]));
+            sees(screens, "one  1");
+            place.brings_ready(&release(2, new));
+            // As when the user is in the phone's settings.
+            inbox.send(Came::News(vec![3]));
+            let call = loop {
+                let line = screens.recv_timeout(Duration::from_secs(20)).unwrap();
+                if let Some(call) = line.strip_prefix("call ") {
+                    break call.split(' ').next().unwrap().parse().unwrap();
+                }
+            };
+            inbox.send(Came::News(vec![13]));
+            sees(screens, "one  2");
+            let done = [drip_code::border::Value::Text("done".into())];
+            inbox.send(Came::News(crate::values::tests::answer(call, &done)));
+            sees(screens, "one done 2");
+            inbox.send(Came::News(vec![13]));
+            sees(screens, "restart");
+            ends(inbox);
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 1));
+        place.shows(&app, "two done 2");
+    }
+
+    /// `Server.kt` has only the text of a mistake, and tells the script by these words what it was.
+    #[test]
+    fn the_app_knows_some_mistakes_by_their_words() {
+        assert!(Error::Failed.to_string().contains("didn't work"));
+        let full = Error::from(std::io::Error::from(std::io::ErrorKind::StorageFull));
+        assert!(full.to_string().contains("no space left"));
+    }
+
+    #[test]
+    fn ready_is_visible_after_job_opens_screen() {
+        let place = Place::new("job-ready");
+        let app = release(1, &works("one", "wait(300ms)  done += 10"));
+        place.shows(&app, "one 0");
+        let mut next = release(2, &works("two", ""));
+        next.0.important_at = 2;
+        next.0.notes.insert("en".into(), "Important fix".into());
+        assert_eq!(place.brings_ready(&next).number, 2);
+        // A job starts on release 1 while release 2 waits in `next`, then the user opens the screen.
+        let first = vec![Came::News(job_news(7, "main.Count", 60_000))];
+        let (ended, test) = place.starts(&app, true, first, |inbox, screens| {
+            inbox.send(Came::News(vec![7]));
+            inbox.send(Came::Event(Window::begins()));
+            sees(screens, "one 1");
+            // `came(folder, 0)` reports release 2 immediately as Ready with weight and note.
+            let ready = came(&place.releases(), 0).unwrap();
+            match ready {
+                Wants::Ready(it) => {
+                    assert_eq!(it.number, 2);
+                    assert_eq!(it.weight, drip_engine::release::Weight::Important);
+                    assert_eq!(
+                        it.notes.get("en").map(String::as_str),
+                        Some("Important fix")
+                    );
+                }
+                other => panic!("expected Ready after job opens screen, got {other:?}"),
+            }
+            sees(screens, "one 11");
+        });
+        assert_eq!(ended, Ok(()));
+        assert!(test.releases.iter().all(|&it| it == (1, false)));
+        assert_eq!(test.worked, [(7, None)]);
+    }
+
     #[test]
     fn a_busy_releases_lock_never_falls_back_to_old_code() {
         let place = Place::new("busy-lock");
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
-        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(2, ADDS)).number, 2);
         place.shows(&app, "two 10");
 
         // Drop the in-process holder so the OS lock is held only by another handle, as by another process.
@@ -949,7 +1283,7 @@ mod tests {
         let place = Place::new("wait-lock");
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
-        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(2, ADDS)).number, 2);
         place.shows(&app, "two 10");
 
         *lock(&find(&place.releases())) = None;

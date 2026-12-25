@@ -100,7 +100,6 @@ class World(val runner: Runner, private val app: String?) {
             it.open()
         }
     }
-        private set
 
     init {
         until("the window") {

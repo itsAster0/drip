@@ -173,6 +173,7 @@ impl<'t> Lower<'t> {
         let which = match state {
             _ if named("app_wide") => 2,
             _ if named("locked") => 3,
+            _ if named("updates_state") => 4,
             _ if self.test => return None,
             _ if named("spoken") || named("phone") => 0,
             _ if named("here") => 1,

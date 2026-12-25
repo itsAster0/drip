@@ -1475,8 +1475,8 @@ impl<'t> Lower<'t> {
                 self.give(slots);
             }
             Asked::Effect(..) => match &*self.asked_name(asked) {
-                // The time belongs to whoever runs the test.
-                name @ ("Clock.now" | "Clock.move") => {
+                // The time belongs to whoever runs the test. So does the app itself, which has no update there and never starts anew.
+                name @ ("Clock.now" | "Clock.move" | "Updates.check" | "Updates.restart") => {
                     let given = self.ask(name.into(), inputs, result);
                     self.give(given);
                 }

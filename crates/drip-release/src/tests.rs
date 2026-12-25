@@ -61,7 +61,9 @@ fn plan(
     make: impl FnMut(&List) -> Result<Made, String>,
 ) -> Result<Plan, Vec<String>> {
     let mut make = make;
-    super::plan(builds, now, past, NOW, |can, _| make(can))
+    super::plan(builds, now, past, NOW, &About::default(), |can, _| {
+        make(can)
+    })
 }
 
 fn key(turn: u32, public: &[u8]) -> Key {
@@ -734,4 +736,64 @@ fn sha256_is_the_same_as_that_of_openssl() {
         .current_dir(&folder.0);
     let output = openssl.output().unwrap();
     assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
+#[test]
+fn every_build_hears_the_weight_of_skipped_releases_and_the_newest_note() {
+    let builds = [build(40, http(1)), build(41, with_camera(http(2)))];
+    let now = with_camera(http(0));
+    let plan = |past: &[List], about: &About, n| {
+        let make = |_: &List, _: &str| {
+            Ok(Made {
+                list: http(0).list,
+                modules: vec![module(n)],
+            })
+        };
+        super::plan(&builds, &now, past, NOW, about, make)
+    };
+    let about = |weight, notes: &[(&str, &str)]| About {
+        weight,
+        notes: notes
+            .iter()
+            .map(|(lang, note)| (lang.to_string(), note.to_string()))
+            .collect(),
+    };
+
+    let notes = [("en", "Fixes sign-in"), ("hi", "साइन-इन ठीक किया")];
+    let urgent = about(Weight::Urgent, &notes);
+    let third = plan(&[], &urgent, 3).unwrap();
+    let said = third.to_string();
+    for line in [
+        "Weight: Urgent\n",
+        "Note (en): Fixes sign-in\n",
+        "Note (hi): साइन-इन ठीक किया\n",
+    ] {
+        assert!(said.contains(line), "{said}");
+    }
+    let mut past = sent(&third);
+    assert_eq!(past.len(), 2);
+    for list in &past {
+        assert_eq!((list.important_at, list.urgent_at), (3, 3));
+        assert_eq!(list.notes, urgent.notes);
+    }
+
+    let important = about(Weight::Important, &[("en", "Better layout")]);
+    past.extend(sent(&plan(&past, &important, 4).unwrap()));
+    // One that says nothing still knows of both.
+    let fifth = sent(&plan(&past, &About::default(), 5).unwrap());
+    assert_eq!(fifth.len(), 2);
+    for list in &fifth {
+        let weights = [2, 3, 4].map(|running| list.weight_since(running));
+        assert_eq!(weights, [Weight::Urgent, Weight::Important, Weight::Usual]);
+        assert!(list.notes.is_empty());
+    }
+
+    // The same scripts again are no release, so nobody hears of the weight.
+    past.extend(fifth);
+    let again = plan(&past, &important, 5).unwrap().to_string();
+    assert!(again.contains("nothing goes out with this weight"));
+
+    let too_long = about(Weight::Usual, &[("hi", &"क".repeat(301))]);
+    let why = plan(&past, &too_long, 6).unwrap_err();
+    assert!(why[0].contains("301 characters"), "{why:?}");
 }

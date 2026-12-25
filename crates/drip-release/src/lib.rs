@@ -16,8 +16,8 @@ use std::path::Path;
 
 use drip_code::{check, decode};
 use drip_engine::release::{
-    File, Lack, List, MAX_FILE, Name, Signer, Type, Verify, accept, join, lacks, open,
-    saved_changes, sha256,
+    File, Lack, List, MAX_FILE, MAX_NOTE_CHARS, Name, Signer, Type, Verify, Weight, accept, join,
+    lacks, open, saved_changes, sha256,
 };
 
 pub use manifest::{Manifest, covers, line_for};
@@ -96,11 +96,19 @@ pub struct Store {
     pub inside: Release,
 }
 
+/// What whoever makes a release says about it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct About {
+    pub weight: Weight,
+    pub notes: BTreeMap<String, String>,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Plan {
     pub number: u64,
     /// For people, such as `42.3`: the newest app build, and how many releases came after it.
     pub version: String,
+    pub about: About,
     pub groups: Vec<Group>,
     pub store: Option<Store>,
     /// Web addresses that some build may ask from now on, and couldn't before.
@@ -116,8 +124,18 @@ pub fn plan(
     now: &App,
     past: &[List],
     made_at: u64,
+    about: &About,
     mut make: impl FnMut(&List, &str) -> Result<Made, String>,
 ) -> Result<Plan, Vec<String>> {
+    // The list refuses these too, but can't say which note it is.
+    for (lang, note) in &about.notes {
+        let chars = note.chars().count();
+        if chars == 0 || chars > MAX_NOTE_CHARS || note.contains(char::is_control) {
+            return Err(vec![format!(
+                "the note for `{lang}` has {chars} characters. It has to be one line of 1 to {MAX_NOTE_CHARS}"
+            )]);
+        }
+    }
     let inside = builds.iter().map(|build| &build.app.list);
     let old: Vec<&List> = inside.chain(past).collect();
     if let Some(other) = old.iter().find(|list| list.app != now.list.app) {
@@ -130,17 +148,28 @@ pub fn plan(
     let number = last
         .checked_add(1)
         .ok_or(vec!["there is no higher number left".to_string()])?;
+    let newest_with = |weight, at: fn(&List) -> u64| {
+        if about.weight >= weight {
+            return number;
+        }
+        old.iter().map(|list| at(list)).max().unwrap_or(0)
+    };
+    let important_at = newest_with(Weight::Important, |list| list.important_at);
+    let urgent_at = newest_with(Weight::Urgent, |list| list.urgent_at);
     let mut finish = |can: &List, who: &str| {
         let made = make(can, who).map_err(|why| vec![why])?;
-        let about = List {
+        let list = List {
             app: now.list.app.clone(),
             number,
             made_for: can.short_name(),
             made_at,
             key: now.list.key.clone(),
+            important_at,
+            urgent_at,
+            notes: about.notes.clone(),
             ..List::default()
         };
-        let release = Release::new(made, about)?;
+        let release = Release::new(made, list)?;
         // Every one, not only the last: a phone can still hold what an old release saved.
         let mut changes = BTreeMap::new();
         for list in &old {
@@ -251,6 +280,7 @@ pub fn plan(
     Ok(Plan {
         number,
         version,
+        about: about.clone(),
         groups,
         store,
         new_hosts,
