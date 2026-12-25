@@ -57,7 +57,7 @@ def Drip.Of.bytes : Of → ByteArray
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
-  "DRIP".toUTF8 ++ number 4 9 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+  "DRIP".toUTF8 ++ number 4 10 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
     ++ many m.values (fun of => text of.name ++ ids of.inputs ++ many of.lent flag ++ ids of.results
       ++ many of.cases fun c => number 4 c.func.toNat ++ given c.takes (number 2 ·.toNat))
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
@@ -908,7 +908,7 @@ def asking : List (String × ByteArray) := [
   ("refused", does #[i .Int 0, i .AddS 0 (k := 2)]),
   ("refused", does #[i .Int 0, i .AddS 0 (k := -1)]),
   ("refused", does #[i .Int 0, i .AddS 0 4 (k := 1)]),
-  ("refused", does #[i .Int 0, i .NoRow 4, i .AddS 0 4 (k := 1)]),
+  ("asks", does #[i .Int 0, i .NoRow 4, i .AddS 0 4 (k := 1)]),
   ("refused", does #[i .Bool 2, i .NoRow 4, i .AddS 2 4 (k := 1)]),
   ("refused", does #[i .Bool 2, i .AddS 2]),
   ("refused", does #[i .Int 0, i .AddS 0] (sets := false)),

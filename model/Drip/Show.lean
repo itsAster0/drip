@@ -82,7 +82,7 @@ def lineOf (run : Module → Func → Nat → String) (bytes : ByteArray) : Stri
   | some m =>
     if !m.check then "refused"
     -- Only an engine can run it. `drip-model apps` does that.
-    else if m.funcs.any fun f => f.code.any fun i => Op.GetS.ctorIdx ≤ i.op.ctorIdx && i.op.ctorIdx ≤ Op.Forget.ctorIdx then "asks"
+    else if m.funcs.any fun f => f.code.any fun i => i.op == .AddS || Op.GetS.ctorIdx ≤ i.op.ctorIdx && i.op.ctorIdx ≤ Op.Forget.ctorIdx then "asks"
     else match m.funcs[0]? with
       | none => "refused"
       | some f =>
