@@ -80,8 +80,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         override fun failed(why: Throwable) = trouble("an engine for a job can't go on: $why")
     }
 
-    /** The one that [leave] was called for, until it hears that the engine is done with it. Only inside `synchronized`. */
-    private var leaving: Phone? = null
+    /**
+     * Those that [leave] was called for, until they hear that the engine is done with them, and a null wherever another one came in between.
+     * The engine hears of all that in the same order. Only inside `synchronized`.
+     */
+    private val leaving = ArrayDeque<Phone?>()
 
     /** Who waits for each job. */
     private val jobs = HashMap<Long, (String?) -> Unit>()
@@ -136,7 +139,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         val end: (Phone) -> Unit = { if (why == null) it.ended() else it.failed(why) }
         synchronized(this) {
             this.end = end
-            listOfNotNull(leaving, newest)
+            leaving.filterNotNull() + listOfNotNull(newest)
         }.forEach(end)
     }
 
@@ -148,9 +151,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun attach(phone: Phone) {
         val end = synchronized(this) {
             newest = phone
+            if (end == null && tell(Bytes().byte(7))) leaving += null
             end
         }
-        if (end == null) tell(Bytes().byte(7)) else end(phone)
+        end?.invoke(phone)
     }
 
     /**
@@ -160,7 +164,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun show(phone: Phone): Boolean = synchronized(this) {
         if (newest !== nobody || end != null) return false
         newest = phone
-        tell(Bytes().byte(7)).also { if (!it) newest = nobody }
+        tell(Bytes().byte(7)).also { if (it) leaving += null else newest = nobody }
     }
 
     /**
@@ -171,17 +175,13 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         // It went back from the last screen, or another one is here already.
         if (newest !== phone || end != null) return
         newest = nobody
-        leaving = phone
+        leaving += phone
         tell(Bytes().byte(11))
     }
 
-    /** The engine is done with whoever left. */
-    private fun left(phone: Phone?) {
-        synchronized(this) {
-            leaving = null
-            if (newest === phone) newest = nobody
-        }
-        phone?.ended()
+    /** Whoever left before the next one came. */
+    private fun left(): List<Phone> = synchronized(this) {
+        generateSequence { leaving.firstOrNull()?.also { leaving.removeFirst() } }.toList()
     }
 
     /**
@@ -298,7 +298,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             3 -> phone.trouble(bytes.text())
             4 -> asked(0, bytes.text(), bytes.values())
             5 -> {
-                synchronized(this) { leaving }?.let(::left)
+                left().forEach(Phone::ended)
+                synchronized(this) { leaving.removeFirst() }
                 val before = phone
                 phone = synchronized(this) { newest!! }
                 if (before === nobody && release != null) server?.begins()
@@ -321,8 +322,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             }
             9 -> {
                 // Without a `leave` the user went back from the last screen. One that was made anew meanwhile stays.
-                left(synchronized(this) { leaving ?: phone.takeIf { it === newest } })
+                val gone = left().ifEmpty {
+                    synchronized(this) { listOfNotNull(phone.takeIf { it === newest }).onEach { newest = nobody } }
+                }
                 phone = nobody
+                gone.forEach(Phone::ended)
             }
             10 -> plugins?.words(List(bytes.getInt()) { Word(bytes.text(), bytes.text(), bytes.fields()) })
             else -> throw IllegalStateException("the engine said $kind")

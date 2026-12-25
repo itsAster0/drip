@@ -120,8 +120,18 @@ internal class Pictures(private val screen: Screen) {
         override fun sizeOf(key: String, value: Decoded) = value.bitmap.allocationByteCount / 1024 + 1
     }
 
-    /** Calls [done] on the main thread, with null when there is no such picture. */
+    private var closed = false
+
+    /** The thread would stay for as long as the process. */
+    fun close() {
+        closed = true
+        worker.shutdownNow()
+        kept.evictAll()
+    }
+
+    /** Calls [done] on the main thread, with null when there is no such picture, and not at all after [close]. */
     fun get(source: String, size: Int, done: (Decoded?) -> Unit) {
+        if (closed) return
         kept.get(source)?.let {
             if (it.bitmap.width == it.width || max(it.bitmap.width, it.bitmap.height) >= size) return done(it)
         }
@@ -135,6 +145,7 @@ internal class Pictures(private val screen: Screen) {
                 null
             }
             screen.main.post {
+                if (closed) return@post
                 if (found != null) kept.put(source, found)
                 done(found)
             }

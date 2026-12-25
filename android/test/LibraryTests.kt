@@ -451,6 +451,38 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(0, one.ends.size + two.ends.size + three.ends.size, "more ends")
     },
 
+    "library: each one that leaves hears of the end, also when the next one leaves at once" to {
+        val (one, two) = List(2) { Notes() }
+        val engine = Engine(scratch())
+        engine.start(module("demo"), one)
+        // The engine still opens its files, so it hears of all three together.
+        engine.leave(one)
+        if (engine.show(two)) engine.leave(two) else two.ended()
+        same(listOf("ended", "ended"), listOf(one.next(), two.next()))
+        same(0, one.ends.size + two.ends.size, "more ends")
+    },
+
+    "library: a renderer that is closed leaves nothing behind" to {
+        fun threads() = Thread.getAllStackTraces().keys.count { it.name == "drip pictures" }
+        val before = threads()
+        // The activity stays, as with a `FailedPage`.
+        val gone = main {
+            val renderer = Renderer(activity, emptyMap()) {}
+            renderer.open()
+            // The thread begins with the first picture.
+            val screen = Renderer::class.java.getDeclaredField("screen").apply { isAccessible = true }.get(renderer) as Screen
+            screen.pictures.get("nothing.png", 10) {}
+            renderer.close()
+            activity.setContentView(View(activity))
+            WeakReference(renderer)
+        }
+        until("the end of the thread") { threads() <= before }
+        until("the end of the renderer") {
+            Runtime.getRuntime().gc()
+            gone.get() == null
+        }
+    },
+
     "library: a mistake is an exception, and a closed engine does nothing" to {
         val module = module("demo")
         val engine = Engine(scratch())

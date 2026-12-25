@@ -542,6 +542,32 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "phrases: a text changes while a finger is on its link" to {
+        fun at(words: String, part: String) = main {
+            val text = showing(words) as TextPart
+            val place = IntArray(2).also(text::getLocationInWindow)
+            val from = words.indexOf(part)
+            place[0] + text.lines!!.layout.getPrimaryHorizontal(from + 1).roundToInt() to place[1] + text.height / 2
+        }
+        fun held(words: String, part: String, then: String) {
+            shows(words)
+            press("Change")
+            val (x, y) = at(words, part)
+            down(x, y)
+            shows(then)
+            // It's drawn at least once with the finger on it.
+            settle()
+            up(x, y)
+            settle()
+        }
+        held("Not yet, but in a while, read about it", "about", "Now go")
+        check("went" !in texts()) { "it followed a link that nobody touched" }
+        press("Back")
+        // This one is only at another place, and means the same.
+        held("9 seconds Stop", "Stop", "10 seconds Stop")
+        shows("stopped")
+    },
+
     "phrases: what a swipe does has a name for a long press and a screen reader" to {
         fun card(text: String): BoxPart {
             var step = showing(text)!!
