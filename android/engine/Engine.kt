@@ -38,7 +38,10 @@ interface Phone {
     /** For `Renderer.mirrored`, whenever the app has asked for its language. */
     fun mirrored(mirrored: Boolean?) {}
 
-    /** A ready update is starting now (`Updates.restart()` or `on_leave`). Start a fresh engine, keeping the last picture until its first screen. */
+    /**
+     * As [ended], but an update is ready, and the script or the user's return asked for it. So [AppEngine.restart] comes next, and the last picture
+     * stays until the new engine has one. The app may also just end: then the next start shows the update.
+     */
     fun restart() = ended()
 }
 
@@ -118,12 +121,9 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     /** Looks for updates. Null without them, and before the start. */
     @Volatile
     private var server: Server? = null
-    @Volatile
-    private var updates: Updates? = null
-    @Volatile
-    private var restarting = false
-    @Volatile
-    private var leftToBackground = false
+
+    /** The engine ends for an update. Only its thread uses this. */
+    private var restarts = false
 
     /**
      * Starts the thread, which runs a [module] that `drip build` made. [phone] hears how it ended. With [nobody] the engine is here for the
@@ -135,9 +135,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun start(updates: Updates, phone: Phone) = start(updates.module, updates, phone)
 
     private fun start(module: ByteArray, updates: Updates?, phone: Phone) {
-        this.updates = updates
-        server = updates?.server
-        server?.listener = { state -> emitUpdate(state) }
+        server = updates?.server?.also { it.hears = ::tellUpdate }
         synchronized(this) { newest = phone }
         // Laying out calls itself for each node inside another, up to 200 times.
         Thread(null, {
@@ -154,10 +152,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         } catch (error: Throwable) {
             server?.failed()
             error
-        } finally {
-            server?.listener = null
-            server?.stopTimer()
         }
+        server?.ends()
         close()
         // Nobody can add one any more.
         for (work in synchronized(jobs) { jobs.entries.sortedBy { it.key }.map { it.value }.also { jobs.clear() } }) {
@@ -168,7 +164,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         val end: (Phone) -> Unit = {
             when {
                 why != null -> it.failed(why)
-                restarting -> it.restart()
+                restarts -> it.restart()
                 else -> it.ended()
             }
         }
@@ -267,15 +263,15 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     }
 
     private var seen = false
+    private var wasAway = false
 
     /** The app can be seen, for `on App.active`. Again without [background] in between does nothing. On the main thread, as [background]. */
     fun active() {
         if (seen) return
         seen = true
-        val restartOnReturn = leftToBackground && server?.onLeave == true && updates?.hasReady() == true
-        leftToBackground = false
-        tell(Bytes().byte(if (restartOnReturn) 13 else 2))
-        server?.active(look = !restartOnReturn)
+        server?.active()
+        tell(Bytes().byte(if (wasAway && server?.onLeave == true) 13 else 2))
+        wasAway = false
     }
 
     /**
@@ -284,7 +280,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      */
     fun background() {
         seen = false
-        leftToBackground = true
+        wasAway = true
         tell(Bytes().byte(3))
         server?.background()
     }
@@ -292,7 +288,6 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     /** The network is back, so what failed is fetched again. */
     fun online() {
         tell(Bytes().byte(4))
-        server?.online()
     }
 
     /**
@@ -341,18 +336,12 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 synchronized(this) { leaving.removeFirst() }
                 val before = phone
                 phone = synchronized(this) { newest!! }
-                if (before === nobody && release != null) {
-                    server?.begins()
-                    updates?.ready()?.let { emitUpdate(UpdateState.Ready(it)) }
-                }
+                if (before === nobody && release != null) server?.begins()
             }
             // Before this, nobody has a folder for what comes.
             6 -> {
                 // A look for updates belongs to the user's time in the app. A job has little of its own.
-                if (release == null && phone !== nobody) {
-                    server?.begins()
-                    updates?.ready()?.let { emitUpdate(UpdateState.Ready(it)) }
-                }
+                if (release == null && phone !== nobody) server?.begins()
                 release = Release(bytes.getLong(), bytes.text(), bytes.get().toInt() == 1)
             }
             7 -> drawn {
@@ -375,8 +364,9 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             }
             11 -> synchronized(jobs) { jobs[bytes.getLong()] }?.begun = true
             12 -> {
-                restarting = true
-                server?.restarting()
+                restarts = true
+                // This start was no crash, so the next one has no reason to look at once.
+                server?.background()
             }
             10 -> plugins?.words(List(bytes.getInt()) { Word(bytes.text(), bytes.text(), bytes.fields()) })
             else -> throw IllegalStateException("the engine said $kind")
@@ -398,9 +388,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         languages?.asked(effect, inputs)?.let {
             phone.mirrored(languages.mirrored)
             answer(call, listOf(it))
-            if (effect == "Phone.language") {
-                updates?.ready()?.let { ready -> emitUpdate(UpdateState.Ready(ready)) }
-            }
+            // The note may be there in this one too.
+            if (effect == "Phone.language") server?.waits?.let(::tellUpdate)
             return
         }
         if (plugins?.asked(call, effect, Slots(inputs.toMutableList())) == true) return
@@ -410,36 +399,21 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             "Log.took" -> Log.i("drip", "${inputs[0]} took ${inputs[1]} ms")
             "Bugs.found" -> {}
             "Phone.has_screen" -> answer(call, listOf(plugins?.app?.activity != null))
-            "Updates.check" -> {
-                val activeServer = server
-                if (activeServer == null) {
-                    answer(call, encodeUpdate(UpdateState.Nothing))
-                } else {
-                    activeServer.checkFromScript { state -> answer(call, encodeUpdate(state)) }
-                }
-            }
-            "Updates.setup" -> {
-                val fields = (inputs.firstOrNull() as? Record)?.fields
-                if (fields != null && fields.size >= 3) {
-                    server?.setup(fields[0] as Long, fields[1] as Long, fields[2] as Boolean)
-                }
+            "Updates.check" -> server?.check { answer(call, slots(it)) } ?: answer(call, slots(UpdateState.Nothing))
+            "Updates.setup" -> (inputs[0] as Record).fields.let { (after, every, onLeave) ->
+                server?.setup(after as Long, every as Long, onLeave as Boolean)
             }
             else -> if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
         }
     }
 
-    private fun emitUpdate(state: UpdateState) {
-        happened("Updates.changed", encodeUpdate(state))
-    }
+    private fun tellUpdate(state: UpdateState) = happened("Updates.changed", slots(state))
 
-    /** Encodes `Update` enum into its 5 border slots: [tag, done, weight/errorKind, note/message, override]. */
-    private fun encodeUpdate(state: UpdateState): List<Any?> = when (state) {
+    /** As `Update` in the file of the language: which case, `done`, the number of the weight or of the error, the note or what went wrong, and no own message. */
+    private fun slots(state: UpdateState): List<Any?> = when (state) {
         UpdateState.Nothing -> listOf(0L, 0.0, 0L, "", null)
         is UpdateState.Loading -> listOf(1L, state.done, 0L, "", null)
-        is UpdateState.Ready -> {
-            val note = languages?.note(state.update.notes) ?: state.update.notes["en"] ?: ""
-            listOf(2L, 0.0, state.update.weight.toLong(), note, null)
-        }
+        is UpdateState.Ready -> listOf(2L, 0.0, state.weight.toLong(), languages?.note(state.notes) ?: "", null)
         is UpdateState.Failed -> listOf(3L, 0.0, state.kind.toLong(), state.message, null)
     }
 

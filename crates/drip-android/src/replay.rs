@@ -420,11 +420,11 @@ impl Recorder {
                 self.timed("edit");
                 return None;
             }
-            News::Trouble(_) | News::Drawn | News::ReturnRestart => return None,
+            News::Trouble(_) | News::Drawn | News::Returns => return None,
         })
     }
 
-    /// Notes that the engine is restarting into a ready release, ending this recording.
+    /// The engine ends for the next release, and so does this recording.
     pub fn restart(&mut self) {
         self.moved();
         self.timed("restart");

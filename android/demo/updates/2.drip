@@ -27,6 +27,7 @@ screen Home() {
           button("Update") {
             restarting = true
             Updates.restart()
+            restarting = false
           }
         }
         _ => { }

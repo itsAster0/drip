@@ -29,11 +29,16 @@ class AppEngine(private val make: () -> Engine, private val trouble: (String) ->
         }
     }
 
-    /** Starts a fresh engine for an update, without attaching to a job engine that may be running the older release. */
+    /** For [Phone.restart]: always another engine, because only that one tries the new release. */
     @Synchronized
-    fun restart(activity: Activity, phone: Phone): Engine = begin().also {
-        it.plugins?.app?.activity = activity
-        start(it, phone)
+    fun restart(activity: Activity, phone: Phone): Engine {
+        val before = newest
+        return begin().also {
+            it.plugins?.app?.activity = activity
+            start(it, phone)
+            // A job may have begun one since. The user waits for the first screen, so it has to end, and Android asks for that job again.
+            before?.close()
+        }
     }
 
     /** The user has left the app for good. A job goes on, as [Engine.leave] says. For the `onDestroy` of the activity that has the engine. */

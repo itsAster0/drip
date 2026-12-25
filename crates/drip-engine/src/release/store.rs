@@ -28,9 +28,9 @@ pub struct Release {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Ready {
     pub number: u64,
-    /// The highest weight of all releases after the running one up to this one.
+    /// The highest of all releases after the one that runs.
     pub weight: Weight,
-    /// The newest release's optional short notes by language code.
+    /// Only its own, by language.
     pub notes: BTreeMap<String, String>,
 }
 
@@ -339,7 +339,7 @@ impl Releases {
         gone
     }
 
-    /// The release that is whole on the phone and waiting to start, if any.
+    /// The release that the next start would try.
     pub fn ready(&self) -> Option<Ready> {
         let id = self.state.next?;
         let (name, list) = self.read_list(id).ok()??;

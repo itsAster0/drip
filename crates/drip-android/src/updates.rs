@@ -159,12 +159,11 @@ impl Running {
         self.is_new
     }
 
-    /// Whether a newer release is whole on disk and waiting to start.
+    /// Whether another release waits for the next start.
     pub fn has_ready(&self) -> bool {
-        lock(&self.updates)
-            .as_ref()
-            .and_then(|it| it.releases.ready())
-            .is_some()
+        let held = lock(&self.updates);
+        held.as_ref()
+            .is_some_and(|it| it.releases.ready().is_some())
     }
 
     /// The user opens the app, `now` after a start for a job.
@@ -318,25 +317,25 @@ pub fn piece(folder: &Path, look: i64, at: u64, bytes: &[u8]) -> Result<(), Stri
     })
 }
 
-/// The server has sent all of them. Gives what to ask for next. With `look == 0`, checks whether a release is already waiting on disk.
+/// The server has sent all of them. Gives what to ask for next. Without a look, which is 0, it only says what waits for the next start.
 pub fn came(folder: &Path, look: i64) -> Result<Wants, String> {
     if look == 0 {
         let updates = find(folder);
         let held = lock(&updates);
         let ready = held.as_ref().and_then(|it| it.releases.ready());
-        return Ok(ready.map(Wants::Ready).unwrap_or(Wants::Nothing));
+        return Ok(ready.map_or(Wants::Nothing, Wants::Ready));
     }
     with(folder, look, |download, releases| {
         Ok(match download.ended(releases)? {
             Next::Get(want) => {
-                let (loaded, total) = download.progress().unwrap_or((0, 0));
+                let (loaded, total) = download.progress();
                 Wants::Get {
                     want,
                     loaded,
                     total,
                 }
             }
-            Next::Ready => releases.ready().map(Wants::Ready).unwrap_or(Wants::Nothing),
+            Next::Ready => releases.ready().map_or(Wants::Nothing, Wants::Ready),
             Next::Nothing => Wants::Nothing,
         })
     })
@@ -352,13 +351,29 @@ mod tests {
     use crate::values::tests::job as job_news;
     use drip_engine::layout::Measure;
     use drip_engine::release::{File, Key, Want, join, list_path};
-    use drip_engine::saved::{Folders, ToyVault};
+    use drip_engine::saved::{Folders, Opened, ToyVault, Vault};
     use drip_engine::window::Window;
     use std::fs;
     use std::sync::mpsc::{Receiver, Sender, channel};
 
+    /// Says whether the phone's secure store works now.
+    type Seals = Arc<Mutex<Box<dyn FnMut() -> bool + Send>>>;
+
+    struct TestVault(ToyVault, Seals);
+
+    impl Vault for TestVault {
+        fn seal(&mut self, value: &[u8]) -> Option<Vec<u8>> {
+            let works = lock(&self.1)();
+            works.then(|| self.0.seal(value)).flatten()
+        }
+
+        fn open(&mut self, sealed: &[u8]) -> Opened {
+            self.0.open(sealed)
+        }
+    }
+
     /// A phone with one app. Its files go when the test is over.
-    struct Place(PathBuf);
+    struct Place(PathBuf, Seals);
 
     impl Drop for Place {
         fn drop(&mut self) {
@@ -446,7 +461,7 @@ mod tests {
             let name = format!("drip-updates-{name}-{}", std::process::id());
             let folder = std::env::temp_dir().join(name);
             let _ = fs::remove_dir_all(&folder);
-            Place(folder)
+            Place(folder, Arc::new(Mutex::new(Box::new(|| true))))
         }
 
         fn releases(&self) -> PathBuf {
@@ -500,7 +515,7 @@ mod tests {
                     let mut phone = phone;
                     let folders = Folders::one(&files);
                     let runs = Runs::Releases(self.inside(app));
-                    let vault = ToyVault::default();
+                    let vault = TestVault(ToyVault::default(), self.1.clone());
                     let ended = run(
                         &inbox,
                         runs,
@@ -948,145 +963,239 @@ mod tests {
         assert!(ended.unwrap_err().contains("isn't the one of its list"));
     }
 
+    /// Its loading screen is there from the tap on, and goes when nothing was started.
+    const UPDATES: &str = r#"
+        saved count = 0
+        saved pass: private text = ""
+        state starts = false
+        on App.active {
+          count += 1
+          pass = "secret {count}"
+          starts = true
+          Updates.restart()
+          starts = false
+        }
+        on App.background { count += 100 }
+        screen Home() {
+          if starts { text("starts {count}") } else { text("one {count}") }
+        }
+        fn main() { open(Home()) }
+    "#;
+
+    const UPDATED: &str = r#"
+        saved count = 0
+        state starts = false
+        screen Home() { text("two {count} {starts}") }
+        fn main() { open(Home()) }
+    "#;
+
     #[test]
-    fn restart_presents_loading_flushes_saved_and_ignores_without_ready() {
+    fn a_script_starts_the_ready_release_once() {
         let place = Place::new("restart");
-        let v1 = r#"
-            saved count = 0
-            state loading = false
-            on App.active {
-              if !loading {
-                count += 1
-                loading = true
-              }
-              Updates.restart()
-            }
-            screen Home() {
-              if loading { text("updating {count}") } else { text("v1 {count}") }
-            }
-            fn main() { open(Home()) }
-        "#;
-        let v2 = r#"
-            saved count = 0
-            state loading = false
-            screen Home() { text("v2 {count} {loading}") }
-            fn main() { open(Home()) }
-        "#;
-        let app = release(1, v1);
-        // Without a ready release, Updates.restart() does nothing.
+        let app = release(1, UPDATES);
         let (ended, test) = place.runs(&app, true, |inbox, screens| {
-            sees(screens, "v1 0");
             sees(screens, "good");
+            // Nothing is ready, so the script goes on.
             inbox.send(Came::News(vec![2]));
-            sees(screens, "updating 1");
-            // Still alive (not closed by restart).
+            sees(screens, "starts 1");
+            sees(screens, "one 1");
             assert!(inbox.send(Came::News(vec![4])));
         });
         assert_eq!((ended, test.restarts), (Ok(()), 0));
-
-        // With release 2 ready, Updates.restart() presents the loading screen, flushes saved, and emits Say::Restart once.
         let (ended, test) = place.runs(&app, true, |inbox, screens| {
-            sees(screens, "v1 1");
             sees(screens, "good");
-            assert_eq!(place.brings_ready(&release(2, v2)).number, 2);
-            // Send Active twice (double trigger) — only one restart.
+            place.brings_ready(&release(2, UPDATED));
+            // Twice. The second waits behind the first, as in every `on`, so it never begins.
             inbox.send(Came::News(vec![2]));
             inbox.send(Came::News(vec![2]));
-            sees(screens, "updating 2");
+            sees(screens, "starts");
             sees(screens, "restart");
             ends(inbox);
         });
         assert_eq!((ended, test.restarts), (Ok(()), 1));
-        // Next start runs v2 with saved count preserved and state reset to false.
-        place.shows(&app, "v2 2 false");
+        let (ended, test) = place.runs(&app, true, |_, screens| {
+            sees(screens, "two 2 false");
+            sees(screens, "good");
+        });
+        // It's on trial, as after any other start.
+        assert_eq!(
+            (ended, test.releases),
+            (Ok(()), vec![(2, true), (2, false)])
+        );
+    }
+
+    /// As when a loading screen takes the place of the one with the button.
+    #[test]
+    fn a_restart_goes_on_when_what_asked_for_it_is_gone() {
+        let place = Place::new("asked");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        let two = r#"
+            saved visits = 0
+            scope Page(key id: int) { state taps = 0 }
+            fn update() in Page { taps += 1  Updates.restart() }
+            on App.active { Page.open(1).update() }
+            on App.background { Page.close()  visits += 1 }
+            screen Home() { text("two {visits}") }
+            fn main() { open(Home()) }
+        "#;
+        place.brings_ready(&release(2, two));
+        let (ended, test) = place.runs(&app, false, |inbox, screens| {
+            sees(screens, "two 0");
+            place.brings_ready(&release(3, &COUNTS.replace("one", "three")));
+            inbox.send(Came::News(vec![2]));
+            inbox.send(Came::News(vec![3]));
+            sees(screens, "two 1");
+            inbox.send(Came::News(vec![8]));
+            sees(screens, "restart");
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 1));
+        place.shows(&app, "three 1");
     }
 
     #[test]
-    fn restart_in_main_of_new_release_waits_for_shown_and_launches_next() {
-        let place = Place::new("restart-main");
-        let v1 = release(1, COUNTS);
-        place.shows(&v1, "one 0");
-        let v2 = r#"
+    fn what_comes_while_the_engine_ends_for_a_release_is_still_done() {
+        let place = Place::new("late");
+        let app = release(1, UPDATES);
+        let (sealing, seals) = channel();
+        let (works, waits) = channel();
+        let (ended, _) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "good");
+            place.brings_ready(&release(2, UPDATED));
+            *lock(&place.1) =
+                Box::new(move || sealing.send(()).is_err() || waits.recv() != Ok(false));
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "starts 1");
+            // The engine waits for the disk here, and has looked at everything that came before.
+            seals.recv().unwrap();
+            inbox.send(Came::News(vec![3]));
+            works.send(true).unwrap();
+            drop((works, seals));
+            sees(screens, "restart");
+        });
+        assert_eq!(ended, Ok(()));
+        place.shows(&app, "two 101 false");
+    }
+
+    #[test]
+    fn what_cannot_be_saved_holds_the_release_back() {
+        let place = Place::new("full");
+        let app = release(1, UPDATES);
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "good");
+            place.brings_ready(&release(2, UPDATED));
+            *lock(&place.1) = Box::new(|| false);
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "starts 1");
+            sees(screens, "one 1");
+            *lock(&place.1) = Box::new(|| true);
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "restart");
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 1));
+        assert!(
+            test.troubles[0].starts_with("not saved: "),
+            "{:?}",
+            test.troubles
+        );
+        place.shows(&app, "two 2 false");
+    }
+
+    #[test]
+    fn a_release_on_trial_starts_no_other_one_before_it_was_seen() {
+        let place = Place::new("trial");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        let two = r#"
             saved visits = 0
-            screen Home() { text("v2 {visits}") }
-            fn main() {
-              visits += 10
-              open(Home())
-              Updates.restart()
-            }
-        "#;
-        let v3 = r#"
-            saved visits = 0
-            screen Home() { text("v3 {visits}") }
+            on App.active { visits += 10  Updates.restart()  visits += 100 }
+            screen Home() { text("two {visits}") }
             fn main() { open(Home()) }
         "#;
-        assert_eq!(place.brings_ready(&release(2, v2)).number, 2);
-        // Start v2 (on trial). While v2 is still unsure (draws=false), bring v3; restart must wait until Drawn -> shown!
-        let (ended, test) = place.runs(&v1, false, |inbox, screens| {
-            sees(screens, "v2 10");
-            assert_eq!(place.brings_ready(&release(3, v3)).number, 3);
-            // Not restarted yet while unsure.
-            assert!(inbox.send(Came::News(vec![4])));
-            // Now the user sees v2's first screen -> News::Drawn -> shown -> let_go -> Say::Restart!
+        place.brings_ready(&release(2, two));
+        let (ended, test) = place.runs(&app, false, |inbox, screens| {
+            sees(screens, "two 0");
+            let three = COUNTS.replace("one", "three");
+            place.brings_ready(&release(3, &three));
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "two 10");
+            inbox.send(Came::News(vec![4]));
+            assert!(screens.recv_timeout(Duration::from_millis(200)).is_err());
+            // The user sees it.
             inbox.send(Came::News(vec![8]));
             sees(screens, "good");
             sees(screens, "restart");
-            ends(inbox);
         });
         assert_eq!((ended, test.restarts), (Ok(()), 1));
-        // Next start runs v3 (not a retry of v2!) with v2's saved visits = 10 intact!
-        place.shows(&v1, "v3 10");
+        place.shows(&app, "three 10");
+    }
+
+    /// Android would wake the app for it again and again, and each time it would end before it's done.
+    #[test]
+    fn a_job_without_a_screen_starts_no_release() {
+        let place = Place::new("job-restart");
+        let app = release(1, &works("one", "Updates.restart()  done += 10"));
+        place.shows(&app, "one 0");
+        place.brings_ready(&release(2, &works("two", "")));
+        let job = vec![Came::News(job_news(7, "main.Count", 60_000))];
+        let (ended, test) = place.starts(&app, true, job, |inbox, _| ends(inbox));
+        assert_eq!((ended, test.restarts), (Ok(()), 0));
+        assert_eq!(test.worked, [(7, None)]);
+        place.shows(&app, "two 11");
     }
 
     #[test]
-    fn return_restart_waits_when_a_call_is_in_flight() {
-        let place = Place::new("return-restart");
-        let v1 = r#"
+    fn a_return_starts_the_ready_release_unless_a_call_waits() {
+        let place = Place::new("returns");
+        let app = r#"
             effect Net { get() -> text }
             saved got = ""
+            saved seen = 0
+            on App.active { seen += 1 }
             on App.background { got = Net.get() }
-            screen Home() { text("v1 {got}") }
+            screen Home() { text("one {got} {seen}") }
             fn main() { open(Home()) }
         "#;
-        let v2 = r#"
+        let new = r#"
             saved got = ""
-            screen Home() { text("v2 {got}") }
+            saved seen = 0
+            screen Home() { text("two {got} {seen}") }
             fn main() { open(Home()) }
         "#;
-        let app = release(1, v1);
+        let app = release(1, app);
         let (ended, test) = place.runs(&app, true, |inbox, screens| {
-            sees(screens, "v1 ");
             sees(screens, "good");
-            // Start an effect call (like Permission.open_settings) that waits for an answer.
+            // Without a new release it's a return as any other.
+            inbox.send(Came::News(vec![13]));
+            sees(screens, "one  1");
+            place.brings_ready(&release(2, new));
+            // As when the user is in the phone's settings.
             inbox.send(Came::News(vec![3]));
-            let call: u64 = loop {
-                let line = screens
-                    .recv_timeout(Duration::from_secs(5))
-                    .expect("Net.get call");
-                if let Some(rest) = line.strip_prefix("call ")
-                    && let Some((id, effect)) = rest.split_once(' ')
-                    && effect.ends_with("Net.get")
-                {
-                    break id.parse().unwrap();
+            let call = loop {
+                let line = screens.recv_timeout(Duration::from_secs(20)).unwrap();
+                if let Some(call) = line.strip_prefix("call ") {
+                    break call.split(' ').next().unwrap().parse().unwrap();
                 }
             };
-            assert_eq!(place.brings_ready(&release(2, v2)).number, 2);
-            // User returns (News::ReturnRestart = 13) while Net.get is still waiting: MUST NOT restart!
             inbox.send(Came::News(vec![13]));
-            // Engine is still alive and delivers the answer to the waiting call!
-            let answer = crate::values::tests::answer(
-                call,
-                &[drip_code::border::Value::Text("done".into())],
-            );
-            assert!(inbox.send(Came::News(answer)));
-            sees(screens, "v1 done");
-            // Now idle: News::ReturnRestart restarts cleanly!
+            sees(screens, "one  2");
+            let done = [drip_code::border::Value::Text("done".into())];
+            inbox.send(Came::News(crate::values::tests::answer(call, &done)));
+            sees(screens, "one done 2");
             inbox.send(Came::News(vec![13]));
             sees(screens, "restart");
             ends(inbox);
         });
         assert_eq!((ended, test.restarts), (Ok(()), 1));
-        place.shows(&app, "v2 done");
+        place.shows(&app, "two done 2");
+    }
+
+    /// `Server.kt` has only the text of a mistake, and tells the script by these words what it was.
+    #[test]
+    fn the_app_knows_some_mistakes_by_their_words() {
+        assert!(Error::Failed.to_string().contains("didn't work"));
+        let full = Error::from(std::io::Error::from(std::io::ErrorKind::StorageFull));
+        assert!(full.to_string().contains("no space left"));
     }
 
     #[test]

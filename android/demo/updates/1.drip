@@ -32,6 +32,24 @@ fn show_update(u: Update) -> text {
   }
 }
 
+/// It's gone as soon as the loading screen is there.
+view Bar() {
+  match Updates.state {
+    .Nothing => text("Up to date")
+    .Loading(done) => text("Loading {round(done * 100)}%")
+    .Ready(w, note) => {
+      text("Ready {weight_name(w)}: {note}")
+      button("Update") {
+        restarting = true
+        Updates.restart()
+        restarting = false
+      }
+    }
+    .Failed(why) => text("Failed {why.message}")
+    _ => { }
+  }
+}
+
 screen Home() {
   if restarting {
     column(pad: .large, gap: 10) { text("Starting new version", .title) }
@@ -39,19 +57,7 @@ screen Home() {
     column(pad: .large, gap: 10) {
       text("One {taps}", .title)
       text("Session {session} {checked} {settings_done}")
-      match Updates.state {
-        .Nothing => text("Up to date")
-        .Loading(done) => text("Loading {round(done * 100)}%")
-        .Ready(w, note) => {
-          text("Ready {weight_name(w)}: {note}")
-          button("Update") {
-            restarting = true
-            Updates.restart()
-          }
-        }
-        .Failed(why) => text("Failed {why.message}")
-        _ => { }
-      }
+      Bar()
       button("Tap") {
         taps += 1
         session += 1

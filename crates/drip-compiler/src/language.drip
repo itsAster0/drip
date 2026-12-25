@@ -1189,36 +1189,42 @@ pub effect Replay {
   /// The same for the start before this one, which may have ended with a crash.
   before() -> text?
 }
-/// How much an update matters, as `drip release --weight` set it. No weight restarts the app by itself.
+/// How much an update matters, as `drip release --weight` says. No weight starts it by itself.
 pub enum UpdateWeight { Usual, Important, Urgent }
-/// What became of looking for an update, or what is happening now.
+/// How far an update is.
 pub enum Update {
+  /// The app is the newest one.
   Nothing
+  /// `done` goes from 0 to 1.
   Loading(done: num)
+  /// It's whole, and the next start of the app shows it. The weight is the highest of all releases that were skipped, and the note is
+  /// that of the newest, in the app's language, or "".
   Ready(weight: UpdateWeight, note: text)
   Failed(why: Error)
 }
-/// How the app looks for updates. A script can only make looks earlier or more often than the defaults, never slower or off.
+/// When the phone looks for updates. It can only look earlier and more often than by itself, never later or less.
 pub type UpdateSetup {
-  /// How long the first look waits after the app opens (default 3s, at most 3s).
+  /// The first look waits for the first screen, but no longer than this. At most 3s
   after: duration = 3s
-  /// How often to look when the user comes back (default 30m, between 1m and 30m).
+  /// The time between two looks while the app is open. From 1m to 30m
   every: duration = 30m
-  /// Whether a ready update starts the next time the user leaves and returns to the app (default false).
+  /// Whether a ready update starts when the user comes back to the app. Not while a call waits, such as `Permission.open_settings()`.
+  /// All `state` begins anew then, also a form that was half full.
   on_leave: bool = false
 }
-/// Updates over the air. Native code looks by itself, and the app draws what it wants from `Updates.state`.
+/// Updates over the air. The phone looks for them by itself, and the app shows what it wants of `Updates.state`.
 pub effect Updates {
-  /// Looks for an update now, or joins a look that runs, and gives what came of it.
+  /// Looks for an update now, and goes on when it's `.Ready`, `.Failed` or `.Nothing`. The server is asked at most once a minute, and what
+  /// came of the last look is the answer until then.
   check() -> Update
-  /// Starts the ready update now. `saved` stays, `state` begins anew. Does nothing when no update is ready.
-  restart()
-  /// Sets how early and how often native code looks, and whether a ready one starts when the user leaves. Only the first call counts.
+  /// Starts the ready update. `saved` stays, and `state` begins anew. It goes on only when nothing was started: no update is ready, or
+  /// there is no space to save something first.
+  restart() -> nil
+  /// Only the first call counts.
   setup(how: UpdateSetup)
-  /// Fires whenever the update state changes: loading with progress, ready, nothing new, or failed.
+  /// Something about `Updates.state` is new.
   on changed: Update
 }
-/// The latest update state that came from native code or `Updates.check`.
 state updates_state: Update = .Nothing
 on Updates.changed { next => updates_state = next }
 

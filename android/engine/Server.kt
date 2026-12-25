@@ -1,5 +1,7 @@
 package drip.engine
 
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import java.io.File
 import java.io.IOException
@@ -9,26 +11,19 @@ import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
-import java.util.Timer
-import java.util.TimerTask
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
- * Looks for updates at [address], a folder of files that docs/release.md describes. Native code always looks by itself and goes on
- * when the engine has failed: a broken release must not stop its repair.
+ * Looks for updates at [address], a folder of files that docs/release.md describes. It goes on when the engine has failed: a broken
+ * release must not stop its repair. So a script can ask for more looks, with [check] and [setup], but it can't stop, delay or hide one.
  *
- * A script may ask to look now ([checkFromScript]) and tune [afterMs]/[everyMs]/[onLeave] once via [setup], but only earlier or more
- * often than the defaults, never slower or off. Look cooldowns survive engine restarts in the same process via [clocks].
+ * When: at the start of an engine, after the first screen, each time that the user comes back, and while the app is open. But not within
+ * [every] of the last look, unless the app didn't end well. [told] hears for the developer what became of each look, on a thread of its own.
  */
-internal class Server(
-    private val updates: Updates,
-    address: String,
-    folder: File,
-    private val told: (String) -> Unit,
-) {
+internal class Server(private val updates: Updates, address: String, folder: File, private val told: (String) -> Unit) {
     private val address = if (address.endsWith("/")) address else "$address/"
 
     init {
@@ -37,47 +32,57 @@ internal class Server(
         require(url.protocol == "https" || url.host == "127.0.0.1") { "updates come over https, and not from $address" }
     }
 
-    /** The time of the last look that went through. Written on background and on a clean restart, so after a crash there is none. */
+    /** The time of the last look that went through. It's only here while the app is in the background, so after a crash there is none. */
     private val note = File(folder.path + ".looked")
 
-    /** Shared across restarts of the same folder in one process so limits survive `Updates.restart()`. */
-    private val clock = clocks.computeIfAbsent(folder.path) { ClockState() }
+    /** Milliseconds since 1970, and the same for a look that native code began. */
+    @Volatile
+    private var looked = 0L
+    @Volatile
+    private var tried = 0L
 
-    private val lock = Any()
-    private var running = false
-    private val waiters = ArrayList<(UpdateState) -> Unit>()
+    /** What a script may ask for depends on this. */
+    private class Last(@Volatile var began: Long = 0, @Volatile var state: UpdateState = UpdateState.Nothing)
+    private val last = lasts.getOrPut(folder.path) { Last() }
 
-    private val seen = CountDownLatch(1)
-    private val early = CountDownLatch(1)
+    /** Changes when the user sees the first screen, and with [setup]. The next three are only for whoever holds it. */
+    private val lock = ReentrantLock()
+    private val changed = lock.newCondition()
+    private var seen = false
+    private var busy = false
+    private val waiting = ArrayList<(UpdateState) -> Unit>()
+
     @Volatile
     private var begun = false
     @Volatile
-    private var foreground = false
+    private var visible = false
+    @Volatile
+    private var over = false
+    @Volatile
+    private var after = PATIENCE
+    @Volatile
+    private var every = PAUSE
+    private var isSet = false
 
-    private val setupDone = AtomicBoolean()
-    @Volatile
-    private var afterMs = PATIENCE
-    @Volatile
-    private var everyMs = PAUSE
+    /** Whether a ready release starts when the user comes back. */
     @Volatile
     var onLeave = false
         private set
 
-    /** Hears update state changes for `Updates.changed` in the running engine. */
+    /** The script of the engine, for `Updates.changed`. What it heard last. */
+    var hears: (UpdateState) -> Unit = {}
+    private var heard: UpdateState = UpdateState.Nothing
+
+    /** What the next start will show. */
     @Volatile
-    var listener: ((UpdateState) -> Unit)? = null
+    var waits: UpdateState.Ready? = null
+        private set
 
-    private var timer: Timer? = null
-
-    /** Applies the script's `Updates.setup` once per engine start. Only makes looks earlier or more often. */
-    fun setup(after: Long, every: Long, onLeave: Boolean) {
-        if (!setupDone.compareAndSet(false, true)) return
-        afterMs = after.coerceIn(0L, PATIENCE)
-        everyMs = every.coerceIn(AGAIN, PAUSE)
-        this.onLeave = onLeave
-        if (afterMs < PATIENCE) early.countDown()
-        synchronized(lock) {
-            if (foreground) scheduleTimer()
+    private val main = Handler(Looper.getMainLooper())
+    private val again = object : Runnable {
+        override fun run() {
+            look()
+            plan()
         }
     }
 
@@ -85,83 +90,52 @@ internal class Server(
     fun begins() {
         if (begun) return
         // Nothing here may stop the app from starting.
-        val fromDisk = try {
+        looked = try {
             note.readText().toLong()
         } catch (_: Exception) {
-            0L
+            0
         }
         val well = note.delete()
-        if (well) {
-            if (fromDisk < clock.looked) clock.tried = minOf(clock.tried, fromDisk)
-            clock.looked = fromDisk
-        } else {
-            // A real crash (no `.looked` note) clears cooldowns so repair is immediate regardless of `after`.
-            clock.looked = 0
-            clock.tried = 0
-        }
         begun = true
+        // One that came during a job, or behind one that is tried a second time.
+        waits = updates.ready()?.also(::tell)
         // The app's own first requests go before it. Not when it may be about to crash again.
-        lookNative(waitFirst = well)
+        look(patient = well)
+        plan()
     }
 
     /** The user sees the first screen. */
-    fun drawn() {
-        seen.countDown()
-        early.countDown()
+    fun drawn() = lock.withLock {
+        seen = true
+        changed.signalAll()
     }
 
     /** The engine can't go on, so a repair is needed now. */
     fun failed() {
-        stopTimer()
-        note.delete()
-        clock.looked = 0
+        looked = 0
         // Also when the one before didn't go through a moment ago.
-        clock.tried = 0
-        lookNative(waitFirst = false)
+        tried = 0
+        look()
     }
 
-    /** Clean restart for an update: save `.looked` so the next engine does not mistake this for a crash. */
-    fun restarting() {
-        stopTimer()
-        clock.lastOutcome = null
-        try {
-            note.writeText("${maxOf(clock.looked, 1L)}")
-        } catch (_: IOException) {
-            // Then the next start looks at once.
-        }
+    /** The engine is over. A look goes on. */
+    fun ends() {
+        over = true
+        main.removeCallbacks(again)
     }
 
-    fun active(look: Boolean = true) {
+    fun active() {
+        visible = true
         if (!begun) return
         note.delete()
-        synchronized(lock) {
-            foreground = true
-            scheduleTimer()
-        }
-        if (look) lookNative(waitFirst = false)
+        look()
+        plan()
     }
 
     fun background() {
-        synchronized(lock) {
-            foreground = false
-            cancelTimer()
-        }
-        writeLooked()
-    }
-
-    fun online() {
-        if (clock.lastOutcome is UpdateState.Failed) {
-            clock.tried = 0
-        }
-    }
-
-    fun stopTimer() = synchronized(lock) {
-        foreground = false
-        cancelTimer()
-    }
-
-    private fun writeLooked() {
-        val last = clock.looked
+        visible = false
+        main.removeCallbacks(again)
+        val last = looked
         try {
             if (last > 0) note.writeText("$last")
         } catch (_: IOException) {
@@ -169,167 +143,119 @@ internal class Server(
         }
     }
 
-    private fun cancelTimer() {
-        timer?.cancel()
-        timer = null
+    /** The next look while the app stays open. */
+    private fun plan() {
+        main.removeCallbacks(again)
+        val left = looked + every - System.currentTimeMillis()
+        if (visible && !over) main.postDelayed(again, if (left in 1..every) left else every)
     }
 
-    /** Runs periodic foreground looks at [everyMs]; cancelled in background and on stop. */
-    private fun scheduleTimer() {
-        cancelTimer()
+    /** `Updates.setup`. Whatever a script gives, no look comes later than without it. On the engine's thread, as [check]. */
+    fun setup(after: Long, every: Long, onLeave: Boolean) {
+        if (isSet) return
+        isSet = true
+        this.every = every.coerceIn(AGAIN, PAUSE)
+        this.onLeave = onLeave
+        lock.withLock {
+            this.after = after.coerceIn(0, PATIENCE)
+            changed.signalAll()
+        }
+        plan()
+    }
+
+    /** `Updates.check`. [done] hears what came of it, at once when the server was asked a moment ago. */
+    fun check(done: (UpdateState) -> Unit) {
+        val isEarly = lock.withLock {
+            // One that native code began is as good.
+            val isEarly = !busy && isEarly()
+            if (!isEarly) waiting += done
+            if (busy) return
+            busy = !isEarly
+            isEarly
+        }
+        if (isEarly) done(waits ?: last.state.takeUnless { it is UpdateState.Ready } ?: UpdateState.Nothing) else thread { now(asked = true) }
+    }
+
+    /** So a loop in a script can't ask the server all the time. Without a connection nobody was asked, and the user may have one by now. */
+    private fun isEarly(): Boolean {
+        val rest = if (last.state == OFFLINE) SOON else AGAIN
+        return System.currentTimeMillis() - last.began in 0 until rest
+    }
+
+    private fun look(patient: Boolean = false) = thread {
+        if (patient) waitsForScreen()
+        val isDue = lock.withLock {
+            val now = System.currentTimeMillis()
+            // One at a time. The user can change the clock, so a time that is still to come says nothing.
+            val isDue = !busy && now - looked !in 0 until every && now - tried !in 0 until AGAIN
+            if (isDue) {
+                busy = true
+                tried = now
+            }
+            isDue
+        }
+        if (isDue) now(asked = false)
+    }
+
+    private fun waitsForScreen() = lock.withLock {
+        val began = System.nanoTime()
+        while (!seen) {
+            val left = TimeUnit.MILLISECONDS.toNanos(after) - (System.nanoTime() - began)
+            if (left <= 0) break
+            changed.awaitNanos(left)
+        }
+    }
+
+    private fun thread(work: () -> Unit) = Thread({
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+        work()
+    }, "updates").apply { isDaemon = true }.start()
+
+    /** Whoever calls it has set [busy]. The script hears of a mistake only when it [asked]: nobody can do anything about any other one. */
+    private fun now(asked: Boolean) {
         val now = System.currentTimeMillis()
-        val elapsed = (now - clock.looked).coerceAtLeast(0L)
-        val delay = (everyMs - elapsed).coerceAtLeast(AGAIN)
-        val period = everyMs.coerceAtLeast(AGAIN)
-        timer = Timer("updates-timer", true).apply {
-            schedule(
-                object : TimerTask() {
-                    override fun run() {
-                        if (foreground) lookNative(waitFirst = false)
-                    }
-                },
-                delay,
-                period,
-            )
-        }
-    }
-
-    /** Script-initiated `Updates.check()`: joins an in-flight look, or rate-limits to one server look per 60s. */
-    fun checkFromScript(done: (UpdateState) -> Unit) {
-        Thread({
-            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-            val immediate: UpdateState? = synchronized(lock) {
-                if (running) {
-                    waiters += done
-                    return@Thread
-                }
-                val now = System.currentTimeMillis()
-                if (clock.tried > 0 && now - clock.tried in 0 until AGAIN) {
-                    updates.ready()?.let(UpdateState::Ready)
-                        ?: clock.lastOutcome?.takeUnless { it is UpdateState.Ready }
-                        ?: UpdateState.Nothing
-                } else {
-                    running = true
-                    waiters += done
-                    null
-                }
+        last.began = now
+        var percent = -1
+        val (state, line) = try {
+            val new = updates.look(::get) { done ->
+                // A script hears of each once, and not of every piece that comes.
+                val next = (done * 100).toInt()
+                if (next > percent) tell(UpdateState.Loading(done))
+                percent = maxOf(percent, next)
             }
-            if (immediate != null) {
-                done(immediate)
-                return@Thread
-            }
-            executeLook(fromScript = true)
-        }, "updates-check").apply { isDaemon = true }.start()
-    }
-
-    private fun lookNative(waitFirst: Boolean) {
-        Thread({
-            if (waitFirst) waitBeforeFirstLook()
-            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-            val start = synchronized(lock) {
-                if (running) return@Thread
-                val now = System.currentTimeMillis()
-                // The user can change the clock, so a time that is still to come says nothing.
-                if (now - clock.looked in 0 until everyMs || now - clock.tried in 0 until AGAIN) {
-                    return@Thread
-                }
-                running = true
-                true
-            }
-            if (start) executeLook(fromScript = false)
-        }, "updates").apply { isDaemon = true }.start()
-    }
-
-    /** Waits for the first screen or up to [afterMs], waking early if `setup` lowers [afterMs]. */
-    private fun waitBeforeFirstLook() {
-        val start = System.nanoTime()
-        while (seen.count > 0) {
-            val limit = afterMs
-            val elapsed = (System.nanoTime() - start) / 1_000_000L
-            val left = limit - elapsed
-            if (left <= 0) return
-            if (early.await(left, TimeUnit.MILLISECONDS)) {
-                if (seen.count == 0L) return
-                val newLeft = afterMs - (System.nanoTime() - start) / 1_000_000L
-                if (newLeft <= 0) return
-                seen.await(newLeft, TimeUnit.MILLISECONDS)
-                return
-            }
-            return
-        }
-    }
-
-    private fun executeLook(fromScript: Boolean) {
-        val now = System.currentTimeMillis()
-        clock.tried = now
-        var lastPercent = -1
-        val onProgress: (Double) -> Unit = { done ->
-            val pct = (done * 100.0).toInt().coerceIn(0, 100)
-            if (pct > lastPercent) {
-                lastPercent = pct
-                listener?.invoke(UpdateState.Loading(done))
-            }
-        }
-        var toldText: String
-        var scriptOutcome: UpdateState
-        var notifyState: UpdateState?
-        try {
-            val ready = updates.lookReady(::get, onProgress)
-            clock.looked = System.currentTimeMillis()
-            if (ready != null) {
-                scriptOutcome = UpdateState.Ready(ready)
-                notifyState = scriptOutcome
-                toldText = "an update is here for the next start"
-            } else {
-                scriptOutcome = UpdateState.Nothing
-                notifyState = if (fromScript || lastPercent >= 0) scriptOutcome else null
-                toldText = "there is no update"
-            }
-            clock.lastOutcome = scriptOutcome
+            looked = now
+            waits = new
+            if (new != null) new to "an update is here for the next start" else UpdateState.Nothing to "there is no update"
         } catch (error: Exception) {
             // Offline, a server that is broken, or a file that isn't what was signed.
-            val msg = error.message ?: error.javaClass.name
-            toldText = "no update: $msg"
-            val waiting = updates.ready()
-            val undone = error is IllegalStateException && "didn't work" in msg
-            if (undone) {
-                scriptOutcome = waiting?.let(UpdateState::Ready) ?: UpdateState.Nothing
-                notifyState = if (waiting != null || fromScript || lastPercent >= 0) scriptOutcome else null
-                clock.lastOutcome = scriptOutcome
-            } else {
-                val failed = classifyError(error, msg)
-                scriptOutcome = failed
-                clock.lastOutcome = failed
-                notifyState = when {
-                    waiting != null -> UpdateState.Ready(waiting)
-                    fromScript -> failed
-                    lastPercent >= 0 -> UpdateState.Nothing
-                    else -> null
-                }
-            }
+            waits = updates.ready()
+            val why = error.message ?: error.javaClass.name
+            (waits ?: mistake(error, why)) to "no update: $why"
         }
-        // Finish under the lock so no progress event or waiter races with completion.
-        val pending: List<(UpdateState) -> Unit> = synchronized(lock) {
-            running = false
-            val copy = waiters.toList()
-            waiters.clear()
-            if (notifyState != null) {
-                listener?.invoke(notifyState)
-            } else if (copy.isNotEmpty()) {
-                listener?.invoke(scriptOutcome)
-            }
-            copy
+        // One that an ending engine began may have ended because of that, which says nothing about the server.
+        if (over) last.began = 0 else last.state = state
+        val all = lock.withLock {
+            busy = false
+            waiting.toList().also { waiting.clear() }
         }
-        for (waiter in pending) waiter(scriptOutcome)
-        told(toldText)
+        if (state !is UpdateState.Failed || asked || all.isNotEmpty()) tell(state) else if (heard is UpdateState.Loading) tell(UpdateState.Nothing)
+        for (done in all) done(state)
+        told(line)
     }
 
-    private fun classifyError(error: Exception, message: String): UpdateState.Failed = when {
-        error is UnknownHostException || error is ConnectException || error is NoRouteToHostException ->
-            UpdateState.Failed(0, "")
-        error is SocketTimeoutException -> UpdateState.Failed(1, "")
-        "StorageFull" in message || "No space" in message -> UpdateState.Failed(3, "")
-        else -> UpdateState.Failed(4, message)
+    private fun tell(state: UpdateState) {
+        if (state != heard) hears(state)
+        heard = state
+    }
+
+    /** The case of `Error` for the script. The words are those of `release.rs`. */
+    private fun mistake(error: Exception, why: String) = when {
+        // For the user the app is the newest one that works here.
+        "didn't work" in why -> UpdateState.Nothing
+        error is UnknownHostException || error is ConnectException || error is NoRouteToHostException -> OFFLINE
+        error is SocketTimeoutException -> UpdateState.Failed(1)
+        "no space left" in why -> UpdateState.Failed(3)
+        else -> UpdateState.Failed(4, why)
     }
 
     /** Asks the server for one file, and says whether it has it. */
@@ -369,16 +295,13 @@ internal class Server(
         }
     }
 
-    private class ClockState(
-        @Volatile var looked: Long = 0L,
-        @Volatile var tried: Long = 0L,
-        @Volatile var lastOutcome: UpdateState? = null,
-    )
-
     companion object {
         /** Between two looks, and after one that didn't go through. */
         const val PAUSE = 30 * 60_000L
         const val AGAIN = 60_000L
+
+        /** After one that found no connection, when the script asks. */
+        private const val SOON = 5_000L
 
         /** So long the first look waits for the first screen. */
         private const val PATIENCE = 3_000L
@@ -386,16 +309,15 @@ internal class Server(
         /** For the server to answer, and between two pieces. */
         private const val WAIT = 15_000
 
-        private val clocks = ConcurrentHashMap<String, ClockState>()
+        private val OFFLINE = UpdateState.Failed(0)
 
-        /** Clears in-process look cooldowns for tests when resetting app state. */
-        fun resetForTests() {
-            for (clock in clocks.values) {
-                clock.looked = 0L
-                clock.tried = 0L
-                clock.lastOutcome = null
-            }
-            clocks.clear()
+        /** By folder, for all engines of this process: a start anew gives a script no more looks. */
+        private val lasts = ConcurrentHashMap<String, Last>()
+
+        /** A test begins as a phone that has asked nobody yet. */
+        fun forget() = lasts.values.forEach {
+            it.began = 0
+            it.state = UpdateState.Nothing
         }
     }
 }

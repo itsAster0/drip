@@ -40,8 +40,8 @@ pub enum News {
     },
     /// The user has left for good. The engine only goes on while it has a job.
     Leaves,
-    /// The app returned from background with `on_leave: true` and a ready release. Restarts only if idle (no waiting calls or jobs), else runs as `Active`.
-    ReturnRestart,
+    /// As `Active`, after the app was in the background, in one that wants a ready release to start then.
+    Returns,
 }
 
 #[derive(Debug, PartialEq)]
@@ -93,7 +93,7 @@ pub enum Say<'a> {
     Words(&'a [Word]),
     /// The user has left, and everything is on the disk. The engine goes on for its jobs, and shows nothing until the next [`Say::Renderer`].
     Left,
-    /// Everything is on the disk and the last frame was presented. Start a fresh engine for the ready release.
+    /// This engine ends for the ready release, which needs another one. The user keeps the last picture until that has one.
     Restart,
 }
 
@@ -102,14 +102,13 @@ pub enum Say<'a> {
 pub enum Wants {
     Get {
         want: Want,
-        /// Bytes loaded so far across missing files (0 while fetching the list).
+        /// How many bytes of all missing files are here, and how many there are. Both are 0 before the list is here.
         loaded: u64,
-        /// Total bytes across missing files (0 while fetching the list).
         total: u64,
     },
-    /// The release is whole, for the next start, with its effective weight and notes.
+    /// The release is whole, for the next start.
     Ready(Ready),
-    /// The phone has the newest one, and nothing is waiting.
+    /// The phone runs the newest one.
     Nothing,
 }
 
@@ -218,8 +217,7 @@ pub fn write_wants(wants: &Wants) -> Vec<u8> {
         }
         Wants::Ready(ready) => {
             out.push(2);
-            out.extend(ready.number.to_le_bytes());
-            out.push(ready.weight.as_u8());
+            out.push(ready.weight as u8);
             put_count(&mut out, ready.notes.len());
             for (lang, note) in &ready.notes {
                 put_text(&mut out, lang);
@@ -264,7 +262,7 @@ pub fn read(bytes: &[u8]) -> Result<News, usize> {
             event: left.text()?,
             inputs: left.all(0)?,
         },
-        13 => News::ReturnRestart,
+        13 => News::Returns,
         _ => return Err(0),
     };
     if left.at == bytes.len() {
@@ -345,7 +343,7 @@ pub mod tests {
             inputs: vec![Value::Int(1)],
         };
         assert_eq!(read(&bytes), Ok(news));
-        assert_eq!(read(&[13]), Ok(News::ReturnRestart));
+        assert_eq!(read(&[13]), Ok(News::Returns));
         assert_eq!(read(&[14]), Err(0));
         assert_eq!(read(&[]), Err(0));
     }

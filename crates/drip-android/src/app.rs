@@ -128,8 +128,8 @@ pub struct App {
     untidy: bool,
     /// The user left the last screen.
     pub done: bool,
-    /// The script asked `Updates.restart()`.
-    restart: bool,
+    /// The calls of `Updates.restart()` that wait. One counts also when it's cancelled, as when a loading screen took the place of the one that asked.
+    restarts: Vec<u64>,
 }
 
 /// What a module hears from outside. Its starts are names, and numbers once the engine has the module.
@@ -267,7 +267,7 @@ impl App {
             replays,
             untidy: true,
             done: false,
-            restart: false,
+            restarts: Vec::new(),
         };
         app.settle(phone);
         if let Some(main) = main {
@@ -279,21 +279,25 @@ impl App {
         app
     }
 
-    /// Whether the script asked to restart into a ready release.
+    /// Whether the script asked for the ready release.
     pub fn wants_restart(&self) -> bool {
-        self.restart
+        !self.restarts.is_empty()
     }
 
-    pub fn clear_restart(&mut self) {
-        self.restart = false;
+    /// There is none, or it can't start now. So the script goes on, and an app with a loading screen can take it away.
+    pub fn no_restart(&mut self, phone: &mut dyn Phone) {
+        for call in std::mem::take(&mut self.restarts) {
+            let results = Vec::new();
+            self.hear(News::Answer { call, results }, phone);
+        }
     }
 
-    /// True when no task waits for an outside effect and no job runs.
+    /// Nothing waits for an answer from outside, and no job runs. So a start anew cuts nothing off.
     pub fn is_idle(&self) -> bool {
         self.calls.is_empty() && !self.has_jobs()
     }
 
-    /// Notes a restart in the recording before the engine ends.
+    /// The end of a recording, because the next release begins its own.
     pub fn record_restart(&mut self) {
         if let Some(recorder) = &mut self.replays.recorder {
             recorder.restart();
@@ -390,8 +394,8 @@ impl App {
                 inputs,
             } => (self.jobs).wake((number, event, inputs), self.now.run, most),
             News::Leaves => self.leaves(phone),
-            // Only for the release / handled in engine loop.
-            News::Drawn | News::ReturnRestart => {}
+            // The engine's loop knows what these two mean for the release.
+            News::Drawn | News::Returns => {}
             #[cfg(any(test, feature = "edits"))]
             News::Edit(module) => match load(&module) {
                 Ok(module) => self.edit(module),
@@ -532,6 +536,9 @@ impl App {
                 match allow(&name, &mut inputs) {
                     Ok(effect) => {
                         self.calls.push(call);
+                        if effect == "Updates.restart" {
+                            return self.restarts.push(call);
+                        }
                         let own = self.plugins.as_mut();
                         if own.is_some_and(|it| it.plugins.asked(call, effect, &inputs)) {
                             return;
@@ -579,10 +586,6 @@ impl App {
 
     /// To a plugin in Rust, or else to Kotlin, which knows whether somebody there wants it.
     fn tell_native(&mut self, effect: &str, inputs: &[Value], phone: &mut dyn Phone) {
-        if effect == "Updates.restart" {
-            self.restart = true;
-            return;
-        }
         if let (RECORD, &[Value::Bool(on)]) = (effect, inputs) {
             if let Err(why) = self.replays.record(on) {
                 phone.say(&Say::Trouble(&format!("`{RECORD}` can't do that: {why}")));
@@ -692,11 +695,13 @@ impl App {
         self.untidy
     }
 
-    /// Waits until everything `saved` is safe. The phone may close the app after this without telling it.
-    pub fn flush(&mut self, phone: &mut dyn Phone) {
-        if let Some(Err(why)) = self.live.saved().map(Saved::flush) {
+    /// Waits until everything `saved` is safe, and says whether it is. The phone may close the app after this without telling it.
+    pub fn flush(&mut self, phone: &mut dyn Phone) -> bool {
+        let flushed = self.live.saved().map(Saved::flush);
+        if let Some(Err(why)) = &flushed {
             phone.say(&Say::Trouble(&format!("not saved: {why}")));
         }
+        !matches!(flushed, Some(Err(_)))
     }
 }
 

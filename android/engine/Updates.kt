@@ -17,29 +17,17 @@ class Release(
     val isNew: Boolean,
 )
 
-/** Bytes that a server is asked for: those of [path] after the first [from], and never more than [most]. */
-internal class Want(
-    val path: String,
-    val from: Long,
-    val most: Long,
-    val loaded: Long = 0,
-    val total: Long = 0,
-)
+/** Bytes that a server is asked for: those of [path] after the first [from], and never more than [most]. [here] of [all] missing bytes have come. */
+internal class Want(val path: String, val from: Long, val most: Long, val here: Long = 0, val all: Long = 0)
 
-/** A release that is whole on the phone and waiting to start. [weight] is 0 Usual, 1 Important, 2 Urgent. */
-internal data class ReadyUpdate(
-    val number: Long,
-    val weight: Int,
-    val notes: Map<String, String>,
-)
-
-/** What the script hears about updates. */
+/** `Update` in the file of the language. */
 internal sealed class UpdateState {
     object Nothing : UpdateState()
     data class Loading(val done: Double) : UpdateState()
-    data class Ready(val update: ReadyUpdate) : UpdateState()
-    /** [kind] matches `Error` in the language: 0 Offline, 1 TimedOut, 2 Denied, 3 Full, 4 Failed. */
-    data class Failed(val kind: Int, val message: String) : UpdateState()
+    /** The [notes] by language. */
+    data class Ready(val weight: Int, val notes: Map<String, String>) : UpdateState()
+    /** The number of a case of `Error`. */
+    data class Failed(val kind: Int, val message: String = "") : UpdateState()
 }
 
 /**
@@ -76,68 +64,42 @@ class Updates(
     /** What `run` gets besides the folders for `saved`. */
     internal fun parts() = listOf(path, list, second)
 
-    private val jniLock = Any()
-
-    /** What has to be asked for next. Only touched inside [jniLock]. */
+    /** What has to be asked for next, or else what waits for the next start. */
     private var want: Want? = null
-    private var readyUpdate: ReadyUpdate? = null
+    private var ready: UpdateState.Ready? = null
 
-    /** Whether a release is whole on the phone and waiting to start. Never blocks on network I/O. */
-    internal fun ready(): ReadyUpdate? = synchronized(jniLock) {
-        try {
-            came(place, 0)
-            readyUpdate
-        } catch (_: IllegalStateException) {
-            null
-        }
+    /** What waits for the next start of an engine. */
+    @Synchronized
+    internal fun ready(): UpdateState.Ready? {
+        came(place, 0)
+        return ready
     }
 
-    internal fun hasReady(): Boolean = ready() != null
-
     /**
-     * Looks for an update, and says whether there is one now, for the next start of an engine.
+     * Looks for an update, and gives the one that waits for the next start of an engine then. [get] asks the server and gives what comes to
+     * its second input, as the place of the first byte and the bytes with their count. It says whether the server has such a file. [loads] hears
+     * how much of all is here, from 0 to 1.
      */
-    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean): Boolean = lookReady(get) != null
-
-    /**
-     * Looks for an update and gives the ready release if one is waiting (either just downloaded or already here).
-     * [progress] hears the fraction downloaded (0.0 to 1.0) once files are needed.
-     */
-    internal fun lookReady(
-        get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean,
-        progress: (Double) -> Unit = {},
-    ): ReadyUpdate? {
+    @Synchronized
+    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean, loads: (Double) -> Unit = {}): UpdateState.Ready? {
         val room = ByteBuffer.allocateDirect(ROOM)
-        var current: Want?
-        var doneReady: ReadyUpdate?
-        val look = synchronized(jniLock) {
-            val id = look(place)
-            current = want
-            doneReady = readyUpdate
-            id
-        }
+        val look = look(place)
         while (true) {
-            val next = current ?: return doneReady
-            if (next.total > 0) progress((next.loaded.toDouble() / next.total).coerceIn(0.0, 1.0))
-            val base = next.loaded - next.from
+            val next = want ?: return ready
+            val before = next.here - next.from
+            if (next.all > 0) loads(next.here.toDouble() / next.all)
             val there = get(next) { at, bytes, count ->
                 for (from in 0 until count step ROOM) {
                     val size = minOf(ROOM, count - from)
-                    synchronized(jniLock) {
-                        room.clear()
-                        room.put(bytes, from, size)
-                        piece(place, look, at + from, room, size)
-                    }
+                    room.clear()
+                    room.put(bytes, from, size)
+                    piece(place, look, at + from, room, size)
                 }
-                if (next.total > 0) progress(((base + at + count).toDouble() / next.total).coerceIn(0.0, 1.0))
+                if (next.all > 0) loads((before + at + count).toDouble() / next.all)
             }
-            // Only the list may be missing, when there is no update for this build; a waiting release stays ready.
+            // Only the list may be missing, when there is no update for this build.
             if (!there) return ready()
-            synchronized(jniLock) {
-                came(place, look)
-                current = want
-                doneReady = readyUpdate
-            }
+            came(place, look)
         }
     }
 
@@ -146,28 +108,9 @@ class Updates(
     @Suppress("unused")
     private fun wants(block: ByteBuffer) {
         val bytes = block.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
-        when (bytes.get().toInt()) {
-            1 -> {
-                readyUpdate = null
-                val from = bytes.getLong()
-                val most = bytes.getLong()
-                val loaded = bytes.getLong()
-                val total = bytes.getLong()
-                want = Want(bytes.text(), from, most, loaded, total)
-            }
-            2 -> {
-                want = null
-                val number = bytes.getLong()
-                val weight = bytes.get().toInt() and 0xFF
-                val count = bytes.getInt()
-                val notes = buildMap(count) { repeat(count) { put(bytes.text(), bytes.text()) } }
-                readyUpdate = ReadyUpdate(number, weight, notes)
-            }
-            else -> {
-                want = null
-                readyUpdate = null
-            }
-        }
+        val kind = bytes.get().toInt()
+        want = if (kind == 1) List(4) { bytes.getLong() }.let { (from, most, here, all) -> Want(bytes.text(), from, most, here, all) } else null
+        ready = if (kind == 2) UpdateState.Ready(bytes.get().toInt(), List(bytes.getInt()) { bytes.text() to bytes.text() }.toMap()) else null
     }
 
     /** Whether the owner of a public key signed a list, by the phone's own ECDSA. Gets the key, the list and the signature. */

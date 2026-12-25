@@ -40,11 +40,9 @@ pub struct Download {
     list: Vec<u8>,
     /// What is still missing. The last one is on its way. Nothing before the list is here.
     files: Option<Vec<File>>,
-    /// Total bytes of all missing files for this look.
+    /// The bytes of all files that were missing, of those that are whole by now, and of the one on its way.
     total: u64,
-    /// Bytes of missing files that are already whole.
     done: u64,
-    /// Bytes received so far of the file currently being downloaded.
     current: u64,
 }
 
@@ -66,14 +64,9 @@ impl Download {
         (download, want)
     }
 
-    /// Bytes loaded so far and total bytes to download, once the list has been accepted and files are needed.
-    pub fn progress(&self) -> Option<(u64, u64)> {
-        self.files.as_ref()?;
-        if self.total == 0 {
-            return None;
-        }
-        let loaded = self.done.saturating_add(self.current).min(self.total);
-        Some((loaded, self.total))
+    /// How many bytes of the missing files are here, and how many there are. Both are 0 before the list is here.
+    pub fn progress(&self) -> (u64, u64) {
+        (self.done + self.current, self.total)
     }
 
     /// Some of the bytes that were asked for, in their order. `at` is the place of the first one. A server that sends the whole
@@ -92,7 +85,7 @@ impl Download {
         };
         let file = files.last().ok_or(Error::NotWanted)?;
         releases.piece(file, at, bytes)?;
-        self.current = at.saturating_add(bytes.len() as u64);
+        self.current = at + bytes.len() as u64;
         Ok(())
     }
 
@@ -102,17 +95,12 @@ impl Download {
             None => match releases.offer(&self.list) {
                 Ok(files) => {
                     self.total = files.iter().map(|file| u64::from(file.size)).sum();
-                    self.done = 0;
-                    self.current = 0;
                     self.files = Some(files);
                 }
-                // What a server has is the newest one for this build, and that can be the one waiting or already running.
+                // What a server has is the newest one for this build, and that can be the one inside the app, or one that waits already.
                 Err(Error::Here | Error::Older { .. }) => {
-                    return Ok(if releases.ready().is_some() {
-                        Next::Ready
-                    } else {
-                        Next::Nothing
-                    });
+                    let waits = releases.ready().is_some();
+                    return Ok(if waits { Next::Ready } else { Next::Nothing });
                 }
                 Err(error) => return Err(error),
             },
@@ -121,7 +109,7 @@ impl Download {
                 let size = u64::from(file.size);
                 releases.whole(file)?;
                 files.pop();
-                self.done = self.done.saturating_add(size);
+                self.done += size;
                 self.current = 0;
             }
         }
@@ -424,7 +412,7 @@ mod tests {
         let new = release(4, &["aaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbb"]);
         let (mut releases, _) = start(&disk, sample());
         let (mut download, _) = Download::new(&releases);
-        assert_eq!(download.progress(), None);
+        assert_eq!(download.progress(), (0, 0));
         download
             .piece(&mut releases, 0, &signed(&new.list))
             .unwrap();
@@ -432,14 +420,14 @@ mod tests {
             Next::Get(want) => want,
             other => panic!("expected file, got {other:?}"),
         };
-        assert_eq!(download.progress(), Some((0, 30)));
+        assert_eq!(download.progress(), (0, 30));
         let first_bytes = new
             .files
             .iter()
             .find(|bytes| file_path(sha256(bytes)) == first.path)
             .unwrap();
         download.piece(&mut releases, 0, &first_bytes[..5]).unwrap();
-        assert_eq!(download.progress(), Some((5, 30)));
+        assert_eq!(download.progress(), (5, 30));
         // Cut off and resume on a fresh Download.
         let (mut download, _) = Download::new(&releases);
         download
@@ -450,10 +438,10 @@ mod tests {
             other => panic!("expected resumed file, got {other:?}"),
         };
         assert_eq!(resumed.from, 5);
-        assert_eq!(download.progress(), Some((5, 30)));
+        assert_eq!(download.progress(), (5, 30));
         download.piece(&mut releases, 5, &first_bytes[5..]).unwrap();
         let done_first = first_bytes.len() as u64;
-        assert_eq!(download.progress(), Some((done_first, 30)));
+        assert_eq!(download.progress(), (done_first, 30));
         let second = match download.ended(&mut releases).unwrap() {
             Next::Get(want) => want,
             other => panic!("expected second file, got {other:?}"),
@@ -464,7 +452,7 @@ mod tests {
             .find(|bytes| file_path(sha256(bytes)) == second.path)
             .unwrap();
         download.piece(&mut releases, 0, second_bytes).unwrap();
-        assert_eq!(download.progress(), Some((30, 30)));
+        assert_eq!(download.progress(), (30, 30));
         assert_eq!(download.ended(&mut releases), Ok(Next::Ready));
     }
 }
