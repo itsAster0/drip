@@ -1,0 +1,30 @@
+// Downloads, for the tests in android/test/PluginTests.kt. They begin most of them, because their server has no https.
+use downloads
+needs Downloads("127.0.0.1")
+
+saved ended = ""
+state problem = ""
+
+on Files.ended { it => ended = "{ended} {it.name} {it.state == .Done}" }
+
+screen Home() {
+  text("ended{ended}")
+  text("problem {problem}")
+  text("open {downloads.progress() != nil}")
+  text("files {downloads.all().map(it => "{it.name} {it.loaded}").join(", ")}")
+  button("Begin") {
+    Downloads.start("/none", "begun", "Nothing") else err {
+      problem = err.message
+      return
+    }
+  }
+  button("Cancel") { Files.remove("begun") }
+  button("Open") {
+    Files.open("gone") else err {
+      problem = err.message
+      return
+    }
+  }
+}
+
+fn main() { open(Home()) }

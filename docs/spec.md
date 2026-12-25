@@ -910,6 +910,7 @@ answer Http
 - **What was told starts when the event that told it pauses or ends**, so never after a bug or `else undo` before that. Work in Drip belongs to
   the `scope` that told it, such as `Account`, and ends when that one closes. A screen isn't one: what a tap told goes on when its screen closes.
 - **A plugin with an effect may bring a default answer.** It counts when the app picks none and no other plugin answers.
+- **[`test answer`](#a-stand-in-for-tests) stands in for the native code in tests.** It's no answer in the app.
 - **Something that has to be closed takes a block:** `open<T>(run: (Session) -> T!) -> T!`, with a `type Session { }`. It's called as below. The
   engine closes it once, also after a `return`, a failure, a bug or when the user leaves. `camera` can go into functions, but not into a
   state, a field, a list, a screen or a `single fn`, so nothing can use it later.
@@ -935,6 +936,28 @@ answer Track {
 }
 ```
 
+### A stand-in for tests
+
+```
+// In the plugin `background`, beside the effect
+pub effect Jobs { plan(name: text, at: time?) }
+test answer Jobs { plan(name: text, at: time?) { Clock.wake(name, at) } }
+```
+
+- **It answers each function of the effect in every test of an app** that says no other `answer(..)` for it. So whoever uses the plugin tests what comes of a call, and not only that there
+  was one. The plugin can have functions for tests to ask it, such as which notifications are there.
+- It stands in the file of the effect, has every function, and may use state. Each test begins with new state.
+- **Only `drip test` and the other commands of the computer have it.** It's in no module for a phone, and neither is a state that nothing else uses.
+- What the language waits for inside of it, such as `wait`, isn't possible where nobody waits for the function.
+- **`Clock.wake(name, at)` is the alarm of a test:** when `Clock.move` gets there, the word with this name runs. Another moment takes the place of the last, and `nil` takes it away. It works only in
+  tests and in a stand-in.
+
+| Decision | Reason |
+|---|---|
+| Written by the plugin, and not by each app | The plugin knows what the phone would do. Apps would each write their own idea of it |
+| `test` in front of `answer`, and no plugin of its own for tests | It has to match the effect, so it stands next to it. Nobody has to install or pick anything |
+| `answer(Jobs.plan, ..)` in a test still counts first | A test of what happens when the phone says no needs only that line |
+
 ### Words that make a name
 
 ```
@@ -948,6 +971,8 @@ job CheckForChanges(every: 2h) { sync() }
 // The same thing without the word
 let check_for_changes = background.job("CheckForChanges", every: 2h) { sync() }
 ```
+
+- **The name that the word gets is the whole one**, with the file: `main.CheckForChanges`. So `CheckForChanges.name` is what the phone knows it by, and two files can have the same.
 
 - **Every new word has this one shape:** `word Name(inputs) { body }`. A plugin can't change how code is
   read, so the editor, the formatter and the build understand it without running the plugin.
@@ -1024,7 +1049,7 @@ let two = [marks.one(1), marks.one(2)]
 
 - **`of` runs while the app is built and writes a file.** What is `pub` in it is there as `marks.one`. The name after `as` is for this file alone, like that of any `use`.
 - It's a `pub fn` that takes a `Shape` for each type in the brackets and gives a `text` or a `text!`. `use sample.of(..) as ..` doesn't bring the plugin's other names: that is `use sample`.
-- A screen can stand in the brackets as well. The `kind` of its `Shape` is `.Screen`, with its inputs and the type of its answer, so what it writes can say `go(app.Course(id))`.
+- A screen can stand in the brackets as well. The `kind` of its `Shape` is `.Screen`, with its inputs, the type of its answer and the `scope` that it's in, so what it writes can say `go(app.Course(id))`.
 - The file has only `fn`, `type`, `enum`, `view` and `let`. It sees what the plugin's file sees, and the types and screens that it was made from, also without `pub`.
 - The rest is as for [functions made from a type](#functions-made-from-a-type): it's checked like code by hand, has the same limits, and is the same each time.
 - `drip expand app.drip marks` shows it.
@@ -1139,12 +1164,15 @@ test "a like without network goes back" {
 
 - **`event { }` runs its block as an event of its own**, as a tap does. So `else undo` ends that event and not the test. It's a normal
   function: tests get no syntax of their own.
+- **`happen(Push.opened, note)` stands for a plugin that sends something.** Every `on Push.opened` of the app runs, at the top of a file and in what is open, and the test waits as after a tap.
+  A plugin uses it in functions for the tests of its apps, such as one that presses a button on a notification. `drip build` refuses it: on a phone only native code sends an event.
 - The test goes on when nothing in the app moves any more without time going by. `event` then gives `true` if the block came to its end.
 - **`earlier { }` is an earlier start of the app.** It runs its block, then the app closes, and the test begins with what is saved. It comes
   first in a test, and two of them are two starts. In it, `older("weekly", true)` is what an older release saved under a name that is gone now, so a
   [`was`](saved.md#a-new-name) can be tested. It has to be of the type that the `was` says, when that says one. The test begins with new state and none of the answers. What still waited is lost, as on a phone, but the time goes on.
 - `Clock.move` also runs each `job` that is due, one at a time: whatever a [word](#words-that-make-a-name) made with a function in it and a field
-  `every`. One that fails is tried again when it's due the next time.
+  `every` or `at`, or that a [stand-in](#a-stand-in-for-tests) planned with `Clock.wake`. One that fails is tried again after 30 seconds, and then after twice as long each time, as Android does it.
+  An `at` is a time of day, and the days of a test are in UTC.
 - `after:` says how long an answer takes. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.
 - **A test ends at its first false `check`, and the message says what was there:** both sides of a comparison, which half of an `&&` was false, and
   after a look at the screen all of its texts, each with the line that drew it, and the one that is most like the text that was looked for. A `press` that finds nothing

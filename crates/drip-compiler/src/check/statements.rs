@@ -366,6 +366,7 @@ impl<'a> Checker<'a> {
             Node::Word(it) => self.word(id, it),
             Node::Needs(it) => self.needs(id, it),
             Node::Answer(effect, with, parts) => self.answer_with(id, effect, with, parts),
+            Node::StandIn(effect, parts) => self.stand_in(id, effect, parts),
             Node::New(_) | Node::Enum(_) => {}
         }
     }
@@ -2236,7 +2237,7 @@ impl<'a> Checker<'a> {
         (event, names, body)
     }
 
-    fn event(&mut self, tree: &'a tree::Expr) -> (Event, Type) {
+    pub(super) fn event(&mut self, tree: &'a tree::Expr) -> (Event, Type) {
         let nothing = |c: &Self| (Event::Value(wrong(tree.span)), c.known(&Type::Wrong));
         if let Tree::Name(name) = &tree.kind
             && name == "open"

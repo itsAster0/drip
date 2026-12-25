@@ -393,7 +393,8 @@ pub(crate) fn each_value<'t>(decl: &'t Decl, f: &mut dyn FnMut(&'t Expr)) {
         | DeclKind::New(_)
         | DeclKind::Handle(_)
         | DeclKind::Enum { .. }
-        | DeclKind::Answer { .. } => {}
+        | DeclKind::Answer { .. }
+        | DeclKind::StandIn { .. } => {}
     }
     for body in bodies {
         each_expr(Part::Block(&body.block), f);
@@ -763,7 +764,10 @@ impl<'a> Shapes<'a> {
                 {
                     let answer = types.pop().map_or(String::new(), |it| self.name(&it));
                     let fields = self.fields(*id, &it.inputs, &types, None, &[]);
-                    let kind = format!(".Screen(fields, {})", quoted(answer));
+                    let scope = self.app.decls[*id].scope;
+                    let scope =
+                        scope.map_or("nil".into(), |it| quoted(path(self.app, it, self.home)));
+                    let kind = format!(".Screen(fields, {}, {scope})", quoted(answer));
                     self.add_kind(name.clone(), vec![], &fields, &kind);
                 }
                 (name, all)

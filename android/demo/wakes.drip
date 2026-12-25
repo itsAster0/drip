@@ -1,0 +1,52 @@
+// Jobs that Android wakes the app for. `tools/android-wakes` restarts the phone under them.
+use background
+
+saved done = ""
+saved tries = 0
+state problem = ""
+
+fn did(what: text) {
+  done = "{done} {what}"
+}
+
+job Often(every: 15m, network: true) { did("often") }
+job Digest(at: 8h) { did("digest") }
+job Later() { did("later") }
+job Slow() {
+  wait(3s)
+  did("slow")
+}
+job Stubborn() {
+  tries += 1
+  if tries == 1 { return fail("not yet") }
+  did("stubborn")
+}
+
+fn soon(name: text, time: duration) { Jobs.plan(name, at: Clock.now() + time) }
+
+screen Home() {
+  text("done{done}")
+  text("problem {problem}")
+  button("Later") { soon(Later.name, 2s) }
+  button("In 30 seconds") { soon(Later.name, 30s) }
+  button("Never") { Jobs.plan(Later.name, at: nil) }
+  button("Slow") { soon(Slow.name, 0s) }
+  button("Stubborn") { soon(Stubborn.name, 0s) }
+  button("Exactly") {
+    problem = ""
+    Jobs.plan_exactly(Later.name, at: Clock.now() + 2s) else err {
+      problem = err.message
+      return
+    }
+  }
+}
+
+fn main() { open(Home()) }
+
+test "a moment that fails comes again" {
+  soon(Stubborn.name, 1s)
+  Clock.move(1s)
+  check(tries == 1 && done == "")
+  Clock.move(30s)
+  check(done == " stubborn")
+}

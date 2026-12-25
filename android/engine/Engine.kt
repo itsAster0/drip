@@ -9,6 +9,8 @@ import android.view.Choreographer
 import drip.plugin.Outlet
 import drip.plugin.Plugins
 import drip.plugin.Slots
+import drip.plugin.Wakes
+import drip.plugin.Word
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -187,10 +189,20 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      * time, and each may take [most] milliseconds. [done] hears of it once, on any thread, when what the job saved is on the disk: with
      * null, or with the reason why it didn't work. That can be a text of the app, so it's for no log. `false` when the engine is over.
      */
-    fun job(name: String, most: Long = LONGEST, done: (why: String?) -> Unit): Boolean {
+    fun job(name: String, most: Long = Wakes.LONGEST, done: (why: String?) -> Unit) =
+        works(done) { Bytes().byte(10).long(it).long(most).text(name) }
+
+    /**
+     * As [happened], for something that Android woke the app for. So it waits some seconds for a `main` that isn't over, and an engine without
+     * a screen stays until each `on` for it is over. Then [done] hears of it, as in [job], but it waits for no job.
+     */
+    fun wakes(event: String, inputs: List<Any?>, most: Long = Wakes.LONGEST, done: (why: String?) -> Unit) =
+        works(done) { Bytes().byte(12).long(it).long(most).text(event).values(inputs) }
+
+    private fun works(done: (String?) -> Unit, news: (number: Long) -> Bytes): Boolean {
         val number = synchronized(jobs) { (++lastJob).also { jobs[it] = done } }
         // When it's gone from the list, it has heard of the end.
-        return tell(Bytes().byte(10).long(number).long(most).text(name)) || synchronized(jobs) { jobs.remove(number) } == null
+        return tell(news(number)) || synchronized(jobs) { jobs.remove(number) } == null
     }
 
     /** What the thread does, until the engine ends. */
@@ -312,6 +324,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 left(synchronized(this) { leaving ?: phone.takeIf { it === newest } })
                 phone = nobody
             }
+            10 -> plugins?.words(List(bytes.getInt()) { Word(bytes.text(), bytes.text(), bytes.fields()) })
             else -> throw IllegalStateException("the engine said $kind")
         }
     }
@@ -338,6 +351,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             "Log.said" -> Log.i("drip", inputs[0] as String)
             "Log.took" -> Log.i("drip", "${inputs[0]} took ${inputs[1]} ms")
             "Bugs.found" -> {}
+            "Phone.has_screen" -> answer(call, listOf(plugins?.app?.activity != null))
             else -> if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
         }
     }
@@ -355,9 +369,6 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private external fun close(engine: Long)
 
     internal companion object {
-        /** Android gives a job ten minutes, and the engine needs some time to write everything. */
-        const val LONGEST = 9 * 60_000L
-
         init {
             System.loadLibrary("drip")
         }

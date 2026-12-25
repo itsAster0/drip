@@ -72,6 +72,7 @@ saved main.name "Ada"
   moves those on.
 - **A list tells which row is at its top**, as in `scrolled 99.0 row 50 250`, where a quarter of that row is gone. It doesn't tell how far it is scrolled, because the
   letters on a computer have another size.
+- `happened` is an event of a plugin, and `wakes` one that Android woke the app for, such as a button on a notice.
 - `wake` is a moment when only time went by, such as the end of a `wait`.
 - `saved` is what the phone had kept, when the app read it. Without a value there was nothing. Its records come at the end: `@0 | ("Ada", 3)`.
 - `before` in the first lines says that the app also has the start before.

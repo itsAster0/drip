@@ -93,22 +93,26 @@ impl<'t> Lower<'t> {
         (1..=all).map(start).collect()
     }
 
-    /// Every `on change`, `on every` and word of the app, which nothing in it starts.
+    /// Every `on change`, `on every` and word of the app, which nothing in it starts. In a test also each `on` for an effect.
     pub(super) fn by_itself(&mut self) -> Vec<FuncId> {
         let app = self.app;
         let mut funcs = vec![];
         for (id, decl) in app.decls.iter().enumerate() {
-            let DeclKind::On(On {
-                event: Event::Value(value),
-                ..
-            }) = &decl.kind
-            else {
+            let DeclKind::On(On { event, .. }) = &decl.kind else {
                 continue;
             };
-            if self.changing(value).is_some() {
-                funcs.push(self.after_start(id).1);
-            } else if self.repeating(value).is_some() {
-                funcs.push(self.every_start(id));
+            match event {
+                Event::Value(value) if self.changing(value).is_some() => {
+                    funcs.push(self.after_start(id).1);
+                }
+                Event::Value(value) if self.repeating(value).is_some() => {
+                    funcs.push(self.every_start(id));
+                }
+                // On a phone, `build` asks for those that the phone can send. A test makes them `happen`.
+                Event::Effect(..) if self.test && decl.file != self.language => {
+                    funcs.push(self.root(id).0);
+                }
+                _ => {}
             }
         }
         funcs.extend(self.words());
@@ -922,14 +926,20 @@ impl<'t> Lower<'t> {
         if self.test && self.is_language(id, "Phone") {
             return (self.zeros(&result), result);
         }
+        if self.test && self.effect_name(id, at) == "Clock.wake" {
+            // Only whoever runs the test does it.
+            let name = drip_code::needs::TELL.to_string() + "Clock.wake";
+            self.tell(name, given.concat(), vec![]);
+            return (vec![], result);
+        }
         if self.test {
             let function = self.function(Key::Asked(Asked::Effect(id, at)));
             let slots = self.call_function(function, given.concat(), &result);
             return (slots, result);
         }
         let name = self.effect_name(id, at);
-        if name == "Clock.move" {
-            self.cannot(span, "`Clock.move` works only in a test", "");
+        if matches!(&*name, "Clock.move" | "Clock.wake") {
+            self.cannot(span, format!("`{name}` works only in a test"), "");
         }
         let answer = self.app.answer_of(id, at);
         let answer = answer.map(|it| (it, self.function(Key::Decl(it, [].into()))));
@@ -1381,6 +1391,17 @@ impl<'t> Lower<'t> {
         self.write_state(&Hidden::Late(asked), None, time);
     }
 
+    /// Whoever runs the test gives it to each `on`.
+    pub(super) fn happen(&mut self, id: Id, at: usize, call: &'t Call, span: Span) {
+        if !self.test {
+            return self.cannot(span, "`happen` works only in a test", "");
+        }
+        let given = call.inputs.iter().flatten();
+        let given = given.flat_map(|value| self.expr(value)).collect();
+        let name = crate::HAPPEN.to_string() + &self.effect_name(id, at);
+        self.ask(name, given, &Type::Nil);
+    }
+
     pub(super) fn start_own(&mut self, id: FuncId) {
         let code = Code {
             file: self.language,
@@ -1426,8 +1447,8 @@ impl<'t> Lower<'t> {
         if !told {
             // An answer is always a pause here too, so that a test finds what goes wrong when something else runs meanwhile.
             let mut with = self.read_state(&Hidden::Late(asked.clone()), None);
-            with.extend(shown);
-            self.ask(name, with, &Type::Nil);
+            with.extend(shown.clone());
+            self.ask(name.clone(), with, &Type::Nil);
         }
         let at = self.types.function(&ty);
         let apply = self.function(Key::Apply(at));
@@ -1436,6 +1457,17 @@ impl<'t> Lower<'t> {
 
         self.begin(missing);
         match asked {
+            Asked::Effect(id, at) if self.app.stand_in(*id, *at).is_some() => {
+                let part = self.app.stand_in(*id, *at).expect("it's there");
+                if !told {
+                    let mut with = self.read_state(&Hidden::Late(asked.clone()), None);
+                    with.extend(shown);
+                    self.ask(name, with, &Type::Nil);
+                }
+                let function = self.function(Key::Decl(part, [].into()));
+                let slots = self.call_function(function, inputs, result);
+                self.give(slots);
+            }
             Asked::Effect(..) => match &*self.asked_name(asked) {
                 // The time belongs to whoever runs the test.
                 name @ ("Clock.now" | "Clock.move") => {

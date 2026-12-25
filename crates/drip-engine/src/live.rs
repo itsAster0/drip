@@ -487,6 +487,12 @@ impl<I: Interpreter> Live<I> {
         self.settle(out);
     }
 
+    /// Whether an `on` with this start still runs, or something waits for its turn there.
+    pub fn is_on(&self, scope: u64, start: u32) -> bool {
+        let runs = self.tasks.iter().any(|t| t.is(Job::On, scope, start));
+        runs || (self.queue.iter()).any(|it| (it.scope, it.start) == (scope, start))
+    }
+
     /// Ends an event that waits, as when its screen closes. What it changed before stays.
     pub fn stop_event(&mut self, out: &mut impl Outside, task: u64) {
         self.stop(out, |_, t| t.event() == task);

@@ -1,0 +1,3 @@
+android {
+  permission: "android.permission.POST_NOTIFICATIONS" for Notices.show
+}
