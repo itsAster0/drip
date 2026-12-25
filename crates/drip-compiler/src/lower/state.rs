@@ -862,7 +862,13 @@ impl<'t> Lower<'t> {
     }
 
     /// The name of an effect with the addresses that this file may reach with it. For what was made, its plugin says them.
-    fn with_hosts(&mut self, name: &str, effect: Id, span: Span) -> String {
+    fn with_hosts(&mut self, name: &str, effect: Id, at: usize, span: Span) -> String {
+        // What the effect has opened already needs none.
+        if let DeclKind::Effect { calls, .. } = &self.app.decls[effect].kind
+            && uses_opened(calls, self.effect_parts(effect, at).0)
+        {
+            return name.to_string();
+        }
         let hosts = self.hosts(effect);
         let web = matches!(&self.app.decls[effect].kind, DeclKind::Effect { inputs, .. } if !inputs.is_empty());
         if web && hosts.is_empty() {
@@ -952,7 +958,7 @@ impl<'t> Lower<'t> {
                 }
                 None => {
                     let name = drip_code::needs::TELL.to_string() + &name;
-                    (self.with_hosts(&name, id, span), vec![])
+                    (self.with_hosts(&name, id, at, span), vec![])
                 }
             };
             self.tell(name, given.concat(), starts);
@@ -963,7 +969,7 @@ impl<'t> Lower<'t> {
             return (slots, result);
         }
         let marks = self.types.marks(self.effect_parts(id, at).1);
-        let name = self.with_hosts(&name, id, span) + &marks;
+        let name = self.with_hosts(&name, id, at, span) + &marks;
         let slots = self.when_allowed(id, at, &result, |lower| {
             lower.ask(name, given.concat(), &result)
         });
@@ -1033,7 +1039,7 @@ impl<'t> Lower<'t> {
             slots
         } else {
             let name = drip_code::needs::with_block(&self.effect_name(id, at));
-            let name = self.with_hosts(&name, id, span);
+            let name = self.with_hosts(&name, id, at, span);
             let opened = Type::OrError(opened[0].clone().into(), *kind);
             self.when_allowed(id, at, &opened, |lower| {
                 lower.ask(name, given.concat(), &opened)
@@ -1248,11 +1254,11 @@ impl<'t> Lower<'t> {
 
     // Tests: an effect is a function that counts, and gives what the test said.
 
-    /// Looks through all tests for functions that one of them answers or counts.
-    pub(super) fn find_answered(&mut self) {
+    /// Looks through the tests being built for functions that one of them answers or counts.
+    pub(super) fn find_answered(&mut self, roots: &[Id]) {
         let mut found = HashSet::new();
-        for decl in &self.app.decls {
-            let DeclKind::Test(body) = &decl.kind else {
+        for &id in roots {
+            let DeclKind::Test(body) = &self.app.decls[id].kind else {
                 continue;
             };
             each_expr(Part::Block(&body.block), &mut |value| {

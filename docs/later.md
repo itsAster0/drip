@@ -7,7 +7,6 @@ later breaks no code.
 | Feature | Example | Waits for |
 |---|---|---|
 | Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | See [next](#next) |
-| Calls that have to arrive | `saved fn save_note(id: CourseId, note: text) -> nil!` | A decision about waiting calls whose inputs change in an update |
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
 | Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
 | Asking whether a field changed during a pause | `let seen = watch(account.balance)`, then `seen.changed`. It counts changes, so going back to the old value counts too | A case that the warning and `source` don't solve. It costs memory and time while running |
@@ -36,7 +35,7 @@ needs something else comes after it:
 
 1. **Tools:** the [language server](editor.md) and [replaying what a user did](replay.md). Both are there, and help with everything that is written after them.
 2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background. [All four are there](phone.md)
-3. **Calls that have to arrive, workers, and sources that stay connected.**
+3. **Workers.** [Sources that stay connected](sources.md#sources-that-stay-connected) and [calls that have to arrive](arrive.md) are there.
 
 The short forms, such as `?.`, short names for inputs and taking a record apart, come [next](#next). Each one makes the language bigger for everybody, so
 each has to show first what it saves in real code.
@@ -138,6 +137,36 @@ them stays as it is, and nothing before them waits for them or gets another shap
 
 - **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
 - **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
+- **[Changing a list in place](#changing-a-list-in-place)** when it's in a state or a record.
+
+### Changing a list in place
+
+A list or map in a state or a record is copied by each change, because an `undo`, a view or another name may still have the old one. A `var` isn't.
+One event with so many changes, on a cloud machine, from one run of `drip profile`. A phone takes several times as long:
+
+| | Script, ms | Memory made for it |
+|---|---|---|
+| 1 push into a list of 10,000 | 0.002 | 240 kB |
+| 1,000 pushes into a list in a state | 0.4 | 12 MB |
+| 4,000 pushes | 2.1 | 192 MB |
+| 10,000 pushes | 10.6 | 1.2 GB |
+| 4,000 new keys in a map | 9.7 | 714 MB |
+| 4,000 pushes into a `var`, and then into the state once | 0.01 | 64 kB |
+
+An event may copy 100 million items, so about 14,000 pushes into one list end it.
+
+**What there is instead:** `drip check` warns about such a loop (`W08`) and shows the `var`. What it can't see, such as a push in another function, ends
+with a bug that names the change and the way out.
+
+**The rule, when it's built:** a list changes in place when only its state or field leads to it, and nobody wants to go back to what it held. A bit on
+the list says the first, and the engine answers the second, because it notes old values. So the first change after a pause copies, and later ones don't.
+The interpreter joins taking the list out, changing it and putting it back into one step. The format of a module stays.
+
+**What the proof has to cover:** [Share](../model/Drip/Share.lean) says that every list in a state or field has the mark and never changes in place. It
+needs the bit, and a proof that nobody sees the change: no register, note, view, loop or other task. Nothing may read the list's register after the
+joined step. Until that is proved, the step stays switched off.
+
+**Taken up again when** an app really changes thousands of items in one event, and a `var` doesn't help it.
 
 ### Ideas to pick from
 
@@ -150,7 +179,7 @@ Written down on 25 December 2026. Nothing here is designed or decided, and the n
 | 3 | **Checks of the screen**, `drip check --ui` | Draws each screen light and dark, with letters of 200%, from right to left, on a narrow phone and on a wide one. Finds text that is cut or covered, weak contrast, small places to tap, missing names for a screen reader and translations that are too long. Also says what moved since the last time |
 | 4 | **`private` with a destination** | `private(for: SchoolHttp)` may only go to that plugin and the hosts it's allowed to reach. The compiler refuses the rest, so it costs nothing on the phone |
 | 5 | **Small apps from others inside an app** | Runs code that nobody trusts with few effects, its own `scope`, its own room for `saved`, and limits for steps and memory. Also themes that a user can install, which are only data |
-| 6 | **Work without a network, and sync**, as plugins | Changes wait on the phone and are sent once, also after a restart. Types that merge changes from two phones, and sync between phones that are near each other. On top of `saved`, `Table` and `derive` |
+| 6 | **Work without a network, and sync**, as plugins | [Changes wait on the phone](arrive.md) already. Types that merge changes from two phones, and sync between phones that are near each other. On top of `saved`, `Table` and `derive` |
 | 7 | **Smaller updates** | Modules named by what is in them, updates that hold only the bytes that differ, and screens that are rarely used and come signed when they're needed |
 | 8 | **A map of the app**, `drip graph` | Finds screens that nobody can reach, ways without an end, links that go around a `scope`, and steps of an `enum` that can't happen. Draws the screens, scopes and sources |
 | 9 | **Code from a server's description** | A plugin with `made by` reads OpenAPI, GraphQL or SQL and writes the records, errors, `json` and sources. `derive Fake` fills an app with made-up data, to show or test it without an account |
@@ -159,8 +188,6 @@ Written down on 25 December 2026. Nothing here is designed or decided, and the n
 ## Rules for these
 
 - **Saved values:** the old value stays until the new release has started well, so going back finds it.
-- **Calls that have to arrive** may run more than once with the same `call.id`. The other side has to ignore repeats.
-  Before building them, decide what happens on a conflict, and to waiting calls when the user signs out.
 - **Workers** get copies, so two threads never share a record. A bug in one also stops the event that called it.
 
 ## Plugins after the language
@@ -173,10 +200,10 @@ wrong. The code here is only an example of how it could look.
 | 1 | Another semester on one screen | Grades shows last semester, and the reminders stay on the active one | [Sources](spec.md#sources) with inputs, in a [scope](spec.md#scopes) for the account | Nothing new: a pattern and a test |
 | 2 | One clock for the campus | Countdowns to the next class, exam and meal | `Clock`, `on`, [jobs](spec.md#words-that-make-a-name) | Nothing: [`background`](phone.md#jobs-at-a-moment) wakes the app at a moment |
 | 3 | Downloads that go on in the background | Course files, a few at a time, with one progress for all screens | [Effects](spec.md#effects), `saved` | Nothing: [`downloads`](phone.md#downloads) gives them to Android |
-| 4 | Sources that stay connected | Community: posts arrive by themselves and are there offline | `saved source`, the end of a fetch when nobody shows it | A source whose effect answers more than once |
+| 4 | Sources that stay connected | Community: posts arrive by themselves and are there offline | [`connected { to => .. }`](sources.md#sources-that-stay-connected), and server-sent events in `http_android` | Nothing new. A web socket is a plugin with a library |
 | 5 | Changes to single fields | One entry and one notification for a new room, mark or attendance | `on courses.changed` with the old and new record | An inbox plugin. A notification plugin |
 | 6 | Forms | Outings: which fields count depends on the kind, then a review before sending | The plugin [`form`](forms.md) | Nothing new. The review is a screen that shows the record before it's sent |
-| 7 | Sending what must not be sent twice | An outing whose reply got lost | [Kinds of errors](spec.md#kinds-of-errors), `single fn`, `saved` | A plugin for the steps below. "Calls that have to arrive" [above](#after-version-1) is the other case, where a repeat is safe |
+| 7 | Sending what must not be sent twice | An outing whose reply got lost | [Kinds of errors](spec.md#kinds-of-errors), `single fn`, `saved` | Nothing: [an app writes it](arrive.md#what-must-not-be-sent-twice). [Calls that have to arrive](arrive.md) are the other case, where a repeat is safe |
 | 8 | Widgets | The next class on the home screen | Views and looks | "Widgets and the lock screen" [above](#after-version-1): a renderer for the few parts that Android allows there |
 | 9 | A view as PNG or PDF | Sharing Wrapped, a timetable or grades | Views, themes, the [private values](spec.md#private-values) | A renderer that can draw off the screen |
 | 10 | Links to a place in the app | A notification opens one mark. A friend opens a shared timetable | `go(Detail(item))` with typed inputs, scopes | Nothing: [`links`](phone.md#links) makes them from a screen's inputs, and checks the account when one is opened |

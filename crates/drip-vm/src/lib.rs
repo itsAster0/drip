@@ -3,8 +3,10 @@
 mod arena;
 #[cfg(test)]
 mod dangers;
+mod find;
 mod heap;
 mod load;
+mod many;
 #[cfg(feature = "profile")]
 pub mod profile;
 mod run;
@@ -34,7 +36,8 @@ pub struct Limits {
     pub steps: u64,
     /// Calls inside each other. The function that `run` starts is the first one.
     pub depth: u32,
-    /// Items that a task copies until it pauses, because a list or map is shared or goes outside. More are `Bug::Time`.
+    /// Items that a task copies until it pauses, because a list or map is shared or goes outside. More are `Bug::Copies`, or `Bug::Time` when what goes
+    /// outside is too large.
     pub copies: u64,
     /// Texts, lists, maps and records that last, together. The registers and the code don't count. A run that
     /// ends with `Bug::Memory` may leave more than this until the next one, but at most what the event had.
@@ -286,5 +289,11 @@ impl Vm {
     #[doc(hidden)]
     pub fn always_clean(&mut self, work: Option<usize>) {
         self.heap.always(work);
+    }
+
+    /// For tests: a loop takes many rows at a time from so many on, and with `None` always one by one.
+    #[doc(hidden)]
+    pub fn many_from(&mut self, least: Option<usize>) {
+        self.heap.least = least.unwrap_or(usize::MAX);
     }
 }

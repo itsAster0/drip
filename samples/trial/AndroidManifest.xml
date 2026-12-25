@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="drip.trial"
-    android:versionCode="4" android:versionName="4">
+    android:versionCode="6" android:versionName="6">
+  <uses-permission android:name="android.permission.INTERNET" />
   <application android:label="Drip trial" android:supportsRtl="true" android:allowBackup="false"
       android:extractNativeLibs="false"
       android:enableOnBackInvokedCallback="true"
@@ -10,6 +11,8 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
+    <activity android:name=".SpeedTest" android:exported="false"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|locale|layoutDirection|keyboard|keyboardHidden|navigation" />
     <activity android:name=".AppActivity" android:exported="false"
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|locale|layoutDirection|keyboard|keyboardHidden|navigation" />
   </application>

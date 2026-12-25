@@ -196,9 +196,18 @@ impl Shared {
 impl Saved {
     /// Reads everything. Damaged files are no error: see [`Saved::unread`].
     pub fn open(folders: &Folders, vault: impl Vault) -> Result<Self, Error> {
-        let disks = [folders.files, folders.device, folders.cache];
-        let [files, device, cache] = disks.map(Folder::new);
-        Self::open_on([files?, device?, cache?], vault)
+        Self::open_for(folders, vault, Duration::ZERO)
+    }
+
+    /// The same, waiting up to `wait` if another process is still releasing the folder lock.
+    pub fn open_for(folders: &Folders, vault: impl Vault, wait: Duration) -> Result<Self, Error> {
+        let files = Folder::locked_for(folders.files, wait)?;
+        let mut device = Folder::new(folders.device)?;
+        if device.path() != files.path() {
+            device.lock_for(wait)?;
+        }
+        let cache = Folder::new(folders.cache)?;
+        Self::open_on([files, device, cache], vault)
     }
 
     /// The same for a test on a computer, whose files are only in memory.

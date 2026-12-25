@@ -486,9 +486,18 @@ impl<'a> Reader<'a> {
             [0] => Shape::Handle,
             [1] => Shape::New(self.ty(DEPTH)?),
             [2] => Shape::Record(self.fields()?),
-            [3] => Shape::Enum(self.list(|r| Ok((r.text()?, r.list(|r| r.ty(DEPTH))?)))?),
+            [3] => Shape::Enum(self.cases()?),
             _ => return Err("a kind of type is unknown"),
         })
+    }
+
+    fn cases(&mut self) -> Read<Vec<(String, Vec<Type>)>> {
+        let cases = self.list(|r| Ok((r.text()?, r.list(|r| r.ty(DEPTH))?)))?;
+        let names: BTreeSet<&String> = cases.iter().map(|case| &case.0).collect();
+        if names.len() < cases.len() {
+            return Err("an enum has two cases with one name");
+        }
+        Ok(cases)
     }
 
     fn fields(&mut self) -> Read<Vec<Field>> {

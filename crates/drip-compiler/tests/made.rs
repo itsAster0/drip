@@ -225,6 +225,66 @@ fn nothing_is_made_without_something_that_runs_it() {
     assert_eq!(errors[0].message, "Nothing made `show` for this type");
 }
 
+/// Chunked `made by` batches (>64 types) still report refusals and bugs in later chunks.
+#[test]
+fn batch_made_by_reports_refusal_and_bug_in_later_chunk() {
+    let mut app = String::from("use many\n");
+    for i in 0..66 {
+        app += &format!("type R{i} {{ v: int }}\n");
+    }
+    app += "type Refuse { v: int }\ntype Boom { v: int }\nfn main() -> int {\n  var s = 0\n";
+    for i in 0..66 {
+        app += &format!("  s += many.val(R{i} {{ v: {i} }})\n");
+    }
+    app += "  s += many.val(Refuse { v: 1 })\n  s += many.val(Boom { v: 2 })\n  return s\n}\n";
+    app += ">>> many plugin\npub fn val<T>(x: T) -> int made by make_val\nfn make_val(of: Shape) -> text! {\n  if of.name == \"app.Refuse\" { fail(\"refused in chunk 2\") }\n  if of.name == \"app.Boom\" { let xs: [int] = []\n    return \"{xs[1]}\" }\n  return \"x.v\"\n}\n";
+    let checked = made(&app);
+    assert!(checked.app.is_none());
+    let text = show(&app, &checked, &checked.errors);
+    assert!(text.contains("refused in chunk 2"), "{text}");
+    assert!(
+        text.contains("There is no item at this place of a list"),
+        "{text}"
+    );
+    assert_eq!(
+        checked
+            .made
+            .iter()
+            .filter(|it| it.text.contains("x.v"))
+            .count(),
+        66,
+        "valid types across both chunks are still made"
+    );
+}
+
+/// Intermediate `made by` rounds still catch errors in generated bodies, and editing a record in another file invalidates cached code.
+#[test]
+fn intermediate_made_round_reports_errors_and_edit_invalidates_cache() {
+    // Round 1 generated body has a type error AND calls a Round 2 `made by` function.
+    let broken = "use bad\ntype Inner { v: int }\ntype Outer { inner: Inner }\nfn main() -> int { bad.f(Outer { inner: Inner { v: 1 } }) }\n>>> bad plugin\npub fn f<T>(x: T) -> int made by make_f\nfn make_f(of: Shape) -> text! {\n  if of.name == \"app.Outer\" { return \"let n = bad.f(x.inner)\\nreturn \\\"not an int\\\"\" }\n  fail(\"round 2 refused\")\n}\n";
+    let checked = made(broken);
+    assert!(checked.app.is_none());
+    let text = show(broken, &checked, &checked.errors);
+    assert!(
+        text.contains("E010"),
+        "Round 1 type error must not be hidden: {text}"
+    );
+
+    // First check succeeds; editing `Inner` in another file to add a private field must invalidate the cache and report E090.
+    let v1 = "use shown\nuse other\ntype Outer { inner: other.Inner }\nfn main() -> text { shown.show(Outer { inner: other.Inner { label: \"ok\" } }) }\n>>> other\npub type Inner { label: text }\n";
+    let ok = made(v1);
+    assert!(ok.app.is_some(), "{}", show(v1, &ok, &ok.errors));
+
+    let v2 = "use shown\nuse other\ntype Outer { inner: other.Inner }\nfn main() -> text { shown.show(Outer { inner: other.Inner { label: \"ok\" } }) }\n>>> other\npub type Inner { label: private text }\n";
+    let edited = made(v2);
+    assert!(
+        edited.app.is_none(),
+        "edit in other file must invalidate generated code"
+    );
+    let text = show(v2, &edited, &edited.errors);
+    assert!(text.contains("E090"), "{text}");
+}
+
 /// What the plugin `asks` needs, and nothing else, whichever way its code came to be.
 #[test]
 fn what_was_made_reaches_only_the_hosts_of_its_plugin() {

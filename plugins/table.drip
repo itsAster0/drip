@@ -1,0 +1,510 @@
+/// Thousands of records on the phone, of which the app only holds what it shows. `use table.of(Course) as courses` gives
+///
+/// - `courses.put(course)`, `courses.remove(id)` and `courses.clear()`: changes for `table.write([..])`, which does all of them or none
+/// - `courses.get(id)`, `courses.find(..)` and `courses.count(..)`
+/// - the view `courses.List(..) { course => .. }`, which reads only the rows that are seen
+///
+/// The type needs a `key`. A field that comes in a later release needs a default, or is a `T?`. A `private` one can't be in a table: anybody with
+/// the file could read it. `table_android` keeps the records, and `table_pretend` stands in for it in tests.
+use json
+
+/// What the phone does. An app calls `write`, and what `use table.of(Course) as courses` gives.
+pub effect Table {
+  /// All of these or none. It makes the tables, and gives them the columns that are new.
+  write(plans: [Plan], steps: [Step]) -> nil!
+  read(plan: Plan, ask: Ask) -> [[Cell]]!
+  /// The rows with these keys and all columns of the plan, in any order. A key without a row is left out.
+  rows(plan: Plan, keys: [Cell]) -> [[Cell]]!
+}
+
+/// One value in a row
+pub enum Cell {
+  Nothing
+  Whole(int)
+  Number(num)
+  Words(text)
+  /// A list. A map has each key with its value after it, a record the names of its fields in place of the keys, and a case of an `enum`
+  /// begins with its name.
+  Parts([Cell])
+}
+/// What a column holds
+pub enum Kind { Whole, Number, Words, Parts }
+pub type Column {
+  name: text
+  kind: Kind
+  /// What rows from before this column get. `nil` when they can't have any.
+  first: Cell?
+}
+pub type Plan { name: text, key: text, columns: [Column] }
+pub type Step { plan: int, does: Does }
+pub enum Does { Put([Cell]), Remove(Cell), Clear }
+
+/// What counts for a row, such as `courses.is(.Teacher("Ada"))`
+pub type If { column: text, how: How, value: Cell }
+pub enum How { Is, Not, Over, Under, Holds }
+pub type Ask {
+  /// Only these columns, or without any only how many rows there are
+  columns: [text]
+  where: [If]
+  by: text
+  down: bool
+  /// 0 is for all
+  most: int
+}
+
+/// A change that `write` does
+pub type Change { plan: Plan, does: Does }
+
+// What lists have read, so that `write` can say what of it is old. What is on the screen is then read again, and the rest when it's shown.
+// Rows come in blocks, because one question to the phone for each row is too slow for a finger that flings.
+let rows_in_block = 50
+type Told {
+  plan: Plan
+  /// As `asking` writes them
+  lists: [text: Listed] = [:]
+}
+type Listed {
+  /// The keys as texts, in the order of the list
+  keys: [text] = []
+  /// Which blocks were read
+  blocks: [int: bool] = [:]
+}
+/// A key, and the block that its row comes with
+type Spot { key id: text, block: int }
+type Row { key id: text, cells: [Cell] }
+state told: [text: Told] = [:]
+source spots_of(asked: text): [Spot] = fetch_spots(asked)
+source block_of(asked: text, block: int): [Row] = fetch_block(asked, block)
+
+/// Does all of these changes or none of them, also when the phone dies in the middle. After it they are on the disk.
+pub fn write(changes: [Change]) -> nil! {
+  var plans: [Plan] = []
+  var places: [text: int] = [:]
+  var steps: [Step] = []
+  for it in changes {
+    if places[it.plan.name] == nil {
+      places[it.plan.name] = plans.len
+      plans.push(it.plan)
+    }
+    steps.push(Step { plan: places[it.plan.name] ?? 0, does: it.does })
+  }
+  if steps.len == 0 { return nil }
+  Table.write(plans, steps) else fail
+  for plan, at in plans { is_old(plan, steps.filter(it => it.plan == at).map(it => it.does)) }
+}
+
+fn is_old(plan: Plan, steps: [Does]) {
+  let own = told[plan.name] else { return }
+  let place = key_place(plan)
+  var changed: [text] = []
+  for it in steps { if let .Put(row) = it { changed.push(key_text(row[place])) } }
+  for asked, list in own.lists {
+    // A row that comes, goes or moves gives other spots, and those say which blocks are old. So this is only about a row that stays.
+    spots_of(asked).expire()
+    // With many changes, looking for each one takes longer than reading.
+    if changed.len > 20 {
+      blocks_are_old(asked, list, 0)
+    } else if changed.len > 0 {
+      for key, at in list.keys {
+        if changed.has(key) { block_of(asked, div(at, rows_in_block)).expire() }
+      }
+    }
+  }
+}
+fn blocks_are_old(asked: text, list: Listed, from: int) {
+  for block, yes in list.blocks {
+    if block >= from { block_of(asked, block).expire() }
+  }
+}
+fn key_place(plan: Plan) -> int {
+  for it, at in plan.columns { if it.name == plan.key { return at } }
+  return 0
+}
+
+fn read(plan: Plan, columns: [text], where: [If], by: text, down: bool, most: int) -> [[Cell]]! {
+  let rows = Table.read(plan, Ask { columns, where, by, down, most }) else fail
+  return rows
+}
+
+// What a list wants, as a text, because that is what a source takes.
+type Asking { plan: Plan, where: [If], by: text, down: bool }
+fn asking(plan: Plan, where: [If], by: text, down: bool) -> text {
+  json.encode(Asking { plan, where, by, down })
+}
+
+fn fetch_spots(asked: text) -> [Spot]! {
+  let all: Asking = json.decode(asked) else fail
+  let plan = all.plan
+  let rows = read(plan, [plan.key], all.where, all.by, all.down, 0) else fail
+  let keys = rows.map(it => key_text(it[0]))
+  if told[plan.name] == nil { told[plan.name] = Told { plan } }
+  let own = told[plan.name] else { return [] }
+  let list = own.lists[asked] ?? Listed { }
+  // What stands somewhere else now comes with another block.
+  var same = 0
+  while same < keys.len && same < list.keys.len && keys[same] == list.keys[same] { same += 1 }
+  let is_other = same < keys.len || same < list.keys.len
+  list.keys = keys
+  own.lists[asked] = list
+  if is_other { blocks_are_old(asked, list, div(same, rows_in_block)) }
+  var spots: [Spot] = []
+  for id, at in keys { spots.push(Spot { id, block: div(at, rows_in_block) }) }
+  return spots
+}
+
+fn fetch_block(asked: text, block: int) -> [Row]! {
+  let all: Asking = json.decode(asked) else fail
+  let plan = all.plan
+  let own = told[plan.name] else { return [] }
+  let list = own.lists[asked] else { return [] }
+  let from = block * rows_in_block
+  if block < 0 || from >= list.keys.len { return [] }
+  list.blocks[block] = true
+  let keys = list.keys.slice(from, min(from + rows_in_block, list.keys.len))
+  let rows = Table.rows(plan, keys.map(it => key_cell(plan, it))) else fail
+  let place = key_place(plan)
+  return rows.map(it => Row { id: key_text(it[place]), cells: it })
+}
+
+// The block next to it has the row when others came in or went a moment ago. Asking for it also reads it before a finger is there.
+fn cells_of(asked: text, spot: Spot) -> [Cell] {
+  let before = block_of(asked, spot.block - 1).value
+  let own = block_of(asked, spot.block).value
+  let after = block_of(asked, spot.block + 1).value
+  let row = own.find(spot.id) ?? before.find(spot.id) ?? after.find(spot.id) else { return [] }
+  return row.cells
+}
+
+fn key_cell(plan: Plan, key: text) -> Cell {
+  if plan.columns[key_place(plan)].kind != .Whole { return .Words(key) }
+  let whole = key.int() else { return .Nothing }
+  return .Whole(whole)
+}
+fn key_text(cell: Cell) -> text {
+  match cell {
+    .Nothing => ""
+    .Whole(it) => "{it}"
+    .Number(it) => "{it}"
+    .Words(it) => it
+    .Parts(all) => ""
+  }
+}
+
+// Between a value and its cell. A row is read while it's drawn, so none of this changes anything.
+
+fn cell<T>(of: T) -> Cell made by celler
+fn value<T>(from: Cell) -> T! made by valuer
+
+fn celler(shape: Shape) -> text! {
+  return match shape.kind {
+    .Int => "return .Whole(of)"
+    .Num => "return .Number(of)"
+    .Text => "return .Words(of)"
+    .Bool => "return .Whole(if of \{ 1 } else \{ 0 })"
+    .Duration => "return .Whole(round(of / 1ms))"
+    .Time => "return .Whole(round((of - Clock.epoch()) / 1ms))"
+    .Date => "return .Words(\"\{of}\")"
+    .New(of) => "return cell(of.raw)"
+    .Maybe(of) => "return if let it = of \{ cell(it) } else \{ .Nothing }"
+    .List(of) => "return .Parts(of.map(it => cell(it)))"
+    .Map(
+      key,
+      of
+    ) => "var all: [Cell] = []\nfor key, it in of \{\nall.push(cell(key))\nall.push(cell(it))\n}\nreturn .Parts(all)"
+    .Record(fields) => "return .Parts([{fields.map(it => ".Words(\"{it.name}\"), cell(of.{it.name})").join(", ")}])"
+    .Enum(cases) => "return match of \{\n{cases.map(it => case_cell(it, plain(cases))).join("\n")}\n}"
+    .Private(of) => { fail(lies_open) }
+    _ => { fail("a table can't hold a `{shape.name}`") }
+  }
+}
+
+fn case_cell(one: ShapeCase, is_plain: bool) -> text {
+  if is_plain { return ".{one.name} => .Words(\"{one.name}\")" }
+  if one.values.len == 0 { return ".{one.name} => .Parts([.Words(\"{one.name}\")])" }
+  var names: [text] = []
+  for it, at in one.values { names.push("v{at}") }
+  return ".{one.name}({names.join(", ")}) => .Parts([.Words(\"{one.name}\"), {names.map(it => "cell({it})").join(", ")}])"
+}
+
+fn valuer(shape: Shape) -> text! {
+  let wrong = "fail(\"isn't a `{shape.name}`\")"
+  return match shape.kind {
+    .Int => "if let .Whole(it) = from \{ return it }\n{wrong}"
+    .Num => "if let .Number(it) = from \{ return it }\n{wrong}"
+    .Text => "if let .Words(it) = from \{ return it }\n{wrong}"
+    .Bool => "if let .Whole(it) = from \{ return it != 0 }\n{wrong}"
+    .Duration => "if let .Whole(it) = from \{ return it * 1ms }\n{wrong}"
+    .Time => "if let .Whole(it) = from \{ return Clock.epoch() + it * 1ms }\n{wrong}"
+    .Date => "let words: text = value(from) else fail\nlet it = words.date() else fail\nreturn it"
+    .New(of) => "let it: {of} = value(from) else fail\n{made(shape, "{shape.name}(it)")}"
+    .Maybe(of) => "if from == .Nothing \{ return nil }\nlet it: {of} = value(from) else fail\nreturn it"
+    .List(of) => "{parts(wrong)}\nvar all: [{of}] = []\nfor it in parts \{\nlet one: {of} = value(it) else fail\nall.push(one)\n}\nreturn all"
+    .Map(key, of) => [
+      parts(wrong)
+      "var all: [{key}: {of}] = [:]"
+      "for at in 0..div(parts.len, 2) \{"
+      "let key: {key} = value(parts[at * 2]) else fail"
+      "let one: {of} = value(parts[at * 2 + 1]) else fail"
+      "all[key] = one"
+      "}"
+      "return all"
+    ].join("\n")
+    .Record(fields) => record_value(shape, fields, wrong)
+    .Enum(cases) => if plain(cases) {
+      "{cases.map(it => "if from == .Words(\"{it.name}\") \{ return .{it.name} }").join("\n")}\n{wrong}"
+    } else {
+      "{parts(wrong)}\nlet name = parts.get(0)\n{cases.map(case_value).join("\n")}\n{wrong}"
+    }
+    .Private(of) => { fail(lies_open) }
+    _ => { fail("a table can't hold a `{shape.name}`") }
+  }
+}
+
+fn parts(wrong: text) -> text { "let parts = parts_of(from) else \{ {wrong} }" }
+fn parts_of(cell: Cell) -> [Cell]? {
+  if let .Parts(all) = cell { return all }
+  return nil
+}
+
+// A record inside of a field finds what an older release wrote by the names.
+fn record_value(shape: Shape, fields: [ShapeField], wrong: text) -> text {
+  var lines = [parts(wrong)]
+  for it, at in fields {
+    let none = if let first = it.otherwise { first } else if is_maybe(shape, it.type) { "nil" } else { "" }
+    if none == "" {
+      lines.push("let c{at} = part_of(parts, \"{it.name}\") else \{ fail(\"has no `{it.name}`\") }")
+      lines.push("let v{at}: {it.type} = value(c{at}) else fail")
+    } else {
+      lines.push("var v{at}: {it.type} = {none}")
+      lines.push("if let it = part_of(parts, \"{it.name}\") \{")
+      lines.push("let one: {it.type} = value(it) else fail")
+      lines.push("v{at} = one")
+      lines.push("}")
+    }
+  }
+  lines.push(made(shape, "{shape.name} \{ {for_each(fields)} }"))
+  return lines.join("\n")
+}
+fn part_of(parts: [Cell], name: text) -> Cell? {
+  for at in 0..div(parts.len, 2) {
+    if parts[at * 2] == .Words(name) { return parts[at * 2 + 1] }
+  }
+  return nil
+}
+
+fn case_value(one: ShapeCase) -> text {
+  var lines = ["if name == .Words(\"{one.name}\") && parts.len == {one.values.len + 1} \{"]
+  var names: [text] = []
+  for it, at in one.values {
+    lines.push("let v{at}: {it.type} = value(parts[{at + 1}]) else fail")
+    names.push("v{at}")
+  }
+  let values = if names.len == 0 { "" } else { "({names.join(", ")})" }
+  lines.push("return .{one.name}{values}")
+  lines.push("}")
+  return lines.join("\n")
+}
+
+let lies_open = "a `private` field would lie open in a table. Keep it in a `saved`"
+
+// An `enum` without values is a word that one can search for.
+fn plain(cases: [ShapeCase]) -> bool { cases.count(it => it.values.len > 0) == 0 }
+
+fn made(shape: Shape, record: text) -> text {
+  if shape.rules[shape.name] == nil { return "return {record}" }
+  return "let all = {record} else fail\nreturn all"
+}
+
+// The file for a type.
+
+/// Writes the file for a record with a `key`.
+pub fn of(shape: Shape) -> text! {
+  let fields = if let .Record(fields) = shape.kind { fields } else { fail("only a record goes into a table") }
+  let key = fields.find(it => it.key) else {
+    fail("`{shape.name}` needs a `key`, by which the table finds a row")
+  }
+  for it in fields {
+    let why = refused(shape, it.type, [])
+    if why != "" { fail("`{it.name}`: {why}") }
+  }
+  let kind = kind_of(shape, key.type)
+  if kind == nil || kind == .Number || is_maybe(shape, key.type) {
+    fail("the key `{key.name}` has to be an `int` or a `text`")
+  }
+  // One can ask for what is a value of its own, and not for what has parts.
+  let plain = fields.filter(it => kind_of(shape, it.type) != nil)
+  let parts = shape.name.split(".")
+  let name = parts[parts.len - 1]
+  let all = "[{fields.map(it => "\"{it.name}\"").join(", ")}]"
+  let ask = "where: [If] = [], by: By = .{case_name(key.name)}, down: bool = false"
+  var lines = [
+    "fn plan() -> Plan \{"
+    "  Plan \{ name: \"{name}\", key: \"{key.name}\", columns: ["
+    fields.map(
+      it => "    Column \{ name: \"{it.name}\", kind: .{kind_name(shape, it.type)}, first: {first(shape, it)} }"
+    )
+      .join("\n")
+    "  ] }"
+    "}"
+    "/// What the rows can be in the order of"
+    "pub enum By \{ {plain.map(it => case_name(it.name)).join(", ")} }"
+    "/// A field with a value, to find rows by"
+    "pub enum One \{ {plain.map(it => "{case_name(it.name)}({it.type})").join(", ")} }"
+    "/// Puts this one there, in place of the one with the same key"
+    "pub fn put(one: {shape.name}) -> Change \{"
+    "  Change \{ plan: plan(), does: .Put([{fields.map(it => "cell(one.{it.name})").join(", ")}]) }"
+    "}"
+    "/// It's fine when there is none"
+    "pub fn remove({key.name}: {key.type}) -> Change \{ Change \{ plan: plan(), does: .Remove(cell({key.name})) } }"
+    "/// Takes out all of them"
+    "pub fn clear() -> Change \{ Change \{ plan: plan(), does: .Clear } }"
+    "pub fn is(one: One) -> If \{ which(one, .Is) }"
+    "pub fn is_not(one: One) -> If \{ which(one, .Not) }"
+    "pub fn over(one: One) -> If \{ which(one, .Over) }"
+    "pub fn under(one: One) -> If \{ which(one, .Under) }"
+    "/// The text has these letters in it. Large and small ones are the same."
+    "pub fn holds(one: One) -> If \{ which(one, .Holds) }"
+    "fn which(one: One, how: How) -> If \{"
+    "  match one \{"
+    plain.map(
+      it => "    .{case_name(it.name)}(value) => If \{ column: \"{it.name}\", how, value: cell(value) }"
+    )
+      .join("\n")
+    "  }"
+    "}"
+    "fn column(by: By) -> text \{"
+    "  match by \{"
+    plain.map(it => "    .{case_name(it.name)} => \"{it.name}\"").join("\n")
+    "  }"
+    "}"
+    "/// The one with this key, or `nil`"
+    "pub fn get({key.name}: {key.type}) -> {shape.name}?! \{"
+    "  let where = [If \{ column: \"{key.name}\", how: .Is, value: cell({key.name}) }]"
+    "  let rows = read(plan(), {all}, where, \"{key.name}\", false, 1) else fail"
+    "  let row = rows.get(0) else \{ return nil }"
+    "  let one = record(row) else fail"
+    "  return one"
+    "}"
+    "/// Those for which all of `where` is true. `most` of them, or all."
+    "pub fn find({ask}, most: int = 0) -> [{shape.name}]! \{"
+    "  let rows = read(plan(), {all}, where, column(by), down, most) else fail"
+    "  var all: [{shape.name}] = []"
+    "  for row in rows \{"
+    "    let one = record(row) else fail"
+    "    all.push(one)"
+    "  }"
+    "  return all"
+    "}"
+    "pub fn count(where: [If] = []) -> int! \{"
+    "  let rows = read(plan(), [], where, \"{key.name}\", false, 0) else fail"
+    "  let many: int = value(rows[0][0]) else fail"
+    "  return many"
+    "}"
+    "/// A list of them that reads only the rows that are seen, and reads again what was written"
+    "pub view List({ask}, empty: text = \"\", row: ({shape.name}) -> view) \{"
+    "  let asked = asking(plan(), where, column(by), down)"
+    "  page(spots_of(asked), empty: empty) \{ spots =>"
+    "    list(spots, width: .fill, height: .fill) \{ spot => ListRow(cells_of(asked, spot), row) }"
+    "  }"
+    "}"
+    "// Before it's read, it has about the height of a row, so that the list doesn't ask for all of them."
+    "view ListRow(cells: [Cell], row: ({shape.name}) -> view) \{"
+    "  if let it = shown(cells) \{ row(it) } else \{ box(height: 56) \{ } }"
+    "}"
+    "fn shown(cells: [Cell]) -> {shape.name}? \{"
+    "  if cells.len == 0 \{ return nil }"
+    "  let one = record(cells) else \{ return nil }"
+    "  return one"
+    "}"
+    "fn record(row: [Cell]) -> {shape.name}! \{"
+  ]
+  for it, at in fields {
+    lines.push("  let v{at}: {it.type} = value(row[{at}]) else err \{ fail(\"`{it.name}` \{err.message}\") }")
+  }
+  let given = for_each(fields)
+  lines.push(made(shape, "{shape.name} \{ {given} }"))
+  lines.push("}")
+  return lines.join("\n")
+}
+
+fn for_each(fields: [ShapeField]) -> text {
+  var all: [text] = []
+  for it, at in fields { all.push("{it.name}: v{at}") }
+  return all.join(", ")
+}
+
+// A new column needs something for the rows that are there. The key is always there.
+fn first(shape: Shape, field: ShapeField) -> text {
+  if let it = field.otherwise { return "cell({it})" }
+  return if is_maybe(shape, field.type) { ".Nothing" } else { "nil" }
+}
+
+fn is_maybe(shape: Shape, type: text) -> bool {
+  return if let .Maybe(of) = shape.types[type] ?? .Other { true } else { false }
+}
+
+fn kind_name(shape: Shape, type: text) -> text {
+  return match kind_of(shape, type) ?? .Parts {
+    .Whole => "Whole"
+    .Number => "Number"
+    .Words => "Words"
+    .Parts => "Parts"
+  }
+}
+
+// `nil` for what has parts.
+fn kind_of(shape: Shape, type: text) -> Kind? {
+  return match shape.types[type] ?? .Other {
+    .Int => .Whole
+    .Bool => .Whole
+    .Duration => .Whole
+    .Time => .Whole
+    .Num => .Number
+    .Text => .Words
+    .Date => .Words
+    .New(of) => kind_of(shape, of)
+    .Maybe(of) => kind_of(shape, of)
+    .Enum(cases) => if plain(cases) { .Words } else { nil }
+    _ => nil
+  }
+}
+
+// Why a table can't hold this type, or "".
+fn refused(shape: Shape, type: text, seen: [text]) -> text {
+  if seen.has(type) { return "" }
+  var now = seen
+  now.push(type)
+  var inside: [text] = []
+  match shape.types[type] ?? .Other {
+    .Private(of) => { return lies_open }
+    .New(of) => { inside = [of] }
+    .Maybe(of) => { inside = [of] }
+    .List(of) => { inside = [of] }
+    .Map(key, of) => { inside = [key, of] }
+    .Record(fields) => { inside = fields.map(it => it.type) }
+    .Enum(cases) => { for one in cases { for it in one.values { inside.push(it.type) } } }
+    .Int => { }
+    .Num => { }
+    .Text => { }
+    .Bool => { }
+    .Duration => { }
+    .Time => { }
+    .Date => { }
+    _ => {
+      let parts = type.split(".")
+      return "a table can't hold a `{parts[parts.len - 1]}`"
+    }
+  }
+  for it in inside {
+    let why = refused(shape, it, now)
+    if why != "" { return why }
+  }
+  return ""
+}
+
+// `taken_by` is `TakenBy` as a case.
+fn case_name(name: text) -> text { name.split("_").map(capital).join("") }
+fn capital(word: text) -> text {
+  let first = word.codes().get(0) ?? 0
+  return if first >= 97 && first <= 122 { "{character(first - 32)}{word.slice(1, word.len)}" } else { word }
+}

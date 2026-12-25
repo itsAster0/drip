@@ -20,7 +20,7 @@ mod live;
 #[path = "../../drip/src/maker.rs"]
 mod maker;
 
-const DOCUMENTS: [(&str, &str); 18] = [
+const DOCUMENTS: [(&str, &str); 20] = [
     ("README.md", include_str!("../../../README.md")),
     ("spec.md", include_str!("../../../docs/spec.md")),
     ("guide.md", include_str!("../../../docs/guide/guide.md")),
@@ -28,6 +28,10 @@ const DOCUMENTS: [(&str, &str); 18] = [
     ("types.md", include_str!("../../../docs/guide/types.md")),
     ("errors.md", include_str!("../../../docs/guide/errors.md")),
     ("sources.md", include_str!("../../../docs/guide/sources.md")),
+    (
+        "connections.md",
+        include_str!("../../../docs/guide/connections.md"),
+    ),
     ("state.md", include_str!("../../../docs/guide/state.md")),
     ("screens.md", include_str!("../../../docs/guide/screens.md")),
     ("looks.md", include_str!("../../../docs/guide/looks.md")),
@@ -39,20 +43,28 @@ const DOCUMENTS: [(&str, &str); 18] = [
     ("forms.md", include_str!("../../../docs/forms.md")),
     ("editing.md", include_str!("../../../docs/editing.md")),
     ("pages.md", include_str!("../../../docs/pages.md")),
+    ("arrive.md", include_str!("../../../docs/arrive.md")),
 ];
-const EXAMPLES: [(&str, &str); 2] = [
+const EXAMPLES: [(&str, &str); 3] = [
     (
         "attendance",
         include_str!("../../../docs/examples/attendance.drip"),
     ),
     ("signin", include_str!("../../../docs/examples/signin.drip")),
+    ("chat", include_str!("../../../docs/examples/chat.drip")),
 ];
 
 const AROUND: &str = include_str!("documents.txt");
 const CLAIMS: &str = include_str!("claims.txt");
 
 /// Stand-ins for the plugins, and for files of the app. The ones in `plugins/` are the real ones.
-const OTHERS: [(&str, &str, bool); 12] = [
+const OTHERS: [(&str, &str, bool); 14] = [
+    (
+        "lines",
+        include_str!("../../../samples/phone/plugins/lines.drip"),
+        true,
+    ),
+    ("json", include_str!("../../../plugins/json.drip"), true),
     ("design", include_str!("../../../plugins/design.drip"), true),
     ("edit", include_str!("../../../plugins/edit.drip"), true),
     ("form", include_str!("../../../plugins/form.drip"), true),
@@ -65,6 +77,18 @@ const OTHERS: [(&str, &str, bool); 12] = [
     ("bus", include_str!("plugins/bus.drip"), false),
     ("vtop", include_str!("plugins/vtop.drip"), false),
     ("vtop_pages", include_str!("plugins/vtop_pages.drip"), false),
+];
+
+/// `outbox` needs the real plugin for jobs, so whoever uses it gets both.
+const FOR_OUTBOX: [(&str, &str); 2] = [
+    (
+        "background",
+        include_str!("../../../samples/phone/plugins/background.drip"),
+    ),
+    (
+        "outbox",
+        include_str!("../../../samples/phone/plugins/outbox.drip"),
+    ),
 ];
 
 const LIMITS: Limits = Limits {
@@ -179,6 +203,10 @@ fn sources<'t>(name: &'t str, code: &'t str) -> Vec<Source<'t>> {
             .strip_suffix(" plugin")
             .map_or((name, false), |name| (name, true));
         sources.push(Source { name, text, plugin });
+    }
+    if code.lines().any(|line| line == "use outbox") {
+        let plugin = true;
+        sources.extend(FOR_OUTBOX.map(|(name, text)| Source { name, text, plugin }));
     }
     for (name, text, plugin) in OTHERS {
         if !sources.iter().any(|source| source.name == name) {

@@ -1,0 +1,81 @@
+// An outing that must not be sent twice, for a server that can't tell a repeat. `docs/arrive.md` has the reasons.
+use http
+needs Http("school.example.com")
+
+type Outing { place: text, day: text }
+
+enum Step {
+  Draft
+  Sending
+  Confirmed
+  Rejected(why: text)
+  /// It may be there or not. Only the server or the user can say.
+  Unknown
+}
+
+saved outing = Outing { place: "", day: "" }
+saved step: Step = .Draft
+
+/// Only a tap calls it, and nothing calls it again.
+single fn send() {
+  if step == .Sending || step == .Unknown || step == .Confirmed { return }
+  // This is written down before the call goes out, because it's the first pause.
+  step = .Sending
+  let answer = Http.post("/outings", form: ["place": outing.place, "day": outing.day]) else err {
+    // Of these three, surely nothing was sent.
+    step = if err == .Offline || err == .Denied || err == .Full { .Draft } else { .Unknown }
+    return
+  }
+  step = if answer.status == 200 { .Confirmed }
+    else if answer.status == 422 { .Rejected(answer.body) }
+    else { .Unknown }
+}
+
+/// Asks what the server has. When it isn't there, that is no proof, so the step stays and the user decides.
+single fn look() {
+  let answer = Http.get("/outings") else { return }
+  if step == .Unknown && answer.status == 200 && answer.body.split("\n").has("{outing.place}, {outing.day}") {
+    step = .Confirmed
+  }
+}
+
+/// The user has looked, and says that it didn't arrive.
+fn not_there() { if step == .Unknown { step = .Draft } }
+
+/// The app ended while it was sent.
+fn after_a_start() { if step == .Sending { step = .Unknown } }
+
+fn main() {
+  after_a_start()
+  look()
+}
+
+test "a reply that gets lost is never answered with a second try" {
+  answer(Http.post, fail(.TimedOut))
+  outing = Outing { place: "Museum", day: "Friday" }
+  send()
+  check(step == .Unknown)
+  send()
+  check(calls(Http.post) == 1)
+  // An empty list is no proof.
+  answer(Http.get, http.Page { body: "", status: 200 })
+  look()
+  check(step == .Unknown)
+  answer(Http.get, http.Page { body: "Museum, Friday", status: 200 })
+  look()
+  check(step == .Confirmed)
+}
+
+test "without a signal nothing was sent, so it's a draft again" {
+  answer(Http.post, fail(.Offline))
+  send()
+  check(step == .Draft)
+}
+
+test "after the app ended in the middle, the server is asked" {
+  step = .Sending
+  after_a_start()
+  check(step == .Unknown)
+  send()
+  check(calls(Http.post) == 0)
+}

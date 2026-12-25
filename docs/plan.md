@@ -204,8 +204,9 @@ only, and a new theme runs no script.
 
 ## 8. Speed
 
-- [ ] The improvements from the [design](design.md#from-source-to-instructions), one at a time
-- [ ] Work on columns and 256 numbers at a time
+- [x] The improvements from the [design](design.md#from-source-to-instructions), one at a time. Three of them [would gain less than 10%](speed.md#what-isnt-built-and-why)
+- [x] Work on columns and [256 numbers at a time](speed.md#many-rows-at-a-time). Sorting takes at most 1.3 times as long as compiled Rust, sums and counts 1.6 to
+      1.7 times, two conditions 3 times and the largest number 4.8 times
 - [x] [Keeping the answers](views.md#answers-that-a-view-keeps) of pure work in a view: a new name for a course doesn't add up all classes again
 - [x] [The profiler](design.md#the-profiler): time for each line of a script, and for a tap which views were drawn again, layout time and
       memory made
@@ -300,7 +301,7 @@ What is decided in [open.md](open.md) for after version 1, in this order:
 - [x] [Layouts](open.md#layouts), with `column`, `row`, `stack` and `grid` written as plugins in a test
 - [ ] [Shaders](later.md#shaders), and the rest of the [kernels](open.md#kernels) when a screen needs it
 - [x] Other stores behind `saved`, with [tests that every store has to pass](saved.md#another-store)
-- [ ] `Table` as a plugin
+- [x] [`Table` as a plugin](tables.md)
 - [x] `derive`, for [names that a plugin adds](open.md#names-that-a-plugin-adds) to a file: links, forms and sample data
 - [x] [Warnings from plugins](open.md#warnings-from-plugins)
 
@@ -350,6 +351,6 @@ are in [drip-code](../crates/drip-code/src/lib.rs).
 - [x] Random programs from source with the new functions for text
 
 What waits:
-- **Changing a list inside a record or a list in place.** It needs an instruction that takes a field, and marks that are set when
-  reading instead of storing. `undo` keeps old values, so this comes with [state](#6-state-and-events).
+- **Changing a list inside a record or a list in place.** Not now: `drip check` warns about a loop that needs it. [The rule and the
+  numbers](later.md#changing-a-list-in-place) are in the backlog.
 - **Calling a function by its number.** Asking which one it is works. First measure what it costs.

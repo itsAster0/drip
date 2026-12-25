@@ -10,6 +10,10 @@ use drip_engine::saved::{Folders, Saved, ToyVault};
 use drip_vm::{Limits, Vm};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// What the next number by chance comes from.
+static CHANCE: AtomicU64 = AtomicU64::new(0x0123_4567_89ab_cdef);
 
 const LIMITS: Limits = Limits {
     steps: 10_000_000,
@@ -31,12 +35,38 @@ impl Outside for Said {
     }
 }
 
+/// Real plugins that some of the tests use. Only the ones that a file names get into its module.
+const PLUGINS: [(&str, &str); 3] = [
+    (
+        "background",
+        include_str!("../../../../samples/phone/plugins/background.drip"),
+    ),
+    (
+        "http",
+        include_str!("../../../../samples/phone/plugins/http.drip"),
+    ),
+    (
+        "outbox",
+        include_str!("../../../../samples/phone/plugins/outbox.drip"),
+    ),
+];
+
 /// The module, and the start of each function without inputs.
 pub fn module(text: &str) -> (Checked, HashMap<String, String>) {
-    let net = "pub effect Net { get(path: text) -> text }";
+    let net = "pub effect Net { get(path: text) -> text }
+pub type Wire { }
+pub effect Wires {
+  open<T>(path: text, run: (Wire) -> T!) -> T!
+  next(wire: Wire) -> [text]!
+}";
     let source = |name, text, plugin| Source { name, text, plugin };
-    let checked = check(&[source("main", text, false), source("net", net, true)]);
-    let files = [("main", text), ("net", net)];
+    let mut files = vec![("main", text), ("net", net)];
+    let used = |name: &str| text.lines().any(|it| it.strip_prefix("use ") == Some(name));
+    files.extend(PLUGINS.iter().filter(|it| used(it.0)));
+    let sources = files
+        .iter()
+        .map(|&(name, text)| source(name, text, name != "main"));
+    let checked = check(&sources.collect::<Vec<_>>());
     let shown: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
     let app = checked.app.unwrap_or_else(|| panic!("{shown}"));
     let named = |name: &str| {
@@ -70,6 +100,12 @@ pub struct App {
     /// How many events couldn't be saved.
     pub not_saved: usize,
     pub gave: Option<Vec<Value>>,
+    /// The `id` and the `text` of each form that was sent.
+    pub posted: Vec<(String, String)>,
+    /// The moments of the jobs, as they were planned.
+    pub planned: Vec<Option<i64>>,
+    /// The calls of `wait(0ms)`.
+    waits: Vec<u64>,
 }
 
 impl App {
@@ -85,6 +121,9 @@ impl App {
             cancelled: 0,
             not_saved: 0,
             gave: None,
+            posted: vec![],
+            planned: vec![],
+            waits: vec![],
         };
         app.heard(said);
         app.moves(0);
@@ -113,9 +152,48 @@ impl App {
                         self.asked.push((call, path.clone()));
                         self.count += 1;
                     }
-                    (name, _) => panic!("{name}"),
+                    (name, [Value::Text(path)]) if name.starts_with("net.Wires.open") => {
+                        self.asked.push((call, format!("open {path}")));
+                        self.count += 1;
+                    }
+                    ("net.Wires.next", [Value::Int(wire)]) => {
+                        self.asked.push((call, format!("next {wire}")));
+                    }
+                    (name, [Value::Text(path), Value::Map(form), _])
+                        if name.starts_with("http.Http.post") =>
+                    {
+                        let named = |name: &str| {
+                            let name = Value::Text(name.into());
+                            match form.iter().find(|it| it.0 == name) {
+                                Some((_, Value::Text(text))) => text.clone(),
+                                other => panic!("{other:?}"),
+                            }
+                        };
+                        let what = format!("post {path} {}", named("text"));
+                        self.asked.push((call, what));
+                        self.posted.push((named("id"), named("text")));
+                    }
+                    ("Clock.now", []) => {
+                        let now = Value::Int(self.now);
+                        self.does(|live, out| live.answer(out, call, vec![now]));
+                    }
+                    ("Random.int", &[Value::Int(from), Value::Int(to)]) => {
+                        // Another one each time, also after a new start of the app.
+                        let next = CHANCE.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
+                        let number = from + ((next >> 20) as i64) % (to - from + 1);
+                        self.does(|live, out| live.answer(out, call, vec![Value::Int(number)]));
+                    }
+                    ("wait", [Value::Int(0)]) => self.waits.push(call),
+                    (name, inputs) => panic!("{name} {inputs:?}"),
+                },
+                Out::Tell { effect, inputs } => match (self.live.vm.text(effect), &*inputs) {
+                    ("tell background.Jobs.plan", &[_, Value::Bool(some), Value::Int(at)]) => {
+                        self.planned.push(some.then_some(at));
+                    }
+                    (name, inputs) => panic!("{name} {inputs:?}"),
                 },
                 Out::Cancel { call } => {
+                    self.waits.retain(|it| *it != call);
                     self.asked.retain(|it| it.0 != call);
                     self.cancelled += 1;
                 }
@@ -138,6 +216,13 @@ impl App {
         }
         self.now = to;
         self.does(|live, out| live.tick(out, to));
+    }
+
+    /// Every `wait(0ms)` is over.
+    pub fn goes_on(&mut self) {
+        for call in std::mem::take(&mut self.waits) {
+            self.does(|live, out| live.answer(out, call, vec![]));
+        }
     }
 
     pub fn call(&mut self, name: &str) {
@@ -180,15 +265,66 @@ impl App {
         self.does(|live, out| live.answer(out, call, vec![Value::Text(body.into())]));
     }
 
+    /// The answer to a call that can fail, and that went well.
+    pub fn answers_with(&mut self, path: &str, value: Value) {
+        let at = self.asked.iter().position(|it| it.1 == path);
+        let (call, _) = self
+            .asked
+            .remove(at.unwrap_or_else(|| panic!("nobody asked for {path}")));
+        self.does(|live, out| live.answer(out, call, went_well(Some(value))));
+    }
+
     /// An answer that comes for a call from before, also for one that was cancelled.
     pub fn answers_late(&mut self, call: u64, body: &str) {
         self.does(|live, out| live.answer(out, call, vec![Value::Text(body.into())]));
+    }
+
+    /// The server takes the connection with this path. Gives its number.
+    pub fn connects(&mut self, path: &str) -> u64 {
+        let path = format!("open {path}");
+        let at = self.asked.iter().position(|it| it.1 == path);
+        let (call, _) = self
+            .asked
+            .remove(at.unwrap_or_else(|| panic!("nobody wants {path}")));
+        self.does(|live, out| live.answer(out, call, went_well(None)));
+        call
+    }
+
+    /// The call that waits for the next message of this connection.
+    pub fn next_of(&self, wire: u64) -> Option<u64> {
+        let next = format!("next {wire}");
+        self.asked.iter().find(|it| it.1 == next).map(|it| it.0)
+    }
+
+    /// The server sends these, or breaks the connection when there are none.
+    pub fn sends(&mut self, wire: u64, messages: &[&str]) {
+        let call = self.next_of(wire).expect("it waits for a message");
+        self.asked.retain(|it| it.0 != call);
+        self.sends_late(call, messages);
+    }
+
+    /// The same for a call from before.
+    pub fn sends_late(&mut self, call: u64, messages: &[&str]) {
+        let all = messages.iter().map(|it| Value::Text((*it).into()));
+        let mut results = went_well(Some(Value::List(all.collect())));
+        if messages.is_empty() {
+            // `.TimedOut`
+            (results[0], results[1]) = (Value::Bool(true), Value::Int(1));
+        }
+        self.does(|live, out| live.answer(out, call, results));
     }
 
     /// The scope of the inputs that were opened last.
     pub fn last_place(&self) -> u64 {
         self.live.scopes().last().unwrap().0
     }
+}
+
+/// The results of a `T!`: whether it failed, why, and the value.
+fn went_well(value: Option<Value>) -> Vec<Value> {
+    let why = [Value::Int(0), Value::Nil, Value::Text(String::new())];
+    let all = std::iter::once(Value::Bool(false)).chain(why);
+    all.chain(value).collect()
 }
 
 /// The folder of each place

@@ -2371,7 +2371,7 @@ fn lending_and_taking_copy_nothing() {
         run(&after_reading(Op::Lend), &count, 0).unwrap(),
         "[1 2 3 3]"
     );
-    assert_eq!(run(&after_reading(Op::Move), &count, 2), Err(Bug::Time));
+    assert_eq!(run(&after_reading(Op::Move), &count, 2), Err(Bug::Copies));
     assert_eq!(
         run(&after_reading(Op::Move), &count, 3).unwrap(),
         "[1 2 3 3]"
@@ -2386,7 +2386,7 @@ fn lending_and_taking_copy_nothing() {
         ]
     };
     assert_eq!(run(&through(Op::Take), &change, 0).unwrap(), "[1 2 3 9 9]");
-    assert_eq!(run(&through(Op::Move), &change, 2), Err(Bug::Time));
+    assert_eq!(run(&through(Op::Move), &change, 2), Err(Bug::Copies));
     assert_eq!(run(&through(Op::Move), &change, 3).unwrap(), "[1 2 3 9 9]");
 }
 
@@ -2864,6 +2864,44 @@ fn putting_into_lists() {
     assert_eq!(run(&empty).unwrap(), "[3]");
 }
 
+/// Loops over so many rows that they run many at a time: one that fills a list, and one over it that leaves some rows out.
+#[test]
+fn loops_over_many_rows() {
+    let [list, item, place, sum, number, end, last] = [0, 1, 2, 3, 4, 5, 6];
+    for (count, gives) in [(5, 0), (30, 390 + 29), (300, 44_805 + 299)] {
+        let code = [
+            i(Op::NewL, list, 0, 0, 0),
+            i(Op::Int, number, 0, 0, 0),
+            i(Op::Int, end, 0, 0, count),
+            i(Op::Push, list, number, 0, 0),
+            i(Op::Loop, number, end, 0, 3),
+            i(Op::Int, place, 0, 0, -1),
+            i(Op::Int, sum, 0, 0, 0),
+            i(Op::Int, last, 0, 0, 0),
+            i(Op::Jump, 0, 0, 0, 12),
+            i(Op::JumpLtIK, item, 0, 10, 12),
+            i(Op::AddI, sum, sum, item, 0),
+            i(Op::Move, last, item, 0, 0),
+            i(Op::Each, item, list, place, 9),
+            i(Op::AddI, sum, sum, last, 0),
+            i(Op::Ret, sum, 0, 0, 0),
+        ];
+        let funcs = vec![func(
+            0,
+            Some(INT),
+            &[INTS, INT, INT, INT, INT, INT, INT],
+            &code,
+        )];
+        let vm = plain_vm(funcs.clone(), LIMITS);
+        let is = |op: Do| vm.world.versions[0].code.iter().any(|it| it.op == op);
+        assert!(is(Do::EachMany) && is(Do::LoopMany));
+        let module = checked(module(funcs));
+        for &way in ways() {
+            assert_eq!(run_way(&module, LIMITS, way), Ok(gives.to_string()));
+        }
+    }
+}
+
 /// Next to a sort that keeps equal ones, of whole numbers and of texts. Decimals are in the model's tests, and the kinds of keys in
 /// `heap/order.rs`.
 #[test]
@@ -3042,4 +3080,49 @@ fn an_insert_while_cleanup_reads_a_list() {
         assert_eq!(vm.show(list, TEXTS), format!("[{right}]"), "{work}");
         vm.heap.count();
     }
+}
+
+/// A shared list is copied for each push, and then there may be no memory to make the copy longer. Cleanup frees that copy, and the same
+/// push would fail again and again, without a step that counts. In Miri it would take many minutes, and it uses memory as other tests do.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_copy_that_cannot_grow_ends_the_run() {
+    let (say, hear) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let [list, held, number, end] = [0, 1, 2, 3];
+        let code = [
+            i(Op::NewL, list, 0, 0, 0),
+            i(Op::Int, number, 0, 0, 0),
+            i(Op::Int, end, 0, 0, 50_000),
+            i(Op::Push, list, number, 0, 0),
+            i(Op::Move, held, list, 0, 0),
+            i(Op::Loop, number, end, 0, 3),
+            i(Op::Ret, held, 0, 0, 0),
+        ];
+        let funcs = vec![func(0, Some(INTS), &[INTS, INTS, INT, INT], &code)];
+        let module = checked(module(funcs));
+        for bytes in (20_000..60_000).step_by(500) {
+            for event in [1 << 10, 1 << 14] {
+                let limits = Limits {
+                    bytes,
+                    event,
+                    ..LIMITS
+                };
+                let end = Vm::new(module.clone(), limits).run(0, &[]).map(|_| ());
+                say.send((bytes, event, end.unwrap_err().bug)).unwrap();
+            }
+        }
+    });
+    let mut last = None;
+    loop {
+        match hear.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok((bytes, event, bug)) => {
+                assert_eq!(bug, Bug::Memory, "{bytes} bytes, {event} for an event");
+                last = Some((bytes, event));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(_) => panic!("it doesn't end after {last:?}"),
+        }
+    }
+    assert!(last.is_some());
 }

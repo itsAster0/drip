@@ -484,7 +484,33 @@ source all: [Item] = next()
 fn next() -> [Item]! { [Item { id: sent }] }
 fn ask() { all.refresh() }
 on all.changed { sent += 1  all.refresh() }";
-    for (more, asks) in [(by_itself, ""), (source, "ask()")] {
+    // Two sources of which each fetches the other one again.
+    let two = "\
+type Item { key id: int }
+source ones: [Item] = next()
+source others: [Item] = next()
+fn next() -> [Item]! {
+  sent += 1
+  return [Item { id: sent }]
+}
+fn ask() { ones.refresh() }
+on ones.changed { others.refresh() }
+on others.changed { ones.refresh() }";
+    // The same with a value between them.
+    let between = "\
+type Item { key id: int }
+source ones: [Item] = next()
+state turn = 0
+fn next() -> [Item]! { [Item { id: sent }] }
+fn ask() { ones.refresh() }
+on ones.changed { turn += 1  sent += 1 }
+on change(turn) { Sync.note(turn) }";
+    for (more, asks) in [
+        (by_itself, ""),
+        (source, "ask()"),
+        (two, "ask()"),
+        (between, "ask()"),
+    ] {
         let sync = format!(
             r#"
 pub effect Sync {{ note(n: int) }}
