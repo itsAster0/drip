@@ -154,6 +154,18 @@ zed::register_extension!(Drip);
 
 Then **zed: install dev extension** takes the folder.
 
+## GitHub
+
+GitHub doesn't know Drip. [A small script](../editors/github/drip.user.js) for the browser gives `.drip` files their colours there:
+
+1. Install [Tampermonkey](https://www.tampermonkey.net) or Violentmonkey in the browser. In Chrome, Tampermonkey also needs "Allow User Scripts" in its details on the page of extensions.
+2. Open <https://raw.githubusercontent.com/itsAster0/drip/main/editors/github/drip.user.js>, and say yes to **Install**.
+
+- It works by itself on files, blame, commits, pull requests, gists and code marked with `drip` in a text.
+- It reads the grammar for VS Code from this repository, at most once a day. So a new word gets its colour without a new script.
+- The colours are GitHub's own, light and dark. Nothing in the page is changed: the browser only paints the letters.
+- It needs Chrome or Edge 105, Safari 17.2 or Firefox 140.
+
 ## The colours
 
 There are two small grammars, because no single one works in all four: [one for VS Code](../editors/vscode/syntaxes/drip.tmLanguage.json) and
@@ -174,7 +186,8 @@ There are two small grammars, because no single one works in all four: [one for 
 | Neovim | Version 0.13 without a screen: mistakes and colours as above |
 | Helix | Version 25.07 without a screen: `hx --health drip` finds the server, the grammar and the colours |
 | Zed | Only that the Rust code compiles. Not yet in Zed itself |
-| The grammar for three of them | [check.sh](../editors/check.sh) reads every file of Drip in this repository without a mistake, and also runs `test.js` |
+| GitHub | Chrome without a window and signed out: a file in light and dark, blame, a commit, code in a text, and going from page to page. On every line of Drip here it gives the colours that VS Code's own reader gives. Not yet inside Tampermonkey, nor on a pull request or a gist |
+| The grammar for three of them | [check.sh](../editors/check.sh) reads every file of Drip in this repository without a mistake, and also runs `test.js` and the [test](../editors/github/test.js) of the script for GitHub |
 
 ## For agents
 
