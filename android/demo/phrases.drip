@@ -3,6 +3,7 @@
 state said = "nothing yet"
 state items = ["Milk", "Bread"]
 state found = "ea"
+state late = false
 
 behavior Swipe(name: text, away: () -> nil) {
   let drag = drag(.Sideways)
@@ -34,6 +35,20 @@ screen Home() {
         text(item)
       }
     }
+    // Both change while a finger is on them.
+    paragraph {
+      text(if late { "Now " } else { "Not yet, but in a while, " })
+      link(if late { "go" } else { "read about it" }) { said = "went" }
+    }
+    paragraph {
+      text(if late { "10 seconds " } else { "9 seconds " })
+      link("Stop") { said = "stopped" }
+    }
+    button("Change") {
+      wait(700ms)
+      late = true
+    }
+    button("Back") { late = false }
   }
 }
 

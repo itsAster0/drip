@@ -93,6 +93,7 @@ internal class Screen(
         each(root)
         events.close()
         movers.seen = false
+        pictures.close()
         closed = true
     }
 
