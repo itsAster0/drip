@@ -93,8 +93,10 @@ impl Place {
 
     fn forbids(self, act: Act) -> bool {
         match (self, act) {
-            (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait | Act::Undo) => false,
-            (Place::Worker, act) => matches!(act, Act::Pause | Act::Read | Act::Tell | Act::Scope),
+            (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait) => false,
+            // The event is on another thread, so `else undo` has nothing here that it could end.
+            (Place::Worker, _) => true,
+            (_, Act::Undo) => false,
             (_, Act::Scope) => false,
             (Place::OnChange, act) => act == Act::Change,
             (Place::Let | Place::Turn | Place::Rule, Act::Read) => true,
@@ -133,6 +135,9 @@ impl Place {
             (Place::Word, _) => "do it in the block that the word gets",
             (Place::Worker, Act::Pause) => {
                 "do what waits before or after calling the worker, and pass the value in"
+            }
+            (Place::Worker, Act::Undo) => {
+                "give the error back with `else fail`, and use `else undo` where the worker is called"
             }
             (Place::Worker, _) => {
                 "pass the values it needs as inputs, and return the result to change state in the caller"
@@ -1081,6 +1086,7 @@ impl Checker<'_> {
                 (Act::Change, None) => "is state that changes here",
                 (Act::Scope, _) => "changes a scope or screen",
                 (Act::Tell, _) => "tells a plugin something",
+                (Act::Undo, _) => "ends the whole event",
                 _ if to.is_some() => "uses state",
                 _ => "is state",
             };
@@ -1132,7 +1138,11 @@ impl Checker<'_> {
                     format!("`{}` was made for it", self.files[file].name)
                 }
                 (Act::Pause, _) if step.span == self.decls[id].span => {
-                    format!("`{name}` is a `single fn`, so whoever calls it waits for its run")
+                    let kind = match self.nodes[id] {
+                        Node::Fn(it) if it.kind == FnKind::Worker => "worker",
+                        _ => "single",
+                    };
+                    format!("`{name}` is a `{kind} fn`, so whoever calls it waits for its run")
                 }
                 (Act::Pause | Act::Wait, true) => {
                     format!("`{name}` pauses here, at `{}`", step.name)
