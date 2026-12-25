@@ -145,19 +145,11 @@ impl Vm {
     /// The name of a state, or of the record that a field belongs to, such as `stops.query` or `stops.Stop`.
     pub fn cell_name(&self, cell: drip_code::border::Cell) -> Option<String> {
         use drip_code::border::Cell;
-        let version = self.world.versions.last()?;
         match cell {
-            Cell::State { value, .. } => {
-                let mut states = version.states.iter().zip(&version.module.states);
-                let has =
-                    |first: u32, count: u8| (first..first + u32::from(count)).contains(&value);
-                let state = states.find(|(it, _)| has(it.first, it.count))?;
-                Some(state.1.name.clone())
-            }
+            Cell::State { value, .. } => Some(self.state_of(value)?.0.name.clone()),
+            // Its fields come after the name.
             Cell::Field { column, .. } => {
-                let record = *self.heap.record_of.get(column as usize)?;
-                // Its fields come after the name.
-                let name = self.names.record(record).split(" {").next();
+                let name = self.field_of(column).0.split(" {").next();
                 name.map(str::to_owned)
             }
         }

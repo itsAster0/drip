@@ -13,6 +13,7 @@ mod maker;
 mod native;
 mod needs;
 mod release;
+mod replay;
 mod run;
 mod seen;
 mod texts;
@@ -35,6 +36,8 @@ drip profile <file> [test]                 Says what each step of a test takes, 
 drip build <file> <module>                 Makes the module of an app, to try it on a phone
 drip native <file> <folder>                Writes the types and interfaces for the native code of an app's plugins
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
+drip replay <file> <app.drip> [step]       Goes through what a user did, from the text that `Replay` wrote down on a phone, and says from where this app
+                                           does something else. With a step it shows the screen after it. With --test it writes all of it as a test
 drip bug <file of lines> <report>          Shows the line of a bug on a phone
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
 drip lsp                                   Answers an editor over standard input and output
@@ -63,6 +66,7 @@ fn main() -> ExitCode {
         "check" => &["--json", "--texts"],
         "at" | "docs" => &["--json"],
         "release" => &["--try"],
+        "replay" => &["--test"],
         _ => &[],
     };
     let (flags, rest): (Vec<&String>, Vec<&String>) =
@@ -97,6 +101,11 @@ fn main() -> ExitCode {
         ("build", [file, to]) => Some(run::build(file, to)),
         ("native", [file, to]) => Some(native::write(file, to)),
         ("texts", [file, languages @ ..]) => Some(texts::texts(file, languages)),
+        ("replay", [file, app]) => Some(replay::replay(file, app, None, has("--test"))),
+        ("replay", [file, app, step]) => match step.parse() {
+            Ok(step) => Some(replay::replay(file, app, Some(step), has("--test"))),
+            Err(_) => None,
+        },
         ("bug", [file, report]) => Some(run::bug(file, report)),
         ("test", [_, ..]) => Some(run::test(&rest)),
         _ => None,

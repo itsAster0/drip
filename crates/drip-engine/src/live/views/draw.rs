@@ -6,6 +6,7 @@ use super::*;
 use crate::layout::{Along, Area, Changes, Content, Event, Look, Measure, Mistake, Placed};
 use crate::values;
 use drip_code::border::{Engine, Kept, Rest as Left, Row};
+use drip_code::needs::without_marks;
 use drip_code::views::{Draws, Hears, Told, named};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -1516,7 +1517,8 @@ impl<I: Interpreter + Draws> Live<I> {
                     let new = Function {
                         number,
                         held,
-                        start: self.vm.name(start),
+                        start: self.vm.name(without_marks(start)),
+                        told: self.vm.name(start),
                         task,
                     };
                     match functions.get_mut(which) {

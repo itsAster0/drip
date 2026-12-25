@@ -457,6 +457,7 @@ impl<'t> Types<'t> {
                 Type::Private(_) => return true,
                 Type::List(of) | Type::Maybe(of) => left.push((*of).clone()),
                 Type::Map(key, of) => left.extend([(*key).clone(), (*of).clone()]),
+                Type::OrError(of, kind) => left.extend([(*of).clone(), Type::named(kind, &[])]),
                 Type::Named(id, of) => {
                     if !seen.contains(&id) {
                         seen.push(id);
@@ -479,6 +480,102 @@ impl<'t> Types<'t> {
             }
         }
         false
+    }
+
+    /// Which slots of a value hold something private, for a recording of what a user did: see docs/replay.md. Whether there is a value at all
+    /// is no secret. `ty` still says what is private. `inside` are the enums that this is a part of.
+    fn hides(&mut self, ty: &Type, inside: &mut Vec<Id>) -> Vec<bool> {
+        let app = self.app;
+        let any = |all: Vec<bool>| all.contains(&true);
+        match ty {
+            Type::Private(of) => {
+                let mut all = vec![true; self.count(of)];
+                if all.len() > 1 && matches!(self.core(of), Type::Maybe(_)) {
+                    all[0] = false;
+                }
+                all
+            }
+            Type::Maybe(of) => {
+                let mut all = self.hides(of, inside);
+                if self.count(ty) > all.len() {
+                    all.insert(0, false);
+                }
+                all
+            }
+            Type::OrError(of, kind) => {
+                let error = self.hides(&Type::named(*kind, &[]), inside);
+                let value = self.hides(of, inside);
+                [vec![false], error, value].concat()
+            }
+            Type::List(of) => vec![any(self.hides(of, inside))],
+            Type::Map(key, of) => {
+                let key = any(self.hides(key, inside));
+                vec![key || any(self.hides(of, inside))]
+            }
+            Type::Named(id, of) => match &app.decls[*id].kind {
+                DeclKind::New(core) => self.hides(&core.fill(*id, of), inside),
+                // Its own name says the rest. What is filled in isn't in that name, because a `Box<private text>` runs as a `Box<text>`.
+                DeclKind::Record { .. } => vec![of.iter().any(|ty| self.holds_private(ty))],
+                DeclKind::Enum { cases: own, .. } => {
+                    let count = self.count(ty);
+                    let stored = of.iter().map(|ty| self.stored(ty)).collect();
+                    let cases = self.cases(*id, &stored);
+                    if cases.record.is_some() || inside.contains(id) {
+                        return vec![self.holds_private(ty); count];
+                    }
+                    inside.push(*id);
+                    let mut all = vec![false; count];
+                    for (case, values) in own.iter().zip(&cases.values) {
+                        for ((_, ty), (_, places)) in case.values.iter().zip(values) {
+                            let hides = self.hides(&ty.fill(*id, of), inside);
+                            for (&at, hides) in places.iter().zip(hides) {
+                                all[usize::from(at)] |= hides;
+                            }
+                        }
+                    }
+                    inside.pop();
+                    all
+                }
+                _ => vec![false; self.count(ty)],
+            },
+            _ => vec![false; self.count(ty)],
+        }
+    }
+
+    fn count(&mut self, ty: &Type) -> usize {
+        let ty = self.stored(ty);
+        self.slots(&ty).len()
+    }
+
+    /// What comes after the name of whatever gives this, as in [`drip_code::needs::hidden`]. Nothing when nothing in it is private.
+    pub fn marks(&mut self, ty: &Type) -> String {
+        if !self.holds_private(ty) {
+            return String::new();
+        }
+        let mut hides = self.hides(ty, &mut vec![]).into_iter();
+        let stored = self.stored(ty);
+        let mut all = vec![];
+        for part in self.parts(&stored) {
+            let own: Vec<bool> = hides.by_ref().take(part.slots.len()).collect();
+            match part.record {
+                Some(_) => all.push(own.contains(&true)),
+                None => all.extend(own),
+            }
+        }
+        drip_code::needs::marks(&all)
+    }
+
+    /// The same for the inputs of a function, which are one value each.
+    pub fn input_marks(&mut self, ty: &Type) -> String {
+        let Type::Fn(inputs, _) = ty else {
+            return String::new();
+        };
+        if !inputs.iter().any(|ty| self.holds_private(ty)) {
+            return String::new();
+        }
+        let hides = |ty| self.hides(ty, &mut vec![]).contains(&true);
+        let all: Vec<bool> = inputs.iter().map(hides).collect();
+        drip_code::needs::marks(&all)
     }
 
     /// A type with everything in it that an old value depends on: also the cases of each `enum`. A record is only named, because
@@ -779,8 +876,16 @@ impl<'t> Types<'t> {
             self.keys.push(key);
         }
         self.names = vec![String::new(); self.records.len()];
-        for ((id, of), &record) in &self.named {
-            let name = self.name_of(*id, of);
+        let named: Vec<(Key, u16)> = self.named.iter().map(|it| (it.0.clone(), *it.1)).collect();
+        for ((id, of), record) in named {
+            let mut name = self.name_of(id, &of);
+            if let DeclKind::Record { fields, .. } = &self.app.decls[id].kind {
+                let types: Vec<Type> = fields.iter().map(|it| it.ty.fill(id, &of)).collect();
+                if types.iter().any(|ty| self.holds_private(ty)) {
+                    let all = types.iter().flat_map(|ty| self.hides(ty, &mut vec![]));
+                    name += &drip_code::needs::marks(&all.collect::<Vec<_>>());
+                }
+            }
             if let Some(own) = self.names.get_mut(usize::from(record)) {
                 *own = name;
             }

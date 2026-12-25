@@ -862,7 +862,7 @@ account.balance = left                   // warning: worked out before the pause
   supported engine lacks the feature. `if has maps.map { }` does the same for a view of a plugin that shows a
   [native one](native.md#native-views).
 - The language brings only `App`, `Clock` and `Random`, `Permission` and `Reason` for [what the user has to allow](design.md#asking-the-user), and
-  `Log` and `Bugs` for [what the developer wants to hear](native.md#the-log-and-bugs). `Http`, `Camera` and the rest come from [plugins](#plugins).
+  `Log`, `Bugs` and [`Replay`](replay.md) for [what the developer wants to hear](native.md#the-log-and-bugs). `Http`, `Camera` and the rest come from [plugins](#plugins).
 
 ## Plugins
 
@@ -992,6 +992,7 @@ fn line(mark: Mark) -> text { table.row(mark).join(" | ") }
 - With `<A, B>` the function gets two shapes.
 - **What was made is checked like code by hand:** its types, private values, what it `needs` and whether it may pause. It sees what the plugin's file sees, and the type,
   also one without `pub`. It can call `row` for the types inside, also for its own.
+- It may ask the addresses that the plugin's file `needs`, and no others.
 - The result is private when something in an input can be, such as a field, and in a function for any type always. Only a result with the same `T` in it, such as `-> T` or
   `-> Draft<T>`, isn't: there the fields say it themselves.
 - `cells` has no effects and no state, and a limit on steps and memory. So the same source always gives the same app. `fail` says at the call why a type doesn't fit.
@@ -1088,6 +1089,7 @@ type Login { user: text, password: private text }
 - **What is made from a private value is private too:** a text, a list, a map or the answer of a comparison. So a form with
   a password in it is private as a whole.
 - A record isn't private because one field is. Only that field is.
+- **`type Token = new private text` makes every `Token` private**, wherever it stands, and what `.raw` gives too. So a field or an input is only `token: Token`.
 - `-> private text!` gives a private text or an error. The error isn't private, so its message may not say the text.
 - It can go to the screen and to an effect that asks for a private value, such as the form of `Http.post`. It can't go
   to `log`, a `span` name or a plain `T`.

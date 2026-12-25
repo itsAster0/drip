@@ -6,7 +6,7 @@ later breaks no code.
 
 | Feature | Example | Waits for |
 |---|---|---|
-| Tools: replaying events, looking into the network, screens and themes | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | The language standing still for a while |
+| Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | The language standing still for a while |
 | Calls that have to arrive | `saved fn save_note(id: CourseId, note: text) -> nil!` | A decision about waiting calls whose inputs change in an update |
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
 | Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
@@ -34,7 +34,7 @@ later breaks no code.
 The owner wants these after steps 5 to 10 and 12 of the [plan](plan.md), before a real screen of an app. What helps most apps comes first, and what
 needs something else comes after it:
 
-1. **Tools:** the [language server](editor.md), which is there, and replaying events. They help with everything that is written after them.
+1. **Tools:** the [language server](editor.md) and [replaying what a user did](replay.md). Both are there, and help with everything that is written after them.
 2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
 3. **Calls that have to arrive, workers, and sources that stay connected.**
 
@@ -47,9 +47,9 @@ The owner took these three out of the backlog on 25 December 2026. They come aft
 
 | | What | Begins with |
 |---|---|---|
-| 1 | [Updates from a script](#updates-from-a-script), with a weight and a note for each release | The answers to what is open there. Phone, signed list, tools and script exist, so it adds to all four |
+| 1 | [Updates from a script](#updates-from-a-script), with a weight and a note for each release | A design. What was open is decided there. Phone, signed list, tools and script exist, so it adds to all four |
 | 2 | [Compiled modules](#compiled-modules) | The trial, which decides whether the rest is built |
-| 3 | [Build targets](#targets) | A second thing to choose. With Android alone there is none |
+| 3 | [Build targets](#targets) | The processors of Android phones: arm64, arm32 and x86. The name of iOS is kept free |
 
 ### Compiled modules
 
@@ -91,6 +91,11 @@ Today native code [looks for updates](release.md#the-download) by itself, and th
 - **Look now**, for a button "Check for updates", and hear what came of it: nothing new, one that is ready, or why it failed.
 - **Start the ready one now**, for a bar "Restart to update". `saved` values stay, `state` begins anew. Never by itself while the user does something.
 - **Set it up** in one place of the app: how early to look, how often, and whether a ready release starts when the user leaves the app.
+- **Follow the download**: how much of it is there, for a bar or a loading screen.
+
+**The app draws all of it** (decided by the owner on 25 December 2026). Drip has no dialog, bar or loading screen of its own for updates. It gives a script the
+state of the update, its weight and its note, and the app makes from them what fits: a line "Tap to update", a full screen with its own animation, or nothing.
+While the new release starts, no script runs. So the last picture of the old one stays on the screen until the new one has drawn its first.
 
 **A weight for each release** (also the owner's idea). Whoever makes the release says how much it matters, and the app decides what it does with that:
 
@@ -98,13 +103,16 @@ Today native code [looks for updates](release.md#the-download) by itself, and th
 |---|---|
 | Usual | Nothing. The next start shows it, as today |
 | Important | Show the bar "Restart to update" |
-| Urgent, such as a hole in the safety | Start it as soon as the user is not in the middle of something, or say that the app needs it |
+| Urgent, such as a hole in the safety | Show a full screen that says the app needs the update, with a button |
+
+**No weight restarts the app by itself** (decided by the owner on 25 December 2026), not even an urgent one. The weight only tells the script. The app asks, the user
+taps, or the next start brings it.
 
 It belongs into the signed list, so that a server in the middle can't change it. A release that was skipped still counts: a phone that goes from 3 to 6
 takes the highest weight of 4, 5 and 6. An urgent release that doesn't work is undone like any other.
 
-**A short note for each release**, such as "Fixes sign-in", for the app to show next to the button. It's signed like the weight. To decide: how long it may
-be, how it comes in the user's language, and whether a phone that skipped releases gets all their notes or only the newest.
+**A short note for each release**, such as "Fixes sign-in", for the app to show next to the button. It's signed like the weight. It has at
+most 300 letters, may be there once for each language of the app, and falls back to the app's first language. A phone that skipped releases shows the newest note only.
 
 Whoever makes the release sets both, and a script reads them from the release that is ready. The script that reads them is the one already on the phone. So an
 app needs that code before the first release where it matters, and an older one takes the update at the next start, as today.
@@ -125,6 +133,23 @@ them stays as it is, and nothing before them waits for them or gets another shap
 
 - **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
 - **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
+
+### Ideas to pick from
+
+Written down on 25 December 2026. Nothing here is designed or decided, and the names are only examples.
+
+| | Idea | What it would do |
+|---|---|---|
+| 1 | **Search for bad timing**, `drip sim` | Runs an app in many random orders: slow answers, answers in another order, fast taps, back, restarts, a clock that jumps, an update in the middle. The app says what always has to be true. A failure is made as small as possible, with a number that brings it back and a file for [`drip replay`](replay.md) |
+| 2 | **The last minutes before a bug** | A small buffer on the phone that always has the newest events and answers, without what is `private`. A user who agrees sends it with a report. [Replays](replay.md) keep the beginning of a start today, because one from the middle would need the state too |
+| 3 | **Checks of the screen**, `drip check --ui` | Draws each screen light and dark, with letters of 200%, from right to left, on a narrow phone and on a wide one. Finds text that is cut or covered, weak contrast, small places to tap, missing names for a screen reader and translations that are too long. Also says what moved since the last time |
+| 4 | **`private` with a destination** | `private(for: SchoolHttp)` may only go to that plugin and the hosts it's allowed to reach. The compiler refuses the rest, so it costs nothing on the phone |
+| 5 | **Small apps from others inside an app** | Runs code that nobody trusts with few effects, its own `scope`, its own room for `saved`, and limits for steps and memory. Also themes that a user can install, which are only data |
+| 6 | **Work without a network, and sync**, as plugins | Changes wait on the phone and are sent once, also after a restart. Types that merge changes from two phones, and sync between phones that are near each other. On top of `saved`, `Table` and `derive` |
+| 7 | **Smaller updates** | Modules named by what is in them, updates that hold only the bytes that differ, and screens that are rarely used and come signed when they're needed |
+| 8 | **A map of the app**, `drip graph` | Finds screens that nobody can reach, ways without an end, links that go around a `scope`, and steps of an `enum` that can't happen. Draws the screens, scopes and sources |
+| 9 | **Code from a server's description** | A plugin with `made by` reads OpenAPI, GraphQL or SQL and writes the records, errors, `json` and sources. `derive Fake` fills an app with made-up data, to show or test it without an account |
+| 10 | **Proofs for an app's own rules** | A tool on the developer's computer shows that a plain function never divides by zero, stays inside its limits and keeps its rules, or gives an example where it doesn't |
 
 ## Rules for these
 
@@ -388,11 +413,20 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 
 ### Targets
 
-- **`app.drip` lists what the app is for**, and `drip build` builds all of them. `--target web` builds only one.
+- **For now a target is a processor of an Android phone** (the owner's list of 25 December 2026):
+
+  | Target | For | Today |
+  |---|---|---|
+  | `android-arm64` | Nearly every phone | Built |
+  | `android-arm32` | Old and cheap phones | New. Pointers have 32 bits there, so every `unsafe` and every size has to be tried on such a machine first |
+  | `android-x86` | Emulators and Chromebooks, with 64 bits | Built |
+  | `ios` | Later. The name is kept, and `--target ios` says that it can't be built yet | - |
+
+- **Modules don't know the processor.** One release over the air fits all three, and only the engine and native plugins are built for each.
+- **`app.drip` lists what the app is for**, and `drip build` builds all of them. `--target android-arm64` builds only one.
 - **`needs` and `has` are checked for every target in that list**, from the same [list of what a build can do](release.md) that already
   tells two Android builds apart. So `screen Scanner() needs Camera.scan` needs an `else` when one target has no camera.
 - **The modules stay the same for all targets.** Each target gets its own signed release, because "Made for" names the builds, and what is the same is stored once.
-- Nothing has to be kept free for this now.
 
 ## A release manager
 
