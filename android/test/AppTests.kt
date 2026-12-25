@@ -1143,6 +1143,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         val expected = listOf(
             "ImageView \"Your photo\"",
             "Button \"Get the sheet\" clickable",
+            "Button \"Check for updates\" clickable",
             "TextView \"Compilers\"",
             "TextView \"9 / 10\"",
             "Button \"Share\" clickable",

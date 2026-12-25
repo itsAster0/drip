@@ -368,9 +368,11 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
     },
 
     "enter submits one line and breaks several" to {
-        // Explicit `done` on field 1 so the IME submits instead of jumping to field 2 below it.
-        show { field(1, 500, enter = 2).field(2, 800, lines = 0).focus(1) }
+        show { field(1, 500).field(2, 800, lines = 0).focus(1) }
         heard("focus 1 1")
+        // Wait for the keyboard to finish opening so keys sent mid-open aren't dropped or split across down/up.
+        until("the keyboard") { keyboardOpen() }
+        settle()
         type("a")
         heard("typed 1 1 a")
         key(KeyEvent.KEYCODE_ENTER)
