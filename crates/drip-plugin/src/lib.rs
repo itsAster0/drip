@@ -370,7 +370,10 @@ mod tests {
         assert_eq!(closes.try_iter().collect::<Vec<_>>(), ["tries"]);
         assert!(!app.cancelled(1));
         let all: Vec<Told> = hears.try_iter().collect();
-        assert!(all.iter().any(|t| matches!(t, Told::Answer { call: 1, .. })));
+        assert!(
+            all.iter()
+                .any(|t| matches!(t, Told::Answer { call: 1, .. }))
+        );
 
         // `starts` panicking before answering must also run its `on_cancel` cleanup.
         let c2 = closed.clone();
@@ -387,7 +390,10 @@ mod tests {
             panic!("boom 3");
         });
         let all: Vec<Told> = hears.try_iter().collect();
-        assert!(all.iter().any(|t| matches!(t, Told::Answer { call: 3, .. })));
+        assert!(
+            all.iter()
+                .any(|t| matches!(t, Told::Answer { call: 3, .. }))
+        );
         assert!(!format!("{all:?}").contains("5678"));
 
         // Immediate `on_cancel` on an already-cancelled call must catch panics.

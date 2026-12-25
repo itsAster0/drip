@@ -62,8 +62,10 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
     need(module.types.len() <= most, "too many types").map_err(refused(0, module.types.len()))?;
     need(module.records.len() <= most, "too many records")
         .map_err(refused(0, module.records.len()))?;
-    need(module.scopes.len() <= most, "too many scopes").map_err(refused(0, module.scopes.len()))?;
-    need(module.shapes.len() <= most, "too many shapes").map_err(refused(0, module.shapes.len()))?;
+    need(module.scopes.len() <= most, "too many scopes")
+        .map_err(refused(0, module.scopes.len()))?;
+    need(module.shapes.len() <= most, "too many shapes")
+        .map_err(refused(0, module.shapes.len()))?;
     for at in 0..module.types.len() {
         type_entry(&module, at).map_err(refused(0, at))?;
     }

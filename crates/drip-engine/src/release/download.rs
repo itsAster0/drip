@@ -271,7 +271,10 @@ mod tests {
         let (mut download, want) = Download::new(&releases);
         let long = vec![0; want.most as usize + 1];
         assert!(download.piece(&mut releases, 0, &long).is_err());
-        assert!(download.list.is_empty(), "oversized list piece must not allocate or buffer");
+        assert!(
+            download.list.is_empty(),
+            "oversized list piece must not allocate or buffer"
+        );
     }
 
     #[test]

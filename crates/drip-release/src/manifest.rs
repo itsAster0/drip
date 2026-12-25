@@ -363,7 +363,11 @@ mod tests {
             set(&["android.permission.CAMERA", "android.permission.INTERNET"])
         );
         let bad = "<manifest xmlns:android='http://schemas.android.com/apk/res/android' package='a'><uses-permission android:name='p' android:maxSdkVersion='x'/></manifest>";
-        assert!(Manifest::read(bad.as_bytes()).unwrap_err().contains("version"));
+        assert!(
+            Manifest::read(bad.as_bytes())
+                .unwrap_err()
+                .contains("version")
+        );
         let unnamed = "<manifest xmlns:android='http://schemas.android.com/apk/res/android' package='a'><uses-permission android:maxSdkVersion='28'/></manifest>";
         assert!(Manifest::read(unnamed.as_bytes()).is_err());
     }
