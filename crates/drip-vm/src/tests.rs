@@ -3100,6 +3100,371 @@ fn an_insert_while_cleanup_reads_a_list() {
     }
 }
 
+/// On 32-bit targets a script's 64-bit index must never wrap modulo 2^32 and hit item 0.
+#[test]
+fn indices_past_32_bits_do_not_wrap() {
+    const PAIRS: u16 = 18;
+    let mut m = module(vec![
+        // 0: GetL(list, idx) -> int
+        func(
+            2,
+            Some(INT),
+            &[INTS, INT, INT],
+            &[i(Op::GetL, 2, 0, 1, 0), i(Op::Ret, 2, 0, 0, 0)],
+        ),
+        // 1: TryL(list, idx) -> int (returns 99 when missing)
+        func(
+            2,
+            Some(INT),
+            &[INTS, INT, INT],
+            &[
+                i(Op::TryL, 2, 0, 1, 2),
+                i(Op::Ret, 2, 0, 0, 0),
+                i(Op::Int, 2, 0, 0, 99),
+                i(Op::Ret, 2, 0, 0, 0),
+            ],
+        ),
+        // 2: SetL(list, idx, 7) -> list
+        func(
+            2,
+            Some(INTS),
+            &[INTS, INT, INT],
+            &[
+                i(Op::Int, 2, 0, 0, 7),
+                i(Op::SetL, 0, 1, 2, 0),
+                i(Op::Ret, 0, 0, 0, 0),
+            ],
+        ),
+        // 3: Insert(list, idx, 7) -> list
+        func(
+            2,
+            Some(INTS),
+            &[INTS, INT, INT],
+            &[
+                i(Op::Int, 2, 0, 0, 7),
+                i(Op::Insert, 0, 1, 2, 0),
+                i(Op::Ret, 0, 0, 0, 0),
+            ],
+        ),
+        // 4: RemoveL(list, idx) -> list
+        func(
+            2,
+            Some(INTS),
+            &[INTS, INT],
+            &[i(Op::RemoveL, 0, 1, 0, 0), i(Op::Ret, 0, 0, 0, 0)],
+        ),
+        // 5: KeyM(map, idx) -> text
+        func(
+            2,
+            Some(TEXT),
+            &[COUNTS, INT, TEXT],
+            &[i(Op::KeyM, 2, 0, 1, 0), i(Op::Ret, 2, 0, 0, 0)],
+        ),
+        // 6: GetLF(pairs, idx) -> int
+        func(
+            2,
+            Some(INT),
+            &[PAIRS, INT, INT],
+            &[i(Op::GetLF, 2, 0, 1, 0), i(Op::Ret, 2, 0, 0, 0)],
+        ),
+        // 7: Each starting at `idx` (loops while next item exists, returns count)
+        func(
+            2,
+            Some(INT),
+            &[INTS, INT, INT, INT],
+            &[
+                i(Op::Jump, 0, 0, 0, 2),
+                i(Op::AddIK, 3, 3, 0, 1),
+                i(Op::Each, 2, 0, 1, 1),
+                i(Op::Ret, 3, 0, 0, 0),
+            ],
+        ),
+        // 8: EachF (fused Each + GetF) starting at `idx`, returns sum of field 0
+        func(
+            2,
+            Some(INT),
+            &[PAIRS, INT, PAIR, INT, INT],
+            &[
+                i(Op::Jump, 0, 0, 0, 3),
+                i(Op::GetF, 3, 2, 0, 0),
+                i(Op::AddI, 4, 4, 3, 0),
+                i(Op::Each, 2, 0, 1, 1),
+                i(Op::Ret, 4, 0, 0, 0),
+            ],
+        ),
+        // 9: CutT(text, from, to) -> text
+        func(
+            3,
+            Some(TEXT),
+            &[TEXT, INT, INT, TEXT],
+            &[i(Op::CutT, 3, 0, 1, 0), i(Op::Ret, 3, 0, 0, 0)],
+        ),
+        // 10: builds [42], ["k": 42], [Pair { 42, 0.0 }]
+        Func {
+            inputs: 0,
+            lent: vec![],
+            results: vec![INTS, COUNTS, PAIRS],
+            regs: vec![INT, NUM, TEXT, PAIR, INTS, COUNTS, PAIRS],
+            code: vec![
+                i(Op::Int, 0, 0, 0, 42),
+                i(Op::Text, 2, 0, 0, 3),
+                i(Op::New, 3, 0, 0, 0),
+                i(Op::Push, 4, 0, 0, 0),
+                i(Op::SetM, 5, 2, 0, 0),
+                i(Op::Push, 6, 3, 0, 0),
+                i(Op::Ret, 4, 0, 0, 0),
+            ],
+            pauses: false,
+            sets: true,
+            inside: false,
+        },
+    ]);
+    m.types.push(Type::List(PAIR));
+    let mut vm = Vm::new(checked(m), LIMITS);
+    let fixtures = vm.run(10, &[]).unwrap();
+    let (s_list, s_map, s_pairs) = (vm.add_slot(INTS), vm.add_slot(COUNTS), vm.add_slot(PAIRS));
+    vm.set_slot(s_list, fixtures[0]).unwrap();
+    vm.set_slot(s_map, fixtures[1]).unwrap();
+    vm.set_slot(s_pairs, fixtures[2]).unwrap();
+    let text = vm.world.versions[0].texts[0];
+
+    let bad = [1i64 << 32, (1i64 << 32) + 1, -1, i64::MAX, i64::MIN];
+    for idx in bad {
+        let u = idx.cast_unsigned();
+        for f in [0, 2, 3, 4] {
+            let list = vm.slot(s_list);
+            assert_eq!(
+                vm.run(f, &[list, u]).unwrap_err().bug,
+                Bug::Range,
+                "{f} {idx}"
+            );
+        }
+        let list = vm.slot(s_list);
+        assert_eq!(vm.run(1, &[list, u]).unwrap()[0], 99, "TryL {idx}");
+        let map = vm.slot(s_map);
+        assert_eq!(
+            vm.run(5, &[map, u]).unwrap_err().bug,
+            Bug::Range,
+            "KeyM {idx}"
+        );
+        let pairs = vm.slot(s_pairs);
+        assert_eq!(
+            vm.run(6, &[pairs, u]).unwrap_err().bug,
+            Bug::Range,
+            "GetLF {idx}"
+        );
+        assert_eq!(
+            vm.run(9, &[text, u, u]).unwrap_err().bug,
+            Bug::Range,
+            "CutT {idx}"
+        );
+        assert_eq!(
+            vm.run(9, &[text, 0, u]).unwrap_err().bug,
+            Bug::Range,
+            "CutT 0..{idx}"
+        );
+    }
+    // Each / EachF add 1 to `c`: starting at 2^32 - 1 produces 2^32, which must end the loop, not read item 0.
+    for start in [(1i64 << 32) - 1, 1i64 << 32, -2, i64::MIN] {
+        let u = start.cast_unsigned();
+        let list = vm.slot(s_list);
+        assert_eq!(vm.run(7, &[list, u]).unwrap()[0], 0, "Each {start}");
+        let pairs = vm.slot(s_pairs);
+        assert_eq!(vm.run(8, &[pairs, u]).unwrap()[0], 0, "EachF {start}");
+    }
+}
+
+/// The same for a loop that takes many rows at a time: where it starts in its list, and the places that its body reads.
+#[test]
+fn many_rows_do_not_wrap() {
+    let [list, from, item, sum] = [0, 1, 2, 3];
+    let each = [
+        i(Op::Jump, 0, 0, 0, 2),
+        i(Op::AddI, sum, sum, item, 0),
+        i(Op::Each, item, list, from, 1),
+        i(Op::Ret, sum, 0, 0, 0),
+    ];
+    // The first round goes one by one, so only a later one may read too far.
+    let [number, end, at] = [4, 5, 6];
+    let reads = [
+        i(Op::Int, end, 0, 0, 64),
+        i(Op::MulI, at, number, from, 0),
+        i(Op::GetL, item, list, at, 0),
+        i(Op::AddI, sum, sum, item, 0),
+        i(Op::Loop, number, end, 0, 1),
+        i(Op::Ret, sum, 0, 0, 0),
+    ];
+    let fills = [
+        i(Op::Int, 2, 0, 0, 64),
+        i(Op::Push, 0, 1, 0, 0),
+        i(Op::Loop, 1, 2, 0, 1),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    let module = module(vec![
+        func(2, Some(INT), &[INTS, INT, INT, INT], &each),
+        func(2, Some(INT), &[INTS, INT, INT, INT, INT, INT, INT], &reads),
+        func(0, Some(INTS), &[INTS, INT, INT], &fills),
+    ]);
+    for least in [None, Some(1)] {
+        // A new one each time, because a loop also decides by how the last ones went whether it takes many.
+        let run = |func, from: i64| {
+            let mut vm = Vm::new(checked(module.clone()), LIMITS);
+            let is = |op: Do| vm.world.versions[0].code.iter().any(|it| it.op == op);
+            assert!(is(Do::EachMany) && is(Do::LoopMany));
+            let slot = vm.add_slot(INTS);
+            let filled = vm.run(2, &[]).unwrap()[0];
+            vm.set_slot(slot, filled).unwrap();
+            vm.many_from(least);
+            // What the loop that filled the list left there.
+            vm.heap.wait = 0;
+            let ran = vm.run(func, &[vm.slot(slot), from.cast_unsigned()]);
+            ran.map(|it| it[0]).map_err(|it| it.bug)
+        };
+        // An `Each` begins with the place after this one.
+        assert_eq!((run(0, -1), run(1, 1)), (Ok(2016), Ok(2016)));
+        assert_eq!(run(0, i64::MAX), Err(Bug::Overflow));
+        for far in [1 << 32, 1 << 40] {
+            assert_eq!(run(0, far - 1), Ok(0), "{far}");
+            assert_eq!(run(1, far), Err(Bug::Range), "{far}");
+        }
+    }
+}
+
+/// `num` operations (`%`, `floor`, `NumT`, `ReadN`, `ToNum`, `ScaleN`, `MulAddN`) and conversions near 2^63 must give the
+/// exact same bits and text on 32-bit and 64-bit targets.
+#[test]
+fn num_operations_match_across_word_sizes() {
+    let m = module(vec![
+        // 0: RemN(a, b) -> num
+        func(
+            2,
+            Some(NUM),
+            &[NUM, NUM, NUM],
+            &[i(Op::RemN, 2, 0, 1, 0), i(Op::Ret, 2, 0, 0, 0)],
+        ),
+        // 1: Floor(a) -> int
+        func(
+            1,
+            Some(INT),
+            &[NUM, INT],
+            &[i(Op::Floor, 1, 0, 0, 0), i(Op::Ret, 1, 0, 0, 0)],
+        ),
+        // 2: NumT(a) -> text
+        func(
+            1,
+            Some(TEXT),
+            &[NUM, TEXT],
+            &[i(Op::NumT, 1, 0, 0, 0), i(Op::Ret, 1, 0, 0, 0)],
+        ),
+        // 3: ToNum(a) -> num
+        func(
+            1,
+            Some(NUM),
+            &[INT, NUM],
+            &[i(Op::ToNum, 1, 0, 0, 0), i(Op::Ret, 1, 0, 0, 0)],
+        ),
+        // 4: ScaleN(i, n) -> num
+        func(
+            2,
+            Some(NUM),
+            &[INT, NUM, NUM],
+            &[i(Op::ScaleN, 2, 0, 1, 0), i(Op::Ret, 2, 0, 0, 0)],
+        ),
+        // 5: MulAddN(a, b, c) -> num
+        func(
+            3,
+            Some(NUM),
+            &[NUM, NUM, NUM],
+            &[i(Op::MulAddN, 0, 1, 2, 0), i(Op::Ret, 0, 0, 0, 0)],
+        ),
+        // 6: ReadN(NumT(a)) -> num
+        func(
+            1,
+            Some(NUM),
+            &[NUM, TEXT, NUM],
+            &[
+                i(Op::NumT, 1, 0, 0, 0),
+                i(Op::ReadN, 2, 1, 0, 0),
+                i(Op::Ret, 2, 0, 0, 0),
+            ],
+        ),
+    ]);
+    let mut vm = Vm::new(checked(m), LIMITS);
+    for (a, b, want) in [
+        (-7.5_f64, 2.0_f64, 0.5_f64),
+        (7.5, -2.0, -0.5),
+        (-4.0, 2.0, 0.0),
+        (4.0, -2.0, -0.0),
+        (1e20, 3.0, 1.0),
+    ] {
+        let got = vm.run(0, &[a.to_bits(), b.to_bits()]).unwrap()[0];
+        assert_eq!(got, want.to_bits(), "RemN({a}, {b})");
+    }
+    // Conversions near ±2^63: -2^63 and next-down from +2^63 succeed; +2^63, next-down from -2^63, inf and NaN overflow.
+    let min_f = i64::MIN as f64; // exactly -2^63
+    let max_ok = f64::from_bits(0x43df_ffff_ffff_ffff); // 2^63 - 1024, largest f64 < 2^63
+    let max_over = 9_223_372_036_854_775_808.0_f64; // +2^63
+    let min_over = f64::from_bits(min_f.to_bits() + 1); // -2^63 - 2048
+    for (x, want) in [
+        (min_f, Ok(i64::MIN)),
+        (max_ok, Ok(max_ok as i64)),
+        (-0.5, Ok(-1)),
+        (0.5, Ok(0)),
+        (max_over, Err(Bug::Overflow)),
+        (min_over, Err(Bug::Overflow)),
+        (f64::INFINITY, Err(Bug::Overflow)),
+        (f64::NEG_INFINITY, Err(Bug::Overflow)),
+        (f64::NAN, Err(Bug::Overflow)),
+    ] {
+        let got = vm
+            .run(1, &[x.to_bits()])
+            .map(|r| r[0].cast_signed())
+            .map_err(|f| f.bug);
+        assert_eq!(got, want, "Floor({x:?})");
+    }
+    for (x, want) in [
+        (0.0_f64, "0"),
+        (-0.0, "-0"),
+        (0.1, "0.1"),
+        (max_over, "9223372036854776000"),
+        (min_f, "-9223372036854776000"),
+        (
+            f64::from_bits(1),
+            "0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005",
+        ),
+    ] {
+        let got = vm.run(2, &[x.to_bits()]).unwrap()[0];
+        assert_eq!(vm.heap.str(got), want, "NumT({x:?})");
+        let back = vm.run(6, &[x.to_bits()]).unwrap()[0];
+        assert_eq!(back, x.to_bits(), "ReadN(NumT({x:?}))");
+    }
+    for (n, want) in [
+        (i64::MIN, min_f.to_bits()),
+        (i64::MAX, max_over.to_bits()),
+        ((1i64 << 53) + 1, 9_007_199_254_740_992.0_f64.to_bits()),
+        ((1i64 << 53) + 3, 9_007_199_254_740_996.0_f64.to_bits()),
+    ] {
+        assert_eq!(
+            vm.run(3, &[n.cast_unsigned()]).unwrap()[0],
+            want,
+            "ToNum({n})"
+        );
+    }
+    assert_eq!(
+        vm.run(4, &[(i64::MAX).cast_unsigned(), 0.5_f64.to_bits()])
+            .unwrap()[0],
+        4_611_686_018_427_387_904.0_f64.to_bits()
+    );
+    assert_eq!(
+        vm.run(
+            5,
+            &[1.5_f64.to_bits(), 2.5_f64.to_bits(), (-0.25_f64).to_bits()]
+        )
+        .unwrap()[0],
+        3.5_f64.to_bits()
+    );
+}
+
 /// A shared list is copied for each push, and then there may be no memory to make the copy longer. Cleanup frees that copy, and the same
 /// push would fail again and again, without a step that counts. In Miri it would take many minutes, and it uses memory as other tests do.
 #[test]

@@ -6,6 +6,7 @@ use crate::many::Many;
 use crate::task::{Task, Wait};
 use crate::{Place, Slot};
 use drip_code::border::{Cell, Engine};
+use drip_code::fits;
 use drip_code::{Checked, State, Type};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -38,7 +39,10 @@ pub fn way_back(at: usize, size: usize) -> u64 {
 }
 
 pub fn caller(way_back: u64) -> (usize, usize) {
-    (way_back as u32 as usize, (way_back >> 32) as usize)
+    (
+        fits!(way_back & u64::from(u32::MAX), usize),
+        fits!(way_back >> 32, usize),
+    )
 }
 
 /// Where a state is, for the instructions that name it.
@@ -351,7 +355,7 @@ impl World {
                     found(field, old);
                 }
             });
-            engine.rows(&mut |row| found(Kind::Row(row.record as u16), row.row.into()));
+            engine.rows(&mut |row| found(Kind::Row(fits!(row.record, u16)), row.row.into()));
         }
     }
 }

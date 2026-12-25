@@ -4,6 +4,7 @@
 //! ones in the order in which they were, and it only compares numbers that are next to each other in memory.
 
 use super::*;
+use crate::place;
 
 /// Whole numbers, those below zero first.
 pub fn of_int(value: u64) -> u64 {
@@ -51,20 +52,21 @@ fn places(numbers: impl ExactSizeIterator<Item = u64> + Clone, put: impl FnMut(u
 
 impl Heap {
     /// How many steps that takes.
-    pub fn steps_to_sort(&self, list: u64, texts: bool) -> usize {
-        let items = &self.lists[list as usize].items;
-        let turns = items.len().checked_ilog2().unwrap_or(0) as usize;
-        let bytes = match texts {
-            true => items.iter().map(|&it| self.texts[it as usize].len()).sum(),
+    pub fn steps_to_sort(&self, list: u64, texts: bool) -> u64 {
+        let items = &self.lists[place(list)].items;
+        let turns = u64::from(items.len().checked_ilog2().unwrap_or(0));
+        // One long text can be in the list many times, and then all of them together have more bytes than fit in 32 bits.
+        let bytes: u64 = match texts {
+            true => (items.iter().map(|&it| self.texts[place(it)].len() as u64)).sum(),
             false => 0,
         };
-        items.len() * turns / 64 + bytes * turns / 512
+        items.len() as u64 * turns / 64 + bytes * turns / 512
     }
 
     #[inline(never)]
     pub fn sort(&mut self, list: u64, number: fn(u64) -> u64, ty: u16) -> Result<u64, Bug> {
         self.new_order(list, ty, |heap, put| {
-            let items = heap.lists[list as usize].items.iter();
+            let items = heap.lists[place(list)].items.iter();
             places(items.map(|&it| number(it)), put);
         })
     }
@@ -72,8 +74,8 @@ impl Heap {
     #[inline(never)]
     pub fn sort_texts(&mut self, list: u64, ty: u16) -> Result<u64, Bug> {
         self.new_order(list, ty, |heap, put| {
-            let items = &heap.lists[list as usize].items;
-            let text = |at: u64| &heap.texts[items[at as usize] as usize][..];
+            let items = &heap.lists[place(list)].items;
+            let text = |at: u64| &heap.texts[place(items[place(at)])][..];
             let mut all: Vec<(u64, u64)> = (0..items.len() as u64)
                 .map(|at| (of_text(text(at)), at))
                 .collect();
@@ -93,7 +95,7 @@ impl Heap {
         ty: u16,
         order: impl FnOnce(&Heap, &mut dyn FnMut(u64)),
     ) -> Result<u64, Bug> {
-        let count = self.lists[list as usize].items.len();
+        let count = self.lists[place(list)].items.len();
         if count == 0 {
             return Ok(0);
         }

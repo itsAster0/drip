@@ -2,7 +2,9 @@
 
 use crate::Vm;
 use crate::heap::{Heap, SOME_ZERO};
+use crate::place;
 use drip_code::border::{Kept, Row, Value};
+use drip_code::fits;
 use drip_code::{Bug, Type};
 use std::collections::{HashMap, HashSet};
 
@@ -65,7 +67,7 @@ impl Vm {
                 let value = self
                     .heap
                     .unlimited(|heap| heap.store_field(column, value))?;
-                self.heap.columns[column][row as usize] = value;
+                self.heap.columns[column][place(row)] = value;
             }
         }
         let values = from.values.iter().zip(types);
@@ -183,7 +185,8 @@ impl Vm {
         values.iter_mut().for_each(|value| found.number(value));
         let mut rows = Vec::new();
         while let Some(&row) = found.all.get(rows.len()) {
-            let mut fields = self.look(self.heap.fields(row.record as u16, row.row as usize))?;
+            let mut fields =
+                self.look(self.heap.fields(fits!(row.record, u16), row.row as usize))?;
             fields.iter_mut().for_each(|value| found.number(value));
             rows.push(fields);
         }
@@ -203,7 +206,7 @@ impl Rows {
     fn number(&mut self, value: &mut Value) {
         match value {
             Value::Row(row) => {
-                let next = self.all.len() as u32;
+                let next = fits!(self.all.len(), u32);
                 let at = *self.at.entry(*row).or_insert(next);
                 if at == next {
                     self.all.push(*row);
@@ -232,25 +235,25 @@ impl Heap {
         if depth > Value::DEEPEST {
             return Err(Bug::Depth);
         }
-        let at = value as usize;
+        let at = || place(value);
         let mut take = |items: usize| {
             *left = left.checked_sub(items as u64).ok_or(Bug::Time)?;
             Ok(())
         };
         match self.types[usize::from(ty)] {
             Type::Int | Type::Num | Type::Bool | Type::Scope(_) | Type::Func(_) => {}
-            Type::Text => take(self.texts[at].len() / 8)?,
+            Type::Text => take(self.texts[at()].len() / 8)?,
             Type::Opt(_) if value == 0 => {}
             Type::Opt(inner) => self.measure(some(value), inner, records, depth, left)?,
             Type::List(item) => {
-                let items = &self.lists[at].items;
+                let items = &self.lists[at()].items;
                 take(items.len())?;
                 for &value in items {
                     self.measure(value, item, records, depth + 1, left)?;
                 }
             }
             Type::Map(key, item) => {
-                let map = &self.maps[at];
+                let map = &self.maps[at()];
                 take(map.keys.len())?;
                 for (&k, &v) in map.keys.iter().zip(&map.values) {
                     self.measure(k, key, records, depth + 1, left)?;
@@ -260,7 +263,7 @@ impl Heap {
             Type::Record(_) if value == 0 || records == Records::Stay => {}
             Type::Record(record) => {
                 take(1)?;
-                for (value, ty) in self.fields(record, at) {
+                for (value, ty) in self.fields(record, at()) {
                     self.measure(value, ty, records, depth + 1, left)?;
                 }
             }
@@ -269,20 +272,21 @@ impl Heap {
     }
 
     /// How many bytes the copy of a value that went through `measure` has outside, besides its own `Value`.
-    pub(crate) fn size_outside(&self, value: u64, ty: u16) -> usize {
-        let at = value as usize;
-        let size = |value, ty| size_of::<Value>() + self.size_outside(value, ty);
+    /// What is shared inside counts each time, so it can be more than fits in 32 bits.
+    pub(crate) fn size_outside(&self, value: u64, ty: u16) -> u64 {
+        let at = || place(value);
+        let size = |value, ty| size_of::<Value>() as u64 + self.size_outside(value, ty);
         match self.types[usize::from(ty)] {
-            Type::Text => self.texts[at].len(),
+            Type::Text => self.texts[at()].len() as u64,
             Type::Opt(_) | Type::Record(_) if value == 0 => 0,
             Type::Opt(inner) => self.size_outside(some(value), inner),
-            Type::List(item) => (self.lists[at].items.iter().map(|&it| size(it, item))).sum(),
+            Type::List(item) => (self.lists[at()].items.iter().map(|&it| size(it, item))).sum(),
             Type::Map(key, item) => {
-                let map = &self.maps[at];
+                let map = &self.maps[at()];
                 let both = map.keys.iter().zip(&map.values);
                 both.map(|(&k, &v)| size(k, key) + size(v, item)).sum()
             }
-            Type::Record(record) => (self.fields(record, at).map(|(it, ty)| size(it, ty))).sum(),
+            Type::Record(record) => (self.fields(record, at()).map(|(it, ty)| size(it, ty))).sum(),
             // Of a function only counts outside that there is one.
             Type::Int | Type::Num | Type::Bool | Type::Scope(_) | Type::Func(_) => 0,
         }
@@ -300,7 +304,7 @@ impl Heap {
 
     /// A value that went through `measure`.
     pub(crate) fn value(&self, value: u64, ty: u16, records: Records) -> Value {
-        let at = value as usize;
+        let at = || place(value);
         match self.types[usize::from(ty)] {
             Type::Int => Value::Int(value.cast_signed()),
             Type::Num => Value::Num(f64::from_bits(value)),
@@ -310,11 +314,11 @@ impl Heap {
             Type::Opt(_) if value == 0 => Value::Nil,
             Type::Opt(inner) => self.value(some(value), inner, records),
             Type::List(item) => {
-                let items = self.lists[at].items.iter();
+                let items = self.lists[at()].items.iter();
                 Value::List(items.map(|&it| self.value(it, item, records)).collect())
             }
             Type::Map(key, item) => {
-                let map = &self.maps[at];
+                let map = &self.maps[at()];
                 let items = map.keys.iter().zip(&map.values);
                 let items = items.map(|(&k, &v)| {
                     let key = self.value(k, key, records);
@@ -327,10 +331,10 @@ impl Heap {
             Type::Func(_) => Value::Record(Vec::new()),
             Type::Record(record) if records == Records::Stay => Value::Row(Row {
                 record: record.into(),
-                row: value as u32,
+                row: fits!(value, u32),
             }),
             Type::Record(record) => {
-                let fields = self.fields(record, at);
+                let fields = self.fields(record, at());
                 Value::Record(fields.map(|(it, ty)| self.value(it, ty, records)).collect())
             }
         }

@@ -47,7 +47,7 @@ impl Vm {
 
     /// A value that isn't in its table reads as zero, so a wrong `value` gives a wrong text and nothing worse.
     fn write(&self, value: u64, ty: u16, depth: u32, out: &mut String, parts: &mut Vec<Part>) {
-        let at = value as usize;
+        let at = usize::try_from(value).unwrap_or(usize::MAX);
         let start = parts.len();
         // Writing to a `String` can't fail.
         match self.heap.types[usize::from(ty)] {
