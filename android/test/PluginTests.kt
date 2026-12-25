@@ -218,10 +218,10 @@ private fun part(asked: Asked, file: ByteArray, tag: String = "\"one\"", cut: Bo
 }
 
 /** As a browser does it. Android would ask which app to take, because nobody has the server of this address. */
-private fun World.follows(link: String) {
+private fun World.follows(link: String, wait: Boolean = true) {
     val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage("drip.demo")
     runner.targetContext.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    runner.waitForIdleSync()
+    if (wait) runner.waitForIdleSync()
 }
 
 private fun World.canvasCharts(shotName: String, dark: Boolean, mirrored: Boolean, checkList: Boolean = false) {
@@ -1367,6 +1367,18 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         follows("https://marks.example.com/open/places.About?part=5")
         shows("about 5")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "places: several links at once open the last one in order" to {
+        for (part in 1..6) follows("https://marks.example.com/open/places.About?part=$part", wait = false)
+        shows("about 6")
+        for (part in 5 downTo 1) {
+            main { renderer.back() }
+            shows("about $part")
+        }
+        main { renderer.back() }
+        shows("start nobody")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 

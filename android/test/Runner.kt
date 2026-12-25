@@ -85,6 +85,8 @@ class Runner : Instrumentation() {
                 drip.demo.DemoActivity.settings = settingsOf(name)
                 // A key of the test before it would leave a shade on whatever has the focus.
                 setInTouchMode(true)
+                // A test that ended sideways must not leave the next ones sideways.
+                uiAutomation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0)
                 world = World(this, name.substringBefore(":").substringBefore(",").takeIf { it in apps })
                 world.test()
                 "ok"

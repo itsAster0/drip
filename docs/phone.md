@@ -221,8 +221,8 @@ Notices need nothing else. For links in a browser or in a message, the owner of 
 1. **Say the address in the app's own manifest**, inside of `<application>`:
 
 ```xml
-<activity android:name="plugin.links_android.WebLinks" android:exported="true" android:theme="@android:style/Theme.NoDisplay"
-    android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true">
+<activity android:name="plugin.links_android.WebLinks" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"
+    android:launchMode="singleTask">
   <intent-filter android:autoVerify="true">
     <action android:name="android.intent.action.VIEW" />
     <category android:name="android.intent.category.DEFAULT" />
@@ -254,7 +254,7 @@ Notices need nothing else. For links in a browser or in a message, the owner of 
 
 ### How it works
 
-- **The plugin has a small activity without a window that takes the link.** It opens the app as the home screen does, and once the app is there, gives it the link as an
+- **The plugin has a small, see-through activity that takes the link.** It uncovers or opens the app as the home screen does, and once the app is there, gives it the link as an
   [event](native.md#a-plugin-that-wakes-the-app). The activity of the app never sees the link. So it can't come a second time when Android makes that activity anew, or when the user comes back to the app later.
 - The link comes after `main`, so scopes that `main` opens are open.
 - A link of more than 4,000 characters is dropped.

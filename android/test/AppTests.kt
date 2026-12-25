@@ -78,18 +78,21 @@ internal fun World.press(text: String) {
     main { showing(text)!!.run { requestRectangleOnScreen(Rect(0, 0, width, height), true) } }
     settle()
     var place = 0 to 0
+    var onScreen = 0 to 0
     var since = 0L
     until("\"$text\" to rest") {
         val view = showing(text) ?: return@until false
         val at = IntArray(2).also(view::getLocationInWindow)
         val now = at[0] + view.width / 2 to at[1] + view.height / 2
+        val on = IntArray(2).also(view::getLocationOnScreen)
         if (now != place) {
             place = now
             since = SystemClock.uptimeMillis()
         }
+        onScreen = on[0] + view.width / 2 to on[1] + view.height / 2
         SystemClock.uptimeMillis() - since >= 100 && !view.isBelowOthers(now.first, now.second)
     }
-    tap(place.first, place.second)
+    tap(onScreen.first, onScreen.second)
 }
 
 internal fun World.write(text: String, into: String) {
