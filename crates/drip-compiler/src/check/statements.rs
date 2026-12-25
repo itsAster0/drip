@@ -1463,12 +1463,12 @@ impl<'a> Checker<'a> {
         let source = self.source(of);
         let ty = self.known(&self.ctx.locals[local].ty.clone());
         match ty.open().0 {
-            Type::Named(id, _)
+            Type::Named(id, types)
                 if matches!(self.nodes[*id], Node::Record(_)) && !self.is_handle(*id) =>
             {
-                let (id, wants) = (*id, format!("a field of `{}`", self.path_of(*id)));
+                let wants = format!("a field of `{}`", self.path_of(*id));
                 for name in &it.names {
-                    self.probe_name(name.span, &wants, |c| c.fields_left(id, it, name));
+                    self.probe_name(name.span, &wants, |c| c.fields_left(*id, types, it, name));
                 }
             }
             ty if ty.is_wrong() => {}
@@ -1496,13 +1496,13 @@ impl<'a> Checker<'a> {
             }
         }
         // A name can be read as often as needed.
-        let (local, ty) = match value.kind {
+        let (local, ty, is_name) = match value.kind {
             ExprKind::Local(id) if handler.is_none() && !self.ctx.locals[local].ty.is_wrong() => {
-                (id, value.ty.clone())
+                (id, value.ty.clone(), true)
             }
             _ => {
                 into.push(first);
-                (local, self.ctx.locals[local].ty.clone())
+                (local, self.ctx.locals[local].ty.clone(), false)
             }
         };
         for name in &it.names {
@@ -1512,11 +1512,13 @@ impl<'a> Checker<'a> {
             let before = self.errors.len();
             let local = self.place(name, ty, LocalKind::Let);
             if let Some(error) = self.errors[before..].first_mut() {
-                let fix = format!(
-                    "write `let other = {source}.{}` on a line of its own",
-                    name.text
-                );
-                error.fix = Some(fix);
+                let name = &name.text;
+                error.fix = Some(match is_name {
+                    true => format!("write `let other = {source}.{name}` on a line of its own"),
+                    false => format!(
+                        "name the record with `let x = ..`, and then write `let other = x.{name}`"
+                    ),
+                });
             }
             into.push(Stmt {
                 kind: StmtKind::Let {
@@ -1543,7 +1545,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The fields that a `let { }` can still take at one of its names.
-    fn fields_left(&self, id: Id, it: &tree::Let, at: &tree::Name) -> Vec<Fit> {
+    fn fields_left(&self, id: Id, types: &[Type], it: &tree::Let, at: &tree::Name) -> Vec<Fit> {
         let taken = |name: &str| {
             it.names
                 .iter()
@@ -1553,7 +1555,7 @@ impl<'a> Checker<'a> {
         let left = fields.iter().filter(|field| !taken(&field.name));
         left.map(|field| Fit {
             name: field.name.clone(),
-            ty: self.show(&field.ty),
+            ty: self.show(&field.ty.fill(id, types)),
             kind: "field",
         })
         .collect()

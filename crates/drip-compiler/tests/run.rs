@@ -296,8 +296,14 @@ fn main() -> int {
   return one + two
 }";
     for (program, place) in [
-        (far, "6:15: Something was divided by zero\n  6 |     .slice("),
-        (apart, "6:10: Something was divided by zero\n  6 |     pair("),
+        (
+            far,
+            "6:15: Something was divided by zero\n  6 |     .slice(",
+        ),
+        (
+            apart,
+            "6:10: Something was divided by zero\n  6 |     pair(",
+        ),
     ] {
         assert_eq!(run(program), "bug DivZero");
         let got = explained(program, "DivZero", drip_code::Op::DivI);

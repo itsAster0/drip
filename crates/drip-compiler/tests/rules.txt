@@ -1381,6 +1381,30 @@ app:2:45: E007: `total` would hide the one that is already here
   2 | fn f(total: int, it: Course) -> int { let { total } = it  return total }
     |      ^^^^^
   Fix: write `let other = it.total` on a line of its own
+=== Records: a name of `let { }` that is there, out of something without a name
+--- good
+type Course { attended: int, total: int, room: text? }
+fn load() -> Course! { fail("no") }
+fn f(total: int) -> int! {
+  let x = load() else fail
+  let other = x.total
+  return total + other
+}
+--- bad
+type Course { attended: int, total: int, room: text? }
+fn load() -> Course! { fail("no") }
+fn f(total: int) -> int! {
+  let { total } = load() else fail
+  return total
+}
+--- says
+app:4:9: E007: `total` would hide the one that is already here
+  4 |   let { total } = load() else fail
+    |         ^^^^^
+  app:3:6: the first one is here
+  3 | fn f(total: int) -> int! {
+    |      ^^^^^
+  Fix: name the record with `let x = ..`, and then write `let other = x.total`
 === Records: a field of `let { }` that can be `nil`
 --- good
 type Course { attended: int, total: int, room: text? }
