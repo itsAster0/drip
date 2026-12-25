@@ -254,7 +254,7 @@ fn main() -> [text] { [show(nil), show("x"), show("")] }
 // = ["Ada!", "nobody", "A", "nobody", "!?"]
 type Student { name: text, mentor: Student? = nil }
 state said = ""
-fn say(sign: text) -> text { said += sign  return sign }
+fn say(sign: text) -> text { said = "{said}{sign}"  return sign }
 fn call(it: Student, sign: text) -> text { "{it.name}{sign}" }
 fn main() -> [text] {
   let ada = Student { name: "Ada" }
