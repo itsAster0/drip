@@ -763,6 +763,13 @@ impl<'t> Lower<'t> {
         self.step(What::SetState(at), None, from);
     }
 
+    /// `+=`, or `-=` when `less`, of the one number in a state.
+    pub(super) fn add_state(&mut self, state: &Hidden, scope: Option<Slot>, by: Slot, less: bool) {
+        let at = self.state(state);
+        let from = [Some(by), scope].into_iter().flatten().collect();
+        self.step(What::AddState { at, less }, None, from);
+    }
+
     /// A state that can be set, and the scope it's in.
     pub(super) fn state_spot(
         &mut self,

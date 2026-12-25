@@ -23,6 +23,7 @@ interpreter, the engine and the compiler still have to be built, by this page.
 | Instruction | |
 |---|---|
 | `GetS` `SetS` | Read or set all values of a state, in the scope that a register holds |
+| `AddS` `AddF` | `+=` and `-=` on a state, and on a field: add to what is there, so that [`Undo`](live.md#what-a-note-holds) takes back just that |
 | `KeyS` `Outer` `Current` | A part of the key of a scope, the scope around it, the one that is open inside it |
 | `Open` `Close` | Open or close a scope. No pause |
 | `Forget` | Removes all that is saved for one key of a scope, which may be closed. No pause |
@@ -46,6 +47,7 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `else undo` in an event, in a function that it calls, or in a part of `together` | `Undo`, `Quit`. The whole event is over |
 | `else undo` in a `single fn` itself | `Undo`, then `Ret` with the error, because others wait for it. It has to give a `T!` |
 | `state x = v` | A state. `v` is its `first` function |
+| `x += v`, `x -= v` for an `int`, `num`, `duration` or `time` | `v`, then `AddS` or `AddF`. Other signs and types read it, work it out and set it |
 | `x`, `x = v` inside a scope | `GetS`, `SetS` with register 0 as the scope, or with `Outer` of it |
 | `account.login = login` | `SetS` with the register of `account` |
 | `account.page(path)` | `Call`, with the account as the first input |
@@ -376,8 +378,9 @@ pub enum Rest {
 
 /// What a run asks of the engine in the middle of it. `Live` does this too between runs, for cleanup.
 pub trait Engine: Hears {
-    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record that this task made since its last pause.
-    fn changes(&mut self, cell: Cell, old: u64);
+    /// Comes before a change of a cell, with what it holds, which has the mark, and what is added to that when it's an `AddF` or `AddS`.
+    /// Not for a record that this task made since its last pause.
+    fn changes(&mut self, cell: Cell, old: u64, more: Option<More>);
     /// The open scope of this kind right inside `parent`.
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
     /// What the phone kept for this `saved`. `open` and `fill` ask before they run the function for its first values, and only run it

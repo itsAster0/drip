@@ -26,7 +26,7 @@ mod world;
 
 pub use arena::Arena;
 
-use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, Rest, Row};
+use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, More, Rest, Row};
 use drip_code::{Bug, Checked, fits};
 use heap::{Heap, Kind};
 use std::iter;
@@ -117,7 +117,7 @@ struct Nobody;
 impl drip_code::views::Hears for Nobody {}
 
 impl Engine for Nobody {
-    fn changes(&mut self, _: Cell, _: u64) {}
+    fn changes(&mut self, _: Cell, _: u64, _: Option<More>) {}
     fn current(&self, _: u64, _: u32) -> Option<u64> {
         None
     }

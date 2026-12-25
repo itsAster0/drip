@@ -1,7 +1,7 @@
 //! Random apps for `model/compare`. `apps <count> <seed> <file>` runs each app with a simple engine. It writes every call of the
 //! engine to the file, so that the model can do the same calls, and prints what each of them gave. `docs/module.md` has the format.
 
-use drip_code::border::{Cell, Code, Engine, Interpreter, Kept, Rest, Row, Value};
+use drip_code::border::{Cell, Code, Engine, Interpreter, Kept, More, Rest, Row, Value};
 use drip_code::views::{Hears, Held, Told};
 use drip_code::{Bug, Checked, Ins, Op, check, encode};
 use drip_fuzz::{Simple, moved, random_tasks};
@@ -48,9 +48,9 @@ impl<E: Engine> Hears for Listener<'_, E> {
 }
 
 impl<E: Engine> Engine for Listener<'_, E> {
-    fn changes(&mut self, cell: Cell, old: u64) {
+    fn changes(&mut self, cell: Cell, old: u64, more: Option<More>) {
         self.changes.push((cell, old));
-        self.engine.changes(cell, old);
+        self.engine.changes(cell, old, more);
     }
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {
         let scope = self.engine.current(parent, kind);
@@ -164,14 +164,14 @@ impl Recorder {
 
 /// `Engine`, for any engine at once.
 trait Any {
-    fn changes(&mut self, cell: Cell, old: u64);
+    fn changes(&mut self, cell: Cell, old: u64, more: Option<More>);
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
     fn notes(&self, each: &mut dyn FnMut(Cell, u64));
 }
 
 impl<E: Engine> Any for E {
-    fn changes(&mut self, cell: Cell, old: u64) {
-        Engine::changes(self, cell, old);
+    fn changes(&mut self, cell: Cell, old: u64, more: Option<More>) {
+        Engine::changes(self, cell, old, more);
     }
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {
         Engine::current(self, parent, kind)
@@ -184,8 +184,8 @@ impl<E: Engine> Any for E {
 impl Hears for &mut dyn Any {}
 
 impl Engine for &mut dyn Any {
-    fn changes(&mut self, cell: Cell, old: u64) {
-        (**self).changes(cell, old);
+    fn changes(&mut self, cell: Cell, old: u64, more: Option<More>) {
+        (**self).changes(cell, old, more);
     }
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {
         (**self).current(parent, kind)
@@ -445,7 +445,7 @@ fn second(seed: u64) -> Option<Checked> {
         m.sources.clear();
         let count = m.states.len() as i32;
         for ins in m.funcs.iter_mut().flat_map(|f| &mut f.code) {
-            if matches!(ins.op, Op::GetS | Op::SetS) && ins.k == count {
+            if matches!(ins.op, Op::GetS | Op::SetS | Op::AddS) && ins.k == count {
                 // Without that state, its code ends there.
                 *ins = Ins {
                     op: Op::Stop,

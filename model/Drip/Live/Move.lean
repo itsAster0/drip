@@ -654,10 +654,23 @@ theorem under_move (h : Inj p) {q : Note → Bool} (hq : ∀ n, q (Note.move p n
   | cons n rest ih =>
     simp only [List.map_cons, under, hq]
     by_cases hc : n.cell = c
-    · rw [ite_eq_left (show (n.move p).cell = c.move p from h.cell.mpr hc), ite_eq_left hc]
+    · have any : (rest.map (·.move p)).any (fun x => q x && x.cell = c.move p) = rest.any fun x => q x && x.cell = c := by
+        rw [List.any_map]
+        congr 1
+        funext x
+        simp only [Function.comp, hq, show (x.move p).cell = x.cell.move p from rfl, h.cell]
+      rw [ite_eq_left (show (n.move p).cell = c.move p from h.cell.mpr hc), ite_eq_left hc]
       split
       · exact ih n.old
-      · rfl
+      · simp only [show (n.move p).more = n.more from rfl, any]
+        cases n.more with
+        | none => rfl
+        | some d =>
+          simp only
+          split
+          · rw [← Val.plus_move]
+            exact congrArg (·.plus d) (ih n.old)
+          · rfl
     · rw [ite_eq_right (show ¬(n.move p).cell = c.move p from fun he => hc (h.cell.mp he)), ite_eq_right hc]
       exact ih v
 
@@ -680,20 +693,49 @@ theorem settle_move (h : Inj p) (task : Nat) (final : List Cell) (notes : List N
   induction notes generalizing final with
   | nil => rfl
   | cons n rest ih =>
-    simp only [List.map_cons, settle]
-    show (if n.task = task then _ else _) = _
+    have : (n.move p).cell ∈ final.map (·.move p) ↔ n.cell ∈ final := by
+      constructor
+      · intro hm
+        obtain ⟨c, hc, he⟩ := List.mem_map.mp hm
+        exact h.cell.mp he ▸ hc
+      · exact fun hm => List.mem_map_of_mem hm
+    simp only [List.map_cons, settle, this, show (n.move p).task = n.task from rfl, show (n.move p).more = n.more from rfl]
     split
-    · exact ih (n.cell :: final)
-    · have : (n.move p).cell ∈ final.map (·.move p) ↔ n.cell ∈ final := by
-        constructor
-        · intro hm
-          obtain ⟨c, hc, he⟩ := List.mem_map.mp hm
-          exact h.cell.mp he ▸ hc
-        · exact fun hm => List.mem_map_of_mem hm
-      by_cases hf : n.cell ∈ final
-      · rw [ite_eq_left (this.mpr hf), ite_eq_left hf]
-        exact ih final
-      · rw [ite_eq_right (fun hm => hf (this.mp hm)), ite_eq_right hf, List.map_cons, ih]
+    · exact ih final
+    · split
+      · split
+        · exact ih (n.cell :: final)
+        · rw [ih, List.map_cons]; rfl
+      · rw [ih, List.map_cons]
+
+theorem sift_move (h : Inj p) (notes : List Note) : sift (notes.map (·.move p)) = (sift notes).map (·.move p) := by
+  induction notes with
+  | nil => rfl
+  | cons n rest ih =>
+    have any : ((sift rest).map (·.move p)).any (·.cell = (n.move p).cell) = (sift rest).any (·.cell = n.cell) := by
+      rw [List.any_map]
+      congr 1
+      funext x
+      simp only [Function.comp, Note.move, h.cell]
+    simp only [List.map_cons, sift, ih, any, show (n.move p).final = n.final from rfl]
+    split <;> rfl
+
+theorem again_move (h : Inj p) (c : Cell) (w : What) (notes : List Note) :
+    again (c.move p) (w.move p) (notes.map (·.move p)) = (again c w notes).map (·.move p) := by
+  induction notes with
+  | nil => rfl
+  | cons n rest ih =>
+    simp only [List.map_cons, again, show (n.move p).cell = n.cell.move p from rfl, h.cell]
+    split
+    · simp only [What.move_more, List.map_cons, Note.move]
+    · rw [ih, List.map_cons]
+
+theorem Val.plus_below (v : Val) (d : Int) : (v.plus d).below n = v.below n := by cases v <;> rfl
+
+theorem What.on_below {w : What} (hw : w.below n = true) (hv : Val.below n v = true) : (w.on v).below n = true := by
+  cases w with
+  | set => exact hw
+  | add d => exact (Val.plus_below v d).trans hv
 
 theorem under_below {q : Note → Bool} {notes : List Note} (h : ∀ x ∈ notes, x.below n = true) (hv : Val.below n v = true) :
     (under q c v notes).below n = true := by
@@ -707,7 +749,11 @@ theorem under_below {q : Note → Bool} {notes : List Note} (h : ∀ x ∈ notes
     split
     · split
       · exact ih hx.2
-      · exact hv
+      · split
+        · exact hv
+        · split
+          · rw [Val.plus_below]; exact ih hx.2
+          · exact hv
     · exact ih hv
 
 theorem relink_below {q : Note → Bool} {notes : List Note} (h : ∀ x ∈ notes, x.below n = true) :
@@ -727,8 +773,8 @@ theorem relink_below {q : Note → Bool} {notes : List Note} (h : ∀ x ∈ note
       · exact ih y hy
 
 theorem noted_move (h : Inj p) (notes : List Note) (c : Cell) (task part : Nat) :
-    ((notes.map (·.move p)).find? (·.cell = c.move p)).any (fun n => n.task = task && n.part = part)
-      = (notes.find? (·.cell = c)).any (fun n => n.task = task && n.part = part) := by
+    ((notes.map (·.move p)).find? (·.cell = c.move p)).any (·.isOf task part)
+      = (notes.find? (·.cell = c)).any (·.isOf task part) := by
   rw [List.find?_map]
   have : ((fun x : Note => decide (x.cell = c.move p)) ∘ fun x : Note => x.move p) = fun x : Note => decide (x.cell = c) := by
     funext x
@@ -768,17 +814,20 @@ theorem act_alike (h : MemAlike p m m') (op : Op) (hb : op.below m'.rows = true)
     refine { h with notes := ?_, cells := ?_, notesBelow := ?_, cellsBelow := ?_, free := ?_, free' := ?_ }
     · simp only [Op.move, Mem.act, Mem.write, h.notes, noted_move h.inj]
       split
-      · rfl
-      · simp only [List.map_cons, Note.move, h.cells c hb.1]
+      · exact again_move h.inj c v _
+      · simp only [List.map_cons, Note.move, h.cells c hb.1, What.move_more]
     · intro d hd
       simp only [Op.move, Mem.act, Mem.write, look_put, h.inj.cell]
       split
-      · rfl
+      · rw [h.cells c hb.1, What.on_move]
       · exact h.cells d hd
     · intro n hn
       simp only [Mem.act, Mem.write] at hn
       split at hn
-      · exact h.notesBelow n hn
+      · obtain ⟨x, hx, _, hc, ho⟩ := again_mem hn
+        have := h.notesBelow x hx
+        unfold Note.below at this ⊢
+        rwa [hc, ho] at this
       · rcases List.mem_cons.mp hn with rfl | hn
         · simp only [Note.below, Bool.and_eq_true]
           exact ⟨hb.1, h.cellsBelow c⟩
@@ -786,7 +835,7 @@ theorem act_alike (h : MemAlike p m m') (op : Op) (hb : op.below m'.rows = true)
     · intro d
       simp only [Mem.act, Mem.write, look_put]
       split
-      · exact hb.2
+      · exact What.on_below hb.2 (h.cellsBelow c)
       · exact h.cellsBelow d
     · intro r name hr
       simp only [Op.move, Mem.act, Mem.write, look_put, cellNew r name hr, ite_false]
@@ -795,15 +844,15 @@ theorem act_alike (h : MemAlike p m m') (op : Op) (hb : op.below m'.rows = true)
       simp only [Mem.act, Mem.write, look_put, cellNew' r name hr, ite_false]
       exact h.free' r name hr
   | back task part =>
-    have hq (n : Note) : (fun n : Note => decide (n.task = task) && decide (part ≤ n.part)) (n.move p)
-        = (fun n : Note => decide (n.task = task) && decide (part ≤ n.part)) n := rfl
+    have hq (n : Note) : (fun n : Note => !n.final && decide (n.task = task) && decide (part ≤ n.part)) (n.move p)
+        = (fun n : Note => !n.final && decide (n.task = task) && decide (part ≤ n.part)) n := rfl
     refine { h with notes := ?_, cells := ?_, notesBelow := ?_, cellsBelow := ?_, free := ?_, free' := ?_ }
     · simp only [Op.move, Mem.act, Mem.back, h.notes]
-      exact relink_move h.inj hq _
+      exact (congrArg sift (relink_move h.inj hq _)).trans (sift_move h.inj _)
     · intro c hc
       simp only [Op.move, Mem.act, look_back, h.notes, h.cells c hc]
       exact under_move h.inj hq _ _ _
-    · exact relink_below h.notesBelow
+    · exact fun n hn => relink_below h.notesBelow n (sift_mem hn)
     · intro c
       simp only [Mem.act, look_back]
       exact under_below h.notesBelow (h.cellsBelow c)
@@ -832,14 +881,18 @@ theorem act_alike (h : MemAlike p m m') (op : Op) (hb : op.below m'.rows = true)
       omega
   | settle task =>
     exact { h with
-      notes := by simp only [Op.move, Mem.act, h.notes]; exact settle_move h.inj task [] _
-      notesBelow := fun n hn => h.notesBelow n (settle_mem hn) }
+      notes := by simp only [Op.move, Mem.act, h.notes]; exact (congrArg sift (settle_move h.inj task [] _)).trans (sift_move h.inj _)
+      notesBelow := fun n hn => by
+        obtain ⟨x, hx, _, hc, ho⟩ := settle_mem (sift_mem hn)
+        have := h.notesBelow x hx
+        unfold Note.below at this ⊢
+        rwa [hc, ho] at this }
   | give task to part =>
     have cell (n : Note) : (n.give task to part).cell = n.cell := by unfold Note.give; split <;> rfl
     have old (n : Note) : (n.give task to part).old = n.old := by unfold Note.give; split <;> rfl
     have same (q : Nat → Nat) (n : Note) : (n.move q).give task to part = (n.give task to part).move q := by
       unfold Note.give
-      show (if n.task = task then _ else _) = _
+      show (if (!n.final && decide (n.task = task)) = true then _ else _) = _
       split <;> rfl
     refine { h with notes := ?_, notesBelow := ?_ }
     · simp only [Op.move, Mem.act, h.notes, List.map_map]
@@ -1008,7 +1061,7 @@ theorem exec_alike (h : Alike p e f) {k : Control} (hk : k.below f.mem.rows = tr
     refine ⟨?_, .inl ⟨⟨run_below hk (task_below.mpr ⟨hs.1, set_below ht hv r, hs.2.2⟩), by simp⟩, by simp⟩⟩
     simp only [Plan.move, Control.move, Option.map_some, List.map_nil, Task.move, set_move]
   -- Going on with a write
-  have writes (c : Cell) (v : Val) (hc : c.below f.mem.rows = true) (hv : v.below f.mem.rows = true) :
+  have writes (c : Cell) (v : What) (hc : c.below f.mem.rows = true) (hv : v.below f.mem.rows = true) :
       let x : Plan := ⟨{ k with running := some { t with place := t.place + 1 } }, [.write t.id t.part c v], []⟩
       (⟨{ k.move p with running := some { t.move p with place := t.place + 1 } }, [.write t.id t.part (c.move p) (v.move p)], []⟩ : Plan)
         = x.move p ∧ (Fine x f.mem.rows ∨ x.ops = [.make] ∧ x.control.below (f.mem.rows + 1) = true ∧ x.control.running.isSome) :=
@@ -1046,7 +1099,21 @@ theorem exec_alike (h : Alike p e f) {k : Control} (hk : k.below f.mem.rows = tr
   | write up name a =>
     simp only [exec, show (t.move p).scopes = t.scopes from rfl, show (t.move p).regs = t.regs.map (·.move p) from rfl, reg]
     split
-    · next s _ => exact writes (.slot s name) _ rfl (regB a)
+    · next s _ => exact writes (.slot s name) (.set _) rfl (regB a)
+    · exact bug
+  | more up name a =>
+    simp only [exec, show (t.move p).scopes = t.scopes from rfl, show (t.move p).regs = t.regs.map (·.move p) from rfl, reg]
+    split
+    · next s _ =>
+      have := h.mem.cells (.slot s name) rfl
+      simp only [Cell.move] at this
+      rw [this]
+      cases look (.slot s name) f.mem.cells with
+      | row => exact bug
+      | num x =>
+        cases t.regs.getD a (.num 0) with
+        | row => exact bug
+        | num d => exact writes (.slot s name) (.add d) rfl rfl
     · exact bug
   | make r =>
     constructor
@@ -1075,7 +1142,7 @@ theorem exec_alike (h : Alike p e f) {k : Control} (hk : k.below f.mem.rows = tr
     | num x => exact bug
     | row x =>
       rw [ha] at hb
-      exact writes (.field x name) _ (by simpa [Val.below, Cell.below] using hb) (regB r)
+      exact writes (.field x name) (.set _) (by simpa [Val.below, Cell.below] using hb) (regB r)
   | call r effect a undo =>
     simp only [exec, show (t.move p).regs = t.regs.map (·.move p) from rfl, reg, move_shown]
     exact pauses { k with next := k.next + 1 } hk
@@ -1232,7 +1299,7 @@ theorem exec_alike (h : Alike p e f) {k : Control} (hk : k.below f.mem.rows = tr
     have hv := regB a
     generalize t.regs.getD a (.num 0) = v at hv
     refine ⟨done_move p k t v, .inl ⟨over_below (a := .ok v) hk hv t ?_ _, over_noMake _ _ _ ?_ _⟩⟩
-    · split <;> simp [Op.below, Cell.below, hv]
+    · split <;> simp [Op.below, Cell.below, What.below, hv]
     · split <;> simp
   | fail => exact ⟨failed_move p k t, .inl ⟨over_below hk rfl t (by simp) _, over_noMake _ _ _ (by simp) _⟩⟩
   | bug => exact bug

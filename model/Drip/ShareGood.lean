@@ -937,6 +937,25 @@ theorem ok_bind {a : α} {f : α → Except ε β} : (Except.ok a >>= f) = f a :
 theorem same_whole : Both (· = ·) (lift (Drip.whole n)) (Drip.whole n) := by
   unfold Drip.whole; dsimp only; split <;> exact rfl
 
+theorem same_sum (h : Shows cells v x) (h' : Shows cells v' x') :
+    Both (fun v x => Shows cells v x ∧ Marked cells v) (sum v v' less) (Drip.sum x x' less) := by
+  cases h with
+  | plain =>
+    cases h' with
+    | plain =>
+      cases x <;> cases x' <;> first
+        | exact .wrong
+        | exact ⟨.plain rfl, fun _ e => by cases e⟩
+        | (dsimp only [sum, Drip.sum]
+           generalize (if less then _ else _ : Int) = n
+           unfold Drip.whole
+           dsimp only
+           split <;> first | exact ⟨.plain rfl, fun _ e => by cases e⟩ | exact rfl)
+    | ref _ hp => cases x <;> cases x' <;> first | exact .wrong | cases hp
+    | _ => cases x <;> exact .wrong
+  | ref _ hp => cases x <;> first | exact .wrong | cases hp
+  | _ => exact .wrong
+
 theorem same_floor : Both (· = ·) (lift (Drip.floor x)) (Drip.floor x) := by
   unfold Drip.floor; dsimp only; split <;> exact rfl
 
@@ -1588,6 +1607,23 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
           (hr.2 n _ row (Array.getElem?_eq_getElem hlt) h1).1.1 ▸ (Array.getElem?_eq_some_iff.mp h2).1
         simp only [Array.getElem?_eq_getElem hlt, Option.bind_some, Array.getElem?_eq_getElem hlt']
         exact goOn hf hl.2 h.share hw ((hr.keep keeps_share).set (hx.keep keeps_share) (share_marks hx))
+  case AddF =>
+    refine (same_get hs hl.1.2).bind fun v x ⟨_, _, hx⟩ => (same_record hs hl.1.1).bind fun n _ e => ?_
+    subst e
+    cases n with
+    | zero => exact .bug
+    | succ n =>
+      dsimp only
+      cases hy : w.rows[n]?.bind (·.fields[i.at]?) with
+      | none => exact .wrong
+      | some old =>
+        obtain ⟨row, h1, h2⟩ := Option.bind_eq_some_iff.mp hy
+        have hlt : n < rows.size := hr.1 ▸ (Array.getElem?_eq_some_iff.mp h1).1
+        have both := (hr.2 n _ row (Array.getElem?_eq_getElem hlt) h1).1
+        have hlt' : i.at < rows[n].size := both.1 ▸ (Array.getElem?_eq_some_iff.mp h2).1
+        simp only [Array.getElem?_eq_getElem hlt, Option.bind_some, Array.getElem?_eq_getElem hlt']
+        exact (same_sum (both.2 _ _ _ (Array.getElem?_eq_getElem hlt') h2) hx).bind fun _ _ hnew =>
+          goOn hf hl.2 h hw (hr.set hnew.1 hnew.2)
   case NewL => exact same_put hf hl hw (hr.keep keeps_push) hsize fun hlt => h.fresh (by simp) rfl ⟨rfl, by simp⟩ hlt
   case LenL =>
     refine (same_list hs hl.1).bind fun ⟨p, c⟩ xs ⟨_, _, _, hx⟩ => ?_

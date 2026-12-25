@@ -25,12 +25,42 @@ def look (c : Cell) : Cells → Val
 
 def put (c : Cell) (v : Val) (cells : Cells) : Cells := (c, v) :: cells.filter (·.1 ≠ c)
 
+/-- Only numbers are added. -/
+def Val.plus : Val → Int → Val
+  | .num n, d => .num (n + d)
+  | .row r, _ => .row r
+
+/-- What a write does to the value that is there -/
+inductive What where
+  /-- `=`, whatever was there -/
+  | set (v : Val)
+  /-- `+=` or `-=` -/
+  | add (d : Int)
+  deriving DecidableEq, Repr
+
+def What.on : What → Val → Val
+  | .set v, _ => v
+  | .add d, v => v.plus d
+
+def What.more : What → Option Int
+  | .set _ => none
+  | .add d => some d
+
+/-- Two that come right after each other are one: an addition only when both are. -/
+def both : Option Int → Option Int → Option Int
+  | some a, some b => some (a + b)
+  | _, _ => none
+
 /-- What a cell held before a task first changed it. `part` counts the task's pauses. -/
 structure Note where
   task : Nat
   part : Nat
   cell : Cell
   old : Val
+  /-- What was added since, when nothing in this part set the cell -/
+  more : Option Int
+  /-- Its task is over. It's only there because an older one can still go back below it, and then this is added again. -/
+  final : Bool := false
   deriving DecidableEq, Repr
 
 structure Mem where
@@ -39,22 +69,40 @@ structure Mem where
   rows : Nat := 0
   deriving Repr
 
-/-- A change makes a note, unless the newest note for this cell is from the same part of the same task. -/
-def Mem.write (m : Mem) (task part : Nat) (c : Cell) (v : Val) : Mem :=
-  let noted := (m.notes.find? (·.cell = c)).any fun n => n.task = task && n.part = part
-  { m with
-    cells := put c v m.cells
-    notes := if noted then m.notes else ⟨task, part, c, look c m.cells⟩ :: m.notes }
+def Note.isOf (task part : Nat) (n : Note) : Bool := !n.final && n.task = task && n.part = part
 
-/-- What a cell holds once the notes that `taken` picks are gone, if it held `v` above them. It goes down only through
-notes that are picked: what another task wrote stops it. -/
+/-- The newest note for this cell stands for one more write. -/
+def again (c : Cell) (w : What) : List Note → List Note
+  | [] => []
+  | n :: rest => if n.cell = c then { n with more := both n.more w.more } :: rest else n :: again c w rest
+
+/-- A change makes a note, unless the newest note for this cell is from the same part of the same task. -/
+def Mem.write (m : Mem) (task part : Nat) (c : Cell) (w : What) : Mem :=
+  let noted := (m.notes.find? (·.cell = c)).any (·.isOf task part)
+  { m with
+    cells := put c (w.on (look c m.cells)) m.cells
+    notes := if noted then again c w m.notes else { task, part, cell := c, old := look c m.cells, more := w.more } :: m.notes }
+
+/-- What a cell holds once the notes that `taken` picks are gone, if it held `v` above them. **What another task set stops it, and what
+another one added is added again to what is there without them.** -/
 def under (taken : Note → Bool) (c : Cell) (v : Val) : List Note → Val
   | [] => v
   | n :: rest =>
-    if n.cell = c then if taken n then under taken c n.old rest else v
+    if n.cell = c then
+      if taken n then under taken c n.old rest
+      else match n.more with
+        | none => v
+        | some d => if rest.any fun x => taken x && x.cell = c then (under taken c n.old rest).plus d else v
     else under taken c v rest
 
-/-- The notes that stay. **Where one stood right above a note that goes, it now remembers what that one remembered.** -/
+/-- An addition that is final goes with the last older note for its cell. -/
+def sift : List Note → List Note
+  | [] => []
+  | n :: rest =>
+    let below := sift rest
+    if n.final && !below.any (·.cell = n.cell) then below else n :: below
+
+/-- The notes that stay. **Where one stood above a note that goes, it now remembers what is there without that one.** -/
 def relink (taken : Note → Bool) : List Note → List Note
   | [] => []
   | n :: rest =>
@@ -66,21 +114,24 @@ def Mem.back (m : Mem) (taken : Note → Bool) : Mem :=
   { m with
     cells := (m.notes.filter taken).foldl (fun cells n => put n.cell (under taken n.cell (look n.cell m.cells) m.notes) cells)
       m.cells
-    notes := relink taken m.notes }
+    notes := sift (relink taken m.notes) }
 
-/-- The task's changes are final. Older notes for the same cells go too, because nothing can go back below them. -/
+/-- The task's changes are final. Below what it set, older notes for the same cell go too, because nothing can go back below it. What it
+added has to be added again when an older note goes back, so such a note stays, until `sift` finds that none is left. -/
 def settle (task : Nat) : List Cell → List Note → List Note
   | _, [] => []
-  | final, n :: rest =>
-    if n.task = task then settle task (n.cell :: final) rest
-    else if n.cell ∈ final then settle task final rest
-    else n :: settle task final rest
+  | over, n :: rest =>
+    if n.cell ∈ over then settle task over rest
+    else if n.task = task then
+      if n.more.isNone then settle task (n.cell :: over) rest else { n with final := true } :: settle task over rest
+    else n :: settle task over rest
 
-def Note.give (task to part : Nat) (n : Note) : Note := if n.task = task then { n with task := to, part } else n
+def Note.give (task to part : Nat) (n : Note) : Note :=
+  if !n.final && n.task = task then { n with task := to, part } else n
 
 /-- Everything that the engine does to memory, apart from cleanup. -/
 inductive Op where
-  | write (task part : Nat) (c : Cell) (v : Val)
+  | write (task part : Nat) (c : Cell) (w : What)
   /-- A new record -/
   | make
   /-- Takes back what the task changed from this part on -/
@@ -99,10 +150,10 @@ def Cell.kept (keep : Nat → Nat → Bool) : Cell → Bool
   | .field .. => true
 
 def Mem.act (m : Mem) : Op → Mem
-  | .write task part c v => m.write task part c v
+  | .write task part c w => m.write task part c w
   | .make => { m with rows := m.rows + 1 }
-  | .back task part => m.back fun n => n.task = task && part ≤ n.part
-  | .settle task => { m with notes := Live.settle task [] m.notes }
+  | .back task part => m.back fun n => !n.final && n.task = task && part ≤ n.part
+  | .settle task => { m with notes := sift (Live.settle task [] m.notes) }
   | .give task to part => { m with notes := m.notes.map (·.give task to part) }
   | .keep keep => { m with
       cells := m.cells.filter (·.1.kept keep)
@@ -125,6 +176,10 @@ def Cell.move (p : Nat → Nat) : Cell → Cell
   | .slot scope name => .slot scope name
   | .field r name => .field (p r) name
 
+def What.move (p : Nat → Nat) : What → What
+  | .set v => .set (v.move p)
+  | .add d => .add d
+
 def Note.move (p : Nat → Nat) (n : Note) : Note := { n with cell := n.cell.move p, old := n.old.move p }
 
 def Mem.move (p : Nat → Nat) (m : Mem) : Mem :=
@@ -133,6 +188,10 @@ def Mem.move (p : Nat → Nat) (m : Mem) : Mem :=
 def Val.below (n : Nat) : Val → Bool
   | .num _ => true
   | .row r => r < n
+
+def What.below (n : Nat) : What → Bool
+  | .set v => v.below n
+  | .add _ => true
 
 def Cell.below (n : Nat) : Cell → Bool
   | .slot .. => true

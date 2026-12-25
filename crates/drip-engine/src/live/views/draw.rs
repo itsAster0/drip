@@ -7,7 +7,7 @@ use crate::layout::{
     Along, Area, Changes, Color, Content, Event, Form, Look, Measure, Mistake, Placed, Shape, Step,
 };
 use crate::values;
-use drip_code::border::{Engine, Kept, Rest as Left, Row};
+use drip_code::border::{Engine, Kept, More, Rest as Left, Row};
 use drip_code::needs::without_marks;
 use drip_code::views::{Draws, Hears, Told, named};
 use std::borrow::Cow;
@@ -75,8 +75,8 @@ impl Hears for Drawing<'_> {
 }
 
 impl Engine for Drawing<'_> {
-    fn changes(&mut self, cell: Cell, old: u64) {
-        self.0.changes(cell, old);
+    fn changes(&mut self, cell: Cell, old: u64, more: Option<More>) {
+        self.0.changes(cell, old, more);
         if let Some(store) = &mut self.0.store {
             store.begins(cell);
         }

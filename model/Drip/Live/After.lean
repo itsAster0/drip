@@ -78,6 +78,7 @@ theorem exec_due (k : Control) (m : Mem) (t : Task) (i : Ins) : (exec k m t i).c
     · rfl
     · split <;> rfl
   cases i <;> simp only [exec] <;> try first | rfl | exact over_due ..
+  case more => (repeat' split) <;> first | rfl | exact over_due ..
   all_goals try (split <;> first | rfl | exact over_due ..)
   · exact pause _ _ _
   · split

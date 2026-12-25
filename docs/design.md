@@ -174,8 +174,8 @@ The speed trials had no cleanup at all. This is why step 1 of the plan measures 
 ## Pausing and swapping
 
 - An event is a task with a small stack of its own. Pausing keeps the stack and costs no thread.
-- Before an event changes a value for the first time since its last pause, the old one is noted. A bug and `else undo` use those
-  notes.
+- Before an event changes a value for the first time since its last pause, the old one is noted, and with a `+=` what was added. A bug and
+  `else undo` use [those notes](live.md#what-a-note-holds).
 - **A new version is swapped in between events.** Paused tasks finish on the old code, which is dropped after the last
   one. Everything new uses the new code. At most two versions are loaded.
 - **State is kept only when its type is the same in both versions.** While developing, other state starts again, waiting tasks are

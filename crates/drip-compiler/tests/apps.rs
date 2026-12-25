@@ -1,5 +1,6 @@
 //! Random apps with states, effects, `together`, `single fn` and `else undo` do the same as a second, simple way to run them: the one
-//! in this file, which goes through the tree. A state is a list of all writes there, and `else undo` takes those of its event out.
+//! in this file, which goes through the tree. A state is a list of all writes there, `else undo` takes those of its event out, and its value
+//! is what the others make: `=` sets it, and `+=` adds to what is there by then.
 //!
 //! Each app is a test in Drip. It starts events, moves the clock, and compares every state after each step.
 
@@ -369,6 +370,12 @@ enum Value {
     List(Vec<i64>),
 }
 
+#[derive(Clone)]
+enum Wrote {
+    Set(Value),
+    More(i64),
+}
+
 type Given = Option<Vec<i64>>;
 
 enum Frame<'a> {
@@ -418,7 +425,7 @@ enum Rest {
 struct Run<'a> {
     funcs: &'a [Function],
     /// Each write with the event that did it.
-    cells: Vec<Vec<(u64, Value)>>,
+    cells: Vec<Vec<(u64, Wrote)>>,
     /// The one that waits longest comes first.
     tasks: Vec<Task<'a>>,
     answers: [(Option<i64>, i64); 2],
@@ -447,21 +454,22 @@ impl<'a> Run<'a> {
         self.next
     }
 
-    fn cell(&self, at: usize) -> &Value {
-        &self.cells[at].last().expect("the first value stays").1
-    }
-
     fn int(&self, at: usize) -> i64 {
-        match self.cell(at) {
-            Value::Int(n) => *n,
-            Value::List(_) => unreachable!("only `log` is a list"),
+        let mut more = 0;
+        for (_, write) in self.cells[at].iter().rev() {
+            match write {
+                Wrote::More(n) => more += n,
+                Wrote::Set(Value::Int(n)) => return n + more,
+                Wrote::Set(Value::List(_)) => unreachable!("only `log` is a list"),
+            }
         }
+        unreachable!("the first value stays")
     }
 
     fn log(&self) -> Vec<i64> {
-        match self.cell(LOG) {
-            Value::List(all) => all.clone(),
-            Value::Int(_) => unreachable!("`log` is a list"),
+        match &self.cells[LOG].last().expect("the first value stays").1 {
+            Wrote::Set(Value::List(all)) => all.clone(),
+            _ => unreachable!("`log` is a list"),
         }
     }
 
@@ -643,8 +651,8 @@ impl<'a> Run<'a> {
         Some(all)
     }
 
-    fn write(&mut self, task: &Task, at: usize, value: Value) {
-        self.cells[at].push((task.event, value));
+    fn write(&mut self, task: &Task, at: usize, write: Wrote) {
+        self.cells[at].push((task.event, write));
     }
 
     fn steps(&mut self, task: &mut Task<'a>) -> Rest {
@@ -671,18 +679,18 @@ impl<'a> Run<'a> {
             let rest = match stmt {
                 Stmt::Set(at, value) => {
                     let value = self.expr(task, value);
-                    self.write(task, *at, Value::Int(value));
+                    self.write(task, *at, Wrote::Set(Value::Int(value)));
                     None
                 }
                 Stmt::Add(at, value) => {
-                    let value = self.int(*at) + self.expr(task, value);
-                    self.write(task, *at, Value::Int(value));
+                    let more = self.expr(task, value);
+                    self.write(task, *at, Wrote::More(more));
                     None
                 }
                 Stmt::Push(value) => {
                     let mut all = self.log();
                     all.push(self.expr(task, value));
-                    self.write(task, LOG, Value::List(all));
+                    self.write(task, LOG, Wrote::Set(Value::List(all)));
                     None
                 }
                 Stmt::Wait(time) => Some(self.wait(*time, None)),
@@ -818,7 +826,7 @@ fn app(seed: u64) -> Option<(String, Counts)> {
 
     let mut run = Run {
         funcs: &funcs,
-        cells: vec![vec![(0, Value::Int(0))]; CELLS.len()],
+        cells: vec![vec![(0, Wrote::Set(Value::Int(0)))]; CELLS.len()],
         tasks: vec![],
         answers: [(Some(1), 0), (Some(2), 1)],
         now: 0,
@@ -827,7 +835,7 @@ fn app(seed: u64) -> Option<(String, Counts)> {
         work: 0,
         counts: Counts::default(),
     };
-    run.cells.push(vec![(0, Value::List(vec![]))]);
+    run.cells.push(vec![(0, Wrote::Set(Value::List(vec![])))]);
     for (at, step) in steps.iter().enumerate() {
         match step {
             Step::Answer(effect, given, time) => {

@@ -1,11 +1,13 @@
 //! What the interpreter and the engine ask of each other. Neither crate knows the other one, so that each can be built and tested
 //! alone. `docs/events.md` says in which order the calls come.
 //!
-//! The interpreter owns every value. The engine decides what runs, and sees a value only as a `u64` that it gives back as it is.
+//! The interpreter owns every value. The engine decides what runs, and sees a value only as a `u64` that it gives back as it is. The one
+//! exception is a number that something was added to: [`More`].
 //! Tasks, scopes and versions get their numbers from the engine, starting at 1 and never twice. Names, kinds of scopes and states
 //! get theirs from the interpreter, and equal ones have the same number in every version.
 
 use crate::Checked;
+pub use crate::more::More;
 use crate::views::{Hears, Held};
 
 /// The scope of the whole app. Its kind is 0.
@@ -154,8 +156,9 @@ pub enum Rest {
 
 /// What a run asks of the engine in the middle of it. `Live` does this too between runs, for cleanup.
 pub trait Engine: Hears {
-    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record that this task made since its last pause.
-    fn changes(&mut self, cell: Cell, old: u64);
+    /// Comes before a change of a cell, with what it holds, which has the mark, and what is added to that when it's an `AddF` or `AddS`.
+    /// Not for a record that this task made since its last pause.
+    fn changes(&mut self, cell: Cell, old: u64, more: Option<More>);
     /// The open scope of this kind right inside `parent`.
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
     /// What the phone kept for this `saved`. `open` and `fill` ask before they run the function for its first values, and only run it

@@ -21,12 +21,12 @@ mod words;
 use crate::saved::{self, Saved};
 pub use drip_code::border::APP;
 use drip_code::border::{
-    Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
+    Cell, Code, Engine, Interpreter, Kept, Kind, More, Rest, Row, Start, State, Value,
 };
 use drip_code::needs::{ANSWER, has_block};
 use drip_code::views::{Draws, Hears, Held, PLACE, Told, open_in};
 use drip_code::{Checked, Of, Was};
-use notes::{Last, Notes};
+use notes::{Did, Last, Notes};
 pub use room::take_older;
 use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
@@ -392,13 +392,21 @@ impl Hears for Here<'_> {
     }
 }
 
-impl Engine for Here<'_> {
-    fn changes(&mut self, cell: Cell, old: u64) {
+impl Here<'_> {
+    fn note(&mut self, cell: Cell, old: u64, did: Did, more: u64) {
         if let Some(set) = &mut self.views.set {
             set.push(cell);
         }
         if let Some(task) = &mut self.task {
-            let new = (self.notes).add(&mut task.notes, task.number, task.part, cell, old);
+            let new = (self.notes).add(
+                &mut task.notes,
+                task.number,
+                task.part,
+                cell,
+                old,
+                did,
+                more,
+            );
             if let Some(store) = &mut self.store
                 && new
             {
@@ -413,6 +421,15 @@ impl Engine for Here<'_> {
                 sources.touch(cell, task.fetches);
             }
         }
+    }
+}
+
+impl Engine for Here<'_> {
+    // The interpreter knows what it did, so there is nothing left to ask here. Two numbers fit into registers.
+    #[inline(always)]
+    fn changes(&mut self, cell: Cell, old: u64, more: Option<More>) {
+        let (did, more) = notes::parts(more);
+        self.note(cell, old, did, more);
     }
 
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {
@@ -948,9 +965,7 @@ impl<I: Interpreter> Live<I> {
 
     /// How many old values it keeps, which something can still go back to.
     pub fn notes_held(&self) -> usize {
-        let mut all = 0;
-        self.notes.each(&mut |_, _| all += 1);
-        all
+        self.notes.held()
     }
 
     /// The tasks that wait and the version of each, in the order in which they began to wait.

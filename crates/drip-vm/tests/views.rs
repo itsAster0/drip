@@ -1,6 +1,6 @@
 //! What a run tells an engine with screens, what it reads, and the values that the engine keeps.
 
-use drip_code::border::{self, Cell, Engine, Interpreter, Rest};
+use drip_code::border::{self, Cell, Engine, Interpreter, More, Rest};
 use drip_code::views::{Draws, Hears, Held, Told};
 use drip_code::{
     Effect, Func, FuncCase, Ins, Module, Op, Place, Record, ScopeState, Start, Type, Values, check,
@@ -215,7 +215,7 @@ impl Hears for Screen {
 }
 
 impl Engine for Screen {
-    fn changes(&mut self, _: Cell, _: u64) {}
+    fn changes(&mut self, _: Cell, _: u64, _: Option<More>) {}
     fn current(&self, _: u64, _: u32) -> Option<u64> {
         None
     }

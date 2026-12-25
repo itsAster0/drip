@@ -67,7 +67,7 @@ steps! {
     JumpLtI JumpLeI JumpLtIK Loop Some Nil JumpNil Call Ret Stop New NoRow GetF SetF NewL LenL GetL TryL
     GetLF Each SetL Push Insert Append RemoveL NewM LenM TryM SetM RemoveM KeyM Join JoinL LenT IntT NumT
     FindT CutT SplitT CharT CodesT ReadN GetS SetS KeyS Outer Current Open Close Ask Single Together Undo Quit
-    Forget NewF CallF
+    Forget NewF CallF AddF AddS
 }
 
 /// An instruction, with what `run` would have to look up in the types.
@@ -667,6 +667,11 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
             ins.c = code(ins.b);
             ins.k += fits!(heap.tables[record(ins.a)].first, i32);
         }
+        // `added` in `run` gets the sign and the type.
+        Op::AddF => {
+            ins.c |= u8::from(types[ty(ins.b)] == Type::Num) << 1;
+            ins.k += fits!(heap.tables[record(ins.a)].first, i32);
+        }
         // The empty list and map have no type of their own, and these make a new one from it.
         Op::Push | Op::Insert | Op::Append | Op::SetM | Op::SplitT | Op::CodesT => {
             ins.k = version.types[ty(ins.a)].into();
@@ -678,6 +683,11 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
         // Whether it's in the app, so that b says nothing.
         Op::GetS | Op::SetS => {
             ins.c = u8::from(version.states[ins.k as usize].kind == 0);
+        }
+        // The same, and whether it's in the app.
+        Op::AddS => {
+            ins.c |= u8::from(types[ty(ins.a)] == Type::Num) << 1;
+            ins.c |= u8::from(version.states[ins.k as usize].kind == 0) << 2;
         }
         Op::Ask if module.effects[ins.k as usize].tells => op = Do::Tell,
         Op::Current => {

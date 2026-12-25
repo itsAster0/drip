@@ -511,6 +511,8 @@ fn index(k: i32, len: usize) -> Rule<usize> {
 }
 
 const WRONG: &str = "a register has the wrong type";
+const NO_NUMBER: &str = "something is added to what isn't a number";
+const NO_SIGN: &str = "c is neither 0 for adding nor 1 for taking away";
 const NO_SETS: &str = "a function changes state and doesn't say so";
 const NO_PAUSES: &str = "a function pauses and doesn't say so";
 
@@ -536,6 +538,13 @@ impl Place<'_> {
     }
 
     /// `r` has the type with this number.
+    /// What is added to a value of type t
+    fn number(&self, r: u8, t: u16) -> Rule {
+        let is_number = matches!(self.m.types[usize::from(t)], Type::Int | Type::Num);
+        need(is_number, NO_NUMBER)?;
+        self.holds(r, t)
+    }
+
     fn holds(&self, r: u8, t: u16) -> Rule {
         self.is(r, self.m.types[usize::from(t)])
     }
@@ -798,6 +807,16 @@ impl Place<'_> {
                 self.of_kind(b, state.scope)?;
                 self.row(a.into(), m.holds(state))
             }
+            Op::AddS => {
+                let state = self.state(k)?;
+                self.may(false, true)?;
+                self.of_kind(b, state.scope)?;
+                need(c <= 1, NO_SIGN)?;
+                let [ty] = *m.holds(state) else {
+                    return Err(NO_NUMBER);
+                };
+                self.number(a, ty)
+            }
             Op::KeyS => {
                 let kind = self.scope(b)?;
                 let key = &m.scope(kind).expect("the types are right").key;
@@ -834,6 +853,12 @@ impl Place<'_> {
                 self.may(false, true)?;
                 let fields = self.fields(a)?;
                 self.holds(b, fields[index(k, fields.len())?])
+            }
+            Op::AddF => {
+                self.may(false, true)?;
+                let fields = self.fields(a)?;
+                need(c <= 1, NO_SIGN)?;
+                self.number(b, fields[index(k, fields.len())?])
             }
 
             Op::NewL => self.list(a).map(drop),
@@ -1297,6 +1322,8 @@ mod tests {
             (ins(Op::Forget, OPENED, 0, 0, 2), "a"),
             (ins(Op::NewF, FN, TEXT, 0, 1), "ab"),
             (ins(Op::CallF, CALLF, 0, 0, 0), "a"),
+            (ins(Op::AddF, REC, INT, 1, 0), "ab"),
+            (ins(Op::AddS, INT, 0, 0, 1), "a"),
         ]
     }
 
@@ -1378,6 +1405,7 @@ mod tests {
         for k in [-1, 2] {
             assert_eq!(why(with(ins(Op::GetF, TEXT, REC, 0, k))), TABLE);
             assert_eq!(why(with(ins(Op::SetF, REC, TEXT, 0, k))), TABLE);
+            assert_eq!(why(with(ins(Op::AddF, REC, INT, 0, k))), TABLE);
         }
         for k in [-1, 2] {
             assert_eq!(why(with(ins(Op::GetLF, TEXT, RECS, INT, k))), TABLE);
@@ -1389,6 +1417,7 @@ mod tests {
             (Op::NewF, FN, TEXT, [-1, 2]),
             (Op::GetS, TEXT, ACCOUNT, [-1, 2]),
             (Op::SetS, TEXT, ACCOUNT, [-1, 2]),
+            (Op::AddS, INT, ACCOUNT, [-1, 2]),
             (Op::KeyS, TEXT, ACCOUNT, [-1, 2]),
             (Op::Current, FOUND, ACCOUNT, [0, 3]),
             (Op::Current, FOUND, ACCOUNT, [-1, 1 << 16 | 2]),
@@ -1401,6 +1430,37 @@ mod tests {
             for k in bad {
                 assert_eq!(why(with(ins(op, a, b, 0, k))), TABLE, "{op:?} {k}");
             }
+        }
+    }
+
+    #[test]
+    fn only_a_number_is_added_to_a_number() {
+        for c in [2, 255] {
+            assert_eq!(why(with(ins(Op::AddF, REC, INT, c, 0))), NO_SIGN);
+            assert_eq!(why(with(ins(Op::AddS, INT, 0, c, 1))), NO_SIGN);
+        }
+        // A text, and what has two values
+        assert_eq!(why(with(ins(Op::AddF, REC, TEXT, 0, 1))), NO_NUMBER);
+        assert_eq!(why(with(ins(Op::AddS, TEXT, ACCOUNT, 0, 0))), NO_NUMBER);
+        for (results, right) in [
+            (&[0][..], true),
+            (&[1], false),
+            (&[0, 0], false),
+            (&[], false),
+        ] {
+            let mut m = with(ins(Op::AddS, INT, 0, 0, 1));
+            let first = m.states[1].first as usize;
+            m.funcs[first].results = results.to_vec();
+            assert_eq!(check(m).is_ok(), right, "{results:?}");
+        }
+        // The scope of a state has to be one of its kind.
+        let mut m = with(ins(Op::AddS, INT, ACCOUNT, 0, 0));
+        let first = m.states[0].first as usize;
+        m.funcs[first].results = vec![0];
+        assert!(check(m.clone()).is_ok());
+        for b in [INT, TERM, 255] {
+            m.funcs[0].code = with(ins(Op::AddS, INT, b, 0, 0)).funcs[0].code.clone();
+            assert!(check(m.clone()).is_err(), "{b}");
         }
     }
 
@@ -2185,7 +2245,15 @@ mod tests {
             let pauses = matches!(one.op, Op::Ask | Op::Single | Op::Together);
             let sets = matches!(
                 one.op,
-                Op::SetF | Op::SetS | Op::Open | Op::Close | Op::Forget | Op::Undo | Op::Quit
+                Op::SetF
+                    | Op::SetS
+                    | Op::AddF
+                    | Op::AddS
+                    | Op::Open
+                    | Op::Close
+                    | Op::Forget
+                    | Op::Undo
+                    | Op::Quit
             );
             let mut m = with(one);
             m.funcs[0].pauses = false;
@@ -2428,7 +2496,7 @@ mod tests {
 
     #[test]
     fn b_says_nothing_for_the_app() {
-        for (op, a, k) in [(Op::GetS, INT, 1), (Op::SetS, INT, 1)] {
+        for (op, a, k) in [(Op::GetS, INT, 1), (Op::SetS, INT, 1), (Op::AddS, INT, 1)] {
             for b in [INT, TEXT, 255] {
                 assert!(check(with(ins(op, a, b, 0, k))).is_ok());
             }

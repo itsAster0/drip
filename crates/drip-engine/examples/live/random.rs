@@ -136,7 +136,8 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32], views: &[u32])
                 }
                 Ins::Read(r, up, there + rng.pick(&[21, 23, 31]))
             }
-            31..=43 => Ins::Write(up, there + rng.pick(&[20, 22, 30]), n),
+            31..=37 => Ins::Write(up, there + rng.pick(&[20, 22, 30]), n),
+            38..=43 => Ins::More(up, there + rng.pick(&[20, 22, 30]), n),
             44..=50 => Ins::Write(up, there + rng.pick(&[21, 23, 31]), known),
             51..=58 => {
                 made.push(r);
@@ -343,6 +344,7 @@ fn module(rng: &mut Rng, old: Option<&Module>, pages: bool) -> Module {
                 code.iter().all(|ins| match ins {
                     Ins::Read(_, _, name)
                     | Ins::Write(_, name, _)
+                    | Ins::More(_, name, _)
                     | Ins::Peek(_, _, _, _, name) => has(name),
                     Ins::Single(_, name, ..) if name % 100 == MANAGED => has(name),
                     Ins::Single(_, name, ..) => singles.contains(name),
@@ -646,6 +648,7 @@ fn write_module(module: &Module, to: &mut impl Write) -> io::Result<()> {
                 Ins::Quit => write!(to, " 17"),
                 Ins::Forget(up, kind, key) => write!(to, " 18 {up} {kind} {key}"),
                 Ins::Tell(what, a) => write!(to, " 19 {} {a}", *what as u8),
+                Ins::More(up, name, a) => write!(to, " 20 {up} {name} {a}"),
                 Ins::Into(_) | Ins::Back => unreachable!("not in the model"),
             }?;
         }

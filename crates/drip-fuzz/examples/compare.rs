@@ -12,7 +12,9 @@ fn line(bytes: &[u8], event: usize, work: Option<usize>) -> String {
     };
     // Only an engine can run it. `apps.rs` does that.
     let mut all = module.funcs.iter().flat_map(|f| &f.code);
-    if all.any(|ins| (Op::GetS as u8..=Op::Forget as u8).contains(&(ins.op as u8))) {
+    if all.any(|ins| {
+        ins.op == Op::AddS || (Op::GetS as u8..=Op::Forget as u8).contains(&(ins.op as u8))
+    }) {
         return "asks".into();
     }
     let Some(func) = module.funcs.first().filter(|f| f.inputs == 0) else {

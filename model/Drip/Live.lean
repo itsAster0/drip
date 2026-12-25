@@ -31,6 +31,8 @@ inductive Ins where
   /-- State of a scope -/
   | read (r up name : Nat)
   | write (up name a : Nat)
+  /-- `+=`: adds the number in `a` to a state -/
+  | more (up name a : Nat)
   | make (r : Nat)
   /-- State of the source with inputs of this kind and key right inside that scope. 0 when it isn't kept -/
   | peek (r up kind key name : Nat)
@@ -345,7 +347,7 @@ def Control.brings (k : Control) (t : Task) : Bool :=
 
 def endDone (k : Control) (t : Task) (v : Val) : Plan :=
   k.over t (.ok v) (match t.scopes with
-    | scope :: _ => if k.brings t then [.write t.id t.part (.slot scope t.fn) v] else []
+    | scope :: _ => if k.brings t then [.write t.id t.part (.slot scope t.fn) (.set v)] else []
     | [] => []) (.ended t.id .done v.shown)
 
 def endFailed (k : Control) (t : Task) : Plan := k.over t .failed [] (.ended t.id .failed none)
@@ -535,7 +537,12 @@ def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
     | some scope => go (put r (look (.slot scope name) m.cells))
     | none => endBug k t
   | .write up name a => match t.scopes[up]? with
-    | some scope => go next [.write t.id t.part (.slot scope name) (reg a)]
+    | some scope => go next [.write t.id t.part (.slot scope name) (.set (reg a))]
+    | none => endBug k t
+  | .more up name a => match t.scopes[up]? with
+    | some scope => match look (.slot scope name) m.cells, reg a with
+      | .num _, .num d => go next [.write t.id t.part (.slot scope name) (.add d)]
+      | _, _ => endBug k t
     | none => endBug k t
   | .make r => go (put r (.row m.rows)) [.make]
   | .peek r up kind key name => match k.find (t.scopes.drop up) kind key with
@@ -545,7 +552,7 @@ def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
     | .row x => go (put r (look (.field x name) m.cells))
     | .num _ => endBug k t
   | .set a name r => match reg a with
-    | .row x => go next [.write t.id t.part (.field x name) (reg r)]
+    | .row x => go next [.write t.id t.part (.field x name) (.set (reg r))]
     | .num _ => endBug k t
   | .call r effect a undo =>
     pause { k with next := k.next + 1 } { next with wait := .call k.next, into := r, undo }

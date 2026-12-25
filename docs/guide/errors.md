@@ -77,4 +77,4 @@ view Buy(stop: text) {
 
 ## Taking a change back
 
-`Http.post(url) else undo` reverses what this event changed in state since it started, and ends the event. A value that something else has changed since stays. What was sent to the phone or the network can't be taken back.
+`Http.post(url) else undo` reverses what this event changed in state since it started, and ends the event. What other events changed stays: when one of two quick likes fails, the other one still counts, because `+=` and `-=` only take back their own part. A value that something else has set with `=` since stays as it is. What was sent to the phone or the network can't be taken back.

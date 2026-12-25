@@ -175,6 +175,13 @@ abbrev Run := Except End
   let fits := Int64.ofInt n
   if fits.toInt = n then .ok fits else bug .Overflow
 
+/-- What `AddF` and `AddS` put in place of `old` -/
+def sum (old more : Value) (less : Bool) : Run Value :=
+  match old, more with
+  | .int x, .int y => (whole (if less then x.toInt - y.toInt else x.toInt + y.toInt)).map .int
+  | .num x, .num y => .ok (.num (if less then x - y else x + y))
+  | _, _ => wrong
+
 /-- Rounded down. -/
 @[inline] def floor (x : Float) : Run Int64 :=
   let y := x.floor
@@ -464,6 +471,14 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
         match s.world.rows[n]?.bind (·.fields[i.at]?) with
         | none => wrong
         | some old => State.next { s with world := s.world.setField n i.at old v })
+    | .AddF => do
+      let v ← s.get i.b
+      (match ← s.record i.a with
+      | 0 => bug .NoRecord
+      | n + 1 =>
+        match s.world.rows[n]?.bind (·.fields[i.at]?) with
+        | none => wrong
+        | some old => do State.next { s with world := s.world.setField n i.at old (← sum old v (i.c == 1)) })
 
     | .NewL => s.put i.a (.list #[])
     | .LenL => do s.put i.a (.int (← whole (← s.list i.b).size))
@@ -631,6 +646,17 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
       let new ← s.span i.a.toNat types.size
       if m.path state.scope.toNat = some x.path then
         State.next { s with world := s.world.setState n place (m.held s.world n place types) new }
+      else wrong
+    | .AddS => do
+      let (state, types) ← need (m.stateAt i.at)
+      let (n, x) ← s.useIn state.scope i.b
+      let place ← need s.places[i.at]?
+      let more ← s.get i.a
+      if m.path state.scope.toNat = some x.path then
+        match (m.held s.world n place types)[0]? with
+        | none => wrong
+        | some old => do
+          State.next { s with world := s.world.setState n place (m.held s.world n place types) #[← sum old more (i.c == 1)] }
       else wrong
     | .KeyS => do
       let x ← s.use (← s.scope i.b)

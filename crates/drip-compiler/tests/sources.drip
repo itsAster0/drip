@@ -418,3 +418,28 @@ test "an answer by hand stays with many places" {
   wait(1s)
   check(bus(1).value.len == 1)
 }
+
+fn attend(course: Course, after: duration) {
+  course.attended += 1
+  course.pinned = true
+  save(after) else undo
+}
+fn save(after: duration) -> nil! {
+  wait(after)
+  fail("no")
+}
+test "undo leaves what the server said since, and takes back the rest" {
+  answers = [Course { code: "a", name: "Algebra", attended: 10 }]
+  let all = courses.get() else fail
+  let one = all[0]
+  event { attend(one, 3s) }
+  event { one.attended += 1 }
+  check(one.attended == 12)
+  answers = [Course { code: "a", name: "Algebra", attended: 11 }]
+  courses.refresh()
+  Clock.move(1s)
+  check(one.attended == 11)
+  event { one.attended += 1 }
+  Clock.move(2s)
+  check(one.attended == 12)
+}

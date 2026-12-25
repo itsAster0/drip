@@ -3,7 +3,7 @@
 use crate::heap::Kind;
 use crate::task::Wait;
 use crate::{Limits, Vm};
-use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Rest, Value};
+use drip_code::border::{APP, Cell, Code, Engine, Interpreter, More, Rest, Value};
 use drip_code::{
     Bug, Effect, Func, Ins, Module, Op, Record, Scope, ScopeState, Start, State, Type, check,
 };
@@ -27,7 +27,7 @@ struct Notes {
 impl drip_code::views::Hears for Notes {}
 
 impl Engine for Notes {
-    fn changes(&mut self, cell: Cell, old: u64) {
+    fn changes(&mut self, cell: Cell, old: u64, _: Option<More>) {
         self.notes.push((cell, old));
     }
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {

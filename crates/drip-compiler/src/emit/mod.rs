@@ -411,7 +411,7 @@ fn used_entries(
         all
     };
     // A first value comes after those that it reads.
-    let mut states = used(&[Op::GetS, Op::SetS]);
+    let mut states = used(&[Op::GetS, Op::SetS, Op::AddS]);
     // The engine needs all of a source.
     let mut sources: Vec<usize> = states
         .iter()
@@ -525,7 +525,7 @@ fn used_entries(
         .collect();
     for ins in module.funcs.iter_mut().flat_map(|func| &mut func.code) {
         let all = match ins.op {
-            Op::GetS | Op::SetS => &states,
+            Op::GetS | Op::SetS | Op::AddS => &states,
             Op::Ask => &effects,
             Op::Single => &starts,
             Op::Together => &groups,

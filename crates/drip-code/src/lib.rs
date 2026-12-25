@@ -113,7 +113,7 @@
 //! | Needs | Instructions |
 //! |---|---|
 //! | `pauses` | `Ask` of an effect that doesn't [tell](Effect::tells), `Single`, `Together` |
-//! | `sets` | `SetF`, `SetS`, `Open` of a kind without [`Scope::many`], `Close`, `Forget`, `Undo`, `Quit` |
+//! | `sets` | `SetF`, `SetS`, `AddF`, `AddS`, `Open` of a kind without [`Scope::many`], `Close`, `Forget`, `Undo`, `Quit` |
 //!
 //! # Functions that are values
 //!
@@ -156,6 +156,7 @@ mod bytes;
 mod check;
 #[cfg(test)]
 mod ghost;
+mod more;
 pub mod needs;
 mod states;
 pub mod views;
@@ -439,10 +440,16 @@ pub enum Op {
     /// Calls the function in a + r, whose type is values[k], with its inputs from a + r + 1 on. The results come to a, a + 1, .., and r
     /// is their number, but at least 1. No function is `Bug::NoRecord`, and after that it's like a `Call`
     CallF,
+
+    // Adding to what others can see. `Undo` takes back just what was added: see [`border::More`]. `SetF` and `SetS` say what is there now
+    /// a.field k = a.field k + b, or - b when c is 1. c is 0 or 1. Both are Int or both Num
+    AddF,
+    /// The value of state k of the scope in b = itself + a, or - a when c is 1. c is 0 or 1. The state has one value, an Int or a Num
+    AddS,
 }
 
 impl Op {
-    pub const COUNT: u8 = Op::CallF as u8 + 1;
+    pub const COUNT: u8 = Op::AddS as u8 + 1;
 }
 
 /// At most 256 registers. The first `inputs` ones are the inputs.

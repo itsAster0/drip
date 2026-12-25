@@ -68,7 +68,7 @@ impl Interpreter for Fields {
         for n in 0..writes {
             let row = n % cells;
             let value = &mut self.values[row as usize];
-            engine.changes(Cell::Field { column: 0, row }, *value);
+            engine.changes(Cell::Field { column: 0, row }, *value, None);
             *value = task + u64::from(n);
         }
         match *func {
@@ -100,14 +100,16 @@ impl Interpreter for Fields {
         true
     }
 
-    // Nothing here comes to these.
-    fn answer_held(&mut self, _: u64, _: Held) -> bool {
-        unreachable!()
-    }
+    // The engine asks for the names it knows itself when it starts. There are none here.
     fn name(&mut self, _: &str) -> u32 {
-        unreachable!()
+        u32::MAX
     }
     fn text(&self, _: u32) -> &str {
+        ""
+    }
+
+    // Nothing here comes to these.
+    fn answer_held(&mut self, _: u64, _: Held) -> bool {
         unreachable!()
     }
     fn unload(&mut self, _: u64) {

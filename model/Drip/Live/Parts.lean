@@ -368,6 +368,7 @@ theorem exec_nest (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs 
   | read => simp only [exec]; split <;> first | exact go .rfl | exact over _ _ _
   | peek => simp only [exec]; split <;> exact go .rfl
   | write => simp only [exec]; split <;> first | exact go .rfl | exact over _ _ _
+  | more => simp only [exec]; (repeat' split) <;> first | exact go .rfl | exact over _ _ _
   | make => exact go .rfl
   | get => simp only [exec]; split <;> first | exact go .rfl | exact over _ _ _
   | set => simp only [exec]; split <;> first | exact go .rfl | exact over _ _ _

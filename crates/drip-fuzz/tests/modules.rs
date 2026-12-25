@@ -124,10 +124,9 @@ fn cleanup_never_changes_what_a_module_gives() {
 fn damaged(part: u64) {
     // Those that ask the engine have their own test.
     let asks = |m: &Module| {
-        m.funcs
-            .iter()
-            .flat_map(|f| &f.code)
-            .any(|ins| (Op::GetS as u8..=Op::Forget as u8).contains(&(ins.op as u8)))
+        m.funcs.iter().flat_map(|f| &f.code).any(|ins| {
+            ins.op == Op::AddS || (Op::GetS as u8..=Op::Forget as u8).contains(&(ins.op as u8))
+        })
     };
 
     let (mut bad_bytes, mut refused, mut accepted) = (0, 0, 0);
@@ -261,7 +260,7 @@ fn random_apps(part: u64) {
             second.states.pop();
             let names = second.states.len() as i32;
             for ins in second.funcs.iter_mut().flat_map(|f| &mut f.code) {
-                if matches!(ins.op, Op::GetS | Op::SetS) && ins.k == names {
+                if matches!(ins.op, Op::GetS | Op::SetS | Op::AddS) && ins.k == names {
                     // Without that state, its code ends there.
                     *ins = drip_code::Ins {
                         op: Op::Stop,

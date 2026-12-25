@@ -163,7 +163,7 @@ fn message() -> text {
 }
 ---
 check(message() == "Couldn't load your marks")
-=== spec.md: So `x.count += f()` reads `x.count` before it calls `f`
+=== spec.md: Only `x.count += f()` calls `f` first, and then changes what `x.count` holds by now
 type Box { count: int }
 fn f(x: Box) -> int {
   x.count = 100
@@ -172,7 +172,7 @@ fn f(x: Box) -> int {
 ---
 let x = Box { count: 1 }
 x.count += f(x)
-check(x.count == 2)
+check(x.count == 101)
 === spec.md: From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`
 check(1 + 2 * 3 == 7 && (true || false && false))
 === guide.md: `for i in 0..3 { }` for 0, 1 and 2

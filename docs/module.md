@@ -9,7 +9,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 
 | Part | Bytes |
 |---|---|
-| Start | `DRIP`, then the version as `u32`, now 9 |
+| Start | `DRIP`, then the version as `u32`, now 10 |
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8, `Func` 9), then two `u16`. What a case doesn't use is 0 |
 | `records` | A list. Each is its `name`, and `fields` as a list of `u16`. One that the compiler made has no name. No script changes those, so two are the same when their fields are |
 | `values` | A list of the types of functions that are values. Each is its `name`, `inputs` as a list of `u16`, `lent` as a list of `u8`, `results` as a list of `u16`, and `cases` as a list. Each of those is its `func` as `u32`, and `takes` as 0 or as 1 and the record as `u16` |
@@ -89,6 +89,7 @@ A module has no version for an effect. What the effect looks like is its version
 | Scopes and states | `GetS` 83, `SetS` 84, `KeyS` 85, `Outer` 86, `Current` 87, `Open` 88, `Close` 89, |
 | Asking the engine | `Ask` 90, `Single` 91, `Together` 92, `Undo` 93, `Quit` 94, `Forget` 95, |
 | Functions that are values | `NewF` 96, `CallF` 97, |
+| Adding to what others can see | `AddF` 98, `AddS` 99, |
 
 ## Rules of the check
 

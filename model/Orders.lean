@@ -434,7 +434,7 @@ def Drip.Live.Engine.all (e : Engine) : String :=
     let names := (k.code.flatMap fun c => (c.2.slots.filter (·.kind = s.kind)).map (·.name)).eraseDups
     names.map fun n => s!"{s.num}.{n}={e.deep 3 (look (.slot s.num n) e.mem.cells)}"
   s!"code {orDash (k.code.map (toString ·.1)) " "} | tasks {orDash (k.tasks.map fun t => s!"{t.id}@{t.ver}") " "} | " ++
-    s!"{" ".intercalate state} | {e.mem.rows} rows, {e.mem.notes.length} notes"
+    s!"{" ".intercalate state} | {e.mem.rows} rows, {(e.mem.notes.filter (!·.final)).length} notes"
 
 def Drip.Live.Timed.text (a : Timed) (outs : List Out) : String :=
   s!"{orDash (outs.map (·.text)) ", "} | {a.engine.all} | next {(a.due.map toString).getD "never"}"
@@ -838,6 +838,7 @@ def readIns : Read Ins := do
   | 16 => return .undo
   | 17 => return .quit
   | 18 => return .forget (← nat) (← nat) (← nat)
+  | 20 => return .more (← nat) (← nat) (← nat)
   | 19 => return .tell ([Tells.go, .open_, .ask].getD (← nat) .back) (← nat)
   | _ => return .bug
 

@@ -143,7 +143,7 @@ struct Notes(Vec<(border::Cell, u64)>);
 impl drip_code::views::Hears for Notes {}
 
 impl Engine for Notes {
-    fn changes(&mut self, cell: border::Cell, old: u64) {
+    fn changes(&mut self, cell: border::Cell, old: u64, _: Option<border::More>) {
         self.0.push((cell, old));
     }
     fn current(&self, _: u64, _: u32) -> Option<u64> {
