@@ -1,11 +1,75 @@
 // Release 1 of the app in the tests for updates.
 
 saved taps = 0
+state session = 0
+state restarting = false
+state checked = ""
+state settings_done = false
+
+fn weight_name(w: UpdateWeight) -> text {
+  match w {
+    .Usual => "usual"
+    .Important => "important"
+    .Urgent => "urgent"
+  }
+}
+
+fn show_update(u: Update) -> text {
+  match u {
+    .Nothing => "nothing"
+    .Loading(done) => "loading {round(done * 100)}"
+    .Ready(w, note) => "ready {weight_name(w)}: {note}"
+    .Failed(why) => match why {
+      .Offline => "offline"
+      .TimedOut => "timedout"
+      .Denied => "denied"
+      .Full => "full"
+      .Failed(msg) => "failed: {msg}"
+    }
+  }
+}
 
 screen Home() {
-  column(pad: .large, gap: 10) {
-    text("One {taps}", .title)
-    button("Tap") { taps += 1 }
+  if restarting {
+    column(pad: .large, gap: 10) { text("Starting new version", .title) }
+  } else {
+    column(pad: .large, gap: 10) {
+      text("One {taps}", .title)
+      text("Session {session} {checked} {settings_done}")
+      match Updates.state {
+        .Nothing => text("Up to date")
+        .Loading(done) => text("Loading {round(done * 100)}%")
+        .Ready(w, note) => {
+          text("Ready {weight_name(w)}: {note}")
+          button("Update") {
+            restarting = true
+            Updates.restart()
+          }
+        }
+        .Failed(why) => text("Failed {why.message}")
+      }
+      button("Tap") {
+        taps += 1
+        session += 1
+      }
+      button("Check") { checked = show_update(Updates.check()) }
+      button("Loop") {
+        var n = 0
+        for _ in 0..5 {
+          let _ = Updates.check()
+          n += 1
+        }
+        checked = "loop {n}"
+      }
+      button("Leave") {
+        Updates.setup(UpdateSetup { after: 0ms, every: 1m, on_leave: true })
+        checked = "leave on"
+      }
+      button("Settings") {
+        Permission.open_settings()
+        settings_done = true
+      }
+    }
   }
 }
 

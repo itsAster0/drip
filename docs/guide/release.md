@@ -43,3 +43,27 @@ test "people keep what they chose" {
 - which phones get the release over the air, and which need a new app from the store.
 
 Without `--try` it signs the release with the key that `drip keys app.drip` makes once.
+
+## Weight, notes and updates from code
+
+Pass `--weight important` or `--weight urgent` (default `usual`), `--note "Fixes sign-in"` for the main language, and `--note-in hi "..."` for other languages of the app (at most 300 characters each). A phone that skips releases takes the highest weight among them and shows only the newest note.
+
+Native code always looks for updates by itself; a script cannot stop or delay it, and no weight restarts the app by itself. The app draws all update UI itself from `Updates.state`:
+
+```
+view UpdateBanner() {
+  match Updates.state {
+    .Loading(done) => progress(done, "Downloading update")
+    .Ready(.Important, note) => card {
+      text(if note != "" { note } else { "An update is ready" })
+      button("Restart to update") { Updates.restart() }
+    }
+    _ => { }
+  }
+}
+```
+
+- `Updates.check() -> Update` looks now (or joins a look already running, rate-limited to once a minute).
+- `Updates.restart()` starts the ready release now (`saved` stays, `state` begins anew). Does nothing when none is ready.
+- `Updates.setup(UpdateSetup { after: 1s, every: 10m, on_leave: true })` tunes native looks once per start: `after` (0 to 3s), `every` (1m to 30m), and `on_leave` (start a ready release the next time the user leaves and returns idle).
+- `on Updates.changed { state => }` runs as the state changes. In tests, use `answer(Updates.check, ...)`, `happen(Updates.changed, ...)`, and `calls(Updates.restart)`.

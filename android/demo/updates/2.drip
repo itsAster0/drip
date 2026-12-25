@@ -1,11 +1,48 @@
 // Release 2 of the app in the tests for updates.
 
 saved taps = 0
+state session = 0
+state restarting = false
+state checked = ""
+
+fn weight_name(w: UpdateWeight) -> text {
+  match w {
+    .Usual => "usual"
+    .Important => "important"
+    .Urgent => "urgent"
+  }
+}
 
 screen Home() {
-  column(pad: .large, gap: 10) {
-    text("Two {taps}", .title)
-    button("Tap") { taps += 1 }
+  if restarting {
+    column(pad: .large, gap: 10) { text("Starting new version", .title) }
+  } else {
+    column(pad: .large, gap: 10) {
+      text("Two {taps}", .title)
+      text("Session {session} {checked}")
+      match Updates.state {
+        .Ready(w, note) => {
+          text("Ready {weight_name(w)}: {note}")
+          button("Update") {
+            restarting = true
+            Updates.restart()
+          }
+        }
+        _ => { }
+      }
+      button("Tap") {
+        taps += 1
+        session += 1
+      }
+      button("Check") {
+        let got = Updates.check()
+        checked = match got {
+          .Nothing => "nothing"
+          .Ready(w, note) => "ready {weight_name(w)}: {note}"
+          _ => "other"
+        }
+      }
+    }
   }
 }
 
