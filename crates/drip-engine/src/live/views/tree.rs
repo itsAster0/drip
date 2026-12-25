@@ -888,7 +888,8 @@ impl Views {
         let is = |at, bit| if tale.is_true(line, at) { bit } else { 0 };
         let mut state = is(OFF, state::DISABLED) | is(LIVE, state::LIVE);
         match role {
-            Role::None if state & state::LIVE != 0 => {}
+            // With words of its own it has something to say.
+            Role::None if state & state::LIVE != 0 || !tale.text(line, LABEL).is_empty() => {}
             Role::None => state |= state::HIDDEN,
             Role::Switch | Role::Checkbox | Role::Radio => {
                 state |= state::CAN_BE_ON | is(ON, state::ON);

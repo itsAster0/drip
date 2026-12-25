@@ -993,8 +993,15 @@ impl Reader<'_> {
         self.bump();
         // The parts of a kit are views in lower case, such as `card`, so any name is right.
         let head = self.attempt(|r| {
+            // A theme can also build one of another file, such as `design.page`.
+            let (name, of) = if r.theme && r.ahead(1) == Kind::Dot {
+                let path = r.path("the name of a view")?;
+                (path.names[path.names.len() - 1].clone(), Some(path))
+            } else {
+                (r.name("the name of a view")?, None)
+            };
             let head = (
-                r.name("the name of a view")?,
+                (name, of),
                 r.generics()?,
                 r.inputs(true)?,
                 match r.kind() {
@@ -1011,9 +1018,10 @@ impl Reader<'_> {
             Ok(head)
         })?;
         let body = self.block(Place::View, false)?;
-        let (name, generics, inputs, within) = head.ok_or(Stop)?;
+        let ((name, of), generics, inputs, within) = head.ok_or(Stop)?;
         Ok(View {
             name,
+            of,
             generics,
             inputs,
             within,

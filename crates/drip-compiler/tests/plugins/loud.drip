@@ -1,0 +1,17 @@
+/// `design` for people who like it louder: `loud.Loud.use()` in `main`, and no page has to change.
+use design
+
+pub theme Loud from design.Calm {
+  colors { page: #FFE94A  accent: #C2185B  line: #1A1C1E }
+  dark { page: #2B2400 }
+  corners { card: 0  button: 0 }
+  look design.section.rows { border: 2 }
+  look design.entry.body { pad: .medium }
+  view design.detail(label: text, value: text) {
+    design.entry {
+      says(.None, "{label}, {value}")
+      text(label, .label)
+      text(value, bold: true)
+    }
+  }
+}

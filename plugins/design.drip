@@ -1,0 +1,195 @@
+/// Pages that read like what they show, with one look for all of them:
+///
+/// ```
+/// design.page("Profile") {
+///   design.section("Academic") {
+///     design.detail("Programme", student.programme)
+///     design.item("Courses", "{courses.len}") { go(Courses()) }
+///   }
+/// }
+/// ```
+///
+/// Space, scrolling, the lines between rows, and what a screen reader says come with it. An app changes a part with a look, such as
+/// `look design.section { gap: 4 }`, or all of it with `theme Mine from design.Calm { }`, where a `view design.detail(..)` builds one in another way.
+
+pub theme Calm {
+  colors {
+    page: #F5F5F3
+    card: #FFFFFF
+    ink: #1A1C1E
+    accent: #2A5BD7
+    on_accent: #FFFFFF
+    hint: #5C626B
+    line: #E0E1E4
+    good: #1B7F4B
+    bad: #B3261E
+  }
+  dark {
+    page: #111315
+    card: #1C1F22
+    ink: #ECEDEE
+    accent: #A3BEFF
+    on_accent: #0F1B38
+    hint: #A7ADB6
+    line: #34383D
+    good: #7BD5A6
+    bad: #FFB0A8
+  }
+  space { small: 8  medium: 12  large: 16  apart: 28 }
+  corners { card: 16  button: 12 }
+  fonts {
+    body: font("Sans", 16)  title: font("Sans", 28, bold: true)  small: font("Sans", 14)
+    strong: font("Sans", 14, bold: true)
+  }
+  look input { fill: .page  border: 0  focused { border: 2 } }
+}
+
+pub look page { fill: .page  width: .fill  height: .fill }
+pub look heading { width: .fill  font: .title }
+pub look section { width: .fill  gap: .small }
+pub look section.rows { fill: .card  corners: .card  width: .fill }
+pub look section.heading { font: .strong  ink: .hint }
+pub look entry.body { width: .fill  pad: .large  gap: .small  pressed { opacity: 0.6 } }
+pub look switch.body { width: .fill  pad: .small }
+pub look detail.label { ink: .hint }
+pub look item.note { ink: .hint }
+
+// Lines of text get hard to read when they are longer.
+let widest = 640
+
+/// A whole screen: its title, and below that what is in it. All of it moves when it has no room. Around a `list` it says `moves: false`,
+/// because a list moves by itself.
+pub view page(title: text, moves: bool = true, body: view) {
+  if moves {
+    scroll(width: .fill, height: .fill) {
+      sheet(.Content) { heading(title)  body() }
+    }
+  } else {
+    sheet(.Fill) { heading(title)  body() }
+  }
+}
+
+view sheet(tall: Size, body: view) {
+  arranged(in_the_middle, one_below_other, gap: .apart, pad: .large, width: .fill, height: tall) { body() }
+}
+
+/// The title of a page.
+pub view heading(title: text) {
+  says(.Heading, title)
+  text(title)
+}
+
+/// Parts that belong together, with a line between them.
+pub view section(title: text = "", body: view) {
+  if title != "" {
+    box {
+      says(.Heading, title)
+      text(title, .heading)
+    }
+  }
+  arranged(all_the_way, rows_with_lines, .rows) { body() }
+}
+
+/// Any parts as one row of a section, such as an `input`.
+pub view entry(body: view) {
+  divider()
+  column(.body) { body() }
+}
+
+/// What something is called and its value, next to each other when there is room for both.
+pub view detail(label: text, value: text) {
+  entry {
+    pair {
+      says(.None, "{label}, {value}")
+      text(label, .label)
+      text(value)
+    }
+  }
+}
+
+/// A row that does something, such as opening a page.
+pub view item(label: text, note: text = "", run: () -> nil) {
+  entry {
+    says(.Button, if note == "" { label } else { "{label}, {note}" })
+    tap { run() }
+    pair {
+      text(label)
+      text(if note == "" { "›" } else { "{note} ›" }, .note)
+    }
+  }
+}
+
+/// A row with something that is on or off.
+pub view switch(label: text, value: bool, disabled: bool = false, set: (bool) -> nil) {
+  divider()
+  column(.body) {
+    toggle(value, label, disabled: disabled) { on => set(on) }
+  }
+}
+
+view pair(body: view) {
+  arranged(at_both_ends, side_by_side, gap: .large, width: .fill) { body() }
+}
+
+// Where everything goes.
+
+fn in_the_middle(area: Area) -> Placed {
+  let most = area.parts.map(it => it.wants).max() ?? 0
+  let room = area.room ?? most
+  let wide = min(room, widest)
+  return Placed { parts: area.parts.map(_ => Place { at: (room - wide) / 2, size: wide }), size: room }
+}
+
+fn all_the_way(area: Area) -> Placed {
+  let room = area.room ?? area.parts.map(it => it.wants).max() ?? 0
+  return Placed { parts: area.parts.map(_ => Place { at: 0, size: room }) }
+}
+
+// Those with `height: .fill` share what the others leave.
+fn one_below_other(area: Area) -> Placed {
+  let used = area.parts.sum(it => if it.fills { 0 } else { it.wants }) + area.gap * max(area.parts.len - 1, 0)
+  let share = if let room = area.room { max(room - used, 0) / max(area.parts.count(it => it.fills), 1) }
+    else { nil }
+  var top = 0.0
+  var parts: [Place] = []
+  for it in area.parts {
+    let size = if it.fills { share ?? it.wants } else { it.wants }
+    parts.push(Place { at: top, size })
+    top += size + area.gap
+  }
+  return Placed { parts }
+}
+
+// A line is only for between two rows. Nothing else is as thin.
+fn rows_with_lines(area: Area) -> Placed {
+  var top = 0.0
+  var parts: [Place] = []
+  for it, at in area.parts {
+    let size = if it.wants <= 2 && at == 0 { 0 } else { it.wants }
+    parts.push(Place { at: top, size })
+    top += size
+  }
+  return Placed { parts }
+}
+
+fn at_both_ends(area: Area) -> Placed {
+  let wants = area.parts.sum(it => it.wants) + area.gap
+  let room = area.room ?? wants
+  if area.parts.len == 2 && wants <= room {
+    let last = area.parts[1].wants
+    return Placed {
+      parts: [Place { at: 0, size: area.parts[0].wants }, Place { at: room - last, size: last }],
+      size: room
+    }
+  }
+  return Placed { parts: area.parts.map(it => Place { at: 0, size: it.size_in(room) }) }
+}
+
+// On one line of writing, or below each other when both begin at the edge.
+fn side_by_side(area: Area) -> Placed {
+  if area.parts.len < 2 || area.parts[1].at == 0 {
+    return one_below_other(Area { room: area.room, gap: 0, parts: area.parts })
+  }
+  let lowest = area.parts.map(it => it.base).max() ?? 0
+  return Placed { parts: area.parts.map(it => Place { at: lowest - it.base, size: it.wants }) }
+}

@@ -761,6 +761,7 @@ pub mod tests {
         pub lefts: usize,
         /// The number of each job that is over, and why it didn't work.
         pub worked: Vec<(u64, Option<String>)>,
+        pub begun: Vec<u64>,
         /// The names of the words, each time that there were others.
         pub words: Vec<Vec<String>>,
     }
@@ -792,6 +793,7 @@ pub mod tests {
                 Say::Release { number, is_new, .. } => self.releases.push((number, is_new)),
                 Say::First => self.firsts += 1,
                 Say::Left => self.lefts += 1,
+                Say::Begins { number } => self.begun.push(number),
                 Say::Worked { number, why } => self.worked.push((number, why.map(Into::into))),
                 Say::Words(words) => {
                     (self.words).push(words.iter().map(|it| it.name.clone()).collect())

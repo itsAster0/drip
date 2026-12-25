@@ -53,8 +53,16 @@ class AppEngine(private val make: () -> Engine, private val trouble: (String) ->
         }
     }
 
+    /** An engine that ended before it could begin with this. */
+    @Synchronized
+    private fun moves(work: (Engine) -> Boolean): Boolean {
+        wake(work)
+        return true
+    }
+
     private fun begin() = make().also {
         it.trouble = trouble
+        it.elsewhere = ::moves
         newest = it
     }
 }
