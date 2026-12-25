@@ -1,11 +1,11 @@
-// Habits: daily check-ins, reminders of the day, streaks, and settings with a dark theme.
+// Habits: daily check-ins, local-time reminders of the day, streaks, and settings with a dark theme.
 
 type Habit {
-  key id: int,
-  name: text,
-  reminder_hour: int,
+  key id: int
+  name: text
+  reminder_hour: int
   reminder_minute: int
-  reminder_on: bool = true,
+  reminder_on: bool = true
   done_days: [text] = []
 }
 
@@ -20,15 +20,11 @@ fn two_digits(n: int) -> text { if n < 10 { "0{n}" } else { "{n}" } }
 fn reminder_label(h: Habit) -> text { "{two_digits(h.reminder_hour)}:{two_digits(h.reminder_minute)}" }
 fn day_key(t: time, zone: Zone) -> text { "{t.date(in: zone)}" }
 
-fn minute_of_day(t: time) -> int {
-  let since = t - Clock.epoch()
-  let total_minutes = floor(since / 1m)
-  return total_minutes % 1440
+fn minute_of_day(t: time, zone: Zone) -> int {
+  return floor(t.time_of_day(in: zone) / 1m)
 }
 
-fn is_done_on(habit: Habit, day: text) -> bool {
-  return habit.done_days.has(day)
-}
+fn is_done_on(habit: Habit, day: text) -> bool { habit.done_days.has(day) }
 
 fn toggle_done(habit: Habit, day: text) {
   if habit.done_days.has(day) {
@@ -66,14 +62,12 @@ fn best_streak(habit: Habit, today_time: time, zone: Zone) -> int {
   return best
 }
 
-fn reminder_key(habit: Habit, day: text) -> text {
-  return "{habit.id}:{day}"
-}
+fn reminder_key(habit: Habit, day: text) -> text { "{habit.id}:{day}" }
 
 fn due_reminders(all: [Habit], now: time, zone: Zone, enabled: bool, dismissed: [text]) -> [Habit] {
   if !enabled { return [] }
   let today = day_key(now, zone)
-  let mins = minute_of_day(now)
+  let mins = minute_of_day(now, zone)
   var due: [Habit] = []
   for h in all {
     if !h.reminder_on { continue }
@@ -86,18 +80,19 @@ fn due_reminders(all: [Habit], now: time, zone: Zone, enabled: bool, dismissed: 
 }
 
 fn completed_today(all: [Habit], today: text) -> int {
-  return all.count(h => is_done_on(h, today))
+  all.count(h => is_done_on(h, today))
 }
 
 fn add_habit(name: text, hour_text: text, min_text: text, reminder_on: bool) -> Habit! {
-  if name.len == 0 { fail("Enter a habit name") }
-  let hour = hour_text.int() else { fail("Enter an hour from 0 to 23") }
-  let minute = min_text.int() else { fail("Enter a minute from 0 to 59") }
+  let clean = name.trim()
+  if clean.len == 0 { fail("Enter a habit name") }
+  let hour = hour_text.trim().int() else { fail("Enter an hour from 0 to 23") }
+  let minute = min_text.trim().int() else { fail("Enter a minute from 0 to 59") }
   if hour < 0 || hour > 23 { fail("Hour must be 0 to 23") }
   if minute < 0 || minute > 59 { fail("Minute must be 0 to 59") }
   let item = Habit {
     id: next_id,
-    name,
+    name: clean,
     reminder_hour: hour,
     reminder_minute: minute,
     reminder_on
@@ -107,44 +102,29 @@ fn add_habit(name: text, hour_text: text, min_text: text, reminder_on: bool) -> 
   return item
 }
 
-fn remove_habit(id: int) {
-  habits = habits.filter(h => h.id != id)
-}
+fn remove_habit(id: int) { habits = habits.filter(h => h.id != id) }
 
 fn dismiss_reminder(habit: Habit, today: text) {
   let k = reminder_key(habit, today)
-  if !dismissed_reminders.has(k) {
-    dismissed_reminders.push(k)
-  }
+  if !dismissed_reminders.has(k) { dismissed_reminders.push(k) }
 }
 
-fn apply_theme() {
-  Theme.use(if dark_theme { Dark } else { Base })
-}
-
-fn sync_clock() {
-  now_time = Clock.now()
-}
+fn apply_theme() { Theme.use(if dark_theme { Dark } else { Base }) }
+fn sync_clock() { now_time = Clock.now() }
 
 on every(1m) { sync_clock() }
 on App.active { sync_clock() }
 
 view ReminderCard(habit: Habit, today: text) {
   card(.reminder_card) {
-    row(justify: .between, align: .center) {
-      column(gap: 2) {
-        text("Reminder: {habit.name}", .item_title)
-        text("Scheduled for {reminder_label(habit)}", .muted)
+    text("Reminder: {habit.name}", .item_title)
+    text("Scheduled for {reminder_label(habit)}", .muted)
+    row(gap: .small) {
+      button("Done", .main) {
+        toggle_done(habit, today)
+        toast("Nice work!")
       }
-      row(gap: .small) {
-        button("Done", .main) {
-          toggle_done(habit, today)
-          toast("Nice work!")
-        }
-        button("Later", .quiet) {
-          dismiss_reminder(habit, today)
-        }
-      }
+      button("Later", .quiet) { dismiss_reminder(habit, today) }
     }
   }
 }
@@ -161,7 +141,7 @@ view HabitRow(habit: Habit, today_time: time, zone: Zone) {
         text(habit.name, .item_title)
         text(
           if habit.reminder_on {
-            "Streak: {streak}d  |  Reminder {reminder_label(habit)}"
+            "Streak: {streak}d · Reminder {reminder_label(habit)}"
           } else {
             "Streak: {streak}d"
           },
@@ -179,34 +159,39 @@ screen HabitDetail(habit: Habit) {
   let streak = current_streak(habit, now_time, zone)
   let best = best_streak(habit, now_time, zone)
 
-  column(pad: .large, gap: .medium, height: .fill, fill: .page) {
-    top_bar(habit.name) {
-      button("Back") { back() }
-    }
-    card {
-      row(justify: .between) {
-        column(gap: 2) {
-          text("Current streak", .muted)
-          text("{streak} days", .big)
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    top_bar(habit.name) { button("Back", .quiet) { back() } }
+    scroll {
+      column(gap: .medium) {
+        card {
+          row(justify: .between) {
+            column(gap: 2) {
+              text("Current streak", .muted)
+              text("{streak} days", .big)
+            }
+            column(gap: 2) {
+              text("Best streak", .muted)
+              text("{best} days", .big)
+            }
+          }
+          divider()
+          text("Total check-ins: {habit.done_days.len}", .muted)
+          toggle(habit.reminder_on, "Daily reminder ({reminder_label(habit)})") { on =>
+            habit.reminder_on = on
+          }
         }
-        column(gap: 2) {
-          text("Best streak", .muted)
-          text("{best} days", .big)
+        button(
+          if is_done_on(habit, today) { "Mark not done today" } else { "Mark done today" },
+          .main
+        ) {
+          toggle_done(habit, today)
+        }
+        button("Delete habit", .danger) {
+          remove_habit(habit.id)
+          toast("Habit deleted")
+          back()
         }
       }
-      divider()
-      text("Total check-ins: {habit.done_days.len}", .muted)
-      toggle(habit.reminder_on, "Daily reminder ({reminder_label(habit)})") { on =>
-        habit.reminder_on = on
-      }
-    }
-    button(if is_done_on(habit, today) { "Mark not done today" } else { "Mark done today" }, .main) {
-      toggle_done(habit, today)
-    }
-    button("Delete habit", .danger) {
-      remove_habit(habit.id)
-      toast("Habit deleted")
-      back()
     }
   }
 }
@@ -218,50 +203,50 @@ screen AddHabit() {
   state reminder_on = true
   state error_text = ""
 
-  column(pad: .large, gap: .medium, height: .fill, fill: .page) {
-    top_bar("New habit") {
-      button("Close") { back() }
-    }
-    input(value: name, hint: "Habit name (e.g. Read 20 pages)", autofocus: true) { v => name = v }
-    toggle(reminder_on, "Daily reminder") { on => reminder_on = on }
-    if reminder_on {
-      row(gap: .small) {
-        input(value: hour_text, hint: "Hour (0-23)") { v => hour_text = v }
-        input(value: min_text, hint: "Minute (0-59)") { v => min_text = v }
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    top_bar("New habit") { button("Close", .quiet) { back() } }
+    scroll {
+      column(gap: .medium) {
+        input(value: name, hint: "Habit name", autofocus: true) { v => name = v }
+        toggle(reminder_on, "Daily reminder") { on => reminder_on = on }
+        if reminder_on {
+          row(gap: .small) {
+            input(value: hour_text, keyboard: .Number, hint: "Hour (0-23)") { v => hour_text = v }
+            input(value: min_text, keyboard: .Number, hint: "Minute (0-59)") { v => min_text = v }
+          }
+        }
+        if error_text.len > 0 { text(error_text, .bad) }
+        button("Save habit", .main) {
+          add_habit(name, hour_text, min_text, reminder_on) else err {
+            error_text = err.message
+            return
+          }
+          toast("Habit added")
+          back()
+        }
       }
-    }
-    if error_text.len > 0 {
-      text(error_text, .bad)
-    }
-    button("Save habit", .main) {
-      add_habit(name, hour_text, min_text, reminder_on) else err {
-        error_text = err.message
-        return
-      }
-      toast("Habit added")
-      back()
     }
   }
 }
 
 screen Settings() {
-  column(pad: .large, gap: .medium, height: .fill, fill: .page) {
-    top_bar("Settings") {
-      button("Back") { back() }
-    }
-    card {
-      toggle(dark_theme, "Dark theme") { on =>
-        dark_theme = on
-        apply_theme()
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    top_bar("Settings") { button("Back", .quiet) { back() } }
+    scroll {
+      column(gap: .medium) {
+        card {
+          toggle(dark_theme, "Dark theme") { on =>
+            dark_theme = on
+            apply_theme()
+          }
+          divider()
+          toggle(reminders_on, "Reminders of the day") { on => reminders_on = on }
+        }
+        card {
+          text(if dark_theme { "Theme: Dark" } else { "Theme: Light" }, .muted)
+          text("Habits tracked: {habits.len}", .muted)
+        }
       }
-      divider()
-      toggle(reminders_on, "Reminders of the day") { on =>
-        reminders_on = on
-      }
-    }
-    card {
-      text(if dark_theme { "Theme: Dark" } else { "Theme: Light" }, .muted)
-      text("Habits tracked: {habits.len}", .muted)
     }
   }
 }
@@ -279,30 +264,24 @@ screen Habits() {
   let ratio = if total_count > 0 { done_count / total_count } else { 0.0 }
   let due = due_reminders(habits, now_time, zone, reminders_on, dismissed_reminders)
 
-  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
-    top_bar("Habits") {
-      button("Settings", .quiet) { go(Settings()) }
-      button("New", .main) { go(AddHabit()) }
-    }
+  column(pad: .medium, gap: .small, height: .fill, fill: .page) {
+    top_bar("Habits") { button("New", .main) { go(AddHabit()) } }
     card {
       row(justify: .between, align: .center) {
         text("Today ({today})", .item_title)
         text("{done_count} / {total_count}", .accent)
       }
       progress(ratio, "Daily progress")
+      row(justify: .end) { button("Settings", .quiet) { go(Settings()) } }
     }
     if due.len > 0 {
       column(gap: .small) {
         text("Reminders of the day", .label)
-        for h in due {
-          ReminderCard(h, today)
-        }
+        for h in due { ReminderCard(h, today) }
       }
     }
     if habits.len == 0 {
-      card {
-        text("No habits yet. Tap New to start one.", .muted)
-      }
+      card { text("No habits yet. Tap New to start one.", .muted) }
     } else {
       list(habits) { h => HabitRow(h, now_time, zone) }
     }
@@ -311,36 +290,25 @@ screen Habits() {
 
 theme Base {
   colors {
-    page: #F5F6F8
-    card: #FFFFFF
-    ink: #16181D
-    muted: #5F6673
-    accent: #16A34A
-    on_accent: #FFFFFF
-    reminder_bg: #ECFDF5
-    quiet_bg: #E8ECF2
-    bad: #C0322B
+    page: #F5F6F8  card: #FFFFFF  ink: #16181D  muted: #5F6673
+    accent: #16A34A  on_accent: #FFFFFF  reminder_bg: #ECFDF5  quiet_bg: #E8ECF2  bad: #C0322B
+  }
+  dark {
+    page: #0F1115  card: #1A1D24  ink: #F2F3F5  muted: #9AA0AE
+    accent: #22C55E  on_accent: #071A0E  reminder_bg: #132A1C  quiet_bg: #252B37
   }
   space { small: 8  medium: 12  large: 16 }
   corners { card: 12 }
   fonts {
-    body: font("Sans", 15)
-    label: font("Sans", 14, bold: true)
-    item_title: font("Sans", 16, bold: true)
-    big: font("Sans", 24, bold: true)
+    body: font("Sans", 15)  label: font("Sans", 14, bold: true)
+    item_title: font("Sans", 16, bold: true)  big: font("Sans", 24, bold: true)
   }
 }
 
 theme Dark from Base {
   colors {
-    page: #0F1115
-    card: #1A1D24
-    ink: #F2F3F5
-    muted: #9AA0AE
-    accent: #22C55E
-    on_accent: #071A0E
-    reminder_bg: #132A1C
-    quiet_bg: #252B37
+    page: #0F1115  card: #1A1D24  ink: #F2F3F5  muted: #9AA0AE
+    accent: #22C55E  on_accent: #071A0E  reminder_bg: #132A1C  quiet_bg: #252B37
   }
 }
 
@@ -356,20 +324,21 @@ look button.main { fill: .accent  ink: .on_accent  corners: 8 }
 look button.quiet { fill: .quiet_bg  ink: .ink  corners: 8 }
 look button.danger { fill: .bad  ink: .on_accent  corners: 8 }
 
-fn main() {
-  open(Habits())
-}
+fn main() { open(Habits()) }
 
-test "streaks count consecutive days and survive a not-yet-done today" {
-  let t = "2026-12-25T10:00:00Z".time() else fail
-  let zone = Clock.zone()
-  let h = add_habit("Stretch", "8", "0", true) else fail
+test "streaks and reminders use the local time zone, not UTC" {
+  let india = Zone { ahead: [19800000] }
+  let h = add_habit("Stretch", "9", "0", true) else fail
+  // 03:29Z is 08:59 in India; 03:30Z is 09:00 in India.
+  let before = "2026-12-25T03:29:00Z".time() else fail
+  let at_nine = "2026-12-25T03:30:00Z".time() else fail
+  check(due_reminders(habits, before, india, true, []).len == 0)
+  check(due_reminders(habits, at_nine, india, true, []).len == 1)
+
   h.done_days = ["2026-12-20", "2026-12-21", "2026-12-23", "2026-12-24"]
-  check(current_streak(h, t, zone) == 2)
-  check(best_streak(h, t, zone) == 2)
+  check(current_streak(h, at_nine, india) == 2 && best_streak(h, at_nine, india) == 2)
   toggle_done(h, "2026-12-25")
-  check(current_streak(h, t, zone) == 3)
-  check(best_streak(h, t, zone) == 3)
+  check(current_streak(h, at_nine, india) == 3 && best_streak(h, at_nine, india) == 3)
 }
 
 test "reminders appear when the time of day arrives and clear when done" {
@@ -379,18 +348,23 @@ test "reminders appear when the time of day arrives and clear when done" {
   Clock.move(9h)
   check(shows("Reminder: Drink water"))
   press("Done", by: "Reminder: Drink water")
-  check(!shows("Reminder: Drink water"))
-  check(shows("1 / 1"))
+  check(!shows("Reminder: Drink water") && shows("1 / 1"))
 }
 
-test "dark theme setting is toggled and remembered" {
+test "dark theme is remembered and screen fits narrow, wide, and large text" {
   earlier {
+    for i in 0..15 { add_habit("Habit {i}", "8", "0", false) else { return } }
     open(Habits())
     press("Settings")
     press("Dark theme")
     check(shows("Theme: Dark"))
   }
+  resize(320)
+  Theme.use(Dark.with(font_scale: 2.0))
   open(Habits())
+  check(shows("Habit 0"))
   press("Settings")
   check(shows("Theme: Dark"))
+  resize(600)
+  check(shows("Habits tracked: 15"))
 }
