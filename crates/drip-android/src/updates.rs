@@ -955,9 +955,11 @@ mod tests {
         *lock(&find(&place.releases())) = None;
         let rel_lock = drip_engine::saved::Folder::locked(&place.releases()).unwrap();
         let saved_lock = drip_engine::saved::Folder::locked(&place.0.join("saved")).unwrap();
+        // The saved values come free last, so the engine has to wait for each of the two.
         let releaser = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));
             drop(rel_lock);
+            std::thread::sleep(Duration::from_millis(300));
             drop(saved_lock);
         });
         // `place.shows` runs `engine::run` -> `Running::start` and `Saved::open_for`, waiting up to 2s.
