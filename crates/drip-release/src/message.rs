@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::{About, Group, Plan, Way};
+use crate::{About, Back, Group, Plan, Release, Way};
 use drip_engine::release::{List, Shape, Type, Weight};
 
 impl fmt::Display for Plan {
@@ -17,24 +17,11 @@ impl fmt::Display for Plan {
             return Ok(());
         }
         writeln!(f, "Release {}, version {}", self.number, self.version)?;
-        if self.about.weight != Weight::Usual {
-            writeln!(f, "Weight: {:?}", self.about.weight)?;
-        }
-        for (lang, note) in &self.about.notes {
-            writeln!(f, "Note ({lang}): {note}")?;
-        }
+        write!(f, "{}", self.about)?;
         for group in &self.groups {
             let builds = builds(group.builds.iter().copied());
             match &group.way {
-                Way::Air(release) => {
-                    let bytes: usize = release.modules.values().map(Vec::len).sum();
-                    let count = release.modules.len();
-                    let files = if count == 1 { "file" } else { "files" };
-                    writeln!(
-                        f,
-                        "Over the air to {builds}: {count} {files}, {bytes} bytes"
-                    )?;
-                }
+                Way::Air(release) => writeln!(f, "Over the air to {builds}: {}", size(release))?,
                 Way::Nothing => writeln!(f, "Nothing new for {builds}")?,
                 Way::Store(why) => {
                     writeln!(f, "Only with an app from the store for {builds}:")?;
@@ -53,6 +40,136 @@ impl fmt::Display for Plan {
             lines(f, &self.new_hosts)
         }
     }
+}
+
+impl fmt::Display for About {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if self.weight != Weight::Usual {
+            writeln!(f, "Weight: {:?}", self.weight)?;
+        }
+        let mut notes = self.notes.iter();
+        notes.try_for_each(|(lang, note)| writeln!(f, "Note ({lang}): {note}"))
+    }
+}
+
+/// `2 files, 812 bytes`
+fn size(release: &Release) -> String {
+    let bytes: usize = release.modules.values().map(Vec::len).sum();
+    let count = release.modules.len();
+    let files = if count == 1 { "file" } else { "files" };
+    format!("{count} {files}, {bytes} bytes")
+}
+
+impl fmt::Display for Back {
+    /// Without a word about which release it is, because the lists don't know their versions.
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.plan.about)?;
+        for group in &self.plan.groups {
+            let builds = builds(group.builds.iter().copied());
+            match &group.way {
+                Way::Air(release) => {
+                    writeln!(f, "Over the air to {builds}: {}", size(release))?;
+                    let (now, then) = &self.changes[&group.short_name];
+                    if then.number < self.to {
+                        let (to, ran) = (self.to, then.number);
+                        writeln!(f, "  These had release {ran} when release {to} was new")?;
+                    }
+                    let features =
+                        |list: &List| list.features.keys().map(ToString::to_string).collect();
+                    let hosts = |list: &List| {
+                        list.hosts
+                            .iter()
+                            .map(|it| format!("the web address {it}"))
+                            .collect()
+                    };
+                    differ(f, &features(now), &features(then))?;
+                    differ(f, &hosts(now), &hosts(then))?;
+                }
+                Way::Nothing => writeln!(f, "Nothing changes for {builds}, which has this code")?,
+                Way::Store(why) => {
+                    writeln!(
+                        f,
+                        "Not for {builds}, which can't run it and keeps what it has:"
+                    )?;
+                    lines(f, why)?;
+                }
+            }
+        }
+        if self.saved.is_empty() {
+            return writeln!(f, "Nothing that people saved is lost or hidden");
+        }
+        writeln!(f, "What people have saved:")?;
+        lines(f, &self.saved)
+    }
+}
+
+/// What only one of two releases uses.
+fn differ(f: &mut fmt::Formatter, now: &BTreeSet<String>, then: &BTreeSet<String>) -> fmt::Result {
+    for it in then.difference(now) {
+        writeln!(f, "  again with {it}")?;
+    }
+    for it in now.difference(then) {
+        writeln!(f, "  without {it}")?;
+    }
+    Ok(())
+}
+
+/// The older release looks under the old name, and what is there stopped changing when the new one came.
+pub fn back_to_name(name: &str, new: Option<&str>, since: u64) -> String {
+    let (is, stays) = match new {
+        Some(new) => (
+            format!("is `{new}`"),
+            format!("What is in `{new}` stays on the phone"),
+        ),
+        None => (
+            "has another name".into(),
+            "What is under that one stays on the phone".into(),
+        ),
+    };
+    format!(
+        "`{name}` {is} since release {since}. People see what they had before that, or its first value. {stays}, and a later release finds it"
+    )
+}
+
+pub fn back_to_gone(name: &str, since: u64) -> String {
+    format!(
+        "`{name}` could go since release {since}, because it's in `release/gone`. Where a phone has removed it, it begins with its first value"
+    )
+}
+
+pub fn back_without(name: &str, fields: &BTreeSet<String>, by: u64) -> String {
+    format!(
+        "`{name}` begins with its first value, because release {by} saved it without {}. What is there stays on the phone until the app sets `{name}`, and is lost then",
+        all_of(fields)
+    )
+}
+
+pub fn back_with(name: &str, fields: &BTreeSet<String>, by: u64) -> String {
+    format!(
+        "`{name}` has {} since release {by}. That is lost once the app changes the value",
+        all_of(fields)
+    )
+}
+
+pub fn back_open(name: &str, by: u64) -> String {
+    format!(
+        "`{name}` is private since release {by}. What the app saves there from now on can be read in its files"
+    )
+}
+
+pub fn back_stays(name: &str, by: u64) -> String {
+    format!("`{name}` came with release {by}. It stays on the phone, and a later release finds it")
+}
+
+pub fn unread(why: &str, by: u64, code: u64) -> String {
+    format!(
+        "saved {why} between release {code} and release {by}, so the old code can't read what people have\n  Fix: repair it in a new release, with `drip release`"
+    )
+}
+
+fn all_of(fields: &BTreeSet<String>) -> String {
+    let all: Vec<String> = fields.iter().map(|it| format!("`{it}`")).collect();
+    all.join(", ")
 }
 
 /// `same` are new ones of the same type, which may be the old one with another name. `others` says whether there is any new one.
@@ -143,20 +260,24 @@ fn is_same(name: &str, old: &List, new: &List, seen: &mut BTreeSet<String>) -> b
     let (Some(shape), Some(now)) = (old.types.get(name), new.types.get(name)) else {
         return false;
     };
-    let types: Vec<&Type> = match shape {
-        Shape::Handle => vec![],
-        Shape::New(of) => vec![of],
-        Shape::Record(fields) => fields.iter().map(|field| &field.ty).collect(),
-        Shape::Enum(cases) => cases.iter().flat_map(|case| &case.1).collect(),
-    };
     let mut inside = vec![];
-    for ty in types {
+    for ty in types_in(shape) {
         shown_as(ty, &mut |name| {
             inside.push(name.to_string());
             String::new()
         });
     }
     shape == now && inside.iter().all(|name| is_same(name, old, new, seen))
+}
+
+/// The types that stand in a type of the app.
+pub fn types_in(shape: &Shape) -> Vec<&Type> {
+    match shape {
+        Shape::Handle => vec![],
+        Shape::New(of) => vec![of],
+        Shape::Record(fields) => fields.iter().map(|field| &field.ty).collect(),
+        Shape::Enum(cases) => cases.iter().flat_map(|case| &case.1).collect(),
+    }
 }
 
 /// How the source says that a value has another name now. Nothing when that isn't enough, as for one that was in another kind of scope.
@@ -224,7 +345,7 @@ pub fn stays(name: &str, new: &str, since: u64) -> String {
 }
 
 /// The name of a type in its own file.
-fn base(name: &str) -> String {
+pub fn base(name: &str) -> String {
     name.split_once('.').map_or(name, |it| it.1).into()
 }
 
@@ -234,7 +355,7 @@ fn shown(ty: &Type) -> String {
 }
 
 /// The same, with what `name` makes of the name of each type of the app.
-fn shown_as(ty: &Type, name: &mut dyn FnMut(&str) -> String) -> String {
+pub fn shown_as(ty: &Type, name: &mut dyn FnMut(&str) -> String) -> String {
     let mut shown = |ty: &Type| shown_as(ty, name);
     match ty {
         Type::Nil => "nil".into(),
