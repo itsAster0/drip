@@ -124,7 +124,7 @@ impl<D: Disk> Files<D> {
             values.0[place as usize] = Side::after(all);
             file.end = records.end;
             file.good = readable && records.end.size == size && bytes.len() == size;
-            unread += size.saturating_sub(records.end.size);
+            unread = unread.saturating_add(size.saturating_sub(records.end.size));
         }
         if !(kept.good && others.iter().all(|it| it.good)) {
             // A damaged file can miss that a key went to another one.
@@ -214,7 +214,7 @@ impl<D: Disk> Files<D> {
             self.litter = true;
             // Always a new number: an older `saved` may still need the file with the last one.
             self.links[at] = Link {
-                number: self.links[at].number + 1,
+                number: self.links[at].number.wrapping_add(1),
                 size: 0,
             };
             self.others[at].end = End::EMPTY;

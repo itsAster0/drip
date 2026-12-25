@@ -768,4 +768,116 @@ mod tests {
         let reader = Reader::new(&shapes, 0, &entries[0].1, true).unwrap();
         assert!(reader.read(&entries, &Defaults::new()).is_none());
     }
+
+    #[test]
+    fn hostile_shape_lying_lengths_cuts_deep_and_non_finite_numbers() {
+        // Module with `num`, `[num]`, and `{text: num}` shapes.
+        let module = check(Module {
+            types: vec![Type::Num, Type::Text, Type::List(0), Type::Map(1, 0)],
+            shapes: vec![
+                Shape {
+                    slots: vec![0],
+                    is: Is::Plain("num".into()),
+                },
+                Shape {
+                    slots: vec![1],
+                    is: Is::Plain("text".into()),
+                },
+                Shape {
+                    slots: vec![2],
+                    is: Is::List(0),
+                },
+                Shape {
+                    slots: vec![3],
+                    is: Is::Map(1, 0),
+                },
+            ],
+            ..Module::default()
+        })
+        .unwrap();
+        let shapes = Shapes::new(&module);
+
+        // Lying `u32::MAX` lengths in shape table and value payloads must never panic or allocate.
+        let max = u32::MAX.to_le_bytes();
+        let mut table_cases: Vec<Vec<u8>> = vec![
+            // Table length itself lies.
+            max.to_vec(),
+            // Plain name length lies.
+            [&[0u8, 0][..], &max].concat(),
+            // Record field count lies.
+            [&[4u8][..], &1u32.to_le_bytes(), b"R", &max].concat(),
+            // Enum case count lies.
+            [&[5u8, 0][..], &1u32.to_le_bytes(), b"E", &max].concat(),
+            // Enum case value count lies.
+            [
+                &[5u8, 0][..],
+                &1u32.to_le_bytes(),
+                b"E",
+                &1u32.to_le_bytes(),
+                &1u32.to_le_bytes(),
+                b"A",
+                &max,
+            ]
+            .concat(),
+        ];
+        for raw in table_cases.drain(..) {
+            let mut first = Vec::new();
+            put(&mut first, &raw);
+            assert!(Reader::new(&shapes, 0, &first, true).is_none());
+        }
+        // Lying `u32::MAX` list length and map length in value bytes.
+        let list_desc = shapes.describe(2);
+        let mut bad_list = Vec::new();
+        put(&mut bad_list, &list_desc);
+        bad_list.extend(max);
+        let entries: Entries = vec![(0, bad_list.into())];
+        let reader = Reader::new(&shapes, 2, &entries[0].1, true).unwrap();
+        assert!(reader.read(&entries, &Defaults::new()).is_none());
+
+        let map_desc = shapes.describe(3);
+        let mut bad_map = Vec::new();
+        put(&mut bad_map, &map_desc);
+        bad_map.extend(max);
+        let entries: Entries = vec![(0, bad_map.into())];
+        let reader = Reader::new(&shapes, 3, &entries[0].1, true).unwrap();
+        assert!(reader.read(&entries, &Defaults::new()).is_none());
+
+        // Non-finite numbers (`NaN`, `-NaN`, custom-payload NaN, `-0.0`, `±Inf`) round-trip bit-for-bit without panicking.
+        let specials = [
+            f64::NAN,
+            -f64::NAN,
+            f64::from_bits(0x7ff0_0000_0000_0001),
+            -0.0_f64,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        let mut encoded = Vec::new();
+        put(&mut encoded, &list_desc);
+        put_number(&mut encoded, specials.len());
+        for n in specials {
+            encoded.extend(n.to_bits().to_le_bytes());
+        }
+        // Every truncation prefix must fail cleanly.
+        for cut in 0..encoded.len() {
+            if let Some(reader) = Reader::new(&shapes, 2, &encoded[..cut], true) {
+                let entries: Entries = vec![(0, encoded[..cut].into())];
+                assert!(reader.read(&entries, &Defaults::new()).is_none());
+            }
+        }
+        let entries: Entries = vec![(0, encoded.into())];
+        let reader = Reader::new(&shapes, 2, &entries[0].1, true).unwrap();
+        let fetched = reader.read(&entries, &Defaults::new()).unwrap();
+        let [Value::List(items)] = &fetched.kept.values[..] else {
+            panic!("expected list");
+        };
+        let got: Vec<u64> = items
+            .iter()
+            .map(|v| match v {
+                Value::Num(n) => n.to_bits(),
+                other => panic!("expected num, got {other:?}"),
+            })
+            .collect();
+        let want: Vec<u64> = specials.iter().map(|n| n.to_bits()).collect();
+        assert_eq!(got, want);
+    }
 }
