@@ -382,9 +382,7 @@ impl<'a> Run<'a> {
             "start" => return quiet("the app starts"),
             "wake" => return quiet("time goes by"),
             "edit" => return quiet("the app was edited, which is the end of a recording"),
-            "restart" => {
-                return quiet("the app restarted for an update, which is the end of a recording");
-            }
+            "restart" => return quiet("the app restarted for an update"),
             "active" => {
                 let says = "the app comes to the front";
                 return self.moves(News::Active, "App.active", says);

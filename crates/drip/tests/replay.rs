@@ -669,10 +669,7 @@ fn main() { open(Home()) }
     assert!(text.contains("restart"), "{text}");
     let said = runs.replay(&[]);
     assert!(!said.contains("isn't the same"), "{said}");
-    assert!(
-        said.contains("the app restarted for an update, which is the end of a recording"),
-        "{said}"
-    );
+    assert!(said.contains("the app restarted for an update"), "{said}");
 }
 
 /// Whether a recording ends here as it did on the phone. `tools/android-replay` asks the same of new ones.
