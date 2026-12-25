@@ -11,8 +11,8 @@ min=26
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/android"
 # A panic comes to Java as an exception, so it has to be caught at the border. See crates/drip-android/src/lib.rs.
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=${OPT:-s} CARGO_PROFILE_RELEASE_PANIC=unwind CARGO_PROFILE_RELEASE_STRIP=symbols
-# Android 15 can have pages of 16 kB.
-export RUSTFLAGS="-Clink-arg=-Wl,-z,max-page-size=16384 -Clink-arg=-Wl,--build-id=none"
+# These would replace all flags in .cargo/config.toml, and the interpreter would be slower.
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tools/aarch64-linux-android$min-clang"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$tools/x86_64-linux-android$min-clang"
 
@@ -36,3 +36,6 @@ arm=$!
 build x86_64:x86_64
 wait $arm
 wc -c out/lib/*/libdrip.so
+# The flags of .cargo/config.toml give the interpreter about 200 more jumps to a place that is only known then: 834 instead of 608.
+jumps=$("$tools/llvm-objdump" -d --no-show-raw-insn out/lib/x86_64/libdrip.so | grep -cE 'jmpq?[[:space:]]+\*')
+[ "$jumps" -ge 720 ] || { echo "The library has only $jumps jumps. The flags of .cargo/config.toml got lost."; exit 1; }
