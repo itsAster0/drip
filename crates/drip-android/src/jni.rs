@@ -42,6 +42,14 @@ impl Object {
 
 type Skipped = *const c_void;
 
+/// One input of `Call*MethodA`, matching `jvalue` in `jni.h`: 8 bytes aligned like `jlong` on both 32-bit and 64-bit targets.
+#[repr(C)]
+#[derive(Clone, Copy)]
+union Arg {
+    object: Object,
+    _whole: i64,
+}
+
 #[repr(C)]
 struct Table {
     _0: [Skipped; 6],
@@ -60,9 +68,9 @@ struct Table {
     _32: [Skipped; 1],
     get_method_id: unsafe extern "system" fn(Env, Object, *const c_char, *const c_char) -> Method,
     _34: [Skipped; 2],
-    call_object_method: unsafe extern "system" fn(Env, Object, Method, *const Object) -> Object,
+    call_object_method: unsafe extern "system" fn(Env, Object, Method, *const Arg) -> Object,
     _37: [Skipped; 26],
-    call_void_method: unsafe extern "system" fn(Env, Object, Method, *const Object),
+    call_void_method: unsafe extern "system" fn(Env, Object, Method, *const Arg),
     _64: [Skipped; 155],
     get_java_vm: unsafe extern "system" fn(Env, *mut Machine) -> i32,
     _220: [Skipped; 8],
@@ -89,29 +97,31 @@ struct MachineTable {
 /// JNI 1.6, which every Android has.
 const VERSION: i32 = 0x0001_0006;
 
+const PTR: usize = size_of::<Skipped>();
+
 // The same numbers as in jni.c.
 const _: () = {
-    // An input of a method is a `jvalue` of 8 bytes, so one object can stand for it.
-    assert!(size_of::<Object>() == 8);
-    assert!(offset_of!(Table, find_class) == 6 * 8);
-    assert!(offset_of!(Table, throw_new) == 14 * 8);
-    assert!(offset_of!(Table, exception_clear) == 17 * 8);
-    assert!(offset_of!(Table, push_local_frame) == 19 * 8);
-    assert!(offset_of!(Table, pop_local_frame) == 20 * 8);
-    assert!(offset_of!(Table, new_global_ref) == 21 * 8);
-    assert!(offset_of!(Table, delete_global_ref) == 22 * 8);
-    assert!(offset_of!(Table, get_object_class) == 31 * 8);
-    assert!(offset_of!(Table, get_method_id) == 33 * 8);
-    assert!(offset_of!(Table, call_object_method) == 36 * 8);
-    assert!(offset_of!(Table, call_void_method) == 63 * 8);
-    assert!(offset_of!(Table, get_java_vm) == 219 * 8);
-    assert!(offset_of!(Table, exception_check) == 228 * 8);
-    assert!(offset_of!(Table, new_direct_byte_buffer) == 229 * 8);
-    assert!(offset_of!(Table, get_direct_buffer_address) == 230 * 8);
-    assert!(offset_of!(Table, get_direct_buffer_capacity) == 231 * 8);
-    assert!(offset_of!(MachineTable, detach_current_thread) == 5 * 8);
-    assert!(offset_of!(MachineTable, get_env) == 6 * 8);
-    assert!(offset_of!(MachineTable, attach_current_thread_as_daemon) == 7 * 8);
+    assert!(size_of::<Arg>() == 8);
+    assert!(align_of::<Arg>() == align_of::<i64>());
+    assert!(offset_of!(Table, find_class) == 6 * PTR);
+    assert!(offset_of!(Table, throw_new) == 14 * PTR);
+    assert!(offset_of!(Table, exception_clear) == 17 * PTR);
+    assert!(offset_of!(Table, push_local_frame) == 19 * PTR);
+    assert!(offset_of!(Table, pop_local_frame) == 20 * PTR);
+    assert!(offset_of!(Table, new_global_ref) == 21 * PTR);
+    assert!(offset_of!(Table, delete_global_ref) == 22 * PTR);
+    assert!(offset_of!(Table, get_object_class) == 31 * PTR);
+    assert!(offset_of!(Table, get_method_id) == 33 * PTR);
+    assert!(offset_of!(Table, call_object_method) == 36 * PTR);
+    assert!(offset_of!(Table, call_void_method) == 63 * PTR);
+    assert!(offset_of!(Table, get_java_vm) == 219 * PTR);
+    assert!(offset_of!(Table, exception_check) == 228 * PTR);
+    assert!(offset_of!(Table, new_direct_byte_buffer) == 229 * PTR);
+    assert!(offset_of!(Table, get_direct_buffer_address) == 230 * PTR);
+    assert!(offset_of!(Table, get_direct_buffer_capacity) == 231 * PTR);
+    assert!(offset_of!(MachineTable, detach_current_thread) == 5 * PTR);
+    assert!(offset_of!(MachineTable, get_env) == 6 * PTR);
+    assert!(offset_of!(MachineTable, attach_current_thread_as_daemon) == 7 * PTR);
 };
 
 /// What a function says when it failed and Java has an exception about it already.
@@ -272,8 +282,9 @@ impl Env {
     /// Calls a method with bytes that gives nothing. It has to be one of this object.
     fn give(self, object: Object, method: Method, bytes: &[u8]) -> Result<(), String> {
         self.call(bytes, |table, buffer| {
+            let arg = Arg { object: buffer };
             // SAFETY: `method` was found in the class of `object` with exactly this input, and gives nothing.
-            unsafe { (table.call_void_method)(self, object, method, &buffer) };
+            unsafe { (table.call_void_method)(self, object, method, &arg) };
             if self.thrown() {
                 Err(THROWN.into())
             } else {
@@ -285,8 +296,9 @@ impl Env {
     /// Calls a method with bytes that gives bytes. It has to be one of this object.
     fn change(self, object: Object, method: Method, bytes: &[u8]) -> Result<Vec<u8>, String> {
         self.call(bytes, |table, buffer| {
+            let arg = Arg { object: buffer };
             // SAFETY: `method` was found in the class of `object` with exactly this input, and gives an object or null.
-            let changed = unsafe { (table.call_object_method)(self, object, method, &buffer) };
+            let changed = unsafe { (table.call_object_method)(self, object, method, &arg) };
             if self.thrown() {
                 return Err(THROWN.into());
             }
@@ -369,21 +381,29 @@ impl Phone for Java {
 
 impl Measure for Java {
     fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
-        // Each answer is three numbers.
-        let count = questions
-            .first_chunk()
-            .map_or(0, |count| u32::from_le_bytes(*count));
+        let Some(bytes) = measure_bytes(questions) else {
+            return Vec::new();
+        };
         let answers = self.env.call(questions, |table, buffer| {
+            let arg = Arg { object: buffer };
             // SAFETY: `measure` was found in the class of `engine` with exactly this input, and gives an object.
             let answers =
-                unsafe { (table.call_object_method)(self.env, self.engine, self.measure, &buffer) };
+                unsafe { (table.call_object_method)(self.env, self.engine, self.measure, &arg) };
             if self.env.thrown() {
                 return Err(THROWN.into());
             }
-            self.env.read(answers, count as usize * 12)
+            self.env.read(answers, bytes)
         });
         answers.unwrap_or_default()
     }
+}
+
+/// Each answer is three 32-bit numbers. Checked so a bogus count cannot wrap on 32-bit targets.
+fn measure_bytes(questions: &[u8]) -> Option<usize> {
+    let count = questions
+        .first_chunk()
+        .map_or(0, |count| u32::from_le_bytes(*count));
+    usize::try_from(count).ok()?.checked_mul(12)
 }
 
 /// An object that any thread can use.
@@ -515,5 +535,20 @@ impl Drop for JavaVault {
             // SAFETY: this thread was made known by `env`, and no function of Java runs on it now.
             unsafe { (self.engine.machine().detach_current_thread)(self.engine.machine) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measure_count_overflow_is_refused() {
+        assert_eq!(measure_bytes(&[]), Some(0));
+        assert_eq!(measure_bytes(&3u32.to_le_bytes()), Some(36));
+        let max = measure_bytes(&u32::MAX.to_le_bytes());
+        assert_eq!(max.is_none(), size_of::<usize>() == 4);
+        let big = measure_bytes(&(0x2000_0000u32).to_le_bytes());
+        assert_eq!(big.is_none(), size_of::<usize>() == 4);
     }
 }

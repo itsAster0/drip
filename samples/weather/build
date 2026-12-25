@@ -1,5 +1,6 @@
 #!/bin/sh
 # Builds samples/weather/weather.apk, to try on a phone. Needs the same tools as tools/apk.
+# `samples/weather/build android-arm32` is only for old phones, and all targets of tools/android-library can stand there.
 # KEYSTORE and OUT_APK can be set, as in samples/trial/build.
 set -eu
 cd "$(dirname "$0")/../.."
@@ -17,7 +18,7 @@ cargo build --quiet -p drip
 drip="${CARGO_TARGET_DIR:-target}/debug/drip"
 "$drip" build samples/weather/main.drip "$out/assets/app"
 "$drip" native samples/weather/main.drip "$out/native"
-DRIP_PLUGINS="$out/native/rust/plugins.rs" tools/android-library &
+DRIP_PLUGINS="$out/native/rust/plugins.rs" tools/android-library "$@" &
 library=$!
 kotlinc -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d "$out/app.jar" \
   android/renderer/*.kt android/plugin/*.kt android/engine/*.kt samples/weather/Weather.kt \

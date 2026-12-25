@@ -30,3 +30,5 @@ MACHINE_AT(GetEnv, 6);
 MACHINE_AT(AttachCurrentThreadAsDaemon, 7);
 _Static_assert(JNI_VERSION_1_6 == 0x00010006, "the version");
 _Static_assert(sizeof(jvalue) == 8, "jvalue");
+_Static_assert(_Alignof(jvalue) == _Alignof(jlong), "jvalue align");
+_Static_assert(offsetof(jvalue, l) == 0, "jvalue object");

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the library in Rust, as small as it gets, into out/lib. Needs the Android NDK.
 #   tools/android-library                  for phones and for the emulator
-#   tools/android-library android-x86      only for these targets
+#   tools/android-library android-arm32    only for these targets, of android-arm64, android-x86 and android-arm32
 # EDITS=1 is for developing: the app also takes edits while it runs. Never for the store.
 set -eu
 cd "$(dirname "$0")/.."
@@ -16,13 +16,16 @@ export CARGO_PROFILE_RELEASE_OPT_LEVEL=${OPT:-s} CARGO_PROFILE_RELEASE_PANIC=unw
 # These would replace all flags in .cargo/config.toml, and the interpreter would be slower.
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tools/aarch64-linux-android$min-clang"
+export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$tools/armv7a-linux-androideabi$min-clang"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$tools/x86_64-linux-android$min-clang"
 
 build() {
-  target=${1%:*}-linux-android
+  target=${1%:*}
   abi=${1#*:}
   folder=out/lib/$abi
-  "$tools/$target$min-clang" -Wall -Werror -fsyntax-only crates/drip-android/src/jni.c
+  # Only this one has another name in the NDK than in Rust.
+  clang=$(echo "$target" | sed s/armv7-/armv7a-/)
+  "$tools/$clang$min-clang" -Wall -Werror -fsyntax-only crates/drip-android/src/jni.c
   # A folder for each, so that they don't wait for each other.
   CARGO_TARGET_DIR="$CARGO_TARGET_DIR/$abi" cargo rustc --release --quiet -p drip-android --lib --crate-type cdylib ${EDITS:+--features edits} --target "$target"
   mkdir -p "$folder"
@@ -37,9 +40,10 @@ build() {
 all=
 for target; do
   case $target in
-    android-arm64) all="$all aarch64:arm64-v8a" ;;
-    android-x86) all="$all x86_64:x86_64" ;;
-    *) echo "The target \`$target\` can't be built. There are android-arm64 and android-x86"; exit 1 ;;
+    android-arm64) all="$all aarch64-linux-android:arm64-v8a" ;;
+    android-x86) all="$all x86_64-linux-android:x86_64" ;;
+    android-arm32) all="$all armv7-linux-androideabi:armeabi-v7a" ;;
+    *) echo "The target \`$target\` can't be built. There are android-arm64, android-x86 and android-arm32"; exit 1 ;;
   esac
 done
 # An app gets everything that is in there.

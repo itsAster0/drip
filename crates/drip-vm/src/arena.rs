@@ -281,16 +281,19 @@ mod tests {
 
     #[test]
     fn a_block_does_not_grow_into_the_next_chunk() {
+        // The system may put a second chunk anywhere, so these two are halves of one piece.
+        let mut both = vec![0u64; 2 * FIRST / 8];
+        let base = NonNull::from(&mut both[..]).cast::<u8>();
         let arena = Arena::new(usize::MAX);
-        let mut first = Vec::<u8, _>::with_capacity_in(FIRST, &arena);
-        first.resize(FIRST, 1);
+        arena.start(base, FIRST);
+        let first = arena.allocate(Layout::new::<[u8; FIRST]>()).unwrap();
+        let first = first.cast::<u8>();
+        assert!(arena.is_last(first, FIRST));
+        // SAFETY: the piece is twice as long.
+        arena.start(unsafe { base.add(FIRST) }, FIRST);
+        assert_eq!(first.addr().get() + FIRST, arena.next.get().addr());
+        assert!(!arena.is_last(first, FIRST));
         let second = arena.allocate(Layout::new::<u64>()).unwrap().cast::<u8>();
-        // As if the second chunk came right after the first.
-        let end = first.as_ptr().addr() + FIRST;
-        assert!(!arena.is_last(
-            NonNull::from(&mut first[0]),
-            second.addr().get() + 8 - (end - FIRST)
-        ));
         assert!(arena.is_last(second, 8));
     }
 

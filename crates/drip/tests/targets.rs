@@ -125,7 +125,7 @@ fn an_app_lists_its_targets() {
     );
 
     // A module doesn't know the processor, so all of them are the same.
-    for target in ["android-arm64", "android-x86"] {
+    for target in ["android-arm64", "android-x86", "android-arm32"] {
         project.good(&["build", "app.drip", "out/one", "--target", target]);
         assert_eq!(project.bytes("out/one"), project.bytes("out/both"));
         project.good(&[
@@ -150,12 +150,7 @@ fn a_target_that_cannot_be_built_is_said() {
     let project = Project::new("wrong");
     project.write("app.drip", HOME);
     let build = |target| project.wrong(&["build", "app.drip", "out/app", "--target", target]);
-    for later in ["ios", "android-arm32"] {
-        assert_eq!(
-            build(later),
-            format!("The target `{later}` can't be built yet\n")
-        );
-    }
+    assert_eq!(build("ios"), "The target `ios` can't be built yet\n");
     let unknown = "Unknown target `wasm`\n  Fix: use one of: android-arm64, android-arm32, android-x86, ios\n";
     assert_eq!(build("wasm"), unknown);
     assert!(
