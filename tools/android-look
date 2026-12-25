@@ -1,0 +1,27 @@
+#!/bin/sh
+# Looks into the app that runs on the emulator, with `drip look`. See docs/look.md.
+#   tools/android-look start                               once: from the next start of the app on, it writes down what happens
+#   tools/android-look network|screen|theme <app.drip> ..  what is there now, with the settings of `drip look`
+# The app has to be the demo of `tools/apk`, for which this needs `adb root`. Start it by hand or with `tools/android-edit`. An edit ends what is
+# written down, so start the app again after one.
+set -eu
+top=$(cd "$(dirname "$0")/.." && pwd)
+adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s emulator-5554"
+drip="${CARGO_TARGET_DIR:-$top/target}/debug/drip"
+app=/data/data/drip.demo
+folder=$app/no_backup/saved/replay
+$adb root > /dev/null
+$adb wait-for-device
+if [ "${1:-}" = start ]; then
+  # As if the app had called `Replay.record(true)`. The files have to belong to the app, and Android looks at their label too.
+  $adb shell "mkdir -p $folder && touch $folder/on && chown -R \$(stat -c %u:%g $app) $app/no_backup && restorecon -R $app/no_backup"
+  exit
+fi
+[ $# -ge 2 ] || { sed -n 's/^#   //p' "$0"; exit 1; }
+view=$1 file=$2
+shift 2
+now=$(mktemp)
+trap 'rm -f "$now"' EXIT
+$adb exec-out cat "$folder/now" > "$now"
+[ -s "$now" ] || { echo "The app has written nothing down. Run \`tools/android-look start\`, and then start the app again"; exit 1; }
+"$drip" look "$view" "$file" --from "$now" "$@"

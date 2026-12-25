@@ -374,6 +374,8 @@ pub struct Answer {
     pub name: String,
     /// The type of each input that is told, or what to show in its place.
     pub inputs: Vec<Result<Type, &'static str>>,
+    /// The type of what it gives, when that can be told too.
+    pub gives: Option<Type>,
 }
 
 /// All that was made, before anything is left out.

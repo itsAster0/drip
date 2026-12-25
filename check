@@ -11,6 +11,8 @@ cargo check -p drip-android --quiet --target armv7-linux-androideabi
 if cargo tree -p drip-vm -p drip-engine -p drip-android -e normal --prefix none | grep -v -e '^drip-' -e '^$'; then echo "The phone's library uses a crate from outside"; exit 1; fi
 # Only the command measures what runs take.
 if cargo tree -p drip-android -e normal,features | grep 'feature "profile"'; then echo "The phone's library has the profiler in it"; exit 1; fi
+# Neither does it have what `drip look` asks.
+if cargo tree -p drip-android -e normal,features | grep 'feature "look"'; then echo "The phone's library has a look inside in it"; exit 1; fi
 # `unsafe` code also runs in Miri, which needs a nightly compiler.
 if [ "${MIRI:-1}" = 1 ]; then
   nightly=nightly-2026-12-23

@@ -76,3 +76,4 @@ view Sample() {
   compares it, and `look.raw` is a text to send, which `Theme(text)` reads again.
 - Smaller parts have looks too: `look toggle.track`. `use design` brings a theme and views for whole pages, as in `design.page("Profile") { text("Ada") }`.
   A theme `from design.Calm` changes them, and `view design.detail` in it builds that view in another way.
+- `drip look theme app.drip` lists each name with its value, the line that says it, and the parts that have the colour. `--set accent=#C0322B` tries another.

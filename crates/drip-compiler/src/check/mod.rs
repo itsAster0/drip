@@ -704,6 +704,7 @@ impl<'a> Checker<'a> {
             fills: self.fills,
             plain: self.plain,
             asks_user: Default::default(),
+            looked_into: false,
             languages: vec![],
             made: HashMap::new(),
             exact: HashSet::new(),

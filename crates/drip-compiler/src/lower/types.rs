@@ -478,6 +478,42 @@ impl<'t> Types<'t> {
         true
     }
 
+    /// Whether a value of this type can be copied as a whole for the one who runs a test: no function, nothing of the engine, and no record
+    /// that can lead back to itself.
+    pub fn is_whole(&self, ty: &Type) -> bool {
+        self.has_end(ty, &mut vec![])
+    }
+
+    fn has_end(&self, ty: &Type, inside: &mut Vec<Id>) -> bool {
+        match ty {
+            Type::Nil | Type::Int | Type::Num | Type::Bool | Type::Text => true,
+            Type::Duration | Type::Time | Type::Date => true,
+            Type::List(of) | Type::Maybe(of) | Type::Private(of) => self.has_end(of, inside),
+            Type::Map(key, of) => self.has_end(key, inside) && self.has_end(of, inside),
+            Type::OrError(of, kind) => {
+                self.has_end(of, inside) && self.has_end(&Type::named(*kind, &[]), inside)
+            }
+            Type::Named(id, of) if !inside.contains(id) => {
+                let held: Vec<Type> = match &self.app.decls[*id].kind {
+                    DeclKind::New(inside) => vec![inside.fill(*id, of)],
+                    DeclKind::Record { fields, .. } => {
+                        fields.iter().map(|it| it.ty.fill(*id, of)).collect()
+                    }
+                    DeclKind::Enum { cases, .. } => {
+                        let values = cases.iter().flat_map(|case| &case.values);
+                        values.map(|(_, ty)| ty.fill(*id, of)).collect()
+                    }
+                    _ => return false,
+                };
+                inside.push(*id);
+                let good = held.iter().all(|ty| self.has_end(ty, inside));
+                inside.pop();
+                good
+            }
+            _ => false,
+        }
+    }
+
     /// Whether something in a value of this type is private.
     pub fn holds_private(&self, ty: &Type) -> bool {
         let mut left = vec![ty.clone()];

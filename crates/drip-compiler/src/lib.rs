@@ -22,6 +22,7 @@ pub mod native;
 mod outline;
 mod read;
 mod rename;
+mod screens_asked;
 mod show;
 #[cfg(test)]
 mod tests;
@@ -46,6 +47,7 @@ pub use meaning::{Home, Meaning, Use, meaning, uses};
 pub use memo::{read_once, rest};
 pub use outline::{Outline, outline};
 pub use rename::{Renamed, Renames};
+pub use screens_asked::{ScreenPart, ScreenWarning, check_screens, screen_checks};
 pub use show::{Half, Looked, Why, duration, quoted};
 pub use texts::{IN_TEXTS, Missing, ORIGINAL, Texts, missing, translate, untranslated};
 pub use uses::{ignored, targets, warnings};
@@ -63,6 +65,14 @@ pub const EVENT: &str = "event";
 /// Before the name of what a test answers. It has the time until the answer and then what [`Built::asked`] shows, and waits like a `wait`.
 /// One that nobody waits for has no time and is told.
 pub const ANSWERED: &str = "answered ";
+
+/// Before the name of what a test answered, in an app that is looked into. It's told, with the number that the question got as its
+/// answer, and then what [`Built::came`] shows.
+pub const CAME: &str = "came ";
+
+/// What a private text begins with on the screen of an app that is looked into. No text of an app has it, because it stands for no letter.
+/// What measures and shows texts knows by it that nobody may see this one, nor how long it is.
+pub const VEIL: char = '\u{fdd0}';
 
 /// Before the effect's event that a test makes happen. It waits like [`EVENT`].
 pub const HAPPEN: &str = "happen ";

@@ -813,6 +813,10 @@ impl App {
     }
 }
 
+// Down here, so that the lines before it keep their numbers, which are in the library of a phone.
+#[cfg(feature = "look")]
+mod look;
+
 #[cfg(test)]
 pub mod tests {
     use super::*;

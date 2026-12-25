@@ -254,3 +254,11 @@ type Page { body: text }",
         ],
     );
 }
+
+/// The build knows that such a value is never `nil`, and the check has to say the same.
+#[test]
+fn a_private_list_of_a_source_is_never_nil() {
+    let types = "source codes: private [text] = fetch()\nfn fetch() -> private [text]! { [\"a\"] }";
+    let wrong = each_with(types, "", &["for it in codes.value { let same = it }"], &[]);
+    assert!(wrong.is_empty(), "{wrong}");
+}

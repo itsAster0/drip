@@ -1,11 +1,13 @@
 //! Runs one function of a module on this computer, with the engine around it and only the clock from outside.
 
-use drip_code::Checked;
-use drip_code::border::{APP, Cell, Interpreter, Value};
+use drip_code::border::{self, APP, Cell, Interpreter, Value};
 use drip_code::needs::{TELL, WORKER, heard, without_hosts};
-use drip_compiler::{ANSWERED, EVENT, GAVE, HAPPEN, OLDER, duration, quoted};
-use drip_engine::live::{End, Live, Out, Outside, Views, Watch, Why, WhyFetched, Word, take_older};
-use drip_engine::saved::{Pretend, Saved, ToyVault};
+use drip_code::{Bug, Checked};
+use drip_compiler::{ANSWERED, CAME, EVENT, GAVE, HAPPEN, OLDER, ORIGINAL, duration, quoted};
+use drip_engine::live::{
+    End, Fetched, Live, Out, Outside, Views, Watch, Why, WhyFetched, Word, take_older,
+};
+use drip_engine::saved::{Pretend, Reads, Saved, ToyVault};
 use drip_engine::timers::{Spans, Timers};
 use drip_engine::window::{
     Asked as Told, Came, Cost, Cut, Letters, Missed, PHONES, Part, Seen, Text, Want, Window,
@@ -168,48 +170,15 @@ impl Meter {
         let begun = self.begun.remove(at);
         let (time, script) = (begun.at.elapsed(), profile::total());
         let drawn = live.views.watch.iter().flat_map(|it| &it.drawn);
-        let drawn = drawn.skip(begun.drawn).map(|&(start, why)| {
-            let why = match why {
-                Why::New => "it's new".into(),
-                Why::Read(cell) => match live.vm.cell_name(cell) {
-                    Some(name) if matches!(cell, Cell::Field { .. }) => {
-                        format!("a `{}` that it reads changed", in_file(&name))
-                    }
-                    Some(name) => format!("`{}` changed", in_file(&name)),
-                    None => "something that it reads changed".into(),
-                },
-                Why::Inputs => "it gets other inputs".into(),
-                Why::Again => "it can be seen again".into(),
-            };
-            // The block of a `list` has no name.
-            let view = live.vm.text(start).strip_prefix("view ");
-            (view.map_or("a row of a list", in_file).into(), why)
-        });
+        let drawn = drawn
+            .skip(begun.drawn)
+            .map(|&(start, why)| why_drawn(&live.vm, start, why));
         let drawn = drawn.collect();
         let fetched = live.views.watch.iter().flat_map(|it| &it.fetched);
         let fetched = fetched.skip(begun.fetched).map(|it| {
-            let why = match it.why {
-                WhyFetched::Empty => "it had no answer yet",
-                WhyFetched::Failed => "the last fetch failed",
-                WhyFetched::Late => "it's older than `fresh for`",
-                WhyFetched::Expired => "`expire()` was called",
-                WhyFetched::Refresh => "`refresh()` was called",
-                WhyFetched::Get => "`get()` was called, and it had no answer that isn't old",
-                WhyFetched::Apart => "its connection had ended",
-            };
-            // The last view of the app itself, because a `page` of the language says nothing.
-            let views = it.shown.iter().rev();
-            let mut views = views.filter_map(|&it| live.vm.text(it).strip_prefix("view "));
-            let by = views.find_map(|it| it.split_once('.'));
-            let why = match (it.why, by) {
-                (WhyFetched::Refresh | WhyFetched::Get, _) | (_, None) => why.into(),
-                (_, Some((_, view))) => format!("`{view}` shows it, and {why}"),
-            };
             let name = live.vm.text(it.fetch);
-            (
-                in_file(name.strip_prefix("fetch ").unwrap_or(name)).into(),
-                why,
-            )
+            let name = name.strip_prefix(FETCH).unwrap_or(name);
+            (in_file(name).into(), why_fetched(&live.vm, it))
         });
         let fetched = fetched.collect();
         seen.costs.get_or_insert_default().push(Cost {
@@ -224,9 +193,160 @@ impl Meter {
     }
 }
 
+/// Before the name of a source, for the start that fetches it.
+const FETCH: &str = "fetch ";
+
+/// The name of a view, and why it was drawn.
+pub fn why_drawn(vm: &Vm, start: u32, why: Why) -> (String, String) {
+    let why = match why {
+        Why::New => "it's new".into(),
+        Why::Read(cell) => match vm.cell_name(cell) {
+            Some(name) if matches!(cell, Cell::Field { .. }) => {
+                format!("a `{}` that it reads changed", in_file(&name))
+            }
+            Some(name) => format!("`{}` changed", in_file(&name)),
+            None => "something that it reads changed".into(),
+        },
+        Why::Inputs => "it gets other inputs".into(),
+        Why::Again => "it can be seen again".into(),
+    };
+    // The block of a `list` has no name.
+    let view = vm.text(start).strip_prefix("view ");
+    (view.map_or("a row of a list", in_file).into(), why)
+}
+
+/// Why a source was fetched, and by which view.
+pub fn why_fetched(vm: &Vm, it: &Fetched) -> String {
+    let why = match it.why {
+        WhyFetched::Empty => "it had no answer yet",
+        WhyFetched::Failed => "the last fetch failed",
+        WhyFetched::Late => "it's older than `fresh for`",
+        WhyFetched::Expired => "`expire()` was called",
+        WhyFetched::Refresh => "`refresh()` was called",
+        WhyFetched::Get => "`get()` was called, and it had no answer that isn't old",
+        WhyFetched::Apart => "its connection had ended",
+    };
+    // The last view of the app itself, because a `page` of the language says nothing.
+    let views = it.shown.iter().rev();
+    let mut views = views.filter_map(|&it| vm.text(it).strip_prefix("view "));
+    let by = views.find_map(|it| it.split_once('.'));
+    match (it.why, by) {
+        (WhyFetched::Refresh | WhyFetched::Get, _) | (_, None) => why.into(),
+        (_, Some((_, view))) => format!("`{view}` shows it, and {why}"),
+    }
+}
+
+/// The starts that fetch a source, by their functions in the module.
+pub fn fetches(module: &Checked) -> HashMap<usize, String> {
+    let starts = module.starts.iter();
+    let fetches = starts.filter(|it| it.name.starts_with(FETCH));
+    fetches
+        .map(|it| (it.func as usize, it.name.clone()))
+        .collect()
+}
+
+/// What somebody who looks into an app wants to know of a call: what waits for it, and the source that is fetched with it.
+pub struct Asker {
+    pub places: Vec<(usize, usize)>,
+    pub fetch: Option<(String, String)>,
+}
+
+impl Asker {
+    /// A bug that nobody has heard of yet goes into `bugs`, because the interpreter tells its places in the same way.
+    pub fn of(
+        live: &mut Live<Vm>,
+        call: u64,
+        fetches: &HashMap<usize, String>,
+        bugs: &mut Vec<(u64, Failure)>,
+    ) -> Asker {
+        bugs.extend(live.vm.failures());
+        if let Some((task, _)) = live.asker(call) {
+            let nothing = Failure {
+                bug: Bug::Time,
+                places: vec![],
+            };
+            live.vm.failed_beside(task, nothing);
+        }
+        let places = live.vm.failures().pop().map(|it| it.1.places);
+        let places: Vec<(usize, usize)> = (places.iter().flatten())
+            .map(|it| (it.func, it.at))
+            .collect();
+        let fetch = places.last().and_then(|it| fetches.get(&it.0));
+        let fetch = fetch.and_then(|name| {
+            let mut all = live.views.watch.iter().flat_map(|it| &it.fetched).rev();
+            let last = all.find(|it| live.vm.text(it.fetch) == *name);
+            Some((name[FETCH.len()..].into(), why_fetched(&live.vm, last?)))
+        });
+        Asker { places, fetch }
+    }
+}
+
+/// What the app read from the phone since the last time, by the names of the states.
+pub fn read_kept(live: &mut Live<Vm>) -> Vec<(String, Vec<Value>)> {
+    let reads = live.saved().and_then(|it| it.reads.as_mut());
+    let read = reads.map_or(vec![], |it| std::mem::take(&mut it.read));
+    let there = read.into_iter().filter_map(|(first, kept)| {
+        let state = live.vm.state_of(first)?.0;
+        // What the engine keeps for a source has a name with a space, such as `main.stops old`.
+        if state.name.contains(' ') {
+            return None;
+        }
+        Some((state.name.clone(), whole(&kept?).unwrap_or_default()))
+    });
+    there.collect()
+}
+
+/// The values with their records in them. Nothing when one leads to itself, which no source can say.
+pub fn whole(kept: &border::Kept) -> Option<Vec<Value>> {
+    fn one(kept: &border::Kept, value: &Value, depth: usize) -> Option<Value> {
+        if depth > 100 {
+            return None;
+        }
+        let all = |items: &[Value]| -> Option<Vec<Value>> {
+            items.iter().map(|it| one(kept, it, depth + 1)).collect()
+        };
+        Some(match value {
+            Value::Kept(at) => Value::Record(all(kept.rows.get(*at as usize)?)?),
+            Value::Record(fields) => Value::Record(all(fields)?),
+            Value::List(items) => Value::List(all(items)?),
+            Value::Map(entries) => {
+                let (names, values): (Vec<Value>, Vec<Value>) = entries.iter().cloned().unzip();
+                Value::Map(names.into_iter().zip(all(&values)?).collect())
+            }
+            value => value.clone(),
+        })
+    }
+    kept.values.iter().map(|it| one(kept, it, 0)).collect()
+}
+
+/// Before the name of a `saved` that the app read from the phone, among what it asked for.
+pub const KEPT: &str = "kept ";
+
 /// A name without its file, as it's written there.
-fn in_file(name: &str) -> &str {
+pub fn in_file(name: &str) -> &str {
     name.split_once('.').map_or(name, |it| it.1)
+}
+
+/// A `press` or a `write` as the test has it, without what is private on the screen or goes into a private field.
+fn step(live: &Live<Vm>, window: &Window, types: bool, what: &str, by: &str) -> String {
+    let is_private = |node| live.views.way_of(node).is_private();
+    let shown = |text: &str| {
+        let texts = window.texts();
+        match texts.iter().any(|it| it.1 == text && is_private(it.0)) {
+            true => "private".into(),
+            false => quoted(text),
+        }
+    };
+    let field = window.field(by, |node| live.views.parent(node));
+    let (name, what) = match types {
+        true if field.is_some_and(is_private) => ("write", "private".into()),
+        true => ("write", quoted(what)),
+        false => ("press", shown(what)),
+    };
+    match by {
+        "" => format!("{name}({what})"),
+        by => format!("{name}({what}, by: {})", shown(by)),
+    }
 }
 
 /// The start of an app isn't a call.
@@ -242,8 +362,70 @@ enum Asked {
     Started(Vec<Value>),
 }
 
+/// What looks at an app when its run is over.
+type AtEnd<'a> = &'a mut dyn FnMut(&mut Live<Vm>, &Window);
+
+/// Somebody who looks at the app while it runs.
+#[derive(Default)]
+pub struct Eyes<'a> {
+    pub end: Option<AtEnd<'a>>,
+    /// After each step of a test, such as a tap with all that came of it.
+    pub step: Option<&'a mut dyn FnMut(&mut Stage)>,
+}
+
+/// The screen after a step of a test, which can be drawn on other phones too. Only the command does that, and not the tests of the compiler,
+/// which have this file too.
+#[allow(dead_code)]
+pub struct Stage<'a> {
+    pub live: &'a mut Live<Vm>,
+    pub window: &'a mut Window,
+    said: &'a mut Said,
+    /// What the phone of the test says about its window, and the language that the app is in.
+    own: (&'a [u8], &'a str),
+    /// The starts by which the app hears that the phone has another language. Only an app with translations has them.
+    hears: &'a [u32],
+}
+
+#[allow(dead_code)]
+impl Stage<'_> {
+    /// Draws the screen on another phone. The app stays as it is, but what it begins because of that begins.
+    pub fn on(&mut self, window: &[u8], language: &str) {
+        self.live
+            .deliver(self.said, window)
+            .expect("a window has a size");
+        if !self.hears.is_empty() {
+            let before = self.said.outs.len();
+            self.live
+                .happened(self.said, "App.active", self.hears, vec![]);
+            let asks = self.said.outs[before..].iter().position(|out| {
+                matches!(out, Out::Start { effect, .. } if self.live.vm.text(*effect) == LANGUAGE)
+            });
+            if let Some(at) = asks
+                && let Out::Start { call, .. } = self.said.outs.remove(before + at)
+            {
+                let language = Value::List(vec![Value::Text(language.into())]);
+                self.live.answer(self.said, call, vec![language]);
+            }
+        }
+        draw(self.live, self.said, self.window, &mut Meter::default());
+    }
+
+    /// The phone of the test again.
+    pub fn back(&mut self) {
+        let (window, language) = self.own;
+        let (window, language) = (window.to_vec(), language.to_string());
+        self.on(&window, &language);
+    }
+}
+
+/// By this the app asks the phone for its language.
+const LANGUAGE: &str = "Phone.language";
+
 /// What the last drawing left on the screen.
-fn see(live: &Live<Vm>, window: &Window, seen: &mut Seen) {
+fn see(live: &mut Live<Vm>, window: &Window, seen: &mut Seen, eyes: &mut Eyes) {
+    if let Some(end) = &mut eyes.end {
+        end(live, window);
+    }
     if seen.costs.is_some() {
         let spent = live.vm.spent().into_iter();
         seen.spent = spent
@@ -314,7 +496,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
             saved: None,
             channel: &mut None,
         },
-        &mut Seen::default(),
+        (&mut Seen::default(), Eyes::default()),
     )
 }
 
@@ -328,6 +510,7 @@ pub fn run_test(
     limits: Limits,
     time: &mut impl Time,
     seen: &mut Seen,
+    eyes: Eyes,
 ) -> Outcome {
     let files = Pretend::new(0);
     let open = || {
@@ -347,7 +530,7 @@ pub fn run_test(
                 saved: Some(open()),
                 channel: &mut channel,
             },
-            seen,
+            (seen, Eyes::default()),
         );
         // It gives a report only when something was wrong.
         if !matches!(&outcome, Outcome::Gave(results) if matches!(**results, [Value::Nil])) {
@@ -356,6 +539,7 @@ pub fn run_test(
         *seen = Seen {
             want: seen.want,
             fits: seen.fits,
+            looks: seen.looks,
             costs: seen.costs.is_some().then(Vec::new),
             ..Seen::default()
         };
@@ -365,7 +549,15 @@ pub fn run_test(
         saved: (!earlier.is_empty()).then(open),
         channel: &mut channel,
     };
-    once(module.clone(), start, limits, time, &mut now, kept, seen)
+    once(
+        module.clone(),
+        start,
+        limits,
+        time,
+        &mut now,
+        kept,
+        (seen, eyes),
+    )
 }
 
 /// A word of the app that has a time, such as `job Sync(every: 2h) { }` or `job Digest(at: 8h) { }`. The names of its fields say so, because
@@ -556,6 +748,19 @@ impl Beside {
     }
 }
 
+/// Something that nobody waits for.
+pub fn told(name: impl Into<String>, inputs: &[Value], at: Duration) -> Told {
+    Told {
+        name: name.into(),
+        inputs: inputs.to_vec(),
+        at,
+        came: Came::Told,
+        places: vec![],
+        fetch: None,
+        gave: vec![],
+    }
+}
+
 /// A bug in what gives a state its first value, or in what makes a `saved` from one of another type.
 fn is_bad_start(out: &Out) -> bool {
     matches!(out, Out::BadFirst | Out::BadTurn { .. })
@@ -575,9 +780,17 @@ fn once(
     limits: Limits,
     time: &mut impl Time,
     now: &mut Duration,
-    kept: Kept,
-    seen: &mut Seen,
+    mut kept: Kept,
+    (seen, mut eyes): (&mut Seen, Eyes),
 ) -> Outcome {
+    if let Some(saved) = kept.saved.as_mut().filter(|_| seen.looks) {
+        saved.reads = Some(Reads::default());
+    }
+    let fetches = fetches(&module);
+    // An app that is looked into waits for the number of each answer.
+    let numbers = |it: &drip_code::Effect| it.name.starts_with(ANSWERED) && !it.results.is_empty();
+    let numbers = module.effects.iter().any(numbers);
+    let mut bugs = vec![];
     let mut said = Said {
         made_up: time.made_up(*now),
         ..Said::default()
@@ -620,17 +833,25 @@ fn once(
     if seen.want != Want::Start {
         jobs.look(&mut live, &mut said, time.now(*now), *now);
     }
-    live.deliver(&mut said, &Window::begins())
+    // The window that the test has now, and the language that it picked.
+    let mut phone = Window::begins();
+    let mut language = ORIGINAL.to_string();
+    let hears_language =
+        |it: &&String| it.starts_with("language.") && it.ends_with(" App.active(nil)");
+    let hears_language = hears.iter().filter(hears_language);
+    let hears_language: Vec<u32> = hears_language.map(|it| live.vm.name(it)).collect();
+    live.deliver(&mut said, &phone)
         .expect("a window has a size");
     loop {
         let out = std::mem::take(&mut said.outs);
         // Also one in something else that ran because of it, such as an `on change`.
         let bug = |out: &Out| is_bad_start(out) || matches!(out, Out::Ended { end: End::Bug, .. });
         if out.iter().any(bug) {
-            see(&live, &window, seen);
+            see(&mut live, &window, seen, &mut eyes);
             // The first one may have led to the others. There is none when a closed scope is used.
-            let mut failures = live.vm.failures().into_iter();
-            return failures
+            bugs.extend(live.vm.failures());
+            return bugs
+                .into_iter()
                 .next()
                 .map_or(Outcome::Stopped, |it| Outcome::Bug(it.1));
         }
@@ -653,6 +874,14 @@ fn once(
             let kind = (kind as usize).checked_sub(1).map(|at| &kinds[at]);
             if let Some(kind) = kind.filter(|it| !it.many) {
                 scopes.entry(scope).or_insert_with(|| kind.name.clone());
+            }
+        }
+        if seen.looks {
+            for (name, gave) in read_kept(&mut live) {
+                seen.asked.push(Told {
+                    gave,
+                    ..told(KEPT.to_string() + &name, &[], *now)
+                });
             }
         }
         for out in out {
@@ -689,12 +918,12 @@ fn once(
                 Out::Tell { effect, inputs } => {
                     let name = live.vm.text(*effect).strip_prefix(TELL);
                     if let Some(name) = name.filter(|it| it.starts_with(ANSWERED)) {
-                        seen.asked.push(Told {
-                            name: name.into(),
-                            inputs: inputs.clone(),
-                            at: *now,
-                            came: Came::Told,
-                        });
+                        seen.asked.push(told(name, inputs, *now));
+                    } else if let Some(name) = name
+                        && name.starts_with(CAME)
+                        && let [Value::Int(at), gave @ ..] = &**inputs
+                    {
+                        seen.asked[*at as usize].gave = gave.to_vec();
                     }
                 }
                 _ => {}
@@ -729,7 +958,7 @@ fn once(
                         if seen.want == Want::Screen || !live.is_blank() {
                             draw(&mut live, &mut said, &mut window, &mut meter);
                         }
-                        see(&live, &window, seen);
+                        see(&mut live, &window, seen, &mut eyes);
                         // The app may be closed now, and what it did is saved.
                         live.answer(&mut said, call, vec![]);
                         if let Some(files) = live.saved() {
@@ -750,7 +979,12 @@ fn once(
                         live.answer(&mut said, call, vec![now]);
                     }
                     // This computer has no language to say.
-                    ("Phone.language" | "Phone.zone", _) => {
+                    (LANGUAGE | "Phone.zone", _) => {
+                        if let [Value::Text(pick), ..] = &*inputs
+                            && !pick.is_empty()
+                        {
+                            language.clone_from(pick);
+                        }
                         live.answer(&mut said, call, vec![Value::List(vec![])]);
                     }
                     // `.Nothing`, and the places of what the others hold.
@@ -783,11 +1017,14 @@ fn once(
                         timers.after(call, *time, *now);
                         answers.insert(call, seen.asked.len());
                         seen.asked.push(Told {
-                            name: name.into(),
-                            inputs: inputs.to_vec(),
-                            at: *now,
                             came: Came::Not,
+                            ..told(name, inputs, *now)
                         });
+                        if seen.looks {
+                            let asker = Asker::of(&mut live, call, &fetches, &mut bugs);
+                            let last = seen.asked.last_mut().expect("it was just added");
+                            (last.places, last.fetch) = (asker.places, asker.fetch);
+                        }
                     }
                     ("screen.drawn", _) => {
                         meter.begin(&live, call, "open".into());
@@ -798,7 +1035,8 @@ fn once(
                     ("screen.resize", [Value::Int(width)]) => {
                         let width = i32::try_from(*width).unwrap_or(0).clamp(1, 10_000);
                         meter.begin(&live, call, format!("resize({width})"));
-                        live.deliver(&mut said, &Window::sized(width))
+                        phone = Window::sized(width);
+                        live.deliver(&mut said, &phone)
                             .expect("a window has a size");
                         draw(&mut live, &mut said, &mut window, &mut meter);
                         asked.insert(call, Asked::Drawn);
@@ -815,12 +1053,10 @@ fn once(
                     ) => {
                         let types = does == "screen.write";
                         draw(&mut live, &mut said, &mut window, &mut meter);
-                        let name = if types { "write" } else { "press" };
-                        let near = match &**by {
-                            "" => String::new(),
-                            by => format!(", by: {}", quoted(by)),
-                        };
-                        meter.begin(&live, call, format!("{name}({}{near})", quoted(what)));
+                        if meter.on {
+                            let step = step(&live, &window, types, what, by);
+                            meter.begin(&live, call, step);
+                        }
                         let parent = |node| live.views.parent(node);
                         let events = if types {
                             window.write(what, by, parent)
@@ -862,7 +1098,17 @@ fn once(
                         beside.start(call, without_hosts(name).0, inputs);
                     }
                     (name, _) if seen.want == Want::Start => {
-                        seen.waits.push(without_hosts(name).0.into());
+                        let name = without_hosts(name).0.to_string();
+                        if seen.looks {
+                            let asker = Asker::of(&mut live, call, &fetches, &mut bugs);
+                            seen.asked.push(Told {
+                                came: Came::Not,
+                                places: asker.places,
+                                fetch: asker.fetch,
+                                ..told(&*name, &inputs, *now)
+                            });
+                        }
+                        seen.waits.push(name);
                     }
                     (name, _) => return Outcome::Needs(without_hosts(name).0.into()),
                 },
@@ -895,7 +1141,7 @@ fn once(
             continue;
         }
         let Some(next) = timers.next() else {
-            see(&live, &window, seen);
+            see(&mut live, &window, seen, &mut eyes);
             fit(&mut live, &mut said, &mut window, seen);
             return Outcome::Stopped;
         };
@@ -945,7 +1191,21 @@ fn once(
             }
         }
         meter.end(&live, call, seen);
-        if let Some(at) = answers.remove(&call) {
+        if let Some(step) = &mut eyes.step
+            && !live.is_blank()
+            && (asked.contains_key(&call) || events.contains_key(&call))
+        {
+            draw(&mut live, &mut said, &mut window, &mut meter);
+            step(&mut Stage {
+                live: &mut live,
+                window: &mut window,
+                said: &mut said,
+                own: (&phone, &language),
+                hears: &hears_language,
+            });
+        }
+        let came = answers.remove(&call);
+        if let Some(at) = came {
             seen.asked[at].came = Came::Answered(*now, answered);
             answered += 1;
         }
@@ -955,11 +1215,14 @@ fn once(
             (_, Some(Asked::Found(good))) => vec![Value::Bool(good)],
             (_, Some(Asked::Started(results))) => {
                 meter.end(&live, MAIN, seen);
-                see(&live, &window, seen);
+                see(&mut live, &window, seen, &mut eyes);
                 fit(&mut live, &mut said, &mut window, seen);
                 return Outcome::Gave(results);
             }
-            _ => vec![],
+            // The test says with this number what the answer gave.
+            _ => came
+                .filter(|_| numbers)
+                .map_or(vec![], |at| vec![Value::Int(at as i64)]),
         };
         live.answer(&mut said, call, results);
     }

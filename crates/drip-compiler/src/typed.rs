@@ -84,6 +84,9 @@ pub struct App {
     pub(crate) plain: HashSet<(usize, Span)>,
     /// The functions of effects that need the user's yes, with what the phone calls that. The build fills it in.
     pub asks_user: std::collections::HashMap<(Id, usize), String>,
+    /// For somebody who looks into the app, as `drip look` does: private texts are marked with [`crate::VEIL`] where they are drawn, and a
+    /// test tells what each answer gave. The command says so before it builds.
+    pub looked_into: bool,
     /// Filled in by [`crate::translate`].
     pub(crate) languages: Vec<Language>,
     /// The function that was made for a function and its types. Filled in by [`crate::check_and_make`].

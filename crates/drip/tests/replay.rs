@@ -852,6 +852,50 @@ fn ends_the_same(folder: &PathBuf, text: &str, shown: &str) -> Result<(), String
     missing.map_or(Ok(()), |it| Err(format!("{it} is missing:\n{end}")))
 }
 
+#[test]
+fn a_look_into_a_recording() {
+    let mut runs = a_bug("look");
+    runs.ends();
+    let look = |args: &[&str]| {
+        let args = [
+            &["look", args[0], "app.drip", "--from", "report.txt"],
+            &args[1..],
+        ]
+        .concat();
+        let (_, said) = drip(&runs.folder, &args);
+        assert!(!said.contains(SECRET), "{said}");
+        // A theme has a 12 of its own.
+        assert!(args[1] == "theme" || !said.contains("\"12\""), "{said}");
+        said
+    };
+    // The time is that of the phone.
+    let network = look(&["network"]);
+    let course = |id, name, marks| {
+        format!("Course {{ id: {id}, name: \"{name}\", marks: {marks}, token: private }}")
+    };
+    let all = [course(0, "Physics", "[7, 9]"), course(1, "Art", "[]")].join(", ");
+    let want =
+        format!("Campus.courses(private)\n     app.drip:29 in `load`\n     after 410ms: [{all}]\n");
+    let network = network + &look(&["network", "--long", "999"]);
+    assert!(network.contains(&want), "{network}");
+    let screen = look(&["screen", "--step", "10"]);
+    let part = "app.drip:14  0,84 392x44    field a private text\n";
+    assert!(screen.contains(part), "{screen}");
+    let again = "  Campus.courses answers\n    Home of app.drip:10: `courses` changed\n";
+    assert!(screen.contains(again), "{screen}");
+    // It's the same app, so nothing else is said. For another one it is.
+    let note = |said: &str| said.contains("Another version of the app wrote this down");
+    assert!(!note(&network) && !note(&screen), "{network}");
+    runs.change("Hello", "Hi");
+    let other = look(&["screen", "--step", "10"]);
+    assert!(note(&other) && other.contains("\"Hi Bo\""), "{other}");
+    let theme = look(&["theme", "--json"]);
+    assert!(
+        theme.contains("\"width\":392,\"height\":800,\"dark\":false"),
+        "{theme}"
+    );
+}
+
 /// These came from the emulator, with the app `android/demo/report.drip`. In `used` somebody signs in, scrolls, leaves and comes back, and in
 /// `woken` Android wakes the app for a job and a button of a notice. Whoever changes the format has to be able to read them still. After a
 /// change of the app, `tools/android-replay` makes new ones.

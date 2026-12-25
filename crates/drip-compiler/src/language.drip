@@ -119,6 +119,38 @@ pub type UseWarning {
   write: text? = nil
 }
 
+/// A part of a screen, for a check of a plugin in `drip check --ui`. That is any `pub fn` that takes `[ScreenPart]` and gives `[ScreenWarning]`.
+pub type ScreenPart {
+  /// Such as `button`, `field`, `image`, `scroll` or `heading`. Empty for a plain text
+  kind: text
+  /// What it shows. Empty when that is private
+  text: text
+  /// What a screen reader says in place of it
+  label: text
+  x: int
+  y: int
+  width: int
+  height: int
+  /// How many parts are around it
+  depth: int
+  /// Whether a finger can tap it
+  taps: bool
+  /// The colour of its letters, and the one behind it
+  ink: Color?
+  fill: Color?
+  /// How large its letters are. 0 without any
+  letters: num
+}
+pub type ScreenWarning {
+  /// The place of the part in the list
+  part: int
+  /// Counted from 1. With 2, the plugin `design` warns as `design/2`
+  code: int
+  message: text
+  /// What to do, in words
+  fix: text? = nil
+}
+
 // Members.
 
 type Text { len: int }

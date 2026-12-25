@@ -128,6 +128,35 @@ impl Built<'_> {
         Some(text).filter(|it| !it.contains(NO_SOURCE))
     }
 
+    /// What the phone had kept for the state with this path, for somebody who reads it.
+    pub fn kept(&mut self, path: &str, values: &[Value]) -> Option<String> {
+        let app = self.app;
+        let id = (0..app.decls.len()).find(|&id| app.path(id) == path)?;
+        let ty = match &app.decls[id].kind {
+            DeclKind::State { value, .. } => &value.ty,
+            DeclKind::Source { ty, .. } => ty,
+            _ => return None,
+        };
+        let ty = match ty {
+            Type::OrError(of, _) => of,
+            ty => ty,
+        };
+        let own = self.packed(ty);
+        let slots = self.apart(ty, values.get(..own)?);
+        Some(self.value(&slots, ty, Shown))
+    }
+
+    /// How many values a type takes where many go as records.
+    fn packed(&mut self, ty: &Type) -> usize {
+        let stored = self.made.types.stored(ty);
+        let parts = self.made.types.parts(&stored);
+        let own = |it: &crate::lower::types::Part| match it.record {
+            Some(_) => 1,
+            None => it.slots.len(),
+        };
+        parts.iter().map(own).sum()
+    }
+
     /// What a state has with these values, as somebody would write it.
     pub fn state(&mut self, id: Id, values: &[Value]) -> Option<String> {
         let app = self.app;
@@ -203,6 +232,68 @@ impl Built<'_> {
             });
         }
         Some(format!("{}({})", answer.name, shown.join(", ")))
+    }
+
+    /// What an answer of a test gave, from what it told after its number: a value, or an error. Nothing when that can't be told.
+    pub fn came(&mut self, name: &str, values: &[Value]) -> Option<Result<String, String>> {
+        let gives = self.made.answers.get(name)?.gives.clone()?;
+        self.gave_as(&gives, values)
+    }
+
+    /// The same for an effect of a phone, from its results.
+    pub fn gave(
+        &mut self,
+        effect: Id,
+        part: usize,
+        results: &[Value],
+    ) -> Option<Result<String, String>> {
+        let app = self.app;
+        let DeclKind::Effect { calls, .. } = &app.decls[effect].kind else {
+            return None;
+        };
+        let EffectKind::Call { result, .. } = &calls[part].kind else {
+            return None;
+        };
+        let slots = self.apart(result, results);
+        self.gave_as(result, &slots)
+    }
+
+    fn gave_as(&mut self, ty: &Type, slots: &[Value]) -> Option<Result<String, String>> {
+        let Type::OrError(of, kind) = ty else {
+            return Some(Ok(self.value(slots, ty, Shown)));
+        };
+        let kind = Type::named(*kind, &[]);
+        let (failed, rest) = slots.split_first()?;
+        let (error, value) = rest.split_at_checked(self.count(&kind))?;
+        Some(match failed {
+            Value::Bool(true) => Err(self.value(error, &kind, Shown)),
+            _ => Ok(self.value(value, of, Shown)),
+        })
+    }
+
+    /// What a phone was asked for, as `Http.get("https://a.com/stops")`, from the values that it got.
+    pub fn called(&mut self, effect: Id, part: usize, inputs: &[Value]) -> Option<String> {
+        let app = self.app;
+        let DeclKind::Effect { calls, .. } = &app.decls[effect].kind else {
+            return None;
+        };
+        let call = &calls[part];
+        let EffectKind::Call { inputs: types, .. } = &call.kind else {
+            return None;
+        };
+        let mut left = inputs;
+        let mut shown = vec![];
+        for input in types.iter() {
+            // The block of something open stays in the app.
+            if matches!(input.ty, Type::Fn(..)) {
+                continue;
+            }
+            let (own, rest) = left.split_at_checked(self.count(&input.ty))?;
+            left = rest;
+            shown.push(self.value(own, &input.ty, Shown));
+        }
+        let name = &app.decls[effect].name;
+        Some(format!("{name}.{}({})", call.name, shown.join(", ")))
     }
 
     /// How many slots a type takes.

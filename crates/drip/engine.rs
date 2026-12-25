@@ -30,9 +30,13 @@ fn engine(root: &Path) -> String {
     sha256(all.as_bytes()).to_string()
 }
 
-/// Tests aren't in the app.
+/// Neither tests are in the app nor what only `drip` uses: the window of a test, and what `drip look` asks. So a change there sends no app back
+/// to the store.
+const NOT_THERE: [&str; 3] = ["tests", "window", "look"];
+
 fn add(root: &Path, path: PathBuf, files: &mut Vec<PathBuf>) {
-    if path.file_stem().is_some_and(|name| name == "tests") {
+    let name = path.file_stem().and_then(|it| it.to_str());
+    if name.is_some_and(|name| NOT_THERE.contains(&name)) {
         return;
     }
     let full = root.join(&path);
