@@ -4,7 +4,7 @@
 //! distance from each function to the nearest pause and the nearest change is worked out. So a forbidden call can show the
 //! shortest way to what makes it forbidden.
 
-use super::walk::{Part, PartMut, each_expr, each_expr_mut, in_expr};
+use super::walk::{Part, PartMut, each_expr, each_expr_mut, in_block, in_expr};
 use super::{Checker, Node};
 use crate::error::{Note, Span};
 use crate::tree::FnKind;
@@ -191,6 +191,17 @@ pub(crate) fn each_call<'t>(block: &'t Block, f: &mut dyn FnMut(&'t Call, Span))
             f(call, value.span);
         }
     });
+}
+
+/// The parts that a body draws itself, without those inside them.
+fn each_direct<'t>(part: Part<'t>, f: &mut dyn FnMut(&'t Call, Span)) {
+    match part {
+        Part::Expr(value) => match &value.kind {
+            ExprKind::Call(call) if value.ty == Type::View => f(call, value.span),
+            _ => in_expr(value, &mut |part| each_direct(part, f)),
+        },
+        Part::Block(block) => in_block(block, &mut |part| each_direct(part, f)),
+    }
 }
 
 /// Where an effect is called, and the function that answers it.
@@ -944,6 +955,7 @@ impl Checker<'_> {
         self.same_drag();
         self.drawn_by_behaviors();
         self.pieces();
+        self.taps_in_scrolls();
         self.only_dragged();
         for id in 0..self.decls.len() {
             let own = Does {
@@ -1488,6 +1500,44 @@ impl Checker<'_> {
                 span,
                 format!("{name} doesn't go into a `paragraph`"),
                 "write only `text` and `link` in it, and put this next to it",
+            );
+        }
+    }
+
+    /// What scrolls takes no taps itself, because the finger that begins one can also be about to scroll.
+    fn taps_in_scrolls(&mut self) {
+        let mut found = vec![];
+        for decl in &self.decls {
+            let (DeclKind::View(function) | DeclKind::Screen(function)) = &decl.kind else {
+                continue;
+            };
+            let Some(body) = &function.body else { continue };
+            let own = |to: Id, names: &[&str]| {
+                self.decls[to].file == self.language && names.contains(&&*self.decls[to].name)
+            };
+            each_call(&body.block, &mut |call, _| {
+                let (Target::Decl(to), Some(Some(inside))) = (&call.to, call.inputs.last()) else {
+                    return;
+                };
+                if !own(*to, &["scroll"]) {
+                    return;
+                }
+                each_direct(Part::Expr(inside), &mut |call, span| {
+                    if let Target::Decl(to) = call.to
+                        && own(to, &["tap", "tap_at", "action"])
+                    {
+                        found.push((decl.file, span, self.decls[to].name.clone()));
+                    }
+                });
+            });
+        }
+        for (file, span, name) in found {
+            self.error_in(
+                file,
+                "E071",
+                span,
+                format!("`{name}` does nothing in a `scroll`, which only scrolls"),
+                "put a `column` into the `scroll`, and this and the rest into that",
             );
         }
     }

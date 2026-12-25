@@ -3245,6 +3245,28 @@ app:3:3: E071: `text` draws something, and a behaviour draws nothing
   3 |   text(label)
     |   ^^^^^^^^^^^
   Fix: make it a `view`, or draw this in the part that the behaviour is in
+=== Behaviours: a scroll takes no taps
+--- good
+view Page() {
+  scroll {
+    column {
+      tap { back() }
+      text("x")
+    }
+  }
+}
+--- bad
+view Page(on: bool) {
+  scroll {
+    if on { tap { back() } }
+    box { tap { back() } }
+  }
+}
+--- says
+app:3:13: E071: `tap` does nothing in a `scroll`, which only scrolls
+  3 |     if on { tap { back() } }
+    |             ^^^^^^^^^^^^^^
+  Fix: put a `column` into the `scroll`, and this and the rest into that
 === Private: it fits only where a private value is asked for
 --- good
 fn send(password: private text) { }

@@ -78,6 +78,8 @@ const TOAST: i64 = 4_000;
 /// The most views at once, and the most inside each other. One that draws itself would never end.
 const MOST_VIEWS: usize = 20_000;
 const DEEPEST: u16 = 100;
+/// The most lines that all of them can tell, so that a phone has room for the parts. What a view tells after that is left out.
+const MOST_LINES: usize = 100_000;
 
 /// A view keeps so many cells of one column before it keeps the column.
 const MOST_CELLS: usize = 64;
@@ -402,6 +404,9 @@ pub struct Views {
     pub(super) hidden: bool,
     all: Vec<Option<View>>,
     free: Vec<u32>,
+    /// How many lines all views told together, and how many the one that is drawn may tell.
+    lines: usize,
+    pub(super) room: usize,
     lists: Vec<Option<Rows>>,
     ons: Vec<Option<On>>,
     free_ons: Vec<u32>,
@@ -502,6 +507,8 @@ impl Views {
             watch: None,
             all: Vec::new(),
             free: Vec::new(),
+            lines: 0,
+            room: MOST_LINES,
             lists: Vec::new(),
             ons: Vec::new(),
             free_ons: Vec::new(),
