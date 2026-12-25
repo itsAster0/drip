@@ -665,7 +665,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
             motions(2).timed(400f, 0f, 0f, 1f, 1f).spring(300f, 20f)
             box(0, 1, 0, 0, 400, 100, 100, filled(RED))
         }
-        show { place(1, 800, 400, 300, 100, 1) }
+        onEngine { renderer.present(Writer.block().place(1, 800, 400, 300, 100, 1).take()) }
         until("the middle") { val x = find(1)!!.let { it.left + it.translationX }; x > 200 && x < 700 }
         val turned = main {
             val x = find(1)!!.let { it.left + it.translationX }

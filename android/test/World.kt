@@ -108,6 +108,7 @@ class World(val runner: Runner, private val app: String?) {
             activity.window.decorView.hasWindowFocus() &&
                 if (app != null) (renderer.view as ViewGroup).childCount > 0 || !renderer.view.isAttachedToWindow else events.any { it.startsWith("window") }
         }
+        if (main { renderer.view.width > renderer.view.height }) turn(false)
         // Until it has come in, a finger would miss it.
         SystemClock.sleep(400)
     }
@@ -333,11 +334,19 @@ class World(val runner: Runner, private val app: String?) {
         else @Suppress("DEPRECATION") (insets.systemWindowInsetBottom > insets.stableInsetBottom)
     }
 
-    /** Turns the phone on its side, or back. */
+    /** Turns the phone on its side, or back, and waits until the window has that shape. */
     fun turn(side: Boolean) {
-        runner.uiAutomation.setRotation(
-            if (side) android.app.UiAutomation.ROTATION_FREEZE_90 else android.app.UiAutomation.ROTATION_FREEZE_0,
-        )
+        val wanted = if (side) android.app.UiAutomation.ROTATION_FREEZE_90 else android.app.UiAutomation.ROTATION_FREEZE_0
+        var asked = SystemClock.uptimeMillis()
+        runner.uiAutomation.setRotation(wanted)
+        until(if (side) "the wide window" else "the upright window") {
+            val matches = side == (renderer.view.width > renderer.view.height)
+            if (!matches && SystemClock.uptimeMillis() - asked >= 1000) {
+                asked = SystemClock.uptimeMillis()
+                runner.uiAutomation.setRotation(wanted)
+            }
+            matches
+        }
     }
 
     /**
