@@ -49,7 +49,8 @@ Then it says which views were drawn again in each step, and why, such as ``Story
 ## The theme
 
 Each name of the theme that counts now: its value, the line that says so, whether that is the app, a plugin or the language, what it is in the dark, and
-how many parts of this screen have the colour. First comes what the phone adds: dark or not, the size of the letters, less motion.
+how many parts of this screen have the colour. First comes what the phone adds: its size, dark or not, less motion. In the sample `shop` it shows that the
+red of its button is a pale one of the language in the dark, because the app has only the light one.
 
 With `--set`, all three views show the app with the other value. **On a phone, [an edit](live.md#an-edit-on-the-phone) of the line does it**: the
 app goes on with its state, and the new colour is there in about a tenth of a second.
