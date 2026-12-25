@@ -58,13 +58,19 @@ fn every_effect_has_its_code_and_its_permission() {
     let said = good(&["release", "main.drip", whole.to_str().unwrap(), "--try"]);
     assert!(!said.contains("nothing in its scripts uses it"), "{said}");
     let manifest = fs::read_to_string(&whole).unwrap();
+    assert!(
+        manifest.contains("android:authorities=\"drip.phone.downloads\""),
+        "{manifest}"
+    );
     for line in [
         "android.permission.INTERNET",
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.POST_NOTIFICATIONS",
         "plugin.notices_android.PressService",
         "plugin.links_android.OwnLinks",
-        "plugin.downloads_android.Ended",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "plugin.downloads_android.LoadsService",
+        "plugin.downloads_android.Shelf",
     ] {
         let bare = out.join("bare.xml");
         fs::write(&bare, manifest.replace(line, "something.else")).unwrap();

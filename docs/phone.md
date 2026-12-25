@@ -301,7 +301,8 @@ test "a file comes, and can be opened" {
 
 | Call | Does |
 |---|---|
-| `Downloads.start(url, name, title) else ..` | Begins one. Nothing happens when one with this name waits or loads already. `on_mobile: false` waits for a network that costs nothing |
+| `Downloads.start(url, name, title) else ..` | Begins one. Nothing happens when one with this name waits or loads already |
+| `Downloads.start_public(url, name, title) else ..` | The same, into the phone's Downloads |
 | `Files.remove(name)` | Cancels it, or removes the file. Of a half one nothing stays |
 | `Files.open(name) else ..` | Shows the file in another app, which may only read this one |
 | `downloads.all()`, `downloads.get(name)`, `downloads.is_done(name)` | What there is, with its `state`, `loaded` and `size`. For any view, and it draws again by itself |
@@ -309,23 +310,54 @@ test "a file comes, and can be opened" {
 | `on Files.ended { it => }` | One is done or has failed. The app may be closed, and doesn't open for it |
 | `downloads.becomes(name, state)` | Only in tests: what the phone would have done meanwhile |
 
+Both begin with three values, and take the rest by name:
+
+| Input | Says |
+|---|---|
+| `to: .Private` | Only this app can ever read the file. Without it, it's in the app's folder. Not for `start_public` |
+| `file_name: "Marks.pdf"` | What another app shows. Without it, the `title` with the type that the server says |
+| `headers: ["X-Course": id]` | For every server that has a part in it |
+| `secret_headers: ["Authorization": key]` | For the first server alone |
+| `cookies: jar` | What [`Http`](native.md#cookies) gave, for files behind a sign-in. For the first server alone |
+| `form: ["id": id]` | Makes it a `POST`. For the first server alone |
+| `on_mobile: false` | Waits for a network that costs nothing |
+| `roaming: true` | Loads abroad too |
+| `charging: true` | Waits for the charger |
+| `notice_done: true` | Leaves a notification that opens the file |
+
+| Place | Who can read it | When the app is removed |
+|---|---|---|
+| `start` | This app. Up to Android 10, also apps that may read all files | Gone |
+| `start` with `to: .Private` | This app | Gone |
+| `start_public` | The user finds it with the files of the phone, in `Download/<name of the app>`, and can give it to any app. Up to Android 10, also apps that may read all files | Stays |
+
 - **They go on when the app closes, after a restart of the phone and after an update of the app.** Without a network they wait for one.
-- **After a break they go on where they stopped**, when the server says which version of the file it is (`ETag`) and gives parts of it (`Range`). Otherwise the file begins anew.
+- **After a break they go on where they stopped**, when the server says which version of the file it is (`ETag`) and gives parts of it (`Range`). Otherwise the file begins anew, also when somebody has deleted the half one. It's done only when all of it is there.
+- **One with a `form` is sent once.** When it breaks off after that, it fails, because the server may have done something already.
+- **A server may send the download on**, up to five times, to servers that `needs` names, and only with `https`. Anything else fails.
 - **The script has a name and never a path.** The name is its own, such as the `id` of the file, so it can be in a `saved`.
-- Android decides how many run at once, and shows a notification with the progress while they do. That needs no permission for notifications.
-- `cookies` takes what [`Http`](native.md#cookies) gave, for files behind a sign-in.
-- An event has about ten seconds when the app is closed. That is enough to show a [notice](#notifications), and long work belongs in a [job](#jobs-at-a-moment).
+- The user sees a notification with the progress, and can cancel it there. That's the same as `Files.remove`. Since Android 13 it needs the user's yes to notifications, which an app asks for with [`notices`](#notifications). Without it they load all the same.
+- **`start_public` needs a permission up to Android 9.** The app's manifest says so with `android:maxSdkVersion="28"`, and `drip release` shows the line. The user is asked at the first use, and a no is `.Denied`.
+- An event can take some minutes when the app is closed. Longer work belongs in a [job](#jobs-at-a-moment). It can come a second time when the phone goes off in the middle of it.
 
 ### Decisions
 
 | Decision | Reason |
 |---|---|
-| Android's own `DownloadManager`, and no code of ours | It does all of it: several at once, trying again, going on after a restart and from the middle. It runs outside of the app, so nothing about the app being closed can stop it. Our own would need a service, a notification and a permission for them, and would be many times as long |
-| So a server may send the download on to another address | `DownloadManager` follows, also to a host that `needs` doesn't name, and gives the `cookies` to that one too. Many servers keep files elsewhere. Only the address of the start is checked, so give `cookies` only to a server that you trust with where it sends them |
-| So the files are in the app's folder on the shared storage | `DownloadManager` can't write into the app's private one. Since Android 11 no other app sees that folder. Before, one that may read the storage could. Nothing that has to stay secret belongs there |
-| The app looks twice a second how far it is, while it's open | Android tells nobody. While the app is closed, nothing looks |
+| A downloader of our own, for all of them, and not Android's `DownloadManager` | `DownloadManager` follows a server to any other, sends `cookies` and headers along each time, and tells nobody. So nothing private could be loaded with it, and no `needs` would hold. It also can't send a form, or write where only the app can read. Two ways would have to behave the same in each case, so there is one |
+| What that costs | 20 KB more to download, 38 KB once it is unpacked. A notification needs the user's yes since Android 13. Before Android 14, a phone gives it about ten minutes at a time, and it goes on from there after a while. Some makers let apps in the background wait longer than Android's own parts |
+| Android's `JobScheduler` runs each one | It keeps them over a restart, and knows the network and the charger. Since Android 14, one that begins while the app is open is a job of the user, which may take as long as it needs |
+| `start_public` is a function and no value of `to` | A permission belongs to a [function](design.md#what-a-plugin-needs-from-the-phone). So only an app that uses it has the permission, and only there the user is asked |
+| What is private goes to the first server alone, and not even back to it from another | Otherwise one open redirect would give away a session. And an address that another server picked could do something in the user's name |
+| `Authorization` in `headers` is an error | `headers` go to every server. The mistake shows at the first try, and in tests |
+| What is private is in a file of the app until the download is over | It has to begin again when the app is closed. The file is in the internal folder that no backup has, and is deleted at the end. The list of downloads doesn't have it |
+| `Failed` says no reason | "Try again" is what an app can offer in each case. For the same reason, nothing about the address is in the log |
+| Ten tries without a new byte, and then it fails | Android waits longer before each one, so that is about two hours. A 404 fails at once, and a server that has too much to do is asked again |
+| A file name is cleaned | No `/` leads out of the folder, no dot hides it, and no character turns around how its end is shown. It has at most 180 bytes, and is cut between two characters. The name that a server proposes doesn't count |
+| Two files with one name are two | In the app's folder each has a folder of its own. In the phone's Downloads the second is `Marks (1).pdf`. A half one is not to be seen there |
+| The app looks twice a second how far it is, while it's open | While it's closed, nothing looks |
 | Two effects, `Downloads` and `Files` | What names a host is asked for one with [each call](spec.md#effects). Opening and removing a file have no address, so they are in an effect without one |
-| Android's own notification, and none when it's done | The user sees what uses the network, and can't be told twice. Whether a finished file is news, only the app knows |
+| There is always a notification while it loads | The user sees what uses the network. Without one, Android wants a permission of its own |
+| Whether it says something at the end is up to the script | Whether a finished file is news, only the app knows |
 | One `remove` for a half file and a whole one | For the user it's the same: the file is gone |
-| `Failed` says no reason | Android has numbers for it. "Try again" is what an app can offer in each case |
-| No pause | Android has none for apps. Cancel and begin again is what there is |
+| No pause | Cancel and begin again is what there is |
