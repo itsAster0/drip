@@ -15,7 +15,7 @@ use drip_compiler::{Spot, build_for, saved, show_place};
 use drip_engine::live::own_effects;
 use drip_engine::release::{Key, Kind, Lack, List, Name, file_path, lacks, list_path, sha256};
 use drip_release::{
-    Build, Keys, Made, Manifest, Release, Way, gone, line_for, lost, plan, stays, swapped,
+    Build, Keys, Made, Manifest, Release, Way, covers, gone, line_for, lost, plan, stays, swapped,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -293,14 +293,9 @@ impl<'a> Scripts<'a> {
             )));
         }
         if let Some((at, part)) = native::manifest_of(native).map_err(one)? {
-            let missing = |all: &BTreeSet<String>, of: &BTreeSet<String>| {
-                all.difference(of).cloned().collect::<Vec<_>>()
-            };
-            let mut missing = [
-                missing(&part.permissions, &manifest.permissions),
-                missing(&part.parts, &manifest.parts),
-            ]
-            .concat();
+            let permissions = part.permissions.iter().filter(|it| !manifest.has(it));
+            let parts = part.parts.difference(&manifest.parts);
+            let mut missing: Vec<String> = permissions.chain(parts).cloned().collect();
             // `drip native` has no manifest to look at yet.
             if !missing.is_empty() && !manifest.app.is_empty() {
                 missing.sort();
@@ -315,7 +310,13 @@ impl<'a> Scripts<'a> {
         }
         for (part, permission) in needs::uses(self.typed, file, &path, &plugin).map_err(one)? {
             let all = self.permissions.entry(part).or_default();
-            all.push(permission.name.clone());
+            // The app runs on no phone where it's needed.
+            if permission
+                .up_to
+                .is_none_or(|newest| newest >= manifest.oldest)
+            {
+                all.push(permission.listed());
+            }
         }
         let mut all = format!("oldest {:?}\n", plugin.oldest);
         for file in native::files_in(native).map_err(one)? {
@@ -438,7 +439,9 @@ impl<'a> Scripts<'a> {
         let mut needs = vec![];
         for (what, name, place) in all {
             for permission in self.permissions.get(&what).into_iter().flatten() {
-                list.permissions.insert(permission.clone());
+                // Phones look for the very same words in the list of their build, which can have it for more versions of Android.
+                let same = can.permissions.iter().find(|it| covers(it, permission));
+                list.permissions.insert(same.unwrap_or(permission).clone());
                 let (name, permission) = (name.clone(), permission.clone());
                 needs.push(Use {
                     name,
@@ -480,7 +483,7 @@ impl<'a> Scripts<'a> {
         let mut missing: BTreeMap<&str, String> = BTreeMap::new();
         for need in &needs {
             let (name, permission) = (&need.name, &*need.permission);
-            if !manifest.permissions.contains(permission) {
+            if !manifest.has(permission) {
                 missing.entry(permission).or_insert_with(|| {
                     let why = format!(
                         "`{name}` needs the permission {permission}, and the app doesn't have it"
@@ -499,7 +502,7 @@ impl<'a> Scripts<'a> {
         let used: BTreeSet<&String> = needs.iter().map(|need| &need.permission).collect();
         let idle = manifest.permissions.iter();
         let idle = idle.filter(|it| {
-            let known = used.contains(it) || manifest.own.contains(*it);
+            let known = used.iter().any(|need| covers(it, need)) || manifest.own.contains(*it);
             !known && !self.brought.contains(*it) && *it != FOR_UPDATES
         });
         let idle = idle.map(|it| {

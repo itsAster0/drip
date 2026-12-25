@@ -280,7 +280,6 @@ fn a_bug_comes_again() {
         "the focus leaves app.drip:13",
         "the focus goes to app.drip:14",
         "write(\"hidden\", by: \"PIN\")          hidden on the phone",
-        "write(\"hidden\", by: \"hidden\")       hidden on the phone",
         "press(\"Load\")                       asks Campus.courses",
         "Campus.courses answers              hidden on the phone",
         "Campus.news comes",
@@ -293,7 +292,7 @@ fn a_bug_comes_again() {
     for (step, want) in steps.iter().zip(want) {
         assert!(step.starts_with(want), "{step}\n{want}");
     }
-    let bug = "The bug at step 16:\napp.drip:21:35: There is no item at this place of a list\n";
+    let bug = "The bug at step 15:\napp.drip:21:35: There is no item at this place of a list\n";
     assert!(end.starts_with(bug), "{end}");
     // It's the same as on the phone, so there is nothing else to say.
     assert!(end.trim_end().ends_with("in `Detail`"), "{end}");
@@ -303,7 +302,7 @@ fn a_bug_comes_again() {
 fn the_screen_after_a_step() {
     let mut runs = a_bug("screen");
     runs.ends();
-    let said = runs.replay(&["11"]);
+    let said = runs.replay(&["10"]);
     let want = "\
 app.drip:11  0,0 392x20     \"Hello Bo\"
 app.drip:12  0,20 392x20
@@ -316,13 +315,13 @@ app.drip:16  0,216 392x44     button \"Art\"";
     let screen = said.split_once("\n\n").unwrap().1.lines();
     let screen: Vec<&str> = screen.map(str::trim_end).collect();
     assert_eq!(screen.join("\n"), want);
-    let said = runs.replay(&["10"]);
+    let said = runs.replay(&["9"]);
     assert!(said.contains("Still waits for an answer") && said.contains("  Campus.courses\n"));
-    let args = ["replay", "report.txt", "app.drip", "17"];
+    let args = ["replay", "report.txt", "app.drip", "16"];
     let (code, said) = drip(&runs.folder, &args);
     assert_eq!(
         (code, &*said),
-        (1, "report.txt: It has the steps 1 to 16\n")
+        (1, "report.txt: It has the steps 1 to 15\n")
     );
 }
 
@@ -336,7 +335,7 @@ fn it_becomes_a_test() {
         "write(\"hidden\", by: \"PIN\")",
         "campus.Course { id: 1, name: \"Art\", marks: [], token: \"hidden\" }",
         "after: 410ms",
-        "// Step 12: Campus.news comes. No test can do that",
+        "happen(Campus.news, \"Rain\")",
         "answer(Random.int, 389)\n  Clock.move(2s)\n",
     ] {
         assert!(test.contains(part), "{part}\n{test}");
@@ -376,7 +375,7 @@ fn another_version_says_from_where_it_differs() {
         "course.marks.get(course.marks.len - 1) ?? 0",
     );
     let said = runs.replay(&[]);
-    let why = "From step 16 on it isn't the same as on the phone: there the app has the bug Range";
+    let why = "From step 15 on it isn't the same as on the phone: there the app has the bug Range";
     assert!(said.contains(why), "{said}");
     assert!(said.contains("and here it did nothing more"), "{said}");
     runs.change(
@@ -384,7 +383,7 @@ fn another_version_says_from_where_it_differs() {
         "button(\"Load\") { shown = \"later\" }",
     );
     let said = runs.replay(&[]);
-    let why = "From step 10 on it isn't the same as on the phone: there the app asks Campus.courses, and here it did nothing more";
+    let why = "From step 9 on it isn't the same as on the phone: there the app asks Campus.courses, and here it did nothing more";
     assert!(said.contains(why), "{said}");
     assert!(
         said.contains("the app doesn't wait for `Campus.courses` here"),
@@ -399,8 +398,64 @@ fn another_version_says_from_where_it_differs() {
     let app = app.replace("len - 1]}\" }", "len - 1]}\" } }");
     fs::write(runs.folder.join("app.drip"), app).unwrap();
     let said = runs.replay(&[]);
-    let why = "From step 16 on it isn't the same as on the phone: it isn't on the screen here (line 24 of the file)";
+    let why = "From step 15 on it isn't the same as on the phone: it isn't on the screen here (line 23 of the file)";
     assert!(said.contains(why), "{said}");
+}
+
+/// One that comes while `main` runs waits for it, but not longer than Android gives it.
+#[test]
+fn an_event_that_woke_the_app() {
+    let app = r#"use campus
+state shown = ""
+on Campus.news { it =>
+  shown = "{shown}{it.title}{it.day} "
+  Campus.heard()
+}
+screen Home() { text("Shown {shown}") }
+fn main() {
+  open(Home())
+  wait(2s)
+}
+"#;
+    let plugin = r#"pub type News { title: text, day: int }
+pub effect Campus {
+  heard()
+  on news: News
+}
+answer Campus
+"#;
+    let mut runs = Runs::of("wakes", app, plugin);
+    let wakes = |runs: &mut Runs, title: &str, most| {
+        let news = News::Wakes {
+            number: 1,
+            most: Duration::from_millis(most),
+            event: "campus.Campus.news".into(),
+            inputs: vec![Value::Record(vec![
+                Value::Text(title.into()),
+                Value::Int(4),
+            ])],
+        };
+        runs.round(|app, screen| app.hear(news, screen));
+    };
+    wakes(&mut runs, "late", 1000);
+    wakes(&mut runs, "Rain", 9000);
+    runs.wait(1000);
+    runs.wait(1000);
+    wakes(&mut runs, "Sun", 1000);
+    let text = runs.ends();
+    let shown = runs.screen.window.texts();
+    assert!(
+        runs.screen.window.shows("Shown Rain4 Sun4 "),
+        "{shown:?}\n{text}"
+    );
+    assert!(
+        text.contains(" wakes campus.Campus.news 1000 (\"late\", 4)\n"),
+        "{text}"
+    );
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
+    let said = runs.replay(&["7"]);
+    assert!(said.contains("\"Shown Rain4 Sun4 \""), "{said}");
 }
 
 #[test]
@@ -554,5 +609,91 @@ fn a_file_that_someone_changed_never_ends_the_command() {
             lines[at] = change;
             try_it(&lines.join("\n"));
         }
+    }
+}
+
+/// Whether a recording ends here as it did on the phone. `tools/android-replay` asks the same of new ones.
+fn ends_the_same(folder: &PathBuf, text: &str, shown: &str) -> Result<(), String> {
+    fs::write(folder.join("report.txt"), text).unwrap();
+    let replay = |more: &[&str]| {
+        let (code, said) = drip(
+            folder,
+            &[&["replay", "report.txt", "report.drip"], more].concat(),
+        );
+        assert_eq!(code, 0, "{said}");
+        said
+    };
+    let said = replay(&[]);
+    if said.contains("isn't the same") {
+        return Err(said);
+    }
+    let mut steps = said.lines().filter_map(|it| it.trim().split(' ').next());
+    let last = steps.rfind(|it| it.parse::<usize>().is_ok());
+    let end = replay(&[last.unwrap()]);
+    let missing = shown.lines().find(|it| !end.contains(&format!("\"{it}\"")));
+    missing.map_or(Ok(()), |it| Err(format!("{it} is missing:\n{end}")))
+}
+
+/// These came from the emulator, with the app `android/demo/report.drip`. In `used` somebody signs in, scrolls, leaves and comes back, and in
+/// `woken` Android wakes the app for a job and a button of a notice. Whoever changes the format has to be able to read them still. After a
+/// change of the app, `tools/android-replay` makes new ones.
+#[test]
+fn what_a_phone_wrote_down_can_still_be_read() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("replay/phone");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(folder.join("plugins")).unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    fs::write(folder.join("app.drip"), "answer Http with stand_in\n").unwrap();
+    fs::copy(
+        root.join("android/demo/report.drip"),
+        folder.join("report.drip"),
+    )
+    .unwrap();
+    // As `tools/apk` puts them together. The native code of a plugin isn't needed, but what it asks the user for is.
+    for plugin in [
+        "samples/phone/plugins/background.drip",
+        "samples/phone/plugins/background_android",
+        "samples/phone/plugins/notices.drip",
+        "samples/phone/plugins/notices_android",
+        "samples/phone/plugins/downloads.drip",
+        "samples/phone/plugins/downloads_android",
+        "crates/drip-compiler/tests/plugins/http.drip",
+        "crates/drip-compiler/tests/plugins/captcha.drip",
+        "android/demo/plugins/stand_in",
+    ] {
+        let from = root.join(plugin);
+        let to = folder.join("plugins").join(from.file_name().unwrap());
+        if from.is_file() {
+            fs::copy(from, to).unwrap();
+            continue;
+        }
+        fs::create_dir(&to).unwrap();
+        for file in fs::read_dir(from).unwrap().map(Result::unwrap) {
+            if file.path().is_file() {
+                fs::copy(file.path(), to.join(file.file_name())).unwrap();
+            }
+        }
+    }
+    let used = include_str!("replays/used.txt");
+    let woken = include_str!("replays/woken.txt");
+    let [used_shows, woken_shows] = [
+        include_str!("replays/used.shows"),
+        include_str!("replays/woken.shows"),
+    ];
+    ends_the_same(&folder, used, used_shows).unwrap();
+    ends_the_same(&folder, woken, woken_shows).unwrap();
+    assert!(!used.contains(SECRET) && !woken.contains(SECRET));
+    // And it would say so when the end is another one, or the way to it.
+    let points = woken_shows.split(' ').nth(3).unwrap();
+    let other = woken.replace(&format!("Course 2|{points}\\n"), "Course 2|999\\n");
+    assert_ne!(other, woken);
+    let why = ends_the_same(&folder, &other, woken_shows).unwrap_err();
+    assert!(why.contains("Course 2 has 999 points"), "{why}");
+    let lines: Vec<&str> = woken.lines().collect();
+    for gone in [" wakes ", " answer http.Http.get 1 ", " tap "] {
+        let at = lines.iter().position(|it| it.contains(gone)).expect(gone);
+        let left = [&lines[..at], &lines[at + 1..]].concat().join("\n");
+        let same = ends_the_same(&folder, &left, woken_shows);
+        assert!(same.is_err(), "without{gone}");
     }
 }

@@ -1,3 +1,5 @@
 android {
-  permission: "android.permission.INTERNET" for Downloads.start
+  permission: "android.permission.INTERNET" for Downloads.start, Downloads.start_public
+  // Newer ones let each app put files of its own there.
+  permission: "android.permission.WRITE_EXTERNAL_STORAGE" up_to 28 for Downloads.start_public
 }

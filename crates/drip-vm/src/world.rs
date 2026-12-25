@@ -2,6 +2,7 @@
 
 use crate::heap::{Heap, Kind};
 use crate::load::{Func, Step};
+use crate::many::Many;
 use crate::task::{Task, Wait};
 use crate::{Place, Slot};
 use drip_code::border::{Cell, Engine};
@@ -61,6 +62,8 @@ pub struct Version {
     /// The code of all functions, one after the other, as `load` rewrote it.
     pub code: Vec<Step>,
     pub funcs: Vec<Func>,
+    /// The loops of all functions that can take many rows at a time.
+    pub many: Vec<Many>,
     /// Holds `limits.depth` of the largest function.
     pub stack: usize,
     /// By their numbers in the module.
