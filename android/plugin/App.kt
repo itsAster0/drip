@@ -5,7 +5,9 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Why something failed, as in the language. `Offline`, `Denied` and `Full` promise that nothing happened, so a script may do it again.
@@ -114,12 +116,24 @@ class App(val context: Context) {
                 return
             }
         }
-        run()
+        guard("a plugin that closes something", run)
     }
 
     internal fun cancelled(call: Long) {
         val waiting = synchronized(calls) { calls.remove(call) } ?: return
         for (run in waiting.onCancel) guard("a plugin that closes something", run)
+    }
+
+    /** Cleans up an unanswered call after a crash, running registered cancel hooks before sending any failure answer. */
+    internal fun crashed(call: Long, results: List<Any?>? = null) {
+        val waiting = synchronized(calls) {
+            val it = calls[call] ?: return
+            if (it.answered) return
+            it.answered = true
+            calls.remove(call)
+        } ?: return
+        for (run in waiting.onCancel) guard("a plugin that closes something", run)
+        if (results != null) outlet.answer(call, results)
     }
 
     /** The engine is over, so everything that is still open is closed. */
@@ -135,8 +149,15 @@ class App(val context: Context) {
     }
 
     internal companion object {
-        /** Threads for slow work. One that has nothing to do for a minute ends. */
-        val threads = Executors.newCachedThreadPool { run -> Thread(run, "plugin").apply { isDaemon = true } }
+        /**
+         * Threads for slow work. One that has nothing to do for a minute ends. A script can ask for any number of things at once, and each thread
+         * takes memory, so what comes after these waits for its turn.
+         */
+        val threads = ThreadPoolExecutor(MOST, MOST, 1, TimeUnit.MINUTES, LinkedBlockingQueue()) { run ->
+            Thread(run, "plugin").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
+
+        private const val MOST = 64
     }
 }
 
@@ -165,7 +186,7 @@ open class Call<T> internal constructor(
     fun main(run: () -> Unit) = app.main { guard(run) }
 
     internal open fun guard(run: () -> Unit) {
-        app.guard("the plugin for `$effect`", run)
+        if (!app.guard("the plugin for `$effect`", run)) app.crashed(number)
     }
 
     internal companion object {
@@ -188,6 +209,12 @@ class Tries<T> internal constructor(number: Long, app: App, effect: String, open
 
     fun fail(why: Error) = results(true, why) { if (packed) it.add(null) else kind.zeros(it) }
 
+    private fun failure(why: Error): List<Any?> = Slots().apply {
+        add(true)
+        Kinds.error.write(why, this)
+        if (packed) add(null) else kind.zeros(this)
+    }.toList()
+
     private fun results(failed: Boolean, why: Error?, fill: (Slots) -> Unit) {
         val all = Slots().apply { add(failed) }
         if (why == null) Kinds.error.zeros(all) else Kinds.error.write(why, all)
@@ -196,7 +223,7 @@ class Tries<T> internal constructor(number: Long, app: App, effect: String, open
     }
 
     override fun guard(run: () -> Unit) {
-        if (!app.guard("the plugin for `$effect`", run)) fail(Error.Failed("Something went wrong"))
+        if (!app.guard("the plugin for `$effect`", run)) app.crashed(number, failure(Error.Failed("Something went wrong")))
     }
 }
 

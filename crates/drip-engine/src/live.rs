@@ -337,7 +337,10 @@ impl Hears for Here<'_> {
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
         let Lines { log, begins, ends } = self.lines;
         if ![log, begins, ends].contains(&effect) {
-            return self.views.told.add(effect, inputs);
+            if self.views.told.len() < self.views.room {
+                self.views.told.add(effect, inputs);
+            }
+            return;
         }
         let text = match inputs.next() {
             Some(Told::Text(text)) => text.to_owned(),

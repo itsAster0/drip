@@ -200,8 +200,9 @@ for tests. In memory the values are as they are.
 `open` runs once for each sealed entry when the app starts, so a long list doesn't belong in a private `saved`. The names of
 scopes, their keys and the length of a value can still be read. That is why a scope with a private key can't have a `saved` (E077).
 
-On Android, [Vault.kt](../android/engine/Vault.kt) seals with AES-GCM. Its key is made on the phone and lies in a file next to the values, sealed
-by another key that never leaves the Keystore. So the slow Keystore is asked once for each start, and not for each value. Whoever copies
+On Android, [Vault.kt](../android/engine/Vault.kt) seals with AES-GCM. Its key is made on the phone and lies in a file of `noBackupFilesDir`, sealed
+by another key that never leaves the Keystore. That one has a name of its own, which is in the file too, so two engines with other folders never
+take each other's. A file from before, in `filesDir` and with a name that all had together, moves there and still opens. So the slow Keystore is asked once for each start, and not for each value. Whoever copies
 the files to another phone can read nothing private, and there the private values begin new.
 
 ## All or nothing

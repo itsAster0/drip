@@ -139,6 +139,9 @@ impl App {
             let waits = self.jobs.main.is_some() && self.now.run < woken.begins;
             if let Some(inputs) = woken.inputs.take_if(|_| !waits) {
                 let event = woken.event.clone();
+                phone.say(&Say::Begins {
+                    number: woken.number,
+                });
                 self.happened(&event, inputs);
                 self.settle(phone);
             }
@@ -204,6 +207,9 @@ impl App {
             let left: Vec<_> = words.filter_map(|it| Some((it.scope, it.start?))).collect();
             if !left.is_empty() {
                 works.left = Some(left);
+                phone.say(&Say::Begins {
+                    number: works.job.number,
+                });
             } else if self.jobs.main.is_some() {
                 return;
             } else {
@@ -290,11 +296,13 @@ pub mod tests {
         asks(&mut runs, 1, "Slow");
         asks(&mut runs, 2, "Quick");
         assert!(runs.shows("log begins "), "the other one waits");
+        assert_eq!(runs.phone.begun, [1]);
         assert_eq!(worked(&mut runs), []);
         runs.answers("main.Net.get", &[Value::Text("news".into())]);
         runs.wait(0);
         assert!(runs.shows("log begins news quick "));
         assert_eq!(worked(&mut runs), [(1, None), (2, None)]);
+        assert_eq!(runs.phone.begun, [1, 2]);
         assert!(!runs.app.has_jobs());
     }
 

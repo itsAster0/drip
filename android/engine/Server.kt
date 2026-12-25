@@ -31,6 +31,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     /** Milliseconds since 1970. */
     @Volatile
     private var looked = 0L
+    @Volatile
     private var tried = 0L
     private val busy = AtomicBoolean()
     private val seen = CountDownLatch(1)
@@ -58,6 +59,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     /** The engine can't go on, so a repair is needed now. */
     fun failed() {
         looked = 0
+        // Also when the one before didn't go through a moment ago.
+        tried = 0
         look(0)
     }
 
