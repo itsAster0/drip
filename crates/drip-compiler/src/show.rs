@@ -38,6 +38,19 @@ pub enum Looked {
     Screen(String),
 }
 
+/// Whom a value is for.
+#[derive(Clone, Copy, PartialEq)]
+enum For {
+    /// Somebody reads it, so nothing private is in it.
+    Shown,
+    /// It has to be right in a script.
+    Source,
+}
+use For::{Shown, Source};
+
+/// In place of what nobody can write. No text has it, because `quoted` writes it in another way.
+const NO_SOURCE: char = '\0';
+
 impl Built<'_> {
     /// Shows what the function of this declaration gave: each of its results. An `Err` has the message
     /// of an error.
@@ -46,9 +59,23 @@ impl Built<'_> {
         let DeclKind::Fn(function) = &app.decls[decl].kind else {
             return Ok(String::new());
         };
+        let slots = self.apart(&function.result, results);
+        let Type::OrError(of, kind) = &function.result else {
+            return Ok(self.value(&slots, &function.result, Shown));
+        };
+        let errors = self.count(&Type::named(*kind, &[]));
+        let (error, value) = slots[1..].split_at(errors);
+        if slots[0] == Value::Bool(true) {
+            return Err(self.message(error, *kind));
+        }
+        Ok(self.value(value, of, Shown))
+    }
+
+    /// The slots of what a function gave. Many of them go as records.
+    fn apart(&mut self, ty: &Type, results: &[Value]) -> Vec<Value> {
         let mut slots = vec![];
         let mut results = results.iter().cloned();
-        let stored = self.made.types.stored(&function.result);
+        let stored = self.made.types.stored(ty);
         for part in self.made.types.parts(&stored) {
             if part.record.is_none() {
                 slots.extend(results.by_ref().take(part.slots.len()));
@@ -56,15 +83,43 @@ impl Built<'_> {
                 slots.extend(fields);
             }
         }
-        let Type::OrError(of, kind) = &function.result else {
-            return Ok(self.value(&slots, &function.result));
+        slots
+    }
+
+    /// What goes into `answer(..)` of a test, so that this part of an effect gives these results. Nothing for what no test can write.
+    pub fn answer(&mut self, effect: Id, part: usize, results: &[Value]) -> Option<String> {
+        let app = self.app;
+        let DeclKind::Effect { calls, .. } = &app.decls[effect].kind else {
+            return None;
         };
-        let errors = self.count(&Type::named(*kind, &[]));
-        let (error, value) = slots[1..].split_at(errors);
-        if slots[0] == Value::Bool(true) {
-            return Err(self.message(error, *kind));
-        }
-        Ok(self.value(value, of))
+        let EffectKind::Call { result, .. } = &calls[part].kind else {
+            return None;
+        };
+        let slots = self.apart(result, results);
+        let text = match result {
+            Type::OrError(of, kind) => {
+                let kind = Type::named(*kind, &[]);
+                let (failed, rest) = slots.split_first()?;
+                let (error, value) = rest.split_at_checked(self.count(&kind))?;
+                match failed {
+                    Value::Bool(true) => format!("fail({})", self.value(error, &kind, Source)),
+                    _ => self.value(value, of, Source),
+                }
+            }
+            ty => self.value(&slots, ty, Source),
+        };
+        Some(text).filter(|it| !it.contains(NO_SOURCE))
+    }
+
+    /// What a state has with these values, as somebody would write it.
+    pub fn state(&mut self, id: Id, values: &[Value]) -> Option<String> {
+        let app = self.app;
+        let DeclKind::State { value, .. } = &app.decls[id].kind else {
+            return None;
+        };
+        let slots = self.apart(&value.ty, values);
+        let text = self.value(&slots, &value.ty, Source);
+        Some(text).filter(|it| !it.contains(NO_SOURCE))
     }
 
     /// Which check of a test failed, from what the test gave. Nothing when it passed.
@@ -106,7 +161,7 @@ impl Built<'_> {
                         .iter()
                         .map(|&at| fields[usize::from(at)].clone())
                         .collect();
-                    self.value(&slots, &ty)
+                    self.value(&slots, &ty, Shown)
                 });
                 half.looked = Looked::Sides(left, right);
             }
@@ -126,7 +181,7 @@ impl Built<'_> {
                 Ok(ty) => {
                     let (own, rest) = left.split_at_checked(self.count(&ty))?;
                     left = rest;
-                    self.value(own, &ty)
+                    self.value(own, &ty, Shown)
                 }
             });
         }
@@ -195,13 +250,22 @@ impl Built<'_> {
     }
 
     /// `ty` still says what is private and which types are new.
-    fn value(&mut self, slots: &[Value], ty: &Type) -> String {
+    fn value(&mut self, slots: &[Value], ty: &Type, whom: For) -> String {
         let app = self.app;
+        let name = |id: Id| match whom {
+            Shown => app.decls[id].name.clone(),
+            Source => app.path_in(id, 0),
+        };
+        let unknown = || match whom {
+            Shown => "..".to_string(),
+            Source => NO_SOURCE.into(),
+        };
         let item = |built: &mut Self, raw: &Value, ty: &Type| {
             let slots = built.slots_of(raw, ty);
-            built.value(&slots, ty)
+            built.value(&slots, ty, whom)
         };
         match (ty, slots) {
+            (Type::Private(of), slots) if whom == Source => self.value(slots, of, whom),
             (Type::Private(_), _) => "private".into(),
             (Type::Nil, _) => "nil".into(),
             (Type::Maybe(of), slots) => {
@@ -209,19 +273,25 @@ impl Built<'_> {
                 let flag = self.made.types.slots(&stored).len() > self.count(of);
                 match (slots, flag) {
                     ([first, rest @ ..], true) if *first == Value::Bool(true) => {
-                        self.value(rest, of)
+                        self.value(rest, of, whom)
                     }
                     (_, true) => "nil".into(),
                     ([one], false) if *one == Value::Nil => "nil".into(),
-                    (slots, false) => self.value(slots, of),
+                    (slots, false) => self.value(slots, of, whom),
                 }
             }
             (Type::Num, [Value::Num(value)]) => value.to_string(),
             (Type::Duration, [value]) => duration(number(value)),
+            (Type::Time, [value]) if whom == Source => {
+                format!("Clock.epoch() + {} * 1ms", number(value))
+            }
+            (Type::Date, [value]) if whom == Source => {
+                format!("(\"{}\".date() else fail)", day(number(value)))
+            }
             (Type::Time, [value]) => time(number(value)),
             (Type::Date, [value]) => day(number(value)),
             (Type::Text, [Value::Text(text)]) => quoted(text),
-            (Type::Fn(..), _) => "a function".into(),
+            (Type::Fn(..), _) if whom == Shown => "a function".into(),
             (Type::List(of), [Value::List(items)]) => {
                 let items: Vec<String> = items.iter().map(|raw| item(self, raw, of)).collect();
                 format!("[{}]", items.join(", "))
@@ -234,7 +304,7 @@ impl Built<'_> {
                     .iter()
                     .map(|(name, value)| {
                         // Only the case of a plain `enum` is in there.
-                        let name = self.value(std::slice::from_ref(name), key);
+                        let name = self.value(std::slice::from_ref(name), key, whom);
                         format!("{name}: {}", item(self, value, of))
                     })
                     .collect();
@@ -242,11 +312,11 @@ impl Built<'_> {
             }
             (Type::Named(id, of), slots) => match &app.decls[*id].kind {
                 DeclKind::New(inside) => {
-                    format!("{}({})", app.decls[*id].name, self.value(slots, inside))
+                    format!("{}({})", name(*id), self.value(slots, inside, whom))
                 }
                 DeclKind::Record { fields, .. } => {
                     let [Value::Record(values)] = slots else {
-                        return "..".into();
+                        return unknown();
                     };
                     let stored = of.iter().map(|ty| self.made.types.stored(ty)).collect();
                     let row = self.made.types.row(*id, &stored);
@@ -258,17 +328,17 @@ impl Built<'_> {
                                 .iter()
                                 .filter_map(|&at| values.get(usize::from(at)).cloned())
                                 .collect();
-                            let value = self.value(&slots, &field.ty.fill(*id, of));
+                            let value = self.value(&slots, &field.ty.fill(*id, of), whom);
                             format!("{}: {value}", field.name)
                         })
                         .collect();
-                    format!("{} {{ {} }}", app.decls[*id].name, shown.join(", "))
+                    format!("{} {{ {} }}", name(*id), shown.join(", "))
                 }
                 DeclKind::Enum { cases: names, .. } => {
                     let (slots, cases) = self.enum_slots(slots, *id, of);
                     let which = slots.first().map_or(0, number) as usize;
                     let Some(case) = names.get(which) else {
-                        return "..".into();
+                        return unknown();
                     };
                     let values: Vec<String> = case
                         .values
@@ -279,7 +349,7 @@ impl Built<'_> {
                                 .iter()
                                 .filter_map(|&at| slots.get(usize::from(at)).cloned())
                                 .collect();
-                            self.value(&slots, &ty.fill(*id, of))
+                            self.value(&slots, &ty.fill(*id, of), whom)
                         })
                         .collect();
                     match &values[..] {
@@ -287,11 +357,11 @@ impl Built<'_> {
                         values => format!(".{}({})", case.name, values.join(", ")),
                     }
                 }
-                _ => "..".into(),
+                _ => unknown(),
             },
             (_, [Value::Int(value)]) => value.to_string(),
             (_, [Value::Bool(value)]) => value.to_string(),
-            _ => "..".into(),
+            _ => unknown(),
         }
     }
 }

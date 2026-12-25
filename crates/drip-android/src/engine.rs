@@ -1,12 +1,16 @@
 //! The engine's thread: takes what happened from the queue, and shows what that changed.
 
 use crate::app::{App, Now, Rust, load};
+use crate::replay::{Files, Recorder, Replays};
 use crate::updates::{Inside, Running};
 use crate::values::{News, Say, read};
 use drip_engine::layout::Measure;
+use drip_engine::release::sha256;
 use drip_engine::saved::{Folders, Saved, Vault};
 use drip_plugin::{Plugins, Told};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -170,13 +174,14 @@ pub fn run<P: Plugins + 'static>(
     };
     // It goes after the app, which writes the last values when it goes.
     let _using = Using::new(folders.files);
-    let (mut release, module) = match runs {
-        Runs::Module(module) => (None, load(module)?),
+    let (mut release, bytes) = match runs {
+        Runs::Module(module) => (None, Cow::Borrowed(module)),
         Runs::Releases(inside) => {
             let (release, module) = Running::start(inside, screen, &mut |it| phone.say(it))?;
-            (release, load(&module)?)
+            (release, module.into())
         }
     };
+    let module = load(&bytes)?;
     let saved = Saved::open(folders, vault);
     let mut saved = saved.map_err(|why| format!("the saved values: {why}"))?;
     if release.as_ref().is_some_and(Running::is_new) {
@@ -192,7 +197,17 @@ pub fn run<P: Plugins + 'static>(
         app: own,
     };
     let name = release.as_ref().map(Running::name).unwrap_or_default();
-    let mut app = App::new(module, Some(saved), now(), Some(rust), name, phone);
+    let files = Files::new(folders.device);
+    let recorder = files.begin().map(|(file, before)| {
+        let sha = sha256(&bytes).to_string();
+        let random = RandomState::new().hash_one(began);
+        Recorder::new(&module, &sha, &name, now(), random, Some(file), before)
+    });
+    let replays = Replays {
+        files: Some(files),
+        recorder,
+    };
+    let mut app = App::new(module, Some(saved), now(), Some(rust), name, replays, phone);
     let mut most = None;
     // The screen is gone, and the phone doesn't know yet whether the engine goes on.
     let mut left = false;

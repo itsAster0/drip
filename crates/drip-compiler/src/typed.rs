@@ -176,6 +176,15 @@ impl App {
         }
     }
 
+    /// The name as this file has to write it, except for an effect.
+    pub fn path_in(&self, id: Id, file: usize) -> String {
+        let decl = &self.decls[id];
+        match decl.file == file {
+            true => decl.name.clone(),
+            false => self.path(id),
+        }
+    }
+
     /// Who does the work of an effect in this app, when somebody does.
     pub fn doer(&self, effect: Id) -> Option<Doer<'_>> {
         doer(&self.decls, effect)

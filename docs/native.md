@@ -278,6 +278,7 @@ The language has two effects that no script calls. An app says who answers them,
 | `Log.said(message)`, `Log.took(name, time)` | At each `log`, and at the end of each `span` | Native code |
 | `Bugs.found(bug, release)` | At a bug of a script | Native code, or Drip |
 
+- **How it came to it** is in [`Replay.now()`](replay.md), for an app that writes down what its user does.
 - **`bug` is what it was and where**, such as `Range 3:7 0:2`. `release` is `3-1f0c`, the name of the file for `drip bug release/sent/3-1f0c.lines`, and
   empty in an app without releases.
 - **Nothing in it is private.** The text has only the kind of the bug and [numbers of places](release.md#the-line-of-a-bug): no value at all, so

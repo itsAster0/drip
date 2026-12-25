@@ -10,7 +10,8 @@ mod tree;
 use super::looks::{Kind as LookKind, Looks, Trail};
 use super::sources::Seen;
 use super::told::Tale;
-use crate::layout::{self, Follow, Id, Places, Rest, Tree, WINDOW};
+use super::way::{Step, Way};
+use crate::layout::{self, Content, Follow, Id, Places, Rest, Tree, WINDOW};
 use drip_code::border::{Cell, Interpreter, Value};
 use drip_code::views::Held;
 use kept::{Kept, Works};
@@ -39,6 +40,8 @@ struct Function {
     held: Held,
     /// The start that calls it.
     start: u32,
+    /// The same with what is private, as the script told it.
+    told: u32,
     /// The last one that it began.
     task: u64,
 }
@@ -400,6 +403,8 @@ pub struct Watch {
 pub struct Views {
     /// Nothing on a phone.
     pub watch: Option<Watch>,
+    /// What tasks changed, for a recording of what a user did. Nothing when nobody writes that down.
+    pub set: Option<Vec<Cell>>,
     /// Nobody calls `present`.
     pub(super) hidden: bool,
     all: Vec<Option<View>>,
@@ -502,6 +507,7 @@ impl Views {
     pub(super) fn new(vm: &mut impl Interpreter) -> Self {
         Views {
             watch: None,
+            set: None,
             all: Vec::new(),
             free: Vec::new(),
             lists: Vec::new(),
@@ -568,8 +574,27 @@ impl Views {
     }
 
     /// The sites of the calls that drew a node: of its part, and of each view around that. For messages about a screen.
-    pub fn sites(&self, mut node: Id) -> Vec<i64> {
-        let mut sites = vec![];
+    pub fn sites(&self, node: Id) -> Vec<i64> {
+        self.way_of(node)
+            .steps
+            .iter()
+            .rev()
+            .map(|it| it.site)
+            .collect()
+    }
+
+    /// The way to a node from the outside in. Empty for one that belongs to no part.
+    pub fn way_of(&self, mut node: Id) -> Way {
+        let mut way = Way::default();
+        let step = |view: &View, at: usize, row| {
+            let site = view.parts[at].site;
+            let same = view.parts[..at].iter().filter(|it| it.site == site);
+            Step {
+                site,
+                nth: same.count(),
+                row,
+            }
+        };
         let views = || {
             (0..)
                 .zip(&self.all)
@@ -577,32 +602,70 @@ impl Views {
         };
         let mut at = loop {
             let part = views().find_map(|(v, view)| {
-                let part = view.parts.iter().find(|it| it.node == node)?;
-                Some((v, part.site))
+                let part = view.parts.iter().position(|it| it.node == node)?;
+                Some((v, step(view, part, None)))
             });
             match (part, self.parent(node)) {
-                (Some((v, site)), _) => {
-                    sites.push(site);
+                (Some((v, step)), _) => {
+                    way.steps.push(step);
                     break v;
                 }
-                (None, Some(parent)) => node = parent,
-                (None, None) => return sites,
+                (None, Some(parent)) => {
+                    let tree = self.tree.as_ref().expect("it has the parent");
+                    let kids = tree.kids(parent);
+                    let child = kids.iter().position(|&it| it == node);
+                    way.inside.push(child.unwrap_or(0));
+                    node = parent;
+                }
+                (None, None) => return Way::default(),
             }
         };
         while self.view(at).parent != NONE {
             let parent = self.view(at).parent;
-            let told = self.view(parent).parts.iter().find(|it| match it.means {
-                Means::View => it.of == at,
+            let view = self.view(parent);
+            let told = (0..).zip(&view.parts).find_map(|(i, it)| match it.means {
+                Means::View if it.of == at => Some(step(view, i, None)),
                 Means::List if it.of != NONE => {
                     let rows = self.rows(it.of);
-                    (0..rows.len()).any(|row| rows.view(row) == at)
+                    let row = (0..rows.len()).find(|&row| rows.view(row) == at)?;
+                    Some(step(view, i, Some(row)))
                 }
-                _ => false,
+                _ => None,
             });
-            sites.extend(told.map(|it| it.site));
+            way.steps.extend(told);
             at = parent;
         }
-        sites
+        way.steps.reverse();
+        way.inside.reverse();
+        way
+    }
+
+    /// The first row of a list that can be seen, and how much of it is scrolled away, in thousandths. Nothing when the node is no list.
+    pub fn list_top(&self, node: Id) -> Option<(usize, u16)> {
+        let mut lists = self.lists.iter().flatten();
+        let list = lists.find(|it| it.node == node)?.list.as_ref()?;
+        list.top(self.tree.as_ref()?)
+    }
+
+    /// Where a list has to be scrolled to for that, as the renderer says it.
+    pub fn list_place(&self, node: Id, top: (usize, u16)) -> Option<[i32; 2]> {
+        let mut lists = self.lists.iter().flatten();
+        let list = lists.find(|it| it.node == node)?.list.as_ref()?;
+        Some(list.scroll_for(self.tree.as_ref()?, top))
+    }
+
+    /// The functions that a native view can call: what it calls each, and the name of its start, with [`marks`](drip_code::needs::marks).
+    pub fn functions(&self, node: Id) -> Vec<(i64, u32)> {
+        let mut natives = self.natives.iter().flatten();
+        let native = natives.find(|it| it.node == node);
+        let functions = native.map_or(&[][..], |it| &it.functions);
+        functions.iter().map(|it| (it.number, it.told)).collect()
+    }
+
+    /// The size of a node, and what it shows.
+    pub fn size_and_content(&self, node: Id) -> Option<([i32; 2], Option<&Content>)> {
+        let tree = self.tree.as_ref()?;
+        Some((tree.size(node)?, tree.content_of(node)))
     }
 
     /// Something is about to change, or a scope opens or closes.
