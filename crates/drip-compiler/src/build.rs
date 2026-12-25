@@ -6,7 +6,9 @@ use crate::improve::{Improvement, branch, is_on, known::Cases};
 use crate::inline::inline;
 use crate::ir::{End, Func, FuncId, Place, Site, What};
 use crate::lines::{self, Lines};
-use crate::lower::{self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, apply, lower};
+use crate::lower::{
+    self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, apply, lower, lower_checked,
+};
 use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
 use drip_code::needs::{ANSWER, is_for_a_plugin, without_hosts};
 use drip_code::{Checked, Op};
@@ -87,8 +89,19 @@ pub fn cannot_run(app: &App, files: usize) -> Vec<Error> {
         .map(|(id, _)| id)
         .partition(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
     let mut all: Vec<Error> = vec![];
-    for wanted in [others, tests] {
-        let (made, starts) = lower(app, &wanted, Tells::Nothing, &|_, _| true);
+    let mut done = HashSet::new();
+    if !others.is_empty() {
+        let (made, starts, known) = lower_checked(app, &others, None);
+        let ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
+        for error in made.why_not(&ids) {
+            if !all.contains(&error) {
+                all.push(error);
+            }
+        }
+        done = known;
+    }
+    if !tests.is_empty() {
+        let (made, starts, _) = lower_checked(app, &tests, Some(&done));
         let ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
         for error in made.why_not(&ids) {
             if !all.contains(&error) {

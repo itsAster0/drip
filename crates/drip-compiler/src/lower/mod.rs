@@ -60,7 +60,7 @@ pub(crate) type Has<'t> = &'t dyn Fn(Id, usize) -> bool;
 
 /// Which function of the module something is.
 #[derive(Clone, PartialEq, Eq, Hash)]
-enum Key {
+pub(crate) enum Key {
     Decl(Id, Rc<[Type]>),
     /// A `let` outside of functions.
     Let(Id),
@@ -469,6 +469,8 @@ pub(crate) struct Lower<'t> {
     word_messages: HashMap<&'t str, usize>,
     /// The `on` declarations of the language file, in order.
     language_ons: Vec<Id>,
+    /// Keys already lowered in an earlier `cannot_run` pass that do not need to be lowered again.
+    skip: Option<&'t HashSet<Key>>,
     f: Frame<'t>,
 }
 
@@ -480,7 +482,27 @@ pub(crate) fn lower<'t>(
     tells: Tells,
     has: Has<'t>,
 ) -> (Made<'t>, Vec<(FuncId, String)>) {
-    let mut lower = Lower::of(app, has);
+    let (made, ids, _) = lower_with(app, roots, tells, has, None);
+    (made, ids)
+}
+
+/// Same as [`lower`], skipping keys already lowered in an earlier pass, and returning all keys lowered here.
+pub(crate) fn lower_checked<'t>(
+    app: &'t App,
+    roots: &[Id],
+    skip: Option<&'t HashSet<Key>>,
+) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
+    lower_with(app, roots, Tells::Nothing, &|_, _| true, skip)
+}
+
+fn lower_with<'t>(
+    app: &'t App,
+    roots: &[Id],
+    tells: Tells,
+    has: Has<'t>,
+    skip: Option<&'t HashSet<Key>>,
+) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
+    let mut lower = Lower::of(app, has, skip);
     lower.test = roots
         .iter()
         .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
@@ -542,7 +564,8 @@ pub(crate) fn lower<'t>(
         lets: lower.lets,
         by_build: lower.by_build.get(),
     };
-    (made, ids)
+    let known = lower.known.into_keys().collect();
+    (made, ids, known)
 }
 
 fn empty(place: Place) -> Func {
@@ -572,7 +595,7 @@ fn new_block(place: Place) -> crate::ir::Block {
 }
 
 impl<'t> Lower<'t> {
-    fn of(app: &'t App, has: Has<'t>) -> Self {
+    fn of(app: &'t App, has: Has<'t>, skip: Option<&'t HashSet<Key>>) -> Self {
         let language = app.files.len() - 1;
         let mut names: HashMap<&str, Vec<Id>> = HashMap::new();
         for (id, decl) in app.decls.iter().enumerate() {
@@ -659,6 +682,7 @@ impl<'t> Lower<'t> {
             words_at,
             word_messages,
             language_ons,
+            skip,
             f: Frame::new(0, Place::default(), code),
         }
     }
@@ -680,6 +704,7 @@ impl<'t> Lower<'t> {
                 let id = self.reserve();
                 self.known.insert(key.clone(), id);
                 let apply = matches!(key, Key::Apply(_));
+                let skipped = self.skip.is_some_and(|skip| skip.contains(&key));
                 let many = match &key {
                     Key::Decl(of, types) => {
                         let versions = self.versions.entry(*of).or_default();
@@ -695,7 +720,7 @@ impl<'t> Lower<'t> {
                         "This function needs itself for a new type each time, which never ends",
                         "call it with the same types that it was called with",
                     );
-                } else if !apply {
+                } else if !apply && !skipped {
                     self.jobs.push_back((id, Job::Key(key)));
                 }
                 id
