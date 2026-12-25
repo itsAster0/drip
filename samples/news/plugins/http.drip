@@ -1,10 +1,9 @@
-// Minimal HTTP effect for the news sample.
+// What asking a web server looks like. `http_android` does it, and an app can bring another one.
 
-pub type Response {
-  status: int = 200
-  body: text
-}
+/// `cookies` has what the server wants to hear again, and all that was given with the question. It's for the next question, and for nobody else.
+pub type Page { body: text, status: int, cookies: private text = "" }
 
 pub effect Http(host: text) {
-  get(url: text) -> Response!
+  get(url: text, cookies: private text = "") -> Page!
+  post(url: text, form: private [text: text] = [:], cookies: private text = "") -> Page!
 }

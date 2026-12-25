@@ -108,7 +108,7 @@ compiler works out the rest, so `saved dark = false` is a `bool`. There is no `a
 `CourseId("AP1")` makes one and `id.raw` gives the text back. Without that, neither can stand in for the
 other. It costs nothing while running. A bare number is never a `duration`, so `wait(300)` doesn't build.
 
-`time - time` gives a `duration`. A `time` becomes a `date` only with a time zone: `t.date(in: zone)`.
+`time - time` gives a `duration`. A `time` becomes a `date` only with a time zone: `t.date(in: zone)`. `t.time_of_day(in: zone)` gives the `duration` since midnight on that clock, from `0ms` to before `24h`.
 
 - `"2026-12-24".date()` is a `date!`, and `"2026-12-24T18:45:00Z".time()` a `time!`, so a text that is none is an error and no bug. A time ends with
   `Z` or an offset such as `+05:30`, `+0530` or `+05`, the seconds and what is after them can be left out, and a space can stand for the `T`.
@@ -143,6 +143,7 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character.
 - `"milk".find("l")` gives the place where it first starts, or `nil`, and `has` only whether it's there. `"milk".slice(1, 3)` gives
   the characters 1 and 2. When one of them isn't there, that is a bug.
+- `" Café ".trim()`, `"Café".lower()` and `"Café".upper()` change case for Latin with accents (including Vietnamese), Greek and Cyrillic, leaving other letters and multi-character pairs (such as `ß`) as they are.
 - `"aé".codes()` gives the number that Unicode has for each character, `[97, 233]`, and `character(233)` the character with a number, `é`. One that no
   character has is a bug, as for a place in a list. A list of numbers is the quick way through a long text: any place in it is found at once, and a
   number is compared faster than a text.

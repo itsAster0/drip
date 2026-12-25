@@ -301,10 +301,16 @@ fn duration_text(n: int) -> text {
 pub fn ago(when: time?) -> text { }
 /// The day that it is then in this time zone.
 pub fn date(self: time, in: Zone) -> date { }
+/// The duration since midnight on a clock in this time zone, from `0ms` to before `24h`.
+pub fn time_of_day(self: time, in: Zone) -> duration { }
 /// The same time of the day on another day, in this time zone: `at.with(day, in: Clock.zone())`.
 pub fn with(self: time, day: date, in: Zone) -> time { }
-// No body can use an input with the name `in`, so the compiler calls these three for them.
+// No body can use an input with the name `in`, so the compiler calls these four for them.
 fn date_in(at: time, zone: Zone) -> date { day_at(div(local(at, zone), 86400000)) }
+fn time_of_day_in(at: time, zone: Zone) -> duration {
+  let shown = local(at, zone)
+  return (shown - div(shown, 86400000) * 86400000) * 1ms
+}
 fn time_with(at: time, day: date, zone: Zone) -> time {
   let shown = local(at, zone)
   return at_clock(raw(day) * 86400000 + shown - div(shown, 86400000) * 86400000, zone)
@@ -326,6 +332,90 @@ pub fn has(self: text, part: text) -> bool { place_in(self, part) >= 0 }
 pub fn slice(self: text, from: int, to: int) -> text { }
 /// The number of each character, as Unicode has them: 97 for `a`. The quick way to go through a text.
 pub fn codes(self: text) -> [int] { }
+/// Lowercase letters for Latin with accents, Greek and Cyrillic; other letters stay as they are.
+pub fn lower(self: text) -> text {
+  let signs = self.codes()
+  var first = -1
+  for c, i in signs {
+    if lower_code(c) != c {
+      first = i
+      break
+    }
+  }
+  if first < 0 { return self }
+  var parts: [text] = if first > 0 { [self.slice(0, first)] } else { [] }
+  for i in first..signs.len { parts.push(character(lower_code(signs[i]))) }
+  return parts.join("")
+}
+/// Uppercase letters for Latin with accents, Greek and Cyrillic; other letters stay as they are.
+pub fn upper(self: text) -> text {
+  let signs = self.codes()
+  var first = -1
+  for c, i in signs {
+    if upper_code(c) != c {
+      first = i
+      break
+    }
+  }
+  if first < 0 { return self }
+  var parts: [text] = if first > 0 { [self.slice(0, first)] } else { [] }
+  for i in first..signs.len { parts.push(character(upper_code(signs[i]))) }
+  return parts.join("")
+}
+/// Without spaces, tabs and line breaks at the start and end.
+pub fn trim(self: text) -> text {
+  let signs = self.codes()
+  var from = 0
+  while from < signs.len && is_space(signs[from]) { from += 1 }
+  var to = signs.len
+  while to > from && is_space(signs[to - 1]) { to -= 1 }
+  if from == 0 && to == signs.len { return self }
+  return self.slice(from, to)
+}
+fn lower_code(c: int) -> int {
+  if c >= 65 && c <= 90 { return c + 32 }
+  if c < 192 { return c }
+  if (c >= 192 && c <= 214) || (c >= 216 && c <= 222) { return c + 32 }
+  if ((c >= 256 && c <= 302) || (c >= 306 && c <= 310) || (c >= 330 && c <= 374)) && c % 2 == 0 { return c + 1 }
+  if ((c >= 313 && c <= 327) || (c >= 377 && c <= 381)) && c % 2 == 1 { return c + 1 }
+  if c == 376 { return 255 }
+  if (c >= 913 && c <= 929) || (c >= 931 && c <= 939) { return c + 32 }
+  if c == 902 { return 940 }
+  if c >= 904 && c <= 906 { return c + 37 }
+  if c == 908 { return 972 }
+  if c == 910 || c == 911 { return c + 63 }
+  if c >= 1040 && c <= 1071 { return c + 32 }
+  if c >= 1024 && c <= 1039 { return c + 80 }
+  if ((c >= 1120 && c <= 1152) || (c >= 1162 && c <= 1214) || (c >= 1232 && c <= 1326)) && c % 2 == 0 { return c + 1 }
+  if c >= 1217 && c <= 1229 && c % 2 == 1 { return c + 1 }
+  if c == 1216 { return 1231 }
+  if ((c >= 7680 && c <= 7828) || (c >= 7840 && c <= 7934)) && c % 2 == 0 { return c + 1 }
+  return c
+}
+fn upper_code(c: int) -> int {
+  if c >= 97 && c <= 122 { return c - 32 }
+  if c < 224 { return c }
+  if (c >= 224 && c <= 246) || (c >= 248 && c <= 254) { return c - 32 }
+  if c == 255 { return 376 }
+  if ((c >= 257 && c <= 303) || (c >= 307 && c <= 311) || (c >= 331 && c <= 375)) && c % 2 == 1 { return c - 1 }
+  if ((c >= 314 && c <= 328) || (c >= 378 && c <= 382)) && c % 2 == 0 { return c - 1 }
+  if (c >= 945 && c <= 961) || (c >= 963 && c <= 971) { return c - 32 }
+  if c == 962 { return 931 }
+  if c == 940 { return 902 }
+  if c >= 941 && c <= 943 { return c - 37 }
+  if c == 972 { return 908 }
+  if c == 973 || c == 974 { return c - 63 }
+  if c >= 1072 && c <= 1103 { return c - 32 }
+  if c >= 1104 && c <= 1119 { return c - 80 }
+  if ((c >= 1121 && c <= 1153) || (c >= 1163 && c <= 1215) || (c >= 1233 && c <= 1327)) && c % 2 == 1 { return c - 1 }
+  if c >= 1218 && c <= 1230 && c % 2 == 0 { return c - 1 }
+  if c == 1231 { return 1216 }
+  if ((c >= 7681 && c <= 7829) || (c >= 7841 && c <= 7935)) && c % 2 == 1 { return c - 1 }
+  return c
+}
+fn is_space(c: int) -> bool {
+  c == 32 || (c >= 9 && c <= 13) || c == 160 || (c >= 8192 && c <= 8202) || c == 12288
+}
 /// The character with this number, such as `character(2325)` for `क`. A number that no character has is a bug.
 pub fn character(code: int) -> text { }
 /// The number in a text such as `12.5` or `-3e8`: the closest one that a `num` can hold. A text with a space, a `,` or a word in it is none.
