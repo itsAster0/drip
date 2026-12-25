@@ -128,6 +128,8 @@ pub struct App {
     untidy: bool,
     /// The user left the last screen.
     pub done: bool,
+    /// The script asked `Updates.restart()`.
+    restart: bool,
 }
 
 /// What a module hears from outside. Its starts are names, and numbers once the engine has the module.
@@ -265,6 +267,7 @@ impl App {
             replays,
             untidy: true,
             done: false,
+            restart: false,
         };
         app.settle(phone);
         if let Some(main) = main {
@@ -274,6 +277,27 @@ impl App {
         }
         app.note(None);
         app
+    }
+
+    /// Whether the script asked to restart into a ready release.
+    pub fn wants_restart(&self) -> bool {
+        self.restart
+    }
+
+    pub fn clear_restart(&mut self) {
+        self.restart = false;
+    }
+
+    /// True when no task waits for an outside effect and no job runs.
+    pub fn is_idle(&self) -> bool {
+        self.calls.is_empty() && !self.has_jobs()
+    }
+
+    /// Notes a restart in the recording before the engine ends.
+    pub fn record_restart(&mut self) {
+        if let Some(recorder) = &mut self.replays.recorder {
+            recorder.restart();
+        }
     }
 
     /// The user has left, and the engine may go on for its jobs.
@@ -366,8 +390,8 @@ impl App {
                 inputs,
             } => (self.jobs).wake((number, event, inputs), self.now.run, most),
             News::Leaves => self.leaves(phone),
-            // Only for the release.
-            News::Drawn => {}
+            // Only for the release / handled in engine loop.
+            News::Drawn | News::ReturnRestart => {}
             #[cfg(any(test, feature = "edits"))]
             News::Edit(module) => match load(&module) {
                 Ok(module) => self.edit(module),
@@ -556,6 +580,10 @@ impl App {
 
     /// To a plugin in Rust, or else to Kotlin, which knows whether somebody there wants it.
     fn tell_native(&mut self, effect: &str, inputs: &[Value], phone: &mut dyn Phone) {
+        if effect == "Updates.restart" {
+            self.restart = true;
+            return;
+        }
         if let (RECORD, &[Value::Bool(on)]) = (effect, inputs) {
             if let Err(why) = self.replays.record(on) {
                 phone.say(&Say::Trouble(&format!("`{RECORD}` can't do that: {why}")));
@@ -759,6 +787,7 @@ pub mod tests {
         pub firsts: usize,
         /// How often the engine went on without a screen.
         pub lefts: usize,
+        pub restarts: usize,
         /// The number of each job that is over, and why it didn't work.
         pub worked: Vec<(u64, Option<String>)>,
         pub begun: Vec<u64>,
@@ -793,6 +822,7 @@ pub mod tests {
                 Say::Release { number, is_new, .. } => self.releases.push((number, is_new)),
                 Say::First => self.firsts += 1,
                 Say::Left => self.lefts += 1,
+                Say::Restart => self.restarts += 1,
                 Say::Begins { number } => self.begun.push(number),
                 Say::Worked { number, why } => self.worked.push((number, why.map(Into::into))),
                 Say::Words(words) => {

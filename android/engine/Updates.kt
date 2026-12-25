@@ -18,7 +18,29 @@ class Release(
 )
 
 /** Bytes that a server is asked for: those of [path] after the first [from], and never more than [most]. */
-internal class Want(val path: String, val from: Long, val most: Long)
+internal class Want(
+    val path: String,
+    val from: Long,
+    val most: Long,
+    val loaded: Long = 0,
+    val total: Long = 0,
+)
+
+/** A release that is whole on the phone and waiting to start. [weight] is 0 Usual, 1 Important, 2 Urgent. */
+internal data class ReadyUpdate(
+    val number: Long,
+    val weight: Int,
+    val notes: Map<String, String>,
+)
+
+/** What the script hears about updates. */
+internal sealed class UpdateState {
+    object Nothing : UpdateState()
+    data class Loading(val done: Double) : UpdateState()
+    data class Ready(val update: ReadyUpdate) : UpdateState()
+    /** [kind] matches `Error` in the language: 0 Offline, 1 TimedOut, 2 Denied, 3 Full, 4 Failed. */
+    data class Failed(val kind: Int, val message: String) : UpdateState()
+}
 
 /**
  * The releases of the app, as docs/release.md says: the one that is inside it, and newer ones that come over the air into [folder].
@@ -56,18 +78,39 @@ class Updates(
 
     /** What has to be asked for next. */
     private var want: Want? = null
-    private var ready = false
+    private var readyUpdate: ReadyUpdate? = null
+
+    /** Whether a release is whole on the phone and waiting to start. */
+    @Synchronized
+    internal fun ready(): ReadyUpdate? = try {
+        came(place, 0)
+        readyUpdate
+    } catch (_: IllegalStateException) {
+        null
+    }
+
+    internal fun hasReady(): Boolean = ready() != null
 
     /**
-     * Looks for an update, and says whether there is one now, for the next start of an engine. [get] asks the server and gives what comes to
-     * its second input, as the place of the first byte and the bytes with their count. It says whether the server has such a file.
+     * Looks for an update, and says whether there is one now, for the next start of an engine.
+     */
+    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean): Boolean = lookReady(get) != null
+
+    /**
+     * Looks for an update and gives the ready release if one is waiting (either just downloaded or already here).
+     * [progress] hears the fraction downloaded (0.0 to 1.0) once files are needed.
      */
     @Synchronized
-    internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean): Boolean {
+    internal fun lookReady(
+        get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean,
+        progress: (Double) -> Unit = {},
+    ): ReadyUpdate? {
         val room = ByteBuffer.allocateDirect(ROOM)
         val look = look(place)
         while (true) {
-            val want = this.want ?: return ready
+            val want = this.want ?: return readyUpdate
+            if (want.total > 0) progress((want.loaded.toDouble() / want.total).coerceIn(0.0, 1.0))
+            val base = want.loaded - want.from
             val there = get(want) { at, bytes, count ->
                 for (from in 0 until count step ROOM) {
                     val size = minOf(ROOM, count - from)
@@ -75,9 +118,10 @@ class Updates(
                     room.put(bytes, from, size)
                     piece(place, look, at + from, room, size)
                 }
+                if (want.total > 0) progress(((base + at + count).toDouble() / want.total).coerceIn(0.0, 1.0))
             }
-            // Only the list may be missing, when there is no update for this build.
-            if (!there) return false
+            // Only the list may be missing, when there is no update for this build; a waiting release stays ready.
+            if (!there) return ready()
             came(place, look)
         }
     }
@@ -87,13 +131,27 @@ class Updates(
     @Suppress("unused")
     private fun wants(block: ByteBuffer) {
         val bytes = block.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
-        val kind = bytes.get().toInt()
-        ready = kind == 2
-        want = if (kind == 1) {
-            val (from, most) = bytes.getLong() to bytes.getLong()
-            Want(bytes.text(), from, most)
-        } else {
-            null
+        when (bytes.get().toInt()) {
+            1 -> {
+                readyUpdate = null
+                val from = bytes.getLong()
+                val most = bytes.getLong()
+                val loaded = bytes.getLong()
+                val total = bytes.getLong()
+                want = Want(bytes.text(), from, most, loaded, total)
+            }
+            2 -> {
+                want = null
+                val number = bytes.getLong()
+                val weight = bytes.get().toInt() and 0xFF
+                val count = bytes.getInt()
+                val notes = buildMap(count) { repeat(count) { put(bytes.text(), bytes.text()) } }
+                readyUpdate = ReadyUpdate(number, weight, notes)
+            }
+            else -> {
+                want = null
+                readyUpdate = null
+            }
         }
     }
 

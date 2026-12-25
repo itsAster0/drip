@@ -380,6 +380,9 @@ impl<'a> Run<'a> {
             "start" => return quiet("the app starts"),
             "wake" => return quiet("time goes by"),
             "edit" => return quiet("the app was edited, which is the end of a recording"),
+            "restart" => {
+                return quiet("the app restarted for an update, which is the end of a recording");
+            }
             "active" => (News::Active, "the app comes to the front".into()),
             "background" => (News::Background, "the app goes to the background".into()),
             "online" => (News::Online, "the phone has a connection again".into()),

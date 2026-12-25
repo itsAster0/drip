@@ -217,6 +217,7 @@ pub fn run<P: Plugins + 'static>(
             break;
         }
         let idle = all.is_empty();
+        let mut return_restart = false;
         app.at(now(), phone);
         // What the phone answers at once, such as its language, has come by now and belongs into the same frame. Only one more look,
         // so nobody who tells something all the time holds a frame back.
@@ -232,6 +233,17 @@ pub fn run<P: Plugins + 'static>(
                     Came::News(bytes) => {
                         let news =
                             read(&bytes).map_err(|at| format!("news with a mistake at {at}"))?;
+                        if news == News::ReturnRestart {
+                            if !release.as_ref().is_some_and(Running::is_unsure)
+                                && release.as_ref().is_some_and(Running::has_ready)
+                                && app.is_idle()
+                            {
+                                return_restart = true;
+                                continue;
+                            }
+                            app.hear(News::Active, phone);
+                            continue;
+                        }
                         if release.is_some() && matches!(news, News::Edit(_)) {
                             // Whoever comes that far in an app with updates must not get around the signature.
                             phone.say(&Say::Trouble("an app with updates takes no edit"));
@@ -294,6 +306,23 @@ pub fn run<P: Plugins + 'static>(
             }
             if let Some(gone) = release.works(began.elapsed(), &mut |it| phone.say(it)) {
                 app.stays(gone);
+            }
+        }
+        if app.wants_restart() || return_restart {
+            if release.as_ref().is_some_and(Running::is_unsure) {
+                // Wait until `shown` marks this release good and releases held saved values.
+            } else if release.as_ref().is_some_and(Running::has_ready) {
+                app.clear_restart();
+                app.flush(phone);
+                app.record_restart();
+                if let Some(release) = &mut release {
+                    release.went_well(&mut |it| phone.say(it));
+                }
+                inbox.close();
+                phone.say(&Say::Restart);
+                break;
+            } else {
+                app.clear_restart();
             }
         }
         // The first round only shows. Cleanup waits until nothing else came.

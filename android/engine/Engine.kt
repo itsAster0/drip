@@ -8,6 +8,7 @@ import android.util.Log
 import android.view.Choreographer
 import drip.plugin.Outlet
 import drip.plugin.Plugins
+import drip.plugin.Record
 import drip.plugin.Slots
 import drip.plugin.Wakes
 import drip.plugin.Word
@@ -36,6 +37,9 @@ interface Phone {
 
     /** For `Renderer.mirrored`, whenever the app has asked for its language. */
     fun mirrored(mirrored: Boolean?) {}
+
+    /** A ready update is starting now (`Updates.restart()` or `on_leave`). Start a fresh engine, keeping the last picture until its first screen. */
+    fun restart() = ended()
 }
 
 /**
@@ -114,6 +118,12 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     /** Looks for updates. Null without them, and before the start. */
     @Volatile
     private var server: Server? = null
+    @Volatile
+    private var updates: Updates? = null
+    @Volatile
+    private var restarting = false
+    @Volatile
+    private var leftToBackground = false
 
     /**
      * Starts the thread, which runs a [module] that `drip build` made. [phone] hears how it ended. With [nobody] the engine is here for the
@@ -125,7 +135,9 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun start(updates: Updates, phone: Phone) = start(updates.module, updates, phone)
 
     private fun start(module: ByteArray, updates: Updates?, phone: Phone) {
+        this.updates = updates
         server = updates?.server
+        server?.listener = { state -> emitUpdate(state) }
         synchronized(this) { newest = phone }
         // Laying out calls itself for each node inside another, up to 200 times.
         Thread(null, {
@@ -142,6 +154,9 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         } catch (error: Throwable) {
             server?.failed()
             error
+        } finally {
+            server?.listener = null
+            server?.stopTimer()
         }
         close()
         // Nobody can add one any more.
@@ -150,7 +165,13 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             work.moved = true
             if (!again || !elsewhere { it.takes(work) }) work.done("the app was closed")
         }
-        val end: (Phone) -> Unit = { if (why == null) it.ended() else it.failed(why) }
+        val end: (Phone) -> Unit = {
+            when {
+                why != null -> it.failed(why)
+                restarting -> it.restart()
+                else -> it.ended()
+            }
+        }
         synchronized(this) {
             this.end = end
             leaving.filterNotNull() + listOfNotNull(newest)
@@ -251,8 +272,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun active() {
         if (seen) return
         seen = true
-        tell(Bytes().byte(2))
-        server?.active()
+        val restartOnReturn = leftToBackground && server?.onLeave == true && updates?.hasReady() == true
+        leftToBackground = false
+        tell(Bytes().byte(if (restartOnReturn) 13 else 2))
+        server?.active(look = !restartOnReturn)
     }
 
     /**
@@ -261,6 +284,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      */
     fun background() {
         seen = false
+        leftToBackground = true
         tell(Bytes().byte(3))
         server?.background()
     }
@@ -268,6 +292,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     /** The network is back, so what failed is fetched again. */
     fun online() {
         tell(Bytes().byte(4))
+        server?.online()
     }
 
     /**
@@ -316,12 +341,18 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 synchronized(this) { leaving.removeFirst() }
                 val before = phone
                 phone = synchronized(this) { newest!! }
-                if (before === nobody && release != null) server?.begins()
+                if (before === nobody && release != null) {
+                    server?.begins()
+                    updates?.ready()?.let { emitUpdate(UpdateState.Ready(it)) }
+                }
             }
             // Before this, nobody has a folder for what comes.
             6 -> {
                 // A look for updates belongs to the user's time in the app. A job has little of its own.
-                if (release == null && phone !== nobody) server?.begins()
+                if (release == null && phone !== nobody) {
+                    server?.begins()
+                    updates?.ready()?.let { emitUpdate(UpdateState.Ready(it)) }
+                }
                 release = Release(bytes.getLong(), bytes.text(), bytes.get().toInt() == 1)
             }
             7 -> drawn {
@@ -343,6 +374,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 gone.forEach(Phone::ended)
             }
             11 -> synchronized(jobs) { jobs[bytes.getLong()] }?.begun = true
+            12 -> {
+                restarting = true
+                server?.restarting()
+            }
             10 -> plugins?.words(List(bytes.getInt()) { Word(bytes.text(), bytes.text(), bytes.fields()) })
             else -> throw IllegalStateException("the engine said $kind")
         }
@@ -362,7 +397,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         // Here and now, so that the first frame is in the right language.
         languages?.asked(effect, inputs)?.let {
             phone.mirrored(languages.mirrored)
-            return answer(call, listOf(it))
+            answer(call, listOf(it))
+            if (effect == "Phone.language") {
+                updates?.ready()?.let { ready -> emitUpdate(UpdateState.Ready(ready)) }
+            }
+            return
         }
         if (plugins?.asked(call, effect, Slots(inputs.toMutableList())) == true) return
         when (effect) {
@@ -371,8 +410,37 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             "Log.took" -> Log.i("drip", "${inputs[0]} took ${inputs[1]} ms")
             "Bugs.found" -> {}
             "Phone.has_screen" -> answer(call, listOf(plugins?.app?.activity != null))
+            "Updates.check" -> {
+                val activeServer = server
+                if (activeServer == null) {
+                    answer(call, encodeUpdate(UpdateState.Nothing))
+                } else {
+                    activeServer.checkFromScript { state -> answer(call, encodeUpdate(state)) }
+                }
+            }
+            "Updates.setup" -> {
+                val fields = (inputs.firstOrNull() as? Record)?.fields
+                if (fields != null && fields.size >= 3) {
+                    server?.setup(fields[0] as Long, fields[1] as Long, fields[2] as Boolean)
+                }
+            }
             else -> if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
         }
+    }
+
+    private fun emitUpdate(state: UpdateState) {
+        happened("Updates.changed", encodeUpdate(state))
+    }
+
+    /** Encodes `Update` enum into its 5 border slots: [tag, done, weight/errorKind, note/message, override]. */
+    private fun encodeUpdate(state: UpdateState): List<Any?> = when (state) {
+        UpdateState.Nothing -> listOf(0L, 0.0, 0L, "", null)
+        is UpdateState.Loading -> listOf(1L, state.done, 0L, "", null)
+        is UpdateState.Ready -> {
+            val note = languages?.note(state.update.notes) ?: state.update.notes["en"] ?: ""
+            listOf(2L, 0.0, state.update.weight.toLong(), note, null)
+        }
+        is UpdateState.Failed -> listOf(3L, 0.0, state.kind.toLong(), state.message, null)
     }
 
     @Suppress("unused")

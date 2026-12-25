@@ -29,6 +29,13 @@ class AppEngine(private val make: () -> Engine, private val trouble: (String) ->
         }
     }
 
+    /** Starts a fresh engine for an update, without attaching to a job engine that may be running the older release. */
+    @Synchronized
+    fun restart(activity: Activity, phone: Phone): Engine = begin().also {
+        it.plugins?.app?.activity = activity
+        start(it, phone)
+    }
+
     /** The user has left the app for good. A job goes on, as [Engine.leave] says. For the `onDestroy` of the activity that has the engine. */
     @Synchronized
     fun leave(engine: Engine, phone: Phone) {

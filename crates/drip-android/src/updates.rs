@@ -159,6 +159,14 @@ impl Running {
         self.is_new
     }
 
+    /// Whether a newer release is whole on disk and waiting to start.
+    pub fn has_ready(&self) -> bool {
+        lock(&self.updates)
+            .as_ref()
+            .and_then(|it| it.releases.ready())
+            .is_some()
+    }
+
     /// The user opens the app, `now` after a start for a job.
     pub fn opens(&mut self, now: Duration) {
         if self.opened.is_none() {
@@ -277,7 +285,14 @@ pub fn look(folder: &Path) -> Result<(i64, Wants), String> {
     let number = LAST.fetch_add(1, Ordering::Relaxed) + 1;
     let (download, want) = Download::new(&updates.releases);
     updates.look = Some((number, download));
-    Ok((number, Wants::Get(want)))
+    Ok((
+        number,
+        Wants::Get {
+            want,
+            loaded: 0,
+            total: 0,
+        },
+    ))
 }
 
 /// Does something with the look that has this number. After a mistake it's over.
@@ -303,13 +318,27 @@ pub fn piece(folder: &Path, look: i64, at: u64, bytes: &[u8]) -> Result<(), Stri
     })
 }
 
-/// The server has sent all of them. Gives what to ask for next.
+/// The server has sent all of them. Gives what to ask for next. With `look == 0`, checks whether a release is already waiting on disk.
 pub fn came(folder: &Path, look: i64) -> Result<Wants, String> {
-    let next = with(folder, look, |download, releases| download.ended(releases))?;
-    Ok(match next {
-        Next::Get(want) => Wants::Get(want),
-        Next::Ready => Wants::Ready,
-        Next::Nothing => Wants::Nothing,
+    if look == 0 {
+        let updates = find(folder);
+        let held = lock(&updates);
+        let ready = held.as_ref().and_then(|it| it.releases.ready());
+        return Ok(ready.map(Wants::Ready).unwrap_or(Wants::Nothing));
+    }
+    with(folder, look, |download, releases| {
+        Ok(match download.ended(releases)? {
+            Next::Get(want) => {
+                let (loaded, total) = download.progress().unwrap_or((0, 0));
+                Wants::Get {
+                    want,
+                    loaded,
+                    total,
+                }
+            }
+            Next::Ready => releases.ready().map(Wants::Ready).unwrap_or(Wants::Nothing),
+            Next::Nothing => Wants::Nothing,
+        })
     })
 }
 
@@ -393,6 +422,7 @@ mod tests {
             let told = match say {
                 Say::Release { is_new: false, .. } => "good",
                 Say::Left => "left",
+                Say::Restart => "restart",
                 _ => "",
             };
             if !told.is_empty() {
@@ -504,7 +534,11 @@ mod tests {
             let bytes = join(&sign(&bytes), &bytes);
             let (look, mut wants) = look(&self.releases())?;
             let mut asked = vec![];
-            while let Wants::Get(Want { path, from, .. }) = &wants {
+            while let Wants::Get {
+                want: Want { path, from, .. },
+                ..
+            } = &wants
+            {
                 let is_list = *path == list_path(&new.0.made_for, 0);
                 let all = if is_list { &bytes } else { &new.1 };
                 // In two pieces, and the first of them again.
@@ -516,6 +550,13 @@ mod tests {
                 wants = came(&self.releases(), look)?;
             }
             Ok(wants)
+        }
+
+        fn brings_ready(&self, new: &Made) -> drip_engine::release::Ready {
+            match self.brings(new) {
+                Ok(Wants::Ready(ready)) => ready,
+                other => panic!("expected Ready, got {other:?}"),
+            }
         }
     }
 
@@ -554,10 +595,15 @@ mod tests {
             sees(screens, "good");
             inbox.send(Came::News(vec![3]));
             sees(screens, "one 1");
-            assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
-            // It's here now, and the older one isn't taken.
-            assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Nothing));
-            assert_eq!(place.brings(&app), Ok(Wants::Nothing));
+            let ready = place.brings_ready(&release(2, ADDS));
+            assert_eq!(ready.number, 2);
+            // It's here now and waiting, so looking again still says Ready without taking an older one.
+            assert_eq!(
+                place.brings(&release(2, ADDS)),
+                Ok(Wants::Ready(ready.clone()))
+            );
+            assert_eq!(place.brings(&app), Ok(Wants::Ready(ready.clone())));
+            assert_eq!(came(&place.releases(), 0), Ok(Wants::Ready(ready)));
         });
         assert_eq!((ended, test.troubles), (Ok(()), vec![]));
         assert_eq!(test.releases, [(1, false); 2], "nothing is new about it");
@@ -571,6 +617,8 @@ mod tests {
         let (ended, test) = place.runs(&app, true, |_, screens| {
             sees(screens, "two 11");
             sees(screens, "good");
+            assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Nothing));
+            assert_eq!(place.brings(&app), Ok(Wants::Nothing));
         });
         assert_eq!(ended, Ok(()));
         assert_eq!(test.releases, [(2, true), (2, false)]);
@@ -621,7 +669,7 @@ mod tests {
             (refused, "refused"),
         ] {
             let number = bad.0.number;
-            assert_eq!(place.brings(&bad), Ok(Wants::Ready));
+            assert_eq!(place.brings_ready(&bad).number, number);
             for _ in 0..2 {
                 let (ended, test) = place.runs(&app, true, |_, screens| {
                     // Until the engine has ended by itself. One that only shows nothing goes on, and the user leaves.
@@ -643,7 +691,7 @@ mod tests {
         let place = Place::new("crashes");
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
-        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(2, ADDS)).number, 2);
         place.shows(&app, "two 10");
         let crash = |background: bool, text: &str| {
             let (ended, _) = place.runs(&app, true, |inbox, screens| {
@@ -673,7 +721,7 @@ mod tests {
         place.shows(&app, "one 70");
         assert!(place.brings(&release(2, ADDS)).is_err());
         let repaired = ADDS.replace("two", "three");
-        assert_eq!(place.brings(&release(3, &repaired)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(3, &repaired)).number, 3);
         place.shows(&app, "three 80");
     }
 
@@ -705,7 +753,7 @@ mod tests {
         job(&app, 1, None);
         place.shows(&app, "one 1");
         let bug = release(2, &works("two", "let all: [int] = []  done = all[done]"));
-        assert_eq!(place.brings(&bug), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&bug).number, 2);
         job(&app, 1, None);
         place.shows(&app, "two 2");
         // The app itself works, so no number of bad jobs undoes it.
@@ -775,7 +823,7 @@ mod tests {
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
         let new = release(2, &works("two", "wait(300ms)"));
-        assert_eq!(place.brings(&new), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&new).number, 2);
         let (ended, test) = place.starts(&app, false, first(), |inbox, screens| {
             inbox.send(Came::News(job_news(7, "main.Count", 60_000)));
             sees(screens, "two 1");
@@ -806,7 +854,7 @@ mod tests {
         let place = Place::new("well");
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
-        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(2, ADDS)).number, 2);
         place.shows(&app, "two 10");
         let starts = || {
             let files = fs::read_dir(place.releases()).unwrap();
@@ -846,12 +894,12 @@ mod tests {
         let place = Place::new("gone");
         let app = release(1, COUNTS);
         place.shows(&app, "one 0");
-        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(2, ADDS)).number, 2);
         place.shows(&app, "two 10");
         let without = "screen Home() { text(\"three\") }\nfn main() { open(Home()) }";
         let mut without = release(3, without);
         without.0.gone = ["main.visits".to_string()].into();
-        assert_eq!(place.brings(&without), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&without).number, 3);
         // Not one that was never seen.
         let (_, test) = place.runs(&app, false, |_, screens| sees(screens, "three"));
         assert_eq!(test.releases, [(3, true)]);
@@ -863,7 +911,7 @@ mod tests {
             inbox.send(Came::News(vec![3]));
         });
         assert_eq!(ended, Ok(()));
-        assert_eq!(place.brings(&release(4, COUNTS)), Ok(Wants::Ready));
+        assert_eq!(place.brings_ready(&release(4, COUNTS)).number, 4);
         place.shows(&app, "one 0");
     }
 
@@ -897,5 +945,138 @@ mod tests {
         app.1 = module_with(ADDS, "");
         let (ended, _) = place.runs(&app, true, |_, _| {});
         assert!(ended.unwrap_err().contains("isn't the one of its list"));
+    }
+
+    #[test]
+    fn restart_presents_loading_flushes_saved_and_ignores_without_ready() {
+        let place = Place::new("restart");
+        let v1 = r#"
+            saved count = 0
+            state loading = false
+            on App.active {
+              count += 1
+              loading = true
+              Updates.restart()
+            }
+            screen Home() {
+              if loading { text("updating {count}") } else { text("v1 {count}") }
+            }
+            fn main() { open(Home()) }
+        "#;
+        let v2 = r#"
+            saved count = 0
+            state loading = false
+            screen Home() { text("v2 {count} {loading}") }
+            fn main() { open(Home()) }
+        "#;
+        let app = release(1, v1);
+        // Without a ready release, Updates.restart() does nothing.
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "v1 0");
+            sees(screens, "good");
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "updating 1");
+            // Still alive (not closed by restart).
+            assert!(inbox.send(Came::News(vec![4])));
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 0));
+
+        // With release 2 ready, Updates.restart() presents the loading screen, flushes saved, and emits Say::Restart once.
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "v1 1");
+            sees(screens, "good");
+            assert_eq!(place.brings_ready(&release(2, v2)).number, 2);
+            // Send Active twice (double trigger) — only one restart.
+            inbox.send(Came::News(vec![2]));
+            inbox.send(Came::News(vec![2]));
+            sees(screens, "updating 2");
+            sees(screens, "restart");
+            ends(inbox);
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 1));
+        // Next start runs v2 with saved count preserved and state reset to false.
+        place.shows(&app, "v2 2 false");
+    }
+
+    #[test]
+    fn restart_in_main_of_new_release_waits_for_shown_and_launches_next() {
+        let place = Place::new("restart-main");
+        let v1 = release(1, COUNTS);
+        place.shows(&v1, "one 0");
+        let v2 = r#"
+            saved visits = 0
+            screen Home() { text("v2 {visits}") }
+            fn main() {
+              visits += 10
+              open(Home())
+              Updates.restart()
+            }
+        "#;
+        let v3 = r#"
+            saved visits = 0
+            screen Home() { text("v3 {visits}") }
+            fn main() { open(Home()) }
+        "#;
+        assert_eq!(place.brings_ready(&release(2, v2)).number, 2);
+        // Start v2 (on trial). While v2 is still unsure (draws=false), bring v3; restart must wait until Drawn -> shown!
+        let (ended, test) = place.runs(&v1, false, |inbox, screens| {
+            sees(screens, "v2 10");
+            assert_eq!(place.brings_ready(&release(3, v3)).number, 3);
+            // Not restarted yet while unsure.
+            assert!(inbox.send(Came::News(vec![4])));
+            // Now the user sees v2's first screen -> News::Drawn -> shown -> let_go -> Say::Restart!
+            inbox.send(Came::News(vec![8]));
+            sees(screens, "good");
+            sees(screens, "restart");
+            ends(inbox);
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 1));
+        // Next start runs v3 (not a retry of v2!) with v2's saved visits = 10 intact!
+        place.shows(&v1, "v3 10");
+    }
+
+    #[test]
+    fn return_restart_waits_when_a_call_is_in_flight() {
+        let place = Place::new("return-restart");
+        let v1 = r#"
+            use more
+            saved got = ""
+            on App.active { got = Net.get() }
+            screen Home() { text("v1 {got}") }
+            fn main() { open(Home()) }
+        "#;
+        let v2 = r#"
+            saved got = ""
+            screen Home() { text("v2 {got}") }
+            fn main() { open(Home()) }
+        "#;
+        let app = release(1, v1);
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "v1 ");
+            sees(screens, "good");
+            // Start an effect call (like Permission.open_settings) that waits for an answer.
+            inbox.send(Came::News(vec![2]));
+            std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(place.brings_ready(&release(2, v2)).number, 2);
+            // User returns (News::ReturnRestart = 13) while Net.get is still waiting: MUST NOT restart!
+            inbox.send(Came::News(vec![13]));
+            std::thread::sleep(Duration::from_millis(50));
+            // Engine is still alive and answers the call!
+            let answer =
+                crate::values::tests::answer(1, &[drip_code::border::Value::Text("ok".into())]);
+            assert!(inbox.send(Came::News(answer)));
+            sees(screens, "v1 ok");
+            // Wait until the second Active's Net.get (call 2) is also answered so engine is idle.
+            let answer2 =
+                crate::values::tests::answer(2, &[drip_code::border::Value::Text("done".into())]);
+            assert!(inbox.send(Came::News(answer2)));
+            sees(screens, "v1 done");
+            // Now idle: News::ReturnRestart restarts cleanly!
+            inbox.send(Came::News(vec![13]));
+            sees(screens, "restart");
+            ends(inbox);
+        });
+        assert_eq!((ended, test.restarts), (Ok(()), 1));
+        place.shows(&app, "v2 done");
     }
 }

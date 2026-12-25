@@ -556,3 +556,66 @@ fn a_file_that_someone_changed_never_ends_the_command() {
         }
     }
 }
+
+#[test]
+fn updates_events_answers_and_restart_replay_cleanly() {
+    let source = r#"
+state seen = ""
+screen Home() {
+  column {
+    text(seen)
+    match Updates.state {
+      .Ready(.Important, note) => {
+        text("Ready: {note}")
+        button("Update") { Updates.restart() }
+      }
+      _ => text("Idle")
+    }
+    button("Check") {
+      seen = match Updates.check() {
+        .Ready(_, note) => "got {note}"
+        _ => "other"
+      }
+    }
+  }
+}
+fn main() { open(Home()) }
+"#;
+    let mut runs = Runs::of("updates_replay", source, CAMPUS);
+    runs.press("Check");
+    let call = runs.screen.calls.pop().expect("Updates.check asked");
+    let ready = vec![
+        Value::Int(2),
+        Value::Num(0.0),
+        Value::Int(1),
+        Value::Text("Fixes sign-in".into()),
+        Value::Nil,
+    ];
+    runs.round(|app, screen| {
+        app.hear(
+            News::Happened {
+                event: "Updates.changed".into(),
+                inputs: ready.clone(),
+            },
+            screen,
+        );
+        app.hear(
+            News::Answer {
+                call,
+                results: ready,
+            },
+            screen,
+        );
+    });
+    runs.press("Update");
+    assert!(runs.app.wants_restart());
+    runs.app.record_restart();
+    let text = runs.ends();
+    assert!(text.contains("restart"), "{text}");
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
+    assert!(
+        said.contains("the app restarted for an update, which is the end of a recording"),
+        "{said}"
+    );
+}

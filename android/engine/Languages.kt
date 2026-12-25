@@ -36,6 +36,23 @@ internal class Languages(private val context: Context, private val keeps: Boolea
     var mirrored: Boolean? = if (kept.contains(MIRRORED)) kept.getBoolean(MIRRORED, false) else null
         private set
 
+    /** Active language tag and main language of the app, for choosing release notes. */
+    @Volatile
+    var current: String = "en"
+        private set
+    @Volatile
+    var main: String = "en"
+        private set
+
+    /** Picks the note for the active language, falling back to its base tag and then the app's main language. */
+    fun note(notes: Map<String, String>): String {
+        val tag = current
+        notes[tag]?.let { return it }
+        val base = tag.substringBefore('-', "")
+        if (base.isNotEmpty()) notes[base]?.let { return it }
+        return notes[main] ?: ""
+    }
+
     init {
         if (mirrored != null) kept.edit().remove(MIRRORED).apply()
     }
@@ -56,6 +73,8 @@ internal class Languages(private val context: Context, private val keeps: Boolea
         offer(of)
         val phone = if (Build.VERSION.SDK_INT >= 33) manager.systemLocales else Resources.getSystem().configuration.locales
         val best = best(LocaleList.forLanguageTags(pick).all() + picked().all() + phone.all(), of)
+        main = of.first()
+        current = best
         turn(TextUtils.getLayoutDirectionFromLocale(Locale.forLanguageTag(best)) == View.LAYOUT_DIRECTION_RTL)
         return table(best, phone[0], DateFormat.is24HourFormat(context))
     }

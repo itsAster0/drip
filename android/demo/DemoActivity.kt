@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
 import android.util.Log
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.widget.FrameLayout
 import drip.app.Plugins
 import drip.engine.AppEngine
 import drip.engine.Engine
@@ -35,6 +37,9 @@ class DemoActivity : Activity(), Phone {
     private var bench: Bench? = null
     @Volatile
     private var edits: Edits? = null
+    private var restartOnStart = false
+    @Volatile
+    private var swapOld: Renderer? = null
 
     /** Reaches 0 when the engine has written everything and is over, or goes on without this activity. */
     @Volatile
@@ -56,15 +61,20 @@ class DemoActivity : Activity(), Phone {
         begin(lastNonConfigurationInstance as Engine?)
     }
 
-    /** With a new engine, or with the one of the activity before. */
-    private fun begin(old: Engine?) {
+    /** With a new engine, or with the one of the activity before. When [keep] is set, its view stays on top until the first frame of the new release. */
+    private fun begin(old: Engine?, keep: Renderer? = null, fresh: Boolean = keep != null) {
         left = false
         over = CountDownLatch(1)
         intent.getStringExtra("server")?.let { if (server == null) server = it }
         // One that is edited gets its app from the computer, and has no jobs.
         val edited = intent.hasExtra("edits")
-        (application as? DemoApp)?.opens(intent.getStringExtra("app") ?: "demo")
-        val engine = old ?: if (edited) Engine(this, Plugins(App(this))) else engine(this, intent.getStringExtra("app") ?: "demo").open(this, this)
+        val appName = intent.getStringExtra("app") ?: "demo"
+        (application as? DemoApp)?.opens(appName)
+        val engine = old ?: when {
+            edited -> Engine(this, Plugins(App(this)))
+            fresh -> engine(this, appName).restart(this, this)
+            else -> engine(this, appName).open(this, this)
+        }
         this.engine = engine
         val plugins = engine.plugins!!
         plugins.app.activity = this
@@ -78,12 +88,24 @@ class DemoActivity : Activity(), Phone {
         renderer.mirrored = engine.mirrored
         if (old != null) engine.attach(this) else if (edited) Edits(engine, this, intent.getIntExtra("edits", 0)).also { edits = it }.start()
         renderer.open()
+        if (keep != null) {
+            swapOld?.close()
+            swapOld = keep
+            (keep.view.parent as? ViewGroup)?.removeView(keep.view)
+            (renderer.view.parent as? ViewGroup)?.removeView(renderer.view)
+            val holder = FrameLayout(this)
+            holder.addView(renderer.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            holder.addView(keep.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            setContentView(holder)
+        }
         if (started) engine.active()
     }
 
     /** Some changes of the phone's settings make Android begin again with a new activity. The app goes on in it. */
     override fun onRetainNonConfigurationInstance(): Any? {
         if (left) return null
+        swapOld?.close()
+        swapOld = null
         renderer.close()
         left = true
         return engine
@@ -92,6 +114,17 @@ class DemoActivity : Activity(), Phone {
     override fun present(changes: ByteBuffer) {
         watch?.invoke("block", changes)
         bench?.present(renderer, changes) ?: renderer.present(changes)
+        if (swapOld != null) {
+            val current = renderer
+            runOnUiThread {
+                val old = swapOld ?: return@runOnUiThread
+                if (renderer === current) {
+                    swapOld = null
+                    (old.view.parent as? ViewGroup)?.removeView(old.view)
+                    old.close()
+                }
+            }
+        }
         edits?.given()
     }
 
@@ -109,6 +142,23 @@ class DemoActivity : Activity(), Phone {
         runOnUiThread(::finish)
     }
 
+    override fun restart() {
+        over.countDown()
+        runOnUiThread {
+            if (!left) {
+                left = true
+                if (started) {
+                    begin(null, keep = renderer)
+                } else {
+                    swapOld?.close()
+                    swapOld = null
+                    renderer.close()
+                    restartOnStart = true
+                }
+            }
+        }
+    }
+
     override fun failed(why: Throwable) {
         Log.e("drip", "the engine can't go on", why)
         troubles += "$why"
@@ -117,8 +167,15 @@ class DemoActivity : Activity(), Phone {
             // The activity that came after this one hears of it too.
             if (!left) {
                 left = true
+                val kept = swapOld
+                swapOld = null
                 renderer.close()
-                if (engine.goesBack) begin(null) else setContentView(FailedPage(this, "$why") { begin(null) })
+                if (engine.goesBack) {
+                    begin(null, keep = kept, fresh = true)
+                } else {
+                    kept?.close()
+                    setContentView(FailedPage(this, "$why") { begin(null, fresh = true) })
+                }
             }
         }
     }
@@ -128,7 +185,12 @@ class DemoActivity : Activity(), Phone {
     override fun onStart() {
         super.onStart()
         started = true
-        if (!left) engine.active()
+        if (restartOnStart) {
+            restartOnStart = false
+            begin(null, fresh = true)
+        } else if (!left) {
+            engine.active()
+        }
     }
 
     override fun onStop() {
@@ -141,6 +203,8 @@ class DemoActivity : Activity(), Phone {
     override fun onBackPressed() = if (!left) renderer.back() else super.onBackPressed()
 
     override fun onDestroy() {
+        swapOld?.close()
+        swapOld = null
         if (!left) {
             left = true
             engine(this, intent.getStringExtra("app") ?: "demo").leave(engine, this)
