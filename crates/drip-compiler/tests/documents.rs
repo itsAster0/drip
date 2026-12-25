@@ -42,6 +42,7 @@ const DOCUMENTS: [(&str, &str); 18] = [
     ("views.md", include_str!("../../../docs/views.md")),
     ("forms.md", include_str!("../../../docs/forms.md")),
     ("editing.md", include_str!("../../../docs/editing.md")),
+    ("pages.md", include_str!("../../../docs/pages.md")),
 ];
 const EXAMPLES: [(&str, &str); 3] = [
     (
@@ -56,13 +57,14 @@ const AROUND: &str = include_str!("documents.txt");
 const CLAIMS: &str = include_str!("claims.txt");
 
 /// Stand-ins for the plugins, and for files of the app. The ones in `plugins/` are the real ones.
-const OTHERS: [(&str, &str, bool); 13] = [
+const OTHERS: [(&str, &str, bool); 14] = [
     (
         "lines",
         include_str!("../../../samples/phone/plugins/lines.drip"),
         true,
     ),
     ("json", include_str!("../../../plugins/json.drip"), true),
+    ("design", include_str!("../../../plugins/design.drip"), true),
     ("edit", include_str!("../../../plugins/edit.drip"), true),
     ("form", include_str!("../../../plugins/form.drip"), true),
     ("http", include_str!("plugins/http.drip"), true),

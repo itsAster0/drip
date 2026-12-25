@@ -454,3 +454,17 @@ HERE
 type Place { city: text }
 type Profile { key id: int, name: text, home: Place }
 fn main() { open(Change()) }
+=== pages.md: use design
+HERE
+screen Courses() {
+  design.page("Courses", moves: false) { list(["Physics"]) { it => text(it) } }
+}
+fn main() { open(Profile()) }
+test "the page reads like what it shows" {
+  open(Profile())
+  check(shows("Programme") && shows("B.Tech") && shows("7 ›"))
+  press("Quiet hours")
+  check(quiet)
+  press("Courses, 7")
+  check(shows("Physics"))
+}

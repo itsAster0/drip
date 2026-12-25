@@ -10,7 +10,14 @@ pub view col(
   justify: Justify = .Start
   body: view
 ) {
-  arranged(area => aside(area, align), area => along(area, justify), gap: gap, pad: pad, width: wide, height: tall) { body() }
+  arranged(
+    area => aside(area, align),
+    area => along(area, justify),
+    gap: gap,
+    pad: pad,
+    width: wide,
+    height: tall
+  ) { body() }
 }
 
 /// Next to each other.
@@ -23,7 +30,14 @@ pub view line(
   justify: Justify = .Start
   body: view
 ) {
-  arranged(area => along(area, justify), area => beside(area, align), gap: gap, pad: pad, width: wide, height: tall) { body() }
+  arranged(
+    area => along(area, justify),
+    area => beside(area, align),
+    gap: gap,
+    pad: pad,
+    width: wide,
+    height: tall
+  ) { body() }
 }
 
 /// On top of each other.
@@ -39,7 +53,10 @@ pub view pile(
   arranged(
     area => aside(area, align)
     area => aside(area, as_align(justify))
-    gap: gap, pad: pad, width: wide, height: tall
+    gap: gap,
+    pad: pad,
+    width: wide,
+    height: tall
   ) { body() }
 }
 
@@ -57,7 +74,10 @@ pub view cells(
   arranged(
     area => in_columns(area, columns, align)
     area => in_rows(area, columns, justify)
-    gap: gap, pad: pad, width: wide, height: tall
+    gap: gap,
+    pad: pad,
+    width: wide,
+    height: tall
   ) { body() }
 }
 
@@ -115,7 +135,9 @@ fn along(area: Area, justify: Justify) -> Placed {
     return in_turn(area.parts.map(it => if it.fills { share } else { it.wants }), 0, area.gap)
   }
   let usable = max(room - gaps, 0)
-  var sizes = area.parts.map(it => if it.fills { 0 } else if it.part > 0 { usable * it.part } else { it.wants })
+  var sizes = area.parts.map(
+    it => if it.fills { 0 } else if it.part > 0 { usable * it.part } else { it.wants }
+  )
   // One that takes what is left doesn't vanish next to a long text.
   let quarter = usable / 4 / max(fillers.len, 1)
   let kept = fillers.sum(it => max(min(it.wants, quarter), it.least))
@@ -224,7 +246,9 @@ fn in_rows(area: Area, columns: int, justify: Justify) -> Placed {
 
 /// In columns, where each part goes right below the one above it.
 pub view masonry(columns: int = 2, gap: num = 8, body: view) {
-  arranged(area => in_columns(area, columns, .Stretch), area => below_each(area, columns), gap: gap) { body() }
+  arranged(area => in_columns(area, columns, .Stretch), area => below_each(area, columns), gap: gap) {
+    body()
+  }
 }
 
 fn below_each(area: Area, columns: int) -> Placed {
