@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::{Group, Plan, Way};
-use drip_engine::release::{List, Shape, Type};
+use drip_engine::release::{List, Shape, Type, Weight};
 
 impl fmt::Display for Plan {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -13,6 +13,17 @@ impl fmt::Display for Plan {
             return writeln!(f, "Nothing has changed since the last release");
         }
         writeln!(f, "Release {}, version {}", self.number, self.version)?;
+        if self.weight != Weight::Usual {
+            let weight = match self.weight {
+                Weight::Usual => "Usual",
+                Weight::Important => "Important",
+                Weight::Urgent => "Urgent",
+            };
+            writeln!(f, "Weight: {weight}")?;
+        }
+        for (lang, note) in &self.notes {
+            writeln!(f, "Note ({lang}): {note}")?;
+        }
         for group in &self.groups {
             let builds = builds(group.builds.iter().copied());
             match &group.way {

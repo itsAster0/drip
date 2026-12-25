@@ -16,8 +16,8 @@ use std::path::Path;
 
 use drip_code::{check, decode};
 use drip_engine::release::{
-    File, Lack, List, MAX_FILE, Name, Signer, Type, Verify, accept, join, lacks, open,
-    saved_changes, sha256,
+    Feature, File, Kind, Lack, List, MAX_FILE, MAX_NOTE_CHARS, MAX_NOTES, Name, Signer, Type,
+    Verify, Weight, accept, join, lacks, open, saved_changes, sha256,
 };
 
 pub use manifest::{Manifest, line_for};
@@ -96,28 +96,82 @@ pub struct Store {
     pub inside: Release,
 }
 
+/// Optional weight and localized short notes for a release.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct About {
+    pub weight: Weight,
+    pub notes: BTreeMap<String, String>,
+}
+
+/// Whether an app build understands version 2 release lists (weight and notes).
+pub fn supports_v2(build: &List) -> bool {
+    build.features.contains_key(&Feature {
+        kind: Kind::Effect,
+        name: "Updates.check".into(),
+    })
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Plan {
     pub number: u64,
     /// For people, such as `42.3`: the newest app build, and how many releases came after it.
     pub version: String,
+    pub weight: Weight,
+    pub notes: BTreeMap<String, String>,
     pub groups: Vec<Group>,
     pub store: Option<Store>,
     /// Web addresses that some build may ask from now on, and couldn't before.
     pub new_hosts: BTreeSet<String>,
 }
 
-/// Decides what goes over the air and whether the store is needed. `now` is the app as it would be built now, with the
-/// first key that counts now, `past` is every release ever sent, `made_at` is the time in seconds since 1970, and `make`
-/// compiles the scripts for a build that can do what is in the list, and gets the name of such builds for its messages. An
-/// error stops everything, and each line of it is one reason.
+/// Decides what goes over the air and whether the store is needed, with default weight and no notes.
 pub fn plan(
     builds: &[Build],
     now: &App,
     past: &[List],
     made_at: u64,
+    make: impl FnMut(&List, &str) -> Result<Made, String>,
+) -> Result<Plan, Vec<String>> {
+    plan_about(builds, now, past, made_at, &About::default(), make)
+}
+
+/// Decides what goes over the air and whether the store is needed. `now` is the app as it would be built now, with the
+/// first key that counts now, `past` is every release ever sent, `made_at` is the time in seconds since 1970, `about` carries the
+/// release's weight and optional notes, and `make` compiles the scripts for a build that can do what is in the list, and gets the
+/// name of such builds for its messages. An error stops everything, and each line of it is one reason.
+pub fn plan_about(
+    builds: &[Build],
+    now: &App,
+    past: &[List],
+    made_at: u64,
+    about_release: &About,
     mut make: impl FnMut(&List, &str) -> Result<Made, String>,
 ) -> Result<Plan, Vec<String>> {
+    if about_release.notes.len() > MAX_NOTES {
+        return Err(vec![format!(
+            "there are notes for {} languages, and the most is {MAX_NOTES}",
+            about_release.notes.len()
+        )]);
+    }
+    for (lang, note) in &about_release.notes {
+        if lang.is_empty() || lang.len() > usize::from(u8::MAX) || lang.contains(char::is_control) {
+            return Err(vec![format!("the language code `{lang}` isn't valid")]);
+        }
+        if note.is_empty() {
+            return Err(vec![format!("the note for `{lang}` is empty")]);
+        }
+        if note.contains(char::is_control) {
+            return Err(vec![format!(
+                "the note for `{lang}` has a character that can't be seen"
+            )]);
+        }
+        let chars = note.chars().count();
+        if chars > MAX_NOTE_CHARS {
+            return Err(vec![format!(
+                "the note for `{lang}` has {chars} characters, and the most is {MAX_NOTE_CHARS}"
+            )]);
+        }
+    }
     let inside = builds.iter().map(|build| &build.app.list);
     let old: Vec<&List> = inside.chain(past).collect();
     if let Some(other) = old.iter().find(|list| list.app != now.list.app) {
@@ -130,14 +184,34 @@ pub fn plan(
     let number = last
         .checked_add(1)
         .ok_or(vec!["there is no higher number left".to_string()])?;
+    let prev_important = old.iter().map(|list| list.important_at).max().unwrap_or(0);
+    let prev_urgent = old.iter().map(|list| list.urgent_at).max().unwrap_or(0);
+    let important_at = if about_release.weight >= Weight::Important {
+        number
+    } else {
+        prev_important
+    };
+    let urgent_at = if about_release.weight == Weight::Urgent {
+        number
+    } else {
+        prev_urgent
+    };
     let mut finish = |can: &List, who: &str| {
         let made = make(can, who).map_err(|why| vec![why])?;
+        let v2 = supports_v2(can);
         let about = List {
             app: now.list.app.clone(),
             number,
             made_for: can.short_name(),
             made_at,
             key: now.list.key.clone(),
+            important_at: if v2 { important_at } else { 0 },
+            urgent_at: if v2 { urgent_at } else { 0 },
+            notes: if v2 {
+                about_release.notes.clone()
+            } else {
+                BTreeMap::new()
+            },
             ..List::default()
         };
         let release = Release::new(made, about)?;
@@ -251,6 +325,8 @@ pub fn plan(
     Ok(Plan {
         number,
         version,
+        weight: about_release.weight,
+        notes: about_release.notes.clone(),
         groups,
         store,
         new_hosts,
