@@ -1,11 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- So that a download goes on after a restart of the phone. -->
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <!-- Android 15 wants it for a job that waits for the network. -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <!-- Since Android 14, one that the user began may take as long as it needs. -->
+  <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
   <application>
-    <!-- Only Android's own downloads have this permission. -->
-    <receiver android:name="plugin.downloads_android.Ended" android:exported="true"
-        android:permission="android.permission.SEND_DOWNLOAD_COMPLETED_INTENTS">
-      <intent-filter>
-        <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
-      </intent-filter>
-    </receiver>
+    <service android:name="plugin.downloads_android.LoadsService" android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE" />
+    <receiver android:name="plugin.downloads_android.Cancel" android:exported="false" />
+    <provider android:name="plugin.downloads_android.Shelf" android:authorities="${applicationId}.downloads" android:exported="false"
+        android:grantUriPermissions="true" />
   </application>
 </manifest>

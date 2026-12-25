@@ -38,10 +38,10 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo kit signin attendance keeps views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads spoken/spoken"
+  wanted="demo kit pages signin attendance keeps views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report spoken/spoken"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
-  cp -r $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
+  cp -r plugins/design.drip $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
   cp crates/drip/tests/native/main.drip out/apps/native.drip
   # Its own plugin for the web fetches its picture, and `stand_in` its page, as the other apps have it.
   cp samples/phone/main.drip out/apps/phone.drip
@@ -68,7 +68,8 @@ if [ "$kind" != release ]; then
   # The server of the tests is on the phone itself, without https. And only this one has plugins that wake an app.
   manifest=out/AndroidManifest.xml
   sed -e '/<\/activity>/r android/demo/web.xml' -e 's/<application /<application android:usesCleartextTraffic="true" android:name=".DemoApp" /' \
-    -e 's/^\(.*permission\.\)CAMERA\(.*\)$/&\n\1SCHEDULE_EXACT_ALARM\2\n\1POST_NOTIFICATIONS\2/' android/demo/AndroidManifest.xml > $manifest
+    -e 's/^\(.*permission\.\)CAMERA\(.*\)$/&\n\1SCHEDULE_EXACT_ALARM\2\n\1POST_NOTIFICATIONS\2/' \
+    -e 's/^\(.*permission\.\)INTERNET\(" \)\(.*\)$/&\n\1WRITE_EXTERNAL_STORAGE\2android:maxSdkVersion="28" \3/' android/demo/AndroidManifest.xml > $manifest
 fi
 "$drip" native out/apps/$all.drip out/native $manifest
 manifest=out/native/AndroidManifest.xml
@@ -84,7 +85,7 @@ wait $library
 cat out/library.txt
 
 # The plugins that bring something into the manifest, and what: nothing of it may be in an app that doesn't use them. The APK of the tests uses all.
-brings="plugin.background_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM plugin.notices_android permission.POST_NOTIFICATIONS plugin.links_android plugin.downloads_android"
+brings="plugin.background_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM plugin.notices_android permission.POST_NOTIFICATIONS plugin.links_android plugin.downloads_android permission.RUN_USER_INITIATED_JOBS permission.WRITE_EXTERNAL_STORAGE"
 traces() { # apk: which of these are in it. The classes are looked up before R8 gives them other names
   { "$tools/aapt2" dump xmltree --file AndroidManifest.xml "out/$1.apk"; unzip -l out/demo.jar | tr / .; } > out/traces
   for name in $brings; do if grep -q "$name" out/traces; then echo "$name"; fi; done

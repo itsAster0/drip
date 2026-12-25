@@ -37,6 +37,8 @@ task waits for that call, it's dropped. Nothing else has to be compared.
 - State is found by its name, not by its place in the module. State that the new version lacks goes with the old code.
 - Two reasons to stop tasks: a state has another type in the new code than in a loaded version, which stops all of them, or a
   third version would be loaded, which stops those of the oldest.
+- A screen that old code opened and that isn't drawn yet needs its version only until its view is found in the new one. That comes with the next
+  picture, and in the background there is none. So before a third version, `load` finds it itself.
 - **While developing, the tasks are stopped. In a released app, the new version waits for the next start.**
 - A refresh joins a fetch of the same version, and replaces an older one. A `single fn` of an older version is waited for.
 

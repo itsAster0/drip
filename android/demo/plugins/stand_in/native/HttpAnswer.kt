@@ -36,12 +36,15 @@ class HttpAnswer(@Suppress("unused") private val app: App) : Http {
             "/vtop/open/page" -> Page("a picture", 401, "a visitor")
             // For the app in `samples/phone`.
             "https://marks.example.com/marks" -> Page(MARKS, 200, "")
+            // For `report.drip`.
+            "https://campus.example.com/courses" -> Page((1..150).joinToString("\n") { "Course $it|${it * 7 % 100}" }, 200, "")
             else -> Page("a picture", 401, "")
         }
     }
 
     override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String) = answer(call, "post", url) { path ->
         when {
+            path == "https://campus.example.com/login" -> Page("welcome", 200, "session-$SECRET")
             path == "/vtop/login" && cookies == "a visitor" -> Page("code", 200, "waits for a code")
             cookies != "waits for a code" -> Page("Who are you?", 401, "")
             path == "/vtop/otp" && form["otpCode"] == Vtop.code -> Page("in", 200, "signed in")

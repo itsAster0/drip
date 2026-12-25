@@ -271,9 +271,12 @@ what the code needs. Its name is that of the folder:
 ```
 android {
   permission: "android.permission.CAMERA" for Camera.photo, Camera.scan
+  permission: "android.permission.WRITE_EXTERNAL_STORAGE" up_to 28 for Camera.keep
   min: 24
 }
 ```
+
+`up_to` is the last version of Android that wants it. The line for the manifest has the same as `android:maxSdkVersion`, and newer phones ask the user nothing.
 
 `drip release` puts together what the app's scripts really use, and compares it with the finished `AndroidManifest.xml`, after
 Android has merged all the libraries into it.

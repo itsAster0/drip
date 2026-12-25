@@ -138,6 +138,60 @@ fn what_the_user_set_or_sees_never_leaves() {
     );
 }
 
+/// What had no room changes nothing for the event after it.
+#[test]
+fn an_event_that_is_refused_is_in_nobodys_way() {
+    let folder = Folder::new("refused");
+    let mut app = start(TEXT, &folder, BEGIN, 5 * SIZE);
+    fill(&mut app, 4);
+    // Only the other three could leave.
+    let place = app.live.scopes().nth(4).unwrap().0;
+    app.look(place, "feed", true);
+    for size in [SIZE * 9 / 2, SIZE * 9] {
+        app.call("write");
+        app.answers("note", &"n".repeat(size));
+    }
+    assert_eq!(app.not_saved, 2);
+    app.call("write");
+    app.answers("note", &"n".repeat(SIZE * 3 / 2));
+    assert_eq!(app.not_saved, 2);
+    // Also for the phone when it has nothing else to do, and for what isn't on a screen any more.
+    app.look(place, "feed", false);
+    app.live.saved().unwrap().set_most(3 * SIZE);
+    clean(&mut app);
+    drop(app);
+    assert_eq!(kept(&folder, 4), []);
+    let mut app = start(TEXT, &folder, BEGIN + 9 * DAY, 5 * SIZE);
+    assert_eq!(app.see("note"), "6000");
+}
+
+/// A bit more than the limit is only for what can leave again.
+#[test]
+fn what_the_user_set_stays_below_the_limit() {
+    let folder = Folder::new("below");
+    let mut app = start(TEXT, &folder, BEGIN, 5 * SIZE);
+    let place = show(&mut app, 1);
+    app.look(place, "feed", false);
+    app.call("write");
+    app.answers("note", &"n".repeat(SIZE * 17 / 4));
+    assert_eq!(app.not_saved, 0);
+    app.call("pin");
+    assert_eq!(app.not_saved, 1);
+    clean(&mut app);
+    drop(app);
+    assert_eq!(kept(&folder, 1), []);
+    // With room for it, it's saved.
+    let mut app = start(TEXT, &folder, BEGIN + DAY, 6 * SIZE);
+    assert_eq!(app.see("note"), "17000");
+    let place = show(&mut app, 1);
+    app.look(place, "feed", false);
+    app.call("pin");
+    assert_eq!(app.not_saved, 0);
+    clean(&mut app);
+    drop(app);
+    assert_eq!(kept(&folder, 1), [1]);
+}
+
 /// The app that runs doesn't lose anything, and what comes next is saved as a whole.
 #[test]
 fn what_left_can_come_back() {

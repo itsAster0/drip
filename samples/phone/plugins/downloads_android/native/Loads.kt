@@ -1,92 +1,297 @@
 package plugin.downloads_android
 
-import android.app.DownloadManager
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
-import android.os.Environment
+import android.os.Build
+import android.os.PersistableBundle
+import android.util.AtomicFile
 import java.io.File
-import java.util.UUID
+import java.io.IOException
 import org.json.JSONObject
 import plugin.downloads.Download
 import plugin.downloads.State
 
-/** The downloads of this app that Android has. Android keeps all about them but the name. */
-internal class Loads(private val context: Context) {
-    private val manager = context.getSystemService(DownloadManager::class.java)
-    private val kept = context.getSharedPreferences("drip.downloads", Context.MODE_PRIVATE)
+/** One download, as it's on the disk. What it needs from a script is in there only until it's over. */
+internal class Load(
+    val number: Int,
+    val name: String,
+    val title: String,
+    /** `App`, `Private` or `Public`. */
+    val to: String,
+    /** What the script wants, and later what it is. */
+    var fileName: String,
+    val url: String,
+    /** Which servers it may be sent on to. */
+    val hosts: List<String>,
+    val headers: Map<String, String>,
+    val isPost: Boolean,
+    val onMobile: Boolean,
+    val roaming: Boolean,
+    val charging: Boolean,
+    val noticeDone: Boolean,
+) {
+    var state: State = State.Waiting
 
-    /** The numbers that Android gave them, by their names, oldest first. */
-    private fun names(): Map<String, Long> = JSONObject(kept.getString("names", null) ?: "{}").run { keys().asSequence().associateWith(::getLong) }
-        .entries.sortedBy { it.value }.associate { it.toPair() }
+    /** So much of it is surely on the disk while it loads, and all of it at the end. */
+    var loaded = 0L
+    var size: Long? = null
 
-    /** On the disk at once: without its name, nobody could ever cancel one. */
-    private fun keep(names: Map<String, Long>) = kept.edit().putString("names", JSONObject(names).toString()).commit()
+    /** The version of the file at the server, when parts of it can be put together. */
+    var tag: String? = null
+    var type: String? = null
 
-    fun start(url: String, name: String, title: String, onMobile: Boolean, cookies: String) = synchronized(LOCK) {
-        if (all().any { it.name == name && it.state.isOpen }) return@synchronized
+    /** The address of one in the phone's Downloads, or its path up to Android 9. */
+    var public: String? = null
+
+    /** A form was sent, so the server may have done something about it. */
+    var sent = false
+
+    /** How often it broke off since something came. */
+    var tries = 0
+
+    /** Whether the app has heard of its end. */
+    var told = false
+
+    /** How far it is now, without a word on the disk. */
+    @Volatile var shown = 0L
+
+    val isOpen get() = state == State.Waiting || state == State.Loading
+}
+
+/** What goes to the first server alone. In a file of its own, which is gone as soon as the download is over. */
+internal class Secrets(val headers: Map<String, String>, val cookies: String, val form: Map<String, String>?)
+
+/** All downloads of this app, on the disk after each change. Android's `JobScheduler` runs them, one job for each. */
+internal class Loads private constructor(private val context: Context) {
+    private val home = File(context.noBackupFilesDir, "downloads").apply { mkdirs() }
+    private val file = AtomicFile(File(home, "list"))
+    private val jobs = context.getSystemService(JobScheduler::class.java)
+    private val all = ArrayList<Load>()
+
+    /** Never the same again, or a new one could meet what is left of an old one. */
+    private var next = 1
+
+    /** Those that load now. */
+    private val runs = HashMap<Int, Run>()
+
+    val places = Places(context, home)
+
+    init {
+        read()
+        // The phone can go off between two steps.
+        val there = all.mapTo(HashSet()) { it.number }
+        home.listFiles().orEmpty().filter { it.name.startsWith(SECRET) && it.name.removePrefix(SECRET).toIntOrNull() !in there }.forEach { it.delete() }
+        places.sweep(there)
+        for (load in all) if (load.state == State.Loading) load.state = State.Waiting
+        plan()
+    }
+
+    /** Throws an [IOException] when it can't be written down. */
+    @Synchronized
+    fun start(name: String, secrets: Secrets, new: (number: Int) -> Load) {
+        if (all.any { it.name == name && it.isOpen }) return
         remove(name)
-        // The name of the file is another one each time, so a new one never meets what is left of an old one.
-        val request = DownloadManager.Request(Uri.parse(url)).setTitle(title).setAllowedOverMetered(onMobile)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, "${UUID.randomUUID()}")
-        if (cookies != "") request.addRequestHeader("Cookie", cookies)
-        val number = manager.enqueue(request)
-        if (!keep(names() + (name to number))) {
-            manager.remove(number)
-            throw java.io.IOException("the name can't be written")
+        val load = new(next++)
+        if (secrets.headers.isNotEmpty() || secrets.cookies != "" || secrets.form != null) keep(load.number, secrets)
+        all += load
+        try {
+            write()
+        } catch (error: IOException) {
+            all -= load
+            secret(load.number).delete()
+            throw error
         }
+        plan()
     }
 
-    /** Android stops it and deletes the file, also a half one. */
-    fun remove(name: String) = synchronized(LOCK) {
-        val names = names()
-        names[name]?.let { number ->
-            manager.remove(number)
-            keep(names - name)
-        }
-        Unit
+    /** Stops it, and deletes the file, also a half one. */
+    @Synchronized
+    fun remove(name: String) {
+        val load = all.firstOrNull { it.name == name } ?: return
+        all -= load
+        jobs.cancel(FIRST + load.number)
+        runs.remove(load.number)?.stop()
+        News.gone(context, load)
+        // Before the list: a phone that is full can't write that until something is gone.
+        secret(load.number).delete()
+        places.delete(load)
+        write()
+        plan()
     }
 
-    fun all(): List<Download> = synchronized(LOCK) {
-        val names = names()
-        val found = HashMap<Long, (String) -> Download>()
-        manager.query(DownloadManager.Query()).use { rows ->
-            fun number(column: String) = rows.getLong(rows.getColumnIndexOrThrow(column))
-            while (rows.moveToNext()) {
-                val title = rows.getString(rows.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)) ?: ""
-                val state = when (number(DownloadManager.COLUMN_STATUS).toInt()) {
-                    DownloadManager.STATUS_RUNNING -> State.Loading
-                    DownloadManager.STATUS_SUCCESSFUL -> State.Done
-                    DownloadManager.STATUS_FAILED -> State.Failed
+    @Synchronized
+    fun all(): List<Download> = all.map(::shown)
+
+    /** Forgets those whose file the user has taken away. Slower than [all], so only when the app looks anew. */
+    @Synchronized
+    fun look(): List<Download> {
+        val gone = all.filter { it.state == State.Done && places.isGone(it) }
+        if (gone.isNotEmpty()) {
+            all.removeAll(gone.toSet())
+            gone.forEach { News.gone(context, it) }
+            write()
+        }
+        plan()
+        return all()
+    }
+
+    fun shown(load: Load) = Download(load.name, load.title, load.state, if (load.isOpen) maxOf(load.shown, load.loaded) else load.loaded, load.size)
+
+    @Synchronized
+    fun find(number: Int) = all.firstOrNull { it.number == number }
+
+    @Synchronized
+    fun find(name: String) = all.firstOrNull { it.name == name }
+
+    // For the one that loads it.
+
+    /** Gives `false` when somebody removed it before. */
+    fun begins(run: Run): Boolean {
+        // Android can begin a job again before the last one is at its end.
+        synchronized(this) { runs.put(run.load.number, run) }?.run {
+            stop()
+            await()
+        }
+        return change(run.load) { state = State.Loading }
+    }
+
+    @Synchronized
+    fun stop(number: Int) {
+        runs[number]?.stop()
+    }
+
+    @Synchronized
+    fun ends(run: Run) {
+        if (runs[run.load.number] === run) runs -= run.load.number
+    }
+
+    /** On the disk when it comes back. Gives `false` when somebody removed it meanwhile. */
+    @Synchronized
+    fun change(load: Load, how: Load.() -> Unit): Boolean {
+        if (load !in all) return false
+        load.how()
+        if (!load.isOpen) secret(load.number).delete()
+        write()
+        return true
+    }
+
+    fun secrets(load: Load): Secrets {
+        val file = secret(load.number)
+        if (!file.exists()) return Secrets(emptyMap(), "", null)
+        val it = JSONObject(AtomicFile(file).readFully().decodeToString())
+        return Secrets(it.getJSONObject("headers").texts(), it.getString("cookies"), it.optJSONObject("form")?.texts())
+    }
+
+    private fun secret(number: Int) = File(home, "$SECRET$number")
+
+    private fun keep(number: Int, secrets: Secrets) {
+        val it = JSONObject().put("headers", JSONObject(secrets.headers)).put("cookies", secrets.cookies)
+        AtomicFile(secret(number)).put(it.put("form", secrets.form?.let { form -> JSONObject(form) }))
+    }
+
+    /** Gives each that waits a job, also when Android has thrown it away, as it does when the user ends the app in the settings. */
+    @Synchronized
+    fun plan() {
+        val waiting = all.filter { (it.isOpen || !it.told) && it.number !in runs }
+        if (waiting.isEmpty()) return
+        val there = jobs.allPendingJobs.mapTo(HashSet()) { it.id }
+        for (load in waiting) if (FIRST + load.number !in there) schedule(load)
+    }
+
+    private fun schedule(load: Load) {
+        fun job() = JobInfo.Builder(FIRST + load.number, ComponentName(context, LoadsService::class.java)).setPersisted(true)
+            .setExtras(PersistableBundle().apply { putInt("load", load.number) })
+            .setRequiredNetworkType(
+                when {
+                    !load.isOpen -> JobInfo.NETWORK_TYPE_NONE
+                    !load.onMobile -> JobInfo.NETWORK_TYPE_UNMETERED
+                    load.roaming -> JobInfo.NETWORK_TYPE_ANY
+                    else -> JobInfo.NETWORK_TYPE_NOT_ROAMING
+                },
+            )
+        // Android takes one that the user began only while the app is open, and it may not wait for the charger. It also has only so many places
+        // for each app. What finds none waits for the next `plan`.
+        if (Build.VERSION.SDK_INT >= 34 && load.isOpen && !load.charging) {
+            val began = runCatching { jobs.schedule(job().setUserInitiated(true).build()) == JobScheduler.RESULT_SUCCESS }
+            if (began.getOrDefault(false)) return
+        }
+        runCatching { jobs.schedule(job().setRequiresCharging(load.charging && load.isOpen).build()) }
+    }
+
+    // The list on the disk.
+
+    private fun read() {
+        // One that is damaged is as none: its files go too, and what the app still wants it begins again.
+        val saved = runCatching { JSONObject(file.readFully().decodeToString()) }.getOrNull() ?: return
+        next = saved.getInt("next")
+        val list = saved.getJSONArray("all")
+        for (at in 0 until list.length()) all += list.getJSONObject(at).run {
+            fun number(key: String) = if (has(key)) getLong(key) else null
+            fun text(key: String) = if (has(key)) getString(key) else null
+            Load(
+                getInt("number"), getString("name"), getString("title"), getString("to"), getString("file"), optString("url"),
+                optString("hosts").split(' '), optJSONObject("headers")?.texts() ?: emptyMap(), getBoolean("post"), getBoolean("mobile"),
+                getBoolean("roaming"), getBoolean("charging"), getBoolean("notice"),
+            ).also {
+                it.state = when (getString("state")) {
+                    "Done" -> State.Done
+                    "Failed" -> State.Failed
                     else -> State.Waiting
                 }
-                val loaded = maxOf(number(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR), 0)
-                val size = number(DownloadManager.COLUMN_TOTAL_SIZE_BYTES).takeIf { it >= 0 }
-                found[number(DownloadManager.COLUMN_ID)] = { name -> Download(name, title, state, loaded, size) }
+                it.loaded = getLong("loaded")
+                it.size = number("size")
+                it.tag = text("tag")
+                it.type = text("type")
+                it.public = text("public")
+                it.sent = getBoolean("sent")
+                it.tries = getInt("tries")
+                it.told = getBoolean("told")
             }
         }
-        // Android was asked for these, but the phone stopped the app before it wrote down their names.
-        (found.keys - names.values.toSet()).forEach { manager.remove(it) }
-        // The user or Android can have taken away others.
-        names.mapNotNull { (name, number) -> found[number]?.invoke(name) }
     }
 
-    fun nameOf(number: Long) = synchronized(LOCK) { names().entries.firstOrNull { it.value == number }?.key }
-
-    /** What another app can read, and its type. Nothing before it's done. */
-    fun shared(name: String): Pair<Uri, String?>? {
-        val number = synchronized(LOCK) { names()[name] } ?: return null
-        val address = manager.getUriForDownloadedFile(number) ?: return null
-        return address to manager.getMimeTypeForDownloadedFile(number)
+    private fun write() {
+        val list = org.json.JSONArray()
+        for (it in all) {
+            val one = JSONObject().put("number", it.number).put("name", it.name).put("title", it.title).put("to", it.to).put("file", it.fileName)
+            one.put("post", it.isPost).put("mobile", it.onMobile).put("roaming", it.roaming).put("charging", it.charging).put("notice", it.noticeDone)
+            one.put("state", if (it.isOpen) "Waiting" else it.state.toString()).put("loaded", it.loaded).put("size", it.size).put("tag", it.tag)
+            one.put("type", it.type).put("public", it.public).put("sent", it.sent).put("tries", it.tries).put("told", it.told)
+            // An address can be a secret too, such as one that is good for an hour.
+            if (it.isOpen) one.put("url", it.url).put("hosts", it.hosts.joinToString(" ")).put("headers", JSONObject(it.headers))
+            list.put(one)
+        }
+        file.put(JSONObject().put("next", next).put("all", list))
     }
 
     companion object {
-        /** Each answer and the receiver have one of these. */
-        private val LOCK = Any()
+        /** The first of our numbers for Android's jobs, far from those that people pick and from those of `background_android`. */
+        const val FIRST = 0x446F776E
+        private const val SECRET = "secret-"
 
-        /** Looks what is new, when one has begun. */
+        private var one: Loads? = null
+
+        /** The app and Android's service have the same one. */
+        @Synchronized
+        fun of(context: Context) = one ?: Loads(context.applicationContext).also { one = it }
+
+        /** Looks what is new, when something has happened. */
         @Volatile var look: () -> Unit = {}
     }
 }
 
-internal val State.isOpen get() = this == State.Waiting || this == State.Loading
+private fun JSONObject.texts() = keys().asSequence().associateWith(::getString)
+
+/** All of it or nothing. */
+private fun AtomicFile.put(what: JSONObject) {
+    val out = startWrite()
+    try {
+        out.write(what.toString().encodeToByteArray())
+        finishWrite(out)
+    } catch (error: IOException) {
+        failWrite(out)
+        throw error
+    }
+}
