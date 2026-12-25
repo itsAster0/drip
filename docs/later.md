@@ -36,7 +36,7 @@ each has to show first what it saves in real code.
 
 ## Next
 
-The owner took the first three out of the backlog on 25 December 2026, and 4 to 9 later on that day. They come after [the order](#the-order) above, and
+The owner took the first three out of the backlog on 25 December 2026, and 4 to 11 later on that day. They come after [the order](#the-order) above, and
 each begins with a design.
 
 | | What | Begins with |
@@ -50,6 +50,8 @@ each begins with a design.
 | 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. What the service has to know, and what it never learns about a user |
 | 8 | `undo` for single changes: `+=` and `-=` note what they added, not only the old value | A test with two quick likes of which the first fails: 11 and not 12, in any order of the answers |
 | 9 | Records that are values | The compiler alone: `==` by what is inside, and no field that can be set. Then a measurement: does a list that holds them directly save memory or time? |
+| 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | What always has to be true in an app, as a test says it. Settings: how many runs, what may go wrong, the number that brings a run back |
+| 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | What `drip test` says about cut-off parts already. Settings: phones, sizes of letters, languages, which checks. A plugin can bring a check of its own |
 
 ### Compiled modules
 
@@ -137,6 +139,10 @@ Written down on 25 December 2026. Nothing here is designed or decided, and the n
 
 ## Rules for these
 
+- **A plugin when it can be one** (the owner, 25 December 2026). What it lacks is added to the public interface, for every plugin. An app without the plugin
+  has none of its code. Only what changes the language, the engine or the build stays outside of plugins.
+- **Its choices can be set**, each with a default that is right for most apps, so nobody has to set one. What a line of code means is never a setting: the same code does the same
+  in every app.
 - **Saved values:** the old value stays until the new release has started well, so going back finds it.
 - **Workers** get copies, so two threads never share a record. A bug in one also stops the event that called it.
 
