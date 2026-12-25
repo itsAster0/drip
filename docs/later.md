@@ -6,18 +6,18 @@ later breaks no code.
 
 | Feature | Example | Waits for |
 |---|---|---|
-| Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | The language standing still for a while |
+| Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | See [next](#next) |
 | Calls that have to arrive | `saved fn save_note(id: CourseId, note: text) -> nil!` | A decision about waiting calls whose inputs change in an update |
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
 | Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
 | Asking whether a field changed during a pause | `let seen = watch(account.balance)`, then `seen.changed`. It counts changes, so going back to the old value counts too | A case that the warning and `source` don't solve. It costs memory and time while running |
-| Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | Real code where it helps |
+| Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | See [next](#next) |
 | Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | A case that an `enum` with one case, or a list, doesn't cover |
 | Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
 | A promise that a function only works things out | `pure fn percent(..)`. The compiler knows it already without the word, so this only stops a later change | A public function where that matters |
 | Types with a limit | `type Percent = new int where 0..100`, checked once where the value is made | Someone who needs it. It's the same idea as a [`rule`](spec.md#rules) in a type |
-| Looking into something that can be `nil` | `student.mentor?.name ?? "None"` | Real code where `if let` is too long |
-| Taking a record apart | `let { attended, total } = course` | The same |
+| Looking into something that can be `nil` | `student.mentor?.name ?? "None"` | See [next](#next) |
+| Taking a record apart | `let { attended, total } = course` | See [next](#next) |
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
 | JIT on Android | | Measurements on a phone that show the interpreter is too slow |
 | Compiled modules | [Updates replace single ones](#compiled-modules) | Its trial, see [next](#next) |
@@ -38,18 +38,23 @@ needs something else comes after it:
 2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background. [All four are there](phone.md)
 3. **Calls that have to arrive, workers, and sources that stay connected.**
 
-The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
-one makes the language bigger for everybody.
+The short forms, such as `?.`, short names for inputs and taking a record apart, come [next](#next). Each one makes the language bigger for everybody, so
+each has to show first what it saves in real code.
 
 ## Next
 
-The owner took these three out of the backlog on 25 December 2026. They come after [the order](#the-order) above, and each begins with a design.
+The owner took the first three out of the backlog on 25 December 2026, and 4 to 7 later on that day. They come after [the order](#the-order) above, and
+each begins with a design.
 
 | | What | Begins with |
 |---|---|---|
 | 1 | [Updates from a script](#updates-from-a-script), with a weight and a note for each release | A design. What was open is decided there. Phone, signed list, tools and script exist, so it adds to all four |
 | 2 | [Compiled modules](#compiled-modules) | The trial, which decides whether the rest is built |
 | 3 | [Build targets](#targets) | The processors of Android phones: arm64, arm32 and x86. The name of iOS is kept free |
+| 4 | Short forms: `?.`, short names for inputs, taking a record apart | The apps in `samples`: each place that gets shorter, and whether it's still easy to read. One that saves little stays out |
+| 5 | Looking into the network, screens and themes, in the developer's tools | What `drip run` and `drip profile` know already. Nothing `private` is shown, and a released app has none of it |
+| 6 | [Shaders](#shaders) | The device check and the `else` that are written down there. An app without one pays nothing |
+| 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. What the service has to know, and what it never learns about a user |
 
 ### Compiled modules
 
@@ -430,7 +435,7 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 
 ## A release manager
 
-An idea for when every step of the [plan](plan.md) is done, also the comparison with Mate. It changes nothing in step 10.
+[Planned](#next) for after the weights and notes of [updates from a script](#updates-from-a-script). It changes nothing in step 10.
 
 A plugin for the developer's tools adds to `drip release`: a service that hands out releases, which anyone can run on a server of
 their own, and a dashboard for it that can be left out. Mate does something like it for Google Play: it promotes a release, sends it
