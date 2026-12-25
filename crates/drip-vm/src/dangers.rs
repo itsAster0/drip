@@ -1629,6 +1629,27 @@ fn closing_a_plain_scope_does_not_start_cleanup() {
 }
 
 #[test]
+fn closing_one_of_many_does_not_start_cleanup() {
+    let count = if cfg!(miri) { 20 } else { 500 };
+    let mut vm = Vm::empty(Limits {
+        steps: 100_000,
+        bytes: 64 << 20,
+        ..LIMITS
+    });
+    let mut module = closing_module();
+    module.scopes[0].many = true;
+    vm.load(1, check(module).unwrap());
+    let mut notes = Notes::default();
+    assert!(vm.open(APP, 0, 0, 0, &mut notes));
+    assert!(vm.open(2, APP, 1, 0, &mut notes));
+    let fill = vm.name("fill");
+    run_task(&mut vm, 10, fill, 2, vec![Value::Int(count)]);
+    vm.close(2);
+    assert!(!Interpreter::clean(&mut vm, 50, &notes));
+    assert_eq!(vm.heap.phase, crate::heap::Phase::Idle);
+}
+
+#[test]
 fn repeated_account_switches_reuse_memory_and_keep_app_records() {
     let (rounds, count) = if cfg!(miri) { (4, 40) } else { (20, 2_000) };
     let mut vm = Vm::empty(Limits {

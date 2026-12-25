@@ -180,6 +180,8 @@ pub struct Key {
 pub struct ScopeKind {
     pub parent: u16,
     pub key: Vec<u16>,
+    /// See `drip_code::Scope::many`.
+    pub many: bool,
     pub values: Vec<Slot>,
 }
 

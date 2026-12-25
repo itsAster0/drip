@@ -596,32 +596,18 @@ impl Interpreter for Vm {
     }
 
     fn close(&mut self, scope: u64) {
-        let mut had_refs = false;
-        let mut key = 0;
+        let mut held = false;
         if let Some(scope) = self.world.open_mut(scope) {
-            had_refs = scope
-                .values
-                .iter()
-                .any(|slot| slot.kind != Kind::Plain && slot.value != 0);
-            key = scope.key;
+            held = (scope.values.iter()).any(|slot| slot.kind != Kind::Plain && slot.value != 0);
+            let kind = scope.kind;
             scope.open = false;
             scope.values = Vec::new();
             scope.there = Vec::new();
+            // Those of rows come and go while a list scrolls. Cleanup would never end if each of them started it.
+            held &= !self.world.kinds[usize::from(kind)].many;
         }
-        let key_refs = key != 0
-            && self
-                .world
-                .keys
-                .iter()
-                .find(|it| it.number == key)
-                .is_some_and(|it| {
-                    it.parts
-                        .iter()
-                        .any(|slot| slot.kind != Kind::Plain && slot.value != 0)
-                });
-        let keys_before = self.world.keys.len();
         self.forget_keys();
-        if had_refs || (key_refs && self.world.keys.len() < keys_before) {
+        if held {
             self.heap.start_clean();
         }
     }

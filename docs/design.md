@@ -157,9 +157,10 @@ about one field to read:
 Marking takes most of the time, and then freeing texts. A table at a time is slower only for long chains of records, which
 have to be found one by one. The program is [examples/cleanup.rs](../crates/drip-vm/examples/cleanup.rs).
 
-- **Closing a scope starts cleanup at once**, in pieces, when the closed scope held a text, list, map or record (or dropped a
-  key with one). If a cleanup is already running, one more cycle begins right after it. A scope that held only plain numbers
-  starts none, and a record kept outside the scope stays alive as [live.md](live.md) allows.
+- **Closing a scope starts cleanup at once**, in pieces, when a state in it held a text, list, map or record. If a cleanup is already
+  running, one more cycle begins right after it. A scope that held only plain numbers starts none, and neither do those of
+  sources with inputs, because they come and go while a list scrolls. A record kept outside the scope stays alive as
+  [live.md](live.md) allows.
 
 20 open/close switches of a 10,000-record account (8 fields, 3 texts each; 15 alternating rounds on a cloud machine):
 

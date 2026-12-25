@@ -453,6 +453,7 @@ fn scope_kinds(names: &mut Names, world: &mut World, module: &Checked) -> Vec<u1
         if kind as usize == world.kinds.len() {
             world.kinds.push(ScopeKind {
                 parent,
+                many: scope.many,
                 ..ScopeKind::default()
             });
         }
