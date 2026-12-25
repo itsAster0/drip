@@ -232,8 +232,8 @@ real script is taken out again.
 - [x] [What moves without the engine](screen.md#what-moves-without-the-engine): tracks, moving and turning, places to rest, `pager`, a sheet that a finger pulls, and a drag that a script names
 - [x] [Zoom](screen.md#zoom), and the rest of what was missing in screen.md
 - [x] Late events for a node whose number was used again are dropped
-- [x] Flings on a real graphics chip: [3 of 1,112 frames were late](speed.md#the-first-phone) on a fast phone
-- [ ] The same on a cheap phone, and at 120 Hz
+- [x] Flings on a real graphics chip: [3 of 1,112 frames were late](speed.md#two-phones) on a fast phone, and 7 of 1,410 on one from 2020
+- [ ] The same on a phone with 2 or 3 GB of memory, and at 120 Hz
 - [x] [An edit shows on the emulator](live.md#an-edit-on-the-phone) with its state kept
 
 **Done when** the attendance screen works on the emulator with TalkBack, an edit shows in less than a second, and the
