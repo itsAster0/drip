@@ -660,13 +660,13 @@ fn many_types_come_to_an_end() {
         text += &format!("type A{n} {{ n: int }}\ntype B{n} {{ a: Box<A{n}>, b: Box<[A{n}]> }}\n");
     }
     text += "type Box<T> { inside: T }\nfn one<T>(of: T) -> int { 1 }\nfn main() -> int {\n  var all = 0\n";
-    for part in 0..15 {
+    for part in 0..75 {
         text += &format!("  all += part{part}()\n");
     }
     text += "  return all\n}\n";
-    for part in 0..15 {
+    for part in 0..75 {
         text += &format!("fn part{part}() -> int {{\n  var all = 0\n");
-        for n in part * 100..part * 100 + 100 {
+        for n in part * 20..part * 20 + 20 {
             text += &format!(
                 "  all += one(B{n} {{ a: Box {{ inside: A{n} {{ n: 1 }} }}, b: Box {{ inside: [] }} }})\n"
             );
