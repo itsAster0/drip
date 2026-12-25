@@ -345,6 +345,9 @@ class World(val runner: Runner, private val app: String?) {
         }
     }
 
+    /** Types on a real keyboard. The phone then knows that nobody uses a finger. */
+    fun keys(text: String) = runner.sendStringSync(text)
+
     /** A key of the phone or of a real keyboard. */
     fun key(code: Int) = runner.sendKeyDownUpSync(code)
 

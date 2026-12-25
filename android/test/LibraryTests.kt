@@ -367,7 +367,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         val at = main { IntArray(2).also(field()::getLocationInWindow) }
         tap(at[0] + 50, at[1] + 20)
         until("the focus") { field().hasFocus() }
-        type("ada")
+        keys("ada")
         until("hello") { "Hello, ada" in renderer.view.words() }
         fun list() = renderer.view.parts().filterIsInstance<ScrollPart>().single()
         main { list().scrollTo(0, 90_000) }
@@ -391,7 +391,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         // Rows that can be seen, also above the keyboard.
         val seen = before.filter { (_, top, bottom) -> bottom as Int > 600 && (top as Int) < 1200 }
         check(seen.size > 2 && after.containsAll(seen)) { "$before\n$after" }
-        type("!")
+        keys("!")
         until("hello") { "Hello, ada!" in renderer.view.words() }
         main { list().scrollTo(0, 0) }
         until("the first rows") { "Row 3" in list().words() }
