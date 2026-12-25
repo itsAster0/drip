@@ -101,7 +101,7 @@ What isn't `private` is in the file, such as the name in an answer. So a type th
 
 ## Where it is, and what it costs
 
-- In the folder of the app that is in no backup: `replay/now` and `replay/before`, at most 2 MB each. After that comes a last line `full`, and the rest of the start is
+- In the folder of the app that is in no backup: `no_backup/saved/replay/now` and `before` next to it, at most 2 MB each. After that comes a last line `full`, and the rest of the start is
   missing. Whoever wants to see more of it starts the app again.
 - Each line goes to the file at once, so it's there after a crash. It isn't forced onto the disk, because only the app crashes and not the phone.
 - **Off**, it costs a look at one file at the start and one comparison for each event and each changed value. **On**, it costs one short write for each event.
