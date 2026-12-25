@@ -10,6 +10,9 @@ use std::process::Command;
 
 struct Project(PathBuf);
 
+/// What every release says here, except in the tests about git.
+const NO_GIT: &str = "Nobody else's releases were looked for, because this folder isn't in git\n";
+
 const HTTP: &str = "pub effect Http(host: text) { get(url: text) -> text! }\n";
 const HTTP_ANDROID: &str = "use http\nanswer Http\n";
 const CAMERA: &str = "pub effect Camera { scan() -> text!  on code: text }\nanswer Camera\n";
@@ -73,9 +76,11 @@ impl Project {
 
     fn drip(&self, args: &[&str]) -> (bool, String) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_drip"));
+        // Drip's own repository is around these folders, and none of them is its business.
+        let command = command.env("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"));
         let out = command.args(args).current_dir(&self.0).output().unwrap();
         let text = [out.stdout, out.stderr].map(|it| String::from_utf8(it).unwrap());
-        (out.status.success(), text.concat())
+        (out.status.success(), text.concat().replace(NO_GIT, ""))
     }
 
     fn release(&self) -> String {
@@ -112,6 +117,13 @@ impl Project {
             }
         }
         files.sort();
+        files
+    }
+
+    /// Without what git keeps for itself.
+    fn files_but_git(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut files = self.files();
+        files.retain(|it| !it.0.starts_with(self.0.join(".git")));
         files
     }
 
@@ -2200,4 +2212,127 @@ fn releases_have_names_and_their_files_stay() {
     let (good, text) = project.rollback(&["--yes", "--to", "2.0"]);
     let why = format!("A module of release 2 isn't here: release/server/files/{module}\n");
     assert!(!good && text.contains(&why), "{text}");
+}
+
+/// git in a folder, with settings of its own.
+fn git(folder: &Path, args: &[&str]) -> String {
+    let mut command = Command::new("git");
+    for (name, value) in [
+        ("user.name", "Test"),
+        ("user.email", "test@example.com"),
+        ("init.defaultBranch", "main"),
+    ] {
+        command.args(["-c", &format!("{name}={value}")]);
+    }
+    let out = command
+        .args(args)
+        .current_dir(folder)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Both would make release 2, and phones would keep the first of them.
+#[test]
+fn two_developers_never_make_the_same_release() {
+    let ann = Project::new("others");
+    let said = |project: &Project, args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_drip"));
+        let command = command.env("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"));
+        let out = command.args(args).current_dir(&project.0).output().unwrap();
+        let text = String::from_utf8(out.stderr).unwrap();
+        (out.status.success(), text)
+    };
+    let release = ["release", "app.drip", "AndroidManifest.xml"];
+    let back = ["rollback", "app.drip", "AndroidManifest.xml", "--yes"];
+    assert_eq!(said(&ann, &release), (true, NO_GIT.into()));
+    ann.write(".gitignore", "/release/server\n/release/app\n");
+    git(&ann.0, &["init", "--quiet"]);
+    git(&ann.0, &["add", "."]);
+    git(&ann.0, &["commit", "--quiet", "-m", "One"]);
+    let alone =
+        "Nobody else's releases were looked for, because this branch has no upstream in git\n";
+    ann.write("app.drip", &SCRIPT.replace("\"/\"", "\"/2\""));
+    assert_eq!(said(&ann, &release), (true, alone.into()));
+    git(&ann.0, &["add", "."]);
+    git(&ann.0, &["commit", "--quiet", "-m", "Two"]);
+
+    // Ben has a copy, with the keys and files that aren't in git.
+    let server = ann.0.with_file_name("release-others.git");
+    let ben = Project(ann.0.with_file_name("release-others-ben"));
+    for old in [&server, &ben.0] {
+        let _ = std::fs::remove_dir_all(old);
+    }
+    let server = server.to_str().unwrap();
+    git(&ann.0, &["init", "--quiet", "--bare", server]);
+    git(&ann.0, &["remote", "add", "origin", server]);
+    git(&ann.0, &["push", "--quiet", "-u", "origin", "main"]);
+    let out = Command::new("cp")
+        .arg("-R")
+        .arg(&ann.0)
+        .arg(&ben.0)
+        .status();
+    assert!(out.unwrap().success());
+
+    // Nobody has anything new. Then Ann goes back, and Ben knows nothing of it.
+    assert_eq!(said(&ben, &release), (true, String::new()));
+    assert_eq!(said(&ann, &back), (true, String::new()));
+    git(&ann.0, &["add", "."]);
+    git(&ann.0, &["commit", "--quiet", "-m", "Back"]);
+    git(&ann.0, &["push", "--quiet"]);
+    ben.write("app.drip", &SCRIPT.replace("\"/\"", "\"/3\""));
+    let state = || {
+        (
+            git(&ben.0, &["status", "--porcelain=v1", "--branch"]),
+            git(&ben.0, &["rev-parse", "HEAD"]),
+            ben.files_but_git(),
+        )
+    };
+    let before = state().2;
+    for args in [
+        &release[..],
+        &back,
+        &["release", "app.drip", "AndroidManifest.xml", "--try"],
+    ] {
+        let why = "origin/main has release 3, which isn't here\n  Fix: get it first (`git pull`)\n";
+        assert_eq!(said(&ben, args), (false, why.into()));
+    }
+    let after = state();
+    assert!(after.2 == before, "it wrote something");
+    assert!(
+        after
+            .0
+            .starts_with("## main...origin/main [behind 1]\n M app.drip\n"),
+        "{}",
+        after.0
+    );
+
+    // Without a connection he goes on, and hears of it. Then there are two of them.
+    git(&ben.0, &["config", "remote.origin.url", "/nowhere"]);
+    let far = "Nobody else's releases were looked for, because git can't reach origin/main\n";
+    assert_eq!(said(&ben, &release), (true, far.into()));
+    git(&ben.0, &["config", "remote.origin.url", server]);
+    ben.write("app.drip", &SCRIPT.replace("\"/\"", "\"/4\""));
+    let (good, why) = said(&ben, &release);
+    assert!(
+        !good
+            && why.starts_with(
+                "origin/main has another release 3 than this folder, so two people made it\n"
+            ),
+        "{why}"
+    );
+    // As the message says.
+    git(&ben.0, &["checkout", "--quiet", "app.drip"]);
+    for file in ben.files_but_git() {
+        if file.0.to_str().unwrap().contains("release/sent/3") {
+            std::fs::remove_file(file.0).unwrap();
+        }
+    }
+    git(&ben.0, &["pull", "--quiet", "--ff-only"]);
+    ben.write("app.drip", &SCRIPT.replace("\"/\"", "\"/4\""));
+    assert_eq!(said(&ben, &release), (true, String::new()));
+    assert_eq!(ben.read("release/sent/4.about"), b"version 1.3\n");
 }

@@ -1,6 +1,7 @@
 //! `drip rollback`: a new release with the code of an older one. drip-release decides what goes to whom, and what that does to saved
 //! values. This names the releases, asks and keeps the files: "Going back" in `docs/release.md`.
 
+use crate::others;
 use crate::release::{
     Asked, Kept, Result, asked, folder_of, has_languages, no_key, now, one, read, say,
 };
@@ -31,6 +32,7 @@ fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let texts = languages(project);
     has_languages(&asked.about, texts.iter().map(String::as_str))?;
+    others::look(project)?;
     let kept = Kept::read(&project.join("release"))?;
     let history = &kept.history;
     let to = history.find(asked.to.as_deref().unwrap_or("@-1"));

@@ -12,6 +12,7 @@ mod lsp;
 mod maker;
 mod native;
 mod needs;
+mod others;
 mod release;
 mod replay;
 mod rollback;
@@ -49,6 +50,7 @@ drip expand <file> [function]              What was made for the types of an app
                                            or the `outing` of `use form.of(Outing) as outing`
 drip release <app.drip> <manifest> [--try] [--weight usual|important|urgent] [--note <text>] [--note-in <lang> <text>]
                                            Makes an update for each app build in use, or says why the store is needed.
+                                           Stops when git has a release of somebody else that isn't here yet.
                                            With --try it says the same, needs no key and writes nothing.
                                            After a change of the first key, the file of the second one follows
 drip rollback <app.drip> <manifest> [--to <release>] [--yes] [--try] [--weight ..] [--note ..] [--note-in ..]

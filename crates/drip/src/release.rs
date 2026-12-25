@@ -7,6 +7,7 @@ use crate::lists::{
 };
 use crate::native;
 use crate::needs::{self, Needs, parts_of};
+use crate::others;
 use crate::run::{checked, main_of};
 use crate::targets;
 use drip_code::{Checked, Of, Type, check, decode, encode};
@@ -167,6 +168,7 @@ fn make(
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let scripts = Scripts::new(app, &typed, &manifest)?;
     let project = folder_of(file);
+    others::look(project)?;
     let kept = Kept::read(&project.join("release"))?;
 
     let keys = Keys::new(project);
