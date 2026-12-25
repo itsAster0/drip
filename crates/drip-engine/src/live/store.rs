@@ -126,8 +126,8 @@ pub struct Store {
     /// The events that set something in the answer of a source, each with the start of its key. Those that are over leave at `write`.
     unsure: BTreeSet<(Vec<u8>, u64)>,
     pub(super) changes: Changes,
-    /// The files have something private that isn't sealed, from a release where it wasn't private yet.
-    unsealed: bool,
+    /// The starts of keys whose values another release kept elsewhere, or not sealed though they are private now. With the place.
+    moved: BTreeMap<Vec<u8>, (Option<Place>, bool)>,
     /// The keys that were forgotten since the last write start with these.
     forgotten: Vec<Vec<u8>>,
     too_deep: bool,
@@ -174,7 +174,7 @@ impl Store {
             begun: Vec::new(),
             unsure: BTreeSet::new(),
             changes: Changes::new(),
-            unsealed: false,
+            moved: BTreeMap::new(),
             forgotten: Vec::new(),
             too_deep: false,
             room: Room::default(),
@@ -238,6 +238,9 @@ impl Store {
                 place,
             };
             self.states.insert(state.first, Rc::new(known));
+        }
+        if self.states.values().any(|known| known.private) {
+            self.room.look_for_plain();
         }
     }
 
@@ -374,16 +377,9 @@ impl Store {
 
     /// For the key of a value under a name from before: that of the same value now. Nothing when no `was` has that name.
     pub(super) fn now(&self, old: &Parts) -> Option<Vec<u8>> {
-        let is = |old: &[u8], now: &[u8], was: &[Bytes]| {
-            old == value_of(now) || was.iter().any(|it| old == value_of(it))
-        };
         let known = self.states.values().find(|known| {
-            let around = self.around(known.state.kind);
-            let mut scopes = around.iter().zip(old.scopes.iter().rev());
             let mut names = known.was.iter().map(|(name, _)| name).chain([&known.name]);
-            names.any(|name| value_of(old.name) == value_of(name))
-                && around.len() == old.scopes.len()
-                && scopes.all(|(kind, scope)| is(scope.name, &kind.name, &kind.was))
+            names.any(|name| value_of(old.name) == value_of(name)) && self.fits(known, old)
         })?;
         let mut path = vec![];
         let around = self.around(known.state.kind);
@@ -393,6 +389,47 @@ impl Store {
             path.extend(scope.key);
         }
         Some(key_of(&path, value_of(&known.name)))
+    }
+
+    /// The scopes around a key are those of this state, also under names from before.
+    fn fits(&self, known: &Known, key: &Parts) -> bool {
+        let around = self.around(known.state.kind);
+        let is = |kind: &Kind, name: &[u8]| {
+            *kind.name == *name || kind.was.iter().any(|it| **it == *name)
+        };
+        let mut scopes = around.iter().zip(key.scopes.iter().rev());
+        around.len() == key.scopes.len() && scopes.all(|(kind, scope)| is(kind, scope.name))
+    }
+
+    /// Whether the value with this key is private now, also under a name from before.
+    pub(super) fn hides(&self, key: &Parts) -> bool {
+        let is = |known: &Known| {
+            let mut names = known.was.iter().map(|(name, _)| name).chain([&known.name]);
+            names.any(|name| **name == *key.name) && self.fits(known, key)
+        };
+        let mut all = self.states.values().filter(|known| known.private);
+        all.any(|known| is(known))
+    }
+
+    /// Adds all that starts with this and is elsewhere or not sealed, as the bytes it has.
+    pub(super) fn as_it_is(
+        &self,
+        start: &[u8],
+        place: Option<Place>,
+        private: bool,
+        changes: &mut Changes,
+    ) {
+        for (key, bytes) in self.saved.under(start) {
+            let was = self.saved.find(key).map_or(Place::Files, |it| it.1);
+            let value = saved::Value {
+                bytes: bytes.clone(),
+                place: place.unwrap_or(was),
+                private: private || self.saved.is_private(key),
+            };
+            if value.place != was || value.private != self.saved.is_private(key) {
+                changes.insert(key.clone(), Some(value));
+            }
+        }
     }
 
     /// Whether there is any plain `saved` in the cache.
@@ -599,21 +636,16 @@ impl Store {
                 open.set = true;
             }
             // Another release may have written it another way, or to another place. The bytes stay the same, so that it can still read them.
-            for (key, bytes) in self.saved.under(&found) {
-                let unsealed = open.known.private && !self.saved.is_private(key);
+            // Under an older name it stays where it is, because only a release that has that name reads it there.
+            let to = (found == open.key).then_some(open.place);
+            for (key, _) in self.saved.under(&found) {
                 let was = self.saved.find(key).map_or(open.place, |it| it.1);
-                // Under an older name it stays where it is, because only a release that has that name reads it there.
-                let place = if found == open.key { open.place } else { was };
-                if was == Place::Cache && place != Place::Cache {
+                let moves = to.is_some_and(|to| to != was);
+                if moves && was == Place::Cache {
                     self.changes.insert(time_of_use(&open.key), None);
                 }
-                if unsealed || was != place {
-                    let value = saved::Value {
-                        place,
-                        ..open.value(bytes.clone())
-                    };
-                    self.changes.entry(key.clone()).or_insert(Some(value));
-                    self.unsealed |= unsealed;
+                if moves || open.known.private && !self.saved.is_private(key) {
+                    self.moved.insert(found.clone(), (to, open.known.private));
                 }
             }
             self.open.insert((scope, first), open);
@@ -795,6 +827,15 @@ impl Store {
         }
     }
 
+    /// What another release kept elsewhere or not sealed is written by itself. So it's done whatever happens to the event.
+    fn move_all(&mut self) {
+        let mut changes = Changes::new();
+        for (start, (place, private)) in std::mem::take(&mut self.moved) {
+            self.as_it_is(&start, place, private, &mut changes);
+        }
+        self.saved.move_as_it_is(changes);
+    }
+
     /// Everything since the last time is saved together, or nothing but what was forgotten. `shown` gives the [`answer`](Self::answer)s
     /// on a screen, and `waits` says whether an event isn't over. `now` is as in `Live::tick`.
     pub fn write(
@@ -813,6 +854,7 @@ impl Store {
         }
         self.touched.clear();
         self.note_unsure(waits);
+        self.move_all();
         let forgotten = std::mem::take(&mut self.forgotten);
         let mut changes = std::mem::take(&mut self.changes);
         if self.saved.over(&changes) > 0 {
@@ -820,13 +862,12 @@ impl Store {
             self.fit(&mut changes, &shown);
         }
         // New files, so that the old value doesn't stay in them.
-        let anew = std::mem::take(&mut self.unsealed) || !forgotten.is_empty();
         let result = if std::mem::take(&mut self.too_deep) {
             Err(saved::Error::TooDeep)
         } else if changes.is_empty() && forgotten.is_empty() {
             Ok(())
         } else {
-            self.saved.write(changes, anew)
+            self.saved.write(changes, !forgotten.is_empty())
         };
         if result.is_err() && !forgotten.is_empty() {
             let mut changes = Changes::new();

@@ -749,7 +749,7 @@ impl<I: Interpreter> Live<I> {
         let Some(store) = &mut self.store else {
             return more;
         };
-        more || store.drop_gone() || store.make_room(&self.sources)
+        more || store.seal_all() || store.drop_gone() || store.make_room(&self.sources)
     }
 
     /// What `Releases::gone` gives leaves the phone, bit by bit in [`clean`](Self::clean).

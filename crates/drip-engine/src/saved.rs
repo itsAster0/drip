@@ -371,6 +371,21 @@ impl Saved {
         Ok(())
     }
 
+    /// Writes values again that are there already, sealed or to another place. No limit is in the way, because they bring nothing new. When
+    /// one gets sealed, new files are written, so that it doesn't stay readable in the old ones.
+    pub(crate) fn move_as_it_is(&mut self, changes: Changes) {
+        let mut all = changes.iter();
+        let forget =
+            all.any(|(key, it)| it.as_ref().is_some_and(|it| it.private) && !self.is_private(key));
+        if !changes.is_empty() {
+            self.give(Batch {
+                changes,
+                forget,
+                ..Batch::default()
+            });
+        }
+    }
+
     /// Removes every value in the cache. It frees space first and needs none for that, so it also works when the phone is full.
     pub fn clear_cache(&mut self) {
         let changes = self.values.without_cache();

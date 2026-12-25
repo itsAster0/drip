@@ -32,6 +32,8 @@ pub struct Room {
     searched_at: Option<usize>,
     /// Names of `saved` values to remove, and the last key that was looked at.
     gone: Option<(BTreeSet<String>, Vec<u8>)>,
+    /// The last key that was looked at for a value that is private now and isn't sealed.
+    plain: Option<Vec<u8>>,
     /// The scope and state of each plain `saved` in the cache that a screen shows, in order.
     shown: Vec<(u64, u32)>,
 }
@@ -200,6 +202,13 @@ fn used(saved: &Saved, answer: &[u8]) -> i64 {
     updated.max(saved.get(&used).and_then(time)).unwrap_or(0)
 }
 
+impl Room {
+    /// From now on `seal_all` goes through the files.
+    pub fn look_for_plain(&mut self) {
+        self.plain = Some(vec![]);
+    }
+}
+
 impl Store {
     /// A screen shows this answer now, or did until now.
     pub fn uses(&mut self, answer: &[u8], now: i64) {
@@ -287,6 +296,36 @@ impl Store {
         }
         // It only removes, so no limit is in the way.
         self.saved.write(changes, false).is_ok() && more
+    }
+
+    /// Seals what is private in this release and wasn't in the one that wrote it. A scope does that when it opens, but one that is closed can
+    /// stay so for ever, such as an account that the user has left. Nor does it look at each name from before. Does a bit of it, and says
+    /// whether there is more to do.
+    pub fn seal_all(&mut self) -> bool {
+        let Some(mut after) = self.room.plain.take() else {
+            return false;
+        };
+        let mut changes = Changes::new();
+        for _ in 0..STEP {
+            let Some(key) = self.saved.next(&after) else {
+                break;
+            };
+            let Some(parts) = parts_of(key) else {
+                after = key.to_vec();
+                continue;
+            };
+            let start = &key[..parts.end];
+            if self.hides(&parts) {
+                self.as_it_is(start, None, true, &mut changes);
+            }
+            after = end_of(start);
+        }
+        let more = self.saved.next(&after).is_some();
+        if more {
+            self.room.plain = Some(after);
+        }
+        self.saved.move_as_it_is(changes);
+        more
     }
 
     /// Does a bit of the work once the limit is near: looks at some answers, or removes the one that wasn't used for longest. Says whether

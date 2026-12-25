@@ -196,6 +196,7 @@ for tests. In memory the values are as they are.
 | Not now: it's tried again after 20, 80 and 200 ms, for the whole start together | The first screen waits for it, and most bad moments are over by then |
 | Still not now: the app starts with the first value of everything private, and the sealed bytes stay in the files until the app sets that `saved` or forgets it | The next start has them again. Half of a list would look like all of it, so no private value is opened then |
 | When a release makes a value private, the next start seals what is there, as it is, and writes the files anew | The old text doesn't stay in the file, and an older release can still read it |
+| It's a write of its own, before what an event brings. A scope seals its values when it opens, and `Live::clean` the rest: those of accounts that nobody opens, and those under a name from before | An event that is refused, such as one that is too large, doesn't leave a password readable. An account that the user has left may never open again |
 
 `open` runs once for each sealed entry when the app starts, so a long list doesn't belong in a private `saved`. The names of
 scopes, their keys and the length of a value can still be read. That is why a scope with a private key can't have a `saved` (E077).
