@@ -47,7 +47,7 @@ each begins with a design.
 | 8 | `undo` for single changes: `+=` and `-=` note what they added, not only the old value | A test with two quick likes of which the first fails: 11 and not 12, in any order of the answers |
 | 9 | Records that are values | The compiler alone: `==` by what is inside, and no field that can be set. Then a measurement: does a list that holds them directly save memory or time? |
 | 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | What always has to be true in an app, as a test says it. Settings: how many runs, what may go wrong, the number that brings a run back |
-| 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | What `drip test` says about cut-off parts already. Settings: phones, sizes of letters, languages, which checks. A plugin can bring a check of its own |
+| 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | [They're there](checks.md), without "what moved since the last time" |
 
 ### Compiled modules
 
