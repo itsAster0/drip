@@ -459,6 +459,14 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The same for one in a screen or a view.
+    fn can_be_saved_here(&mut self, name: &str, ty: &Type, span: Span) {
+        match self.ctx.owner {
+            Some(owner) => self.can_be_saved_there(owner, name, ty, span),
+            None => self.can_be_saved(name, ty, span),
+        }
+    }
+
     fn can_be_saved(&mut self, name: &str, ty: &Type, span: Span) {
         if let Some(part) = self.unsaved_part(ty) {
             self.error(
@@ -1189,7 +1197,7 @@ impl<'a> Checker<'a> {
                 let ty = self.can_be_kept(ty, it.value.span);
                 if it.saved.is_some() {
                     let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
-                    self.can_be_saved(name, &ty, span);
+                    self.can_be_saved_here(name, &ty, span);
                 }
                 let local = self.place(&it.name, ty.clone(), LocalKind::State);
                 if let (Some(place), Some(owner)) = (it.saved, self.ctx.owner) {
@@ -1261,7 +1269,7 @@ impl<'a> Checker<'a> {
         };
         if it.saved {
             let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
-            self.can_be_saved(name, &ty, span);
+            self.can_be_saved_here(name, &ty, span);
         }
         let ty = Type::named(self.known.source, &[ty]);
         let local = self.place(&it.name, ty, LocalKind::Source);
@@ -1758,7 +1766,7 @@ impl<'a> Checker<'a> {
         };
         let types = match inner {
             Type::List(item) => [hide(item), Type::Int],
-            Type::Map(key, value) => [(**key).clone(), hide(value)],
+            Type::Map(key, value) => [hide(key), hide(value)],
             ty if ty.is_wrong() => [Type::Wrong, Type::Wrong],
             _ => {
                 let (source, shown) = (self.source(over.span), self.show(&ty));
@@ -1904,7 +1912,12 @@ impl<'a> Checker<'a> {
                 }
                 return right;
             }
-            (Type::Duration, r) if number(r) && !adds => return right,
+            (Type::Duration, r) if number(r) && !adds => {
+                if right.ty.open().1 && !left.open().1 {
+                    return self.fit(right, r, Role::Set(shown));
+                }
+                return right;
+            }
             _ => {}
         }
         let source = self.source(right.span).to_string();

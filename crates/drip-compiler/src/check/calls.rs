@@ -990,7 +990,8 @@ impl<'a> Checker<'a> {
             // What comes out of a private list is private as well.
             Type::List(item) if private && !join => Type::list(Type::private((**item).clone())),
             Type::Map(key, item) if private => {
-                Type::Map(key.clone(), Rc::new(Type::private((**item).clone())))
+                let [key, item] = [key, item].map(|it| Rc::new(Type::private((**it).clone())));
+                Type::Map(key, item)
             }
             inner => inner.clone(),
         };

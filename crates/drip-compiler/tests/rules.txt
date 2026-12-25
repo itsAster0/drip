@@ -3377,6 +3377,44 @@ app:2:34: E090: `"{Token(secret)}"` is private, but the input `message` of `log`
   2 | fn f(secret: private text) { log("{Token(secret)}") }
     |                                  ^^^^^^^^^^^^^^^^^
   Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: a `saved` in a view isn't kept by a private key of a scope either
+--- good
+scope Account(key token: private text) { state name = "" }
+screen Home() in Account {
+  state note = ""
+  text(note)
+}
+--- bad
+scope Account(key token: private text) { state name = "" }
+screen Home() in Account {
+  saved note = ""
+  text(note)
+}
+--- says
+app:3:9: E077: `note` can't be saved, because the key of `Account` is private
+  3 |   saved note = ""
+    |         ^^^^
+  Fix: the key says in the file which value it is, so it can't be sealed. Use `state`, or a key that isn't private
+=== Private: a `saved source` in a view isn't either
+--- good
+scope Account(key token: private text) { state name = "" }
+fn fetch() -> [text]! { [] }
+screen Home() in Account {
+  source all: [text] = fetch()
+  text("{all.value.len}")
+}
+--- bad
+scope Account(key token: private text) { state name = "" }
+fn fetch() -> [text]! { [] }
+screen Home() in Account {
+  saved source all: [text] = fetch()
+  text("{all.value.len}")
+}
+--- says
+app:4:21: E077: `all` can't be saved, because the key of `Account` is private
+  4 |   saved source all: [text] = fetch()
+    |                     ^^^^^^
+  Fix: the key says in the file which value it is, so it can't be sealed. Use `state`, or a key that isn't private
 === Tests: `answer` is for functions that may pause
 --- good
 use bus

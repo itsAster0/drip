@@ -1646,7 +1646,7 @@ impl<'a> Checker<'a> {
                 self.join(values, Role::Item)
             }
         };
-        let private = values.iter().any(|value| value.ty.open().1);
+        let private = makes_private(&values, wanted.as_ref());
         let item = match wanted {
             Some(of) => of,
             None => values
@@ -1732,7 +1732,7 @@ impl<'a> Checker<'a> {
             Some((key, value)) => items
                 .iter()
                 .map(|(k, v)| {
-                    let key = self.value(k, key, Role::Key);
+                    let key = self.inside_value(k, key, Role::Key);
                     let role = Role::Other("the values of this map are");
                     (key, self.inside_value(v, value, role))
                 })
@@ -1746,7 +1746,8 @@ impl<'a> Checker<'a> {
                 (self.join(keys, Role::Key), self.join(values, role))
             }
         };
-        let private = values.iter().any(|value| value.ty.open().1);
+        let (of_keys, of_values) = wanted.as_ref().map(|(k, v)| (k, v)).unzip();
+        let private = makes_private(&keys, of_keys) || makes_private(&values, of_values);
         let first = |all: &[Expr]| {
             all.iter()
                 .find(|value| !value.ty.is_wrong())
@@ -2066,4 +2067,10 @@ pub(crate) fn snake(name: &str) -> String {
         out.push(c.to_ascii_lowercase());
     }
     out
+}
+
+/// Whether something private in a list or a map makes the whole of it private. It doesn't where the type that is wanted says it for each one,
+/// as in `[private text]`.
+fn makes_private(values: &[Expr], wanted: Option<&Type>) -> bool {
+    !wanted.is_some_and(|ty| ty.open().1) && values.iter().any(|value| value.ty.open().1)
 }
