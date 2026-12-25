@@ -1,12 +1,18 @@
 //! The release server: keeps every release of every app, and gives phones what their channel has. `docs/server.md` says what it does, why,
 //! and who can do what. The signing keys never come here.
 
+mod bucket;
 pub mod curl;
 mod http;
 mod keeper;
 mod settings;
 mod state;
 mod store;
+#[cfg(test)]
+extern crate self as drip_server;
+#[cfg(test)]
+#[path = "../tests/s3/mod.rs"]
+mod s3;
 #[cfg(test)]
 mod tests;
 
@@ -23,7 +29,8 @@ use drip_release::{MAX_SLIP, permission, signed_by, when};
 use http::{Answer, Connection, Head};
 use keeper::Done;
 
-pub use keeper::{Check, Keeper, PLAN, Part, Trouble};
+pub use bucket::Bucket;
+pub use keeper::{Check, Keeper, OPEN, PLAN, Part, Trouble};
 pub use settings::{Log, Logins, Settings, new, random};
 pub use state::{
     Book, Change, Channel, Entry, Going, Landed, MAIN, Shares, State, Step, hex, is_app,
@@ -79,16 +86,28 @@ struct Server {
     checks: Gate,
 }
 
-/// Lets only so many in at once. Anybody can send a wrong signature, and each check takes a process of `openssl`.
+/// Lets only so many in at once: anybody can send a wrong signature, and each check takes a process of `openssl`.
 struct Gate {
     free: Mutex<usize>,
     more: Condvar,
+    /// How long somebody waits for a place.
+    patience: Duration,
 }
 
 impl Gate {
+    fn new(free: usize, patience: Duration) -> Self {
+        Gate {
+            free: Mutex::new(free),
+            more: Condvar::new(),
+            patience,
+        }
+    }
+
     fn enter(&self) -> Option<Inside<'_>> {
         let free = self.free.lock().unwrap_or_else(|it| it.into_inner());
-        let left = self.more.wait_timeout_while(free, QUEUE, |free| *free == 0);
+        let left = self
+            .more
+            .wait_timeout_while(free, self.patience, |free| *free == 0);
         let (mut free, waited) = left.unwrap_or_else(|it| it.into_inner());
         if waited.timed_out() {
             return None;
@@ -115,10 +134,7 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
     let listener = listener.map_err(|error| format!("{}: {error}", settings.listen))?;
     let address = listener.local_addr().map_err(|error| error.to_string())?;
     let ends = Arc::new(AtomicBool::new(false));
-    let checks = Gate {
-        free: Mutex::new(settings.checks),
-        more: Condvar::new(),
-    };
+    let checks = Gate::new(settings.checks, QUEUE);
     let server = Arc::new(Server {
         keeper,
         logins,
@@ -162,6 +178,9 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
     })
 }
 
+/// What everybody may hear when the bucket is away.
+const BUCKET: &str = "The server can't reach its bucket, so nothing can be changed now. Phones that read from the bucket or a cache go on. Try again in a minute";
+
 /// Why a request ends without what it wanted: the status, and a word for a person.
 struct Stop(u16, String);
 
@@ -172,6 +191,10 @@ impl From<Trouble> for Stop {
             Trouble::Signature => 401,
             Trouble::Refused(_) => 422,
             Trouble::Changed(_) => 409,
+            // Most of what it does is done again by itself, and the program says every minute why it can't.
+            Trouble::Disk(error) if error.kind() == bucket::AWAY => {
+                return Stop(503, BUCKET.into());
+            }
             Trouble::Damaged(_) | Trouble::Disk(_) => 500,
         };
         // What a disk says can have the path of a folder in it.
@@ -481,12 +504,17 @@ pub fn clock() -> u64 {
 
 /// The server of a folder, as `drip-server run` starts it.
 pub fn open(settings: &Settings) -> Result<Keeper, String> {
-    let folder = Folder::new(&settings.store);
-    let folder =
-        folder.map_err(|error: io::Error| format!("{}: {error}", settings.store.display()))?;
+    let store: Box<dyn Store> = if let Some(address) = &settings.bucket {
+        Box::new(Bucket::new(address, settings)?)
+    } else {
+        let folder = Folder::new(&settings.store);
+        let at = |error: io::Error| format!("{}: {error}", settings.store.display());
+        Box::new(folder.map_err(at)?)
+    };
     Ok(Keeper {
-        store: Box::new(folder),
+        store,
         now: Box::new(clock),
+        seen: Mutex::default(),
         verify: Arc::new(drip_release::verify),
         tell: match settings.log {
             Log::Off => Box::new(|_| {}),

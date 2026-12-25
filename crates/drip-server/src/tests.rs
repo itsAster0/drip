@@ -1,5 +1,7 @@
 //! Releases with signatures by `openssl`, two servers on one store, stops at every step, and requests over a real connection.
 
+mod bucket;
+
 use super::*;
 use crate::keeper::Keeper;
 use crate::state::{Change, Shares};
@@ -160,6 +162,7 @@ fn keeper(folder: &Path) -> Keeper {
     Keeper {
         store: Box::new(Folder::new(folder).unwrap()),
         now: Box::new(|| NOW),
+        seen: Mutex::default(),
         verify: quick(),
         tell: Box::new(|_| {}),
     }
@@ -1334,10 +1337,7 @@ fn a_request_has_limits() {
 /// Whoever can't be checked hears that, and not that something is wrong with them.
 #[test]
 fn only_so_many_signatures_are_checked_at_once() {
-    let gate = Gate {
-        free: Mutex::new(2),
-        more: Condvar::new(),
-    };
+    let gate = Gate::new(2, QUEUE);
     let first = gate.enter().unwrap();
     let second = gate.enter().unwrap();
     thread::scope(|scope| {

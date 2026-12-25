@@ -1,14 +1,14 @@
-//! Takes releases and changes, and gives phones what follows from them. It keeps nothing in memory between two requests, so it can stop at
-//! any moment, and several can use the same store.
+//! Takes releases and changes, and gives phones what follows from them. What it remembers between two requests is only a copy that the log
+//! proves each time, so it can stop at any moment, and several can use the same store.
 //!
 //! The order is always the same: first the parts of a release, then the change in the log, which is the one step that counts, then `state`,
 //! then what phones ask for. Whatever is missing after a stop is made again from the log.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use drip_engine::release::{Key, MAX_FILE, Name, Verify, file_path, sha256};
 use drip_release::{Refused, take};
@@ -18,8 +18,14 @@ use crate::store::Store;
 
 /// How often somebody else may be faster before this gives up.
 const TRIES: usize = 50;
+/// When anybody could read who made which release.
+pub const OPEN: &str = "Warning: everybody can read `apps/` in the bucket, with the history of each app\n  Fix: only `files/` and the folder of each app are for everybody";
 /// Who does the steps of a plan.
 pub const PLAN: &str = "the plan";
+/// So many modules are read at once, and are in memory together.
+const AT_ONCE: usize = 64;
+/// The same for lists and changes, which are small.
+const SMALL: usize = 500;
 /// An app that came with a higher turn than this would have a list for each of them.
 const MAX_TURN: u32 = 1000;
 
@@ -74,7 +80,7 @@ impl Part {
         }
     }
 
-    fn path(self, app: &str) -> String {
+    pub(crate) fn path(self, app: &str) -> String {
         match self {
             Part::File(name) => file_path(name),
             Part::Paper(name) => format!("apps/{app}/papers/{name}"),
@@ -100,6 +106,14 @@ pub struct Keeper {
     pub verify: Arc<Check>,
     /// Tells whoever runs the server. Never a secret.
     pub tell: Box<dyn Fn(&str) + Send + Sync>,
+    /// The last book of each app, only so that `state` isn't read each time. The log says each time whether it still counts.
+    pub seen: Mutex<BTreeMap<String, Seen>>,
+}
+
+pub struct Seen {
+    book: Book,
+    /// `state` was right when it had this many changes.
+    state: u64,
 }
 
 fn state_path(app: &str) -> String {
@@ -116,34 +130,65 @@ impl Keeper {
         Ok(names.into_iter().filter(|it| is_app(it)).collect())
     }
 
-    fn text(&self, path: &str) -> Result<Option<String>> {
-        let bytes = self.store.read(path)?;
-        Ok(bytes.map(|it| String::from_utf8_lossy(&it).into_owned()))
-    }
-
     /// Every change of an app so far. When `state` and the log don't agree, it first mends the one that is wrong.
     pub fn book(&self, app: &str) -> Result<Book> {
         if !is_app(app) {
             return Err(Trouble::Missing(format!("`{app}` isn't the id of an app")));
         }
+        // On its own line, so that nobody waits for it from here on.
+        let seen = self.seen().get(app).map(|it| it.book.clone());
+        if let Some(book) = seen
+            && let Some(book) = self.go_on(book)?
+        {
+            return Ok(book);
+        }
         let state = self.store.read(&state_path(app))?;
         let kept = state.as_deref().and_then(Book::read);
         let kept = kept.filter(|it| it.state.app == app);
-        let mut fits = false;
-        if let Some(book) = &kept {
-            // The last change has the SHA-256 of all before it, so this one file proves the rest.
-            let last = self.store.read(&log_path(app, book.count()))?;
-            fits = last.is_some_and(|it| sha256(&it) == book.last());
+        if let Some(book) = &kept
+            && let Some(book) = self.go_on(book.clone())?
+        {
+            return Ok(book);
         }
-        let mut book = match kept {
-            Some(book) if fits => book,
-            kept => self.mend(app, state.as_deref(), kept)?,
-        };
-        while let Some(text) = self.text(&log_path(app, book.count() + 1))? {
-            let path = log_path(app, book.count() + 1);
-            book.add(&text).ok_or_else(|| damaged(&path))?;
+        let book = self.mend(app, state.as_deref(), kept)?;
+        let gone = || damaged(&state_path(app));
+        self.go_on(book)?.ok_or_else(gone)
+    }
+
+    fn seen(&self) -> MutexGuard<'_, BTreeMap<String, Seen>> {
+        self.seen.lock().unwrap_or_else(|it| it.into_inner())
+    }
+
+    /// Adds what came later. `None` when the log is another one.
+    fn go_on(&self, mut book: Book) -> Result<Option<Book>> {
+        let app = book.state.app.clone();
+        let path = |number| log_path(&app, number);
+        let paths = [path(book.count()), path(book.count() + 1)];
+        let mut read = self.store.read_all(&paths)?;
+        let mut next = read.pop().flatten();
+        // The last change has the SHA-256 of all before it, so this one file proves the rest.
+        let last = read.pop().flatten();
+        if last.is_none_or(|it| sha256(&it) != book.last()) {
+            return Ok(None);
         }
-        Ok(book)
+        while let Some(text) = next {
+            let at = path(book.count() + 1);
+            let text = String::from_utf8_lossy(&text);
+            book.add(&text).ok_or_else(|| damaged(&at))?;
+            next = self.store.read(&path(book.count() + 1))?;
+        }
+        let mut seen = self.seen();
+        let state = seen.get(&app).map_or(0, |it| it.state);
+        let now = book.clone();
+        seen.insert(app, Seen { book: now, state });
+        Ok(Some(book))
+    }
+
+    /// `state` has all of these changes now.
+    fn state_is_right(&self, book: &Book) {
+        if let Some(seen) = self.seen().get_mut(&book.state.app) {
+            seen.state = book.count();
+        }
     }
 
     /// Either of the two can be made from the other. What was wrong goes to `damaged`, because a person may still need it.
@@ -154,16 +199,23 @@ impl Keeper {
         if last == 0 && state.is_none() {
             return Err(Trouble::Missing(format!("There is no app {app} here")));
         }
+        let paths: Vec<String> = (1..=last).map(|it| log_path(app, it)).collect();
+        let mut texts = vec![];
+        for some in paths.chunks(SMALL) {
+            let all = self.store.read_all(some)?.into_iter();
+            texts.extend(
+                all.map(|it| String::from_utf8_lossy(&it.unwrap_or_default()).into_owned()),
+            );
+        }
         let mut log: Option<Book> = None;
         let mut bad = None;
-        for number in 1..=last {
-            let text = self.text(&log_path(app, number))?.unwrap_or_default();
+        for (number, text) in (1..).zip(&texts) {
             let good = match &mut log {
                 None => {
-                    log = Book::new(&text).filter(|it| it.state.app == app);
+                    log = Book::new(text).filter(|it| it.state.app == app);
                     log.is_some()
                 }
-                Some(book) => book.add(&text).is_some(),
+                Some(book) => book.add(text).is_some(),
             };
             if !good {
                 bad = Some(number);
@@ -179,14 +231,10 @@ impl Keeper {
             _ => return Err(damaged(&log_path(app, bad.unwrap_or(1)))),
         };
         while book.count() < last {
-            let path = log_path(app, book.count() + 1);
-            let text = self.text(&path)?.unwrap_or_default();
-            book.add(&text).ok_or_else(|| damaged(&path))?;
+            let at = book.count() as usize;
+            book.add(&texts[at]).ok_or_else(|| damaged(&paths[at]))?;
         }
-        for (at, text) in book.texts().iter().enumerate() {
-            let path = log_path(app, at as u64 + 1);
-            self.right(&path, text.as_bytes())?;
-        }
+        self.right_log(&book)?;
         let path = state_path(app);
         if state.is_some() {
             self.right(&path, &book.bytes())?;
@@ -194,6 +242,21 @@ impl Keeper {
             self.store.replace(&path, &book.bytes())?;
         }
         Ok(book)
+    }
+
+    /// Reads all of the log, and mends what isn't as it was.
+    fn right_log(&self, book: &Book) -> Result<()> {
+        let path = |at: u64| log_path(&book.state.app, at);
+        let texts: Vec<(String, &String)> = (1..).map(path).zip(book.texts()).collect();
+        for some in texts.chunks(SMALL) {
+            let paths: Vec<String> = some.iter().map(|it| it.0.clone()).collect();
+            for ((path, text), is) in some.iter().zip(self.store.read_all(&paths)?) {
+                if is.as_deref() != Some(text.as_bytes()) {
+                    self.right(path, text.as_bytes())?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Makes a file what it has to be, and keeps what was there.
@@ -249,6 +312,9 @@ impl Keeper {
     fn done(&self, book: Book) -> Done {
         let app = &book.state.app;
         let state = self.store.replace(&state_path(app), &book.bytes());
+        if state.is_ok() {
+            self.state_is_right(&book);
+        }
         let late = state.map_err(Trouble::Disk).and_then(|()| self.show(app));
         let late = late.err().map(|it| it.to_string());
         if let Some(why) = &late {
@@ -267,21 +333,28 @@ impl Keeper {
             let shown = book.state.shown();
             // One that can't be given out doesn't keep the others back.
             let mut trouble = None;
-            for (path, it) in &shown {
-                let signed = match self.part(app, Part::Paper(it.signed)) {
+            let papers: BTreeSet<Part> = shown.values().map(|it| Part::Paper(it.signed)).collect();
+            let papers: Vec<Part> = papers.into_iter().collect();
+            let signed = self.parts(app, &papers)?;
+            let signed: BTreeMap<Part, Result<Vec<u8>>> =
+                papers.iter().copied().zip(signed).collect();
+            let paths: Vec<String> = shown.keys().cloned().collect();
+            let there = self.store.read_all(&paths)?;
+            for ((path, it), there) in shown.iter().zip(there) {
+                let signed = match &signed[&Part::Paper(it.signed)] {
                     Ok(signed) => signed,
-                    Err(Trouble::Disk(error)) => return Err(error.into()),
                     Err(why) => {
-                        trouble.get_or_insert(why);
+                        trouble.get_or_insert_with(|| Trouble::Damaged(why.to_string()));
                         continue;
                     }
                 };
-                let bytes: Vec<u8> = it.share.into_iter().chain(signed).collect();
-                if self.store.read(path)?.as_deref() != Some(&bytes) {
+                let bytes: Vec<u8> = it.share.iter().chain(signed).copied().collect();
+                if there.as_deref() != Some(&bytes) {
                     self.store.replace(path, &bytes)?;
                 }
             }
-            for path in self.phone_files(app)? {
+            // By channel, short name and turn.
+            for path in self.store.list_deep(app, 2)? {
                 if !shown.contains_key(&path) {
                     self.store.remove(&path)?;
                 }
@@ -296,27 +369,25 @@ impl Keeper {
         ))
     }
 
-    fn phone_files(&self, app: &str) -> Result<Vec<String>> {
-        let mut all = vec![];
-        for channel in self.store.list(app)? {
-            for short_name in self.store.list(&format!("{app}/{channel}"))? {
-                let folder = format!("{app}/{channel}/{short_name}");
-                let names = self.store.list(&folder)?;
-                all.extend(names.iter().map(|it| format!("{folder}/{it}")));
-            }
-        }
-        Ok(all)
-    }
-
     /// A part whose bytes are as its name says.
     pub fn part(&self, app: &str, part: Part) -> Result<Vec<u8>> {
-        let path = part.path(app);
-        let bytes = self.store.read(&path)?;
-        let bytes = bytes.ok_or_else(|| Trouble::Missing(format!("{path} isn't here")))?;
-        if sha256(&bytes) != part.name() {
-            return Err(damaged(&path));
-        }
-        Ok(bytes)
+        self.parts(app, &[part])?.remove(0)
+    }
+
+    /// Several at once, each with what is wrong with it. Only when the store itself can't there are none.
+    fn parts(&self, app: &str, parts: &[Part]) -> Result<Vec<Result<Vec<u8>>>> {
+        let paths: Vec<String> = parts.iter().map(|it| it.path(app)).collect();
+        let all = self.store.read_all(&paths)?;
+        let all = parts
+            .iter()
+            .zip(paths)
+            .zip(all)
+            .map(|((part, path), bytes)| {
+                let bytes = bytes.ok_or_else(|| Trouble::Missing(format!("{path} isn't here")))?;
+                let good = sha256(&bytes) == part.name();
+                good.then_some(bytes).ok_or_else(|| damaged(&path))
+            });
+        Ok(all.collect())
     }
 
     /// Keeps a part, before the release that it belongs to. A damaged one gets right again this way.
@@ -337,13 +408,12 @@ impl Keeper {
 
     /// Which of these have to be sent.
     pub fn lacks(&self, app: &str, parts: &BTreeSet<Part>) -> Result<Vec<Part>> {
+        let parts: Vec<Part> = parts.iter().copied().collect();
         let mut out = vec![];
-        for &part in parts {
-            match self.part(app, part) {
-                Ok(_) => {}
-                Err(Trouble::Missing(_) | Trouble::Damaged(_)) => out.push(part),
-                Err(other) => return Err(other),
-            }
+        for some in parts.chunks(AT_ONCE) {
+            let there = self.parts(app, some)?;
+            let lacks = some.iter().zip(there).filter(|(_, it)| it.is_err());
+            out.extend(lacks.map(|(part, _)| *part));
         }
         Ok(out)
     }
@@ -394,8 +464,25 @@ impl Keeper {
     /// Takes a release whose parts are here. drip-release decides whether it's right.
     pub fn take(&self, app: &str, signed: &[u8]) -> Result<Done> {
         let disk = RefCell::new(None);
+        // A new release is compared with the lists of all older ones. They are read together, as soon as somebody asks for one of them: by
+        // then the signature was right.
+        let olds = RefCell::new(BTreeSet::new());
+        let read = RefCell::new(BTreeMap::new());
+        let one = |part: Part| {
+            if olds.borrow().contains(&part) {
+                let all: Vec<Part> = olds.take().into_iter().collect();
+                for some in all.chunks(SMALL) {
+                    let there = some.iter().copied().zip(self.parts(app, some)?);
+                    // One with trouble is asked for alone again, and says it then.
+                    let good = there.filter_map(|(part, it)| Some((part, it.ok()?)));
+                    read.borrow_mut().extend(good);
+                }
+            }
+            let there = read.borrow().get(&part).cloned();
+            there.map_or_else(|| self.part(app, part), Ok)
+        };
         let part = |part| {
-            self.part(app, part).map_err(|why| {
+            one(part).map_err(|why| {
                 let text = why.to_string();
                 if let Trouble::Disk(error) = why {
                     *disk.borrow_mut() = Some(error);
@@ -407,6 +494,11 @@ impl Keeper {
         let verify: Box<Verify> =
             Box::new(move |key, text, signature| verify(key, text, signature));
         let took = self.change(app, |book| {
+            let slips = book.state.slips.values();
+            let papers = slips.flat_map(|(_, it)| it.papers()).map(Part::Paper);
+            *olds.borrow_mut() = papers
+                .filter(|it| !read.borrow().contains_key(it))
+                .collect();
             let paper = |name| part(Part::Paper(name));
             let file = |name| part(Part::File(name));
             let took = take(&book.state.known(), signed, &*verify, paper, file);
@@ -458,12 +550,11 @@ impl Keeper {
     /// whole it can be made again. So all of them are read once.
     pub fn begin(&self) -> Result<()> {
         for app in self.apps()? {
-            let mended = self.book(&app).and_then(|book| {
-                let mut all = book.texts().iter().zip(1..);
-                all.try_for_each(|(text, at)| self.right(&log_path(&app, at), text.as_bytes()))
-            });
-            if let Err(why) = mended {
+            if let Err(why) = self.book(&app).and_then(|book| self.right_log(&book)) {
                 (self.tell)(&format!("{app}: {why}"));
+            }
+            if self.store.is_public(&state_path(&app))? {
+                (self.tell)(OPEN);
             }
         }
         self.tick()
@@ -482,15 +573,21 @@ impl Keeper {
     fn tick_app(&self, app: &str) -> Result<()> {
         let book = self.book(app)?;
         // It's behind when something stopped right after a change.
-        if self.store.read(&state_path(app))?.as_deref() != Some(&book.bytes()) {
-            self.store.replace(&state_path(app), &book.bytes())?;
+        let right = self.seen().get(app).map(|it| it.state);
+        if right != Some(book.count()) {
+            if self.store.read(&state_path(app))?.as_deref() != Some(&book.bytes()) {
+                self.store.replace(&state_path(app), &book.bytes())?;
+            }
+            self.state_is_right(&book);
         }
-        let channels: Vec<String> = book.state.channels.into_keys().collect();
-        for name in channels {
+        for name in book.state.channels.keys() {
             let is_due = |state: &State| {
-                let due = state.channels.get(&name).and_then(|it| it.due());
+                let due = state.channels.get(name).and_then(|it| it.due());
                 due.is_some_and(|it| it <= (self.now)())
             };
+            if !is_due(&book.state) {
+                continue;
+            }
             let (book, did) = self.change(app, |book| {
                 Ok(is_due(&book.state).then(|| (PLAN.into(), Change::Step(name.clone()))))
             })?;
