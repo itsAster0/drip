@@ -370,18 +370,72 @@ look button.danger { fill: .bad  ink: .on_accent  corners: 8 }
 
 fn main() { open(Shop()) }
 
-test "checkout rules reject invalid email" {
-  let bad = CheckoutDetails {
-    full_name: "Ada Lovelace",
-    email: "not-an-email",
-    street: "12 High Street",
-    city: "London",
-    postal_code: "SW1A"
-  } else err {
-    check(err.message == "Enter a valid email address")
-    return
+fn checkout_error(
+  full_name: text,
+  email: text,
+  street: text,
+  city: text,
+  postal_code: text
+) -> text {
+  let details = CheckoutDetails { full_name, email, street, city, postal_code } else err {
+    return err.message
   }
-  check(false)
+  return "ok:{details.full_name}"
+}
+
+fn basket_error(product: Product, count: int) -> text {
+  add_to_basket(product, count) else err { return err.message }
+  return ""
+}
+
+test "checkout rules reject invalid fields and basket enforces stock limits" {
+  check(
+    checkout_error("Ada Lovelace", "not-an-email", "12 High Street", "London", "SW1A") ==
+        "Enter a valid email address"
+  )
+  check(
+    checkout_error("A", "ada@example.com", "12 High Street", "London", "SW1A") ==
+        "Enter your full name"
+  )
+  check(
+    checkout_error("Ada Lovelace", "ada@example.com", "12", "London", "SW1A") ==
+        "Enter a street address"
+  )
+  check(
+    checkout_error("Ada Lovelace", "ada@example.com", "12 High Street", "L", "SW1A") ==
+        "Enter your city"
+  )
+  check(
+    checkout_error("Ada Lovelace", "ada@example.com", "12 High Street", "London", "SW1") ==
+        "Enter a postal code"
+  )
+
+  check(
+    checkout_error("Ada Lovelace", "ada@example.com", "12 High Street", "London", "SW1A") ==
+        "ok:Ada Lovelace"
+  )
+
+  let dripper = find_product("dripper") else { fail("dripper missing") }
+  check(basket_error(dripper, 0) == "Choose at least 1")
+  check(basket_error(dripper, 5) == "Only 4 in stock")
+
+  add_to_basket(dripper, 2) else fail
+  set_line_qty("dripper", 99)
+  check(basket_qty("dripper") == 4)
+  set_line_qty("dripper", 0)
+  check(basket.len == 0)
+  check(delivery_fee(0.0) == 0.0)
+  check(delivery_fee(39.0) == 5.0)
+  check(delivery_fee(40.0) == 0.0)
+}
+
+test "empty basket and unmatched search show clear messages" {
+  open(Shop())
+  write("zzzz-no-match")
+  check(shows("No products match your search."))
+  write("")
+  press("Basket (0)")
+  check(shows("Your basket is empty."))
 }
 
 test "shop flow returns cleanly to root Shop after placing order" {
@@ -389,7 +443,8 @@ test "shop flow returns cleanly to root Shop after placing order" {
   Theme.use(Base.with(font_scale: 2.0))
   open(Shop())
   write("  ETHIOPIA ")
-  check(shows("Ethiopia Yirgacheffe") && !shows("Kyoto Sencha"))
+  check(shows("Ethiopia Yirgacheffe"))
+  check(!shows("Kyoto Sencha"))
   write("")
   press("Ethiopia Yirgacheffe")
   press("+")
@@ -397,9 +452,12 @@ test "shop flow returns cleanly to root Shop after placing order" {
   check(shows("Basket (2)"))
 
   press("Basket (2)")
-  check(shows("$33.00") && shows("$5.00") && shows("$38.00"))
+  check(shows("$33.00"))
+  check(shows("$5.00"))
+  check(shows("$38.00"))
   press("+")
-  check(shows("Free") && shows("$49.50"))
+  check(shows("Free"))
+  check(shows("$49.50"))
 
   press("Checkout")
   write("Ada Lovelace", by: "Full name")
@@ -412,14 +470,19 @@ test "shop flow returns cleanly to root Shop after placing order" {
 
   write("ada@example.com", by: "Email")
   press("Place order")
-  check(shows("Order confirmed") && shows("Thank you, Ada Lovelace."))
-  check(basket.len == 0 && orders.len == 1)
+  check(shows("Order confirmed"))
+  check(shows("Thank you, Ada Lovelace."))
+  check(basket.len == 0)
+  check(orders.len == 1)
 
   press("Back to shop")
   resize(600)
-  check(shows("Roastery Shop") && shows("Basket (0)") && !shows("Order confirmed"))
+  check(shows("Roastery Shop"))
+  check(shows("Basket (0)"))
+  check(!shows("Order confirmed"))
   // Going back from the root stays on Shop rather than revealing old orders or checkout.
   press("Basket (0)")
   press("Back")
-  check(shows("Roastery Shop") && !shows("Order confirmed"))
+  check(shows("Roastery Shop"))
+  check(!shows("Order confirmed"))
 }

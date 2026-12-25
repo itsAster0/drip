@@ -141,23 +141,27 @@ class Start : Activity() {
             fitsSystemWindows = true
             addView(page)
         })
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        window.decorView.setBackgroundColor(bgColor)
         @Suppress("DEPRECATION")
         window.statusBarColor = bgColor
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = bgColor
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        // SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR was added in API 26 (Android 8.0), matching minSdk 26.
         if (Build.VERSION.SDK_INT >= 30) {
-            val light = if (dark) 0 else WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-            window.insetsController?.setSystemBarsAppearance(
-                light,
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
-            )
+            val both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else both, both)
         } else {
             @Suppress("DEPRECATION")
             val flags = window.decorView.systemUiVisibility
             @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = if (dark) {
-                flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
-            } else {
-                flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-            }
+            val both = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (dark) flags and both.inv() else flags or both
         }
     }
 }

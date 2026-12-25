@@ -419,33 +419,68 @@ test "sums, real dates, and month stepping work across years" {
   let d1 = "2026-12-10".date() else fail
   let d2 = "2026-12-15".date() else fail
   let d3 = "2027-01-02".date() else fail
-  add_expense("Lunch", "12.50", .Food, d1, "") else fail
-  add_expense("Bus pass", "37.50", .Transport, d2, "Monthly") else fail
-  add_expense("Rent", "900", .Housing, d3, "") else fail
+  let a = add_expense("Lunch", "12.50", .Food, d1, "") else fail
+  let b = add_expense("Bus pass", "37.50", .Transport, d2, "Monthly") else fail
+  let c = add_expense("Rent", "900", .Housing, d3, "") else fail
   let dec = in_month(expenses, 2026, 12)
-  check(dec.len == 2 && sum_amount(dec) == 50.0)
-  check(category_sum(dec, .Transport) == 37.5 && bar_fraction(37.5, 37.5) == 1.0)
+  check(a.id != b.id)
+  check(year_of(c.spent_on) == 2027)
+  check(dec.len == 2)
+  check(sum_amount(dec) == 50.0)
+  check(category_sum(dec, .Food) == 12.5)
+  check(category_sum(dec, .Transport) == 37.5)
+  check(max_category_sum(dec) == 37.5)
+  check(bar_fraction(37.5, 37.5) == 1.0)
+  check(bar_fraction(0.0, 37.5) == 0.0)
+  check(bar_fraction(0.1, 100.0) == 0.04)
   view_year = 2026
   view_month = 12
   step_month(1)
-  check(view_year == 2027 && view_month == 1)
+  check(view_year == 2027)
+  check(view_month == 1)
   step_month(-1)
-  check(view_year == 2026 && view_month == 12)
+  check(view_year == 2026)
+  check(view_month == 12)
+}
+
+fn expense_error(title: text, amount: text, day: date) -> text {
+  add_expense(title, amount, .Food, day, "") else err { return err.message }
+  return ""
+}
+
+fn edit_error(item: Expense, title: text, amount: text, day: date) -> text {
+  edit_expense(item, title, amount, .Food, day, "") else err { return err.message }
+  return ""
+}
+
+test "invalid expense input is rejected" {
+  let day = "2026-12-10".date() else fail
+  check(expense_error("   ", "10", day) == "Enter a title")
+  check(expense_error("Coffee", "abc", day) == "Enter a valid amount")
+  check(expense_error("Coffee", "0", day) == "Amount must be more than zero")
+  check(expense_error("Coffee", "-5", day) == "Amount must be more than zero")
+
+  let item = add_expense("Coffee", "4.50", .Food, day, "") else fail
+  check(edit_error(item, "", "4.50", day) == "Enter a title")
 }
 
 test "adding, stepping months, filtering by full category name, and deleting" {
   open(Expenses())
   check(shows("Jan 1970"))
+  check(shows("No expenses for this view yet."))
   press("Add")
   write("Groceries", by: "Title")
   write("42.50", by: "Amount")
   press("Save")
-  check(shows("Groceries") && shows("$42.50") && shows("100%"))
+  check(shows("Groceries"))
+  check(shows("$42.50"))
+  check(shows("100%"))
   press("Transport")
   check(shows("No expenses for this view yet."))
   press("All")
   press("Prev")
   check(shows("Dec 1969"))
+  check(shows("No expenses for this view yet."))
   press("Next")
   check(shows("Groceries"))
   answer(ConfirmDelete, true)
@@ -458,13 +493,15 @@ test "expenses stay saved across restart and fit narrow, wide, and large text" {
   earlier {
     let day = "1970-01-01".date() else { return }
     for i in 0..15 {
-      add_expense("Item {i}", "3.50", .Food, day, "Note") else { return }
+      add_expense("Item {i}", "3.50", .Food, day, "Oat latte") else { return }
     }
   }
   resize(320)
   Theme.use(Base.with(font_scale: 2.0))
   open(Expenses())
-  check(shows("$52.50") && shows("15 items"))
+  check(shows("$52.50"))
+  check(shows("15 items"))
+  check(shows("Oat latte"))
   resize(600)
   check(shows("Item 0"))
 }

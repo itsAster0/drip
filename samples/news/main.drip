@@ -26,9 +26,7 @@ saved bookmarks_only = false
 fn fetch_stories() -> [Story]! {
   let page = Http.get("/api/v1/search?tags=front_page&hitsPerPage=25") else fail
   if page.status != 200 { fail("The news server returned {page.status}") }
-  let feed: Feed = json.decode(page.body) else err {
-    fail(err, "Could not read the news feed")
-  }
+  let feed: Feed = json.decode(page.body) else { fail("Could not read the news feed") }
   return feed.hits
 }
 
@@ -248,12 +246,17 @@ let sample_json = "\{\"hits\":[\{\"objectID\":\"51025885\",\"title\":\"Shellveti
 test "fetches HN feed, handles missing fields, searches, and shows detail" {
   answer(Http.get, http.Page { status: 200, body: sample_json })
   open(News())
-  check(shows("Shellvetica") && shows("Ask HN: Best local tools?"))
-  check(shows("eieio.games") && shows("1,348 pts"))
+  check(shows("Shellvetica"))
+  check(shows("Ask HN: Best local tools?"))
+  check(shows("eieio.games"))
+  check(shows("1,348 pts"))
 
   write("  SHELLVETICA ")
-  check(shows("Shellvetica") && !shows("Ask HN"))
-  write("")
+  check(shows("Shellvetica"))
+  check(!shows("Ask HN"))
+  write("zzzz-no-match")
+  check(shows("No stories match \"zzzz-no-match\"."))
+  press("Clear search")
 
   press("Ask HN: Best local tools?")
   check(shows("Share your favourite offline utilities."))
@@ -265,18 +268,35 @@ test "fetches HN feed, handles missing fields, searches, and shows detail" {
 test "keeps offline copy and shows offline banner when refresh fails" {
   answer(Http.get, http.Page { status: 200, body: sample_json })
   open(News())
+  check(shows("Shellvetica"))
   press("Save", by: "Shellvetica")
 
   answer(Http.get, fail(.Offline))
   press("Refresh")
   check(shows("You are offline. Showing your saved offline copy."))
-  check(shows("Shellvetica") && shows("Saved"))
+  check(shows("Shellvetica"))
+  check(shows("Saved"))
 }
 
 test "shows timeout error when feed fails with no cached copy" {
   answer(Http.get, fail(.TimedOut))
   open(News())
-  check(shows("The server took too long to answer.") && shows("Try again"))
+  check(shows("The server took too long to answer."))
+  check(shows("Try again"))
+}
+
+test "rejects server errors, malformed json, and handles empty feeds" {
+  answer(Http.get, http.Page { status: 503, body: "" })
+  open(News())
+  check(shows("The news server returned 503."))
+
+  answer(Http.get, http.Page { status: 200, body: "not json" })
+  press("Try again")
+  check(shows("Could not read the news feed."))
+
+  answer(Http.get, http.Page { status: 200, body: "\{\"hits\":[]}" })
+  press("Try again")
+  check(shows("No stories available yet."))
 }
 
 test "saved offline copy survives restart and handles narrow, wide, and large text" {
@@ -289,7 +309,8 @@ test "saved offline copy survives restart and handles narrow, wide, and large te
   resize(320)
   Theme.use(Base.with(font_scale: 2.0))
   open(News())
-  check(shows("Shellvetica") && shows("You are offline. Showing your saved offline copy."))
+  check(shows("Shellvetica"))
+  check(shows("You are offline. Showing your saved offline copy."))
   resize(600)
   check(shows("Shellvetica"))
 }

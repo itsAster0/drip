@@ -337,21 +337,39 @@ test "streaks and reminders use the local time zone, not UTC" {
   let at_nine = "2026-12-25T03:30:00Z".time() else fail
   check(due_reminders(habits, before, india, true, []).len == 0)
   check(due_reminders(habits, at_nine, india, true, []).len == 1)
+  check(due_reminders(habits, at_nine, india, false, []).len == 0)
+  check(due_reminders(habits, at_nine, india, true, [reminder_key(h, "2026-12-25")]).len == 0)
 
   h.done_days = ["2026-12-20", "2026-12-21", "2026-12-23", "2026-12-24"]
-  check(current_streak(h, at_nine, india) == 2 && best_streak(h, at_nine, india) == 2)
+  check(current_streak(h, at_nine, india) == 2)
+  check(best_streak(h, at_nine, india) == 2)
   toggle_done(h, "2026-12-25")
-  check(current_streak(h, at_nine, india) == 3 && best_streak(h, at_nine, india) == 3)
+  check(current_streak(h, at_nine, india) == 3)
+  check(best_streak(h, at_nine, india) == 3)
+}
+
+fn habit_error(name: text, hour: text, min: text) -> text {
+  add_habit(name, hour, min, true) else err { return err.message }
+  return ""
+}
+
+test "invalid habit input is rejected" {
+  check(habit_error("  ", "9", "0") == "Enter a habit name")
+  check(habit_error("Read", "xx", "0") == "Enter an hour from 0 to 23")
+  check(habit_error("Read", "24", "0") == "Hour must be 0 to 23")
+  check(habit_error("Read", "9", "60") == "Minute must be 0 to 59")
 }
 
 test "reminders appear when the time of day arrives and clear when done" {
-  add_habit("Drink water", "9", "0", true) else fail
   open(Habits())
+  check(shows("No habits yet. Tap New to start one."))
+  add_habit("Drink water", "9", "0", true) else fail
   check(!shows("Reminder: Drink water"))
   Clock.move(9h)
   check(shows("Reminder: Drink water"))
   press("Done", by: "Reminder: Drink water")
-  check(!shows("Reminder: Drink water") && shows("1 / 1"))
+  check(!shows("Reminder: Drink water"))
+  check(shows("1 / 1"))
 }
 
 test "dark theme is remembered and screen fits narrow, wide, and large text" {

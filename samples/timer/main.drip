@@ -305,8 +305,11 @@ test "advances accurately across multiple rounds while app was away" {
   }
   Clock.move(75s)
   open(Timer())
-  check(phase == Phase.Rest && current_round == 2)
-  check(shows("Rest") && shows("Round 2 of 4") && shows("00:05"))
+  check(phase == Phase.Rest)
+  check(current_round == 2)
+  check(shows("Rest"))
+  check(shows("Round 2 of 4"))
+  check(shows("00:05"))
 }
 
 test "finishes session cleanly when away past the end" {
@@ -317,8 +320,10 @@ test "finishes session cleanly when away past the end" {
   }
   Clock.move(5m)
   open(Timer())
-  check(phase == Phase.Finished && completed_sessions == 1)
-  check(shows("Finished") && shows("Sessions: 1"))
+  check(phase == Phase.Finished)
+  check(completed_sessions == 1)
+  check(shows("Finished"))
+  check(shows("Sessions: 1"))
 }
 
 test "pause holds time and layout fits narrow, wide, and large text" {
@@ -330,9 +335,44 @@ test "pause holds time and layout fits narrow, wide, and large text" {
   check(shows("00:20"))
   press("Pause")
   Clock.move(1h)
-  check(phase == Phase.Paused && shows("00:20"))
+  check(phase == Phase.Paused)
+  check(shows("00:20"))
   resize(600)
   press("Resume")
   Clock.move(20s)
-  check(phase == Phase.Rest && shows("00:10"))
+  check(phase == Phase.Rest)
+  check(shows("00:10"))
+}
+
+test "presets, skip, reset, and duration limits stay within bounds" {
+  apply_preset(1, 5, 0)
+  change_rounds(-1)
+  check(total_rounds == 1)
+  change_rounds(19)
+  check(total_rounds == 20)
+  change_rounds(1)
+  check(total_rounds == 20)
+
+  change_work(-5)
+  check(work_seconds == 5)
+  change_work(3595)
+  check(work_seconds == 3600)
+  change_work(5)
+  check(work_seconds == 3600)
+
+  change_rest(-5)
+  check(rest_seconds == 0)
+  change_rest(600)
+  check(rest_seconds == 600)
+  change_rest(5)
+  check(rest_seconds == 600)
+
+  apply_preset(2, 10, 0)
+  start_timer()
+  skip_phase()
+  check(phase == Phase.Work)
+  check(current_round == 2)
+  reset_timer()
+  check(phase == Phase.Idle)
+  check(current_round == 1)
 }
