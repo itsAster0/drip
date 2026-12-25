@@ -3,7 +3,7 @@
 use drip_code::border::{self, APP, Cell, Interpreter, Value};
 use drip_code::needs::{TELL, WORKER, heard, without_hosts};
 use drip_code::{Bug, Checked};
-use drip_compiler::{ANSWERED, CAME, EVENT, GAVE, HAPPEN, OLDER, duration, quoted};
+use drip_compiler::{ANSWERED, CAME, EVENT, GAVE, HAPPEN, OLDER, ORIGINAL, duration, quoted};
 use drip_engine::live::{
     End, Fetched, Live, Out, Outside, Views, Watch, Why, WhyFetched, Word, take_older,
 };
@@ -362,12 +362,68 @@ enum Asked {
     Started(Vec<Value>),
 }
 
-/// Somebody who looks at the app when a run is over.
-pub type AtEnd<'a> = Option<&'a mut dyn FnMut(&mut Live<Vm>, &Window)>;
+/// What looks at an app when its run is over.
+type AtEnd<'a> = &'a mut dyn FnMut(&mut Live<Vm>, &Window);
+
+/// Somebody who looks at the app while it runs.
+#[derive(Default)]
+pub struct Eyes<'a> {
+    pub end: Option<AtEnd<'a>>,
+    /// After each step of a test, such as a tap with all that came of it.
+    pub step: Option<&'a mut dyn FnMut(&mut Stage)>,
+}
+
+/// The screen after a step of a test, which can be drawn on other phones too. Only the command does that, and not the tests of the compiler,
+/// which have this file too.
+#[allow(dead_code)]
+pub struct Stage<'a> {
+    pub live: &'a mut Live<Vm>,
+    pub window: &'a mut Window,
+    said: &'a mut Said,
+    /// What the phone of the test says about its window, and the language that the app is in.
+    own: (&'a [u8], &'a str),
+    /// The starts by which the app hears that the phone has another language. Only an app with translations has them.
+    hears: &'a [u32],
+}
+
+#[allow(dead_code)]
+impl Stage<'_> {
+    /// Draws the screen on another phone. The app stays as it is, but what it begins because of that begins.
+    pub fn on(&mut self, window: &[u8], language: &str) {
+        self.live
+            .deliver(self.said, window)
+            .expect("a window has a size");
+        if !self.hears.is_empty() {
+            let before = self.said.outs.len();
+            self.live
+                .happened(self.said, "App.active", self.hears, vec![]);
+            let asks = self.said.outs[before..].iter().position(|out| {
+                matches!(out, Out::Start { effect, .. } if self.live.vm.text(*effect) == LANGUAGE)
+            });
+            if let Some(at) = asks
+                && let Out::Start { call, .. } = self.said.outs.remove(before + at)
+            {
+                let language = Value::List(vec![Value::Text(language.into())]);
+                self.live.answer(self.said, call, vec![language]);
+            }
+        }
+        draw(self.live, self.said, self.window, &mut Meter::default());
+    }
+
+    /// The phone of the test again.
+    pub fn back(&mut self) {
+        let (window, language) = self.own;
+        let (window, language) = (window.to_vec(), language.to_string());
+        self.on(&window, &language);
+    }
+}
+
+/// By this the app asks the phone for its language.
+const LANGUAGE: &str = "Phone.language";
 
 /// What the last drawing left on the screen.
-fn see(live: &mut Live<Vm>, window: &Window, seen: &mut Seen, end: &mut AtEnd) {
-    if let Some(end) = end {
+fn see(live: &mut Live<Vm>, window: &Window, seen: &mut Seen, eyes: &mut Eyes) {
+    if let Some(end) = &mut eyes.end {
         end(live, window);
     }
     if seen.costs.is_some() {
@@ -440,7 +496,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
             saved: None,
             channel: &mut None,
         },
-        (&mut Seen::default(), None),
+        (&mut Seen::default(), Eyes::default()),
     )
 }
 
@@ -454,7 +510,7 @@ pub fn run_test(
     limits: Limits,
     time: &mut impl Time,
     seen: &mut Seen,
-    end: AtEnd,
+    eyes: Eyes,
 ) -> Outcome {
     let files = Pretend::new(0);
     let open = || {
@@ -474,7 +530,7 @@ pub fn run_test(
                 saved: Some(open()),
                 channel: &mut channel,
             },
-            (seen, None),
+            (seen, Eyes::default()),
         );
         // It gives a report only when something was wrong.
         if !matches!(&outcome, Outcome::Gave(results) if matches!(**results, [Value::Nil])) {
@@ -500,7 +556,7 @@ pub fn run_test(
         time,
         &mut now,
         kept,
-        (seen, end),
+        (seen, eyes),
     )
 }
 
@@ -725,7 +781,7 @@ fn once(
     time: &mut impl Time,
     now: &mut Duration,
     mut kept: Kept,
-    (seen, mut end): (&mut Seen, AtEnd),
+    (seen, mut eyes): (&mut Seen, Eyes),
 ) -> Outcome {
     if let Some(saved) = kept.saved.as_mut().filter(|_| seen.looks) {
         saved.reads = Some(Reads::default());
@@ -777,14 +833,21 @@ fn once(
     if seen.want != Want::Start {
         jobs.look(&mut live, &mut said, time.now(*now), *now);
     }
-    live.deliver(&mut said, &Window::begins())
+    // The window that the test has now, and the language that it picked.
+    let mut phone = Window::begins();
+    let mut language = ORIGINAL.to_string();
+    let hears_language =
+        |it: &&String| it.starts_with("language.") && it.ends_with(" App.active(nil)");
+    let hears_language = hears.iter().filter(hears_language);
+    let hears_language: Vec<u32> = hears_language.map(|it| live.vm.name(it)).collect();
+    live.deliver(&mut said, &phone)
         .expect("a window has a size");
     loop {
         let out = std::mem::take(&mut said.outs);
         // Also one in something else that ran because of it, such as an `on change`.
         let bug = |out: &Out| is_bad_start(out) || matches!(out, Out::Ended { end: End::Bug, .. });
         if out.iter().any(bug) {
-            see(&mut live, &window, seen, &mut end);
+            see(&mut live, &window, seen, &mut eyes);
             // The first one may have led to the others. There is none when a closed scope is used.
             bugs.extend(live.vm.failures());
             return bugs
@@ -895,7 +958,7 @@ fn once(
                         if seen.want == Want::Screen || !live.is_blank() {
                             draw(&mut live, &mut said, &mut window, &mut meter);
                         }
-                        see(&mut live, &window, seen, &mut end);
+                        see(&mut live, &window, seen, &mut eyes);
                         // The app may be closed now, and what it did is saved.
                         live.answer(&mut said, call, vec![]);
                         if let Some(files) = live.saved() {
@@ -916,7 +979,12 @@ fn once(
                         live.answer(&mut said, call, vec![now]);
                     }
                     // This computer has no language to say.
-                    ("Phone.language" | "Phone.zone", _) => {
+                    (LANGUAGE | "Phone.zone", _) => {
+                        if let [Value::Text(pick), ..] = &*inputs
+                            && !pick.is_empty()
+                        {
+                            language.clone_from(pick);
+                        }
                         live.answer(&mut said, call, vec![Value::List(vec![])]);
                     }
                     // `.Nothing`, and the places of what the others hold.
@@ -967,7 +1035,8 @@ fn once(
                     ("screen.resize", [Value::Int(width)]) => {
                         let width = i32::try_from(*width).unwrap_or(0).clamp(1, 10_000);
                         meter.begin(&live, call, format!("resize({width})"));
-                        live.deliver(&mut said, &Window::sized(width))
+                        phone = Window::sized(width);
+                        live.deliver(&mut said, &phone)
                             .expect("a window has a size");
                         draw(&mut live, &mut said, &mut window, &mut meter);
                         asked.insert(call, Asked::Drawn);
@@ -1072,7 +1141,7 @@ fn once(
             continue;
         }
         let Some(next) = timers.next() else {
-            see(&mut live, &window, seen, &mut end);
+            see(&mut live, &window, seen, &mut eyes);
             fit(&mut live, &mut said, &mut window, seen);
             return Outcome::Stopped;
         };
@@ -1122,6 +1191,19 @@ fn once(
             }
         }
         meter.end(&live, call, seen);
+        if let Some(step) = &mut eyes.step
+            && !live.is_blank()
+            && (asked.contains_key(&call) || events.contains_key(&call))
+        {
+            draw(&mut live, &mut said, &mut window, &mut meter);
+            step(&mut Stage {
+                live: &mut live,
+                window: &mut window,
+                said: &mut said,
+                own: (&phone, &language),
+                hears: &hears_language,
+            });
+        }
         let came = answers.remove(&call);
         if let Some(at) = came {
             seen.asked[at].came = Came::Answered(*now, answered);
@@ -1133,7 +1215,7 @@ fn once(
             (_, Some(Asked::Found(good))) => vec![Value::Bool(good)],
             (_, Some(Asked::Started(results))) => {
                 meter.end(&live, MAIN, seen);
-                see(&mut live, &window, seen, &mut end);
+                see(&mut live, &window, seen, &mut eyes);
                 fit(&mut live, &mut said, &mut window, seen);
                 return Outcome::Gave(results);
             }

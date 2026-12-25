@@ -201,12 +201,8 @@ impl Measure for Letters {
             return Vec::new();
         };
         let size = |(width, paragraph): &(i32, Paragraph)| {
-            let (letter, line) = letter_of(paragraph);
-            let (mut lines, widest) = lines_and_widest(paragraph, *width);
-            if paragraph.lines > 0 {
-                lines = lines.min(i32::from(paragraph.lines));
-            }
-            [widest as i32 * letter, lines * line, line * 3 / 4]
+            let [wide, tall] = extent_of(paragraph, *width);
+            [wide, tall, letter_of(paragraph).1 * 3 / 4]
         };
         write_answers(&questions.iter().map(size).collect::<Vec<_>>())
     }
@@ -234,6 +230,25 @@ fn lines_and_widest(paragraph: &Paragraph, width: i32) -> (i32, usize) {
         widest = widest.max(wide);
     }
     (lines, widest)
+}
+
+/// How wide and how tall the letters of a text are at this width.
+pub fn extent_of(paragraph: &Paragraph, width: i32) -> [i32; 2] {
+    let (letter, line) = letter_of(paragraph);
+    let (mut lines, widest) = lines_and_widest(paragraph, width);
+    if paragraph.lines > 0 {
+        lines = lines.min(i32::from(paragraph.lines));
+    }
+    [widest as i32 * letter, lines * line]
+}
+
+/// The longest word of a text, and how wide it is.
+pub fn widest_word(paragraph: &Paragraph) -> (String, i32) {
+    let text: String = paragraph.pieces.iter().map(|it| seen(&it.text)).collect();
+    let words = text.split_whitespace();
+    let word = words.max_by_key(|it| it.chars().count()).unwrap_or("");
+    let width = word.chars().count() as i32 * letter_of(paragraph).0;
+    (word.into(), width)
 }
 
 /// How many lines all of a text takes at this width, also when it may only have fewer.

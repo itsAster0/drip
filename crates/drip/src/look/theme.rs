@@ -361,3 +361,26 @@ pub fn json(look: &mut Look) -> String {
         json::list(rows)
     )
 }
+
+/// The name of a colour that a part has, and the line that says what it is now, unless that is the language.
+pub fn named_color(
+    app: &App,
+    typed: &typed::App,
+    sight: &Sight,
+    color: Color,
+    dark: bool,
+) -> Option<(String, Option<String>)> {
+    let Color::Named(at) = color else { return None };
+    let placed = sight.names.get(at as usize).copied().flatten()?;
+    let of = |group: &str| {
+        let mut found = sight.found.iter().filter(|it| it.0 == group);
+        found.find(|it| named(&it.1) == placed.name)
+    };
+    let (group, name, found) = of("dark").filter(|_| dark).or_else(|| of("colors"))?;
+    let line = theme_of(typed, found.theme).and_then(|it| {
+        let (file, start, _) = said(typed, it, group, name)?;
+        let file = app.files.get(file)?;
+        Some(format!("{}:{}", file.path, place(&file.text, start).0))
+    });
+    Some((name.clone(), line))
+}

@@ -2,13 +2,14 @@
 
 mod network;
 mod screen;
-mod theme;
+pub mod theme;
 
+pub use screen::Tree;
 pub use theme::wanted;
 
 use crate::app::App;
 use crate::json;
-use crate::live::Outcome;
+use crate::live::{Eyes, Outcome};
 use crate::replay;
 use crate::run::{one_of, only, run_looked, show_wrong};
 use drip_compiler::typed::{self, DeclKind};
@@ -38,19 +39,19 @@ struct Asks<'a> {
 
 /// What is there at the end.
 pub struct Sight {
-    laid: Vec<(Laid, Vec<i64>)>,
+    pub laid: Vec<(Laid, Vec<i64>)>,
     /// What the renderer has.
-    nodes: BTreeMap<Id, Shown>,
-    colors: Vec<u32>,
+    pub nodes: BTreeMap<Id, Shown>,
+    pub colors: Vec<u32>,
     /// The name of each colour in there.
-    names: Vec<Option<Placed>>,
+    pub names: Vec<Option<Placed>>,
     /// The number of the theme that the app has, and what `Theme.use` got.
-    theme: (i64, String),
+    pub theme: (i64, String),
     /// Dark, wide, and less motion.
-    phone: [bool; 3],
-    size: [i32; 2],
+    pub phone: [bool; 3],
+    pub size: [i32; 2],
     /// What the theme says about each name that some theme has.
-    found: Vec<(String, String, Found)>,
+    pub found: Vec<(String, String, Found)>,
 }
 
 impl Sight {
@@ -86,7 +87,7 @@ impl Sight {
 }
 
 /// All that a view of an app is made from.
-struct Look<'a, 'b> {
+pub struct Look<'a, 'b> {
     app: &'a App,
     typed: &'a typed::App,
     built: &'a mut Built<'b>,
@@ -180,7 +181,11 @@ pub fn command(args: &[String]) -> Option<bool> {
             let mut end = |live: &mut Live<Vm>, window: &Window| {
                 sight = Some(Sight::of(live, window, &wanted));
             };
-            let (outcome, seen) = run_looked(built, want, Some(&mut end));
+            let eyes = Eyes {
+                end: Some(&mut end),
+                step: None,
+            };
+            let (outcome, seen) = run_looked(built, 0, want, eyes);
             let stopped = want == Want::Start && matches!(outcome, Outcome::Stopped);
             let good = match (&outcome, asks.json) {
                 _ if stopped => true,

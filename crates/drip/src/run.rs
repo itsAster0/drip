@@ -3,7 +3,7 @@
 use crate::app::{App, load};
 use crate::costs;
 use crate::count;
-use crate::live::{self, AtEnd, MadeUp, Outcome, Time};
+use crate::live::{self, Eyes, MadeUp, Outcome, Time};
 use crate::native::unanswered;
 use crate::needs;
 use crate::rollback::lines_of;
@@ -242,7 +242,7 @@ pub fn run(file: &String) -> bool {
 }
 
 /// The tests of the files that were asked for.
-fn tests_of(app: &App, typed: &typed::App) -> Vec<Id> {
+pub fn tests_of(app: &App, typed: &typed::App) -> Vec<Id> {
     let is = |&id: &Id| {
         let decl = &typed.decls[id];
         decl.file < app.given && matches!(decl.kind, DeclKind::Test(_))
@@ -407,13 +407,13 @@ fn run_one(built: &Built, at: usize, want: Want, costs: bool) -> (Outcome, Seen)
         LIMITS,
         &mut time,
         &mut seen,
-        None,
+        Eyes::default(),
     );
     (outcome, seen)
 }
 
 /// Runs the start of an app or a test for somebody who looks into it.
-pub fn run_looked(built: &Built, want: Want, end: AtEnd) -> (Outcome, Seen) {
+pub fn run_looked(built: &Built, at: usize, want: Want, eyes: Eyes) -> (Outcome, Seen) {
     drip_vm::profile::start(false);
     let mut seen = Seen {
         want,
@@ -421,7 +421,7 @@ pub fn run_looked(built: &Built, want: Want, end: AtEnd) -> (Outcome, Seen) {
         costs: Some(vec![]),
         ..Seen::default()
     };
-    let run = &built.runs[0];
+    let run = &built.runs[at];
     let outcome = live::run_test(
         &built.module,
         &run.earlier,
@@ -429,7 +429,7 @@ pub fn run_looked(built: &Built, want: Want, end: AtEnd) -> (Outcome, Seen) {
         LIMITS,
         &mut MadeUp { left: PAUSES },
         &mut seen,
-        end,
+        eyes,
     );
     (outcome, seen)
 }
@@ -522,7 +522,7 @@ pub fn test(files: &[&String]) -> bool {
 }
 
 /// Packs consecutive file test slices into small groups (keeping each file's tests together).
-fn test_groups<'a>(typed: &typed::App, tests: &'a [Id]) -> Vec<&'a [Id]> {
+pub fn test_groups<'a>(typed: &typed::App, tests: &'a [Id]) -> Vec<&'a [Id]> {
     const MAX_FILES: usize = 8;
     const MAX_TESTS: usize = 16;
     let mut groups = vec![];

@@ -260,7 +260,7 @@ fn run(app: &App) -> (usize, String) {
             LIMITS,
             &mut MadeUp { left: 100_000 },
             &mut Seen::default(),
-            None,
+            live::Eyes::default(),
         ) {
             Outcome::Gave(results) => results,
             Outcome::Bug(failure) => {

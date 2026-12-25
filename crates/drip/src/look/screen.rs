@@ -21,7 +21,7 @@ struct Row {
 }
 
 /// The parts of the screen and what is around them.
-struct Tree<'a, 'b> {
+pub struct Tree<'a, 'b> {
     app: &'a App,
     built: &'a Built<'b>,
     sight: &'a Sight,
@@ -30,7 +30,7 @@ struct Tree<'a, 'b> {
 }
 
 impl<'a, 'b> Tree<'a, 'b> {
-    fn new(app: &'a App, built: &'a Built<'b>, sight: &'a Sight) -> Self {
+    pub fn new(app: &'a App, built: &'a Built<'b>, sight: &'a Sight) -> Self {
         let mut around = vec![];
         // Those that are open, from the outside in.
         let mut open: Vec<usize> = vec![];
@@ -47,25 +47,129 @@ impl<'a, 'b> Tree<'a, 'b> {
         }
     }
 
-    fn line(&self, i: usize) -> String {
+    pub fn line(&self, i: usize) -> String {
         seen::drawn(self.app, self.built, &self.sight.laid[i].1).0
     }
 
-    fn is_private(&self, i: usize) -> bool {
+    pub fn is_private(&self, i: usize) -> bool {
         seen::drawn(self.app, self.built, &self.sight.laid[i].1).1
     }
 
-    fn place(&self, i: usize) -> [i32; 4] {
+    pub fn place(&self, i: usize) -> [i32; 4] {
         self.sight.laid[i].0.place
     }
 
     /// It and those around it.
-    fn holders(&self, i: usize) -> impl Iterator<Item = usize> {
+    pub fn holders(&self, i: usize) -> impl Iterator<Item = usize> {
         std::iter::successors(Some(i), |&i| self.around[i])
     }
 
-    fn node(&self, i: usize) -> Option<&Shown> {
+    pub fn node(&self, i: usize) -> Option<&Shown> {
         self.sight.nodes.get(&self.sight.laid[i].0.node)
+    }
+
+    /// The place of a node in `Sight::laid`.
+    pub fn at(&self, node: Id) -> Option<usize> {
+        self.sight.laid.iter().position(|it| it.0.node == node)
+    }
+
+    /// All that is inside of it.
+    pub fn inside(&self, i: usize) -> std::ops::Range<usize> {
+        let depth = self.sight.laid[i].0.depth;
+        let later = self.sight.laid[i + 1..].iter();
+        i + 1..i + 1 + later.take_while(|it| it.0.depth > depth).count()
+    }
+
+    pub fn opacity(&self, i: usize) -> f64 {
+        self.node(i).map_or(1.0, |it| f64::from(it.look.opacity))
+    }
+
+    /// Its text is empty.
+    pub fn is_empty(&self, i: usize) -> bool {
+        match self.node(i).and_then(|it| it.content.as_ref()) {
+            Some(Content::Text(text)) => text.pieces.iter().all(|it| it.text.trim().is_empty()),
+            _ => false,
+        }
+    }
+
+    /// It or something around it is disabled.
+    pub fn is_off(&self, i: usize) -> bool {
+        let off = |it: &Shown| {
+            let field = matches!(&it.content, Some(Content::Input(input)) if !input.on);
+            it.says.state & 8 != 0 || field
+        };
+        self.holders(i).any(|it| self.node(it).is_some_and(off))
+    }
+
+    /// A screen reader leaves it out.
+    pub fn is_silent(&self, i: usize) -> bool {
+        let silent = |it: &Shown| it.says.state & 16 != 0;
+        self.holders(i).any(|it| self.node(it).is_some_and(silent))
+    }
+
+    /// Neither the script nor a finger moves it or what is around it.
+    pub fn is_still(&self, i: usize) -> bool {
+        let still = |it: &Shown| {
+            let look = &it.look;
+            look.shift == [0.0; 2] && look.turn == 0.0 && look.scale == 1.0 && it.follows.is_empty()
+        };
+        self.holders(i).all(|it| self.node(it).is_none_or(still))
+    }
+
+    /// The part around it that lies over the whole screen, such as a question.
+    pub fn over_the_screen(&self, i: usize) -> Option<usize> {
+        self.holders(i).find(|&it| self.is_over(it))
+    }
+
+    fn is_over(&self, i: usize) -> bool {
+        self.node(i).is_some_and(|it| it.says.state & 32 != 0)
+    }
+
+    /// Something as large as the screen that only waits for a tap next to what lies over it.
+    pub fn is_scrim(&self, i: usize) -> bool {
+        self.over_the_screen(i).is_some() && self.place(i)[2..] == self.sight.size[..]
+    }
+
+    pub fn same_scroll(&self, a: usize, b: usize) -> bool {
+        let of = |i: usize| {
+            let mut around = self.holders(i).skip(1);
+            around.find(|&it| self.node(it).is_some_and(|it| it.scroll.is_some()))
+        };
+        of(a) == of(b)
+    }
+
+    /// The part of it that the scrolls around it and the window leave to see.
+    pub fn seen(&self, i: usize) -> Option<[i32; 4]> {
+        let around = self.holders(i).skip(1);
+        let mut around = around.filter(|&it| {
+            let scrolls = self.node(it).is_some_and(|it| it.scroll.is_some());
+            scrolls || self.sight.laid[it].0.node == WINDOW
+        });
+        around.try_fold(self.place(i), |own, it| {
+            let place = self.place(it);
+            let from = [0, 1].map(|axis| own[axis].max(place[axis]));
+            let to =
+                [0, 1].map(|axis| (own[axis] + own[axis + 2]).min(place[axis] + place[axis + 2]));
+            let size = [to[0] - from[0], to[1] - from[1]];
+            (size[0] > 0 && size[1] > 0).then_some([from[0], from[1], size[0], size[1]])
+        })
+    }
+
+    /// Nothing between two parts hides the first one where the second one is.
+    pub fn sees_through(&self, i: usize, other: usize) -> bool {
+        let around: Vec<usize> = self.holders(i).collect();
+        !self
+            .holders(other)
+            .any(|it| !around.contains(&it) && it > i && self.is_full(it))
+            && !(i + 1..other).any(|it| {
+                let place = self.place(other);
+                let [x, y, width, height] = self.place(it);
+                let over = x <= place[0]
+                    && y <= place[1]
+                    && x + width >= place[0] + place[2]
+                    && y + height >= place[1] + place[3];
+                over && !around.contains(&it) && self.is_full(it)
+            })
     }
 
     /// Why somebody can't see all of a part, when that has a reason that can be told.
@@ -121,7 +225,7 @@ impl<'a, 'b> Tree<'a, 'b> {
         }
     }
 
-    fn out_of_sight(&self, i: usize) -> Option<String> {
+    pub fn out_of_sight(&self, i: usize) -> Option<String> {
         let own = self.place(i);
         for holder in self.holders(i).skip(1) {
             let scrolls = self.node(holder).and_then(|it| it.scroll);
@@ -157,7 +261,7 @@ impl<'a, 'b> Tree<'a, 'b> {
         None
     }
 
-    fn invisible(&self, i: usize) -> Option<String> {
+    pub fn invisible(&self, i: usize) -> Option<String> {
         let is = |it: &usize| self.node(*it).is_some_and(|it| it.look.opacity == 0.0);
         let holder = self.holders(i).find(is)?;
         Some(match holder == i {
@@ -167,13 +271,10 @@ impl<'a, 'b> Tree<'a, 'b> {
     }
 
     /// Something that comes later has a full colour and is over all of it.
-    fn covered(&self, i: usize) -> Option<String> {
+    pub fn covered(&self, i: usize) -> Option<String> {
         let own = self.place(i);
-        let depth = self.sight.laid[i].0.depth;
-        let later = &self.sight.laid[i + 1..];
         // What is inside of it comes first.
-        let inside = later.iter().take_while(|it| it.0.depth > depth).count();
-        let cover = (i + 1 + inside..self.sight.laid.len()).find(|&other| {
+        let cover = (self.inside(i).end..self.sight.laid.len()).find(|&other| {
             let [x, y, width, height] = self.place(other);
             let over = x <= own[0]
                 && y <= own[1]

@@ -25,6 +25,7 @@ mod server;
 mod sync;
 mod targets;
 mod texts;
+mod ui;
 
 use app::{App, load};
 use drip_compiler::{Error, NOT_YET, format};
@@ -35,6 +36,8 @@ const USAGE: &str = "\
 drip fmt <files> [--check]                 Formats files. With --check it only says which ones it would change
 drip check <files> [--json] [--texts]      Finds mistakes in files and in those they use. With --texts also what has no `tr`.
                                            Ends with 0 when there are only warnings
+drip check <files> --ui [--json]           Draws each screen that the tests open on other phones, with large letters, in the dark and in each language,
+                                           and finds what nobody can read, tap or hear there. `ui.txt` next to the app has its settings
 drip fix <files>                           Makes the changes that have only one right answer
 drip run <file>                            Calls the `main` of a file and prints what it gives
 drip test <files>                          Runs the tests of files
@@ -102,7 +105,7 @@ fn main() -> ExitCode {
     }
     let known: &[&str] = match command {
         "fmt" => &["--check"],
-        "check" => &["--json", "--texts"],
+        "check" => &["--json", "--texts", "--ui"],
         "at" | "docs" => &["--json"],
         "replay" => &["--test"],
         _ => &[],
@@ -133,6 +136,7 @@ fn main() -> ExitCode {
         ("expand", [file]) => Some(expand(file, "")),
         ("expand", [file, function]) => Some(expand(file, function)),
         ("fmt", [_, ..]) => Some(fmt_all(&rest, flag)),
+        ("check", [_, ..]) if has("--ui") => Some(ui::check(&rest, flag)),
         ("check", [_, ..]) => Some(check(&rest, flag, has("--texts"))),
         ("fix", [_, ..]) => Some(fix(&rest)),
         ("built", [file, manifest, files @ ..]) => Some(built::built(file, manifest, files)),

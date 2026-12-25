@@ -109,7 +109,10 @@ impl<'t> Lower<'t> {
                     funcs.push(self.every_start(id));
                 }
                 // On a phone, `build` asks for those that the phone can send. A test makes them `happen`.
-                Event::Effect(..) if self.test && decl.file != self.language => {
+                // Those of the language ask the phone, which a test has only when `drip check --ui` changes its language.
+                Event::Effect(..)
+                    if self.test && (decl.file != self.language || self.asks_language()) =>
+                {
                     funcs.push(self.root(id).0);
                 }
                 _ => {}
@@ -126,6 +129,11 @@ impl<'t> Lower<'t> {
             funcs.push(func);
         }
         funcs
+    }
+
+    /// Whether a test has a phone that can change the language, as `drip check --ui` does.
+    fn asks_language(&self) -> bool {
+        self.app.looked_into && !self.app.languages.is_empty()
     }
 
     /// The start of an answer in Drip to what is only told. One for the language has the same name in every app.
@@ -997,6 +1005,10 @@ impl<'t> Lower<'t> {
         let given = self.given(id, inputs, &call.inputs, &types, &[].into());
         let result = self.ty(result);
         if self.test && self.is_language(id, "Phone") {
+            let name = self.effect_name(id, at);
+            if self.asks_language() && name == "Phone.language" {
+                return (self.ask(name, given.concat(), &result), result);
+            }
             return (self.zeros(&result), result);
         }
         if self.test && self.effect_name(id, at) == "Clock.wake" {
