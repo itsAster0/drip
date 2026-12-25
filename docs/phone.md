@@ -54,10 +54,30 @@ What a job can count on:
 
 What it can't count on:
 
-- **"About" means some minutes, and more while the phone sleeps.** Android gives an app that is seldom used fewer turns.
-- Before Android 12, a job that is due in deep sleep can wait until the phone wakes up for a moment by itself.
-- When the user stops the app in Android's settings, nothing runs until the app is opened again. That is what this button is for.
+- **"About" is up to 4 minutes late, also while the phone sleeps.** It's more for an app that is seldom used, [see below](#when-a-job-really-runs).
+- **`every` waits while the phone sleeps deeply**, until Android wakes up for a moment by itself. In a night that can be some hours. What has to come in time is a moment.
+- When the user stops the app in Android's settings, or restricts its battery use, nothing runs until the app is opened again. That is what these buttons are for.
 - A phone may stop a job, and some makers do that a lot. So a job has to be one that can begin again, which `saved` and `single fn` help with.
+
+### When a job really runs
+
+Tried on emulators with Android 9 and 14, with the app closed. `tools/android-wakes` does all of it again, but for what is marked "by hand". The 4 and the
+26 minutes are worked out from Android's rules, and a test holds them. Nobody has waited for each of these cases.
+
+| Situation | What happens |
+|---|---|
+| The phone sleeps deeply | A moment comes up to 4 minutes late, an exact one within seconds. Both have the network, and `every` waits |
+| The phone was off, or restarts | What was missed runs right after the start, and all that is planned stays |
+| Somebody opens the app a few times a week | Up to 26 minutes late, since Android 12. Android gives such an app two alarms in an hour |
+| Somebody opens it once in weeks | Up to an hour late since Android 12, and Android gives it one alarm in an hour. Exact ones still come to the minute |
+| Nearly never, since Android 12 | Android gives it one alarm in a day. So the second moment of a day can wait until the next |
+| The user restricts its battery use | Nothing runs, also nothing exact (by hand). What was missed runs when the app is opened |
+| The user stops the app in the settings | The same, and Android forgets all jobs. They are there again when the app is opened |
+| Android ends the app in the middle of a job | The job begins again, by itself. What it saved until then is whole, never half of a change |
+| A new version of the app comes | All that is planned stays |
+| Another clock or time zone | `at` follows the user, and never comes twice within half a day |
+
+An emulator can't show what makers add: battery managers of their own, lists of apps that may start by themselves. They can hold back more than this.
 
 ### How it works
 
@@ -68,6 +88,9 @@ What it can't count on:
 - Android forgets alarms at a restart. So the plans are in a small file, and one receiver reads it after a restart, an update of the app, a new clock, another time zone and each
   alarm: it runs what is due and sets the next alarm. No script runs for that.
 - **Only two alarms at a time**: the next moment, and the next exact one.
+- **An alarm that is about can come late by three quarters of the time until then**, an hour at most on Android 14, and a phone that sleeps takes all of it. So the plugin asks for one so
+  early that it ends 4 minutes after the moment. When Android comes sooner, it asks again. That is 7 short looks at most for a moment tomorrow, and no script runs for them.
+- **Before Android 12 every moment is an exact alarm.** There it needs no permission, and Android let another one wait for up to 18 hours of a day.
 - The engine tells the plugin [which jobs there are](native.md#words-for-kotlin) after `main`.
 
 ### Decisions
@@ -75,6 +98,8 @@ What it can't count on:
 | Decision | Reason |
 |---|---|
 | About is the default, and exact is a call of its own that can fail | Since Android 12 the user has to allow exact alarms, and Google's store only lets clocks and calendars ask. A reminder that comes four minutes late is fine for nearly all apps, and costs the battery less |
+| Four minutes, and not one | Each halving is one more look at the clock for each moment. Android itself waits 10 minutes with alarms that may be a little late |
+| No early look for an app that is seldom used | It would take one of the few alarms that Android gives it, and then the moment itself would wait for an hour |
 | `plan_exactly` plans nothing when it's not allowed | The app has to choose: ask the user, or take `plan`. Otherwise a user would trust an alarm that comes late, and nobody would have said so |
 | An exact moment that the user forbids later still comes, about | Late is better than never, and Android tells no app that it was forbidden |
 | One moment for each job | A name is enough to change it or to take it away. Who needs many moments keeps a list in `saved` and plans the next one in the job |

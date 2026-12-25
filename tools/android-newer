@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Finds classes of Drip that call what only a newer Android than API 26 has. Older phones check such a class again at every start and never
+compile it ahead, so it belongs into an object of its own: see android/renderer/Newer.kt. Needs the Android SDK.
+  tools/android-newer classes.dex..    not after R8, which gives classes other names
+"""
+import os, re, subprocess, sys
+import xml.etree.ElementTree as xml
+from pathlib import Path
+
+OLDEST = 26
+# These are for newer phones only, and nothing else in them is needed on older ones.
+ALLOWED = re.compile(r"drip/(renderer|engine)/(From\d\d|Gesture|Glass)\b")
+
+def newest(folder):
+    numbers = lambda path: [int(number) for number in re.findall(r"\d+", path.name)]
+    return max(Path(sdk, folder).iterdir(), key=numbers)
+
+sdk = os.environ.get("ANDROID_HOME", os.path.expanduser("~/android"))
+known = {}  # Each class of Android: since when, what it extends, and since when it has each member
+for one in xml.parse(newest("platforms") / "data/api-versions.xml").getroot().iter("class"):
+    first = int(float(one.get("since", "1")))
+    members = {it.get("name"): int(float(it.get("since", first))) for it in one if it.tag in ("method", "field")}
+    known[one.get("name")] = first, [it.get("name") for it in one if it.tag in ("extends", "implements")], members
+
+def since(owner, member):
+    """The first Android where this works, or None when it isn't one of Android's."""
+    if owner in own and member in own[owner][1]: return None
+    if owner in own: return since(own[owner][0], member)
+    if owner not in known: return None
+    first, above, members = known[owner]
+    if member in members: return max(first, members[member])
+    found = [it for it in (since(one, member) for one in above) if it]
+    return max(first, min(found)) if found else None
+
+dump = subprocess.run([newest("build-tools") / "dexdump", "-d", *sys.argv[1:]], check=True, capture_output=True).stdout.decode(errors="replace").splitlines()
+own, now, name = {}, None, ""  # Each class in the app: what it extends, and its own members
+for line in dump:
+    if found := re.match(r"  Class descriptor  : 'L(.*);'", line): now = found[1]; own[now] = "", set()
+    elif found := re.match(r"  Superclass        : 'L(.*);'", line): own[now] = found[1], own[now][1]
+    elif found := re.match(r"      name          : '(.*)'", line): name = found[1]
+    elif found := re.match(r"      type          : '(.*)'", line): own[now][1].add(name + found[1])
+
+calls = 0
+wrong = set()
+for line in dump:
+    if found := re.match(r"  Class descriptor  : 'L(.*);'", line): now = found[1]; continue
+    if not now.startswith(("drip/renderer/", "drip/engine/")) or ALLOWED.match(now): continue
+    if found := re.search(r"\|[0-9a-f]+: invoke-\S+ .*, L([^;]+);\.([^:]+):(\(.*\)\S+)", line):
+        calls += 1
+        first = since(found[1], found[2] + found[3])
+        says = f"{found[1]}.{found[2]}"
+    elif found := re.search(r"\|[0-9a-f]+: (?:new-instance|check-cast|instance-of|const-class) .*, L([^;]+);", line):
+        first, says = known.get(found[1], (1,))[0], found[1]
+    else: continue
+    if first and first > OLDEST: wrong.add(f"{now} uses {says}, which came with API {first}")
+# Another form of the dump would find nothing, and nobody would notice.
+if calls < 1000: sys.exit(f"only {calls} calls found in {' '.join(sys.argv[1:])}")
+if wrong: sys.exit("\n".join(sorted(wrong)) + "\nThis belongs into an object as in android/renderer/Newer.kt")

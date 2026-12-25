@@ -865,6 +865,42 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("2027-03-28T03:30", java.time.Instant.ofEpochMilli(Plans.daily(9_000_000, time("2027-03-27T02:30:01$berlin"), time("2027-03-27T12:00:00$berlin"), java.time.ZoneId.of("Europe/Berlin"))).atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDateTime().toString())
     },
 
+    "background_android is late by a few minutes at most, whenever Android comes" to {
+        val minute = 60_000L
+        for (far in listOf(1L, 5, 9, 10, 60, 24 * 60, 30 * 24 * 60)) for (late in 0..4) {
+            var now = 0L
+            var steps = 0
+            while (now < far * minute) {
+                val asked = Plans.step(far * minute, now)
+                check(asked in now + 1..far * minute) { "$far minutes: $asked at $now" }
+                // Android comes when it wants to, from the moment itself to three quarters of the time until then later.
+                now = asked + (asked - now) * 3 / 4 * late / 4
+                steps += 1
+            }
+            check(now <= (far + 4) * minute) { "$far minutes: late by ${now - far * minute} ms" }
+            check(steps <= 12) { "$far minutes: the phone wakes up $steps times" }
+            if (late == 4) same(1, steps, "$far minutes, when the phone sleeps")
+        }
+    },
+
+    "background_android leaves alarms for the moment itself, when Android gives two in an hour" to {
+        val minute = 60_000L
+        val random = kotlin.random.Random(1)
+        for (far in 1L..400) for (late in 0..8) {
+            val came = ArrayList<Long>()
+            var now = 0L
+            while (now < far * minute) {
+                val asked = Plans.step(far * minute, now, Plans.TWO_AN_HOUR)
+                val part = if (late < 5) late / 4.0 else random.nextDouble()
+                // The third waits until an hour after the first. Android adds an hour at most by itself.
+                val free = came.filter { it > asked - 60 * minute }.let { if (it.size < 2) asked else it[it.size - 2] + 60 * minute }
+                now = maxOf(free, asked + (minOf((asked - now) * 3 / 4, 60 * minute) * part).toLong())
+                came += now
+            }
+            check(now <= (far + 27) * minute) { "$far minutes: late by ${now - far * minute} ms, after $came" }
+        }
+    },
+
     "wakes: a job runs at its moment, also while the app is closed" to {
         until("the plan") { planned("Often").size == 1 }
         val often = planned("Often").single()

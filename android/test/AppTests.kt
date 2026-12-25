@@ -929,7 +929,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
             until("the detail") { renderer.view.words() == listOf("Operating Systems") }
             fun page() = (renderer.view as android.view.ViewGroup).run { getChildAt(childCount - 1) }
             // What Android calls while a finger comes in from the edge.
-            val gesture = renderer.gesture()
+            val gesture = drip.renderer.Gesture(renderer.screen.back)
             fun at(part: Float) = android.window.BackEvent(40f, 900f, part, android.window.BackEvent.EDGE_LEFT)
             main { gesture.onBackStarted(at(0f)) }
             shows("Can skip 2")

@@ -32,13 +32,46 @@ Snapdragon 695, Android 14 and 90 Hz, and its battery saver was on. These two ra
 | Median and longest frame | 6.0 and 23.7 ms | 7.1 and 25.3 ms | 7.9 and 27.6 ms | 5.1 and 21.2 ms | 4.7 and 15.9 ms |
 
 - **Scripts take about twice as long on the older phone,** and a search nearly three times. The tablet is between them.
-- **Opening** counts from making the engine to the first frame. Android's own start isn't in it. The first run on the older phone was much slower than the second, and
-  nobody has looked for the reason. On the tablet only the first time of some examples was.
+- **Opening** counts from making the engine to the first frame. Android's own start isn't in it. The first run on the older phone was much slower than the second,
+  and [this is why](#why-the-first-opening-is-slower). On the tablet only the first time of some examples was.
 - **The fast phone showed 90 Hz and not 120.** Drip didn't tell Android how fast a page goes, and [now it does](screen.md#how-many-frames-in-a-second). The
   flings of this test also come from the app itself, so Android sees no finger and doesn't give more frames for one, as it does for a real one. The phone
   has to be measured again. At 120 Hz a frame has 8.3 ms, so the median fits, but there is less room.
 - The interpreter in that version was still built to be small. [Since then](#the-interpreter-in-the-library-for-phones) it's built to be fast.
 - A phone for the lowest price, with 2 or 3 GB of memory, hasn't been measured.
+
+### Why the first opening is slower
+
+A new process does much for the first time, and Android runs a new app before it has compiled it. A profile on an emulator with Android 11 and two cores shows where the time of
+the very first screen goes, in ms of the processor:
+
+| What | Before | What was done |
+|---|---|---|
+| Android checks some classes of Drip again, among them the renderer and the list. They named something that only a newer Android has, so it can't check or compile them ahead | 13 | They no longer name it: [Newer.kt](../android/renderer/Newer.kt). `tools/apk` stops when one does again |
+| Finding and linking all other classes | about 30 | [A baseline profile](native.md#what-a-phone-compiles-at-the-install), for apps from a store |
+| Code that isn't compiled, on the engine's thread alone | about 9 | The same |
+| Android's line breaker, which only larger letters need | 3 to 6 | Made when a text needs it |
+| The graphics chip and its programs | 23 to 27 | Nothing. Android does it once in each process, and later screens take 2 |
+| Loading the library | 6 to 7 | Nothing. The engine can't begin without it |
+| The time zone, and measuring the first letters | 4 and 5 | Nothing. The first screen needs both |
+
+Fonts and layout are no cause of their own. The same nine examples before and after, on that emulator, each version in turns in a new process:
+
+| | Before | Installed by hand | From a store |
+|---|---|---|---|
+| Very first screen, median of 18 starts | 226 ms | 191 ms | 201 ms |
+| Of that on the processor | 74 ms | 76 ms | 58 ms |
+| Of that on the main thread | 30 ms | 26 ms | 18 ms |
+| The other eight, first time, median of 6 runs | 118 ms | 96 ms | 99 ms |
+| Of that on the processor | 51 ms | 46 ms | 43 ms |
+| All nine, opened again | 81 ms | 88 ms | 83 ms |
+
+- **What is sure is the direction, and not each number.** One opening can take twice as long as the next there, because the emulator draws without a graphics chip. In an earlier
+  round of 7 runs, the other eight took 100, 107 and 90 ms, and 65, 61 and 47 ms on the processor.
+- **No phone has been measured with it yet.** Its processor is slower and its graphics chip faster than here, so code that isn't compiled should matter more there.
+- **The older phone had the app installed by hand,** so its second run was probably faster because Android had compiled some of it during the first. A baseline profile
+  changes nothing for such an app. In one from a store it's there from the start.
+- Loading classes and measuring a text ahead, on a thread of its own, gave nothing: 131 ms instead of 127, median of 18. So it isn't built.
 
 ## Ordinary screens
 
