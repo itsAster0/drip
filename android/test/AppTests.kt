@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import drip.demo.DemoActivity
@@ -60,17 +61,35 @@ private fun World.showing(text: String): View? = renderer.view.parts().firstOrNu
 
 internal fun World.shows(text: String) = until("\"$text\"") { renderer.view.words().any { text in it } }
 
-/** Taps the middle of what shows this text. Scrolls there first, as a person would. */
+/** Whether something above this view would get a finger at this place of the window, such as a page that is still leaving. */
+private fun View.isBelowOthers(x: Int, y: Int): Boolean {
+    fun catches(view: View): Boolean {
+        val at = IntArray(2).also(view::getLocationInWindow)
+        if (!view.isShown || x !in at[0] until at[0] + view.width || y !in at[1] until at[1] + view.height) return false
+        return view.isClickable || view is ScrollPart || view is ViewGroup && (0 until view.childCount).any { catches(view.getChildAt(it)) }
+    }
+    val group = parent as? ViewGroup ?: return false
+    return (group.indexOfChild(this) + 1 until group.childCount).any { catches(group.getChildAt(it)) } || group.isBelowOthers(x, y)
+}
+
+/** Taps the middle of what shows this text. Scrolls there first, and waits until it rests with nothing above it, as a person would. */
 internal fun World.press(text: String) {
     until("\"$text\"") { showing(text)?.isShown == true }
     main { showing(text)!!.run { requestRectangleOnScreen(Rect(0, 0, width, height), true) } }
     settle()
-    val (x, y) = main {
-        val view = showing(text)!!
+    var place = 0 to 0
+    var since = 0L
+    until("\"$text\" to rest") {
+        val view = showing(text) ?: return@until false
         val at = IntArray(2).also(view::getLocationInWindow)
-        at[0] + view.width / 2 to at[1] + view.height / 2
+        val now = at[0] + view.width / 2 to at[1] + view.height / 2
+        if (now != place) {
+            place = now
+            since = SystemClock.uptimeMillis()
+        }
+        SystemClock.uptimeMillis() - since >= 100 && !view.isBelowOthers(now.first, now.second)
     }
-    tap(x, y)
+    tap(place.first, place.second)
 }
 
 internal fun World.write(text: String, into: String) {
@@ -105,6 +124,9 @@ private fun World.whole() = main {
     }
 }
 
+/** Where this text begins in the window, on the main thread. */
+private fun World.top(text: String): Int = IntArray(2).also { showing(text)?.getLocationInWindow(it) }[1]
+
 /** The pages of the plugin `design`: what is on them, what a screen reader says, and a picture of each. */
 private fun World.pages(name: String) {
     shows("Profile")
@@ -122,7 +144,8 @@ private fun World.pages(name: String) {
     key(KeyEvent.KEYCODE_BACK)
     shows("Profile")
     press("Another appearance")
-    settle()
+    // Its theme writes a value below its name.
+    until("the other appearance") { top("B.Tech") > top("Programme") }
     shot("$name-3")
     whole()
 }
