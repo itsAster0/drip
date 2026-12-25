@@ -9,13 +9,15 @@
 
 use crate::heap::Heap;
 use crate::load::{Do, Step};
+use crate::place;
 use drip_code::border::Engine;
+use drip_code::fits;
 use std::array;
 use std::cell::Cell;
 
 /// The most rows at a time.
 const ROWS: usize = 256;
-/// So many bytes fit into a register of every processor that we build for.
+/// So many bytes fit into a register of every processor with 64 bits that we build for.
 const BLOCK: usize = 16;
 /// Fewer rows than this are faster one by one: with 18 a small loop takes 1.2 times as long, and with 25 it's faster.
 pub const LEAST: usize = 24;
@@ -211,7 +213,7 @@ fn set_before(body: &[Step], parts: &[Part], first: Set) -> Vec<Option<Set>> {
             Part::Jump => {
                 goes(
                     &mut before,
-                    (at as i64 + i64::from(step.k)) as usize + 1,
+                    fits!(at as i64 + i64::from(step.k), usize) + 1,
                     set,
                 );
                 if step.op != Do::Jump {
@@ -329,7 +331,7 @@ pub fn many(body: &[Step], each: Step, regs: usize, is: impl Fn(&Step) -> u64) -
             places.push(reg);
             places.len() - 1
         });
-        at as u8
+        fits!(at, u8)
     };
     let mut ones = Vec::new();
     for (at, step) in body.iter().enumerate() {
@@ -359,7 +361,7 @@ pub fn many(body: &[Step], each: Step, regs: usize, is: impl Fn(&Step) -> u64) -
                     one.a = read.first().map_or(0, |&reg| place(reg));
                     one.b = read.get(1).map_or(0, |&reg| place(reg));
                     one.c = step.c;
-                    one.to = (at as i64 + i64::from(step.k)) as usize + 1;
+                    one.to = fits!(at as i64 + i64::from(step.k), usize) + 1;
                 }
                 Part::Add | Part::Sub if step.op != Do::AddIK => {
                     one.b = place(if step.b == step.a { step.c } else { step.b });
@@ -381,7 +383,7 @@ pub fn many(body: &[Step], each: Step, regs: usize, is: impl Fn(&Step) -> u64) -
         let again = later.iter().any(|it| it.part == Part::Value && it.a == b);
         let is_late = is_get || matches!(one.part, Part::Add | Part::Sub | Part::Push);
         if is_late && again {
-            ones[at].late = rows as u8;
+            ones[at].late = fits!(rows, u8);
             rows += 1;
         } else {
             ones[at].late = b;
@@ -457,16 +459,20 @@ impl Scratch {
         let items = if many.is_range {
             &[]
         } else {
-            let list = &heap.lists[reg(many.list) as usize].items;
-            list.get(from as usize..).unwrap_or(&[])
+            let list = &heap.lists[place(reg(many.list))].items;
+            let from = usize::try_from(from).ok();
+            from.and_then(|from| list.get(from..)).unwrap_or(&[])
         };
         let left = if many.is_range {
             let end = reg(many.list).cast_signed();
-            end.saturating_sub(from.cast_signed()).max(0) as usize
+            let left = end.saturating_sub(from.cast_signed()).max(0);
+            usize::try_from(left).unwrap_or(usize::MAX)
         } else {
             items.len()
         };
-        let mut rows = left.min(many.size.get()).min(most as usize);
+        let mut rows = left
+            .min(many.size.get())
+            .min(usize::try_from(most).unwrap_or(usize::MAX));
         for one in &many.body {
             if one.part == Part::Push {
                 let Some(room) = heap.room(reg(one.a)) else {
@@ -497,7 +503,7 @@ impl Scratch {
             if many.reads_item {
                 let next = |at: u64| items[0].wrapping_add(at);
                 let apart = (items.iter().zip(0..)).fold(0, |all, (it, at)| all | it ^ next(at));
-                self.first = (apart == 0).then_some(items[0] as usize);
+                self.first = (apart == 0).then_some(place(items[0]));
             }
         }
         if many.reads_at {
@@ -528,12 +534,15 @@ impl Scratch {
             match one.part {
                 Part::Push => {
                     let items = self.rows[usize::from(one.late)][..through].iter();
-                    let list = &mut heap.lists[regs[usize::from(one.a)] as usize].items;
+                    let list = &mut heap.lists[place(regs[usize::from(one.a)])].items;
                     (items.zip(&way.is).filter(goes)).for_each(|(&item, _)| list.push(item));
                 }
                 Part::Value if E::READS && one.op == Do::GetF => {
                     let from = self.rows[usize::from(one.late)][..through].iter();
-                    let rows = from.zip(&way.is).filter(goes).map(|(&row, _)| row as u32);
+                    let rows = from
+                        .zip(&way.is)
+                        .filter(goes)
+                        .map(|(&row, _)| fits!(row, u32));
                     engine.reads_rows(one.k as u32, way.count, rows);
                 }
                 _ => {}
@@ -801,12 +810,12 @@ impl Scratch {
             Do::EqT => some!(|b, c| Some(u64::from(heap.same_text(b, c)))),
             // Longer texts need steps.
             Do::FindT => some!(|b, c| {
-                let short = heap.texts[b as usize].len() < 512;
+                let short = heap.texts[place(b)].len() < 512;
                 short.then(|| heap.find_text(b, c).cast_unsigned())
             }),
             Do::GetL => some!(|b, c| {
-                let items = &heap.lists[b as usize].items;
-                items.get(c as usize).copied()
+                let items = &heap.lists[place(b)].items;
+                items.get(usize::try_from(c).ok()?).copied()
             }),
             Do::GetF => {
                 let column = &heap.columns[one.k as usize][..];
@@ -814,9 +823,13 @@ impl Scratch {
                     let of = &column[from..column.len().min(from + rows)];
                     new[..of.len()].copy_from_slice(of);
                 } else if way.count * 4 > rows {
-                    all!(|b, _c| column.get(b as usize).copied().unwrap_or(0));
+                    // The rows that don't count may have any number here, and not only one of a row.
+                    all!(|b, _c| {
+                        let value = usize::try_from(b).ok().and_then(|b| column.get(b));
+                        value.copied().unwrap_or(0)
+                    });
                 } else {
-                    some!(|b, _c| Some(column[b as usize]));
+                    some!(|b, _c| Some(column[place(b)]));
                 }
             }
             _ => unreachable!("`part` leaves the others out"),

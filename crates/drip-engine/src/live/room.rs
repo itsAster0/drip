@@ -508,6 +508,17 @@ mod tests {
         for end in 0..key.len() {
             assert_eq!(name_in(&key[..end]), None);
         }
+        // A damaged u32::MAX length must return None instead of wrapping `at + size` on 32-bit targets.
+        let max = u32::MAX.to_le_bytes();
+        let bad_scope = [1, max[0], max[1], max[2], max[3], b'a'];
+        assert_eq!(name_in(&bad_scope), None);
+        let bad_name = [0, max[0], max[1], max[2], max[3], b'a'];
+        assert_eq!(name_in(&bad_name), None);
+        let mut bad_part = vec![1];
+        put(&mut bad_part, b"S");
+        bad_part.extend([1, 0, 0, 0, 2]);
+        bad_part.extend(max);
+        assert_eq!(name_in(&bad_part), None);
     }
 
     /// `cargo test -p drip-engine --lib room -- --ignored --nocapture`

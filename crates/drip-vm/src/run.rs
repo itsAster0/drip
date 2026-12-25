@@ -1,11 +1,13 @@
 use crate::heap::{Heap, Phase, ROW, SOME_ZERO, func_parts, func_value, of_int, of_num};
 use crate::load::{Do, Step};
 use crate::many;
+use crate::place;
 use crate::task::Task;
 use crate::views::tell;
 use crate::world::{Spot, World, caller, way_back};
 use drip_code::Bug;
 use drip_code::border::{APP, Cell, Engine};
+use drip_code::fits;
 use drip_code::views::open_in;
 use std::ptr;
 
@@ -260,8 +262,10 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     break Halt::Bug(Bug::Overflow);
                 };
                 c!() = at.cast_unsigned();
-                let list = heap.lists.get_unchecked(b!() as usize);
-                if let Some(&$item) = list.items.get(at as usize) {
+                let list = heap.lists.get_unchecked(place(b!()));
+                if let Ok(at) = usize::try_from(at.cast_unsigned())
+                    && let Some(&$item) = list.items.get(at)
+                {
                     a!() = $item;
                     $then
                 }
@@ -301,9 +305,9 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
         // How many items come after the one that an `Each` is at.
         macro_rules! rows_left {
             () => {{
-                let list = heap.lists.get_unchecked(b!() as usize);
-                let next = c!().wrapping_add(1) as usize;
-                list.items.len().saturating_sub(next)
+                let list = heap.lists.get_unchecked(place(b!()));
+                let next = usize::try_from(c!().wrapping_add(1));
+                list.items.len().saturating_sub(next.unwrap_or(usize::MAX))
             }};
         }
         // A `GetF` of this record
@@ -311,7 +315,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
             ($item:expr) => {{
                 reads!((*i).k, $item);
                 let column = heap.columns.get_unchecked((*i).k as usize);
-                a!() = *column.get_unchecked($item as usize);
+                a!() = *column.get_unchecked(place($item));
             }};
         }
         // To the start of a loop that can take many.
@@ -323,12 +327,12 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
         }
         macro_rules! list_len {
             ($list:expr) => {
-                heap.lists.get_unchecked($list as usize).items.len()
+                heap.lists.get_unchecked(place($list)).items.len()
             };
         }
         macro_rules! text_len {
             ($text:expr) => {
-                heap.texts.get_unchecked($text as usize).len()
+                heap.texts.get_unchecked(place($text)).len()
             };
         }
 
@@ -336,7 +340,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
         macro_rules! reads {
             ($column:expr, $row:expr) => {
                 if E::READS {
-                    let (column, row) = ($column as u32, $row as u32);
+                    let (column, row) = ($column as u32, fits!($row, u32));
                     engine.reads(Cell::Field { column, row });
                 }
             };
@@ -434,7 +438,9 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         if !(x >= i64::MIN as f64 && x < -(i64::MIN as f64)) {
                             break Halt::Bug(Bug::Overflow);
                         }
-                        a!() = (x as i64).cast_unsigned();
+                        #[expect(clippy::cast_possible_truncation, reason = "it fits")]
+                        let x = x as i64;
+                        a!() = x.cast_unsigned();
                     }
                     Do::ScaleN => set_num!(int!(b!()) as f64 * num!(c!())),
                     Do::MulAddN => set_num!(num!(a!()) * num!(b!()) + num!(c!())),
@@ -580,14 +586,14 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         ptr::copy(r.add(1), r.add(takes), usize::from(case.inputs));
                         for at in 0..takes {
                             let column = heap.columns.get_unchecked(case.first as usize + at);
-                            *r.add(at) = *column.get_unchecked(row as usize);
+                            *r.add(at) = *column.get_unchecked(place(row));
                         }
                         i = code.add(case.start as usize - 1);
                     }
                     Do::GetF => {
                         reads!((*i).k, b!());
                         let column = heap.columns.get_unchecked((*i).k as usize);
-                        a!() = *column.get_unchecked(b!() as usize);
+                        a!() = *column.get_unchecked(place(b!()));
                     }
                     Do::SetF => {
                         let (row, mut value) = (a!(), b!());
@@ -601,43 +607,52 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         let column = (*i).k as usize;
                         if !heap.is_fresh(column, row) {
                             let cell = Cell::Field {
-                                column: column as u32,
-                                row: row as u32,
+                                column: fits!(column, u32),
+                                row: fits!(row, u32),
                             };
                             let old = heap.columns.get_unchecked(column);
-                            let old = *old.get_unchecked(row as usize);
+                            let old = *old.get_unchecked(place(row));
                             engine.changes(cell, old);
                             if old != value {
                                 engine.differs(cell);
                             }
                         }
                         let column = heap.columns.get_unchecked_mut(column);
-                        *column.get_unchecked_mut(row as usize) = value;
+                        *column.get_unchecked_mut(place(row)) = value;
                     }
 
-                    Do::LenL => a!() = heap.lists.get_unchecked(b!() as usize).items.len() as u64,
+                    Do::LenL => a!() = heap.lists.get_unchecked(place(b!())).items.len() as u64,
                     Do::GetL => {
-                        let list = heap.lists.get_unchecked(b!() as usize);
-                        let Some(&value) = list.items.get(c!() as usize) else {
+                        let list = heap.lists.get_unchecked(place(b!()));
+                        let Ok(at) = usize::try_from(c!()) else {
+                            break Halt::Bug(Bug::Range);
+                        };
+                        let Some(&value) = list.items.get(at) else {
                             break Halt::Bug(Bug::Range);
                         };
                         a!() = value;
                     }
                     Do::TryL => {
-                        let list = heap.lists.get_unchecked(b!() as usize);
-                        let Some(&value) = list.items.get(c!() as usize) else {
+                        let list = heap.lists.get_unchecked(place(b!()));
+                        let Ok(at) = usize::try_from(c!()) else {
+                            jump!()
+                        };
+                        let Some(&value) = list.items.get(at) else {
                             jump!()
                         };
                         a!() = value;
                     }
                     Do::GetLF => {
-                        let list = heap.lists.get_unchecked(b!() as usize);
-                        let Some(&row) = list.items.get(c!() as usize) else {
+                        let list = heap.lists.get_unchecked(place(b!()));
+                        let Ok(at) = usize::try_from(c!()) else {
+                            break Halt::Bug(Bug::Range);
+                        };
+                        let Some(&row) = list.items.get(at) else {
                             break Halt::Bug(Bug::Range);
                         };
                         reads!((*i).k, row);
                         let column = heap.columns.get_unchecked((*i).k as usize);
-                        a!() = *column.get_unchecked(row as usize);
+                        a!() = *column.get_unchecked(place(row));
                     }
                     Do::Each => each!(|_item| jump!()),
                     // `Each`, and then the `GetF` that it jumps to.
@@ -658,7 +673,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     }
                     Do::LoopMany => {
                         let rows = int!(b!()).saturating_sub(int!(a!()).saturating_add(1));
-                        let rows = rows.max(0) as usize;
+                        let rows = usize::try_from(rows.max(0)).unwrap_or(usize::MAX);
                         many!(rows);
                         counts!(again!())
                     }
@@ -677,20 +692,23 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         );
                     }
                     Do::SortI => with_steps!(heap.steps_to_sort(b!(), false), {
-                        a!() = make!(heap.sort(b!(), of_int, (*i).k as u16));
+                        a!() = make!(heap.sort(b!(), of_int, fits!((*i).k, u16)));
                         made!();
                     }),
                     Do::SortN => with_steps!(heap.steps_to_sort(b!(), false), {
-                        a!() = make!(heap.sort(b!(), of_num, (*i).k as u16));
+                        a!() = make!(heap.sort(b!(), of_num, fits!((*i).k, u16)));
                         made!();
                     }),
                     Do::SortT => with_steps!(heap.steps_to_sort(b!(), true), {
-                        a!() = make!(heap.sort_texts(b!(), (*i).k as u16));
+                        a!() = make!(heap.sort_texts(b!(), fits!((*i).k, u16)));
                         made!();
                     }),
                     Do::SetL => {
-                        let (at, value) = (b!() as usize, c!());
-                        let list = heap.lists.get_unchecked_mut(a!() as usize);
+                        let Ok(at) = usize::try_from(b!()) else {
+                            break Halt::Bug(Bug::Range);
+                        };
+                        let value = c!();
+                        let list = heap.lists.get_unchecked_mut(place(a!()));
                         match list.items.get_mut(at) {
                             Some(item) if !list.shared && is_free(list.code, &heap.phase) => {
                                 *item = value;
@@ -700,43 +718,52 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     }
                     Do::Push => {
                         let value = b!();
-                        let list = heap.lists.get_unchecked_mut(a!() as usize);
+                        let list = heap.lists.get_unchecked_mut(place(a!()));
                         let room = list.items.len() < list.items.capacity();
                         if room && !list.shared && is_free(list.code, &heap.phase) {
                             list.items.push(value);
                         } else {
-                            change!(heap.push(a!(), value, (*i).k as u16));
+                            change!(heap.push(a!(), value, fits!((*i).k, u16)));
                         }
                     }
                     Do::Insert => with_steps!(
                         list_len!(a!()) / 64,
-                        change!(heap.insert(a!(), b!() as usize, c!(), (*i).k as u16))
+                        change!(match usize::try_from(b!()) {
+                            Ok(at) => heap.insert(a!(), at, c!(), fits!((*i).k, u16)),
+                            Err(_) => Err(Bug::Range),
+                        })
                     ),
                     Do::Append => with_steps!(
                         list_len!(b!()) / 64,
-                        change!(heap.append(a!(), b!(), (*i).k as u16))
+                        change!(heap.append(a!(), b!(), fits!((*i).k, u16)))
                     ),
                     Do::RemoveL => with_steps!(
                         list_len!(a!()) / 64,
-                        change!(heap.remove_item(a!(), b!() as usize))
+                        change!(match usize::try_from(b!()) {
+                            Ok(at) => heap.remove_item(a!(), at),
+                            Err(_) => Err(Bug::Range),
+                        })
                     ),
 
-                    Do::LenM => a!() = heap.maps.get_unchecked(b!() as usize).keys.len() as u64,
+                    Do::LenM => a!() = heap.maps.get_unchecked(place(b!())).keys.len() as u64,
                     Do::TryM => {
                         let Some(at) = heap.find(b!(), c!()) else {
                             jump!()
                         };
-                        let map = heap.maps.get_unchecked(b!() as usize);
+                        let map = heap.maps.get_unchecked(place(b!()));
                         a!() = *map.values.get_unchecked(at);
                     }
-                    Do::SetM => change!(heap.set_key(a!(), b!(), c!(), (*i).k as u16)),
+                    Do::SetM => change!(heap.set_key(a!(), b!(), c!(), fits!((*i).k, u16))),
                     Do::RemoveM => with_steps!(
-                        heap.maps.get_unchecked(a!() as usize).keys.len() / 64,
+                        heap.maps.get_unchecked(place(a!())).keys.len() / 64,
                         change!(heap.remove_key(a!(), b!()))
                     ),
                     Do::KeyM => {
-                        let map = heap.maps.get_unchecked(b!() as usize);
-                        let Some(&key) = map.keys.get(c!() as usize) else {
+                        let map = heap.maps.get_unchecked(place(b!()));
+                        let Ok(at) = usize::try_from(c!()) else {
+                            break Halt::Bug(Bug::Range);
+                        };
+                        let Some(&key) = map.keys.get(at) else {
                             break Halt::Bug(Bug::Range);
                         };
                         a!() = key;
@@ -768,7 +795,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         made!();
                     }),
                     Do::SplitT => with_steps!(text_len!(b!()) / 512, {
-                        a!() = make!(heap.split(b!(), c!(), (*i).k as u16));
+                        a!() = make!(heap.split(b!(), c!(), fits!((*i).k, u16)));
                         made!();
                     }),
                     Do::CharT => {
@@ -776,7 +803,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         made!();
                     }
                     Do::CodesT => with_steps!(text_len!(b!()) / 512, {
-                        a!() = make!(heap.codes(b!(), (*i).k as u16));
+                        a!() = make!(heap.codes(b!(), fits!((*i).k, u16)));
                         made!();
                     }),
                     Do::ReadN => with_steps!(text_len!(b!()) / 512, {
@@ -826,7 +853,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                             engine.reads(open_in(parent, (*i).k as u32));
                         }
                         let scope = engine.current(parent, (*i).k as u32);
-                        let right = scope.is_none_or(|it| world.is_scope(it, (*i).k as u16));
+                        let right = scope.is_none_or(|it| world.is_scope(it, fits!((*i).k, u16)));
                         assert!(right, "the engine gave a scope of another kind");
                         a!() = u64::from(scope.is_some());
                         *r.add(usize::from((*i).a) + 1) = scope.unwrap_or(0);

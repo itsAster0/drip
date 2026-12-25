@@ -27,7 +27,7 @@ enum Leaves {
 struct Path {
     root: Root,
     /// Fields, and places of a list with [`PLACE`] added.
-    parts: Vec<usize>,
+    parts: Vec<u64>,
     /// Those that say which one it is.
     locals: Vec<LocalId>,
 }
@@ -38,7 +38,7 @@ enum Root {
     Decl(Id),
 }
 
-const PLACE: usize = 1 << 32;
+const PLACE: u64 = 1 << 32;
 
 struct Loop<'t> {
     span: Span,
@@ -284,9 +284,9 @@ impl<'t> Scan<'_, '_, 't> {
                 parts: vec![],
                 locals: vec![],
             }),
-            ExprKind::Field(of, field) => with(of, *field),
+            ExprKind::Field(of, field) => with(of, *field as u64),
             ExprKind::Index(of, at) => match at.kind {
-                ExprKind::Int(at) => with(of, PLACE + usize::try_from(at).ok()?),
+                ExprKind::Int(at) => with(of, PLACE + u64::try_from(at).ok()?),
                 _ => None,
             },
             ExprKind::Open(of) | ExprKind::Raw(of) => self.path(of),
