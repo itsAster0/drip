@@ -21,10 +21,11 @@ impl<'t> Lower<'t> {
         };
         let app = self.app;
         let place = (self.f.code.file, span);
-        let Some(of) = app.words.iter().find(|it| (it.file, it.span) == place) else {
+        let Some(&at) = self.words_at.get(&place) else {
             self.own_mistake(span, "a text to translate that nobody noted");
             return vec![self.text_of("")];
         };
+        let of = &app.words[at];
         // One that is there twice is worked out twice, but the second one changes nothing.
         let mut shown: Vec<(Slot, Slot)> = self.shown_values(pieces);
         let mut seen = vec![];
@@ -48,7 +49,10 @@ impl<'t> Lower<'t> {
     pub(super) fn translated_message(&mut self, text: &str) -> Slot {
         let app = self.app;
         let key = crate::texts::escaped(text);
-        let of = app.words.iter().find(|it| it.message && it.words == key);
+        let of = self
+            .word_messages
+            .get(key.as_str())
+            .map(|&at| &app.words[at]);
         match of {
             Some(of) => self.translated(of, &[], None),
             None => self.text_of(text),
@@ -164,7 +168,6 @@ impl<'t> Lower<'t> {
 
     /// The start that keeps this state as the phone, the window or the engine says. A test has a window, but no phone.
     pub(super) fn heard(&mut self, state: &Hidden) -> Option<usize> {
-        let app = self.app;
         let named = |name| matches!(state, Hidden::Own(id) if self.is_language(*id, name));
         // Their order in the file of the language.
         let which = match state {
@@ -175,11 +178,7 @@ impl<'t> Lower<'t> {
             _ if named("here") => 1,
             _ => return None,
         };
-        let ons =
-            app.decls.iter().enumerate().filter(|(_, decl)| {
-                decl.file == self.language && matches!(decl.kind, DeclKind::On(_))
-            });
-        let (on, _) = { ons }.nth(which)?;
+        let &on = self.language_ons.get(which)?;
         let func = self.root(on).0;
         self.start_at.get(&func).copied()
     }

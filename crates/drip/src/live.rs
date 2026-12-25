@@ -279,11 +279,21 @@ pub fn show(views: &Views, window: &Window, seen: &mut Seen) {
 
 /// `start` is the name of a start that tells what it gave.
 pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -> Outcome {
-    run_test(&module, &[], start, limits, time, &mut Seen::default())
+    let mut now = Duration::ZERO;
+    once(
+        module,
+        start,
+        limits,
+        time,
+        &mut now,
+        None,
+        &mut Seen::default(),
+    )
 }
 
 /// Runs a test, and says what the screen showed at its end. Each `earlier { }` comes first, with an app of its own that finds what the one
 /// before saved. The time goes on through all of them.
+#[allow(dead_code)]
 pub fn run_test(
     module: &Checked,
     earlier: &[String],

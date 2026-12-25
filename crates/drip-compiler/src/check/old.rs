@@ -14,7 +14,7 @@ use super::{Checker, Node, needed_first};
 use crate::error::{Note, Span};
 use crate::tree::FnKind;
 use crate::typed::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// One field, as the names that lead to it.
@@ -808,6 +808,15 @@ fn here(reads: &[Read], paths: &[Option<Path>], args: &[Vec<Read>]) -> Vec<(Read
     all
 }
 
+/// These, and all that they lead to.
+fn all_from(mut left: Vec<Id>, to: &[Vec<Id>]) -> HashSet<Id> {
+    let mut seen: HashSet<Id> = left.iter().copied().collect();
+    while let Some(id) = left.pop() {
+        left.extend(to[id].iter().filter(|&&it| seen.insert(it)));
+    }
+    seen
+}
+
 impl Checker<'_> {
     /// Whether others can run while this effect is asked. The clock and random numbers answer at once.
     /// It has no `->`, so nobody waits for it.
@@ -854,8 +863,39 @@ impl Checker<'_> {
         }
     }
 
+    /// Every body that can meet a pause, and all functions that these call. Nothing in any other one can be older than a pause.
+    fn near_pauses(&self) -> HashSet<Id> {
+        let calls: Vec<Vec<Id>> = (self.acts.reached())
+            .map(|to| {
+                to.filter(|&to| self.decls[to].file != self.language)
+                    .collect()
+            })
+            .collect();
+        let mut callers: Vec<Vec<Id>> = vec![vec![]; calls.len()];
+        for (id, calls) in calls.iter().enumerate() {
+            calls.iter().for_each(|&to| callers[to].push(id));
+        }
+        // What a function gives can be from before its pause, which counts for whoever calls it.
+        let own = (0..self.decls.len()).filter(|&id| {
+            let takes_one = match &self.decls[id].kind {
+                DeclKind::Fn(it)
+                | DeclKind::Screen(it)
+                | DeclKind::View(it)
+                | DeclKind::Behavior(it) => {
+                    let mut inputs = it.inputs.iter();
+                    inputs.any(|it| matches!(it.ty.open().0, Type::Fn(..)))
+                }
+                _ => false,
+            };
+            self.decls[id].file != self.language && (takes_one || self.acts.may_wait(id))
+        });
+        let near = all_from(own.collect(), &callers);
+        all_from(near.into_iter().collect(), &calls)
+    }
+
     pub(super) fn old_values(&mut self) {
         let mut shared = Shared::default();
+        let near = self.near_pauses();
         // Each function after those that it calls, so that what they do is known.
         let calls = |id: Id| {
             let mut calls = vec![];
@@ -871,16 +911,16 @@ impl Checker<'_> {
             calls
         };
         for id in needed_first(self.decls.len(), calls) {
-            if let DeclKind::Fn(function) = &self.decls[id].kind
+            if near.contains(&id)
+                && let DeclKind::Fn(function) = &self.decls[id].kind
                 && let Some(body) = &function.body
-                && self.decls[id].file != self.language
             {
                 let summary = self.follow(id, body, function.inputs.len(), &mut shared);
                 shared.summaries.insert(id, Rc::new(summary));
             }
         }
         for (id, decl) in self.decls.iter().enumerate() {
-            if decl.file == self.language {
+            if !near.contains(&id) {
                 continue;
             }
             match &decl.kind {

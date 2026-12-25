@@ -60,7 +60,7 @@ pub(crate) type Has<'t> = &'t dyn Fn(Id, usize) -> bool;
 
 /// Which function of the module something is.
 #[derive(Clone, PartialEq, Eq, Hash)]
-enum Key {
+pub(crate) enum Key {
     Decl(Id, Rc<[Type]>),
     /// A `let` outside of functions.
     Let(Id),
@@ -463,6 +463,16 @@ pub(crate) struct Lower<'t> {
     phones: Vec<Shown>,
     lets: HashSet<Id>,
     by_build: std::cell::Cell<bool>,
+    /// Views that have a default (unnamed) look, maybe inside a theme.
+    default_looks: HashSet<Id>,
+    /// Index of `app.words` by `(file, span)` for O(1) `tr(..)` lookup.
+    words_at: HashMap<(usize, Span), usize>,
+    /// Index of error-message words in `app.words` by escaped text.
+    word_messages: HashMap<&'t str, usize>,
+    /// The `on` declarations of the language file, in order.
+    language_ons: Vec<Id>,
+    /// Keys already lowered in an earlier `cannot_run` pass that do not need to be lowered again.
+    skip: Option<&'t HashSet<Key>>,
     f: Frame<'t>,
 }
 
@@ -474,12 +484,45 @@ pub(crate) fn lower<'t>(
     tells: Tells,
     has: Has<'t>,
 ) -> (Made<'t>, Vec<(FuncId, String)>) {
-    let mut lower = Lower::of(app, has);
+    let (made, ids, _) = lower_with(app, roots, tells, has, None);
+    (made, ids)
+}
+
+/// Same as [`lower`], skipping keys already lowered in an earlier pass, and returning all keys lowered here.
+pub(crate) fn lower_checked<'t>(
+    app: &'t App,
+    roots: &[Id],
+    skip: Option<&'t HashSet<Key>>,
+) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
+    lower_with(app, roots, Tells::Nothing, &|_, _| true, skip)
+}
+
+fn lower_with<'t>(
+    app: &'t App,
+    roots: &[Id],
+    tells: Tells,
+    has: Has<'t>,
+    skip: Option<&'t HashSet<Key>>,
+) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
+    let mut lower = Lower::of(app, has, skip);
     lower.test = roots
         .iter()
         .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
     if lower.test {
-        lower.find_answered();
+        lower.find_answered(roots);
+        // `calls.rs` reports `NOT_YET` when a test answers a `made by` function, and `test answer`
+        // stand-ins are only lowered when `self.test` is true; don't skip already-lowered callers then.
+        let answers_made = lower.answered.iter().any(|&id| {
+            app.exact.contains(&id)
+                || matches!(&app.decls[id].kind, DeclKind::Fn(f) if f.maker.is_some())
+        });
+        let has_stand_in = app
+            .decls
+            .iter()
+            .any(|decl| matches!(decl.kind, DeclKind::StandIn { .. }));
+        if answers_made || has_stand_in {
+            lower.skip = None;
+        }
     }
     let mut ids: Vec<(FuncId, String)> = roots.iter().map(|&id| lower.root(id)).collect();
     if matches!(tells, Tells::All | Tells::Results) {
@@ -536,7 +579,8 @@ pub(crate) fn lower<'t>(
         lets: lower.lets,
         by_build: lower.by_build.get(),
     };
-    (made, ids)
+    let known = lower.known.into_keys().collect();
+    (made, ids, known)
 }
 
 fn empty(place: Place) -> Func {
@@ -566,7 +610,7 @@ fn new_block(place: Place) -> crate::ir::Block {
 }
 
 impl<'t> Lower<'t> {
-    fn of(app: &'t App, has: Has<'t>) -> Self {
+    fn of(app: &'t App, has: Has<'t>, skip: Option<&'t HashSet<Key>>) -> Self {
         let language = app.files.len() - 1;
         let mut names: HashMap<&str, Vec<Id>> = HashMap::new();
         for (id, decl) in app.decls.iter().enumerate() {
@@ -575,14 +619,38 @@ impl<'t> Lower<'t> {
             }
         }
         let mut built: HashMap<Id, Vec<Id>> = HashMap::new();
-        for decl in &app.decls {
-            if let DeclKind::Theme { views, .. } = &decl.kind {
-                for &(view, own) in views {
-                    built.entry(view).or_default().push(own);
+        let mut default_looks: HashSet<Id> = HashSet::new();
+        let mut language_ons: Vec<Id> = vec![];
+        for (id, decl) in app.decls.iter().enumerate() {
+            if decl.file == language && matches!(decl.kind, DeclKind::On(_)) {
+                language_ons.push(id);
+            }
+            match &decl.kind {
+                DeclKind::Look(look) if look.name.is_none() => {
+                    default_looks.extend(look.part);
                 }
+                DeclKind::Theme { views, looks, .. } => {
+                    for &(view, own) in views {
+                        built.entry(view).or_default().push(own);
+                    }
+                    for look in looks.iter().filter(|it| it.name.is_none()) {
+                        default_looks.extend(look.part);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut words_at = HashMap::with_capacity(app.words.len());
+        let mut word_messages = HashMap::new();
+        for (at, word) in app.words.iter().enumerate() {
+            words_at.entry((word.file, word.span)).or_insert(at);
+            if word.message {
+                word_messages.entry(word.words.as_str()).or_insert(at);
             }
         }
         let error = names["Error"][0];
+        let first = |name: &str| names.get(name).and_then(|it| it.first().copied());
+        let (screen, connected) = (first("Screen"), first("Connected"));
         let code = Code {
             file: 0,
             owner: 0,
@@ -596,7 +664,7 @@ impl<'t> Lower<'t> {
             language,
             names,
             built,
-            types: Types::new(app, error),
+            types: Types::new(app, error, screen, connected),
             known: HashMap::new(),
             versions: HashMap::new(),
             jobs: VecDeque::new(),
@@ -626,6 +694,11 @@ impl<'t> Lower<'t> {
             phones: vec![],
             lets: HashSet::new(),
             by_build: std::cell::Cell::new(false),
+            default_looks,
+            words_at,
+            word_messages,
+            language_ons,
+            skip,
             f: Frame::new(0, Place::default(), code),
         }
     }
@@ -647,6 +720,7 @@ impl<'t> Lower<'t> {
                 let id = self.reserve();
                 self.known.insert(key.clone(), id);
                 let apply = matches!(key, Key::Apply(_));
+                let skipped = self.skip.is_some_and(|skip| skip.contains(&key));
                 let many = match &key {
                     Key::Decl(of, types) => {
                         let versions = self.versions.entry(*of).or_default();
@@ -662,7 +736,7 @@ impl<'t> Lower<'t> {
                         "This function needs itself for a new type each time, which never ends",
                         "call it with the same types that it was called with",
                     );
-                } else if !apply {
+                } else if !apply && !skipped {
                     self.jobs.push_back((id, Job::Key(key)));
                 }
                 id

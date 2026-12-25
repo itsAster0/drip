@@ -300,6 +300,7 @@ fn each_build_gets_the_release_that_fits() {
         let (mut phone, runs) = project.phone(name, build);
         assert_eq!(runs, None);
         assert_eq!(project.look(&mut phone), Ok(Next::Ready));
+        drop(phone);
         let (mut phone, runs) = project.phone(name, build);
         phone.shown().unwrap();
         assert_eq!(project.look(&mut phone), Ok(Next::Nothing));
@@ -788,6 +789,7 @@ fn a_lost_key_is_replaced_with_the_second_one() {
         let (mut phone, _) = project.phone("phone", 1);
         phone.shown().unwrap();
         assert_eq!(project.look(&mut phone), Ok(Next::Ready));
+        drop(phone);
         let runs = project.phone("phone", 1).1.unwrap();
         assert_eq!((runs.number, runs.key.turn), (number, 1));
     }

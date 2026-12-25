@@ -90,6 +90,7 @@ pub struct Types<'t> {
     pub names: Vec<String>,
     /// The kinds of scopes that are used, each after the one around it. The number of the first is 1.
     pub scopes: Vec<Id>,
+    scope_at: HashMap<Id, u16>,
     /// Each view for any type that keeps something, with the types it's used for. As a kind of scope, their numbers come after those of
     /// the declarations.
     views: Vec<Key>,
@@ -111,23 +112,19 @@ pub struct Types<'t> {
 }
 
 impl<'t> Types<'t> {
-    pub fn new(app: &'t App, error: Id) -> Self {
-        let language = app.files.len() - 1;
-        let named = |name: &str| {
-            let mut decls = app.decls.iter();
-            decls.position(|it| it.file == language && it.name == name)
-        };
+    pub fn new(app: &'t App, error: Id, screen: Option<Id>, connected: Option<Id>) -> Self {
         Types {
             app,
             error,
-            screen: named("Screen"),
-            connected: named("Connected"),
+            screen,
+            connected,
             // `Int` is always there, because a call may need a register for nothing.
             raw: vec![Raw::Int],
             numbers: HashMap::from([(Raw::Int, 0)]),
             records: vec![],
             names: vec![],
             scopes: vec![],
+            scope_at: HashMap::new(),
             views: vec![],
             keys: vec![],
             tuples: HashMap::new(),
@@ -313,20 +310,21 @@ impl<'t> Types<'t> {
 
     /// The number of a kind of scope. Those around it get theirs first.
     pub fn scope(&mut self, id: Id) -> u16 {
-        if let Some(at) = self.scopes.iter().position(|&it| it == id) {
-            return at as u16 + 1;
+        if let Some(&at) = self.scope_at.get(&id) {
+            return at;
         }
         if let Some(outer) = self.outer(id) {
             self.scope(outer);
         }
         self.scopes.push(id);
-        self.scopes.len() as u16
+        let at = self.scopes.len() as u16;
+        self.scope_at.insert(id, at);
+        at
     }
 
     /// The number of a kind that has one.
     pub fn kind(&self, id: Id) -> u16 {
-        let at = self.scopes.iter().position(|&it| it == id);
-        at.expect("it has a number") as u16 + 1
+        self.scope_at[&id]
     }
 
     /// The kind of scope that a view keeps its state in. One for any type has a kind for each, because the state has another type too.
