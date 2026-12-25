@@ -155,8 +155,7 @@ impl<'t> Lower<'t> {
         }
         let at = self.types.function(ty);
         self.report_type();
-        let apply = self.function(Key::Apply(at));
-        self.call_function(apply, from, result);
+        self.call_value_of(at, from, result);
         self.give(vec![]);
     }
 
@@ -193,8 +192,7 @@ impl<'t> Lower<'t> {
         from.extend(&area);
         let at = self.types.function(ty);
         self.report_type();
-        let apply = self.function(Key::Apply(at));
-        let placed = self.call_function(apply, from, result);
+        let placed = self.call_value_of(at, from, result);
         for (test, why) in [
             (
                 "places_each",
@@ -252,8 +250,7 @@ impl<'t> Lower<'t> {
         }
         let at = self.types.function(ty);
         self.report_type();
-        let apply = self.function(Key::Apply(at));
-        let figures = self.call_function(apply, from, result);
+        let figures = self.call_value_of(at, from, result);
         for (test, why) in [
             (
                 "figures_count",
@@ -551,8 +548,7 @@ impl<'t> Lower<'t> {
                 // One with a name draws here too.
                 let from = self.expr(body);
                 let at = self.types.function(&types[0]);
-                let apply = self.function(Key::Apply(at));
-                self.call_function(apply, from, &Type::Nil);
+                self.call_value_of(at, from, &Type::Nil);
             }
             _ => {}
         }
@@ -651,8 +647,7 @@ impl<'t> Lower<'t> {
                 let mut from = self.expr(body);
                 from.extend(value);
                 let at = self.types.function(&self.ty(&body.ty));
-                let apply = self.function(Key::Apply(at));
-                self.call_function(apply, from, &Type::Nil);
+                self.call_value_of(at, from, &Type::Nil);
             }
         }
         self.jump(done);

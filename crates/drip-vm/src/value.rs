@@ -88,7 +88,7 @@ impl Vm {
             | (Type::Num, Value::Num(_))
             | (Type::Bool, Value::Bool(_))
             | (Type::Text, Value::Text(_))
-            | (Type::Opt(_) | Type::Record(_), Value::Nil) => true,
+            | (Type::Opt(_) | Type::Record(_) | Type::Func(_), Value::Nil) => true,
             (Type::Opt(inner), value) => self.fits(value, inner, depth, found),
             (Type::List(item), Value::List(items)) => {
                 let mut items = items.iter();
@@ -128,7 +128,7 @@ impl Vm {
     fn make(&mut self, value: &Value, ty: u16, rows: &[u64]) -> Result<u64, Bug> {
         let kind = self.heap.types[usize::from(ty)];
         Ok(match (kind, value) {
-            (Type::Opt(_) | Type::Record(_), Value::Nil) => 0,
+            (Type::Opt(_) | Type::Record(_) | Type::Func(_), Value::Nil) => 0,
             (Type::Opt(inner), value) => match self.make(value, inner, rows)? {
                 0 => SOME_ZERO,
                 value => value,
@@ -238,7 +238,7 @@ impl Heap {
             Ok(())
         };
         match self.types[usize::from(ty)] {
-            Type::Int | Type::Num | Type::Bool | Type::Scope(_) => {}
+            Type::Int | Type::Num | Type::Bool | Type::Scope(_) | Type::Func(_) => {}
             Type::Text => take(self.texts[at].len() / 8)?,
             Type::Opt(_) if value == 0 => {}
             Type::Opt(inner) => self.measure(some(value), inner, records, depth, left)?,
@@ -302,7 +302,9 @@ impl Heap {
                 });
                 Value::Map(items.collect())
             }
-            Type::Record(_) if value == 0 => Value::Nil,
+            Type::Record(_) | Type::Func(_) if value == 0 => Value::Nil,
+            // Outside it only counts that there is one.
+            Type::Func(_) => Value::Record(Vec::new()),
             Type::Record(record) if records == Records::Stay => Value::Row(Row {
                 record: record.into(),
                 row: value as u32,

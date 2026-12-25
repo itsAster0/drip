@@ -14,8 +14,9 @@ def All (o : State) (P : Val → Prop) : Prop :=
   (∀ v ∈ o.regs, P v) ∧ (∀ w ∈ o.stack, ∀ v ∈ w.regs, P v) ∧ (∀ (q : Nat) c, o.cells[q]? = some c → ∀ v ∈ c.items, P v) ∧
   ∀ row ∈ o.rows, ∀ v ∈ row, P v
 
-/-- It says nothing about what has no list, and of an optional value the same as of what is in it. -/
-def Basic (P : Val → Prop) : Prop := (∀ v, v.list? = none → P v) ∧ ∀ v, P (.some v) ↔ P v
+/-- It says nothing about what has no list, of an optional value the same as of what is in it, and of a function value the same as
+of the place that holds what it took along. -/
+def Basic (P : Val → Prop) : Prop := (∀ v, v.list? = none → P v) ∧ (∀ v, P (.some v) ↔ P v) ∧ ∀ k p, P (.func k p) ↔ P (.ref p)
 
 def Known (o : State) (v : Val) : Prop := ∀ P, Basic P → All o P → P v
 
@@ -29,7 +30,7 @@ structure Rel (o o' : State) : Prop where
 
 theorem lt_of_some {cells : Cells} (h : cells[p]? = some c) : p < cells.size := (Array.getElem?_eq_some_iff.mp h).1
 
-theorem basic_ne (p : Nat) : Basic (·.list? ≠ some p) := ⟨fun _ h e => (by rw [h] at e; cases e), fun _ => .rfl⟩
+theorem basic_ne (p : Nat) : Basic (·.list? ≠ some p) := ⟨fun _ h e => (by rw [h] at e; cases e), fun _ => .rfl, fun _ _ => .rfl⟩
 
 theorem Rel.trans (h : Rel a b) (h' : Rel b c) : Rel a c where
   grows := Nat.le_trans h.grows h'.grows
@@ -54,7 +55,7 @@ theorem known_field (h : row ∈ o.rows) (hv : v ∈ row) : Known o v := fun _ _
 theorem known_junk : Known o .junk := fun _ hb _ => hb.1 _ rfl
 theorem known_plain : Known o (.plain x) := fun _ hb _ => hb.1 _ rfl
 theorem known_some : Known o (.some v) ↔ Known o v :=
-  ⟨fun h P hb ha => (hb.2 v).mp (h P hb ha), fun h P hb ha => (hb.2 v).mpr (h P hb ha)⟩
+  ⟨fun h P hb ha => (hb.2.1 v).mp (h P hb ha), fun h P hb ha => (hb.2.1 v).mpr (h P hb ha)⟩
 
 theorem Rel.move (hc : o'.cells = o.cells) (hf : o'.rows = o.rows) (hr : o'.regs = o.regs) (hs : o'.stack = o.stack) : Rel o o' :=
   .regs hc hf (fun _ hv => known_reg (hr ▸ hv)) (fun _ hw _ hv => known_stack (hs ▸ hw) hv)
@@ -138,19 +139,24 @@ theorem rel_shares {ws vs : List Val} : ∀ {o : State}, (∀ v ∈ vs, Known o 
     have h := ih (o := { o with cells := share o.cells v }) (fun w hw => known_share (hv w (.tail _ hw))) (fun w h => known_share (hw w h))
     exact ⟨(rel_share (hv v (.head _))).trans h.1, h.2.1.trans (size_share _ _), h.2.2⟩
 
-/-- A new list, which only the running function holds -/
-theorem rel_new {o : State} {items : Array Val} {marked keys} (hi : ∀ v ∈ items, Known o v)
-    (h : ({ o with cells := o.cells.push { marked, keys, items } } : State).put r (.ref o.cells.size) = .ok o') : Rel o o' := by
+/-- A new list, or what a function value took along, which only the running function holds -/
+theorem rel_cell {o : State} {items : Array Val} {marked keys} (hi : ∀ v ∈ items, Known o v)
+    (hnew : ∀ P, Basic P → P (.ref o.cells.size) → P v)
+    (h : ({ o with cells := o.cells.push { marked, keys, items } } : State).put r v = .ok o') : Rel o o' := by
   rw [put_ok h]
   refine ⟨by simp, fun P hb ha hn => ⟨fun w hw => ?_, ha.2.1, fun q c hc w hw => ?_, ha.2.2.2⟩, fun p c hc _ => ?_⟩
   · rcases mem_put hw with hw | rfl
     · exact ha.1 w hw
-    · exact hn _ (Nat.le_refl _) (by simp)
+    · exact hnew P hb (hn _ (Nat.le_refl _) (by simp))
   · simp only [Array.getElem?_push] at hc
     split at hc
     · cases hc; exact hi w hw P hb ha
     · exact ha.2.2.1 q c hc w hw
   · simp only [Array.getElem?_push, ite_eq_right (Nat.ne_of_lt (lt_of_some hc)), hc]
+
+theorem rel_new {o : State} {items : Array Val} {marked keys} (hi : ∀ v ∈ items, Known o v)
+    (h : ({ o with cells := o.cells.push { marked, keys, items } } : State).put r (.ref o.cells.size) = .ok o') : Rel o o' :=
+  rel_cell hi (fun _ _ h => h) h
 
 theorem rel_change {o : State} {items : Array Val} (hp : Known o (.ref p)) (hi : ∀ v ∈ items, Known o v)
     (h : o.change r p items keys = .ok o') : Rel o o' := by
@@ -316,6 +322,41 @@ theorem step_rel (h : step m o = .ok o') : Rel o o' := by
         · obtain ⟨j, hj⟩ := Array.mem_iff_getElem?.mp hv
           exact known_reg (Array.mem_iff_getElem?.mpr ⟨_, get_extract hj⟩)
         · exact known_stack hw hv
+  case NewF =>
+    obtain ⟨⟨_, types⟩, _, h⟩ := bind_ok h
+    obtain ⟨vs, hvs, h⟩ := bind_ok h
+    have all : ∀ v ∈ vs.toList, Known o v := fun v hv => known_reg (span_ok hvs v (Array.mem_toList_iff.mp hv))
+    rw [← Array.foldl_toList] at h
+    obtain ⟨h1, hs, h2⟩ := rel_shares all all
+    refine h1.trans (rel_cell (v := .func i.at o.cells.size) (marked := true) (keys := none)
+      (fun v hv => h2 v (Array.mem_toList_iff.mpr hv)) (fun P hb hn => (hb.2.2 _ _).mpr ?_) h)
+    simpa only [hs] using hn
+  case CallF =>
+    obtain ⟨of, _, h⟩ := bind_ok h
+    split at h
+    · cases h
+    · next k p _ =>
+      obtain ⟨g, _, h⟩ := bind_ok h
+      obtain ⟨c, hc, h⟩ := bind_ok h
+      have hc : o.cells[p]? = some c := by
+        cases e : o.cells[p]? with
+        | none => rw [e] at hc; cases hc
+        | some d => rw [e] at hc; cases hc; rfl
+      obtain ⟨s, hs, h⟩ := bind_ok h
+      cases steps_ok hs
+      split at h
+      · cases h
+      · obtain ⟨vs, hvs, h⟩ := bind_ok h
+        cases h
+        refine .regs rfl rfl (known_fill fun v hv => ?_) fun w hw v hv => ?_
+        · rcases Array.mem_append.mp hv with hv | hv
+          · exact known_item hc hv
+          · exact known_reg (span_ok hvs v hv)
+        · rcases List.mem_cons.mp hw with rfl | hw
+          · obtain ⟨j, hj⟩ := Array.mem_iff_getElem?.mp hv
+            exact known_reg (Array.mem_iff_getElem?.mpr ⟨_, get_extract hj⟩)
+          · exact known_stack hw hv
+    · cases h
   case Ret =>
     obtain ⟨vs, hvs, h⟩ := bind_ok h
     unfold State.leave at h
@@ -519,7 +560,7 @@ def Inside (o : State) : Prop :=
   (∀ (q : Nat) c, o.cells[q]? = some c → ∀ v ∈ c.items, Marked o.cells v) ∧ ∀ row ∈ o.rows, ∀ v ∈ row, Marked o.cells v
 
 theorem together_inside (h : Together m o s) : Inside o := by
-  obtain ⟨_, _, _, _, _, _, _, _, h, _, hr⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, _, h, _, hr⟩ := h
   refine ⟨h.inside, fun row hrow => ?_⟩
   obtain ⟨n, hn⟩ := Array.mem_iff_getElem?.mp hrow
   exact (hr.2 n row _ hn (Array.getElem?_eq_getElem (hr.1 ▸ (Array.getElem?_eq_some_iff.mp hn).1))).2
@@ -544,6 +585,10 @@ theorem Rel.shows (h : Rel o o') (hi : Inside o) (hs : Shows o.cells v x)
     refine .ref (h.cell _ _ hc ho) hp hn fun j v x hj hx => ih j v x hj hx fun p e => ?_
     obtain ⟨e', he, hm⟩ := hi.1 _ _ hc v (Array.mem_iff_getElem?.mpr ⟨j, hj⟩) p e
     exact ⟨e', he, .inl hm⟩
+  | func hc hmark hn _ ih =>
+    refine .func (h.cell _ _ hc (.inl hmark)) hmark hn fun j v x hj hx => ih j v x hj hx fun p e => ?_
+    obtain ⟨e', he, hm⟩ := hi.1 _ _ hc v (Array.mem_iff_getElem?.mpr ⟨j, hj⟩) p e
+    exact ⟨e', he, .inl hm⟩
 
 /-- **Whatever a task does between two pauses, what the others hold shows the same**: each state, note, answer and register of another
 task, at every moment. So a change in place is never seen outside the task that makes it. A record shows its number here: all who
@@ -559,7 +604,7 @@ def State.Holds (o : State) (v : Val) : Prop := v ∈ o.regs ∨ ∃ w ∈ o.sta
 def There (o : State) : Prop := All o fun v => ∀ p, v.list? = some p → p < o.cells.size
 
 theorem Rel.there (h : Rel o o') (ht : There o) : There o' :=
-  h.all _ ⟨fun _ h _ e => (by rw [h] at e; cases e), fun _ => .rfl⟩
+  h.all _ ⟨fun _ h _ e => (by rw [h] at e; cases e), fun _ => .rfl, fun _ _ => .rfl⟩
     ⟨fun v hv p e => Nat.lt_of_lt_of_le (ht.1 v hv p e) h.grows, fun w hw v hv p e => Nat.lt_of_lt_of_le (ht.2.1 w hw v hv p e) h.grows,
       fun q c hc v hv p e => Nat.lt_of_lt_of_le (ht.2.2.1 q c hc v hv p e) h.grows,
       fun row hr v hv p e => Nat.lt_of_lt_of_le (ht.2.2.2 row hr v hv p e) h.grows⟩

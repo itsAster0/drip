@@ -89,6 +89,10 @@ pub enum What {
     /// An instruction that changes the list or map in the first slot of `from`, which is also `out`.
     Change(Op),
     Call(FuncId),
+    /// A value for this function, which takes these slots along. They are its first inputs.
+    Value(FuncId),
+    /// Calls the value in the first slot, of the type with this place in `Types::functions`, with the others.
+    CallValue(usize),
     /// A record with these fields. The others are zero.
     New(Vec<u16>),
     Get(u16),

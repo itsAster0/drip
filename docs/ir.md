@@ -28,14 +28,16 @@ How `drip-compiler` makes a module from an app without mistakes. What a module i
 | Any other `T?` | A `Bool` that says if it's there, then those of `T` |
 | `enum` | Which case, the text from `fail(err, "why")` if it can be an error, then the values. Cases share slots |
 | `T!` | Whether it failed, then the error, then the value |
-| A function | One: a record with its number and what it takes along |
+| A function | One, a `Func`: which one it is, and what it takes along |
 
 - An `enum` that holds itself, is nested deeply or takes more than 7 slots is kept in a record. So a `T?` of one has 8 at most.
 - A list and a map hold one slot. A value with several goes into a record there. Nobody can see it.
 - A function gives up to 8 slots as its results. One with more gives them in a record too.
 - A function for any type is made once for each type that it's used with.
-- Calling a value goes through one function for each function type. It asks for the number and calls the right one. It only knows
-  the functions that the app makes a value of.
+- The functions of one type that the app makes a value of are the cases of that type, in one table of the module. `NewF` makes a value and
+  `CallF` calls one, so nothing asks for the number of a case. What a case takes along is a record of its own, and one that takes nothing
+  needs no memory.
+- An input of the type is lent when every case only reads it.
 
 ## Small functions
 
@@ -56,7 +58,7 @@ A call is the slowest thing in a script, so a call of a small function is replac
 - **A call of an input that is a function waits** when small functions are built into `count`. Whoever calls `count` makes the value, so there it's
   known which function it is, and the call goes to that one. Then it can be built in too.
 - A function that calls such an input may have 40 instructions when the value is made at its caller. `max` has 25.
-- A value is known when one step makes it, with its number and with what it takes along, and nothing sets one of these again. A `var` that holds a function, or
+- A value is known when one step makes it, and nothing sets one of these again. A `var` that holds a function, or
   one that an `if` picks, is still looked up.
 
 ## Tests with a known answer

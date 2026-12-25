@@ -54,6 +54,7 @@ def ty : Read Ty := do
   | 6, _, 0 => return .record x
   | 7, _, 0 => return .opt x
   | 8, _, 0 => return .scope x
+  | 9, _, 0 => return .func x
   | _, _, _ => failure
 
 def text : Read String := do
@@ -114,10 +115,13 @@ def module : Read Module := do
   -- `DRIP`
   if (← u32) ≠ 0x50495244 then failure
   -- The version
-  if (← u32) ≠ 8 then failure
+  if (← u32) ≠ 9 then failure
   let m : Module := {
     types := ← list ty
     records := ← list (return { name := ← text, fields := ← list u16 })
+    values := ← list (return {
+      name := ← text, inputs := ← list u16, lent := ← list flag, results := ← list u16
+      cases := ← list (return { func := ← u32, takes := ← maybe u16 }) })
     scopes := ← list (return { name := ← text, parent := ← u16, key := ← list u16, many := ← flag })
     states := ← list (return {
       scope := ← u16, name := ← text, means := ← text, saved := ← maybe u16, «private» := ← flag

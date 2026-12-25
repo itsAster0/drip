@@ -1,6 +1,7 @@
 use crate::states::{Flow, State, give_away};
 use crate::{
-    Effect, Func, Ins, Is, Module, Of, Op, Scope, ScopeState, Shape, Source, Start, Type, Was,
+    Effect, Func, Ins, Is, Module, Of, Op, Scope, ScopeState, Shape, Source, Start, Type, Values,
+    Was,
 };
 use std::collections::HashSet;
 
@@ -28,12 +29,13 @@ impl Checked {
         flow.expect("the function was accepted").before(at)
     }
 
-    /// The states while function `func` waits for its `Call` at `at`. One that asks the engine there stands at its instruction, and
+    /// The states while function `func` waits for its `Call` or `CallF` at `at`. One that asks the engine there stands at its instruction, and
     /// [`states`](Self::states) tells its registers. Only of the registers before `a`: the rest belong to
     /// the called function, and what was lent from them is `Unset`.
     pub fn waiting(&self, func: usize, at: usize) -> Vec<State> {
         let ins = self.0.funcs[func].code[at];
-        assert_eq!(ins.op, Op::Call, "only a call waits");
+        let calls = matches!(ins.op, Op::Call | Op::CallF);
+        assert!(calls, "only a call waits");
         let mut regs = self.states(func, at);
         give_away(&mut regs, ins.a);
         regs.truncate(ins.a.into());
@@ -62,6 +64,8 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
     need(module.types.len() <= most, "too many types").map_err(refused(0, module.types.len()))?;
     need(module.records.len() <= most, "too many records")
         .map_err(refused(0, module.records.len()))?;
+    need(module.values.len() <= most, "too many types of functions")
+        .map_err(refused(0, module.values.len()))?;
     need(module.scopes.len() <= most, "too many scopes")
         .map_err(refused(0, module.scopes.len()))?;
     need(module.shapes.len() <= most, "too many shapes")
@@ -81,6 +85,13 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
     // All of these come before any code, because a call relies on the inputs and results of another function.
     for (func, f) in module.funcs.iter().enumerate() {
         shape(&module, f).map_err(refused(func, 0))?;
+    }
+    names.clear();
+    for (at, of) in module.values.iter().enumerate() {
+        values(&module, of).map_err(refused(0, at))?;
+        // The interpreter takes two that look the same for one type, and calls the functions of one of them.
+        let new = of.cases.is_empty() || names.insert((0, &*of.name));
+        need(new, TWICE).map_err(refused(0, at))?;
     }
     names.clear();
     for (at, state) in module.states.iter().enumerate() {
@@ -162,13 +173,56 @@ fn type_entry(m: &Module, at: usize) -> Rule {
         Type::Opt(t) => {
             let ok = matches!(
                 before(t)?,
-                Type::Text | Type::List(_) | Type::Map(..) | Type::Record(_)
+                Type::Text | Type::List(_) | Type::Map(..) | Type::Record(_) | Type::Func(_)
             );
-            need(ok, "an Opt isn't of Text, List, Map or Record")
+            need(ok, "an Opt isn't of Text, List, Map, Record or Func")
         }
         Type::Scope(kind) => need(m.scope(kind).is_some(), "a type names an unknown scope"),
+        Type::Func(of) => need(
+            usize::from(of) < m.values.len(),
+            "a type names an unknown type of functions",
+        ),
     }
 }
+
+/// `CallF` believes all of this about whatever function is in a value.
+fn values(m: &Module, of: &Values) -> Rule {
+    let known = |t: &u16| usize::from(*t) < m.types.len();
+    let all = of.inputs.iter().chain(&of.results);
+    need(
+        all.copied().all(|t| known(&t)),
+        "a type of functions has an unknown type",
+    )?;
+    need(of.results.len() <= 8, "more than 8 results")?;
+    need(
+        of.lent.len() == of.inputs.len(),
+        "lent isn't as long as the inputs",
+    )?;
+    let lendable = |(lent, t): (&bool, &u16)| !lent || m.can_lend(m.types[usize::from(*t)]);
+    need(of.lent.iter().zip(&of.inputs).all(lendable), CANT_LEND)?;
+    of.cases.iter().try_for_each(|case| {
+        let f = func(m, case.func)?;
+        let takes = match case.takes {
+            None => &[][..],
+            Some(record) => {
+                let record = m.records.get(usize::from(record));
+                let fields = &record.ok_or("a case takes an unknown record")?.fields;
+                need(!fields.is_empty(), "a case takes a record without fields")?;
+                fields
+            }
+        };
+        let inputs = &f.regs[..usize::from(f.inputs)];
+        let split = inputs.split_at_checked(takes.len());
+        let (first, rest) = split.ok_or(OTHER_CASE)?;
+        need(m.same(first, takes) && m.same(rest, &of.inputs), OTHER_CASE)?;
+        need(m.same(&f.results, &of.results), OTHER_CASE)?;
+        let lent = f.lent[takes.len()..].iter().zip(&of.lent);
+        let reads = lent.into_iter().all(|(own, lent)| *own || !lent);
+        need(reads, "a case changes what is lent to it")
+    })
+}
+
+const OTHER_CASE: &str = "a case takes or gives something else than its type";
 
 /// The app and another version know these by their names. Two with one name could have different types.
 const TWICE: &str = "two of a kind have the same name";
@@ -550,6 +604,14 @@ impl Place<'_> {
         }
     }
 
+    /// The type of the functions in `r`.
+    fn values(&self, r: u8) -> Rule<&Values> {
+        match self.ty(r.into())? {
+            Type::Func(at) => Ok(&self.m.values[usize::from(at)]),
+            _ => Err("a register isn't a function"),
+        }
+    }
+
     fn fields(&self, r: u8) -> Rule<&[u16]> {
         match self.ty(r.into())? {
             Type::Record(at) => Ok(&self.m.records[usize::from(at)].fields),
@@ -710,6 +772,18 @@ impl Place<'_> {
                     _ => Ok(()),
                 }
             }
+            Op::NewF => {
+                let case = self.values(a)?.case(k).ok_or(OUTSIDE)?;
+                case.takes.map_or(Ok(()), |record| {
+                    self.row(b.into(), &m.records[usize::from(record)].fields)
+                })
+            }
+            Op::CallF => {
+                let row = m.row(Ins { op, a, b, c, k }).ok_or(OUTSIDE)?;
+                let a = usize::from(a);
+                self.all_of(a, &row.results)?;
+                self.all_of(a + row.before_inputs(), &row.inputs)
+            }
             Op::Ret => self.row(a.into(), &self.f.results),
             Op::Stop => Ok(()),
 
@@ -748,8 +822,9 @@ impl Place<'_> {
 
             Op::New => self.row(b.into(), self.fields(a)?),
             Op::NoRow => {
-                let zero = matches!(self.ty(a.into())?, Type::Record(_) | Type::Scope(_));
-                need(zero, "a register isn't a record or a scope")
+                let ty = self.ty(a.into())?;
+                let zero = matches!(ty, Type::Record(_) | Type::Scope(_) | Type::Func(_));
+                need(zero, "a register isn't a record, a scope or a function")
             }
             Op::GetF => {
                 let fields = self.fields(b)?;
@@ -885,7 +960,7 @@ impl Place<'_> {
 mod tests {
     use super::*;
     use crate::Place;
-    use crate::{Case, Field, OPS, Part, Record, Row, Was};
+    use crate::{Case, Field, FuncCase, OPS, Part, Record, Row, Was};
 
     fn ins(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
         Ins { op, a, b, c, k }
@@ -921,9 +996,13 @@ mod tests {
     /// Two times a Bool, then two times an Int.
     const BOTH: u8 = 28;
     const INTS: u8 = 32;
-    const FROM: u8 = 33;
+    /// One of `values[0]`.
+    const FN: u8 = 33;
+    /// The result of a call of one, a Num. Then the function and its input, an Int.
+    const CALLF: u8 = 34;
+    const FROM: u8 = 37;
     /// The last one, an Int like `FROM`.
-    const TO: u8 = 34;
+    const TO: u8 = 38;
 
     const JUMP: &str = "a jump doesn't go forward to an instruction";
     const LOOP: &str = "a loop doesn't go back to an instruction";
@@ -962,13 +1041,20 @@ mod tests {
             ins(Op::Int, BOTH + 2, 0, 0, 0),
             ins(Op::Int, BOTH + 3, 0, 0, 0),
             ins(Op::NewL, INTS, 0, 0, 0),
+            ins(Op::NoRow, FN, 0, 0, 0),
+            ins(Op::Num, CALLF, 0, 0, 0),
+            ins(Op::NoRow, CALLF + 1, 0, 0, 0),
+            ins(Op::Int, CALLF + 2, 0, 0, 0),
             ins(Op::Int, FROM, 0, 0, 0),
             ins(Op::Int, TO, 0, 0, 0),
         ]
     }
 
+    /// How many functions there are in `with`.
+    const FUNCS: u32 = 8;
+
     /// The place of the instruction in `with`, and the one after it, which is the last.
-    const AT: usize = 33;
+    const AT: usize = 37;
     const HERE: i32 = AT as i32;
     const NEXT: i32 = HERE + 1;
 
@@ -992,8 +1078,17 @@ mod tests {
                 Type::Scope(1),
                 Type::Scope(2),
                 Type::List(0),
+                Type::Func(0),
             ],
-            records: vec![record(vec![0, 3]), record(vec![3, 0])],
+            records: vec![record(vec![0, 3]), record(vec![3, 0]), record(vec![3])],
+            // Both take an Int and give a Num. The second one takes a Text along.
+            values: vec![Values {
+                name: String::new(),
+                inputs: vec![0],
+                lent: vec![false],
+                results: vec![1],
+                cases: vec![case(6, None), case(7, Some(2))],
+            }],
             scopes: vec![
                 Scope {
                     name: "Account".into(),
@@ -1036,7 +1131,7 @@ mod tests {
                     results: vec![3],
                     regs: vec![
                         4, 5, 0, 3, 1, 2, 4, 5, 6, 7, 8, 0, 9, 10, 1, 0, 3, 4, 11, 12, 2, 12, 12,
-                        11, 3, 2, 3, 3, 2, 2, 0, 0, 13, 0, 0,
+                        11, 3, 2, 3, 3, 2, 2, 0, 0, 13, 14, 1, 14, 0, 0, 0,
                     ],
                     code,
                     pauses: true,
@@ -1055,8 +1150,14 @@ mod tests {
                 only(&[0], &[2]),
                 only(&[11], &[3, 1]),
                 only(&[], &[0]),
+                only(&[0], &[1]),
+                only(&[3, 0], &[1]),
             ],
         }
+    }
+
+    fn case(func: u32, takes: Option<u16>) -> FuncCase {
+        FuncCase { func, takes }
     }
 
     fn record(fields: Vec<u16>) -> Record {
@@ -1194,6 +1295,8 @@ mod tests {
             (ins(Op::Undo, 0, 0, 0, 0), ""),
             (ins(Op::Quit, 0, 0, 0, 0), ""),
             (ins(Op::Forget, OPENED, 0, 0, 2), "a"),
+            (ins(Op::NewF, FN, TEXT, 0, 1), "ab"),
+            (ins(Op::CallF, CALLF, 0, 0, 0), "a"),
         ]
     }
 
@@ -1239,8 +1342,8 @@ mod tests {
                 let others = (0..=255).filter(|r| match regs.get(usize::from(*r)) {
                     // These take every type of the same kind.
                     Some(&t) if any => {
-                        let scope = matches!(types[usize::from(t)], Type::Scope(_));
-                        kind(t) != kind(was) && !(one.op == Op::NoRow && scope)
+                        let zero = matches!(types[usize::from(t)], Type::Scope(_) | Type::Func(_));
+                        kind(t) != kind(was) && !(one.op == Op::NoRow && zero)
                     }
                     t => t != Some(&was),
                 });
@@ -1281,7 +1384,9 @@ mod tests {
             assert_eq!(why(with(ins(Op::SumF, INT, RECS, 0, k))), TABLE);
         }
         for (op, a, b, bad) in [
-            (Op::Call, 0, 0, [-1, 6]),
+            (Op::Call, 0, 0, [-1, 8]),
+            (Op::CallF, CALLF, 0, [-1, 1]),
+            (Op::NewF, FN, TEXT, [-1, 2]),
             (Op::GetS, TEXT, ACCOUNT, [-1, 2]),
             (Op::SetS, TEXT, ACCOUNT, [-1, 2]),
             (Op::KeyS, TEXT, ACCOUNT, [-1, 2]),
@@ -1508,6 +1613,7 @@ mod tests {
         let table = |types: &[Type]| Module {
             types: types.to_vec(),
             records: vec![record(vec![0])],
+            values: vec![nobody()],
             ..Module::default()
         };
         for good in [
@@ -1519,6 +1625,7 @@ mod tests {
             &[Type::Int, Type::List(0), Type::Opt(1)],
             &[Type::Int, Type::Map(0, 0), Type::Opt(1)],
             &[Type::Record(0), Type::Opt(0)],
+            &[Type::Func(0), Type::Opt(0)],
         ] {
             assert!(check(table(good)).is_ok(), "{good:?}");
         }
@@ -1529,7 +1636,7 @@ mod tests {
 
         let before = "a type names one that isn't before it";
         let key = "a map's key isn't Int, Bool or Text";
-        let opt = "an Opt isn't of Text, List, Map or Record";
+        let opt = "an Opt isn't of Text, List, Map, Record or Func";
         for (bad, reason) in [
             (&[Type::List(0)][..], before),
             (&[Type::List(1), Type::Int], before),
@@ -1544,6 +1651,11 @@ mod tests {
             (&[Type::Bool, Type::Opt(0)], opt),
             (&[Type::Text, Type::Opt(0), Type::Opt(1)], opt),
             (&[Type::Record(1)], "a type names an unknown record"),
+            (
+                &[Type::Func(1)],
+                "a type names an unknown type of functions",
+            ),
+            (&[Type::Func(0), Type::Map(0, 0)], key),
             // The app is kind 0, and never a value.
             (&[Type::Scope(0)], "a type names an unknown scope"),
             (&[Type::Scope(1)], "a type names an unknown scope"),
@@ -1639,6 +1751,126 @@ mod tests {
         assert_eq!(why(twice(2, 3)), WRONG);
     }
 
+    /// A type that no function has yet.
+    fn nobody() -> Values {
+        Values {
+            name: String::new(),
+            inputs: vec![],
+            lent: vec![],
+            results: vec![],
+            cases: vec![],
+        }
+    }
+
+    /// `CallF` calls any of the cases, so each of them has to fit.
+    #[test]
+    fn every_function_of_a_type_takes_and_gives_the_same() {
+        let none = |m: &mut Module| m.values.extend([nobody(), nobody()]);
+        assert_eq!(wrong(none), None);
+        let twice = |m: &mut Module| m.values.push(m.values[0].clone());
+        assert_eq!(wrong(twice), Some(TWICE));
+        // What a case takes along comes before what the call gives it.
+        assert_eq!(wrong(|m| m.values[0].cases.reverse()), None);
+        assert_eq!(
+            wrong(|m| m.values[0].inputs = vec![20]),
+            Some("a type of functions has an unknown type")
+        );
+        assert_eq!(
+            wrong(|m| m.values[0].results = vec![20]),
+            Some("a type of functions has an unknown type")
+        );
+        assert_eq!(
+            wrong(|m| m.values[0].results = vec![1; 9]),
+            Some("more than 8 results")
+        );
+        assert_eq!(
+            wrong(|m| m.values[0].lent = vec![]),
+            Some("lent isn't as long as the inputs")
+        );
+        assert_eq!(
+            wrong(|m| m.values[0].cases[0].func = FUNCS),
+            Some("a table names an unknown function")
+        );
+        assert_eq!(
+            wrong(|m| m.values[0].cases[1].takes = Some(3)),
+            Some("a case takes an unknown record")
+        );
+        assert_eq!(
+            wrong(|m| {
+                m.records[2].fields.clear();
+                m.values[0].cases[0].takes = Some(2);
+            }),
+            Some("a case takes a record without fields")
+        );
+        let changes: [fn(&mut Module); 8] = [
+            // Nothing of what it needs is taken, something that it doesn't want, too much, or in another order.
+            |m| m.values[0].cases[1].takes = None,
+            |m| m.values[0].cases[0].takes = Some(2),
+            |m| m.values[0].cases[1].takes = Some(1),
+            |m| m.funcs[7] = only(&[0, 3], &[1]),
+            // Another input or result.
+            |m| m.values[0].inputs = vec![3],
+            |m| m.funcs[6] = only(&[], &[1]),
+            |m| m.funcs[6] = only(&[0], &[0]),
+            |m| m.funcs[6] = only(&[0], &[]),
+        ];
+        for (at, change) in changes.into_iter().enumerate() {
+            assert_eq!(wrong(change), Some(OTHER_CASE), "{at}");
+        }
+    }
+
+    #[test]
+    fn a_call_of_a_value_lends_only_what_every_function_reads() {
+        // Both take a List of Text, and the caller gives one that is lent to it.
+        let lists = |lent: [bool; 2], of: bool| {
+            wrong(move |m| {
+                let gives = [ins(Op::Lend, CALLF + 2, LIST_IN, 0, 0)];
+                let call = ins(Op::CallF, CALLF, 0, 0, 0);
+                m.funcs[0].regs[usize::from(CALLF) + 2] = 4;
+                m.funcs[0].code[usize::from(CALLF)] = ins(Op::NewL, CALLF + 2, 0, 0, 0);
+                m.funcs[0]
+                    .code
+                    .splice(AT..AT, gives.into_iter().chain([call]));
+                for (func, lent) in [6, 7].into_iter().zip(lent) {
+                    let f = &mut m.funcs[func];
+                    *f.regs.last_mut().unwrap() = 4;
+                    *f.lent.last_mut().unwrap() = lent;
+                }
+                m.values[0].inputs = vec![4];
+                m.values[0].lent = vec![of];
+            })
+        };
+        assert_eq!(lists([true, true], true), None);
+        let changes = Some("a case changes what is lent to it");
+        assert_eq!(lists([true, false], true), changes);
+        assert_eq!(lists([false, true], true), changes);
+        let own = lists([true, true], false);
+        assert_eq!(own, Some(crate::states::NOT_OWNED));
+        assert_eq!(wrong(|m| m.values[0].lent = vec![true]), Some(CANT_LEND));
+    }
+
+    #[test]
+    fn a_function_that_is_nil_or_unset_isnt_called() {
+        // A register that nothing set.
+        assert_eq!(
+            wrong(|m| {
+                m.funcs[0].code[usize::from(CALLF) - 1] = ins(Op::Jump, 0, 0, 0, i32::from(CALLF));
+                m.funcs[0].code[AT] = ins(Op::CallF, CALLF, 0, 0, 0);
+            }),
+            Some(crate::states::NOT_SET)
+        );
+        // An Opt of one is another type.
+        assert_eq!(
+            wrong(|m| {
+                m.types.push(Type::Opt(14));
+                m.funcs[0].regs[usize::from(CALLF) + 1] = 15;
+                m.funcs[0].code[usize::from(CALLF) - 1] = ins(Op::Nil, CALLF + 1, 0, 0, 0);
+                m.funcs[0].code[AT] = ins(Op::CallF, CALLF, 0, 0, 0);
+            }),
+            Some(WRONG)
+        );
+    }
+
     /// Changes one thing in a good module, and says why it's refused then.
     fn wrong(change: impl FnOnce(&mut Module)) -> Option<&'static str> {
         let mut m = with(ins(Op::Stop, 0, 0, 0, 0));
@@ -1662,7 +1894,7 @@ mod tests {
         let map = wrong(|m| m.types.push(Type::Map(11, 0)));
         assert_eq!(map, Some("a map's key isn't Int, Bool or Text"));
         let opt = wrong(|m| m.types.push(Type::Opt(11)));
-        assert_eq!(opt, Some("an Opt isn't of Text, List, Map or Record"));
+        assert_eq!(opt, Some("an Opt isn't of Text, List, Map, Record or Func"));
     }
 
     /// Two states with one name could have two types, and the interpreter finds them by their names.
@@ -1771,7 +2003,7 @@ mod tests {
         let kind = Some("a state is in an unknown scope");
         assert_eq!(wrong(|m| m.states[0].scope = 3), kind);
         let func = Some("a table names an unknown function");
-        assert_eq!(wrong(|m| m.states[0].first = 6), func);
+        assert_eq!(wrong(|m| m.states[0].first = FUNCS), func);
         let does = Some("a first value pauses or sets state");
         assert_eq!(wrong(|m| m.funcs[5].pauses = true), does);
         assert_eq!(wrong(|m| m.funcs[5].sets = true), does);
@@ -1791,8 +2023,8 @@ mod tests {
     #[test]
     fn effects_have_known_types_and_at_most_8_results() {
         let unknown = Some("an effect has an unknown type");
-        assert_eq!(wrong(|m| m.effects[0].inputs = vec![0, 14]), unknown);
-        assert_eq!(wrong(|m| m.effects[0].results = vec![14]), unknown);
+        assert_eq!(wrong(|m| m.effects[0].inputs = vec![0, 99]), unknown);
+        assert_eq!(wrong(|m| m.effects[0].results = vec![99]), unknown);
         assert_eq!(wrong(|m| m.effects[0].results = vec![0; 8]), None);
         assert_eq!(
             wrong(|m| m.effects[0].results = vec![0; 9]),
@@ -1807,7 +2039,7 @@ mod tests {
                 m.funcs.push(f);
                 m.starts.push(Start {
                     name: "change".into(),
-                    func: 6,
+                    func: FUNCS,
                     after,
                     every,
                 });
@@ -1839,7 +2071,7 @@ mod tests {
             assert_eq!(start(f, (false, false)), None);
         }
         let func = Some("a table names an unknown function");
-        assert_eq!(wrong(|m| m.starts[0].func = 6), func);
+        assert_eq!(wrong(|m| m.starts[0].func = FUNCS), func);
     }
 
     /// A source of the account. Its states and functions come after those of `with`.
@@ -1928,7 +2160,7 @@ mod tests {
     fn every_part_of_a_group_says_whether_it_failed() {
         assert_eq!(wrong(|m| m.groups.push(vec![])), Some("a group is empty"));
         let func = Some("a table names an unknown function");
-        assert_eq!(wrong(|m| m.groups[0] = vec![3, 6]), func);
+        assert_eq!(wrong(|m| m.groups[0] = vec![3, FUNCS]), func);
         let failed = Some("a part of a group doesn't say whether it failed");
         for k in [1, 2, 4] {
             assert_eq!(wrong(|m| m.groups[0] = vec![3, k]), failed);

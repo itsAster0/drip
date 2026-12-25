@@ -321,6 +321,43 @@ fn a_bug_shows_when_something_else_ends_well_after_it() {
     assert!(text.contains("a.drip:4:"), "{text}");
 }
 
+/// `sum` calls itself, so it isn't built in, and only the value knows which function it calls.
+#[test]
+fn a_function_that_is_a_value_is_told_by_its_name() {
+    let text = "\
+fn tenth(n: int) -> int { div(10, n) }
+fn sum(f: (int) -> int, n: int) -> int {
+  let one = f(n)
+  return one + sum(f, n - 1)
+}
+fn main() -> int { sum(tenth, 1) }
+fn many(n: int) -> int {
+  var all = 0
+  for i in 0..n { all += i % 7 }
+  return all
+}
+fn twice(f: (int) -> int, n: int) -> int { if n == 0 { 0 } else { f(3000) + twice(f, n - 1) } }
+test \"it\" { check(twice(many, 2) > 0) }
+";
+    let (_, code, shown) = drip("run-values", &[("a.drip", text)], &["run", "a.drip"]);
+    let want = "\
+a.drip:1:27: Something was divided by zero
+  1 | fn tenth(n: int) -> int { div(10, n) }
+    |                           ^^^^^^^^^^
+  in `tenth`
+  called at a.drip:3 in `sum`
+  called at a.drip:4 in `sum`
+  called at a.drip:6 in `main`
+";
+    assert_eq!((code, &*shown), (1, want));
+
+    let args = ["profile", "a.drip", "it"];
+    let (_, code, shown) = drip("profile-values", &[("a.drip", text)], &args);
+    assert_eq!(code, 0, "{shown}");
+    let line = shown.lines().find(|it| it.contains("  a.drip:9  "));
+    assert!(line.unwrap().contains("  6000 times  "), "{shown}");
+}
+
 #[test]
 fn a_bug_shows_its_callers() {
     let deep = "\

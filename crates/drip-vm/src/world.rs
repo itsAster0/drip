@@ -1,7 +1,7 @@
 //! All that lasts between runs besides the memory itself: versions, scopes with their states, and tasks. Cleanup starts from here.
 
 use crate::heap::{Heap, Kind};
-use crate::load::{Func, Step};
+use crate::load::{CaseAt, Func, Step};
 use crate::many::Many;
 use crate::task::{Task, Wait};
 use crate::{Place, Slot};
@@ -70,6 +70,9 @@ pub struct Version {
     pub types: Vec<u16>,
     pub type_kinds: Vec<Kind>,
     pub records: Vec<u16>,
+    pub values: Vec<u16>,
+    /// By the numbers of all cases. This version makes no other than the ones of its own types, so nothing asks for the rest.
+    pub cases: Vec<CaseAt>,
     pub scopes: Vec<u16>,
     pub states: Vec<StateAt>,
     pub effects: Vec<u32>,

@@ -17,16 +17,17 @@ mod values;
 mod views;
 mod words;
 
-pub(crate) use made::apply;
 pub(crate) use sources::saved;
 use sources::{Given, Own, Source};
 
 use crate::error::{Error, Span};
+use crate::growth;
 use crate::ir::{BlockId, End, Func, FuncId, Place, Slot, Step, What};
 use crate::typed::*;
 use drip_code::{Op, Type as Raw};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::iter::successors;
 use std::rc::Rc;
 use types::{Shared, Types};
 
@@ -37,8 +38,7 @@ pub(crate) const TOO_LARGE: &str = "E101";
 /// A mistake of the compiler.
 pub(crate) const OWN_MISTAKE: &str = "E102";
 
-/// One function for this many types at most, and types with at most this many parts.
-const MOST_VERSIONS: usize = 1000;
+/// The type of a `saved` leads to types with at most this many parts.
 const MOST_PARTS: usize = 100;
 /// A function gives back more than this many slots in one record.
 pub(crate) const MOST_RESULTS: usize = 8;
@@ -72,8 +72,6 @@ pub(crate) enum Key {
     Message(Id),
     /// An error of this kind as a plain `Error`.
     Plain(Id),
-    /// Calls a value of this function type.
-    Apply(usize),
     /// The first values of a state.
     First(Hidden),
     /// Makes the value of a `saved source` from an older one that the function of this declaration takes, when there is one.
@@ -379,12 +377,10 @@ pub struct Answer {
 /// All that was made, before anything is left out.
 pub struct Made<'t> {
     pub types: Types<'t>,
-    /// Not there for a call of a value: that needs to know what is used.
     pub funcs: Vec<Option<Func>>,
     pub errors: HashMap<FuncId, Vec<Error>>,
     /// What a function calls, and which functions it makes a value of.
     pub uses: Vec<Vec<FuncId>>,
-    pub applies: HashMap<FuncId, usize>,
     pub reports: HashMap<Id, Report>,
     /// What a test can answer, by its name.
     pub answers: HashMap<String, Answer>,
@@ -428,7 +424,10 @@ pub(crate) struct Lower<'t> {
     built: HashMap<Id, Vec<Id>>,
     types: Types<'t>,
     known: HashMap<Key, FuncId>,
-    versions: HashMap<Id, usize>,
+    /// For each declaration for any type, how many of its functions are made. Nothing when they would never end.
+    versions: HashMap<Id, Option<usize>>,
+    /// The declaration and the types of a function, if it isn't inside another one.
+    made_for: HashMap<FuncId, (Id, Rc<[Type]>)>,
     jobs: VecDeque<(FuncId, Job<'t>)>,
     funcs: Vec<Option<Func>>,
     /// Who asked for a function first, and where.
@@ -555,20 +554,11 @@ fn lower_with<'t>(
             fields.clone_from(&report.shared.slots);
         }
     }
-    let applies = lower
-        .known
-        .iter()
-        .filter_map(|(key, &id)| match key {
-            Key::Apply(at) => Some((id, *at)),
-            _ => None,
-        })
-        .collect();
     let made = Made {
         types: lower.types,
         funcs: lower.funcs,
         errors: lower.errors,
         uses: lower.uses,
-        applies,
         reports: lower.reports,
         answers: lower.answers,
         earlier: lower.earlier,
@@ -669,6 +659,7 @@ impl<'t> Lower<'t> {
             types: Types::new(app, error, screen, connected),
             known: HashMap::new(),
             versions: HashMap::new(),
+            made_for: HashMap::new(),
             jobs: VecDeque::new(),
             funcs: vec![],
             asked: vec![],
@@ -721,24 +712,15 @@ impl<'t> Lower<'t> {
             None => {
                 let id = self.reserve();
                 self.known.insert(key.clone(), id);
-                let apply = matches!(key, Key::Apply(_));
                 let skipped = self.skip.is_some_and(|skip| skip.contains(&key));
-                let many = match &key {
+                let ends = match &key {
                     Key::Decl(of, types) | Key::View(of, types) => {
-                        let versions = self.versions.entry(*of).or_default();
-                        *versions += 1;
-                        *versions > MOST_VERSIONS || types.iter().any(too_many_parts)
+                        self.made_for.insert(id, (*of, types.clone()));
+                        types.is_empty() || self.ends(id, *of)
                     }
-                    _ => false,
+                    _ => true,
                 };
-                if many {
-                    self.error(
-                        TOO_LARGE,
-                        self.f.place.span,
-                        "This function needs itself for a new type each time, which never ends",
-                        "call it with the same types that it was called with",
-                    );
-                } else if !apply && !skipped {
+                if ends && !skipped {
                     self.jobs.push_back((id, Job::Key(key)));
                 }
                 id
@@ -748,6 +730,28 @@ impl<'t> Lower<'t> {
             uses.push(id);
         }
         id
+    }
+
+    /// Whether the functions of a declaration for any type come to an end, with this new one. Reports it once when they don't.
+    fn ends(&mut self, id: FuncId, of: Id) -> bool {
+        let versions = self.versions.entry(of).or_insert(Some(0));
+        let Some(count) = versions else { return false };
+        *count += 1;
+        let asked = |id: &FuncId| self.asked.get(*id)?.map(|(by, _)| by);
+        // One without types is only made once, so nothing goes on forever through it.
+        let chain = successors(Some(id), asked)
+            .filter_map(|id| self.made_for.get(&id))
+            .take_while(|(_, types)| !types.is_empty())
+            .filter(|(decl, _)| *decl == of);
+        let types = chain.map(|(_, types)| &**types);
+        let Some(grown) = growth::endless(types, *count > growth::MANY) else {
+            return true;
+        };
+        let message = format!("{}, which never ends", growth::told(self.app, of, &grown));
+        let fix = "call it with the same types that it was called with";
+        *versions = None;
+        self.error(TOO_LARGE, self.f.place.span, message, fix);
+        false
     }
 
     fn make(&mut self, id: FuncId, job: Job<'t>) {
@@ -1125,7 +1129,11 @@ impl<'t> Lower<'t> {
         let last = self.f.func.blocks[self.f.now].steps.last_mut();
         if let Some(last) = last
             && last.out == from
-            && (last.what.pauses() || matches!(last.what, What::Call(_) | What::State(_)))
+            && (last.what.pauses()
+                || matches!(
+                    last.what,
+                    What::Call(_) | What::CallValue(_) | What::State(_)
+                ))
             && from.iter().all(|slot| !self.f.taken.contains(slot))
         {
             last.out = to.to_vec();
@@ -1205,6 +1213,11 @@ impl<'t> Lower<'t> {
 
     fn call_function(&mut self, id: FuncId, inputs: Vec<Slot>, result: &Type) -> Vec<Slot> {
         self.gives_all(What::Call(id), inputs, result)
+    }
+
+    /// Calls the first of these slots, which is a value of the function type with this number, with the others.
+    fn call_value_of(&mut self, at: usize, slots: Vec<Slot>, result: &Type) -> Vec<Slot> {
+        self.gives_all(What::CallValue(at), slots, result)
     }
 
     /// A step that gives a value of this type, the way a function does.

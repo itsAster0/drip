@@ -148,6 +148,30 @@ Now all of it is one loop with 4 instructions. All columns come from one machine
 
 The attendance example has 1,899 instructions with both and 1,910 without. 1,000 lines have 5,711 and 5,690. Building them takes as long as before.
 
+### Functions that are values, in an app with many views
+
+`cargo run --release -p drip-compiler --example crowd` makes an app with one screen of 100 rows, each with a handler, and many other views with a button of their
+own. Until now a function value was a record with room for what every other function of its type takes along. One function looked up which one is meant, and it
+grew with each of them. So each button cost more the more buttons there were, and above about 250 the app didn't build.
+Now each function has [a place in a table](module.md), and what it takes along is a record of its own.
+
+The lowest of 4 runs of each, taken in turns:
+
+| Other views | Module before | Module now | Show the 100 rows, script before µs | Now µs | All others on one screen, script before µs | Now µs |
+|---|---|---|---|---|---|---|
+| 0 | 15 kB | 15 kB | 101 | 100 | | |
+| 60 | 89 kB | 47 kB | 142 | 104 | 45 | 31 |
+| 120 | 234 kB | 79 kB | 191 | 104 | 104 | 66 |
+| 240 | 742 kB | 143 kB | 254 | 114 | 291 | 121 |
+| 500 | doesn't build | 281 kB | | 149 | | 618 |
+| 2,000 | doesn't build | 1,089 kB, packed 144 kB | | 125 | | 2,971 |
+
+The last two rows are from one run. Drawing 2,000 views on one screen takes 40 to 60 ms, of which the script is 3 ms. A tap there takes 0.2 to 0.4 ms, and 5 µs on
+the screen with the rows, as with no other views.
+
+Without other views nothing changed: counted in instructions of the processor, opening, tapping and scrolling take 0.1% less than before. The tests of `samples/phone` take 0.8%
+less and those of `samples/shop` 15% less. Times say nothing about differences this small, because two runs of the same program were up to 50% apart.
+
 ### Sorting in one instruction
 
 `sort` was a loop in Drip, 150,000 turns for 10,000 rows. Now `SortL` gives the places of the values in their order, and `sort` takes the rows from there.
@@ -282,3 +306,7 @@ all tests of both examples, of the ten tasks and of [views.drip](../trials/speed
 - Tests without a screen run up to 200 instructions. There up to 13% of them have only constants as inputs, which takes less than a millionth of a second.
 
 So they wait until a real script shows that it needs them. What can be felt now is layout, and a new order of many rows.
+
+**Fewer bytes for each number.** A module has 4 bytes for a length and 8 for an instruction, and most of them are 0. With as many bytes as each number needs, the
+modules of the 26 trial apps would have 36% fewer bytes. But an app and a download carry them packed, and there it's 8%, or 11% with each part of the
+instructions on its own. For that a phone would read each number byte by byte before the first screen, so it stays as it is.

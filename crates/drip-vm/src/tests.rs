@@ -114,7 +114,7 @@ fn checked(mut m: Module) -> Checked {
                 Type::List(_) => Op::NewL,
                 Type::Map(..) => Op::NewM,
                 Type::Record(_) => Op::NoRow,
-                Type::Scope(_) => Op::NoRow,
+                Type::Scope(_) | Type::Func(_) => Op::NoRow,
                 Type::Opt(_) => Op::Nil,
             };
             let k = match op {

@@ -11,9 +11,9 @@ namespace Drip.Share
 
 `Shows cells v x`: whoever reads `v` in this memory sees the plain value `x`, with all that is inside. -/
 
-/-- Neither a list, a map nor an optional value that is there -/
+/-- Neither a list, a map, a function nor an optional value that is there -/
 def _root_.Drip.Value.isPlain : Value → Bool
-  | .list _ | .map _ | .some _ | .unset => false
+  | .list _ | .map _ | .some _ | .func _ _ | .unset => false
   | _ => true
 
 /-- The keys and items of a list or map -/
@@ -22,10 +22,11 @@ def _root_.Drip.Value.parts : Value → Option (Option (Array Key) × Array Valu
   | .map xs => some (some (xs.map (·.1)), xs.map (·.2))
   | _ => none
 
-/-- The list or map that a value is, or that is in an optional value -/
+/-- The list or map that a value is, or that is in an optional value, or what a function took along -/
 def Val.list? : Val → Option Nat
   | .ref p => Option.some p
   | .some v => v.list?
+  | .func _ p => Option.some p
   | _ => none
 
 /-- Not a list or map, or one that is there and has the mark. -/
@@ -36,12 +37,15 @@ inductive Shows (cells : Cells) : Val → Value → Prop where
   | opt : Marked cells v → Shows cells v x → Shows cells (.some v) (.some x)
   | ref : cells[p]? = some c → x.parts = some (c.keys, xs) → c.items.size = xs.size →
       (∀ (j : Nat) v y, c.items[j]? = some v → xs[j]? = some y → Shows cells v y) → Shows cells (.ref p) x
+  | func : cells[p]? = some c → c.marked = true → c.items.size = xs.size →
+      (∀ (j : Nat) v y, c.items[j]? = some v → xs[j]? = some y → Shows cells v y) → Shows cells (.func k p) (.func k xs)
 
 def ShowsAll (cells : Cells) (vs : Array Val) (xs : Array Value) : Prop :=
   vs.size = xs.size ∧ ∀ (j : Nat) v x, vs[j]? = some v → xs[j]? = some x → Shows cells v x
 
 theorem Shows.sortKey (h : Shows cells v x) : v.sortKey = x.sortKey := by
   cases h with
+  | func => rfl
   | plain => rfl
   | opt => rfl
   | ref _ h => cases x <;> first | rfl | cases h
@@ -114,6 +118,10 @@ theorem Shows.keep (k : Keeps cells cells') (h : Shows cells v x) : Shows cells'
     obtain ⟨c', hc', hi, _⟩ := k _ _ hc
     obtain ⟨h1, h2⟩ := Prod.mk.inj hi
     exact .ref hc' (h1 ▸ hp) (h2 ▸ hs) (h2 ▸ ih)
+  | func hc hm hs _ ih =>
+    obtain ⟨c', hc', hi, hm'⟩ := k _ _ hc
+    obtain ⟨_, h2⟩ := Prod.mk.inj hi
+    exact .func hc' (hm' hm) (h2 ▸ hs) (h2 ▸ ih)
 
 theorem Fields.keep (k : Keeps cells cells') (h : Fields cells rows plain) : Fields cells' rows plain :=
   ⟨h.1, fun n vs row hv hr => have ⟨h1, h2⟩ := h.2 n vs row hv hr
@@ -163,6 +171,7 @@ theorem share_marks (h : Shows cells v x) : Marked (share cells v) v := by
   cases h with
   | plain => cases e
   | opt h => exact h.keep keeps_share p e
+  | func hc hm => cases e; exact ⟨_, hc, hm⟩
   | @ref q c _ _ hc =>
   cases e
   exact ⟨{ c with marked := true }, by simp [share, Array.getElem?_modify, hc], rfl⟩
@@ -360,6 +369,16 @@ theorem keeps_shares {vs : List Val} : ∀ {cells : Cells}, Keeps cells (vs.fold
     obtain ⟨d', hd', e', hm'⟩ := ih q d hd
     exact ⟨d', hd', e'.trans e, hm' ∘ hm⟩
 
+theorem size_shares {vs : List Val} : ∀ {cells : Cells}, (vs.foldl share cells).size = cells.size := by
+  induction vs with
+  | nil => exact rfl
+  | cons v vs ih => exact ih.trans (by unfold share; split <;> simp)
+
+theorem Keeps.trans (k : Keeps a b) (k' : Keeps b c) : Keeps a c := fun q c hc => by
+  obtain ⟨d, hd, e, hm⟩ := k q c hc
+  obtain ⟨d', hd', e', hm'⟩ := k' q d hd
+  exact ⟨d', hd', e'.trans e, hm' ∘ hm⟩
+
 theorem Inv.shares {vs : List Val} : ∀ {cells : Cells}, Inv cells fs → Inv (vs.foldl Share.share cells) fs := by
   induction vs with
   | nil => exact id
@@ -397,6 +416,10 @@ theorem Shows.other (hi : ∀ (q : Nat) c, cells[q]? = some c → ∀ v ∈ c.it
   | @ref q c x xs hc hp hs _ ih =>
     have e : p ≠ q := fun e => hne (e ▸ rfl)
     exact .ref (c := c) (by simpa only [Array.getElem?_setIfInBounds, e, ite_false] using hc) hp hs
+      fun j v x hv hx => ih j v x hv hx (marked_ne hb (hi q c hc v (Array.mem_of_getElem? hv)))
+  | @func q c xs k hc hm hs _ ih =>
+    have e : p ≠ q := fun e => marked_other hb (v := .func k q) (fun _ e' => by cases e'; exact ⟨c, hc, hm⟩) (e ▸ rfl)
+    exact .func (c := c) (by simpa only [Array.getElem?_setIfInBounds, e, ite_false] using hc) hm hs
       fun j v x hv hx => ih j v x hv hx (marked_ne hb (hi q c hc v (Array.mem_of_getElem? hv)))
 
 theorem Fields.other (hi : ∀ (q : Nat) c, cells[q]? = some c → ∀ v ∈ c.items, Marked cells v) (hb : Bare cells p)
@@ -499,12 +522,14 @@ theorem fill_get {xs : Array Val} {j : Nat} (h : (fill xs size)[j]? = some (Val.
   · rw [Array.getElem?_replicate] at h
     split at h <;> cases h
 
-/-- What a call does: the new function gets the inputs, and the caller keeps what is before `a`. -/
-theorem Inv.call {g : Func} (h : Inv cells (⟨st, regs, vals⟩ :: fs))
-    (hgive : ∀ j, j < g.inputs.toNat → mayGive a (g.lent.getD j false) (stateOf st (a + g.beforeInputs + j)) = true)
-    (hv : (regs.extract (a + g.beforeInputs) (a + g.beforeInputs + g.inputs.toNat)).size = g.inputs.toNat) :
-    Inv cells (⟨g.entry, fill (regs.extract (a + g.beforeInputs) (a + g.beforeInputs + g.inputs.toNat)) g.regs.size,
-        Drip.fill (vals.extract (a + g.beforeInputs) (a + g.beforeInputs + g.inputs.toNat)) g.regs.size⟩ ::
+/-- What a call does: the new function gets the inputs, and the caller keeps what is before `a`. Before the `count` inputs from `b` on
+comes what a function that is a value took along, which has the mark. -/
+theorem Inv.call {g : Func} (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hb : a < b) (hn : g.inputs.toNat = along.size + count)
+    (hgive : ∀ j, j < count → mayGive a (g.lent.getD (along.size + j) false) (stateOf st (b + j)) = true)
+    (hv : (regs.extract b (b + count)).size = count)
+    (hm : ∀ v ∈ along, Marked cells v) (hx : ShowsAll cells along xs) :
+    Inv cells (⟨g.entry, fill (along ++ regs.extract b (b + count)) g.regs.size,
+        Drip.fill (xs ++ vals.extract b (b + count)) g.regs.size⟩ ::
       ⟨callState st a 0, regs.extract 0 a, vals.extract 0 a⟩ :: fs) := by
   have hs := h.same _ (.head _)
   have hsize : regs.size = vals.size := hs.1
@@ -521,30 +546,35 @@ theorem Inv.call {g : Func} (h : Inv cells (⟨st, regs, vals⟩ :: fs))
     refine ⟨hlt, ⟨this.1 ▸ e ▸ hr.1, ?_⟩, e.trans this.1, this.2⟩
     have := get_extract hr.2
     rwa [Nat.zero_add] at this
-  have input : ∀ {r p}, Frm.Reads ⟨g.entry, fill (regs.extract (a + g.beforeInputs)
-        (a + g.beforeInputs + g.inputs.toNat)) g.regs.size, Drip.fill (vals.extract (a + g.beforeInputs)
-        (a + g.beforeInputs + g.inputs.toNat)) g.regs.size⟩ r p →
-      Frm.Reads ⟨st, regs, vals⟩ (a + g.beforeInputs + r) p ∧
-      mayGive a (g.lent.getD r false) (stateOf st (a + g.beforeInputs + r)) = true ∧
-      stateOf g.entry r = if g.lent.getD r false then .lentInput else .owned := fun {r p} hr => by
+  have input : ∀ {r p}, Bare cells p → Frm.Reads ⟨g.entry, fill (along ++ regs.extract b (b + count)) g.regs.size,
+        Drip.fill (xs ++ vals.extract b (b + count)) g.regs.size⟩ r p →
+      ∃ j, r = along.size + j ∧ Frm.Reads ⟨st, regs, vals⟩ (b + j) p ∧
+      mayGive a (g.lent.getD r false) (stateOf st (b + j)) = true ∧
+      stateOf g.entry r = if g.lent.getD r false then .lentInput else .owned := fun {r p} hbare hr => by
     obtain ⟨hlt, e⟩ := entry_input hr.1
-    refine ⟨⟨fun e => ?_, get_extract (fill_get hr.2)⟩, hgive r hlt, e⟩
-    have := hgive r hlt
-    dsimp only at e
-    rw [e] at this
-    cases this
-  have owned : ∀ {r p}, Frm.Owns ⟨g.entry, fill (regs.extract (a + g.beforeInputs)
-        (a + g.beforeInputs + g.inputs.toNat)) g.regs.size, Drip.fill (vals.extract (a + g.beforeInputs)
-        (a + g.beforeInputs + g.inputs.toNat)) g.regs.size⟩ r p →
-      Frm.Owns ⟨st, regs, vals⟩ (a + g.beforeInputs + r) p := fun {r p} hr => by
-    obtain ⟨h1, h2, h3⟩ := input hr.reads
-    have e := h3.symm.trans hr.1
-    split at e
-    · cases e
-    · next hl => exact ⟨give_owned (by simpa [hl] using h2), h1.2⟩
-  have lentIn : ∀ {r}, stateOf g.entry r = (if g.lent.getD r false then .lentInput else .owned) →
-      mayGive a (g.lent.getD r false) (stateOf st (a + g.beforeInputs + r)) = true →
-      stateOf st (a + g.beforeInputs + r) ≠ .owned → stateOf g.entry r = .lentInput := fun {r} e hg hn => by
+    have hv := fill_get hr.2
+    rw [Array.getElem?_append] at hv
+    split at hv
+    · exact absurd rfl (marked_ne hbare (hm _ (Array.mem_of_getElem? hv)))
+    · next h1 =>
+      obtain ⟨j, rfl⟩ : ∃ j, r = along.size + j := ⟨r - along.size, by omega⟩
+      rw [Nat.add_sub_cancel_left] at hv
+      have hg := hgive j (by omega)
+      refine ⟨j, rfl, ⟨fun e => ?_, get_extract hv⟩, hg, e⟩
+      dsimp only at e
+      rw [e] at hg
+      cases hg
+  have owned : ∀ {r p}, Bare cells p → Frm.Owns ⟨g.entry, fill (along ++ regs.extract b (b + count)) g.regs.size,
+        Drip.fill (xs ++ vals.extract b (b + count)) g.regs.size⟩ r p →
+      ∃ j, r = along.size + j ∧ Frm.Owns ⟨st, regs, vals⟩ (b + j) p := fun {r p} hbare hr => by
+    obtain ⟨j, e, h1, h2, h3⟩ := input hbare hr.reads
+    have e' := h3.symm.trans hr.1
+    split at e'
+    · cases e'
+    · next hl => exact ⟨j, e, give_owned (by simpa [hl] using h2), h1.2⟩
+  have lentIn : ∀ {r j}, stateOf g.entry r = (if g.lent.getD r false then .lentInput else .owned) →
+      mayGive a (g.lent.getD r false) (stateOf st (b + j)) = true →
+      stateOf st (b + j) ≠ .owned → stateOf g.entry r = .lentInput := fun {r j} e hg hn => by
     cases hl : g.lent.getD r false with
     | true => rw [e, hl]; rfl
     | false => rw [hl] at hg; exact absurd (give_owned hg) hn
@@ -552,21 +582,28 @@ theorem Inv.call {g : Func} (h : Inv cells (⟨st, regs, vals⟩ :: fs))
     List.pairwise_cons.mpr ⟨fun k hk x y p hb => ?_, hp.2⟩⟩⟩
   · rcases List.mem_cons.mp hf with e | hf
     · subst e
-      have hv' : (vals.extract (a + g.beforeInputs) (a + g.beforeInputs + g.inputs.toNat)).size = g.inputs.toNat := by
+      have hv' : (vals.extract b (b + count)).size = count := by
         rw [Array.size_extract] at hv ⊢; omega
-      refine ⟨by simp only [fill, Drip.fill, Array.size_append, Array.size_replicate, hv, hv'], fun r hr => ?_⟩
+      refine ⟨by simp only [fill, Drip.fill, Array.size_append, Array.size_replicate, hv, hv', hx.1], fun r hr => ?_⟩
       obtain ⟨hlt, _⟩ := entry_input hr
-      have hg := hgive r hlt
-      obtain ⟨v, x, hv1, hx1, hsh⟩ := hs.2 (a + g.beforeInputs + r) (fun e => by dsimp only at e; rw [e] at hg; cases hg)
-      dsimp only at hv1 hx1
-      have hn : r < min (a + g.beforeInputs + g.inputs.toNat) regs.size - (a + g.beforeInputs) := by
-        rw [Array.size_extract] at hv; omega
-      have hn' : r < min (a + g.beforeInputs + g.inputs.toNat) vals.size - (a + g.beforeInputs) := by omega
-      refine ⟨v, x, ?_, ?_, hsh⟩
-      · simp only [fill, Array.getElem?_append, hv, hlt, ite_true]
-        rw [Array.getElem?_extract, ite_eq_left hn, hv1]
-      · simp only [Drip.fill, Array.getElem?_append, hv', hlt, ite_true]
-        rw [Array.getElem?_extract, ite_eq_left hn', hx1]
+      by_cases h1 : r < along.size
+      · have h2 : r < xs.size := hx.1 ▸ h1
+        refine ⟨_, _, ?_, ?_, hx.2 r _ _ (Array.getElem?_eq_getElem h1) (Array.getElem?_eq_getElem h2)⟩
+        · rw [fill, Array.getElem?_append_left (by rw [Array.size_append]; omega), Array.getElem?_append_left h1, Array.getElem?_eq_getElem h1]
+        · rw [Drip.fill, Array.getElem?_append_left (by rw [Array.size_append]; omega), Array.getElem?_append_left h2, Array.getElem?_eq_getElem h2]
+      · obtain ⟨j, rfl⟩ : ∃ j, r = along.size + j := ⟨r - along.size, by omega⟩
+        have hj : j < count := by omega
+        have hg := hgive j hj
+        obtain ⟨v, x, hv1, hx1, hsh⟩ := hs.2 (b + j) (fun e => by dsimp only at e; rw [e] at hg; cases hg)
+        dsimp only at hv1 hx1
+        have hn : j < min (b + count) regs.size - b := by rw [Array.size_extract] at hv; omega
+        have hn' : j < min (b + count) vals.size - b := by omega
+        have h3 : along.size + j < along.size + count := by omega
+        refine ⟨v, x, ?_, ?_, hsh⟩
+        · simp only [fill, Array.getElem?_append, Array.size_append, hv, h3, h1, ite_true, ite_false, Nat.add_sub_cancel_left]
+          rw [Array.getElem?_extract, ite_eq_left hn, hv1]
+        · simp only [Drip.fill, Array.getElem?_append, Array.size_append, hv', ← hx.1, h3, h1, ite_true, ite_false, Nat.add_sub_cancel_left]
+          rw [Array.getElem?_extract, ite_eq_left hn', hx1]
     · rcases List.mem_cons.mp hf with e | hf
       · subst e
         refine ⟨by simp [hsize], fun r hr => ?_⟩
@@ -583,9 +620,10 @@ theorem Inv.call {g : Func} (h : Inv cells (⟨st, regs, vals⟩ :: fs))
       · exact h.same f (.tail _ hf)
   · rcases List.mem_cons.mp hf with e | hf
     · subst e
-      intro x y p hb hne hx hy
-      obtain ⟨h1, h2, _⟩ := input hy
-      have e := h.alone _ (.head _) _ _ p hb (by omega) (owned hx) h1
+      intro x y p hbare hne hx hy
+      obtain ⟨j, e1, h1, h2, _⟩ := input hbare hy
+      obtain ⟨k, e2, h3⟩ := owned hbare hx
+      have e := h.alone _ (.head _) _ _ p hbare (by omega) h3 h1
       dsimp only at e
       rw [e] at h2
       simp only [mayGive, Bool.and_eq_true, decide_eq_true_eq] at h2
@@ -601,14 +639,15 @@ theorem Inv.call {g : Func} (h : Inv cells (⟨st, regs, vals⟩ :: fs))
     · subst e
       refine ⟨fun hx hy => ?_, fun hx hy => ?_⟩
       · obtain ⟨hlt, h1, e1, _⟩ := kept hx.reads
-        obtain ⟨h2, h3, h4⟩ := input hy
+        obtain ⟨j, _, h2, h3, h4⟩ := input hb hy
         have e := h.alone _ (.head _) x _ p hb (by omega) ⟨e1.symm.trans hx.1, h1.2⟩ h2
         exact lentIn h4 h3 (by dsimp only at e; rw [e]; simp)
       · obtain ⟨hlt, h1, _, h2⟩ := kept hy
-        have := h2 _ (h.alone _ (.head _) _ y p hb (by omega) (owned hx) h1)
+        obtain ⟨j, _, h3⟩ := owned hb hx
+        have := h2 _ (h.alone _ (.head _) _ y p hb (by omega) h3 h1)
         omega
-    · refine ⟨fun hx hy => ?_, fun hx hy => (hp.1 k hk _ y p hb).2 (owned hx) hy⟩
-      obtain ⟨h2, h3, h4⟩ := input hy
+    · refine ⟨fun hx hy => ?_, fun hx hy => have ⟨_, _, h3⟩ := owned hb hx; (hp.1 k hk _ y p hb).2 h3 hy⟩
+      obtain ⟨j, _, h2, h3, h4⟩ := input hb hy
       have e := (hp.1 k hk x _ p hb).1 hx h2
       exact lentIn h4 h3 (by dsimp only at e; rw [e]; simp)
   · refine ⟨fun hx hy => ?_, fun hx hy => ?_⟩
@@ -710,7 +749,7 @@ def Waits (m : Module) : Array UInt16 → List Waiting → List Frame → List F
 
 /-- They are at the same place, and memory shows the plain values. -/
 def Together (m : Module) (o : State) (s : Drip.State) : Prop :=
-  o.func = s.func ∧ o.pc = s.pc ∧ o.depth = s.depth ∧ o.steps = s.steps ∧ m.checkFunc s.func = true ∧
+  o.func = s.func ∧ o.pc = s.pc ∧ o.depth = s.depth ∧ o.steps = s.steps ∧ s.quiet = false ∧ m.checkFunc s.func = true ∧
   ∃ st fs, (m.known s.func)[s.pc]? = some (some st) ∧ Inv o.cells (⟨st, o.regs, s.regs⟩ :: fs) ∧
     Waits m s.func.results o.stack s.stack fs ∧ Fields o.cells o.rows s.world.rows
 
@@ -775,6 +814,7 @@ theorem Shows.isThere (h : Shows cells v x) : x.isThere = true := by
   cases h with
   | plain h => cases x <;> first | rfl | cases h
   | opt => rfl
+  | func => rfl
   | ref _ h => cases x <;> first | rfl | cases h
 
 /-- What isn't plain here isn't plain in `Run` either. -/
@@ -792,6 +832,7 @@ theorem same_read {f : Value → Option α} {y : Option Value → Drip.Run α}
     | none => exact .wrong
     | some => exact rfl
   | opt => rw [hf _ rfl]; exact .wrong
+  | func => rw [hf (.func _ _) rfl]; exact .wrong
   | ref _ hp => rw [hf x (by cases x <;> first | rfl | cases hp)]; exact .wrong
 
 /-- For each reader: what it takes is plain. -/
@@ -833,8 +874,10 @@ theorem same_pair (h : Frm.Same cells ⟨st, o.regs, s.regs⟩) (hb : isSet st b
   | plain h => cases ht with
     | plain h' => cases x <;> cases y <;> first | exact rfl | exact .wrong
     | opt => cases x <;> exact .wrong
+    | func => cases x <;> exact .wrong
     | ref _ hp => cases y <;> first | cases hp | (cases x <;> exact .wrong)
   | opt => exact .wrong
+  | func => exact .wrong
   | ref _ hp => cases x <;> first | cases hp | exact .wrong
 
 theorem same_get (h : Frm.Same cells ⟨st, o.regs, s.regs⟩) (hr : isSet st r.toNat = true) :
@@ -853,6 +896,7 @@ theorem same_list (h : Frm.Same o.cells ⟨st, o.regs, s.regs⟩) (hr : isSet st
   cases hs with
   | plain h => cases x <;> first | exact .wrong | cases h
   | opt => exact .wrong
+  | func => exact .wrong
   | ref hc hp hsize hi =>
     cases x <;> first | cases hp | skip
     · next xs =>
@@ -873,6 +917,7 @@ theorem same_map (h : Frm.Same o.cells ⟨st, o.regs, s.regs⟩) (hr : isSet st 
   cases hs with
   | plain h => cases x <;> first | exact .wrong | cases h
   | opt => exact .wrong
+  | func => exact .wrong
   | ref hc hp hsize hi =>
     cases x <;> first | cases hp | skip
     · exact .wrong
@@ -886,6 +931,8 @@ theorem same_need {x : Option α} : Both (· = ·) (lift (Drip.need x)) (Drip.ne
   cases x with
   | none => exact .wrong
   | some => exact rfl
+
+theorem ok_bind {a : α} {f : α → Except ε β} : (Except.ok a >>= f) = f a := rfl
 
 theorem same_whole : Both (· = ·) (lift (Drip.whole n)) (Drip.whole n) := by
   unfold Drip.whole; dsimp only; split <;> exact rfl
@@ -914,6 +961,7 @@ theorem same_texts : ∀ {vs : List Val} {xs : List Value}, vs.length = xs.lengt
     · cases h 0 v x rfl rfl with
       | plain h => cases x <;> first | exact rfl | exact .wrong
       | opt => exact .wrong
+      | func => exact .wrong
       | ref _ hp => cases x <;> first | exact .wrong | cases hp
     · subst e
       refine (same_texts (by simpa using hl) fun j v x hv hx => h (j + 1) v x hv hx).bind fun _ _ e => ?_
@@ -941,11 +989,11 @@ theorem same_span (h : Frm.Same cells ⟨st, o.regs, s.regs⟩) (hr : ∀ j, j <
 /-- Going on at an instruction where the check knows no more than what is true -/
 theorem goOn {func : Func} (hf : m.checkFunc func = true) (hk : fits (m.known func) pc st = true)
     (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hw : Waits m func.results stack stack' fs) (hr : Fields cells rows w.rows) :
-    Together m ⟨func, pc, regs, stack, depth, steps, cells, rows⟩ ⟨func, pc, vals, stack', depth, steps, w, places⟩ := by
+    Together m ⟨func, pc, regs, stack, depth, steps, cells, rows⟩ ⟨func, pc, vals, stack', depth, steps, w, places, false⟩ := by
   unfold fits at hk
   split at hk
   · next old e =>
-    refine ⟨rfl, rfl, rfl, rfl, hf, old, fs, e, h.forget (fun r hr => ⟨?_, rfl⟩) rfl, hw, hr⟩
+    refine ⟨rfl, rfl, rfl, rfl, rfl, hf, old, fs, e, h.forget (fun r hr => ⟨?_, rfl⟩) rfl, hw, hr⟩
     have hlt : r < old.size := Decidable.byContradiction fun hn => hr (by simp [stateOf, Array.getD, hn])
     have := all_true hk r hlt
     simp only [Bool.or_eq_true, beq_iff_eq] at this
@@ -954,9 +1002,9 @@ theorem goOn {func : Func} (hf : m.checkFunc func = true) (hk : fits (m.known fu
 
 theorem put_both {func : Func} {a : UInt8} (hsize : regs.size = vals.size) {P : Prop} (h : a.toNat < regs.size → P) :
     Both (fun o s => o = ⟨func, pc + 1, regs.setIfInBounds a.toNat v, stack, depth, steps, cells, rows⟩ ∧
-        s = ⟨func, pc + 1, vals.setIfInBounds a.toNat x, stack', depth, steps, w, places⟩ ∧ P)
+        s = ⟨func, pc + 1, vals.setIfInBounds a.toNat x, stack', depth, steps, w, places, false⟩ ∧ P)
       (State.put ⟨func, pc, regs, stack, depth, steps, cells, rows⟩ a v)
-      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, w, places⟩ a x) := by
+      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, w, places, false⟩ a x) := by
   unfold State.put Drip.State.put
   by_cases hlt : a.toNat < regs.size
   · simp only [hlt, hsize ▸ hlt, ite_true]
@@ -969,7 +1017,7 @@ theorem same_put {func : Func} {a : UInt8} (hf : m.checkFunc func = true) (hk : 
     (hw : Waits m func.results stack stack' fs) (hr : Fields cells rows w.rows) (hsize : regs.size = vals.size)
     (h : a.toNat < regs.size → Inv cells (⟨st', regs.setIfInBounds a.toNat v, vals.setIfInBounds a.toNat x⟩ :: fs)) :
     Both (Together m) (State.put ⟨func, pc, regs, stack, depth, steps, cells, rows⟩ a v)
-      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, w, places⟩ a x) := by
+      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, w, places, false⟩ a x) := by
   unfold State.put Drip.State.put
   by_cases hlt : a.toNat < regs.size
   · simp only [hlt, hsize ▸ hlt, ite_true]
@@ -981,7 +1029,7 @@ theorem same_set {func : Func} {a : UInt8} (hf : m.checkFunc func = true)
     (hk : fits (m.known func) (pc + 1) (setState st a.toNat .owned) = true) (hw : Waits m func.results stack stack' fs)
     (hr : Fields cells rows w.rows) (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hx : x.isPlain = true) :
     Both (Together m) (State.set ⟨func, pc, regs, stack, depth, steps, cells, rows⟩ a x)
-      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, w, places⟩ a x) :=
+      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, w, places, false⟩ a x) :=
   same_put hf hk hw hr (h.same _ (.head _)).1 fun hlt => h.putMarked (.plain hx) hlt fun _ e => by cases e
 
 /-- Changes a list or map in both: here in place or in a copy, and in `Run` as a plain value. -/
@@ -990,7 +1038,7 @@ theorem same_change {func : Func} {a : UInt8} (hf : m.checkFunc func = true)
     (hr : Fields cells rows w.rows) (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (ho : Frm.Owns ⟨st, regs, vals⟩ a.toNat p)
     (hc : cells[p]? = some c) (hi : ∀ v ∈ ys, Marked cells v) (he : x.parts = some (keys, xs)) (hx : ShowsAll cells ys xs) :
     Both (Together m) (State.change ⟨func, pc, regs, stack, depth, steps, cells, rows⟩ a p ys keys)
-      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, w, places⟩ a x) := by
+      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, w, places, false⟩ a x) := by
   have hsize := (h.same _ (.head _)).1
   simp only [State.change, hc]
   split
@@ -1168,6 +1216,7 @@ theorem same_field (h : Inv o.cells fs) (hr : Fields o.cells o.rows s.world.rows
     Both (Given o fs) (o.field m types k v) (m.field s types k x) := by
   cases hx with
   | opt => exact .wrong
+  | func => exact .wrong
   | ref _ hp => cases x <;> first | exact .wrong | cases hp
   | plain hx =>
     cases x with
@@ -1193,7 +1242,7 @@ theorem same_field (h : Inv o.cells fs) (hr : Fields o.cells o.rows s.world.rows
               h2 _ (Array.getElem_mem _)⟩
     | _ => exact .wrong
 
-theorem same_leave (ho : o.func = s.func) (hd : o.depth = s.depth) (hst : o.steps = s.steps)
+theorem same_leave (ho : o.func = s.func) (hd : o.depth = s.depth) (hst : o.steps = s.steps) (hq : s.quiet = false)
     (h : Inv o.cells (⟨st, o.regs, s.regs⟩ :: fs)) (hw : Waits m s.func.results o.stack s.stack fs)
     (hf : Fields o.cells o.rows s.world.rows) (hr : ∀ j, j < s.func.results.size → stateOf st (b + j) = .owned)
     (hsize : (o.regs.extract b (b + s.func.results.size)).size = s.func.results.size)
@@ -1201,9 +1250,9 @@ theorem same_leave (ho : o.func = s.func) (hd : o.depth = s.depth) (hst : o.step
     Both (Together m) (o.leave (o.regs.extract b (b + s.func.results.size)))
       (s.leave (s.regs.extract b (b + s.func.results.size))) := by
   obtain ⟨func, pc, regs, stack, depth, steps, cells, rows⟩ := o
-  obtain ⟨func', pc', vals, stack', depth', steps', w, places⟩ := s
-  dsimp only at ho hd hst h hw hf hr hsize hx ⊢
-  subst ho hd hst
+  obtain ⟨func', pc', vals, stack', depth', steps', w, places, quiet⟩ := s
+  dsimp only at ho hd hst hq h hw hf hr hsize hx ⊢
+  subst ho hd hst hq
   unfold State.leave Drip.State.leave
   match stack, stack', fs, hw with
   | [], [], [], _ => exact ⟨hx, hf⟩
@@ -1304,16 +1353,46 @@ local macro "numbers" : tactic => `(tactic| repeat' first
   | exact Both.bug
   | split)
 
+/-- A function value holds as many values as its case takes along. -/
+theorem taken_size (g : Good m last s) (hi : s.func.code[s.pc]? = some i) (hop : i.op = .CallF)
+    (hof : m.values[i.at]? = some of) (hx : s.regs[i.a.toNat + of.beforeInputs]? = some (.func k xs))
+    (hcase : of.cases[k]? = some case) (ht : m.along case = some types) : types.size = xs.size := by
+  obtain ⟨st, hknown, g⟩ := g
+  obtain ⟨i', hi', hc, _, hw⟩ := func_ins g.func hknown
+  rw [hi] at hi'; cases hi'
+  simp only [Module.checkIns, hop, hof, Bool.and_eq_true] at hc
+  simp only [Module.waysOn, hop, hof, leads_if, leads_one, Bool.and_eq_true] at hw
+  obtain ⟨_, ⟨_, hfunc⟩, _⟩ := hc
+  split at hfunc
+  · next at_ hreg =>
+    have hat : at_.toNat = i.at := by simpa using hfunc
+    obtain ⟨v, hv, hty⟩ := g.regs.get hw.1.1 hreg
+    have e : v = .func k xs := by
+      cases hr : s.regs[i.a.toNat + of.beforeInputs]? with
+      | none => rw [hr] at hx; cases hx
+      | some y => simp_all
+    subst e
+    cases hty with
+    | func hc' hsize _ =>
+      obtain ⟨_, x, e, hx', hc'', ht'⟩ := case_some hc'
+      cases e
+      rw [hat, hof] at hx'; cases hx'
+      rw [hcase] at hc''; cases hc''
+      rw [ht] at ht'; cases ht'
+      exact hsize
+  · cases hfunc
+
 set_option maxHeartbeats 1000000 in
 /-- One step keeps both together, or both end in the same way. -/
 theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s) : Both (Together m) (step m o) (m.step s) := by
   obtain ⟨func, pc, regs, stack, depth, steps, cells, rows⟩ := o
   have hregs : s.func.regs.size = s.regs.size := by obtain ⟨_, _, g⟩ := g; exact g.regs.1
+  have taken := fun i of k xs case types => taken_size (i := i) (of := of) (k := k) (xs := xs) (case := case) (types := types) g
   clear g
-  obtain ⟨func', pc', vals, stack', depth', steps', w, places⟩ := s
-  obtain ⟨e1, e2, e3, e4, hf, st, fs, hknown, h, hw, hr⟩ := h
-  dsimp only at e1 e2 e3 e4 hf hknown h hw hr hregs
-  subst e1 e2 e3 e4
+  obtain ⟨func', pc', vals, stack', depth', steps', w, places, quiet⟩ := s
+  obtain ⟨e1, e2, e3, e4, e5, hf, st, fs, hknown, h, hw, hr⟩ := h
+  dsimp only at e1 e2 e3 e4 e5 hf hknown h hw hr hregs taken
+  subst e1 e2 e3 e4 e5
   obtain ⟨i, hi, hc, _, hl⟩ := func_ins hf hknown
   have hs := h.same _ (.head _)
   have hsize : regs.size = vals.size := hs.1
@@ -1358,6 +1437,7 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
     cases hx with
     | plain hx => cases x <;> first | exact goOn hf hl.2.2 h hw hr | exact .wrong | cases hx
     | opt hm hx => exact same_put hf hl.2.1 hw hr hsize fun hlt => h.putMarked hx hlt hm
+    | func => exact .wrong
     | ref _ hp => cases x <;> first | exact .wrong | cases hp
   case Call =>
     refine same_steps rfl fun n => ?_
@@ -1383,15 +1463,88 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
           obtain ⟨_, ha⟩ := Option.isSome_iff_exists.mp hc.2.1.1.1
           have := reg_lt ha
           rw [Array.size_extract]; omega
-        exact goOn hgood (func_entry hgood) (h.call hgive hc')
-          ⟨rfl, rfl, rfl, rfl, hf, ⟨st, by rw [ha], by rw [ha]; exact hl.2⟩, hw⟩ hr
+        have before : i.a.toNat < i.a.toNat + g.beforeInputs := by have : 0 < g.beforeInputs := by unfold Func.beforeInputs; omega
+                                                                   omega
+        have h' := h.call (g := g) (along := #[]) (xs := #[]) before (by simp) (by simpa using hgive) hc' (by simp) ⟨rfl, by simp⟩
+        simp only [Array.empty_append] at h'
+        exact goOn hgood (func_entry hgood) h' ⟨rfl, rfl, rfl, rfl, hf, ⟨st, by rw [ha], by rw [ha]; exact hl.2⟩, hw⟩ hr
+  case NewF =>
+    cases hcase : m.caseOf (m.reg func i.a.toNat) i.at with
+    | none => exact .wrong
+    | some it =>
+      obtain ⟨case, types⟩ := it
+      simp only [hcase, leads_if, leads_one] at hl
+      refine (same_span hs fun j hj => all_true hl.1 j hj).bind fun vs xs ⟨_, _, _, hx⟩ => ?_
+      have hm := shares_mark (cells := cells) (vs := vs.toList) fun v hv => by
+        obtain ⟨j, hj, e⟩ := Array.mem_iff_getElem.mp (Array.mem_toList_iff.mp hv)
+        exact ⟨_, hx.2 j v _ (by rw [Array.getElem?_eq_getElem hj, e]) (Array.getElem?_eq_getElem (hx.1 ▸ hj))⟩
+      rw [← Array.foldl_toList]
+      generalize hc' : vs.toList.foldl share cells = cells' at hm
+      have k : Keeps cells (cells'.push ⟨true, none, vs⟩) := hc' ▸ keeps_shares.trans keeps_push
+      have hsz : cells.size = cells'.size := hc' ▸ size_shares.symm
+      rw [hsz]
+      refine same_put hf hl.2 hw (hr.keep k) hsize fun hlt => Inv.putMarked ?_ (.func (c := ⟨true, none, vs⟩) (by simp) rfl hx.1
+        fun j v x hv hy => (hx.2 j v x hv hy).keep k) hlt fun p e => ?_
+      · refine (hc' ▸ h.shares (vs := vs.toList)).keep keeps_push fun q c hc v hv => ?_
+        rw [Array.getElem?_push] at hc
+        split at hc
+        · cases hc; exact (hm v (Array.mem_toList_iff.mpr hv)).keep keeps_push
+        · exact ((hc' ▸ h.shares (vs := vs.toList)).inside q c hc v hv).keep keeps_push
+      · cases e; exact ⟨⟨true, none, vs⟩, by simp, rfl⟩
+  case CallF =>
+    cases hof : m.values[i.at]? with
+    | none => exact .wrong
+    | some of =>
+      simp only [hof, leads_if, leads_one] at hl
+      obtain ⟨⟨hset, hgive⟩, hk⟩ := hl
+      obtain ⟨v, x, hv, hx, hsh⟩ := hs.2 _ (isSet_iff.mp hset)
+      dsimp only at hv hx
+      simp only [Drip.need, lift, ok_bind, hv, hx]
+      cases hsh with
+      | opt => exact .wrong
+      | ref _ hp => cases x <;> first | exact .wrong | cases hp
+      | plain hp => cases x <;> first | exact .bug | exact .wrong | cases hp
+      | @func p c xs k hc' hmark hsz hall =>
+        cases hcase : of.cases[k]? with
+        | none => simp only [hcase, Option.bind_none]; exact .wrong
+        | some case =>
+          obtain ⟨g, types, hg, ht, hn, _, hres, hlent⟩ := case_good hm hof hcase
+          have hcount : types.size = c.items.size := (taken _ _ _ _ _ _ hi hop hof hx hcase ht).trans hsz.symm
+          simp only [hcase, Option.bind_some, hg, hc', Bool.false_and, Bool.false_eq_true, ite_false, ok_bind]
+          refine same_steps rfl fun n => ?_
+          dsimp only
+          split
+          · exact rfl
+          · refine (same_span hs fun j hj => ?_).bind fun vs ys ⟨e1, e2, hsz', _⟩ => ?_
+            · rw [isSet_iff]
+              intro e
+              have := all_true hgive j hj
+              rw [e] at this
+              cases this
+            subst e1 e2
+            have hgood := func_good hm hg
+            simp only [Module.checkIns, hop, hof, Bool.and_eq_true] at hc
+            have ha : (vals.extract 0 i.a.toNat).size = i.a.toNat := by
+              obtain ⟨_, ⟨_, ha⟩, _⟩ := hc
+              split at ha
+              · next hreg => have := reg_lt hreg; rw [Array.size_extract]; omega
+              · cases ha
+            have before : i.a.toNat < i.a.toNat + of.beforeInputs + 1 := by omega
+            have hgive : ∀ j, j < of.inputs.size → mayGive i.a.toNat (g.lent.getD (c.items.size + j) false)
+                (stateOf st (i.a.toNat + of.beforeInputs + 1 + j)) = true := fun j hj => by
+              have h1 := all_true hgive j hj
+              cases hle : of.lent.getD j false with
+              | true => rw [← hcount, hlent j hj hle]; rwa [hle] at h1
+              | false => rw [hle] at h1; rw [give_owned h1]; rfl
+            have h' := h.call (g := g) before (by rw [hn, hcount]) hgive hsz' (h.inside p c hc') ⟨hsz, hall⟩
+            exact goOn hgood (func_entry hgood) h' ⟨rfl, rfl, rfl, rfl, hf, ⟨st, by rw [ha], by rw [ha, (same_row hres).1]; exact hk⟩, hw⟩ hr
   case Ret =>
     have ho : ∀ j, j < func.results.size → stateOf st (i.a.toNat + j) = .owned := fun j hj =>
       isOwned_iff.mp (all_true hl.1 j hj)
     refine (same_span hs fun j hj => by rw [isSet_iff, ho j hj]; simp).bind fun vs xs ⟨e1, e2, hc, hx⟩ => ?_
     subst e1 e2
     exact same_leave (o := ⟨func, pc, regs, stack, depth, steps, cells, rows⟩)
-      (s := ⟨func, pc, vals, stack', depth, steps, w, places⟩) rfl rfl rfl h hw hr ho hc hx
+      (s := ⟨func, pc, vals, stack', depth, steps, w, places, false⟩) rfl rfl rfl rfl h hw hr ho hc hx
   case Stop => exact rfl
   case New =>
     cases hrec : m.recordOf (m.reg func i.a.toNat) with
@@ -1517,6 +1670,7 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
           cases hy with
           | plain => cases y <;> first | exact same_whole | exact .wrong
           | opt => exact .wrong
+          | func => exact .wrong
           | ref _ hp => cases y <;> first | exact .wrong | cases hp
         · subst e; exact same_set hf hl.2 hw hr h rfl
       | num =>
@@ -1526,6 +1680,7 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
           cases hy with
           | plain => cases y <;> first | exact rfl | exact .wrong
           | opt => exact .wrong
+          | func => exact .wrong
           | ref _ hp => cases y <;> first | exact .wrong | cases hp
         · subst e; exact same_set hf hl.2 hw hr h rfl
       | _ => exact .wrong

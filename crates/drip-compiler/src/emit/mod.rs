@@ -12,7 +12,7 @@ use crate::lower::types::Types;
 use drip_code::{Ins, Module, Of, Op, Turn, Type as Raw, Was};
 use live::{Live, can_lend};
 use select::{K, Selected};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The tables of constants, each in there once.
 #[derive(Default)]
@@ -65,11 +65,13 @@ pub fn module(
     at: &HashMap<FuncId, usize>,
     types: &Types,
     tables: &Tables,
+    lent: &Lent,
     consts: Consts,
 ) -> Module {
     let mut module = Module {
         types: vec![],
         records: vec![],
+        values: vec![],
         scopes: vec![],
         states: vec![],
         shapes: vec![],
@@ -88,9 +90,42 @@ pub fn module(
             ins.k = at[&(ins.k as usize)] as i32;
         }
     }
-    used_entries(&mut module, at, types, tables);
-    used_types(&mut module, types);
+    let cases = used_cases(&mut module, types);
+    used_entries(&mut module, at, types, tables, &cases);
+    used_types(&mut module, at, types, &cases, lent);
     module
+}
+
+/// The cases of each type of functions that something makes a value of, by their places in `Types::functions`.
+fn used_cases(module: &mut Module, types: &Types) -> Vec<Vec<usize>> {
+    let mut used = vec![BTreeSet::new(); types.functions.len()];
+    let known: Vec<HashMap<FuncId, usize>> = (types.functions.iter())
+        .map(|of| {
+            let cases = of.cases.iter().enumerate();
+            cases.map(|(at, case)| (case.func, at)).collect()
+        })
+        .collect();
+    let mut made = vec![];
+    for func in &mut module.funcs {
+        for ins in func.code.iter_mut().filter(|ins| ins.op == Op::NewF) {
+            let Raw::Func(of) = types.raw[usize::from(func.regs[usize::from(ins.a)])] else {
+                unreachable!("only a function is made here");
+            };
+            let of = usize::from(of);
+            let case = known[of][&(ins.k as usize)];
+            used[of].insert(case);
+            made.push((ins, of, case));
+        }
+    }
+    let used: Vec<Vec<usize>> = used
+        .into_iter()
+        .map(|of| of.into_iter().collect())
+        .collect();
+    for (ins, of, case) in made {
+        let place = used[of].binary_search(&case);
+        ins.k = place.expect("it was just put in") as i32;
+    }
+    used
 }
 
 /// A function with its instructions chosen, but without registers.
@@ -122,9 +157,10 @@ impl Chosen {
     /// The functions of the IR that it needs: those that it calls, and those of its states and of what it starts.
     pub fn needs(&self, tables: &Tables) -> impl Iterator<Item = FuncId> {
         self.code.lows.iter().flat_map(|low| match low.k {
-            K::Func(id) => vec![id],
+            K::Func(id) | K::Made(id) => vec![id],
             K::Number(at) => tables.funcs(low.op, at as usize),
-            K::Block(_) => vec![],
+            // It calls none that nothing makes a value of.
+            K::Values(_) | K::Block(_) => vec![],
         })
     }
 
@@ -149,7 +185,7 @@ impl Chosen {
 ///
 /// An input that isn't needed any more when it's copied, given back or given to a function that wants its own isn't lent: then
 /// nothing is shared when the caller doesn't need it any more either.
-pub fn lent(funcs: &HashMap<FuncId, Chosen>, types: &Types) -> HashMap<FuncId, Vec<bool>> {
+pub fn lent(funcs: &HashMap<FuncId, Chosen>, types: &Types) -> Lent {
     let mut lent: HashMap<FuncId, Vec<bool>> = HashMap::new();
     // Which inputs go to which input of another function.
     let mut goes: HashMap<(FuncId, usize), Vec<(FuncId, usize)>> = HashMap::new();
@@ -170,6 +206,16 @@ pub fn lent(funcs: &HashMap<FuncId, Chosen>, types: &Types) -> HashMap<FuncId, V
                         goes.entry((to, place)).or_default().push((id, slot));
                     }
                 }
+                // Every case has to take it as its type says.
+                K::Values(of) => {
+                    let places = low.row.iter().enumerate().skip(1);
+                    for (place, _) in places.filter(|(_, it)| **it == slot) {
+                        for case in &types.functions[of].cases {
+                            let place = types.taken(case) + place - 1;
+                            goes.entry((case.func, place)).or_default().push((id, slot));
+                        }
+                    }
+                }
                 _ if matches!(low.op, Op::Move | Op::Ret) => left.push((id, slot)),
                 _ => {}
             }
@@ -180,19 +226,36 @@ pub fn lent(funcs: &HashMap<FuncId, Chosen>, types: &Types) -> HashMap<FuncId, V
             left.extend(goes.get(&(id, input)).into_iter().flatten());
         }
     }
-    lent
+    let values = (types.functions.iter())
+        .map(|of| {
+            let cases = of.cases.iter();
+            let cases: Vec<&[bool]> = cases
+                .filter_map(|case| Some(&lent.get(&case.func)?[types.taken(case)..]))
+                .collect();
+            let inputs = of.takes.iter().enumerate();
+            inputs
+                .map(|(at, &ty)| can_lend(&types.raw, ty) && cases.iter().all(|case| case[at]))
+                .collect()
+        })
+        .collect();
+    Lent {
+        funcs: lent,
+        values,
+    }
+}
+
+/// See [`lent`].
+pub struct Lent {
+    pub funcs: HashMap<FuncId, Vec<bool>>,
+    /// The same for the types of functions: an input is lent when every case only reads it.
+    pub values: Vec<Vec<bool>>,
 }
 
 /// Gives registers to a function. Nothing when it needs too many.
-pub fn finish(
-    it: &Chosen,
-    types: &Types,
-    lent: &HashMap<FuncId, Vec<bool>>,
-    own: FuncId,
-) -> Option<Code> {
+pub fn finish(it: &Chosen, types: &Types, lent: &Lent, own: FuncId) -> Option<Code> {
     let registers = registers::registers(&it.func, &it.code, &it.live)?;
     let of = &registers.of;
-    let own = &lent[&own];
+    let own = &lent.funcs[&own];
     let mut code: Vec<Ins> = vec![];
     let mut places = vec![];
     let mut starts = it.code.starts.iter().peekable();
@@ -234,7 +297,8 @@ pub fn finish(
                     }
                     let mut op = it.moved(types, own, number, slot, row);
                     let lends = match low.k {
-                        K::Func(called) => lent[&called][place],
+                        K::Func(called) => lent.funcs[&called][place],
+                        K::Values(of) => place > 0 && lent.values[of][place - 1],
                         // Others only read what they get.
                         _ => low.is_call() && can_lend(&types.raw, it.func.slots[slot]),
                     };
@@ -253,14 +317,14 @@ pub fn finish(
             _ => 0,
         };
         match low.op {
-            Op::New => ins.b = row,
+            Op::New | Op::NewF => ins.b = row,
             Op::CutT => ins.c = row,
             _ if low.a.is_none() => ins.a = row,
             _ => {}
         }
         match low.k {
             K::Number(k) => ins.k = k,
-            K::Func(id) => ins.k = i32::try_from(id).ok()?,
+            K::Func(id) | K::Made(id) | K::Values(id) => ins.k = i32::try_from(id).ok()?,
             K::Block(block) => jumps.push((code.len(), block)),
         }
         code.push(ins);
@@ -300,18 +364,31 @@ pub fn finish(
 }
 
 /// Puts in only the states, effects, starts and groups that the code names, and says which of each it means.
-fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types, tables: &Tables) {
+fn used_entries(
+    module: &mut Module,
+    at: &HashMap<FuncId, usize>,
+    types: &Types,
+    tables: &Tables,
+    cases: &[Vec<usize>],
+) {
     let func = |id: FuncId| at[&id] as u32;
     // Which states each function reads itself, and what it calls.
     let own: Vec<(Vec<usize>, Vec<usize>)> = module
         .funcs
         .iter()
         .map(|func| {
-            let all = |op| {
+            let all = |op| -> Vec<usize> {
                 let same = func.code.iter().filter(move |ins| ins.op == op);
                 same.map(|ins| ins.k as usize).collect()
             };
-            (all(Op::GetS), all(Op::Call))
+            let mut calls: Vec<usize> = all(Op::Call);
+            // Nothing that is needed early calls one that does something.
+            for of in all(Op::CallF) {
+                let cases = cases[of].iter();
+                let cases = cases.map(|&case| at[&types.functions[of].cases[case].func]);
+                calls.extend(cases.filter(|&func| !module.funcs[func].does()));
+            }
+            (all(Op::GetS), calls)
         })
         .collect();
     let reads = |id: FuncId| {
@@ -478,9 +555,16 @@ fn after_needs(all: &[usize], needs: impl Fn(usize) -> Vec<usize>) -> Vec<usize>
 
 /// Puts in only the types and kinds of scopes that the code names. They keep their order, so each comes after the ones that it
 /// names.
-fn used_types(module: &mut Module, types: &Types) {
+fn used_types(
+    module: &mut Module,
+    at: &HashMap<FuncId, usize>,
+    types: &Types,
+    cases: &[Vec<usize>],
+    lent: &Lent,
+) {
     let mut used = vec![false; types.raw.len()];
     let mut records = vec![false; types.records.len()];
+    let mut values = vec![false; types.functions.len()];
     let mut scopes = vec![false; types.scopes.len() + 1];
     let mut left: Vec<u16> = module
         .funcs
@@ -517,6 +601,18 @@ fn used_types(module: &mut Module, types: &Types) {
                 left.extend(&types.records[usize::from(record)]);
             }
             Raw::Scope(kind) => kinds.push(kind),
+            Raw::Func(of) => {
+                let of = usize::from(of);
+                values[of] = true;
+                left.extend(&types.functions[of].takes);
+                left.extend(&types.functions[of].gives);
+                for &case in &cases[of] {
+                    if let Some(record) = types.functions[of].cases[case].takes {
+                        records[usize::from(record)] = true;
+                        left.extend(&types.records[usize::from(record)]);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -532,6 +628,7 @@ fn used_types(module: &mut Module, types: &Types) {
     // The app keeps its number.
     scopes[0] = true;
     let (ty_at, record_at, scope_at) = (new(&used), new(&records), new(&scopes));
+    let value_at = new(&values);
     let ty = |old: u16| ty_at[usize::from(old)];
     let kind = |old: u16| scope_at[usize::from(old)];
     module.types = types
@@ -545,6 +642,7 @@ fn used_types(module: &mut Module, types: &Types) {
             Raw::Map(key, of) => Raw::Map(ty(key), ty(of)),
             Raw::Record(record) => Raw::Record(record_at[usize::from(record)]),
             Raw::Scope(of) => Raw::Scope(kind(of)),
+            Raw::Func(of) => Raw::Func(value_at[usize::from(of)]),
             same => same,
         })
         .collect();
@@ -557,6 +655,27 @@ fn used_types(module: &mut Module, types: &Types) {
         .map(|((fields, name), _)| drip_code::Record {
             name: name.clone(),
             fields: fields.iter().map(|&of| ty(of)).collect(),
+        })
+        .collect();
+    module.values = (0..values.len())
+        .filter(|&of| values[of])
+        .map(|of| {
+            let functions = &types.functions[of];
+            let used = cases[of].iter().map(|&case| &functions.cases[case]);
+            let called: Vec<&str> = used.clone().map(|case| &*case.called).collect();
+            drip_code::Values {
+                // The number of a function in an old value has to mean the same one.
+                name: format!("{} {}", functions.name, called.join(", ")),
+                inputs: functions.takes.iter().map(|&of| ty(of)).collect(),
+                lent: lent.values[of].clone(),
+                results: functions.gives.iter().map(|&of| ty(of)).collect(),
+                cases: used
+                    .map(|case| drip_code::FuncCase {
+                        func: at[&case.func] as u32,
+                        takes: case.takes.map(|record| record_at[usize::from(record)]),
+                    })
+                    .collect(),
+            }
         })
         .collect();
     module.scopes = types
@@ -605,6 +724,9 @@ fn used_types(module: &mut Module, types: &Types) {
         for ins in &mut func.code {
             if matches!(ins.op, Op::Open | Op::Forget | Op::Current) {
                 ins.k = i32::from(kind(ins.k as u16));
+            }
+            if ins.op == Op::CallF {
+                ins.k = i32::from(value_at[ins.k as usize]);
             }
         }
     }

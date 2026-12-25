@@ -64,6 +64,7 @@ fn a_record_stays_its_own_when_a_scope_opens() {
             name: "Note".into(),
             fields: vec![int],
         }],
+        values: vec![],
         scopes: vec![Scope {
             name: "Account".into(),
             parent: 0,
