@@ -391,11 +391,14 @@ def Sifted : List Note → Prop
   | [] => True
   | n :: rest => (n.final = true → rest.any (·.cell = n.cell) = true) ∧ Sifted rest
 
+theorem sift_cons (n : Note) (rest : List Note) :
+    sift (n :: rest) = if n.final && !(sift rest).any (·.cell = n.cell) then sift rest else n :: sift rest := rfl
+
 theorem sift_sifted (notes : List Note) : Sifted (sift notes) := by
   induction notes with
   | nil => trivial
   | cons n rest ih =>
-    unfold sift
+    rw [sift_cons]
     split
     · exact ih
     · next h => exact ⟨fun hf => by simpa [hf] using h, ih⟩
@@ -404,7 +407,7 @@ theorem sift_mem {notes : List Note} (h : n ∈ sift notes) : n ∈ notes := by
   induction notes with
   | nil => simp [sift] at h
   | cons x rest ih =>
-    unfold sift at h
+    rw [sift_cons] at h
     split at h
     · exact List.mem_cons_of_mem _ (ih h)
     · rcases List.mem_cons.mp h with rfl | h
@@ -415,7 +418,7 @@ theorem sift_fits {notes : List Note} {log : Log} (h : Fits c notes log) : Fits 
   induction notes generalizing log with
   | nil => exact h
   | cons n rest ih =>
-    unfold sift
+    rw [sift_cons]
     by_cases hc : n.cell = c
     · obtain ⟨mine, older, rfl, hm, hrest⟩ := (fits_here hc).mp h
       split

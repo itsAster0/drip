@@ -98,7 +98,9 @@ def under (taken : Note → Bool) (c : Cell) (v : Val) : List Note → Val
 /-- An addition that is final goes with the last older note for its cell. -/
 def sift : List Note → List Note
   | [] => []
-  | n :: rest => if n.final && !(sift rest).any (·.cell = n.cell) then sift rest else n :: sift rest
+  | n :: rest =>
+    let below := sift rest
+    if n.final && !below.any (·.cell = n.cell) then below else n :: below
 
 /-- The notes that stay. **Where one stood above a note that goes, it now remembers what is there without that one.** -/
 def relink (taken : Note → Bool) : List Note → List Note
