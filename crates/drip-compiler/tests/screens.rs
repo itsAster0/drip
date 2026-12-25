@@ -917,6 +917,38 @@ fn a_screen_opened_by_old_code_shows_the_new_one() {
     assert_eq!(phone.live.versions().count(), 1);
 }
 
+/// In the background nobody draws the screen that old code opened. So it isn't what keeps a third version there.
+#[test]
+fn a_screen_that_nobody_drew_keeps_no_version() {
+    let slow = |text: &str| text.replace("{ go(People()) }", "{ wait(1s)  go(People()) }");
+    let waits = |phone: &Phone| {
+        let mut all = phone.said.0.iter().rev();
+        let call = all.find_map(|out| match out {
+            Out::Start { call, effect, .. } if phone.live.vm.text(*effect) == "wait" => Some(*call),
+            _ => None,
+        });
+        call.unwrap()
+    };
+    for now in [false, true] {
+        let mut phone = Phone::new(&slow(BEFORE));
+        phone.press("People", "");
+        let first = waits(&phone);
+        phone.update(&slow(&after()));
+        phone.press("People", "");
+        // The old event opens its screen, and one of the new version still waits.
+        phone.live.answer(&mut phone.said, first, vec![]);
+        assert_eq!(phone.live.versions().count(), 2);
+        let last = slow(&after()).replace("\"new\"", "\"last\"");
+        let app = app(&last);
+        let main = app.decls.iter().position(|decl| decl.name == "main");
+        let module = build_to_run(&app, &[main.unwrap()]).unwrap().module;
+        phone.live.load(&mut phone.said, module, now);
+        assert_eq!(phone.live.versions().count(), 2);
+        phone.draw();
+        assert!(phone.has("last Bob 0"), "{}", phone.window.screen);
+    }
+}
+
 /// The second answer has another number of seats for one course.
 const SOURCE: &str = r#"
 type Course { key id: int, name: text, seats: int }

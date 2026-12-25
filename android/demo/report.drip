@@ -1,0 +1,116 @@
+// What a user does here is written down, and `tools/android-replay` goes through it on a computer. The app has something private in each way
+// in which it can come in: typed, tapped, answered, sent by a plugin, as a key of a map, and saved.
+use background
+use http
+use notices
+use stand_in
+needs Http("campus.example.com")
+
+type Course { key name: text, points: int }
+type Login { user: text, password: private text }
+
+saved helps = false
+saved login: Login? = nil
+saved seen: [text] = []
+saved pressed = ""
+state session: private text = ""
+state cards: [stand_in.Card: text] = [:]
+state last = stand_in.Card("")
+state courses: [Course] = []
+state lucky = 0
+state away = 0
+state written = false
+state problem = ""
+
+let news = notices.Channel { id: "news", title: "News" }
+
+fn load() -> nil! {
+  let page = Http.get("/courses", cookies: session) else fail
+  var all: [Course] = []
+  for line in page.body.split("\n") {
+    let parts = line.split("|")
+    let points = parts[1].int() else fail
+    all.push(Course { name: parts[0], points })
+  }
+  courses = all
+}
+
+job Refresh(every: 6h) {
+  load() else fail
+  Notices.show(notices.Notice {
+    name: "news"
+    news: "{courses.len}"
+    channel: news
+    title: "{courses.len} courses"
+    buttons: [notices.Button { id: "later", title: "Later" }]
+  }) else { return }
+  // So the user presses the button while the app is still there for this.
+  wait(2s)
+}
+
+on Notices.pressed { it =>
+  // As if it were sent somewhere, so the app has to stay for it.
+  wait(1s)
+  pressed = "{pressed}{it.notice}/{it.button} "
+}
+on Desk.used { card => last = card }
+on App.background { away += 1 }
+
+screen SignIn() {
+  state user = ""
+  state password: private text = ""
+  state pin: private text = ""
+  column(pad: 16, gap: 8) {
+    toggle(helps, "Write down what I do") { on =>
+      helps = on
+      Replay.record(on)
+    }
+    input(value: user, hint: "Name") { new => user = new }
+    input(value: password, hint: "Password", secret: true) { new => password = new }
+    row(gap: 8) {
+      for key in ["1", "2", "3"] { button("Key {key}") { pin = "{pin}{key}" } }
+    }
+    if problem != "" { text(problem) }
+    button("Sign in") {
+      let page = Http.post("/login", ["name": user, "password": password, "pin": pin]) else err {
+        problem = err.message
+        return
+      }
+      session = page.cookies
+      login = Login { user, password }
+      open(Courses())
+    }
+  }
+}
+
+screen Courses() {
+  column(pad: 16, gap: 8, height: .fill) {
+    text("{courses.len} courses, {cards.len} cards")
+    button("Load") {
+      load() else err {
+        problem = err.message
+        return
+      }
+      cards = Desk.cards()
+    }
+    list(courses) { course => button(course.name) { go(One(course)) } }
+  }
+}
+
+screen One(course: Course) {
+  column(pad: 16, gap: 8) {
+    text("{course.name} has {course.points} points")
+    text("Seen: {seen.join(", ")}")
+    text("Pressed {pressed}")
+    text("Lucky {lucky}, away {away}, written {written}")
+    button("Look") {
+      seen.push(course.name)
+      wait(200ms)
+      lucky = Random.int(1, 1000)
+      written = Replay.now() != nil
+    }
+    button("Back") { back() }
+  }
+}
+
+fn main() { if login == nil { open(SignIn()) } else { open(Courses()) } }

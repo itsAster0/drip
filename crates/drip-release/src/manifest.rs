@@ -1,6 +1,7 @@
 //! Reads the finished `AndroidManifest.xml`, the one that Android made out of the app's own and those of all libraries. It's an
 //! ordinary text there. Only the few things that a release has to know are kept.
 
+use crate::plugin::{listed, unlisted};
 use std::collections::{BTreeMap, BTreeSet};
 
 const ANDROID: &str = "http://schemas.android.com/apk/res/android";
@@ -18,11 +19,28 @@ pub struct Manifest {
     pub parts: BTreeSet<String>,
 }
 
+impl Manifest {
+    /// Whether the app has this permission on each phone where something needs it. One that ends with a version is good for one that ends earlier.
+    pub fn has(&self, permission: &str) -> bool {
+        self.permissions.iter().any(|it| covers(it, permission))
+    }
+}
+
+/// Whether the first permission is there wherever the second is needed.
+pub fn covers(has: &str, needs: &str) -> bool {
+    let ((name, newest), (needed, up_to)) = (unlisted(has), unlisted(needs));
+    name == needed && newest.is_none_or(|newest| up_to.is_some_and(|it| it <= newest))
+}
+
 const PARTS: &[&str] = &["activity", "service", "receiver", "provider"];
 
 /// The line that asks for a permission.
 pub fn line_for(permission: &str) -> String {
-    format!("<uses-permission android:name=\"{permission}\" />")
+    let (name, up_to) = unlisted(permission);
+    let end = up_to.map_or(String::new(), |it| {
+        format!(" android:maxSdkVersion=\"{it}\"")
+    });
+    format!("<uses-permission android:name=\"{name}\"{end} />")
 }
 
 impl Manifest {
@@ -78,15 +96,13 @@ impl Manifest {
         }
         match tag {
             "uses-permission" | "uses-permission-sdk-23" => {
-                let permission = name()?;
-                // A permission with `maxSdkVersion` isn't granted on newer Android versions, so the app doesn't always have it.
-                if let Some(newest) = value.get("android:maxSdkVersion") {
-                    let _: u32 = newest
-                        .parse()
-                        .map_err(|_| format!("`{newest}` isn't a version"))?;
-                } else {
-                    self.permissions.insert(permission);
-                }
+                // Newer versions of Android don't give one with `maxSdkVersion`, so its name alone would say too much.
+                let newest = value.get("android:maxSdkVersion").map(|newest| {
+                    let number = newest.parse();
+                    number.map_err(|_| format!("`{newest}` isn't a version"))
+                });
+                self.permissions
+                    .insert(listed(&name()?, newest.transpose()?));
             }
             "permission" => _ = self.own.insert(name()?),
             "uses-sdk" => {
@@ -384,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn a_permission_with_max_sdk_version_is_not_always_there() {
+    fn a_permission_can_end_with_a_version_of_android() {
         let xml = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="a.b">
             <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
             <uses-permission android:name="android.permission.INTERNET" />
@@ -396,8 +412,24 @@ mod tests {
         let read = Manifest::read(xml.as_bytes()).unwrap();
         assert_eq!(
             read.permissions,
-            set(&["android.permission.CAMERA", "android.permission.INTERNET"])
+            set(&[
+                "android.permission.BLUETOOTH up_to 30",
+                "android.permission.CAMERA",
+                "android.permission.CAMERA up_to 28",
+                "android.permission.INTERNET",
+                "android.permission.WRITE_EXTERNAL_STORAGE up_to 28",
+            ])
         );
+        let write = "android.permission.WRITE_EXTERNAL_STORAGE";
+        // What needs it everywhere, or on newer ones too, doesn't have it.
+        assert!(!read.has(write) && !read.has(&format!("{write} up_to 29")));
+        assert!(read.has(&format!("{write} up_to 28")) && read.has(&format!("{write} up_to 27")));
+        assert!(
+            read.has("android.permission.CAMERA") && read.has("android.permission.CAMERA up_to 40")
+        );
+        let line =
+            format!("<uses-permission android:name=\"{write}\" android:maxSdkVersion=\"28\" />");
+        assert_eq!(line_for(&format!("{write} up_to 28")), line);
         let bad = "<manifest xmlns:android='http://schemas.android.com/apk/res/android' package='a'><uses-permission android:name='p' android:maxSdkVersion='x'/></manifest>";
         assert!(
             Manifest::read(bad.as_bytes())

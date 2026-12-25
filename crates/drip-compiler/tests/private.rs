@@ -1,6 +1,6 @@
 //! What is private never becomes plain, whichever way it goes. Each line of a list is tried alone in the same function.
 
-use drip_compiler::{Source, check};
+use drip_compiler::{Source, build, check};
 
 /// A program with each line, and what is wrong with it.
 fn each_with(types: &str, inputs: &str, lines: &[&str], good: &[&str]) -> String {
@@ -14,7 +14,15 @@ fn each_with(types: &str, inputs: &str, lines: &[&str], good: &[&str]) -> String
             text: &text,
             plugin: false,
         }];
-        let errors = check(&sources).errors;
+        let checked = check(&sources);
+        let mut errors = checked.errors;
+        if let Some(app) = checked.app.filter(|_| errors.is_empty()) {
+            let f = app
+                .decls
+                .iter()
+                .position(|it| it.name == "f" && it.file == 0);
+            errors.extend(build(&app, &[f.unwrap()]).err().into_iter().flatten());
+        }
         let codes: Vec<&str> = errors.iter().map(|it| &*it.code).collect();
         if codes != good {
             let shown = errors.iter().map(|it| it.show_in(&[("app", &text)]));
@@ -81,6 +89,26 @@ fn a_map() {
             "count([secret: 1][\"guess\"] ?? 0)",
         ],
     );
+}
+
+#[test]
+fn an_item_of_a_map_is_set() {
+    let types = "type Key = new private text\nstate all: private [text: int] = [:]\nstate keys: [private text: int] = [:]\nstate own: [Key: text] = [:]";
+    let inputs = "secret: private text, part: private int, key: Key";
+    each_builds(
+        types,
+        inputs,
+        &[
+            "all[\"a\"] = 1",
+            "all[\"a\"] = part",
+            "all[\"a\"] += part",
+            "keys[secret] = 1",
+            "keys[\"a\"] += 1",
+            "own[key] = \"a\"",
+        ],
+    );
+    // The key is private there and the value isn't.
+    each_is_refused(types, inputs, &["keys[secret] = part", "own[key] = secret"]);
 }
 
 #[test]

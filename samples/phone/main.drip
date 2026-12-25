@@ -98,7 +98,7 @@ view Sheet() {
     }
   } else {
     button("Get the sheet") {
-      Downloads.start("/sheet.pdf", "sheet", "Marks") else err {
+      Downloads.start_public("/sheet.pdf", "sheet", "Marks", notice_done: true) else err {
         problem = err.message
         return
       }

@@ -1557,7 +1557,7 @@ pub view icon(name: text, about: text = "") { }
 /// What something is to a screen reader.
 pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Slider, Tab, Progress }
 /// Says what the part around it is. When that is `on` or `disabled`, the looks for `selected` and `disabled` count for it and for all
-/// that is inside. A disabled one takes no taps. A screen reader leaves out what is `.None`. One that is `live` is said when it comes and each time
+/// that is inside. A disabled one takes no taps. A screen reader leaves out what is `.None`, or reads its `label` for all that is inside. One that is `live` is said when it comes and each time
 /// it changes, wherever the reader is.
 pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false, live: bool = false) { }
 // Its body lies over the whole screen. A tap next to it and the phone's back call `close`.

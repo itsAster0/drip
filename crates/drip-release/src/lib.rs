@@ -20,7 +20,7 @@ use drip_engine::release::{
     Verify, Weight, accept, join, lacks, open, saved_changes, sha256,
 };
 
-pub use manifest::{Manifest, line_for};
+pub use manifest::{Manifest, covers, line_for};
 pub use plugin::{Permission, Plugin, asks_user};
 pub use sign::{Keys, verify};
 
