@@ -7,9 +7,35 @@ use std::fmt;
 use super::{MAX_FILE, MAX_FILES, MAX_LIST, MAX_RELEASE, Name};
 
 const START: &[u8; 4] = b"DREL";
-const VERSION: u32 = 1;
+const VERSION_1: u32 = 1;
+const VERSION_2: u32 = 2;
 /// How many types may be inside each other. Reading them uses the stack.
 const DEPTH: usize = 16;
+/// The most characters in a release note, for the writer.
+pub const MAX_NOTE_CHARS: usize = 300;
+/// The most UTF-8 bytes in a release note (300 4-byte characters).
+pub const MAX_NOTE_BYTES: usize = MAX_NOTE_CHARS * 4;
+/// The most languages that a release can carry notes for.
+pub const MAX_NOTES: usize = 128;
+
+/// How much a release matters, as `drip release --weight` set it. No weight restarts the app by itself.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub enum Weight {
+    #[default]
+    Usual,
+    Important,
+    Urgent,
+}
+
+impl Weight {
+    pub fn as_u8(self) -> u8 {
+        match self {
+            Weight::Usual => 0,
+            Weight::Important => 1,
+            Weight::Urgent => 2,
+        }
+    }
+}
 
 /// For a release, `features` and `permissions` are what it uses. For an app build they are everything that the build can
 /// do, and the rest describes the release that is inside the app.
@@ -37,6 +63,12 @@ pub struct List {
     pub permissions: BTreeSet<String>,
     /// The modules, in the order in which the compiler numbers them. Two may be the same file.
     pub files: Vec<File>,
+    /// Highest release number up to `number` whose weight is `Important` or `Urgent`, or 0.
+    pub important_at: u64,
+    /// Highest release number up to `number` whose weight is `Urgent`, or 0.
+    pub urgent_at: u64,
+    /// Optional short release note for each language (at most 300 characters each).
+    pub notes: BTreeMap<String, String>,
 }
 
 /// The key that signs releases. Only the second key can put another one in its place.
@@ -151,11 +183,54 @@ impl Shape {
 }
 
 impl List {
+    /// The weight of this release alone.
+    pub fn weight(&self) -> Weight {
+        if self.number > 0 && self.urgent_at == self.number {
+            Weight::Urgent
+        } else if self.number > 0 && self.important_at == self.number {
+            Weight::Important
+        } else {
+            Weight::Usual
+        }
+    }
+
+    /// The highest weight of all releases after `running` up to this one.
+    pub fn weight_since(&self, running: u64) -> Weight {
+        if self.urgent_at > running {
+            Weight::Urgent
+        } else if self.important_at > running {
+            Weight::Important
+        } else {
+            Weight::Usual
+        }
+    }
+
+    /// The note for `language`, falling back to its base tag and then `main`.
+    pub fn note(&self, language: &str, main: &str) -> Option<&str> {
+        if let Some(note) = self.notes.get(language) {
+            return Some(note);
+        }
+        if let Some((base, _)) = language.split_once('-')
+            && let Some(note) = self.notes.get(base)
+        {
+            return Some(note);
+        }
+        self.notes.get(main).map(String::as_str)
+    }
+
+    /// Whether this list needs version 2 bytes.
+    pub fn has_v2(&self) -> bool {
+        self.important_at > 0 || self.urgent_at > 0 || !self.notes.is_empty()
+    }
+
     /// Follows every rule that `decode` checks, or says which one is broken.
     pub fn encode(&self) -> Result<Vec<u8>, &'static str> {
         let out = self.write();
         if out.bad_text {
             return Err("a text or the key is empty or longer than 255 bytes");
+        }
+        if out.bad_note {
+            return Err("a note is empty or longer than 1200 bytes");
         }
         List::decode(&out.bytes)?;
         Ok(out.bytes)
@@ -199,8 +274,10 @@ impl List {
 
     fn write(&self) -> Writer {
         let mut out = Writer::default();
+        let v2 = self.has_v2();
+        let version = if v2 { VERSION_2 } else { VERSION_1 };
         out.bytes.extend(START);
-        out.bytes.extend(VERSION.to_le_bytes());
+        out.bytes.extend(version.to_le_bytes());
         out.text(&self.app);
         out.bytes.extend(self.number.to_le_bytes());
         out.text(&self.made_for);
@@ -231,6 +308,14 @@ impl List {
             out.bytes.extend(file.name.0);
             out.bytes.extend(file.size.to_le_bytes());
         });
+        if v2 {
+            out.bytes.extend(self.important_at.to_le_bytes());
+            out.bytes.extend(self.urgent_at.to_le_bytes());
+            out.list(&self.notes, |out, (lang, note)| {
+                out.text(lang);
+                out.note(note);
+            });
+        }
         out
     }
 
@@ -243,11 +328,12 @@ impl List {
         if r.take()? != *START {
             return Err("this isn't a list");
         }
-        if u32::from_le_bytes(r.take()?) != VERSION {
+        let version = u32::from_le_bytes(r.take()?);
+        if version != VERSION_1 && version != VERSION_2 {
             return Err("the version is unknown");
         }
         // The fields are read in the order in which they are written here.
-        let list = List {
+        let mut list = List {
             app: r.text()?,
             number: u64::from_le_bytes(r.take()?),
             made_for: r.text()?,
@@ -263,7 +349,24 @@ impl List {
             hosts: r.sorted(|r| Ok((r.host()?, ())))?.into_keys().collect(),
             permissions: r.sorted(|r| Ok((r.text()?, ())))?.into_keys().collect(),
             files: r.list(Reader::file)?,
+            important_at: 0,
+            urgent_at: 0,
+            notes: BTreeMap::new(),
         };
+        if version == VERSION_2 {
+            list.important_at = u64::from_le_bytes(r.take()?);
+            list.urgent_at = u64::from_le_bytes(r.take()?);
+            list.notes = r.sorted(|r| Ok((r.text()?, r.note()?)))?;
+            if list.notes.len() > MAX_NOTES {
+                return Err("it has too many notes");
+            }
+            if list.urgent_at > list.important_at || list.important_at > list.number {
+                return Err("the weights don't fit");
+            }
+            if !list.has_v2() {
+                return Err("version 2 has nothing new");
+            }
+        }
         if !r.0.is_empty() {
             return Err("something follows it");
         }
@@ -290,6 +393,8 @@ struct Writer {
     bytes: Vec<u8>,
     /// A text or the key didn't fit, so the bytes are worth nothing.
     bad_text: bool,
+    /// A release note didn't fit, so the bytes are worth nothing.
+    bad_note: bool,
 }
 
 impl Writer {
@@ -300,6 +405,14 @@ impl Writer {
     fn short(&mut self, bytes: &[u8]) {
         self.bad_text |= bytes.is_empty() || bytes.len() > usize::from(u8::MAX);
         self.bytes.push(bytes.len() as u8);
+        self.bytes.extend(bytes);
+    }
+
+    fn note(&mut self, text: &str) {
+        let bytes = text.as_bytes();
+        self.bad_note |= bytes.is_empty() || bytes.len() > MAX_NOTE_BYTES;
+        let len = u16::try_from(bytes.len()).unwrap_or(u16::MAX);
+        self.bytes.extend(len.to_le_bytes());
         self.bytes.extend(bytes);
     }
 
@@ -397,6 +510,23 @@ impl<'a> Reader<'a> {
         // They are shown to the developer, who shouldn't see something else than what is there.
         if text.contains(char::is_control) {
             return Err("a text has a character that can't be seen");
+        }
+        Ok(text.into())
+    }
+
+    fn note(&mut self) -> Read<String> {
+        let length = usize::from(u16::from_le_bytes(self.take()?));
+        if length == 0 || length > MAX_NOTE_BYTES {
+            return Err("a note is empty or too long");
+        }
+        let (bytes, rest) = self.0.split_at_checked(length).ok_or("it ends too early")?;
+        self.0 = rest;
+        let text = str::from_utf8(bytes).map_err(|_| "a note isn't UTF-8")?;
+        if text.contains(char::is_control) {
+            return Err("a note has a character that can't be seen");
+        }
+        if text.chars().count() > MAX_NOTE_CHARS {
+            return Err("a note has more than 300 characters");
         }
         Ok(text.into())
     }
@@ -568,6 +698,9 @@ mod tests {
                 name: Name([9; 32]),
                 size: 258,
             }],
+            important_at: 0,
+            urgent_at: 0,
+            notes: BTreeMap::new(),
         };
         let bytes: &[&[u8]] = &[
             b"DREL\x01\0\0\0",
@@ -658,6 +791,109 @@ mod tests {
         assert_eq!(
             why(&|l| save(l, Type::Named("Gone".into()))),
             "a type isn't described"
+        );
+    }
+
+    #[test]
+    fn v2_has_the_bytes_of_the_document_and_unique_encoding() {
+        let mut list = sample();
+        list.number = 6;
+        list.important_at = 5;
+        list.urgent_at = 4;
+        list.notes = BTreeMap::from([
+            ("en".into(), "Fixes sign-in".into()),
+            ("hi".into(), "साइन-इन ठीक किया".into()),
+        ]);
+        let bytes = list.encode().unwrap();
+        assert_eq!(&bytes[0..8], b"DREL\x02\0\0\0");
+        assert_eq!(List::decode(&bytes), Ok(list.clone()));
+        // Every single bit flip or truncation either fails or decodes to a canonical list.
+        for at in 0..bytes.len() {
+            assert!(List::decode(&bytes[..at]).is_err());
+            for bit in 0..8 {
+                let mut bad = bytes.clone();
+                bad[at] ^= 1 << bit;
+                if let Ok(decoded) = List::decode(&bad) {
+                    assert_eq!(decoded.encode().unwrap(), bad);
+                }
+            }
+        }
+        // All-default v2 is refused, so every list has only one valid encoding.
+        let mut v1 = sample().encode().unwrap();
+        v1[4] = 2;
+        v1.extend(0u64.to_le_bytes());
+        v1.extend(0u64.to_le_bytes());
+        v1.extend(0u32.to_le_bytes());
+        assert_eq!(List::decode(&v1), Err("version 2 has nothing new"));
+    }
+
+    #[test]
+    fn notes_count_letters_and_weights_cover_skipped_releases() {
+        let mut list = sample();
+        list.number = 6;
+        list.important_at = 5;
+        list.urgent_at = 4;
+        assert_eq!(list.weight(), Weight::Usual);
+        assert_eq!(list.weight_since(3), Weight::Urgent);
+        assert_eq!(list.weight_since(4), Weight::Important);
+        assert_eq!(list.weight_since(5), Weight::Usual);
+        list.important_at = 6;
+        assert_eq!(list.weight(), Weight::Important);
+        list.urgent_at = 6;
+        assert_eq!(list.weight(), Weight::Urgent);
+
+        // 300 Hindi characters (~900 UTF-8 bytes) fit; 301 do not.
+        let hindi_300: String = "क".repeat(MAX_NOTE_CHARS);
+        assert_eq!(hindi_300.len(), 900);
+        list.notes.insert("hi".into(), hindi_300.clone());
+        list.notes.insert("en".into(), "Fixes".into());
+        let bytes = list.encode().unwrap();
+        let read = List::decode(&bytes).unwrap();
+        assert_eq!(read.note("hi", "en"), Some(hindi_300.as_str()));
+        assert_eq!(read.note("hi-IN", "en"), Some(hindi_300.as_str()));
+        assert_eq!(read.note("fr", "en"), Some("Fixes"));
+
+        // 300 4-byte characters (1200 bytes) fit; 301 characters are refused.
+        let mut emoji_ok = list.clone();
+        emoji_ok
+            .notes
+            .insert("en".into(), "🎉".repeat(MAX_NOTE_CHARS));
+        assert!(emoji_ok.encode().is_ok());
+
+        let mut too_many_chars = list.clone();
+        too_many_chars
+            .notes
+            .insert("en".into(), "a".repeat(MAX_NOTE_CHARS + 1));
+        assert_eq!(
+            too_many_chars.encode(),
+            Err("a note has more than 300 characters")
+        );
+
+        let mut too_many_hindi = list.clone();
+        too_many_hindi
+            .notes
+            .insert("hi".into(), "क".repeat(MAX_NOTE_CHARS + 1));
+        assert_eq!(
+            too_many_hindi.encode(),
+            Err("a note has more than 300 characters")
+        );
+
+        let mut bad_order = sample();
+        bad_order.number = 6;
+        bad_order.important_at = 4;
+        bad_order.urgent_at = 5;
+        assert_eq!(bad_order.encode(), Err("the weights don't fit"));
+
+        let mut future = sample();
+        future.number = 6;
+        future.important_at = 7;
+        assert_eq!(future.encode(), Err("the weights don't fit"));
+
+        let mut control = list.clone();
+        control.notes.insert("en".into(), "a\nb".into());
+        assert_eq!(
+            control.encode(),
+            Err("a note has a character that can't be seen")
         );
     }
 }

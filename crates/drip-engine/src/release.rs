@@ -17,9 +17,12 @@ use std::io::{self, ErrorKind};
 
 pub use compare::{Lack, lacks, saved_changes};
 pub use download::{Download, Next, Want, file_path, list_path};
-pub use list::{Feature, Field, File, Key, Kind, List, Look, Shape, Type};
+pub use list::{
+    Feature, Field, File, Key, Kind, List, Look, MAX_NOTE_BYTES, MAX_NOTE_CHARS, MAX_NOTES, Shape,
+    Type, Weight,
+};
 pub use sha256::{Name, sha256};
-pub use store::{Release, Releases};
+pub use store::{Ready, Release, Releases};
 
 /// The most bytes of a list.
 pub const MAX_LIST: usize = 256 << 10;
