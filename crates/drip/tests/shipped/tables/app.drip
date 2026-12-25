@@ -94,11 +94,26 @@ test "a record in a field gets its new fields too" {
     table.Column { name: "room", kind: .Parts, first: .Nothing }
     table.Column { name: "seats", kind: .Parts, first: nil }
   ]
-  let room: table.Cell = .Parts([.Words("number"), .Whole(7), .Words("gone"), .Nothing, .Words("house"), .Words("A")])
+  let room: table.Cell = .Parts([
+    .Words("number"),
+    .Whole(7),
+    .Words("gone"),
+    .Nothing,
+    .Words("house"),
+    .Words("A")
+  ])
   let row: [table.Cell] = [.Whole(1), .Words("Ada"), room, .Parts([.Words("Taken"), .Whole(4)])]
-  table.write([table.Change { plan: table.Plan { name: "Course", key: "id", columns }, does: .Put(row) }]) else fail
+  table.write([table.Change {
+    plan: table.Plan { name: "Course", key: "id", columns },
+    does: .Put(row)
+  }]) else fail
   let one = courses.get(CourseId(1)) else fail
-  let now = Course { id: CourseId(1), name: "Ada", room: Room { house: "A", number: 7, plan: nil }, seats: .Taken(4) }
+  let now = Course {
+    id: CourseId(1),
+    name: "Ada",
+    room: Room { house: "A", number: 7, plan: nil },
+    seats: .Taken(4)
+  }
   check(json.encode(one) == json.encode(now))
 }
 
@@ -141,7 +156,10 @@ test "changes of several tables are one whole" {
   let key = table.Column { name: "course", kind: .Words, first: nil }
   let plan = table.Plan { name: "Mark", key: "course", columns: [key, old] }
   table.write([table.Change { plan, does: .Put([.Words("a"), .Words("many")]) }]) else fail
-  check(why([courses.put(numbered(1)), marks.put(Mark { course: "a", points: 3 })]) == "`points` of `Mark` was something else before. Give the new one another name")
+  check(
+    why([courses.put(numbered(1)), marks.put(Mark { course: "a", points: 3 })]) ==
+        "`points` of `Mark` was something else before. Give the new one another name"
+  )
   let many = courses.count() else fail
   check(many == 0)
   table.write([courses.put(numbered(1)), courses.put(numbered(2)), courses.remove(CourseId(1))]) else fail
@@ -177,10 +195,15 @@ test "a new release has other fields" {
   answer(Table.read, table_pretend.read)
   answer(Table.rows, table_pretend.rows)
   let all = courses.find() else fail
-  check(said(all) == said([Course { id: CourseId(1), name: "Old" }, Course { id: CourseId(2), name: "Older" }]))
+  check(
+    said(all) == said([Course { id: CourseId(1), name: "Old" }, Course { id: CourseId(2), name: "Older" }])
+  )
   table.write([courses.put(Course { id: CourseId(1), name: "New", credits: 4 })]) else fail
   // The release that comes back finds what it had, and writes only that.
-  let row = Table.read(older_row(1, "").plan, table.Ask { columns: ["name", "hall"], where: [], by: "id", down: false, most: 1 }) else fail
+  let row = Table.read(
+    older_row(1, "").plan,
+    table.Ask { columns: ["name", "hall"], where: [], by: "id", down: false, most: 1 }
+  ) else fail
   check(row == [[.Words("New"), .Words("North")]])
   table.write([older_row(1, "Back")]) else fail
   let one = courses.get(CourseId(1)) else fail
@@ -191,9 +214,16 @@ test "a field without a default can't come to rows that are there" {
   answer(Table.write, table_pretend.write)
   answer(Table.read, table_pretend.read)
   answer(Table.rows, table_pretend.rows)
-  let plan = table.Plan { name: "Mark", key: "course", columns: [table.Column { name: "course", kind: .Words, first: nil }] }
+  let plan = table.Plan {
+    name: "Mark",
+    key: "course",
+    columns: [table.Column { name: "course", kind: .Words, first: nil }]
+  }
   table.write([table.Change { plan, does: .Put([.Words("a")]) }]) else fail
-  check(why([marks.put(Mark { course: "b", points: 3 })]) == "rows of `Mark` have no `points`, so it needs a default")
+  check(
+    why([marks.put(Mark { course: "b", points: 3 })]) ==
+        "rows of `Mark` have no `points`, so it needs a default"
+  )
   table.write([table.Change { plan, does: .Clear }]) else fail
   let none = marks.find() else fail
   check(none == [])

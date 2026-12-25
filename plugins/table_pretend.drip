@@ -74,10 +74,14 @@ fn fits(plan: table.Plan) -> nil! {
   let own = kept[plan.name] else { return nil }
   for it in plan.columns {
     let old = own.columns.find(old => old.name == it.name) else {
-      if it.first == nil && own.rows.len > 0 { fail("rows of `{plan.name}` have no `{it.name}`, so it needs a default") }
+      if it.first == nil && own.rows.len > 0 {
+        fail("rows of `{plan.name}` have no `{it.name}`, so it needs a default")
+      }
       continue
     }
-    if old.kind != it.kind { fail("`{it.name}` of `{plan.name}` was something else before. Give the new one another name") }
+    if old.kind != it.kind {
+      fail("`{it.name}` of `{plan.name}` was something else before. Give the new one another name")
+    }
   }
 }
 
@@ -109,8 +113,7 @@ fn words(cell: table.Cell) -> text {
 
 // What has nothing comes first, then numbers, then texts. `sort` leaves those that are the same as they were.
 fn in_order(rows: [[text: table.Cell]], by: text) -> [[text: table.Cell]] {
-  rows
-    .sort(it => words(it[by] ?? .Nothing))
+  rows.sort(it => words(it[by] ?? .Nothing))
     .sort(it => number(it[by] ?? .Nothing))
     .sort(it => kind(it[by] ?? .Nothing))
 }

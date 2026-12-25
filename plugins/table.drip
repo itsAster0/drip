@@ -128,7 +128,9 @@ fn read(plan: Plan, columns: [text], where: [If], by: text, down: bool, most: in
 
 // What a list wants, as a text, because that is what a source takes.
 type Asking { plan: Plan, where: [If], by: text, down: bool }
-fn asking(plan: Plan, where: [If], by: text, down: bool) -> text { json.encode(Asking { plan, where, by, down }) }
+fn asking(plan: Plan, where: [If], by: text, down: bool) -> text {
+  json.encode(Asking { plan, where, by, down })
+}
 
 fn fetch_spots(asked: text) -> [Spot]! {
   let all: Asking = json.decode(asked) else fail
@@ -205,7 +207,10 @@ fn celler(shape: Shape) -> text! {
     .New(of) => "return cell(of.raw)"
     .Maybe(of) => "return if let it = of \{ cell(it) } else \{ .Nothing }"
     .List(of) => "return .Parts(of.map(it => cell(it)))"
-    .Map(key, of) => "var all: [Cell] = []\nfor key, it in of \{\nall.push(cell(key))\nall.push(cell(it))\n}\nreturn .Parts(all)"
+    .Map(
+      key,
+      of
+    ) => "var all: [Cell] = []\nfor key, it in of \{\nall.push(cell(key))\nall.push(cell(it))\n}\nreturn .Parts(all)"
     .Record(fields) => "return .Parts([{fields.map(it => ".Words(\"{it.name}\"), cell(of.{it.name})").join(", ")}])"
     .Enum(cases) => "return match of \{\n{cases.map(it => case_cell(it, plain(cases))).join("\n")}\n}"
     .Private(of) => { fail(lies_open) }
@@ -315,12 +320,17 @@ fn made(shape: Shape, record: text) -> text {
 /// Writes the file for a record with a `key`.
 pub fn of(shape: Shape) -> text! {
   let fields = if let .Record(fields) = shape.kind { fields } else { fail("only a record goes into a table") }
-  let key = fields.find(it => it.key) else { fail("`{shape.name}` needs a `key`, by which the table finds a row") }
+  let key = fields.find(it => it.key) else {
+    fail("`{shape.name}` needs a `key`, by which the table finds a row")
+  }
   for it in fields {
-    if holds_private(shape, it.type, []) { fail("`{it.name}`: {lies_open}") }
+    let why = refused(shape, it.type, [])
+    if why != "" { fail("`{it.name}`: {why}") }
   }
   let kind = kind_of(shape, key.type)
-  if kind == nil || kind == .Number || is_maybe(shape, key.type) { fail("the key `{key.name}` has to be an `int` or a `text`") }
+  if kind == nil || kind == .Number || is_maybe(shape, key.type) {
+    fail("the key `{key.name}` has to be an `int` or a `text`")
+  }
   // One can ask for what is a value of its own, and not for what has parts.
   let plain = fields.filter(it => kind_of(shape, it.type) != nil)
   let parts = shape.name.split(".")
@@ -330,7 +340,10 @@ pub fn of(shape: Shape) -> text! {
   var lines = [
     "fn plan() -> Plan \{"
     "  Plan \{ name: \"{name}\", key: \"{key.name}\", columns: ["
-    fields.map(it => "    Column \{ name: \"{it.name}\", kind: .{kind_name(shape, it.type)}, first: {first(shape, it)} }").join("\n")
+    fields.map(
+      it => "    Column \{ name: \"{it.name}\", kind: .{kind_name(shape, it.type)}, first: {first(shape, it)} }"
+    )
+      .join("\n")
     "  ] }"
     "}"
     "/// What the rows can be in the order of"
@@ -353,7 +366,10 @@ pub fn of(shape: Shape) -> text! {
     "pub fn holds(one: One) -> If \{ which(one, .Holds) }"
     "fn which(one: One, how: How) -> If \{"
     "  match one \{"
-    plain.map(it => "    .{case_name(it.name)}(value) => If \{ column: \"{it.name}\", how, value: cell(value) }").join("\n")
+    plain.map(
+      it => "    .{case_name(it.name)}(value) => If \{ column: \"{it.name}\", how, value: cell(value) }"
+    )
+      .join("\n")
     "  }"
     "}"
     "fn column(by: By) -> text \{"
@@ -453,20 +469,37 @@ fn kind_of(shape: Shape, type: text) -> Kind? {
   }
 }
 
-fn holds_private(shape: Shape, type: text, seen: [text]) -> bool {
-  if seen.has(type) { return false }
+// Why a table can't hold this type, or "".
+fn refused(shape: Shape, type: text, seen: [text]) -> text {
+  if seen.has(type) { return "" }
   var now = seen
   now.push(type)
-  return match shape.types[type] ?? .Other {
-    .Private(of) => true
-    .New(of) => holds_private(shape, of, now)
-    .Maybe(of) => holds_private(shape, of, now)
-    .List(of) => holds_private(shape, of, now)
-    .Map(key, of) => holds_private(shape, key, now) || holds_private(shape, of, now)
-    .Record(fields) => fields.count(it => holds_private(shape, it.type, now)) > 0
-    .Enum(cases) => cases.count(one => one.values.count(it => holds_private(shape, it.type, now)) > 0) > 0
-    _ => false
+  var inside: [text] = []
+  match shape.types[type] ?? .Other {
+    .Private(of) => { return lies_open }
+    .New(of) => { inside = [of] }
+    .Maybe(of) => { inside = [of] }
+    .List(of) => { inside = [of] }
+    .Map(key, of) => { inside = [key, of] }
+    .Record(fields) => { inside = fields.map(it => it.type) }
+    .Enum(cases) => { for one in cases { for it in one.values { inside.push(it.type) } } }
+    .Int => { }
+    .Num => { }
+    .Text => { }
+    .Bool => { }
+    .Duration => { }
+    .Time => { }
+    .Date => { }
+    _ => {
+      let parts = type.split(".")
+      return "a table can't hold a `{parts[parts.len - 1]}`"
+    }
   }
+  for it in inside {
+    let why = refused(shape, it, now)
+    if why != "" { return why }
+  }
+  return ""
 }
 
 // `taken_by` is `TakenBy` as a case.

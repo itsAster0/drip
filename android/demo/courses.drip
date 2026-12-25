@@ -38,7 +38,9 @@ fn fill() {
 fn count() {
   let began = Clock.now()
   let many = courses.count([courses.over(.Id(0))]) else { return }
-  let some = courses.find([courses.holds(.Name("course 99"))], by: .Name, down: true, most: 20) else { return }
+  let some = courses.find([courses.holds(.Name("course 99"))], by: .Name, down: true, most: 20) else {
+    return
+  }
   said = "{many} courses, {some.len} found in {round((Clock.now() - began) / 1ms)} ms"
 }
 
@@ -53,7 +55,9 @@ fn compare() -> text! {
     let ask = some_ask(plan)
     let real = Table.read(plan, ask) else fail
     let other = table_pretend.read(plan, ask) else fail
-    if json.encode(real) != json.encode(other) { fail("{json.encode(ask)}: {json.encode(real)} is {json.encode(other)}") }
+    if json.encode(real) != json.encode(other) {
+      fail("{json.encode(ask)}: {json.encode(real)} is {json.encode(other)}")
+    }
   }
   let plan = courses.clear().plan
   let keys = [table.Cell.Whole(-1), table.Cell.Whole(3), table.Cell.Whole(7), table.Cell.Whole(9)]
@@ -85,16 +89,36 @@ fn some_course() -> Course {
 }
 fn some_change() -> table.Change {
   let which = Random.int(0, 20)
-  return if which == 0 { courses.clear() } else if which < 5 { courses.remove(Random.int(0, 12)) } else { courses.put(some_course()) }
+  return if which == 0 { courses.clear() }
+    else if which < 5 { courses.remove(Random.int(0, 12)) }
+    else { courses.put(some_course()) }
 }
 fn some_ask(plan: table.Plan) -> table.Ask {
   let one = some_course()
-  let all: [courses.One] = [.Id(one.id), .Name(one.name), .Teacher(one.teacher), .Credits(one.credits), .Level(one.level)]
+  let all: [courses.One] = [
+    .Id(one.id),
+    .Name(one.name),
+    .Teacher(one.teacher),
+    .Credits(one.credits),
+    .Level(one.level)
+  ]
   let of = some(all)
-  let ifs = [courses.is(of), courses.is_not(of), courses.over(of), courses.under(of), courses.holds(.Name(one.name))]
+  let ifs = [
+    courses.is(of),
+    courses.is_not(of),
+    courses.over(of),
+    courses.under(of),
+    courses.holds(.Name(one.name))
+  ]
   let where = ifs.slice(0, Random.int(0, 2)).map(it => some(ifs))
   let columns: [text] = if Random.num() < 0.2 { [] } else { plan.columns.map(it => it.name) }
-  return table.Ask { columns, where, by: some(["id", "name", "teacher", "credits", "level"]), down: some([true, false]), most: some([0, 3]) }
+  return table.Ask {
+    columns,
+    where,
+    by: some(["id", "name", "teacher", "credits", "level"]),
+    down: some([true, false]),
+    most: some([0, 3])
+  }
 }
 
 screen Main() {
