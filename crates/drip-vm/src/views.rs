@@ -115,7 +115,7 @@ impl Draws for Vm {
             return;
         };
         for &value in &self.heap.lists[list.value as usize].items {
-            each(Held { ty, value }, self.found_by(ty, value));
+            each(Held { ty, value }, self.found_by(ty, value, 0));
         }
     }
 
@@ -129,7 +129,7 @@ impl Draws for Vm {
     }
 }
 
-/// Values inside each other that `alike` looks at. Others count as different, and then a view is drawn once more.
+/// Values inside each other that `alike` and `found_by` look at. For `alike` others count as different, and then a view is drawn once more.
 const DEEPEST: usize = 4;
 /// Items of a list that it looks at.
 const MOST_ITEMS: usize = 64;
@@ -214,8 +214,9 @@ impl Vm {
         name.is_empty() || name.starts_with('(')
     }
 
-    /// A number for a value, the same for equal ones. Two others can have the same by chance, and then their rows go by order.
-    fn found_by(&self, ty: u16, value: u64) -> u64 {
+    /// A number for a value, the same for equal ones. Two others can have the same by chance, or because they only differ far inside, and
+    /// then their rows go by order. A record that the compiler made can lead to itself, so this has an end.
+    fn found_by(&self, ty: u16, value: u64, depth: usize) -> u64 {
         // FNV-1a
         let mix = |hash: u64, bytes: &[u8]| {
             let mix =
@@ -226,9 +227,12 @@ impl Vm {
         match self.heap.types[usize::from(ty)] {
             Type::Text => mix(START, self.heap.str(value).as_bytes()),
             Type::Record(record) if value != 0 && self.is_hidden(record) => {
+                if depth == DEEPEST {
+                    return START;
+                }
                 let fields = self.heap.fields(record, value as usize);
                 fields.fold(START, |hash, (value, ty)| {
-                    mix(hash, &self.found_by(ty, value).to_le_bytes())
+                    mix(hash, &self.found_by(ty, value, depth + 1).to_le_bytes())
                 })
             }
             _ => value,
