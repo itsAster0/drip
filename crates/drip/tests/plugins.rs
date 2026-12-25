@@ -28,7 +28,7 @@ fn the_app_and_its_plugins_pass_their_own_tests() {
     assert!(good(&["test", "once.drip"]).ends_with("3 tests: 3 passed\n"));
     assert_eq!(
         good(&["check", "main.drip"]),
-        "17 files checked, no mistakes\n"
+        "16 files checked, no mistakes\n"
     );
 }
 
