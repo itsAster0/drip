@@ -14,11 +14,11 @@ use drip_compiler::typed::{App, From, Id};
 use drip_compiler::{ORIGINAL, Spot, build_for, saved, show_place};
 use drip_engine::live::own_effects;
 use drip_engine::release::{
-    Key, Kind, Lack, List, MAX_NOTE_CHARS, Name, Weight, file_path, lacks, list_path, sha256,
+    Key, Kind, Lack, List, Name, Weight, file_path, lacks, list_path, sha256,
 };
 use drip_release::{
-    About, Build, Keys, Made, Manifest, Release, Way, covers, gone, line_for, lost, plan_about,
-    stays, swapped,
+    About, Build, Keys, Made, Manifest, Release, Way, covers, gone, line_for, lost, plan, stays,
+    swapped,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -36,75 +36,48 @@ pub fn keys(file: &str) -> bool {
     say(Keys::new(folder_of(file)).make_missing().map_err(one))
 }
 
-/// Parses the arguments of `drip release`: `<app.drip> <manifest> [--try] [--weight usual|important|urgent] [--note <text>] [--note-in <lang> <text>] [second.pem]`.
-/// Returns `None` when the usage itself is wrong.
+/// What follows `drip release`. `None` when it isn't as the help says. Two of its flags have a value, unlike those of all other commands.
 pub fn command(args: &[String]) -> Option<bool> {
-    let mut tries = false;
-    let mut weight = None;
-    let mut notes = BTreeMap::new();
-    let mut rest = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--try" => tries = true,
+    let (mut tries, mut about, mut files) = (false, About::default(), vec![]);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let (lang, note) = match arg.as_str() {
+            "--try" => {
+                tries = true;
+                continue;
+            }
             "--weight" => {
-                let value = args.get(i + 1)?;
-                if weight.is_some() {
-                    eprintln!("`--weight` can only be given once");
-                    return Some(false);
-                }
-                let parsed = match value.to_lowercase().as_str() {
+                about.weight = match args.next()?.as_str() {
                     "usual" => Weight::Usual,
                     "important" => Weight::Important,
                     "urgent" => Weight::Urgent,
-                    _ => {
-                        eprintln!(
-                            "`--weight` must be `usual`, `important` or `urgent`, not `{value}`"
-                        );
-                        return Some(false);
+                    other => {
+                        let why =
+                            format!("A weight is `usual`, `important` or `urgent`, not `{other}`");
+                        return Some(say(Err(one(why))));
                     }
                 };
-                weight = Some(parsed);
-                i += 1;
+                continue;
             }
-            "--note" => {
-                let text = args.get(i + 1)?;
-                if notes.insert(ORIGINAL.to_string(), text.clone()).is_some() {
-                    eprintln!("there is already a note for `{ORIGINAL}`");
-                    return Some(false);
-                }
-                i += 1;
+            "--note" => (ORIGINAL.to_string(), args.next()?),
+            "--note-in" => (args.next()?.clone(), args.next()?),
+            flag if flag.starts_with('-') => return None,
+            _ => {
+                files.push(arg);
+                continue;
             }
-            "--note-in" => {
-                let lang = args.get(i + 1)?;
-                let text = args.get(i + 2)?;
-                if notes.insert(lang.clone(), text.clone()).is_some() {
-                    eprintln!("there is already a note for `{lang}`");
-                    return Some(false);
-                }
-                i += 2;
-            }
-            arg if arg.starts_with('-') => return None,
-            arg => rest.push(arg),
+        };
+        if about.notes.contains_key(&lang) {
+            return Some(say(Err(one(format!("There are two notes for `{lang}`")))));
         }
-        i += 1;
+        about.notes.insert(lang, note.clone());
     }
-    let about = About {
-        weight: weight.unwrap_or(Weight::Usual),
-        notes,
-    };
-    let (file, manifest, second) = match rest.as_slice() {
-        [file, manifest] => (*file, *manifest, None),
-        [file, manifest, second] => (*file, *manifest, Some(*second)),
+    let (file, manifest, second) = match files[..] {
+        [file, manifest] => (file, manifest, None),
+        [file, manifest, second] => (file, manifest, Some(Path::new(second))),
         _ => return None,
     };
-    Some(say(make(
-        file,
-        Path::new(manifest),
-        second.map(Path::new),
-        tries,
-        &about,
-    )))
+    Some(say(make(file, Path::new(manifest), second, tries, &about)))
 }
 
 pub fn say(result: Result<String>) -> bool {
@@ -136,7 +109,14 @@ fn make(
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Err(problems);
     };
-    check_notes(app, about)?;
+    let mut known = vec![ORIGINAL];
+    known.extend(app.texts.iter().map(|it| it.name.as_str()));
+    if let Some(lang) = about.notes.keys().find(|it| !known.contains(&it.as_str())) {
+        let known = known.join(", ");
+        return Err(one(format!(
+            "The app has no language `{lang}`, only {known}"
+        )));
+    }
     // It has shown the mistakes.
     let mut typed = checked(app).ok_or(vec![])?;
     typed.asks_user = needs::asked(app, &typed)?;
@@ -174,7 +154,7 @@ fn make(
     add_saved(&mut in_source, &typed, &all_saved);
     let there = in_source.saved.keys().cloned().chain(all_sources(&typed));
     let gone = gone(&there.collect(), old(), &kept.gone);
-    let plan = plan_about(&kept.builds, &now, &kept.sent, time, about, |can, who| {
+    let plan = plan(&kept.builds, &now, &kept.sent, time, about, |can, who| {
         let (mut made, _) = scripts.compile(can, who)?;
         // It has those already that it reads under a new name itself.
         made.list.gone.extend(gone.iter().cloned());
@@ -282,44 +262,6 @@ fn make(
         write(&builds.join(format!("{}.list", store.build)), &build_list)?;
     }
     Ok(said)
-}
-
-/// Checks that every note belongs to a language of the app and stays within 300 characters.
-fn check_notes(app: &app::App, about: &About) -> Result<()> {
-    if about.notes.is_empty() {
-        return Ok(());
-    }
-    let mut known: Vec<&str> = vec![ORIGINAL];
-    known.extend(app.texts.iter().map(|it| it.name.as_str()));
-    let mut problems = vec![];
-    for (lang, note) in &about.notes {
-        if !known.contains(&lang.as_str()) {
-            problems.push(format!(
-                "The app has no language `{lang}` (it has {})",
-                known.join(", ")
-            ));
-            continue;
-        }
-        if note.is_empty() {
-            problems.push(format!("The note for `{lang}` is empty"));
-        } else if note.contains(char::is_control) {
-            problems.push(format!(
-                "The note for `{lang}` has a character that can't be seen"
-            ));
-        } else {
-            let chars = note.chars().count();
-            if chars > MAX_NOTE_CHARS {
-                problems.push(format!(
-                    "The note for `{lang}` has {chars} characters, and the most is {MAX_NOTE_CHARS}"
-                ));
-            }
-        }
-    }
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        Err(problems)
-    }
 }
 
 /// The list that an app build carries: all that it can do, and the release inside it.

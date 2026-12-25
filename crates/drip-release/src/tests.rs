@@ -61,7 +61,9 @@ fn plan(
     make: impl FnMut(&List) -> Result<Made, String>,
 ) -> Result<Plan, Vec<String>> {
     let mut make = make;
-    super::plan(builds, now, past, NOW, |can, _| make(can))
+    super::plan(builds, now, past, NOW, &About::default(), |can, _| {
+        make(can)
+    })
 }
 
 fn key(turn: u32, public: &[u8]) -> Key {
@@ -737,92 +739,61 @@ fn sha256_is_the_same_as_that_of_openssl() {
 }
 
 #[test]
-fn weights_and_notes_keep_old_builds_on_v1_and_track_skipped_releases() {
-    let with_updates = |mut app: App| {
-        app.list
-            .features
-            .insert(effect("Updates.check"), gives(Type::Nil));
-        app
-    };
-    let old_build = build(40, http(1));
-    let new_build = build(41, with_updates(http(2)));
-    let builds = [old_build, new_build];
-    let now = with_updates(http(0));
-
-    let make = |n: i64| {
-        move |_: &List, _: &str| {
+fn every_build_hears_the_weight_of_skipped_releases_and_the_newest_note() {
+    let builds = [build(40, http(1)), build(41, with_camera(http(2)))];
+    let now = with_camera(http(0));
+    let plan = |past: &[List], about: &About, n| {
+        let make = |_: &List, _: &str| {
             Ok(Made {
                 list: http(0).list,
                 modules: vec![module(n)],
             })
-        }
+        };
+        super::plan(&builds, &now, past, NOW, about, make)
+    };
+    let about = |weight, notes: &[(&str, &str)]| About {
+        weight,
+        notes: notes
+            .iter()
+            .map(|(lang, note)| (lang.to_string(), note.to_string()))
+            .collect(),
     };
 
-    // Release 3: Urgent with English and Hindi notes.
-    let mut notes = BTreeMap::new();
-    notes.insert("en".into(), "Fixes sign-in".into());
-    notes.insert("hi".into(), "साइन-इन ठीक किया".into());
-    let about3 = About {
-        weight: Weight::Urgent,
-        notes,
-    };
-    let p3 = plan_about(&builds, &now, &[], NOW, &about3, make(3)).unwrap();
-    assert!(p3.to_string().contains("Weight: Urgent\n"));
-    assert!(p3.to_string().contains("Note (en): Fixes sign-in\n"));
-    assert!(p3.to_string().contains("Note (hi): साइन-इन ठीक किया\n"));
-    let [g_old, g_new] = &p3.groups[..] else {
-        panic!("expected two build groups");
-    };
-    let Way::Air(r_old) = &g_old.way else {
-        panic!("old build should go over the air");
-    };
-    let Way::Air(r_new) = &g_new.way else {
-        panic!("new build should go over the air");
-    };
-    // Old build gets version 1 bytes without weights or notes.
-    let old_bytes = r_old.list.encode().unwrap();
-    assert_eq!(&old_bytes[0..8], b"DREL\x01\0\0\0");
-    assert_eq!(r_old.list.important_at, 0);
-    assert_eq!(r_old.list.urgent_at, 0);
-    assert!(r_old.list.notes.is_empty());
-    // New build gets version 2 bytes with weights and notes.
-    let new_bytes = r_new.list.encode().unwrap();
-    assert_eq!(&new_bytes[0..8], b"DREL\x02\0\0\0");
-    assert_eq!(r_new.list.important_at, 3);
-    assert_eq!(r_new.list.urgent_at, 3);
-    assert_eq!(r_new.list.notes.len(), 2);
+    let notes = [("en", "Fixes sign-in"), ("hi", "साइन-इन ठीक किया")];
+    let urgent = about(Weight::Urgent, &notes);
+    let third = plan(&[], &urgent, 3).unwrap();
+    let said = third.to_string();
+    for line in [
+        "Weight: Urgent\n",
+        "Note (en): Fixes sign-in\n",
+        "Note (hi): साइन-इन ठीक किया\n",
+    ] {
+        assert!(said.contains(line), "{said}");
+    }
+    let mut past = sent(&third);
+    assert_eq!(past.len(), 2);
+    for list in &past {
+        assert_eq!((list.important_at, list.urgent_at), (3, 3));
+        assert_eq!(list.notes, urgent.notes);
+    }
 
-    // Release 4: Important with a new note.
-    let mut past = sent(&p3);
-    let about4 = About {
-        weight: Weight::Important,
-        notes: BTreeMap::from([("en".into(), "Better layout".into())]),
-    };
-    let p4 = plan_about(&builds, &now, &past, NOW, &about4, make(4)).unwrap();
-    past.extend(sent(&p4));
+    let important = about(Weight::Important, &[("en", "Better layout")]);
+    past.extend(sent(&plan(&past, &important, 4).unwrap()));
+    // One that says nothing still knows of both.
+    let fifth = sent(&plan(&past, &About::default(), 5).unwrap());
+    assert_eq!(fifth.len(), 2);
+    for list in &fifth {
+        let weights = [2, 3, 4].map(|running| list.weight_since(running));
+        assert_eq!(weights, [Weight::Urgent, Weight::Important, Weight::Usual]);
+        assert!(list.notes.is_empty());
+    }
 
-    // Release 5: Usual with no note; still remembers 3 (Urgent) and 4 (Important).
-    let p5 = plan_about(&builds, &now, &past, NOW, &About::default(), make(5)).unwrap();
-    let Way::Air(r5_new) = &p5.groups[1].way else {
-        panic!("new build should get release 5");
-    };
-    assert_eq!(r5_new.list.number, 5);
-    assert_eq!(r5_new.list.weight(), Weight::Usual);
-    assert_eq!(r5_new.list.weight_since(2), Weight::Urgent);
-    assert_eq!(r5_new.list.weight_since(3), Weight::Important);
-    assert_eq!(r5_new.list.weight_since(4), Weight::Usual);
-    assert!(r5_new.list.notes.is_empty());
-    // Old build still gets v1 bytes.
-    let Way::Air(r5_old) = &p5.groups[0].way else {
-        panic!("old build should get release 5");
-    };
-    assert_eq!(&r5_old.list.encode().unwrap()[0..8], b"DREL\x01\0\0\0");
+    // The same scripts again are no release, so nobody hears of the weight.
+    past.extend(fifth);
+    let again = plan(&past, &important, 5).unwrap().to_string();
+    assert!(again.contains("nothing goes out with this weight"));
 
-    // Notes over 300 characters are refused.
-    let too_long = About {
-        weight: Weight::Usual,
-        notes: BTreeMap::from([("hi".into(), "क".repeat(301))]),
-    };
-    let err = plan_about(&builds, &now, &past, NOW, &too_long, make(6)).unwrap_err();
-    assert!(err[0].contains("301 characters"), "{err:?}");
+    let too_long = about(Weight::Usual, &[("hi", &"क".repeat(301))]);
+    let why = plan(&past, &too_long, 6).unwrap_err();
+    assert!(why[0].contains("301 characters"), "{why:?}");
 }

@@ -3,25 +3,24 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::{Group, Plan, Way};
+use crate::{About, Group, Plan, Way};
 use drip_engine::release::{List, Shape, Type, Weight};
 
 impl fmt::Display for Plan {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let nothing = |group: &Group| group.way == Way::Nothing;
         if self.store.is_none() && self.groups.iter().all(nothing) {
-            return writeln!(f, "Nothing has changed since the last release");
+            writeln!(f, "Nothing has changed since the last release")?;
+            if self.about != About::default() {
+                writeln!(f, "So nothing goes out with this weight or note")?;
+            }
+            return Ok(());
         }
         writeln!(f, "Release {}, version {}", self.number, self.version)?;
-        if self.weight != Weight::Usual {
-            let weight = match self.weight {
-                Weight::Usual => "Usual",
-                Weight::Important => "Important",
-                Weight::Urgent => "Urgent",
-            };
-            writeln!(f, "Weight: {weight}")?;
+        if self.about.weight != Weight::Usual {
+            writeln!(f, "Weight: {:?}", self.about.weight)?;
         }
-        for (lang, note) in &self.notes {
+        for (lang, note) in &self.about.notes {
             writeln!(f, "Note ({lang}): {note}")?;
         }
         for group in &self.groups {
