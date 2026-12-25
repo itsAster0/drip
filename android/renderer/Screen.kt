@@ -346,6 +346,7 @@ internal class Screen(
         }
         texts.mirrored = now == View.LAYOUT_DIRECTION_RTL
         texts.larger = configuration.fontScale
+        if (Build.VERSION.SDK_INT >= 31) texts.bolder = configuration.fontWeightAdjustment
         if (direction == now) return
         direction = now
         // Screen readers go through the parts in this direction, and fields lean to its start.

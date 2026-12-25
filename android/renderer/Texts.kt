@@ -92,7 +92,12 @@ internal class Texts(private val context: Context, private val colours: Colours)
     @Volatile
     var larger = context.resources.configuration.fontScale
 
+    /** Extra weight asked for in the phone's settings (Android 12+). The main thread sets it. */
+    @Volatile
+    var bolder = if (Build.VERSION.SDK_INT >= 31) context.resources.configuration.fontWeightAdjustment else 0
+
     private var madeMirrored = false
+    private var madeBolder = bolder
     private val breaks = BreakIterator.getLineInstance()
     private val faces = HashMap<Triple<String, Int, Boolean>, Typeface>()
 
@@ -101,11 +106,13 @@ internal class Texts(private val context: Context, private val colours: Colours)
         override fun removeEldestEntry(eldest: Map.Entry<Paragraph, ArrayList<Lines>>) = size > 1000
     }
 
-    /** Whether the kept layouts are for right to left. When the phone has changed that, every one is out of date. */
+    /** Whether the kept layouts are for right to left. When the phone has changed that or bold text, every one is out of date. */
     fun direction(): Boolean {
-        if (madeMirrored != mirrored) {
+        if (madeMirrored != mirrored || madeBolder != bolder) {
             madeMirrored = mirrored
+            madeBolder = bolder
             made.clear()
+            faces.clear()
         }
         return madeMirrored
     }
@@ -231,8 +238,7 @@ internal class Texts(private val context: Context, private val colours: Colours)
         }
         if (Build.VERSION.SDK_INT >= 28) {
             // The user can ask for bolder text in the phone's settings.
-            val bolder = if (Build.VERSION.SDK_INT >= 31) context.resources.configuration.fontWeightAdjustment else 0
-            val weight = if (bolder in 1..1000) minOf(style.weight + bolder, 1000) else style.weight
+            val weight = if (madeBolder in 1..1000) minOf(style.weight + madeBolder, 1000) else style.weight
             Typeface.create(family, weight, style.slanted)
         } else {
             val bold = if (style.weight >= 600) Typeface.BOLD else 0

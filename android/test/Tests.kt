@@ -368,7 +368,8 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
     },
 
     "enter submits one line and breaks several" to {
-        show { field(1, 500).field(2, 800, lines = 0).focus(1) }
+        // Explicit `done` on field 1 so the IME submits instead of jumping to field 2 below it.
+        show { field(1, 500, enter = 2).field(2, 800, lines = 0).focus(1) }
         heard("focus 1 1")
         type("a")
         heard("typed 1 1 a")
@@ -378,6 +379,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         show { focus(2) }
         heard("focus 1 0")
         heard("focus 2 1")
+        settle()
         type("b")
         heard("typed 2 1 b")
         key(KeyEvent.KEYCODE_ENTER)
@@ -571,8 +573,9 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(RED.toInt(), image.getPixel(850, 1250), "a box without it")
         val near = image.getPixel(250, 1710) and 255
         val far = image.getPixel(250, 1790) and 255
-        // Android 8 can't draw one.
+        // Android 8 draws a thin edge instead of a blurred shadow.
         if (Build.VERSION.SDK_INT >= 28) check(near < 200 && far > near) { "the shadow is $near near and $far far" }
+        else check((image.getPixel(250, 1401) and 255) < 240) { "no fallback edge on Android 8: ${image.getPixel(250, 1401) and 255}" }
     },
 
     "what is behind a box is blurred, also in a box like it and in the window" to {
