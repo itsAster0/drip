@@ -5,7 +5,7 @@ use drip_code::border::{APP, Cell, Interpreter, Value};
 use drip_code::needs::TELL;
 use drip_code::needs::without_hosts;
 use drip_compiler::{ANSWERED, EVENT, GAVE, OLDER, duration, quoted};
-use drip_engine::live::{End, Live, Out, Outside, Watch, Why, WhyFetched, Word, take_older};
+use drip_engine::live::{End, Live, Out, Outside, Views, Watch, Why, WhyFetched, Word, take_older};
 use drip_engine::saved::{Pretend, Saved, ToyVault};
 use drip_engine::timers::{Spans, Timers};
 use drip_engine::window::{
@@ -245,10 +245,15 @@ fn see(live: &Live<Vm>, window: &Window, seen: &mut Seen) {
             .map(|it| (it.place.func, it.place.at, it.time, it.times))
             .collect();
     }
+    show(&live.views, window, seen);
+}
+
+/// What a window shows now.
+pub fn show(views: &Views, window: &Window, seen: &mut Seen) {
     let texts = |found: Vec<(u32, String)>| {
         let with_sites = |(node, text)| Text {
             text,
-            sites: live.views.sites(node),
+            sites: views.sites(node),
         };
         found.into_iter().map(with_sites).collect()
     };
@@ -261,8 +266,8 @@ fn see(live: &Live<Vm>, window: &Window, seen: &mut Seen) {
     }
     if seen.want != Want::Texts {
         let sites = |part: Part| {
-            let of_text = part.text.as_ref().map(|it| live.views.sites(it.0));
-            let own = live.views.sites(part.node);
+            let of_text = part.text.as_ref().map(|it| views.sites(it.0));
+            let own = views.sites(part.node);
             (part, own, of_text.unwrap_or_default())
         };
         seen.parts = window.parts().into_iter().map(sites).collect();

@@ -10,17 +10,21 @@
 //! | `close` | main | Ends the engine. Its number isn't used again |
 //! | `look`, `piece`, `came` | one for the network | Begin to look for an update, take what the server sends, and say what is needed next. Call `wants` of `Updates.kt` |
 //!
+//! `drip replay` uses `app`, `replay` and `values` on a computer.
+//!
 //! Kotlin only has numbers and no addresses, so a wrong one does nothing. A panic or a mistake becomes an exception in Java.
 
 #[forbid(unsafe_code)]
-mod app;
+pub mod app;
 #[forbid(unsafe_code)]
-mod engine;
+pub mod engine;
 mod jni;
+#[forbid(unsafe_code)]
+pub mod replay;
 #[forbid(unsafe_code)]
 mod updates;
 #[forbid(unsafe_code)]
-mod values;
+pub mod values;
 
 // The plugins of the app, or none.
 include!(concat!(env!("OUT_DIR"), "/plugins.rs"));

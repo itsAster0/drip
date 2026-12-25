@@ -5,6 +5,7 @@ use super::super::{Live, Outside, Value};
 use super::*;
 use crate::layout::DragState;
 use drip_code::border::Interpreter;
+use drip_code::needs::without_marks;
 use drip_code::views::{Draws, Told};
 
 /// The most values that wait for one `on`. Something that sends faster than its block ends would fill the memory.
@@ -112,6 +113,15 @@ impl Views {
             on.times = times;
             on.due = Some(now.saturating_add(time.max(0)));
         }
+    }
+
+    /// The start of an `on` for this event, with [`marks`](drip_code::needs::marks). Those of other views take the same.
+    pub fn hearer(&self, event: &str) -> Option<&str> {
+        let mut ons = self.ons.iter().flatten().filter(|it| it.when == When::Sent);
+        ons.find_map(|on| {
+            let (tale, line) = (&self.view(on.view).tale, on.line as usize);
+            (tale.text(line, EFFECT) == event).then(|| tale.text(line, on.when.start()))
+        })
     }
 
     /// The part is gone. Gives the run that has to stop.
@@ -244,7 +254,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let (place, quiet) = ((on.view, on.line), on.when == When::Change);
             let name = on.when.start();
             let tale = &self.views.view(on.view).tale;
-            let start = tale.text(on.line as usize, name).to_owned();
+            let start = without_marks(tale.text(on.line as usize, name)).to_owned();
             let task = self.call_at(out, place, 0, &start, inputs, quiet);
             if let Some(on) = &mut self.views.ons[at] {
                 on.task = task.unwrap_or(0);

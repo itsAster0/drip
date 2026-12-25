@@ -1,6 +1,6 @@
 # Plugins and the phone
 
-The language itself brings only `App`, `Clock`, `Random`, `Permission`, `Reason`, `Log` and `Bugs`. `Http`, `Camera` and the rest are effects from plugins.
+The language itself brings only `App`, `Clock`, `Random`, `Permission`, `Reason`, `Log`, `Bugs` and `Replay`. `Http`, `Camera` and the rest are effects from plugins.
 
 ```
 use camera
