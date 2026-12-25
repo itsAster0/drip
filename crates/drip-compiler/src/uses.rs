@@ -3,8 +3,8 @@
 //! It gets what is written at the inputs and nothing else, so equal uses are looked at once. This runs only for `drip check` and
 //! `drip fix`, after the app was found to be right. So nothing in it can stop a build.
 
-use crate::build::build_to_run;
-use crate::check::{Of, Seen, Source, Written, check_with};
+use crate::build::build_fast;
+use crate::check::{Of, Seen, Source, Written, check_helper};
 use crate::error::{Edit, Error, Note, Span};
 use crate::made::{Runs, Shapes, Stopped, each_value, names_for, quoted, used_by};
 use crate::tree::{ItemKind, Unary};
@@ -323,7 +323,7 @@ impl<'a> Asked<'a> {
             used_as: vec![],
         }];
         around.extend(names_for(&files, self.sources.len(), made));
-        let checked = check_with(&sources, &around);
+        let checked = check_helper(&sources, &around);
         let nothing = |errors: &[Error]| {
             let why = errors.iter().find(|it| !it.warning);
             let why = why.map_or("it can't run".into(), |it| it.message.clone());
@@ -348,7 +348,7 @@ impl<'a> Asked<'a> {
             let batch_starts: Vec<Id> = (0..batches)
                 .map(|batch| own[format!("check_batch_{batch}").as_str()])
                 .collect();
-            if let Ok(built) = build_to_run(app, &batch_starts)
+            if let Ok(built) = build_fast(app, &batch_starts)
                 && built.runs.iter().all(|it| it.func.is_ok())
             {
                 let mut all: Vec<Answer> = Vec::with_capacity(self.questions.len());
@@ -381,7 +381,7 @@ impl<'a> Asked<'a> {
         let starts: Vec<Id> = (0..self.questions.len())
             .map(|at| own[format!("check_{at}").as_str()])
             .collect();
-        let built = match build_to_run(app, &starts) {
+        let built = match build_fast(app, &starts) {
             Ok(built) => built,
             Err(errors) => return nothing(&errors),
         };

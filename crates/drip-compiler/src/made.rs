@@ -8,10 +8,11 @@
 //! `use form.of(Outing) as outing` goes the same way, before all functions: what was written is then the file that `outing` stands for.
 //! Until it's there, its names are wrong without a message.
 
-use crate::build::{Built, build_let, build_to_run};
+use crate::build::{Built, build_fast, build_let};
 use crate::check::walk::{Part, each_expr};
 use crate::check::{
-    Ask, Checked, LANGUAGE, Of, Seen, Source, Written, check_made, check_with, names_to_make,
+    Ask, Checked, LANGUAGE, Of, Seen, Source, Written, check_helper, check_made, check_with,
+    names_to_make,
 };
 use crate::error::{Error, Note, Span};
 use crate::ir::Place;
@@ -236,13 +237,22 @@ fn more_made(
                 .any(|it| matches!(it, Of::Type(ty) if has_many_parts(ty)))
         });
         if let Some(at) = endless {
+            if check_with(sources, written).app.is_none() {
+                return vec![];
+            }
             return vec![never_ends(&wants[at], &roots[at], &app)];
         }
         prev = written.len();
+        let asked_prev = asked.len();
         let (new, wrong) = make(&app, sources, written, &wants, &roots, run);
         asked.extend(roots);
         written.extend(new);
         if !wrong.is_empty() {
+            if check_with(sources, &written[..prev]).app.is_none() {
+                written.truncate(prev);
+                asked.truncate(asked_prev);
+                return vec![];
+            }
             return wrong;
         }
     }
@@ -981,7 +991,7 @@ fn bodies(
     wrong: &mut dyn FnMut(Wrong, usize),
 ) -> Vec<Option<String>> {
     let first = wants[0].0;
-    let checked = check_with(some, around);
+    let checked = check_helper(some, around);
     let Some(alone) = &checked.app else {
         let all = checked.errors.into_iter().filter(|it| !it.warning);
         all.for_each(|error| wrong(Wrong::Checked(error), first));
@@ -1008,10 +1018,19 @@ fn bodies(
             }
         }
     };
-    // Happy path: run all wants of this batch in one VM start so we only clone and initialize the module once.
+    // Happy path: run all wants of this batch in one VM start when the plugin has no module state,
+    // so we only clone and initialize the module once.
+    let stateless = !alone.decls.iter().any(|it| {
+        it.file < some.len()
+            && matches!(
+                it.kind,
+                DeclKind::State { .. } | DeclKind::Source { .. } | DeclKind::Scope { .. }
+            )
+    });
     if wants.len() > 1
+        && stateless
         && let Some(&all_id) = own.get("make_all")
-        && let Ok(built) = build_to_run(alone, &[all_id])
+        && let Ok(built) = build_fast(alone, &[all_id])
         && built.runs[0].func.is_ok()
         && let Ok(given) = run(&built, &built.runs[0].start)
         && let [Value::List(items)] = given.as_slice()
@@ -1027,7 +1046,7 @@ fn bodies(
         .iter()
         .map(|(at, _)| own[format!("make_{at}").as_str()])
         .collect();
-    let built = match build_to_run(alone, &starts) {
+    let built = match build_fast(alone, &starts) {
         Ok(built) => built,
         Err(all) => {
             all.into_iter()
@@ -1199,7 +1218,8 @@ fn make(
                     None => format!("{}\n", body.trim_end()),
                 };
                 let text = crate::format(&text).unwrap_or(text);
-                let mut items = crate::read(&text).file.items.into_iter();
+                let read = read_once(&text);
+                let mut items = read.file.items.iter();
                 let (more, what, fix) = match want.of {
                     Some(_) => (
                         items.nth(1),
