@@ -76,17 +76,20 @@ class Updates(
     /** What `run` gets besides the folders for `saved`. */
     internal fun parts() = listOf(path, list, second)
 
-    /** What has to be asked for next. */
+    private val jniLock = Any()
+
+    /** What has to be asked for next. Only touched inside [jniLock]. */
     private var want: Want? = null
     private var readyUpdate: ReadyUpdate? = null
 
-    /** Whether a release is whole on the phone and waiting to start. */
-    @Synchronized
-    internal fun ready(): ReadyUpdate? = try {
-        came(place, 0)
-        readyUpdate
-    } catch (_: IllegalStateException) {
-        null
+    /** Whether a release is whole on the phone and waiting to start. Never blocks on network I/O. */
+    internal fun ready(): ReadyUpdate? = synchronized(jniLock) {
+        try {
+            came(place, 0)
+            readyUpdate
+        } catch (_: IllegalStateException) {
+            null
+        }
     }
 
     internal fun hasReady(): Boolean = ready() != null
@@ -100,29 +103,41 @@ class Updates(
      * Looks for an update and gives the ready release if one is waiting (either just downloaded or already here).
      * [progress] hears the fraction downloaded (0.0 to 1.0) once files are needed.
      */
-    @Synchronized
     internal fun lookReady(
         get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean,
         progress: (Double) -> Unit = {},
     ): ReadyUpdate? {
         val room = ByteBuffer.allocateDirect(ROOM)
-        val look = look(place)
+        var current: Want?
+        var doneReady: ReadyUpdate?
+        val look = synchronized(jniLock) {
+            val id = look(place)
+            current = want
+            doneReady = readyUpdate
+            id
+        }
         while (true) {
-            val want = this.want ?: return readyUpdate
-            if (want.total > 0) progress((want.loaded.toDouble() / want.total).coerceIn(0.0, 1.0))
-            val base = want.loaded - want.from
-            val there = get(want) { at, bytes, count ->
+            val next = current ?: return doneReady
+            if (next.total > 0) progress((next.loaded.toDouble() / next.total).coerceIn(0.0, 1.0))
+            val base = next.loaded - next.from
+            val there = get(next) { at, bytes, count ->
                 for (from in 0 until count step ROOM) {
                     val size = minOf(ROOM, count - from)
-                    room.clear()
-                    room.put(bytes, from, size)
-                    piece(place, look, at + from, room, size)
+                    synchronized(jniLock) {
+                        room.clear()
+                        room.put(bytes, from, size)
+                        piece(place, look, at + from, room, size)
+                    }
                 }
-                if (want.total > 0) progress(((base + at + count).toDouble() / want.total).coerceIn(0.0, 1.0))
+                if (next.total > 0) progress(((base + at + count).toDouble() / next.total).coerceIn(0.0, 1.0))
             }
             // Only the list may be missing, when there is no update for this build; a waiting release stays ready.
             if (!there) return ready()
-            came(place, look)
+            synchronized(jniLock) {
+                came(place, look)
+                current = want
+                doneReady = readyUpdate
+            }
         }
     }
 

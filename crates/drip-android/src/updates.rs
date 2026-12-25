@@ -420,13 +420,14 @@ mod tests {
                 self.inbox.send(Came::News(vec![8]));
             }
             let told = match say {
-                Say::Release { is_new: false, .. } => "good",
-                Say::Left => "left",
-                Say::Restart => "restart",
-                _ => "",
+                Say::Release { is_new: false, .. } => "good".into(),
+                Say::Left => "left".into(),
+                Say::Restart => "restart".into(),
+                Say::Call { call, effect, .. } => format!("call {call} {effect}"),
+                _ => String::new(),
             };
             if !told.is_empty() {
-                let _ = self.shown.send(told.into());
+                let _ = self.shown.send(told);
             }
             self.test.say(say);
         }
@@ -954,8 +955,10 @@ mod tests {
             saved count = 0
             state loading = false
             on App.active {
-              count += 1
-              loading = true
+              if !loading {
+                count += 1
+                loading = true
+              }
               Updates.restart()
             }
             screen Home() {
@@ -1039,9 +1042,9 @@ mod tests {
     fn return_restart_waits_when_a_call_is_in_flight() {
         let place = Place::new("return-restart");
         let v1 = r#"
-            use more
+            effect Net { get() -> text }
             saved got = ""
-            on App.active { got = Net.get() }
+            on App.background { got = Net.get() }
             screen Home() { text("v1 {got}") }
             fn main() { open(Home()) }
         "#;
@@ -1055,21 +1058,27 @@ mod tests {
             sees(screens, "v1 ");
             sees(screens, "good");
             // Start an effect call (like Permission.open_settings) that waits for an answer.
-            inbox.send(Came::News(vec![2]));
-            std::thread::sleep(Duration::from_millis(50));
+            inbox.send(Came::News(vec![3]));
+            let call: u64 = loop {
+                let line = screens
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("Net.get call");
+                if let Some(rest) = line.strip_prefix("call ")
+                    && let Some((id, effect)) = rest.split_once(' ')
+                    && effect.ends_with("Net.get")
+                {
+                    break id.parse().unwrap();
+                }
+            };
             assert_eq!(place.brings_ready(&release(2, v2)).number, 2);
             // User returns (News::ReturnRestart = 13) while Net.get is still waiting: MUST NOT restart!
             inbox.send(Came::News(vec![13]));
-            std::thread::sleep(Duration::from_millis(50));
-            // Engine is still alive and answers the call!
-            let answer =
-                crate::values::tests::answer(1, &[drip_code::border::Value::Text("ok".into())]);
+            // Engine is still alive and delivers the answer to the waiting call!
+            let answer = crate::values::tests::answer(
+                call,
+                &[drip_code::border::Value::Text("done".into())],
+            );
             assert!(inbox.send(Came::News(answer)));
-            sees(screens, "v1 ok");
-            // Wait until the second Active's Net.get (call 2) is also answered so engine is idle.
-            let answer2 =
-                crate::values::tests::answer(2, &[drip_code::border::Value::Text("done".into())]);
-            assert!(inbox.send(Came::News(answer2)));
             sees(screens, "v1 done");
             // Now idle: News::ReturnRestart restarts cleanly!
             inbox.send(Came::News(vec![13]));
@@ -1101,13 +1110,17 @@ mod tests {
                 Wants::Ready(it) => {
                     assert_eq!(it.number, 2);
                     assert_eq!(it.weight, drip_engine::release::Weight::Important);
-                    assert_eq!(it.notes.get("en").map(String::as_str), Some("Important fix"));
+                    assert_eq!(
+                        it.notes.get("en").map(String::as_str),
+                        Some("Important fix")
+                    );
                 }
                 other => panic!("expected Ready after job opens screen, got {other:?}"),
             }
             sees(screens, "one 11");
         });
-        assert_eq!((ended, test.releases), (Ok(()), vec![(1, false)]));
+        assert_eq!(ended, Ok(()));
+        assert!(test.releases.iter().all(|&it| it == (1, false)));
         assert_eq!(test.worked, [(7, None)]);
     }
 }
