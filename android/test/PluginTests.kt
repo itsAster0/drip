@@ -636,13 +636,15 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
     "wakes: to the minute only when the user allows it" to {
         fun allow(how: String) = runner.uiAutomation.executeShellCommand("appops set drip.demo SCHEDULE_EXACT_ALARM $how").close()
-        val alarms = activity.getSystemService(android.app.AlarmManager::class.java)
-        // Android would end the app if a test took it back.
-        check(!alarms.canScheduleExactAlarms()) { "tools/android-test takes the permission back first" }
-        press("Exactly")
-        until("the reason") { renderer.view.words().any { it.startsWith("problem ") && it.length > 10 } }
-        allow("allow")
-        until("the yes") { alarms.canScheduleExactAlarms() }
+        if (Build.VERSION.SDK_INT >= 31) {
+            val alarms = activity.getSystemService(android.app.AlarmManager::class.java)
+            // Android would end the app if a test took it back.
+            check(!alarms.canScheduleExactAlarms()) { "tools/android-test takes the permission back first" }
+            press("Exactly")
+            until("the reason") { renderer.view.words().any { it.startsWith("problem ") && it.length > 10 } }
+            allow("allow")
+            until("the yes") { alarms.canScheduleExactAlarms() }
+        }
         press("Exactly")
         shows("done later")
     },

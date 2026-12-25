@@ -155,11 +155,26 @@ internal class Access(private val view: View, private val screen: Screen) {
     }
 
     fun changed(what: Int) {
-        if (view.isAttachedToWindow && screen.spoken) {
-            @Suppress("DEPRECATION") // The constructor that replaces it needs Android 11.
-            val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
-            event.contentChangeTypes = what
-            view.sendAccessibilityEventUnchecked(event)
+        if (!view.isAttachedToWindow || !screen.spoken) return
+        val target = spokenOwner()
+        @Suppress("DEPRECATION") // The constructor that replaces it needs Android 11.
+        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        event.contentChangeTypes = if (target !== view) AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION else what
+        target.sendAccessibilityEventUnchecked(event)
+    }
+
+    /** The enclosing box that speaks for this view, or this view itself when it has a stop of its own. */
+    private fun spokenOwner(): View {
+        if (over || works(view)) return view
+        var from = view
+        while (true) {
+            var step = from.parent
+            while (step is Group) {
+                if (speaks(step)) return step
+                from = step
+                step = step.parent
+            }
+            from = (from as? Content)?.phone ?: return view
         }
     }
 

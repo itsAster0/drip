@@ -1005,4 +1005,133 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         // The script only hears that something went wrong. The developer hears what threw, without its message.
         same(listOf("the plugin for `all.All.breaks` threw java.lang.IllegalStateException"), DemoActivity.troubles.toList(), "troubles")
     },
+
+    "phone: a screen reader reaches every part in order with a name" to {
+        File(activity.cacheDir, "pictures").deleteRecursively()
+        shows("7 / 10")
+        until("the picture") { renderer.view.parts().any { it is drip.renderer.ImagePart && it.width > 0 && it.isPictured } }
+        val lines = said("phone-access")
+        named(lines)
+        val expected = listOf(
+            "ImageView \"Your photo\"",
+            "Button \"Get the sheet\" clickable",
+            "TextView \"Compilers\"",
+            "TextView \"9 / 10\"",
+            "Button \"Share\" clickable",
+            "TextView \"Physics\"",
+            "TextView \"7 / 10\"",
+            "Button \"Share\" clickable",
+        )
+        var cursor = 0
+        for (want in expected) {
+            val found = lines.subList(cursor, lines.size).indexOf(want)
+            check(found >= 0) { "missing \"$want\" after index $cursor in:\n${lines.joinToString("\n")}" }
+            cursor += found + 1
+        }
+        val shared = java.util.concurrent.LinkedBlockingQueue<android.content.Intent>()
+        val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: android.content.Intent): android.app.Instrumentation.ActivityResult? {
+                if (intent.action != android.content.Intent.ACTION_CHOOSER) return null
+                shared += intent
+                return android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK, null)
+            }
+        }
+        runner.addMonitor(monitor)
+        try {
+            val firstShare = spoken().first { it.isVisibleToUser && it.className == "android.widget.Button" && it.contentDescription == "Share" }
+            check(firstShare.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) { "Share action refused" }
+            val chooser = shared.poll(5, java.util.concurrent.TimeUnit.SECONDS) ?: throw Wrong("nothing was shared")
+            @Suppress("DEPRECATION")
+            val sent = chooser.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)!!
+            same("Compilers: 9 / 10", sent.getStringExtra(android.content.Intent.EXTRA_TEXT))
+        } finally {
+            runner.removeMonitor(monitor)
+        }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "demo: a screen reader taps a row, hears the change, and scrolls" to {
+        shows("10,000 rows")
+        val lines = said("demo-access")
+        named(lines)
+        val want = listOf(
+            "TextView \"10,000 rows\"",
+            "EditText \"Your name\" clickable hint=Your name",
+            "TextView \"Tap a row, or type your name\"",
+            "ScrollView \"\" scrollable",
+            "Button \"Row 1, not yet\" clickable",
+            "Button \"Row 2, not yet\" clickable",
+        )
+        var cursor = 0
+        for (item in want) {
+            val at = lines.subList(cursor, lines.size).indexOf(item)
+            check(at >= 0) { "missing \"$item\" after $cursor in:\n${lines.take(15).joinToString("\n")}" }
+            cursor += at + 1
+        }
+        val heard = java.util.concurrent.CopyOnWriteArrayList<String>()
+        runner.uiAutomation.setOnAccessibilityEventListener { event ->
+            val src = event.source
+            when (event.eventType) {
+                android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
+                    if (src != null) heard += "changed ${src.className} ${src.contentDescription ?: src.text}"
+                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED ->
+                    heard += "scrolled ${event.scrollY}/${event.maxScrollY}"
+            }
+        }
+        try {
+            val row1 = spoken().first { it.contentDescription == "Row 1, not yet" }
+            check(row1.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) { "Row 1 click refused" }
+            until("spoken row change") {
+                heard.any { it == "changed android.widget.Button Row 1, 1 tap" }
+            }
+            val list = spoken().first { it.className == "android.widget.ScrollView" && it.isScrollable }
+            check(list.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) { "scroll refused" }
+            until("spoken scroll event") {
+                heard.any { it.startsWith("scrolled ") && it.removePrefix("scrolled ").substringBefore("/").toInt() > 0 && it.substringAfter("/").toInt() > 0 }
+            }
+            until("new rows reachable") {
+                spoken().any { it.isVisibleToUser && it.contentDescription?.toString()?.startsWith("Row 1") == false && it.contentDescription?.toString()?.startsWith("Row ") == true }
+            }
+        } finally {
+            runner.uiAutomation.setOnAccessibilityEventListener(null)
+        }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "kit, bold, large, dense: bold text, largest display size, and font scale 2.0 stay readable" to {
+        shows("The kit")
+        shot("kit-bold-large-dense")
+        val lines = said("kit-bold-large-dense")
+        named(lines)
+        whole()
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val weights = main { renderer.view.parts().filterIsInstance<TextPart>().mapNotNull { it.lines?.layout?.paint?.typeface?.weight } }
+            check(weights.isNotEmpty() && weights.all { it >= 700 }) { "expected bold weights >= 700, got $weights" }
+        }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "moves: remove animations stops tracks and jumps transitions" to {
+        fun scale(value: String) = runner.uiAutomation.executeShellCommand("settings put global animator_duration_scale $value").close()
+        val old = runner.uiAutomation.executeShellCommand("settings get global animator_duration_scale").let { fd ->
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText().trim() }
+        }.takeIf { it.isNotEmpty() && it != "null" } ?: "1"
+        try {
+            scale("0")
+            until("animators disabled") { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+            press("Again")
+            shows("1")
+            // Steps jump straight to their end instead of scaling up and down.
+            same(1f, main { box("1").scaleX }, "badge scale with remove animations")
+            // Repeating tracks stop moving and rest at their first point.
+            val bell = main { renderer.view.parts().first { it.contentDescription == "Bell" }.parent as BoxPart }
+            until("bell stops") { bell.rotation == 0f }
+            Thread.sleep(300)
+            same(0f, main { bell.rotation }, "repeating track stayed still")
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        } finally {
+            scale(old)
+            until("animators restored") { old == "0" || android.animation.ValueAnimator.areAnimatorsEnabled() }
+        }
+    },
 )

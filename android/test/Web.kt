@@ -68,6 +68,7 @@ internal object Web {
         val plain = URL("https://localhost/")
         URL.setURLStreamHandlerFactory { kind ->
             if (kind != "https") null else object : URLStreamHandler() {
+                override fun getDefaultPort() = 443
                 override fun openConnection(url: URL): URLConnection {
                     val host = if (url.host.startsWith("wrong.")) "127.0.0.1" else "localhost"
                     return URL(plain, "https://$host:${if (online) server.localPort else nobody}${url.file}").openConnection()
