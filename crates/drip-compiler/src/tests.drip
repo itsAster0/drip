@@ -23,6 +23,8 @@ fn all<T>(
   b: Page<T>? = nil
 ) -> [Rate]!vtop.LoginError in Account {
   let x = -a.b[1](2)[3] - -1
+  let far = a?.b.c?.d(1, e:)[2]?.f { g(h:, i: j) } ?? b?.c
+  let { one, two } = x?.y else { return }
   let f = (a, b) => a * (b + 1) % 2
   let g = () => { return }
   var big = 1 +

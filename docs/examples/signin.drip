@@ -74,7 +74,7 @@ single fn sign_in_again() -> nil! in Account {
 }
 
 /// What VTOP knows this account by. It's gone when the account is.
-fn cookies() -> private text in Account { if let known = session { known.cookies } else { "" } }
+fn cookies() -> private text in Account { session?.cookies ?? "" }
 
 /// One page of VTOP. Signs in again once when VTOP asks for it, unless another page did so meanwhile.
 pub fn page(path: text) -> text! in Account {

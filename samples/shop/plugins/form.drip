@@ -108,7 +108,7 @@ view removing(name: text, run: () -> nil) { button(tr("Remove"), about: tr("Remo
 // The day and the time of the day.
 view pick_moment(value: time?, about: text, set: (time) -> nil) {
   let zone = Clock.zone()
-  let day = if let at = value { at.date(in: zone) } else { nil }
+  let day = value?.date(in: zone)
   row(gap: .small) {
     pick_date(day, about:) { new =>
       set((value ?? Clock.now()).with(new, in: zone))
@@ -325,10 +325,7 @@ fn all_groups(shape: Shape) -> [Group] {
   }
   return groups
 }
-fn is_secret(groups: [Group], id: text) -> bool {
-  let group = groups.find(it => it.id == id) else { return false }
-  return group.secret
-}
+fn is_secret(groups: [Group], id: text) -> bool { groups.find(it => it.id == id)?.secret ?? false }
 fn record_group(shape: Shape, type: text, id: text) -> Group {
   var parts: [Part] = []
   if let .Record(fields) = shape.types[type] ?? .Other {
@@ -638,8 +635,8 @@ fn typed(group: Group) -> text {
 
 // What the draft of a field is when it has this value.
 fn putting(part: Part) -> text {
-  let how = part.kind.how
-  let raw = if part.kind.new == "" { "it" } else { "it.raw" }
+  let { how, new, maybe } = part.kind
+  let raw = if new == "" { "it" } else { "it.raw" }
   let value = match how {
     .Whole => "\"\{{raw}}\""
     .Number => "\"\{{raw}}\""
@@ -649,8 +646,8 @@ fn putting(part: Part) -> text {
   }
   let head = "fn put_{part.id}(it: {part.type}) -> {typed_as(part)} \{"
   if how == .Inside { return "{head} edit_{snake(part.group)}(it) }" }
-  if !part.kind.maybe { return "{head} {value} }" }
-  if part.kind.new == "" && how != .Whole && how != .Number { return "{head} it ?? {empty(part)} }" }
+  if !maybe { return "{head} {value} }" }
+  if new == "" && how != .Whole && how != .Number { return "{head} it ?? {empty(part)} }" }
   return "fn put_{part.id}(from: {part.type}) -> {typed_as(part)} \{ if let it = from \{ {value} } else \{ {empty(part)} } }"
 }
 
