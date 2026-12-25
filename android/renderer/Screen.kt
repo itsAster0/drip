@@ -270,6 +270,9 @@ internal class Screen(
         if (view is InputPart && !keyboard.showSoftInput(view, 0)) view.post { keyboard.showSoftInput(view, 0) }
     }
 
+    /** Tells the keyboard that the engine changed the text of a focused field, so its composing buffer doesn't overwrite it. */
+    fun restartInput(view: View) = keyboard.restartInput(view)
+
     /** A plugin took out what it holds. With the field that was typed in, the keyboard goes too. */
     fun contentLeft() {
         if (root.findFocus()?.onCheckIsTextEditor() != true) keyboard.hideSoftInputFromWindow(root.windowToken, 0)

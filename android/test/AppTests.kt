@@ -44,7 +44,7 @@ internal fun World.said(name: String): List<String> {
             "selected".takeIf { node.isSelected },
             "disabled".takeIf { !node.isEnabled },
             "heading".takeIf { android.os.Build.VERSION.SDK_INT >= 28 && node.isHeading },
-            node.stateDescription?.let { "state=$it" },
+            if (android.os.Build.VERSION.SDK_INT >= 30) node.stateDescription?.let { "state=$it" } else null,
             node.hintText?.let { "hint=$it" },
         )
         "${node.className.toString().substringAfterLast('.')} \"${node.contentDescription ?: node.text ?: ""}\" ${state.joinToString(" ")}".trim()
@@ -110,9 +110,11 @@ private fun World.kit(name: String) {
     shows("The kit")
     shot("$name-1")
     val controls = said("$name-1")
+    val states = android.os.Build.VERSION.SDK_INT >= 30
     for (line in listOf(
         "Switch \"Always on\" on disabled", "CheckBox \"I agree to the terms of the library\" clickable on",
-        "SeekBar \"How loud\" state=50%", "ProgressBar \"Loaded\" state=50%",
+        if (states) "SeekBar \"How loud\" state=50%" else "SeekBar \"How loud, 50%\"",
+        if (states) "ProgressBar \"Loaded\" state=50%" else "ProgressBar \"Loaded, 50%\"",
     )) check(line in controls) { "no $line in\n${controls.joinToString("\n")}" }
     // In the order of reading, also from right to left.
     val sizes = controls.filter { it.startsWith("RadioButton") }.map { it.split('"')[1] }
@@ -122,9 +124,13 @@ private fun World.kit(name: String) {
     press("Save")
     shows("Saved")
     same(1, spoken().count { it.contentDescription == "Saved" && it.liveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE }, "a toast that is said")
+    val dark = name.contains("dark")
     if (android.os.Build.VERSION.SDK_INT >= 30) {
-        val dark = name.contains("dark")
         val letters = main { activity.window.insetsController!!.systemBarsAppearance and android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS }
+        same(!dark, letters != 0, "dark letters in the phone's bar")
+    } else {
+        @Suppress("DEPRECATION")
+        val letters = main { activity.window.decorView.systemUiVisibility and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR }
         same(!dark, letters != 0, "dark letters in the phone's bar")
     }
     shot("$name-2")
@@ -196,9 +202,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Sign in")
         shows("Signed in as 23BCE0001")
         // The page has no field any more.
-        if (android.os.Build.VERSION.SDK_INT >= 30) until("the end of the keyboard") {
-            !renderer.view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime())
-        }
+        until("the end of the keyboard") { !keyboardOpen() }
         shot("signin-home")
         same("get /vtop/open/page", Vtop.asked.first())
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
@@ -455,7 +459,11 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         // The one that is off is left out.
         same(listOf("Loud alarms", "✓ I agree to the terms of the library", "Only small ones", "Small", "Medium", "Large", "How loud"), seen, "the stops")
         repeat(3) { key(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        until("the slider") { focused()?.stateDescription != "50%" }
+        until("the slider") {
+            val part = focused()
+            if (android.os.Build.VERSION.SDK_INT >= 30) part?.stateDescription != "50%"
+            else part?.createAccessibilityNodeInfo()?.contentDescription != "How loud, 50%"
+        }
         press("People")
         press("Dialog")
         shows("Delete it?")
@@ -737,10 +745,14 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("ضغطة واحدة")
         until("the other direction") { x("الأول") > x("الثاني") }
         shot("spoken")
-        // Android's settings know it, and which others there are.
-        val manager = runner.targetContext.getSystemService(android.app.LocaleManager::class.java)
-        same("ar", manager.applicationLocales.toLanguageTags())
-        if (android.os.Build.VERSION.SDK_INT >= 34) same("en,ar,hi", android.app.LocaleConfig(runner.targetContext).supportedLocales?.toLanguageTags())
+        // Android's settings know it from Android 13 on; before that the app keeps the pick itself.
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val manager = runner.targetContext.getSystemService(android.app.LocaleManager::class.java)
+            same("ar", manager.applicationLocales.toLanguageTags())
+            if (android.os.Build.VERSION.SDK_INT >= 34) same("en,ar,hi", android.app.LocaleConfig(runner.targetContext).supportedLocales?.toLanguageTags())
+        } else {
+            same("ar", runner.targetContext.getSharedPreferences("drip", 0).getString("language", null))
+        }
         close()
 
         // Not one frame in another language.
@@ -749,11 +761,15 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         World(runner, "spoken").run {
             shows("صباح الخير")
             same(true, "صباح" in first.first() && "Good" !in first.first(), "the first frame is in Arabic")
-            // The user picks another one in the settings, and comes back.
-            main { activity.moveTaskToBack(true) }
-            until("the end of it") { !activity.window.decorView.isShown || activity.window.decorView.windowVisibility != View.VISIBLE }
-            manager.applicationLocales = android.os.LocaleList.forLanguageTags("hi")
-            runner.uiAutomation.executeShellCommand("am start -n drip.demo/.DemoActivity").close()
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                // The user picks another one in the settings, and comes back.
+                main { activity.moveTaskToBack(true) }
+                until("the end of it") { !activity.window.decorView.isShown || activity.window.decorView.windowVisibility != View.VISIBLE }
+                runner.targetContext.getSystemService(android.app.LocaleManager::class.java).applicationLocales = android.os.LocaleList.forLanguageTags("hi")
+                runner.uiAutomation.executeShellCommand("am start -n drip.demo/.DemoActivity").close()
+            } else {
+                press("हिन्दी")
+            }
             shows("सुप्रभात")
             until("the first direction") { showing("पहला") != null && x("पहला") < x("दूसरा") }
             shows("12,34,567")
@@ -836,7 +852,6 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "holds: a field, 1,000 rows and a button inside a view from a plugin" to {
         fun list() = renderer.view.parts().filterIsInstance<ScrollPart>().firstOrNull()
         fun field() = renderer.view.parts().filterIsInstance<EditText>().firstOrNull()
-        fun keyboard() = android.os.Build.VERSION.SDK_INT < 30 || renderer.view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime())
         fun pulled(text: String) = shows("$text pulls")
         /** A button without a finger, because one is down already. */
         fun click(text: String) = main { (showing(text)!!.parent as View).performClick() }
@@ -868,7 +883,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         // Moved while someone types.
         write("Ada", "Your name")
         shows("times, Ada")
-        until("the keyboard") { keyboard() }
+        until("the keyboard") { keyboardOpen() }
         click("Low")
         until("its new place") { (list()!!.parent as View).translationY == 150f }
         type(" L")
@@ -889,7 +904,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("nothing inside") { list() == null }
         move(x, low - 30, x, low - 100, rest = false)
         up(x, low - 100)
-        until("the end of the keyboard") { android.os.Build.VERSION.SDK_INT < 30 || !keyboard() }
+        until("the end of the keyboard") { !keyboardOpen() }
         val left = main { then.scrollY }
         click("Out")
         until("the list again") { list() === then }
@@ -900,7 +915,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         type("!")
         shows("times, Ada L!")
         key(KeyEvent.KEYCODE_BACK)
-        until("no keyboard") { android.os.Build.VERSION.SDK_INT < 30 || !keyboard() }
+        until("no keyboard") { !keyboardOpen() }
 
         // Low and not clipped, it covers what is below it.
         fun below(): Boolean {

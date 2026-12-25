@@ -13,7 +13,9 @@ trap '$adb shell "setprop debug.checkjni \"$old\""' EXIT
 $adb shell setprop debug.checkjni 1
 # One test answers Android's own questions, so the app begins without what it got the last time.
 $adb shell pm revoke drip.demo android.permission.CAMERA
-$adb shell pm clear-permission-flags drip.demo android.permission.CAMERA user-set user-fixed
+if [ "$($adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 31 ]; then
+  $adb shell pm clear-permission-flags drip.demo android.permission.CAMERA user-set user-fixed
+fi
 $adb shell am instrument -w ${1:+-e only "'$1'"} drip.test/.Runner | tee out/tests.txt
 # What the app looked like, and what a screen reader found. Not every test leaves something.
 rm -rf out/shots

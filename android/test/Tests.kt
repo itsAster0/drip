@@ -371,6 +371,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         show { field(1, 500).field(2, 800, lines = 0).focus(1) }
         heard("focus 1 1")
         type("a")
+        heard("typed 1 1 a")
         key(KeyEvent.KEYCODE_ENTER)
         heard("submit 1")
         same(1, events.count { it.startsWith("submit") })
@@ -378,6 +379,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         heard("focus 1 0")
         heard("focus 2 1")
         type("b")
+        heard("typed 2 1 b")
         key(KeyEvent.KEYCODE_ENTER)
         type("c")
         until("the lines") { (find(2) as EditText).text.toString() == "b\nc" }
@@ -424,6 +426,9 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         main { edit(1).onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT) }
         heard("focus 2 1")
         check(events.none { it.startsWith("submit") }) { "$events" }
+        // On Android 8 the keyboard binds asynchronously when focus changes, and keys sent mid-open are lost.
+        until("the keyboard") { keyboardOpen() }
+        settle()
         // No more letters than fit, and what is hidden can be shown without losing any.
         type("s3cret789")
         heard("typed 2 8 s3cret78")

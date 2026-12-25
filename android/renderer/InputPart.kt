@@ -14,6 +14,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 
@@ -139,8 +140,11 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
             same++
         }
         byEngine = true
+        BaseInputConnection.removeComposingSpans(text)
         text.replace(start, text.length - same, value, start, value.length - same)
         byEngine = false
+        // Android 8's keyboard keeps its own buffer of the word being typed unless it is told to start again.
+        if (hasFocus()) screen.restartInput(this)
     }
 
     override fun recolour() {

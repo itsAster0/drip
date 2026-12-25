@@ -55,13 +55,18 @@ private class Script(world: World) : Outlet {
 private fun World.hills() = activity.assets.open("hills.png").use { it.readBytes() }
 
 /** Presses a button of Android's own question. */
-private fun World.system(button: String) {
-    val id = "com.android.permissioncontroller:id/$button"
+private fun World.system(vararg buttons: String) {
+    val packages = listOf("com.android.permissioncontroller", "com.google.android.permissioncontroller", "com.android.packageinstaller")
     // Only then Android tells the names of the views.
     runner.uiAutomation.serviceInfo = runner.uiAutomation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
-    fun found() = runner.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()
-    until("Android's $button") { found() != null }
-    check(found()!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Android doesn't take the press on $button" }
+    fun found() = buttons.firstNotNullOfOrNull { button ->
+        packages.firstNotNullOfOrNull { pkg ->
+            runner.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId("$pkg:id/$button")?.firstOrNull()
+        }
+    }
+    val names = buttons.joinToString("/")
+    until("Android's $names") { found() != null }
+    check(found()!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Android doesn't take the press on $names" }
 }
 
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
@@ -244,7 +249,14 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         repeat(2) { time ->
             press("Look")
             press("Continue")
-            system(if (time == 0) "permission_deny_button" else "permission_deny_and_dont_ask_again_button")
+            if (time == 0) {
+                system("permission_deny_button")
+            } else if (android.os.Build.VERSION.SDK_INT < 29) {
+                system("do_not_ask_checkbox")
+                system("permission_deny_button")
+            } else {
+                system("permission_deny_and_dont_ask_again_button", "permission_deny_button")
+            }
             shows("no: true")
             state(if (time == 0) "not yet" else "blocked")
         }
@@ -252,7 +264,12 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Look")
         press("Open settings")
         until("the settings") { runner.uiAutomation.rootInActiveWindow?.packageName == "com.android.settings" }
-        runner.uiAutomation.grantRuntimePermission("drip.demo", camera)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            runner.uiAutomation.grantRuntimePermission("drip.demo", camera)
+        } else {
+            runner.uiAutomation.executeShellCommand("pm grant drip.demo $camera").close()
+            until("the camera") { activity.checkSelfPermission(camera) == PackageManager.PERMISSION_GRANTED }
+        }
         runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         shows("I can see")
         state("allowed")

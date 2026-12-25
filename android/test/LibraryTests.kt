@@ -136,7 +136,8 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         val india = table("en", "hi-IN")
         same(listOf("321", "HH:mm", "d MMM y", "7"), listOf(4, 7, 8, 12).map(india::get))
         same(listOf(",", ".", "0\u00a0%", "1"), table("de", "de-DE").let { listOf(2, 3, 6, 12).map(it::get) })
-        same("332", table("es", "es-ES")[4], "1234, but 12.345")
+        // Before Android 11, ICU's DecimalFormat puts a grouping sign in 1234 for Spanish too.
+        same(if (Build.VERSION.SDK_INT >= 30) "332" else "331", table("es", "es-ES")[4], "1234, but 12.345")
         same("٠١٢٣٤٥٦٧٨٩", table("ar", "ar-EG")[1])
         same("3", table("en", "en-US-u-fw-wed")[12], "the setting of Android 14")
         // Every language of the phone, with its own calendar.
@@ -384,10 +385,9 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("1 tap", row(3).count)
         // The first activity has let go of the engine and of Android's back.
         // The keyboard takes the first one.
-        fun keyboard() = android.os.Build.VERSION.SDK_INT >= 30 && renderer.view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime())
-        if (main { keyboard() }) {
+        if (main { keyboardOpen() }) {
             key(KeyEvent.KEYCODE_BACK)
-            until("the end of the keyboard") { !keyboard() }
+            until("the end of the keyboard") { !keyboardOpen() }
             // Android goes on taking it until the keyboard has moved out, whatever the app is.
             SystemClock.sleep(1000)
         }
@@ -441,7 +441,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         val module = module("demo")
         val engine = Engine(scratch())
         val heap = thrown<IllegalStateException> { engine.deliver(ByteBuffer.wrap(byteArrayOf(8))) }
-        check("a buffer with -1 bytes" in heap.message!!) { "${heap.message}" }
+        check("not a direct buffer" in heap.message!!) { "${heap.message}" }
         engine.deliver(direct(1, 2))
         val event = thrown<IllegalStateException> { engine.work(module, Nothing) }
         check("an event with a mistake" in event.message!!) { "${event.message}" }

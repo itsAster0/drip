@@ -54,8 +54,8 @@ internal class Access(private val view: View, private val screen: Screen) {
         if (Build.VERSION.SDK_INT >= 30) view.stateDescription = new?.value?.ifEmpty { null }
         if (Build.VERSION.SDK_INT >= 28) view.isAccessibilityHeading = new?.role == 5
         weigh()
-        if (old != null && new != null && old.state != new.state) {
-            changed(if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION else 0)
+        if (old != null && new != null && (old.state != new.state || Build.VERSION.SDK_INT < 30 && old.value != new.value)) {
+            changed(if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION else AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION)
         }
     }
 
@@ -131,7 +131,9 @@ internal class Access(private val view: View, private val screen: Screen) {
 
     /** A dialog is announced by the first thing it says. */
     fun announce() {
-        if (Build.VERSION.SDK_INT >= 28) view.accessibilityPaneTitle = first(view as ViewGroup)
+        val title = first(view as ViewGroup) ?: return
+        if (Build.VERSION.SDK_INT >= 28) view.accessibilityPaneTitle = title
+        else @Suppress("DEPRECATION") view.announceForAccessibility(title)
     }
 
     /** A box that can be tapped or has a name speaks for what is in it, so a screen reader stops there once and not at each text. */
