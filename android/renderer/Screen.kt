@@ -344,6 +344,7 @@ internal class Screen(
         }
         texts.mirrored = now == View.LAYOUT_DIRECTION_RTL
         texts.larger = configuration.fontScale
+        if (Build.VERSION.SDK_INT >= 31) texts.bolder = configuration.fontWeightAdjustment
         if (direction == now) return
         direction = now
         // Screen readers go through the parts in this direction, and fields lean to its start.
@@ -399,6 +400,8 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         isFocusable = true
         isFocusableInTouchMode = true
         defaultFocusHighlightEnabled = false
+        // A screen reader must not land on this unlabeled window box instead of the first part inside it.
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     /** Android asks this when the first key comes after a finger. That key would be lost if it only led to here. */

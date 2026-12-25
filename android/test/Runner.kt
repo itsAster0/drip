@@ -31,6 +31,8 @@ private fun settingsOf(name: String): Configuration.() -> Unit {
         uiMode = if ("dark" in words) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
         if ("large" in words) fontScale = 2f
         if ("mirrored" in words) setLayoutDirection(java.util.Locale.forLanguageTag("ar"))
+        if ("bold" in words && Build.VERSION.SDK_INT >= 31) fontWeightAdjustment = 300
+        if ("dense" in words) densityDpi = 540
     }
 }
 

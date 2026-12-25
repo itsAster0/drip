@@ -45,7 +45,7 @@ internal fun World.said(name: String): List<String> {
             "selected".takeIf { node.isSelected },
             "disabled".takeIf { !node.isEnabled },
             "heading".takeIf { android.os.Build.VERSION.SDK_INT >= 28 && node.isHeading },
-            node.stateDescription?.let { "state=$it" },
+            if (android.os.Build.VERSION.SDK_INT >= 30) node.stateDescription?.let { "state=$it" } else null,
             node.hintText?.let { "hint=$it" },
         )
         "${node.className.toString().substringAfterLast('.')} \"${node.contentDescription ?: node.text ?: ""}\" ${state.joinToString(" ")}".trim()
@@ -155,9 +155,11 @@ private fun World.kit(name: String) {
     shows("The kit")
     shot("$name-1")
     val controls = said("$name-1")
+    val states = android.os.Build.VERSION.SDK_INT >= 30
     for (line in listOf(
         "Switch \"Always on\" on disabled", "CheckBox \"I agree to the terms of the library\" clickable on",
-        "SeekBar \"How loud\" state=50%", "ProgressBar \"Loaded\" state=50%",
+        if (states) "SeekBar \"How loud\" state=50%" else "SeekBar \"How loud, 50%\"",
+        if (states) "ProgressBar \"Loaded\" state=50%" else "ProgressBar \"Loaded, 50%\"",
     )) check(line in controls) { "no $line in\n${controls.joinToString("\n")}" }
     // In the order of reading, also from right to left.
     val sizes = controls.filter { it.startsWith("RadioButton") }.map { it.split('"')[1] }
@@ -167,9 +169,13 @@ private fun World.kit(name: String) {
     press("Save")
     shows("Saved")
     same(1, spoken().count { it.contentDescription == "Saved" && it.liveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE }, "a toast that is said")
+    val dark = name.contains("dark")
     if (android.os.Build.VERSION.SDK_INT >= 30) {
-        val dark = name.contains("dark")
         val letters = main { activity.window.insetsController!!.systemBarsAppearance and android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS }
+        same(!dark, letters != 0, "dark letters in the phone's bar")
+    } else {
+        @Suppress("DEPRECATION")
+        val letters = main { activity.window.decorView.systemUiVisibility and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR }
         same(!dark, letters != 0, "dark letters in the phone's bar")
     }
     shot("$name-2")
@@ -289,9 +295,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Sign in")
         shows("Signed in as 23BCE0001")
         // The page has no field any more.
-        if (android.os.Build.VERSION.SDK_INT >= 30) until("the end of the keyboard") {
-            !renderer.view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime())
-        }
+        until("the end of the keyboard") { !keyboardOpen() }
         shot("signin-home")
         same("get /vtop/open/page", Vtop.asked.first())
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
@@ -548,7 +552,11 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         // The one that is off is left out.
         same(listOf("Loud alarms", "✓ I agree to the terms of the library", "Only small ones", "Small", "Medium", "Large", "How loud"), seen, "the stops")
         repeat(3) { key(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        until("the slider") { focused()?.stateDescription != "50%" }
+        until("the slider") {
+            val part = focused()
+            if (android.os.Build.VERSION.SDK_INT >= 30) part?.stateDescription != "50%"
+            else part?.createAccessibilityNodeInfo()?.contentDescription != "How loud, 50%"
+        }
         press("People")
         press("Dialog")
         shows("Delete it?")
@@ -856,10 +864,14 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("ضغطة واحدة")
         until("the other direction") { x("الأول") > x("الثاني") }
         shot("spoken")
-        // Android's settings know it, and which others there are.
-        val manager = runner.targetContext.getSystemService(android.app.LocaleManager::class.java)
-        same("ar", manager.applicationLocales.toLanguageTags())
-        if (android.os.Build.VERSION.SDK_INT >= 34) same("en,ar,hi", android.app.LocaleConfig(runner.targetContext).supportedLocales?.toLanguageTags())
+        // Android's settings know it from Android 13 on; before that the app keeps the pick itself.
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val manager = runner.targetContext.getSystemService(android.app.LocaleManager::class.java)
+            same("ar", manager.applicationLocales.toLanguageTags())
+            if (android.os.Build.VERSION.SDK_INT >= 34) same("en,ar,hi", android.app.LocaleConfig(runner.targetContext).supportedLocales?.toLanguageTags())
+        } else {
+            same("ar", runner.targetContext.getSharedPreferences("drip", 0).getString("language", null))
+        }
         close()
 
         // Not one frame in another language.
@@ -868,11 +880,15 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         World(runner, "spoken").run {
             shows("صباح الخير")
             same(true, "صباح" in first.first() && "Good" !in first.first(), "the first frame is in Arabic")
-            // The user picks another one in the settings, and comes back.
-            main { activity.moveTaskToBack(true) }
-            until("the end of it") { !activity.window.decorView.isShown || activity.window.decorView.windowVisibility != View.VISIBLE }
-            manager.applicationLocales = android.os.LocaleList.forLanguageTags("hi")
-            runner.uiAutomation.executeShellCommand("am start -n drip.demo/.DemoActivity").close()
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                // The user picks another one in the settings, and comes back.
+                main { activity.moveTaskToBack(true) }
+                until("the end of it") { !activity.window.decorView.isShown || activity.window.decorView.windowVisibility != View.VISIBLE }
+                runner.targetContext.getSystemService(android.app.LocaleManager::class.java).applicationLocales = android.os.LocaleList.forLanguageTags("hi")
+                runner.uiAutomation.executeShellCommand("am start -n drip.demo/.DemoActivity").close()
+            } else {
+                press("हिन्दी")
+            }
             shows("सुप्रभात")
             until("the first direction") { showing("पहला") != null && x("पहला") < x("दूसरा") }
             shows("12,34,567")
@@ -955,7 +971,6 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "holds: a field, 1,000 rows and a button inside a view from a plugin" to {
         fun list() = renderer.view.parts().filterIsInstance<ScrollPart>().firstOrNull()
         fun field() = renderer.view.parts().filterIsInstance<EditText>().firstOrNull()
-        fun keyboard() = android.os.Build.VERSION.SDK_INT < 30 || renderer.view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime())
         fun pulled(text: String) = shows("$text pulls")
         /** A button without a finger, because one is down already. */
         fun click(text: String) = main { (showing(text)!!.parent as View).performClick() }
@@ -987,7 +1002,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         // Moved while someone types.
         write("Ada", "Your name")
         shows("times, Ada")
-        until("the keyboard") { keyboard() }
+        until("the keyboard") { keyboardOpen() }
         click("Low")
         until("its new place") { (list()!!.parent as View).translationY == 150f }
         type(" L")
@@ -1008,7 +1023,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("nothing inside") { list() == null }
         move(x, low - 30, x, low - 100, rest = false)
         up(x, low - 100)
-        until("the end of the keyboard") { android.os.Build.VERSION.SDK_INT < 30 || !keyboard() }
+        until("the end of the keyboard") { !keyboardOpen() }
         val left = main { then.scrollY }
         click("Out")
         until("the list again") { list() === then }
@@ -1019,7 +1034,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         type("!")
         shows("times, Ada L!")
         key(KeyEvent.KEYCODE_BACK)
-        until("no keyboard") { android.os.Build.VERSION.SDK_INT < 30 || !keyboard() }
+        until("no keyboard") { !keyboardOpen() }
 
         // Low and not clipped, it covers what is below it.
         fun below(): Boolean {
@@ -1117,5 +1132,138 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         check("all good" in texts()) { "${texts()}" }
         // The script only hears that something went wrong. The developer hears what threw, without its message.
         same(listOf("the plugin for `all.All.breaks` threw java.lang.IllegalStateException"), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "phone: a screen reader reaches every part in order with a name" to {
+        File(activity.cacheDir, "pictures").deleteRecursively()
+        shows("7 / 10")
+        until("the picture") { renderer.view.parts().any { it is drip.renderer.ImagePart && it.width > 0 && it.isPictured } }
+        val lines = said("phone-access")
+        named(lines)
+        val expected = listOf(
+            "ImageView \"Your photo\"",
+            "Button \"Get the sheet\" clickable",
+            "Button \"Check for updates\" clickable",
+            "TextView \"Compilers\"",
+            "TextView \"9 / 10\"",
+            "Button \"Share\" clickable",
+            "TextView \"Physics\"",
+            "TextView \"7 / 10\"",
+            "Button \"Share\" clickable",
+        )
+        var cursor = 0
+        for (want in expected) {
+            val found = lines.subList(cursor, lines.size).indexOf(want)
+            check(found >= 0) { "missing \"$want\" after index $cursor in:\n${lines.joinToString("\n")}" }
+            cursor += found + 1
+        }
+        val shared = java.util.concurrent.LinkedBlockingQueue<android.content.Intent>()
+        val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: android.content.Intent): android.app.Instrumentation.ActivityResult? {
+                if (intent.action != android.content.Intent.ACTION_CHOOSER) return null
+                shared += intent
+                return android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK, null)
+            }
+        }
+        runner.addMonitor(monitor)
+        try {
+            val firstShare = spoken().first { it.isVisibleToUser && it.className == "android.widget.Button" && it.contentDescription == "Share" }
+            check(firstShare.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) { "Share action refused" }
+            val chooser = shared.poll(5, java.util.concurrent.TimeUnit.SECONDS) ?: throw Wrong("nothing was shared")
+            @Suppress("DEPRECATION")
+            val sent = chooser.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)!!
+            same("Compilers: 9 / 10", sent.getStringExtra(android.content.Intent.EXTRA_TEXT))
+        } finally {
+            runner.removeMonitor(monitor)
+        }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "demo: a screen reader taps a row, hears the change, and scrolls" to {
+        shows("10,000 rows")
+        check(spoken().none { it.className == "android.view.ViewGroup" && it.isFocusable && it.text.isNullOrEmpty() && it.contentDescription.isNullOrEmpty() }) {
+            "unlabeled focusable ViewGroup steals screen reader focus"
+        }
+        val lines = said("demo-access")
+        named(lines)
+        val want = listOf(
+            "TextView \"10,000 rows\"",
+            "EditText \"Your name\" clickable hint=Your name",
+            "TextView \"Tap a row, or type your name\"",
+            "ScrollView \"\" scrollable",
+            "Button \"Row 1, not yet\" clickable",
+            "Button \"Row 2, not yet\" clickable",
+        )
+        var cursor = 0
+        for (item in want) {
+            val at = lines.subList(cursor, lines.size).indexOf(item)
+            check(at >= 0) { "missing \"$item\" after $cursor in:\n${lines.take(15).joinToString("\n")}" }
+            cursor += at + 1
+        }
+        val heard = java.util.concurrent.CopyOnWriteArrayList<String>()
+        runner.uiAutomation.setOnAccessibilityEventListener { event ->
+            val src = event.source
+            when (event.eventType) {
+                android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
+                    if (src != null) heard += "changed ${src.className} ${src.contentDescription ?: src.text}"
+                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED ->
+                    heard += "scrolled ${event.scrollY}/${event.maxScrollY}"
+            }
+        }
+        try {
+            val row1 = spoken().first { it.contentDescription == "Row 1, not yet" }
+            check(row1.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) { "Row 1 click refused" }
+            until("spoken row change") {
+                heard.any { it == "changed android.widget.Button Row 1, 1 tap" }
+            }
+            val list = spoken().first { it.className == "android.widget.ScrollView" && it.isScrollable }
+            check(list.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) { "scroll refused" }
+            until("spoken scroll event") {
+                heard.any { it.startsWith("scrolled ") && it.removePrefix("scrolled ").substringBefore("/").toInt() > 0 && it.substringAfter("/").toInt() > 0 }
+            }
+            until("new rows reachable") {
+                spoken().any { it.isVisibleToUser && it.contentDescription?.toString()?.startsWith("Row 1") == false && it.contentDescription?.toString()?.startsWith("Row ") == true }
+            }
+        } finally {
+            runner.uiAutomation.setOnAccessibilityEventListener(null)
+        }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "kit, bold, large, dense: bold text, largest display size, and font scale 2.0 stay readable" to {
+        shows("The kit")
+        shot("kit-bold-large-dense")
+        val lines = said("kit-bold-large-dense")
+        named(lines)
+        whole()
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val weights = main { renderer.view.parts().filterIsInstance<TextPart>().mapNotNull { it.lines?.layout?.paint?.typeface?.weight } }
+            check(weights.isNotEmpty() && weights.all { it >= 700 }) { "expected bold weights >= 700, got $weights" }
+        }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "moves: remove animations stops tracks and jumps transitions" to {
+        fun scale(value: String) = runner.uiAutomation.executeShellCommand("settings put global animator_duration_scale $value").close()
+        val old = runner.uiAutomation.executeShellCommand("settings get global animator_duration_scale").let { fd ->
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText().trim() }
+        }.takeIf { it.isNotEmpty() && it != "null" } ?: "1"
+        try {
+            scale("0")
+            until("animators disabled") { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+            press("Again")
+            shows("1")
+            // Steps jump straight to their end instead of scaling up and down.
+            same(1f, main { box("1").scaleX }, "badge scale with remove animations")
+            // Repeating tracks stop moving and rest at their first point.
+            val bell = main { renderer.view.parts().first { it.contentDescription == "Bell" }.parent as BoxPart }
+            until("bell stops") { bell.rotation == 0f }
+            Thread.sleep(300)
+            same(0f, main { bell.rotation }, "repeating track stayed still")
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        } finally {
+            scale(old)
+            until("animators restored") { old == "0" || android.animation.ValueAnimator.areAnimatorsEnabled() }
+        }
     },
 )
