@@ -1469,8 +1469,8 @@ impl<'t> Lower<'t> {
                 self.give(slots);
             }
             Asked::Effect(..) => match &*self.asked_name(asked) {
-                // The time belongs to whoever runs the test.
-                name @ ("Clock.now" | "Clock.move") => {
+                // The time belongs to whoever runs the test; Updates.check defaults to Nothing when not answered.
+                name @ ("Clock.now" | "Clock.move" | "Updates.check") => {
                     let given = self.ask(name.into(), inputs, result);
                     self.give(given);
                 }
