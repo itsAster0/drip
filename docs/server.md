@@ -224,8 +224,11 @@ the phone undoes a release that shows nothing. A server with other settings can 
 
 ## When something is wrong
 
-`drip-server check <folder>` reads everything and changes nothing. A copy of the folder of the store is a whole backup, also while the program runs: what is only half in it is
-mended from the log. After going back to an old copy, `drip release .. --send` sends the releases that it lacks. Channels and shares changed since then have to be set again.
+`drip-server check <folder>` reads everything and changes nothing.
+
+**A backup** is a copy of the folder of the store, made while the program is stopped. Phones notice nothing of a minute. One made while it runs can lack parts of the newest
+release, and `drip sync` brings those back from the computer that made it. After going back to an old copy, `drip release .. --send` sends the releases that it lacks. Channels
+and shares changed since then have to be set again.
 
 ## Later
 
