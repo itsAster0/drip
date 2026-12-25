@@ -3081,3 +3081,47 @@ fn an_insert_while_cleanup_reads_a_list() {
         vm.heap.count();
     }
 }
+
+/// A shared list is copied for each push, and then there may be no memory to make the copy longer. Cleanup frees that copy, and the same
+/// push would fail again and again, without a step that counts.
+#[test]
+fn a_copy_that_cannot_grow_ends_the_run() {
+    let (say, hear) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let [list, held, number, end] = [0, 1, 2, 3];
+        let code = [
+            i(Op::NewL, list, 0, 0, 0),
+            i(Op::Int, number, 0, 0, 0),
+            i(Op::Int, end, 0, 0, 50_000),
+            i(Op::Push, list, number, 0, 0),
+            i(Op::Move, held, list, 0, 0),
+            i(Op::Loop, number, end, 0, 3),
+            i(Op::Ret, held, 0, 0, 0),
+        ];
+        let funcs = vec![func(0, Some(INTS), &[INTS, INTS, INT, INT], &code)];
+        let module = checked(module(funcs));
+        for bytes in (20_000..60_000).step_by(if cfg!(miri) { 20_000 } else { 500 }) {
+            for event in [1 << 10, 1 << 14] {
+                let limits = Limits {
+                    bytes,
+                    event,
+                    ..LIMITS
+                };
+                let end = Vm::new(module.clone(), limits).run(0, &[]).map(|_| ());
+                say.send((bytes, event, end.unwrap_err().bug)).unwrap();
+            }
+        }
+    });
+    let mut last = None;
+    loop {
+        match hear.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok((bytes, event, bug)) => {
+                assert_eq!(bug, Bug::Memory, "{bytes} bytes, {event} for an event");
+                last = Some((bytes, event));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(_) => panic!("it doesn't end after {last:?}"),
+        }
+    }
+    assert!(last.is_some());
+}

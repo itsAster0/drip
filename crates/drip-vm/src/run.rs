@@ -7,6 +7,7 @@ use crate::world::{Spot, World, caller, way_back};
 use drip_code::Bug;
 use drip_code::border::{APP, Cell, Engine};
 use drip_code::views::open_in;
+use std::ptr;
 
 /// `left` counts calls in its low 30 bits and steps in those above. The first bit of each part stays 0, so that one test
 /// after taking a step and a call finds out if either was used up. A call is 1 and a step is small too, because the
@@ -342,6 +343,8 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
             return Halt::Bug(bug);
         }
         i = i.sub(1);
+        // Where memory ran out last: the instruction, the steps that were left, and how often in a row.
+        let mut failed = ((ptr::null(), 0), 0);
         loop {
             let halt = loop {
                 // Here, all instructions end in the same way, also those that jump. So the compiler can put a copy of it at the
@@ -801,11 +804,17 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
             };
             // Without memory it cleans up and does the instruction again. Until that is done it changes no register, and in
             // memory only what doesn't matter.
-            if matches!(halt, Halt::Bug(Bug::Memory))
-                && make_room(heap, world, engine, spot!()).is_ok()
-            {
-                i = i.sub(1);
-                continue;
+            if matches!(halt, Halt::Bug(Bug::Memory)) {
+                // It only comes to an instruction again with a step, so with the same steps left nothing else ran since. The first cleanup
+                // may only have ended one that ran already, and the second one was whole. What an instruction makes before it fails looks
+                // like something new to clean up, so nothing else would end this.
+                let here = (i, *later + left / ONE_STEP);
+                let times = if failed.0 == here { failed.1 + 1 } else { 1 };
+                failed = (here, times);
+                if times <= 2 && make_room(heap, world, engine, spot!()).is_ok() {
+                    i = i.sub(1);
+                    continue;
+                }
             }
             let spot = spot!();
             (task.at, task.base) = (spot.at, spot.base);
