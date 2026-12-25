@@ -462,6 +462,10 @@ HERE
 type Place { city: text }
 type Profile { key id: int, name: text, home: Place }
 fn main() { open(Change()) }
+=== views.md: canvas("75% done", width: 80, height: 80) { width, height =>
+view Ring(done: num) {
+HERE
+}
 === pages.md: use design
 HERE
 screen Courses() {

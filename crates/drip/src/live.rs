@@ -548,6 +548,7 @@ fn once(
         .collect();
     let mut beside = workers::module(&module).map(|it| Beside::new(it, limits));
     let mut live = Live::new(Vm::empty(limits), module, saved, &mut said);
+    live.views.warn_canvas = true;
     let start = live.vm.name(start);
     let mut meter = Meter {
         on: seen.costs.is_some(),
@@ -685,7 +686,7 @@ fn once(
                     }
                     (GAVE, _) => {
                         // Its last lines may have changed something, and nobody looked since.
-                        if seen.want == Want::Screen {
+                        if seen.want == Want::Screen || !live.is_blank() {
                             draw(&mut live, &mut said, &mut window, &mut meter);
                         }
                         see(&live, &window, seen);

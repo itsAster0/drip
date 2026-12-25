@@ -203,6 +203,8 @@ pub struct Fn {
 pub struct Type {
     pub name: Name,
     pub generics: Vec<Generic>,
+    /// `was Todo, old.Todo`: names from before, for `saved` in generic views filled with this type.
+    pub was: Vec<Was>,
     pub kind: TypeKind,
     /// What each of its records keeps to.
     pub rules: Option<Box<Rules>>,
@@ -249,6 +251,8 @@ pub struct Enum {
     pub name: Name,
     /// Only in the language's own file, for `Change<T>`.
     pub generics: Vec<Generic>,
+    /// `was OldName`: names from before, for `saved` in generic views filled with this enum.
+    pub was: Vec<Was>,
     pub cases: Vec<Case>,
 }
 

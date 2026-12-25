@@ -328,7 +328,9 @@ view Section(key title: text, body: view) {
   release can begin with something else.
 - Its name for the phone is the file, the view and its own: `home.StopRow.open`. `was` gives it a new one, and a view with another name
   stops the release.
-- `saved .. for` isn't there, and neither is `saved` in a view with a type to fill in.
+- In a view with a type to fill in, each concrete type gets a key of its own, such as `home.Pick<int>.chosen` in `home.Pick<int> saved`.
+- `saved note = "" for version` starts again when `version` changes, also across a restart. `version` has to be saved and compared;
+  a record with a `key` counts by its `key`.
 
 ### When an update changes them
 
@@ -341,6 +343,7 @@ view Section(key title: text, body: view) {
   `saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }`. It sees only the old value, and may do nothing but
   work something out. Several names can be there, each with its type or without: `was look, dark: bool => ..`. When it has a bug, the new
   one has its first value and the old one stays for the [next try](saved.md#a-new-type).
+- **A type with a new name says the old one too, `type Task was Todo { .. }`,** when a view with a type to fill in saves something for it. The same goes for an `enum`.
 - A `saved` that is gone, or has another name, file or scope, stops the release until you say that it may be lost. Then it also
   leaves the phone, once no release there can still read it.
 - Each release lists what it saves, and the build compares that with every release ever sent, because a phone can still

@@ -3,7 +3,9 @@
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
 use super::tree::{LEAVES, SUBMITS};
 use super::*;
-use crate::layout::{Along, Area, Changes, Content, Event, Look, Measure, Mistake, Placed};
+use crate::layout::{
+    Along, Area, Changes, Color, Content, Event, Form, Look, Measure, Mistake, Placed, Shape, Step,
+};
 use crate::values;
 use drip_code::border::{Engine, Kept, Rest as Left, Row};
 use drip_code::needs::without_marks;
@@ -251,6 +253,9 @@ impl<I: Interpreter> Live<I> {
         } else if part.means == Means::Arranged {
             self.views.arranged[part.of as usize] = None;
             self.views.free_arranged.push(part.of);
+        } else if part.means == Means::Canvas {
+            self.views.canvases[part.of as usize] = None;
+            self.views.free_canvases.push(part.of);
         } else if part.means == Means::View {
             self.drop_view(out, part.of);
         } else if part.means == Means::List {
@@ -305,6 +310,16 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.tree = Some(tree);
         if std::mem::take(&mut self.views.left) {
             self.tidy(out);
+        }
+        if self.store.as_ref().is_some_and(|store| store.has_touched()) {
+            let (sources, tasks) = (&self.sources, &self.tasks);
+            let waits = |event| tasks.iter().any(|t| t.event() == event);
+            let now = sources.now;
+            if let Some(store) = &mut self.store
+                && let Err(error) = store.write(&self.vm, |store| sources.shown(store), waits, now)
+            {
+                out.say(Out::NotSaved(error));
+            }
         }
         bytes
     }
@@ -740,6 +755,7 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.send_tips(tree);
         // What a layout read counts for the sources too, so it's asked before those are looked at.
         self.layout(out, tree, measure)?;
+        self.paint_canvases(out, tree);
         self.place_beside(out, tree, measure)?;
         self.lift_toast(out, tree, measure)
     }
@@ -1373,6 +1389,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 Means::On(when) => self.views.told_on(v, at, when, self.sources.now),
                 Means::Phone | Means::PhoneHolder => self.told_phone(out, tree, v, at),
                 Means::Arranged => self.told_arranged(tree, v, at),
+                Means::Canvas => self.told_canvas(v, at),
                 _ => {}
             }
         }
@@ -1658,6 +1675,146 @@ impl<I: Interpreter + Draws> Live<I> {
         Some(Placed { parts, size: *size })
     }
 
+    /// A `canvas` was told. When its function says the same as before, it isn't painted again.
+    fn told_canvas(&mut self, v: u32, at: usize) {
+        let part = self.views.view(v).parts[at];
+        let (line, version) = (part.line as usize, self.versions[0].number);
+        let tale = &self.views.view(v).tale;
+        let Some(function) = tale.held(line, tree::CANVAS_DRAW) else {
+            return;
+        };
+        let start = self.vm.name(tale.text(line, tree::PAINTS));
+        let theme = self.views.view(v).worn.theme;
+        if part.of == NONE {
+            let new = Canvas {
+                node: part.node,
+                view: v,
+                function,
+                start,
+                version,
+                theme,
+                size: [0, 0],
+                unit: 0.0,
+                right_to_left: false,
+                stale: true,
+                warned_bad: false,
+                reads: Vec::new(),
+            };
+            let of = put(&mut self.views.canvases, &mut self.views.free_canvases, new);
+            self.views.view_mut(v).parts[at].of = of;
+            return;
+        }
+        let old = self.views.canvases[part.of as usize].as_mut();
+        let old = old.expect("its part knows it");
+        let same = old.node == part.node
+            && old.version == version
+            && self.vm.alike(old.function, function);
+        old.function = function;
+        if !same {
+            old.node = part.node;
+            old.start = start;
+            old.version = version;
+            old.stale = true;
+            old.reads.clear();
+        }
+    }
+
+    /// Paints every `canvas` attached to the window (including list rows made ahead of the scroll) whose function, size, scale, direction or reads changed.
+    fn paint_canvases(&mut self, out: &mut impl Outside, tree: &mut Tree) {
+        let unit = tree.unit().max(f32::MIN_POSITIVE);
+        let rtl = tree.right_to_left();
+        for at in 0..self.views.canvases.len() {
+            let Some(one) = self.views.canvases[at].as_ref() else {
+                continue;
+            };
+            let (node, view, function, start, version, theme) = (
+                one.node,
+                one.view,
+                one.function,
+                one.start,
+                one.version,
+                one.theme,
+            );
+            if tree.in_window(node).is_none() {
+                continue;
+            }
+            let Some(size) = tree.drawn_size(node) else {
+                continue;
+            };
+            let needs =
+                one.stale || one.size != size || one.unit != unit || one.right_to_left != rtl;
+            if !needs {
+                continue;
+            }
+            if let Some(one) = self.views.canvases[at].as_mut() {
+                (one.stale, one.size, one.unit, one.right_to_left) = (false, size, unit, rtl);
+            }
+            if size[0] <= 0 || size[1] <= 0 {
+                let _ = tree.set_content(node, Content::Canvas(Vec::new()));
+                continue;
+            }
+            let width = f64::from(size[0]) / f64::from(unit);
+            let height = f64::from(size[1]) / f64::from(unit);
+            self.views.painted += 1;
+            let script_start = self.views.watch.is_some().then(std::time::Instant::now);
+            let was = std::mem::replace(&mut self.views.drawing, view);
+            let good = self.run_told_with(
+                out,
+                version,
+                start,
+                APP,
+                &[function],
+                vec![Value::Num(width), Value::Num(height)],
+            );
+            self.views.drawing = was;
+            let mut read = Vec::new();
+            self.views.reads.end(&mut read);
+            if let Some(one) = &mut self.views.canvases[at] {
+                keep_reads(&mut read, &mut one.reads);
+            }
+            let told = if good && self.views.told.len() > 0 {
+                self.views.told.held(0, 0)
+            } else {
+                None
+            };
+            self.views.told.clear();
+            let copied = told.and_then(|held| self.vm.copied(held, &mut |_| {}));
+            if let (Some(t0), Some(watch)) = (script_start, self.views.watch.as_mut()) {
+                watch.canvas_script += t0.elapsed();
+            }
+            let shapes_start = self.views.watch.is_some().then(std::time::Instant::now);
+            let (shapes, skipped) = copied
+                .and_then(|value| {
+                    canvas_shapes(
+                        &value,
+                        &mut self.views.looks,
+                        theme,
+                        unit,
+                        size[0] as f32,
+                        rtl,
+                    )
+                })
+                .unwrap_or_default();
+            if let (Some(t0), Some(watch)) = (shapes_start, self.views.watch.as_mut()) {
+                watch.canvas_shapes += t0.elapsed();
+            }
+            if skipped > 0
+                && self.views.warn_canvas
+                && let Some(one) = &mut self.views.canvases[at]
+                && !one.warned_bad
+            {
+                one.warned_bad = true;
+                let word = if skipped == 1 { "figure" } else { "figures" };
+                out.say(Out::Log {
+                    text: format!(
+                        "canvas skipped {skipped} {word} with a number that can't be drawn (NaN, infinity, or out of range)"
+                    ),
+                });
+            }
+            let _ = tree.set_content(node, Content::Canvas(shapes));
+        }
+    }
+
     /// Makes the rows that can be seen, and lets the others go.
     fn draw_list(
         &mut self,
@@ -1736,4 +1893,259 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.dress_those_again(tree);
         self.views.coming = coming;
     }
+}
+
+/// The limits checked both in Drip and here for a damaged module.
+const MOST_FIGURES: usize = 10_000;
+const MOST_STEPS: usize = 50_000;
+/// Largest coordinate, radius or stroke in pixels that may reach the renderer (matches Android's `100_000f` limit).
+const MOST_PX: f64 = 100_000.0;
+
+fn ok_px(v: f64, unit: f64) -> Option<f32> {
+    if !v.is_finite() {
+        return None;
+    }
+    let p = v * unit;
+    (p.is_finite() && p.abs() <= MOST_PX).then_some(p as f32)
+}
+
+fn ok_x(x: f64, unit: f64, width_px: f64, rtl: bool) -> Option<f32> {
+    let p = f64::from(ok_px(x, unit)?);
+    let out = if rtl { width_px - p } else { p };
+    (out.is_finite() && out.abs() <= MOST_PX).then_some(out as f32)
+}
+
+/// Turns `[Figure]` from the VM into shapes in pixels, mirroring across `width_px` when reading goes from right to left.
+/// Any figure with a non-finite or out-of-range coordinate, radius, dimension or stroke is skipped so nothing undrawable reaches the renderer,
+/// and the number of skipped figures is returned alongside the shapes.
+fn canvas_shapes(
+    value: &Value,
+    looks: &mut Looks,
+    theme: i64,
+    unit: f32,
+    width_px: f32,
+    rtl: bool,
+) -> Option<(Vec<Shape>, usize)> {
+    let Value::List(items) = value else {
+        return None;
+    };
+    if items.len() > MOST_FIGURES {
+        return None;
+    }
+    let unit = f64::from(unit);
+    let width_px = f64::from(width_px);
+    let px = |v: f64| ok_px(v, unit);
+    let px_x = |x: f64| ok_x(x, unit, width_px, rtl);
+    let mut out = Vec::with_capacity(items.len());
+    let mut skipped = 0usize;
+    let mut total_steps = 0usize;
+    'figures: for item in items {
+        let Value::Record(fields) = item else {
+            return None;
+        };
+        let [
+            Value::Int(tag),
+            Value::Num(a),
+            Value::Num(b),
+            Value::Num(c),
+            Value::Num(d),
+            Value::Num(e),
+            steps,
+            Value::Bool(has_fill),
+            Value::Int(fill),
+            Value::Bool(has_line),
+            Value::Int(line),
+            Value::Num(stroke),
+            Value::Bool(round),
+        ] = &fields[..]
+        else {
+            return None;
+        };
+        let Some(width) = px(*stroke).filter(|&w| w >= 0.0) else {
+            skipped += 1;
+            continue;
+        };
+        let form = match *tag {
+            0 => {
+                let (Some(x1), Some(y1), Some(x2), Some(y2)) = (px_x(*a), px(*b), px_x(*c), px(*d))
+                else {
+                    skipped += 1;
+                    continue;
+                };
+                Form::Line([x1, y1, x2, y2])
+            }
+            1 => {
+                let (Some(x0), Some(y), Some(w), Some(h), Some(corners)) =
+                    (px(*a), px(*b), px(*c), px(*d), px(*e))
+                else {
+                    skipped += 1;
+                    continue;
+                };
+                if w < 0.0 || h < 0.0 || corners < 0.0 {
+                    skipped += 1;
+                    continue;
+                }
+                let x = if rtl {
+                    width_px - f64::from(x0) - f64::from(w)
+                } else {
+                    f64::from(x0)
+                };
+                if !x.is_finite() || x.abs() > MOST_PX {
+                    skipped += 1;
+                    continue;
+                }
+                Form::Rectangle([x as f32, y, w, h, corners])
+            }
+            2 => {
+                let (Some(cx), Some(cy), Some(r)) = (px_x(*a), px(*b), px(*c)) else {
+                    skipped += 1;
+                    continue;
+                };
+                if r <= 0.0 {
+                    skipped += 1;
+                    continue;
+                }
+                Form::Circle([cx, cy, r])
+            }
+            3 => {
+                let Some(arc) = arc_steps(*a, *b, *c, *d, *e, unit, width_px, rtl) else {
+                    skipped += 1;
+                    continue;
+                };
+                Form::Path(arc)
+            }
+            4 => {
+                let Value::List(raw) = steps else { continue };
+                total_steps = total_steps.saturating_add(raw.len());
+                if total_steps > MOST_STEPS {
+                    return None;
+                }
+                let mut path = Vec::with_capacity(raw.len());
+                for step in raw {
+                    let Value::Record(parts) = step else {
+                        return None;
+                    };
+                    let [
+                        Value::Int(kind),
+                        Value::Num(x1),
+                        Value::Num(y1),
+                        Value::Num(x2),
+                        Value::Num(y2),
+                        Value::Num(x3),
+                        Value::Num(y3),
+                    ] = &parts[..]
+                    else {
+                        return None;
+                    };
+                    match *kind {
+                        0 => {
+                            let (Some(x), Some(y)) = (px_x(*x1), px(*y1)) else {
+                                skipped += 1;
+                                continue 'figures;
+                            };
+                            path.push(Step::Move([x, y]));
+                        }
+                        1 => {
+                            let (Some(x), Some(y)) = (px_x(*x1), px(*y1)) else {
+                                skipped += 1;
+                                continue 'figures;
+                            };
+                            path.push(Step::Line([x, y]));
+                        }
+                        2 => {
+                            let (Some(a1), Some(b1), Some(a2), Some(b2), Some(a3), Some(b3)) =
+                                (px_x(*x1), px(*y1), px_x(*x2), px(*y2), px_x(*x3), px(*y3))
+                            else {
+                                skipped += 1;
+                                continue 'figures;
+                            };
+                            path.push(Step::Curve([a1, b1, a2, b2, a3, b3]));
+                        }
+                        3 => path.push(Step::Close),
+                        _ => return None,
+                    }
+                }
+                Form::Path(path)
+            }
+            _ => return None,
+        };
+        let fill = if *has_fill {
+            looks.color_of(theme, *fill)
+        } else {
+            Color::None
+        };
+        let line = if *has_line {
+            looks.color_of(theme, *line)
+        } else {
+            Color::None
+        };
+        out.push(Shape {
+            form,
+            fill,
+            line,
+            width,
+            round: *round,
+        });
+    }
+    Some((out, skipped))
+}
+
+/// Turns a circular arc into cubic curves of at most 45 degrees each (under 0.0004% off a circle).
+#[allow(clippy::too_many_arguments)]
+fn arc_steps(
+    cx: f64,
+    cy: f64,
+    r: f64,
+    from_deg: f64,
+    by_deg: f64,
+    unit: f64,
+    width_px: f64,
+    rtl: bool,
+) -> Option<Vec<Step>> {
+    if ![cx, cy, r, from_deg, by_deg]
+        .into_iter()
+        .all(f64::is_finite)
+        || r <= 0.0
+        || by_deg == 0.0
+        || from_deg.abs() > 1e6
+        || by_deg.abs() > 1e6
+    {
+        return None;
+    }
+    // Check center and radius bounds before generating curves.
+    ok_x(cx, unit, width_px, rtl)?;
+    ok_px(cy, unit)?;
+    ok_px(r, unit)?;
+    let sweep = by_deg.clamp(-360.0, 360.0);
+    let count = (sweep.abs() / 45.0).ceil().clamp(1.0, 8.0) as usize;
+    let a0 = from_deg.to_radians();
+    let step = sweep.to_radians() / count as f64;
+    let k = (4.0 / 3.0) * (step / 4.0).tan();
+    let px = |v: f64| ok_px(v, unit);
+    let px_x = |x: f64| ok_x(x, unit, width_px, rtl);
+    let mut out = Vec::with_capacity(count + 2);
+    let (sin0, cos0) = a0.sin_cos();
+    out.push(Step::Move([px_x(cx + r * cos0)?, px(cy + r * sin0)?]));
+    for i in 0..count {
+        let a1 = a0 + i as f64 * step;
+        let a2 = a1 + step;
+        let (sin1, cos1) = a1.sin_cos();
+        let (sin2, cos2) = a2.sin_cos();
+        let (x0, y0) = (cx + r * cos1, cy + r * sin1);
+        let (x3, y3) = (cx + r * cos2, cy + r * sin2);
+        let (x1, y1) = (x0 - k * r * sin1, y0 + k * r * cos1);
+        let (x2, y2) = (x3 + k * r * sin2, y3 - k * r * cos2);
+        out.push(Step::Curve([
+            px_x(x1)?,
+            px(y1)?,
+            px_x(x2)?,
+            px(y2)?,
+            px_x(x3)?,
+            px(y3)?,
+        ]));
+    }
+    if sweep.abs() >= 360.0 {
+        out.push(Step::Close);
+    }
+    Some(out)
 }

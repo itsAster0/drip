@@ -227,7 +227,7 @@ fn low(n: int) -> int! { if n < 3 { fail("Too low") } else { n } }
 
 type Login { user: text, password: private text }
 
-screen Home() { canvas() }
+screen Home() { source n: int = low(5) }
 fn start() { go(Home()) }
 
 test "adds up" { check(1 + 1 == 2) }
@@ -445,9 +445,9 @@ sums.drip:35:18: It ended with an error: Too low
   35 |   let n = low(1) else fail
      |                  ^^^^^^^^^
 can't run yet: needs a screen
-sums.drip:11:17: E100: `canvas` can't run yet
-  11 | screen Home() { canvas() }
-     |                 ^^^^^^^^
+sums.drip:11:17: E100: Sources in a view can't run yet
+  11 | screen Home() { source n: int = low(5) }
+     |                 ^^^^^^^^^^^^^^^^^^^^^^
 7 tests: 1 passed, 5 failed, 1 can't run yet
 "#;
     assert_eq!((code, &*text), (1, want));
@@ -486,27 +486,52 @@ test \"it is slow\" {
 }
 
 #[test]
+fn canvas_undrawable_number_logs_once_in_drip_run() {
+    let text = r#"
+screen Home() {
+  canvas("Chart", width: 100, height: 100) { w, h =>
+    let bad = 0.0 / 0.0
+    return [line(bad, 0, w, h, .accent), circle(10, 10, 5, fill: .accent)]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let files = [("chart.drip", text)];
+    let (_, code, shown) = drip("canvas-bad", &files, &["run", "chart.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    let logs: Vec<_> = shown
+        .lines()
+        .filter(|l| l.starts_with("log:") && l.contains("canvas"))
+        .collect();
+    assert_eq!(
+        logs.len(),
+        1,
+        "expected 1 canvas warning log, got:\n{shown}"
+    );
+}
+
+#[test]
 fn check_says_what_cannot_run_yet() {
     let files = [
         (
             "a.drip",
-            "use b\nview V() { canvas() }\nfn twice(n: int) -> int { b.double(n) }\n\
+            "use b\nfn load() -> int! { 1 }\nview V() { source n: int = load() }\nfn twice(n: int) -> int { b.double(n) }\n\
              test \"it shows\" { open(b.Home()) }\n",
         ),
         (
             "b.drip",
-            "pub fn double(n: int) -> int { n * 2 }\npub screen Home() { canvas() }\nview Unused() { canvas() }\n",
+            "pub fn double(n: int) -> int { n * 2 }\nfn load() -> int! { 1 }\npub screen Home() { source n: int = load() }\nview Unused() { source n: int = load() }\n",
         ),
     ];
     let (_, code, text) = drip("check-later", &files, &["check", "a.drip"]);
     let want = "\
-a.drip:2:12: E100: `canvas` can't run yet
-  2 | view V() { canvas() }
-    |            ^^^^^^^^
+a.drip:3:12: E100: Sources in a view can't run yet
+  3 | view V() { source n: int = load() }
+    |            ^^^^^^^^^^^^^^^^^^^^^^
 
-b.drip:2:21: E100: `canvas` can't run yet
-  2 | pub screen Home() { canvas() }
-    |                     ^^^^^^^^
+b.drip:3:21: E100: Sources in a view can't run yet
+  3 | pub screen Home() { source n: int = load() }
+    |                     ^^^^^^^^^^^^^^^^^^^^^^
 
 2 places can't run yet. That is no mistake in the script: Drip doesn't have it yet
 ";
@@ -2202,7 +2227,8 @@ test \"runs\" {
 }
 ";
     let b = "\
-pub screen OnlyFromTest() { canvas() }
+fn load() -> int! { 1 }
+pub screen OnlyFromTest() { source n: int = load() }
 ";
     let (_, code, text) = drip(
         "cannot-both",
@@ -2211,7 +2237,7 @@ pub screen OnlyFromTest() { canvas() }
     );
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("`Clock.move` works only in a test"), "{text}");
-    assert!(text.contains("`canvas` can't run yet"), "{text}");
+    assert!(text.contains("Sources in a view can't run yet"), "{text}");
 }
 
 #[test]
@@ -2229,7 +2255,7 @@ fn batched_multi_file_tests_find_failures_in_later_batches() {
     ));
     files.push((
         "f11.drip".into(),
-        "screen S() { canvas() }\ntest \"not yet in batch 2\" { open(S()) }\n".into(),
+        "fn load() -> int! { 1 }\nscreen S() { source n: int = load() }\ntest \"not yet in batch 2\" { open(S()) }\n".into(),
     ));
     let refs: Vec<(&str, &str)> = files
         .iter()

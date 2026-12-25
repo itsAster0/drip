@@ -398,13 +398,53 @@ impl<'t> Lower<'t> {
         }
     }
 
+    /// If `ty` is a record with a `key`, gives the index and type of that key field.
+    fn record_key(&self, ty: &Type) -> Option<(usize, Type)> {
+        let (inner, is_private) = match ty {
+            Type::Private(of) => (&**of, true),
+            _ => (ty, false),
+        };
+        let Type::Named(id, of) = inner else {
+            return None;
+        };
+        let DeclKind::Record { fields, .. } = &self.app.decls[*id].kind else {
+            return None;
+        };
+        let at = fields.iter().position(|f| f.key)?;
+        let key_ty = fields[at].ty.fill(*id, of);
+        Some((
+            at,
+            if is_private {
+                Type::Private(key_ty.into())
+            } else {
+                key_ty
+            },
+        ))
+    }
+
     /// The value now of what starts a state again or of what an `on change` looks at.
     fn last_value(&mut self, decl: Id, want: &Type) -> Vec<Slot> {
         match &self.app.decls[decl].kind {
             DeclKind::State {
+                saved,
                 restart: Some(body),
                 ..
-            } => self.default(body, decl, &[].into(), want),
+            } => {
+                if saved.is_some()
+                    && let Some(value) = &body.block.value
+                    && let Some((field, _)) = self.record_key(&value.ty)
+                {
+                    let full_ty = self.ty(&value.ty);
+                    let slots = self.default(body, decl, &[].into(), &full_ty);
+                    let Type::Named(id, of) = self.types.core(&full_ty).clone() else {
+                        unreachable!("checked as a record with a key");
+                    };
+                    let row = self.types.row(id, &of);
+                    let types = self.slots(want);
+                    return self.fields(slots[0], &row.fields[field].1.clone(), &types);
+                }
+                self.default(body, decl, &[].into(), want)
+            }
             DeclKind::On(On {
                 event: Event::Value(event),
                 body,
@@ -436,9 +476,17 @@ impl<'t> Lower<'t> {
             },
             Hidden::Last(id) => match &self.app.decls[*id].kind {
                 DeclKind::State {
+                    saved,
                     restart: Some(restart),
                     ..
-                } => body(restart),
+                } => {
+                    let ty = body(restart);
+                    if saved.is_some() {
+                        self.record_key(&ty).map_or(ty, |(_, k)| k)
+                    } else {
+                        ty
+                    }
+                }
                 DeclKind::On(On {
                     event: Event::Value(event),
                     ..
@@ -534,6 +582,13 @@ impl<'t> Lower<'t> {
             saved = *own;
             after = restart.is_some().then(|| self.after_start(*id).0);
         }
+        if let Hidden::Last(id) = state
+            && let DeclKind::State {
+                saved: Some(place), ..
+            } = &self.app.decls[*id].kind
+        {
+            saved = Some(*place);
+        }
         if let Hidden::Older(..) = state {
             saved = Some(drip_code::Place::default());
         }
@@ -552,6 +607,7 @@ impl<'t> Lower<'t> {
         let private = saved.is_some() && self.types.holds_private(&ty);
         let was = match state {
             Hidden::Own(id) => self.app.decls[*id].names_before(""),
+            Hidden::Last(id) if saved.is_some() => self.app.decls[*id].names_before(" last"),
             Hidden::Source(id, _) if saved.is_some() => {
                 let part = &name[self.types.path(*id).len()..];
                 self.app.decls[*id].names_before(part)
@@ -610,7 +666,16 @@ impl<'t> Lower<'t> {
                 }
                 _ => unreachable!("only a `state`, a `let` or a word is one"),
             },
-            Hidden::Last(decl) => self.last_value(*decl, &ty),
+            Hidden::Last(decl) => {
+                if matches!(
+                    self.app.decls[*decl].kind,
+                    DeclKind::State { saved: Some(_), .. }
+                ) {
+                    let raw_ty = self.state_type(state);
+                    self.keep(self.state_at[state], &raw_ty);
+                }
+                self.last_value(*decl, &ty)
+            }
             Hidden::Older(_, ty) => {
                 self.keep(self.state_at[state], ty);
                 // Nobody reads it before it's set.
