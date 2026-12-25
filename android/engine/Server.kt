@@ -128,7 +128,8 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         visible = true
         if (!begun) return
         note.delete()
-        look()
+        // Often the activity only starts after the engine, so the first screen may still be to come.
+        look(patient = true)
         plan()
     }
 

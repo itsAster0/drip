@@ -464,6 +464,30 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "updates: the first look waits for the first screen, unless a script or a crash is in a hurry" to {
+        val said = LinkedBlockingQueue<String>()
+        Folder(this, 2).use { server ->
+            server.says = { "500 Broken" }
+            val note = File(activity.cacheDir, "looks.looked")
+            for (hurry in listOf("nothing", "a script", "a crash")) {
+                // Only a start that ended well leaves this behind.
+                if (hurry == "a crash") note.delete() else note.writeText("1")
+                val looks = Server(updates(), DemoActivity.server!!, File(activity.cacheDir, "looks"), said::put)
+                looks.begins()
+                // The activity often starts after the engine.
+                looks.active()
+                if (hurry == "a script") looks.setup(0, Long.MAX_VALUE, false)
+                if (hurry == "nothing") {
+                    same(null, said.poll(1, TimeUnit.SECONDS), hurry)
+                    looks.drawn()
+                }
+                same("no update: the server said 500", said.poll(2, TimeUnit.SECONDS), hurry)
+                looks.ends()
+            }
+            same(3, server.asked.size)
+        }
+    },
+
     "updates: an app that stays open looks again, and a script can only make that sooner" to {
         val said = LinkedBlockingQueue<String>()
         Folder(this, 2).use { server ->
