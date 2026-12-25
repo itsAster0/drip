@@ -13,6 +13,8 @@ const MOST_ROWS: usize = 1000;
 
 pub struct List {
     scroll: Id,
+    /// It's in another scroll than before, which the renderer has to bring to the same place.
+    begins: bool,
     pub(super) axis: usize,
     /// The length of each row in pixels, known or guessed.
     lengths: Vec<i32>,
@@ -53,6 +55,7 @@ impl List {
         let guess = guess.max(1);
         Ok(List {
             scroll,
+            begins: false,
             axis: if tree.nodes[n].kind == Some(Kind::Scroll { across: true }) {
                 X
             } else {
@@ -84,14 +87,10 @@ impl List {
         (self.first, self.before) = (0, 0);
     }
 
-    /// Goes on in another scroll, which has no children yet. The renderer has to hear of [`place`](Self::place) after `update`.
+    /// Goes on in another scroll, which has no children yet. The next `update` brings it to the same place.
     pub fn begin_in(&mut self, scroll: Id) {
         self.scroll = scroll;
-    }
-
-    /// How far the user has scrolled, from the start.
-    pub fn place(&self) -> i32 {
-        self.at.clamp(0, i64::from(i32::MAX)) as i32
+        self.begins = true;
     }
 
     /// The rows in the tree after `update`.
@@ -267,6 +266,12 @@ impl List {
                 self.axis,
                 std::mem::take(&mut self.shift).clamp(-1 << 30, 1 << 30) as i32,
             );
+        }
+        if std::mem::take(&mut self.begins) {
+            let mut to = [0; 2];
+            to[self.axis] = self.at.clamp(0, i64::from(i32::MAX)) as i32;
+            tree.scroll_to(self.scroll, to, false)
+                .expect("it's a scroll");
         }
         tree.layout(measure)?;
         self.follow(tree);
@@ -526,11 +531,22 @@ impl List {
             let Some(id) = *id else { continue };
             let length = tree.nodes[slot(id)].size[self.axis].max(0);
             let more = i64::from(length - self.lengths[row]);
-            self.lengths[row] = length;
-            self.total += more;
             if row < anchor {
                 moved += more;
+            } else if row == anchor && more != 0 {
+                // What is left of it stays at the same distance. When all of that is gone, the next row comes to the edge.
+                let gap = tree.gap(slot(self.scroll)) as i64;
+                let start = self.pad(tree) + self.start_of(row) + gap * row as i64;
+                let away = self.at + moved - start;
+                let was = i64::from(self.lengths[row]);
+                moved += if away >= was {
+                    more
+                } else {
+                    (i64::from(length) - away).min(0)
+                };
             }
+            self.lengths[row] = length;
+            self.total += more;
         }
         if !self.guessed_well {
             self.guessed_well = true;

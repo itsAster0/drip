@@ -368,7 +368,9 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         val at = main { IntArray(2).also(field()::getLocationInWindow) }
         tap(at[0] + 50, at[1] + 20)
         until("the focus") { field().hasFocus() }
-        keys("ada")
+        // With it the window is lower than the new one, which begins without a keyboard.
+        until("the keyboard") { keyboardOpen() }
+        type("ada")
         until("hello") { "Hello, ada" in renderer.view.words() }
         fun list() = renderer.view.parts().filterIsInstance<ScrollPart>().single()
         main { list().scrollTo(0, 90_000) }
@@ -388,24 +390,23 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         // The keyboard comes back with the field, and with it the same rows.
         until("the focus") { field().hasFocus() && field().text.toString() == "ada" }
+        until("the keyboard again") { keyboardOpen() }
         settle()
         val after = rows().map { listOf(it.title, it.top, it.bottom) }
         // Rows that can be seen, also above the keyboard.
         val seen = before.filter { (_, top, bottom) -> bottom as Int > 600 && (top as Int) < 1200 }
         check(seen.size > 2 && after.containsAll(seen)) { "$before\n$after" }
-        keys("!")
+        type("!")
         until("hello") { "Hello, ada!" in renderer.view.words() }
         main { list().scrollTo(0, 0) }
         until("the first rows") { "Row 3" in list().words() }
         same("1 tap", row(3).count)
         // The first activity has let go of the engine and of Android's back.
         // The keyboard takes the first one.
-        if (main { keyboardOpen() }) {
-            key(KeyEvent.KEYCODE_BACK)
-            until("the end of the keyboard") { !keyboardOpen() }
-            // Android goes on taking it until the keyboard has moved out, whatever the app is.
-            SystemClock.sleep(1000)
-        }
+        key(KeyEvent.KEYCODE_BACK)
+        until("the end of the keyboard") { !keyboardOpen() }
+        // Android goes on taking it until the keyboard has moved out, whatever the app is.
+        SystemClock.sleep(1000)
         same(false, finishing, "the end, too early")
         key(KeyEvent.KEYCODE_BACK)
         until("the end") { finishing }
