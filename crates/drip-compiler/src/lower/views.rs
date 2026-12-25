@@ -302,9 +302,6 @@ impl<'t> Lower<'t> {
                     };
                     let count = counts.entry(name.clone()).or_default();
                     *count += 1;
-                    // Only the parts next to it matter, so it can be a short number, which the module has room for in the code.
-                    let site = number_of(&format!("{path} {name} {count}")) & 0x7fff_ffff;
-                    sites.insert(value.span, site);
                     let is_private = |it: &Expr| {
                         let plain = self.app.plain.contains(&(file, it.span));
                         matches!(it.ty, Type::Private(_)) && !plain
@@ -318,6 +315,12 @@ impl<'t> Lower<'t> {
                             }
                         });
                     }
+                    // Only the parts next to it matter, so it can be a short number, which the module has room for in the code. The last bit
+                    // is for a recording of what a user did, which hides what someone types into a part with something private. What comes last in the
+                    // name hardly changes the lower bits, so the count comes first.
+                    let site = number_of(&format!("{count} {path} {name}")) & 0x3fff_ffff;
+                    let site = site << 1 | i64::from(private);
+                    sites.insert(value.span, site);
                     let drawn = Drawn {
                         place: Place {
                             file,
@@ -473,7 +476,7 @@ impl<'t> Lower<'t> {
             let class = format!("{}.{class}", self.app.files[self.f.code.file].name);
             values[0] = vec![self.text_of(&class)];
             // The engine has to know which of the slots are functions, and what calls them. So it gets a line for each: the name of the
-            // start that calls it, or nothing for a value.
+            // start that calls it and which of its inputs are private, or nothing for a value.
             let mut lines = String::new();
             let mut slots = vec![];
             for (_, value) in named_inputs(call) {
@@ -483,6 +486,7 @@ impl<'t> Lower<'t> {
                 for _ in &from {
                     if is_fn {
                         lines += &format!("call {}", self.types.means(&ty, &mut vec![]));
+                        lines += &self.types.input_marks(&self.filled(&value.ty));
                     }
                     lines.push('\n');
                 }

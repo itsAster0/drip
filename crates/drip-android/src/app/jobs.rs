@@ -1,20 +1,29 @@
 //! Runs the blocks of words such as `job Sync(every: 2h) { }` when the phone has time for them. One at a time, because two that fetch the
-//! same thing would only take from each other what the phone gives an app in the background.
+//! same thing would only take from each other what the phone gives an app in the background. An event from outside, such as a button on a
+//! notification, waits for none of them, because the user does.
 
 use super::App;
 use crate::engine::Phone;
 use crate::values::{Job, Say};
-use drip_code::border::Value;
+use drip_code::border::{APP, Value};
 use drip_engine::live::{End, Out};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::time::Duration;
+
+/// How long an event waits for a `main` that isn't over. The user has done something, and a `main` can go on for as long as the app runs.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Jobs {
     waiting: VecDeque<Job>,
     now: Option<Works>,
+    woken: Vec<Woken>,
     /// The task of `main` until it's over. Before that, the scope of a job may not be open yet.
     pub main: Option<u64>,
+    /// Whether no other scope is open and no other version is here since the phone heard of the words.
+    pub same: bool,
+    /// Where the words are that the phone knows. `None` before it heard of them.
+    pub known: Option<Vec<(u32, u64)>>,
 }
 
 /// The one that runs.
@@ -29,13 +38,40 @@ struct Works {
     why: Option<String>,
 }
 
+/// An event that Android woke the app for.
+struct Woken {
+    number: u64,
+    /// Until then it waits for `main`, which may open the scopes that an `on` needs.
+    begins: Duration,
+    ends: Duration,
+    event: String,
+    /// `None` once each `on` for it has it.
+    inputs: Option<Vec<Value>>,
+}
+
 impl Jobs {
+    pub fn wake(&mut self, news: (u64, String, Vec<Value>), now: Duration, most: Duration) {
+        let (number, event, inputs) = news;
+        self.woken.push(Woken {
+            number,
+            begins: now + PATIENCE,
+            ends: now + most,
+            event,
+            inputs: Some(inputs),
+        });
+    }
+
     pub fn add(&mut self, job: Job) {
         self.waiting.push_back(job);
     }
 
     pub fn ends(&self) -> Option<Duration> {
-        self.now.as_ref().map(|it| it.ends)
+        let now = self.now.iter().map(|it| it.ends);
+        let woken = self.woken.iter().map(|it| match it.inputs {
+            Some(_) => it.begins.min(it.ends),
+            None => it.ends,
+        });
+        now.chain(woken).min()
     }
 
     /// What the block of a job says at its end. Nobody else asks for these two.
@@ -65,7 +101,8 @@ impl Jobs {
 
 impl App {
     pub fn has_jobs(&self) -> bool {
-        self.jobs.now.is_some() || !self.jobs.waiting.is_empty()
+        let jobs = &self.jobs;
+        jobs.now.is_some() || !jobs.waiting.is_empty() || !jobs.woken.is_empty()
     }
 
     /// Starts something, and gives its task.
@@ -78,8 +115,54 @@ impl App {
         }
     }
 
+    /// A plugin plans what the app has now. One that is gone from the app would wake it for nothing.
+    fn tell_words(&mut self, phone: &mut dyn Phone) {
+        if self.jobs.main.is_some() || std::mem::replace(&mut self.jobs.same, true) {
+            return;
+        }
+        let places = self.live.word_places();
+        if self.jobs.known.as_ref() == Some(&places) {
+            return;
+        }
+        let mut words = self.live.words(&mut self.said);
+        self.settle(phone);
+        self.jobs.known = Some(places);
+        let mut names = BTreeSet::new();
+        words.retain(|it| names.insert(it.name.clone()));
+        phone.say(&Say::Words(&words));
+    }
+
+    /// Gives the events to the app, and tells of each when nothing runs for it any more. A bug there is told as any other.
+    fn wake(&mut self, phone: &mut dyn Phone) {
+        for at in 0..self.jobs.woken.len() {
+            let woken = &mut self.jobs.woken[at];
+            let waits = self.jobs.main.is_some() && self.now.run < woken.begins;
+            if let Some(inputs) = woken.inputs.take_if(|_| !waits) {
+                let event = woken.event.clone();
+                self.happened(&event, inputs);
+                self.settle(phone);
+            }
+        }
+        for woken in std::mem::take(&mut self.jobs.woken) {
+            let starts = self.hears.events.get(&woken.event);
+            let runs = woken.inputs.is_some()
+                || starts.is_some_and(|all| all.iter().any(|it| self.live.is_on(APP, *it)));
+            if runs && self.now.run < woken.ends {
+                self.jobs.woken.push(woken);
+                continue;
+            }
+            self.flush(phone);
+            phone.say(&Say::Worked {
+                number: woken.number,
+                why: runs.then_some("it took too long"),
+            });
+        }
+    }
+
     /// Begins the job that is next, and ends one that takes too long. Comes after all that happened.
     pub fn work(&mut self, phone: &mut dyn Phone) {
+        self.tell_words(phone);
+        self.wake(phone);
         loop {
             if self.jobs.now.is_none() {
                 let Some(job) = self.jobs.waiting.pop_front() else {
@@ -148,6 +231,7 @@ pub mod tests {
     use crate::app::tests::{Runs, module_with};
     use crate::values::{News, read, tests::job};
     use drip_code::border::Value;
+    use std::time::Duration;
 
     const JOBS: &str = r#"
         use more
@@ -243,6 +327,96 @@ pub mod tests {
         assert!(runs.shows("log begins "));
         asks(&mut runs, 2, "Quick");
         assert_eq!(worked(&mut runs), [(2, None)]);
+    }
+
+    fn wakes(runs: &mut Runs, number: u64, event: &str) {
+        runs.hear(News::Wakes {
+            number,
+            most: Duration::from_secs(60),
+            event: format!("main.Bell.{event}"),
+            inputs: vec![Value::Text(format!("{number}"))],
+        });
+        runs.wait(0);
+    }
+
+    #[test]
+    fn an_event_that_wakes_the_app() {
+        const EVENTS: &str = r#"
+            use more
+            effect Net { get(path: text) -> text }
+            effect Bell { on pressed: text  on nobody: text  on bad: text }
+            saved log = ""
+            fn say(what: text) { log = "{log}{what} " }
+            on Bell.pressed { what =>
+              say("begins {what}")
+              say(Net.get("a"))
+            }
+            on Bell.bad { what =>
+              let all: [int] = []
+              say("{all[1]}")
+            }
+            job Slow(every: 2h) { wait(1m) }
+            screen Home() { text("log {log}") }
+            fn main() {
+              open(Home())
+              wait(WAITS)
+              say("main")
+            }
+        "#;
+        let app = |waits: &str| Runs::of(&module_with(&EVENTS.replace("WAITS", waits), MORE));
+        let mut runs = app("1s");
+        wakes(&mut runs, 1, "pressed");
+        wakes(&mut runs, 2, "pressed");
+        assert!(runs.app.has_jobs() && runs.shows("log "));
+        runs.wait(1_000);
+        assert!(runs.shows("log main begins 1 "), "one after the other");
+        assert_eq!(worked(&mut runs), []);
+        runs.answers("main.Net.get", &[Value::Text("a".into())]);
+        assert!(runs.shows("log main begins 1 a begins 2 "));
+        runs.answers("main.Net.get", &[Value::Text("b".into())]);
+        runs.wait(0);
+        assert_eq!(worked(&mut runs), [(1, None), (2, None)]);
+        // It waits for no job, an app without an `on` for it has nothing to do, and a bug is no reason to come again.
+        asks(&mut runs, 3, "Slow");
+        wakes(&mut runs, 4, "nobody");
+        wakes(&mut runs, 5, "bad");
+        assert_eq!(worked(&mut runs), [(4, None), (5, None)]);
+        assert_eq!(runs.phone.troubles.len(), 1);
+        wakes(&mut runs, 6, "pressed");
+        runs.wait(60_000);
+        let late = failed(6, "it took too long");
+        assert!(worked(&mut runs).contains(&late));
+        assert!(!runs.app.has_jobs());
+        // A `main` that goes on for ever keeps nobody waiting for long.
+        let mut runs = app("9h");
+        wakes(&mut runs, 1, "pressed");
+        runs.wait(4_999);
+        assert!(runs.shows("log "));
+        assert_eq!(runs.rests(), Some(Duration::from_millis(1)));
+        runs.wait(1);
+        assert!(runs.shows("log begins 1 "));
+    }
+
+    #[test]
+    fn the_phone_hears_which_words_there_are() {
+        let mut runs = Runs::of(&module_with(JOBS, MORE));
+        assert_eq!(runs.phone.words, [[""; 0]; 0], "`main` isn't over");
+        runs.wait(1_000);
+        let top = ["main.Slow", "main.Quick", "main.Fails", "main.Bug"];
+        let all = [&top[..], &["main.Sync"]].concat();
+        assert_eq!(runs.phone.words, std::slice::from_ref(&all));
+        // Two accounts have the same job, and the phone plans it once.
+        runs.press("In");
+        asks(&mut runs, 1, "Quick");
+        runs.phone.words.clear();
+        runs.press("Out");
+        runs.wait(0);
+        assert_eq!(runs.phone.words, [top]);
+        runs.press("In");
+        runs.wait(0);
+        assert_eq!(runs.phone.words[1], all);
+        asks(&mut runs, 2, "Quick");
+        assert_eq!(runs.phone.words.len(), 2, "nothing is told twice");
     }
 
     #[test]

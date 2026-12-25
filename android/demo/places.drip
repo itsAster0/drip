@@ -1,0 +1,61 @@
+// Links to places in the app, for the tests in android/test/PluginTests.kt.
+use links
+use links.to(About) as about_link
+use links.to(Mark) as mark_link
+use notices
+
+type MarkId = new text
+enum Tab { All, Best }
+
+let marks = notices.Channel { id: "marks", title: "Marks" }
+
+scope Account(key number: text) { }
+
+state written = ""
+state waiting = ""
+state said = ""
+
+on Links.opened { link => follow(link) }
+
+fn follow(link: text) {
+  said = ""
+  let about = about_link.read(link) else { return follow_mark(link) }
+  go(about)
+}
+
+fn follow_mark(link: text) {
+  let account = Account.current else {
+    waiting = link
+    said = "sign in first"
+    return
+  }
+  let mark = mark_link.read(link, account: account.number) else err {
+    said = if err == .Denied { "for another account" } else { "broken" }
+    return
+  }
+  go(mark)
+}
+
+fn sign_in(number: text) {
+  Account.open(number)
+  let link = waiting
+  waiting = ""
+  if link != "" { follow(link) }
+}
+
+screen Start() {
+  text("start {if let account = Account.current { account.number } else { "nobody" }}")
+  text("said {said}")
+  text("written {written}")
+  button("Ada") { sign_in("23BCE0001") }
+  button("Zoe") { sign_in("23BCE0002") }
+  button("Write") { written = mark_link.write(account: "23BCE0001", MarkId("a/b ü"), tab: .Best) }
+  button("Notice") {
+    Notices.show(notices.Notice { name: "mark", news: "1", channel: marks, title: "A new mark", link: about_link.write(part: 7) }) else { return }
+  }
+}
+
+screen Mark(id: MarkId, tab: Tab = .All) in Account { text("mark {id.raw} {tab == .Best} {number}") }
+screen About(part: int = 1) { text("about {part}") }
+
+fn main() { open(Start()) }

@@ -1,0 +1,10 @@
+    <!-- Only in the APK for tests: links of the web, as docs/phone.md says. -->
+    <activity android:name="plugin.links_android.WebLinks" android:exported="true" android:theme="@android:style/Theme.NoDisplay"
+        android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true">
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="https" android:host="marks.example.com" android:pathPrefix="/open/" />
+      </intent-filter>
+    </activity>

@@ -8,7 +8,7 @@ own library, and needs Android 8 (API 26) or newer.
 | `renderer` | The renderer. [Renderer.kt](renderer/Renderer.kt) is its whole border: `present`, `measure` and a callback for `deliver` |
 | `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust, [Updates.kt](engine/Updates.kt) for [releases](../docs/release.md), [Vault.kt](engine/Vault.kt) for [saved values](../docs/saved.md), and [Languages.kt](engine/Languages.kt) for [the phone's language and time zone](../docs/screen.md#the-phones-language) |
 | `plugin` | What a plugin in Kotlin is called through, as [native.md](../docs/native.md) says. Every plugin has this and nothing more |
-| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, [moves.drip](demo/moves.drip) has what moves by itself or with a finger, [map.drip](demo/map.drip) can be zoomed, [days.drip](demo/days.drip) has headers that stay and can be pulled, [links.drip](demo/links.drip) has links in a text and another way than a swipe, [spoken.drip](demo/spoken/spoken.drip) has three languages, [updates](demo/updates) has five releases of one app, and two more are the [examples](../docs/examples) |
+| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, [moves.drip](demo/moves.drip) has what moves by itself or with a finger, [map.drip](demo/map.drip) can be zoomed, [days.drip](demo/days.drip) has headers that stay and can be pulled, [phrases.drip](demo/phrases.drip) has links in a text and another way than a swipe, [spoken.drip](demo/spoken/spoken.drip) has three languages, [updates](demo/updates) has five releases of one app, and two more are the [examples](../docs/examples) |
 | `test` | Tests for the emulator, with Android's own `Instrumentation`. A name that begins with an app, such as `signin: ..`, runs that app. With `, dark`, `, large` or `, mirrored` after it, the app has those settings. The others write blocks by hand or look at the library |
 
 - **On the engine's thread:** `Tree` reads a block, checks all of it and lays out the texts. So a mistake is found with its
@@ -35,7 +35,7 @@ and `close` for the engine, and `look`, `piece` and `came` for [updates](../docs
 - The demo has the plugin [stand_in](demo/plugins/stand_in) in place of the web. It answers `Http` in Kotlin and `Captcha` in Rust, so the
   tests use both ways.
 - **An app keeps one [`AppEngine`](engine/AppEngine.kt).** `open` gives an activity its engine, `leave` takes it back when the user is gone, and `job` runs a job [without a screen](../docs/native.md#an-engine-without-a-screen)
-  or next to it.
+  or next to it. An app with a plugin that wakes it keeps that in its `Application`, which is then a [`Home`](../docs/native.md#a-plugin-that-wakes-the-app), as [DemoApp](demo/DemoApp.kt) is.
 - `active`, `background` and `online` tell what the phone does. At `background`, all that is `saved` is written, because Android may end
   the app without a word.
 - A bug of a script stops only its task. `trouble` tells it as `bug Range 1:2 ..`, and names no value of the user.
@@ -79,6 +79,7 @@ leaves the app without a screen and without anything that runs. `Phone.failed` h
 | `tools/emulator` | Starts the emulator on a cloud machine |
 | `tools/android-test`, `tools/android-test scroll` | Runs the tests, or those with that in their name. It first takes back that the demo may use the camera |
 | `tools/android-update` | Updates the demo from a folder on this machine, stops it in the middle, and sends it two bad releases. Run `tools/apk` before |
+| `tools/android-wakes` | Jobs over a restart of the phone, an update of the app, another clock and another time zone. Run `tools/apk` before |
 | `tools/android-edit app.drip` | Shows an app on the emulator, and [each edit of it](../docs/live.md#an-edit-on-the-phone) while it runs. Run `tools/apk` before |
 | `tools/android-bench` | Sizes and times. They compare versions, and don't say how fast a phone is |
 

@@ -3,9 +3,19 @@ package drip.test
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
+import android.app.DownloadManager
 import android.app.Instrumentation.ActivityResult
+import android.app.Notification
+import android.app.Notification.EXTRA_TEXT as TEXT
+import android.app.Notification.EXTRA_TITLE as TITLE
+import android.app.NotificationManager
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
 import drip.demo.DemoActivity
 import drip.plugin.App
@@ -16,9 +26,17 @@ import drip.plugin.Record
 import drip.plugin.Tries
 import drip.renderer.ImagePart
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
+import plugin.background_android.Plans
+import plugin.downloads.State
+import plugin.downloads_android.Loads
 import plugin.http.Page
 import plugin.http.PageKind
 import plugin.http_android.HttpAnswer
@@ -62,6 +80,75 @@ private fun World.system(button: String) {
     fun found() = runner.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()
     until("Android's $button") { found() != null }
     check(found()!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Android doesn't take the press on $button" }
+}
+
+private val World.scheduler get() = activity.getSystemService(JobScheduler::class.java)
+
+/** What Android has planned for this job. */
+private fun World.planned(name: String) = scheduler.allPendingJobs.filter { it.extras.getString("job") == "wakes.$name" }
+
+/** The bytes of all that the app has saved, for a look without it. */
+private fun World.saved() = File(activity.filesDir, "saved").walk().filter { it.isFile }.joinToString { it.readBytes().decodeToString() }
+
+/** Lets Android begin a job now, without waiting for its time or for the network. */
+private fun World.begins(job: JobInfo) {
+    val said = runner.uiAutomation.executeShellCommand("cmd jobscheduler run -f drip.demo ${job.id}")
+    val words = android.os.ParcelFileDescriptor.AutoCloseInputStream(said).use { it.readBytes().decodeToString() }
+    check("Running job" in words) { words }
+}
+
+private const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+
+private val World.notices get() = activity.getSystemService(NotificationManager::class.java)
+
+/** What Android has for this name now, once it's there. */
+private fun World.notice(name: String, title: String = ""): Notification {
+    fun found() = notices.activeNotifications.firstOrNull { it.tag == name && title in it.notification.extras.getString("drip.title", "") }
+    until("the notice $name") { found() != null }
+    return found()!!.notification
+}
+
+private fun Notification.says(what: String) = extras.getCharSequence(what).toString()
+
+/** A server for Android's downloads, which run outside of this app and so need a real one. It says which part of [file] was asked for. */
+private class Shelf(private val file: ByteArray) {
+    private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    val address = "http://127.0.0.1:${socket.localPort}"
+    val asked = CopyOnWriteArrayList<String>()
+
+    /** The part that the second question for `/half` should want. */
+    val sent = "bytes=${file.size / 2}-"
+
+    init {
+        thread(isDaemon = true) { while (true) socket.accept().let { thread(isDaemon = true) { runCatching { serve(it) } } } }
+    }
+
+    private fun serve(client: Socket) = client.use {
+        val lines = it.getInputStream().bufferedReader().let { from -> generateSequence { from.readLine().ifEmpty { null } }.toList() }
+        fun header(name: String) = lines.firstOrNull { line -> line.startsWith("$name:", true) }?.substringAfter(':')?.trim()
+        val path = lines[0].split(" ")[1]
+        val range = header("range")
+        asked += "$path ${header("cookie")} ${range ?: "-"}"
+        val from = range?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
+        val status = if (path == "/none") "404 None" else if (from > 0) "206 Part" else "200 It"
+        val body = if (path == "/none") ByteArray(0) else file.copyOfRange(from, file.size)
+        val head = "HTTP/1.1 $status\r\nConnection: close\r\nContent-Type: application/pdf\r\nETag: \"one\"\r\nContent-Length: ${body.size}\r\n"
+        val part = if (from > 0) "Content-Range: bytes $from-${file.size - 1}/${file.size}\r\n" else ""
+        it.getOutputStream().run {
+            write("$head$part\r\n".toByteArray())
+            write(body, 0, if (from == 0 && path in listOf("/half", "/slow")) body.size / 2 else body.size)
+            flush()
+        }
+        // The other side hangs up when it's cancelled.
+        if (path == "/slow") it.getInputStream().read()
+    }
+}
+
+/** As a browser does it. Android would ask which app to take, because nobody has the server of this address. */
+private fun World.follows(link: String) {
+    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage("drip.demo")
+    runner.targetContext.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    runner.waitForIdleSync()
 }
 
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
@@ -259,5 +346,243 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Look")
         shows("I can see")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "background_android knows the next time of a day, whatever the clock did" to {
+        fun time(text: String) = java.time.ZonedDateTime.parse(text).toInstant().toEpochMilli()
+        /** When a job at eight in the morning is next, in the zone of [now]. */
+        fun next(ran: String, now: String, at: Long = 8 * 60): String {
+            val zone = java.time.ZonedDateTime.parse(now).zone
+            return java.time.Instant.ofEpochMilli(Plans.daily(at * 60_000, time(ran), time(now), zone)).atZone(zone).toLocalDateTime().toString()
+        }
+        val delhi = "+05:30[Asia/Kolkata]"
+        val berlin = "+01:00[Europe/Berlin]"
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2026-12-24T08:00:01$delhi"), "it just ran")
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2026-12-25T08:20:00$delhi"), "a late alarm")
+        same("2026-12-25T08:00", next("2026-12-20T08:00:01$delhi", "2026-12-25T07:00:00$delhi"), "after days without power")
+        same("2026-12-25T08:00", next("2026-12-20T08:00:01$delhi", "2026-12-25T09:00:00$delhi"), "after days without power, an hour late")
+        same("2026-12-26T08:00", next("2026-12-20T08:00:01$delhi", "2026-12-25T21:00:00$delhi"), "the next is closer than the one that was missed")
+        same("2026-12-25T23:50", next("2026-12-25T00:30:00$delhi", "2026-12-25T00:30:00$delhi", 23 * 60 + 50), "it ran after midnight for the day before")
+        // The same moment is half past three in the morning there.
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2026-12-24T03:30:02$berlin"), "a flight to the west")
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$berlin", "2026-12-25T10:00:00$delhi"), "a flight to the east, over the time")
+        same("2025-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2025-12-24T09:00:00$delhi"), "a clock that was a year ahead")
+        // In the night to the 29th of March, there is no half past two.
+        same("2027-03-28T03:30", java.time.Instant.ofEpochMilli(Plans.daily(9_000_000, time("2027-03-27T02:30:01$berlin"), time("2027-03-27T12:00:00$berlin"), java.time.ZoneId.of("Europe/Berlin"))).atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDateTime().toString())
+    },
+
+    "wakes: a job runs at its moment, also while the app is closed" to {
+        until("the plan") { planned("Often").size == 1 }
+        val often = planned("Often").single()
+        same(listOf<Any>(true, 900_000L, true, JobInfo.NETWORK_TYPE_ANY), often.run {
+            @Suppress("DEPRECATION")
+            listOf<Any>(isPeriodic, intervalMillis, isPersisted, networkType)
+        }, "every 15 minutes")
+        press("Never")
+        press("Later")
+        shows("done later")
+        restart {
+            begins(often)
+            until("the job without the app") { "often" in saved() }
+        }
+        shows("done later often")
+        // Opening the app again doesn't begin its time anew.
+        same(1, planned("Often").size)
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "wakes: one that fails comes again, and one that runs isn't started twice" to {
+        press("Stubborn")
+        until("the first try") { planned("Stubborn").singleOrNull()?.let { it.backoffPolicy == JobInfo.BACKOFF_POLICY_EXPONENTIAL } == true }
+        // Android would wait for half a minute.
+        android.os.SystemClock.sleep(1000)
+        begins(planned("Stubborn").single())
+        shows("done stubborn")
+        until("the end") { planned("Stubborn").isEmpty() }
+        press("Slow")
+        until("the slow one") { planned("Slow").size == 1 }
+        android.os.SystemClock.sleep(500)
+        begins(planned("Slow").single())
+        shows("done stubborn slow")
+        android.os.SystemClock.sleep(4000)
+        same(true, main { renderer.view.words() }.contains("done stubborn slow"), "it ran once")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: a notice needs the user's yes, and comes once for the same news" to {
+        if (Build.VERSION.SDK_INT >= 33) {
+            check(activity.checkSelfPermission(NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) { "tools/android-test takes the permission back first" }
+            press("Lesson")
+            // The demo has a screen of its own before Android's question.
+            press("Continue")
+            system("permission_deny_button")
+            until("the reason") { renderer.view.words().any { it.startsWith("problem ") && it.length > 10 } }
+            runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        }
+        press("Lesson")
+        val first = notice("lesson")
+        same(listOf("Compilers", "In ten minutes", "I'm coming, Not today"), first.run { listOf(says(TITLE), says(TEXT), actions.joinToString { it.title }) })
+        val channel = notices.getNotificationChannel("lessons")
+        same("Lessons ${NotificationManager.IMPORTANCE_DEFAULT}", "${channel.name} ${channel.importance}")
+        press("Moved")
+        until("the change") { notices.activeNotifications.any { it.tag == "lesson" && it.notification.says(TEXT) == "In room 12" } }
+        check(notice("lesson").flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) { "it would make a sound again" }
+        // The user takes it away, and the app begins anew.
+        notices.cancel("lesson", 1)
+        until("the end") { notices.activeNotifications.isEmpty() }
+        restart()
+        press("Lesson")
+        press("What")
+        shows("there ")
+        same(0, notices.activeNotifications.size, "it isn't told again")
+        press("Next")
+        same("Physics", notice("lesson").says(TITLE))
+        check(notice("lesson").flags and Notification.FLAG_ONLY_ALERT_ONCE == 0) { "other news makes a sound" }
+        press("What")
+        shows("there lesson: Physics, ")
+        press("Take")
+        until("the end") { notices.activeNotifications.isEmpty() }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: a button works while the app is closed" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Next")
+        press("Lesson")
+        val buttons = notice("lesson", "Compilers").actions
+        restart {
+            buttons[0].actionIntent.send()
+            until("the press") { saved().contains("lesson/come") }
+            same(0, notices.activeNotifications.size, "it goes when it's pressed")
+        }
+        shows("pressed lesson/come")
+        // Next to an open app too, and any name works.
+        buttons[1].actionIntent.send()
+        shows("pressed lesson/come lesson/a/b?c")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: nothing private on the lock screen unless the app says so" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Secret")
+        val secret = notice("secret")
+        same(listOf("from Zoë", Notification.VISIBILITY_SECRET), listOf(secret.says(TEXT), secret.visibility))
+        press("Public")
+        val public = notice("public")
+        same(listOf("from Zoë", Notification.VISIBILITY_PRIVATE), listOf(public.says(TEXT), public.visibility))
+        same(listOf("A message", ""), public.publicVersion.run { listOf(says(TITLE), says(TEXT)) })
+        same(NotificationManager.IMPORTANCE_LOW, notices.getNotificationChannel("messages").importance)
+        // The plugin that a test asks has no secret in it either.
+        press("What")
+        shows("there secret: A message, ; public: A message, ")
+    },
+
+    "loads: a download goes on where it stopped, and leaves nothing when it is cancelled" to {
+        val file = ByteArray(400_000) { (it * 31 / 7).toByte() }
+        val server = Shelf(file)
+        val files = Loads(activity.applicationContext)
+        files.all().forEach { files.remove(it.name) }
+        val folder = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)!!
+        fun one(name: String) = files.all().firstOrNull { it.name == name }
+        fun starts(name: String, path: String) = files.start(server.address + path, name, "The $name", true, "who=ada")
+
+        // The first answer breaks off in the middle.
+        starts("notes", "/half")
+        press("Begin")
+        until("the break") { server.asked.size == 1 && one("notes")!!.run { state == State.Waiting && loaded > 0 } }
+        // Nobody has the app open when the rest comes, and the app hears of it. Android would try again after half a minute.
+        restart {
+            val number = activity.getSystemService(DownloadManager::class.java).query(DownloadManager.Query()).use { rows ->
+                generateSequence { if (rows.moveToNext()) rows.getLong(rows.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)) else null }.min()
+            }
+            val job = runner.uiAutomation.executeShellCommand("cmd jobscheduler run -f com.android.providers.downloads $number")
+            ParcelFileDescriptor.AutoCloseInputStream(job).use { it.readBytes() }
+            until("the end", 60) { "notes true" in saved() }
+        }
+        same(State.Done, one("notes")!!.state)
+        same(listOf("/half who=ada -", "/half who=ada ${server.sent}"), server.asked.toList())
+        val (address, type) = files.shared("notes")!!
+        check(activity.contentResolver.openInputStream(address)!!.use { it.readBytes() }.contentEquals(file)) { "it's another file" }
+        same("application/pdf", type)
+        shows("ended notes true")
+        shows("files notes 400000, begun 0")
+        shows("open true")
+        press("Cancel")
+        shows("files notes 400000")
+        shows("open false")
+        press("Open")
+        shows("problem This file isn't there any more")
+        same(listOf("The notes", 400_000L, 400_000L), one("notes")!!.run { listOf(title, loaded, size) })
+
+        // One that hangs is cancelled, and takes its half file along.
+        starts("slow", "/slow")
+        until("some of it") { one("slow")!!.loaded > 0 }
+        same(2, folder.list()!!.size, "files")
+        // The same name again changes nothing about it.
+        starts("slow", "/other")
+        files.remove("slow")
+        until("the end of the half file") { folder.list()!!.size == 1 }
+        same(listOf("notes"), files.all().map { it.name })
+
+        starts("none", "/none")
+        shows("ended notes true none false")
+        same(State.Failed, one("none")!!.state)
+        check(server.asked.none { it.startsWith("/other") }) { "it began twice" }
+        files.all().forEach { files.remove(it.name) }
+        until("the end") { folder.list()!!.isEmpty() }
+    },
+
+    "places: a link of the web opens its place, and back goes to where the user was" to {
+        follows("https://marks.example.com/open/places.About?part=3&utm_source=mail#top")
+        shows("about 3")
+        main { renderer.back() }
+        shows("start nobody")
+        // What anybody could send.
+        for (bad in listOf("", "places.About?part=three", "places.Mark?id=%C3", "%00%FF", "../places.About?part=4/", "places.About?part=" + "9".repeat(5000))) {
+            follows("https://marks.example.com/open/$bad")
+        }
+        follows("https://marks.example.com/open/places.About?part=5")
+        shows("about 5")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "places: a link for an account waits for it, and says when it's for another" to {
+        press("Ada")
+        shows("start 23BCE0001")
+        press("Write")
+        until("the link") { renderer.view.words().any { it.startsWith("written places.Mark?") } }
+        val link = renderer.view.words().first { it.startsWith("written ") }.removePrefix("written ")
+        check("23BCE" !in link && link.endsWith("&id=a%2Fb%20%C3%BC&tab=Best")) { link }
+        restart()
+        follows("https://marks.example.com/open/$link")
+        shows("said sign in first")
+        press("Zoe")
+        shows("said for another account")
+        press("Ada")
+        follows("https://marks.example.com/open/$link")
+        shows("mark a/b ü true 23BCE0001")
+    },
+
+    "places: a tap on a notice opens its place" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Notice")
+        notice("mark").contentIntent.send()
+        shows("about 7")
+        main { renderer.back() }
+        shows("start nobody")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "wakes: to the minute only when the user allows it" to {
+        fun allow(how: String) = runner.uiAutomation.executeShellCommand("appops set drip.demo SCHEDULE_EXACT_ALARM $how").close()
+        val alarms = activity.getSystemService(android.app.AlarmManager::class.java)
+        // Android would end the app if a test took it back.
+        check(!alarms.canScheduleExactAlarms()) { "tools/android-test takes the permission back first" }
+        press("Exactly")
+        until("the reason") { renderer.view.words().any { it.startsWith("problem ") && it.length > 10 } }
+        allow("allow")
+        until("the yes") { alarms.canScheduleExactAlarms() }
+        press("Exactly")
+        shows("done later")
     },
 )

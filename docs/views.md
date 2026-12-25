@@ -66,8 +66,8 @@ new one would change the interpreter, the model and the format.
 - A view that is gone is closed as [events.md](events.md) says: its events run to their end, and its state stays until then.
 - `body: view` is a function, and `body()` draws right where it's called. What it reads counts for whoever calls it.
 - A bug in a view shows an empty place there, and the rest of the screen works. Tests fail.
-- **A view that draws itself ends.** 100 views inside each other and 20,000 at once are the most. One more is a bug in that view, so the app
-  doesn't hang.
+- **A view that draws itself ends.** 100 views inside each other, 20,000 at once and 100,000 parts are the most. What is more than that isn't
+  drawn, so the app doesn't hang and the phone has room for it.
 
 **A view with a type to fill in**, such as `Picker<T>`, has a kind of scope for each type it's used with, because its state has another type in
 each: `home.Picker<text>`. The start has the same name.

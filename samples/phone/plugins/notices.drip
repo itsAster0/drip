@@ -1,0 +1,74 @@
+// Notifications. `notices_android` shows them, and docs/phone.md says why they are like this.
+
+/// `Quiet` makes no sound, and `Urgent` also shows itself above what the user is doing.
+pub enum Loudness { Quiet, Normal, Urgent }
+
+/// What the user can make quiet or turn off in Android's settings, under this `title`. The `id` never changes. Android takes the
+/// `loudness` only the first time, because after that it belongs to the user.
+pub type Channel { id: text, title: text, loudness: Loudness = .Normal }
+
+/// Android shows three at most.
+pub type Button { id: text, title: text }
+
+pub type Notice {
+  /// Another notice with this name takes its place.
+  key name: text
+  /// Which news it tells, such as the id of a message or the day of a reminder. The same news makes a sound only once, and stays away when
+  /// the user has taken it away, also when the app was stopped before it could note that it had shown it.
+  news: text
+  channel: Channel
+  title: text
+  body: text = ""
+  /// This is under the `body`, and the notice isn't on the lock screen at all.
+  secret: private text = ""
+  /// The app says that the lock screen may have it: with the `secret` if the user lets it show everything, and else without.
+  on_lock_screen: bool = false
+  buttons: [Button] = []
+  /// The place in the app that a tap opens, from the plugin `links`. Without one, the app opens as from the home screen.
+  link: text = ""
+}
+
+/// The one that is there now.
+pub type Shown { name: text, title: text, body: text, link: text }
+
+/// The `notice` is its name, and `button` the `id`.
+pub type Press { notice: text, button: text }
+
+pub effect Notices {
+  /// It fails with `.Denied` when the user wants no notices from this app or of this channel, and in a job when nobody has asked the user yet.
+  show(notice: Notice) -> nil!
+  /// Nothing happens when it isn't there.
+  take(name: text)
+  /// Oldest first. The user may have taken some away.
+  there() -> [Shown]
+  /// The user pressed a button, and the notice is gone. The app doesn't open for that.
+  on pressed: Press
+}
+
+// What the phone would have, for tests. It outlives the app, so it's `saved`.
+saved on_phone: [Notice] = []
+saved told_news: [text: text] = [:]
+
+test answer Notices {
+  show(notice: Notice) -> nil! {
+    let there = on_phone.find(notice.name) != nil
+    if !there && told_news[notice.name] == notice.news { return }
+    told_news[notice.name] = notice.news
+    // The newest is the last one.
+    take_away(notice.name)
+    on_phone.push(notice)
+  }
+  take(name: text) { take_away(name) }
+  there() -> [Shown] { on_phone.map(it => Shown { name: it.name, title: it.title, body: it.body, link: it.link }) }
+}
+
+fn take_away(name: text) { on_phone = on_phone.filter(it => it.name != name) }
+
+/// Only for tests: presses the button with this title, as the user does. `false` when there is no such notice or button.
+pub fn press(name: text, button: text) -> bool {
+  let notice = on_phone.find(name) else { return false }
+  let found = notice.buttons.filter(it => it.title == button).get(0) else { return false }
+  take_away(name)
+  happen(Notices.pressed, Press { notice: name, button: found.id })
+  return true
+}

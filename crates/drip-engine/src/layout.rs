@@ -696,7 +696,13 @@ impl Tree {
     fn unlink(&mut self, id: Id) {
         let parent = std::mem::replace(&mut self.nodes[slot(id)].parent, NOBODY);
         if parent != NOBODY {
-            self.nodes[slot(parent)].kids.retain(|&kid| kid != id);
+            let kids = &mut self.nodes[slot(parent)].kids;
+            // Many that go at once go from the last one on.
+            if kids.last() == Some(&id) {
+                kids.pop();
+            } else if let Some(at) = kids.iter().position(|&kid| kid == id) {
+                kids.remove(at);
+            }
             self.mark_dirty(parent);
             self.mark_regroup(parent);
         }

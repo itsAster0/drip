@@ -263,7 +263,8 @@ impl Views {
                 continue;
             }
             let inside = self.dress_part(tree, v, at, worn);
-            if part.means == Means::List {
+            // A bad module can tell a list without its rows.
+            if part.means == Means::List && part.of != NONE {
                 self.lists[part.of as usize]
                     .as_mut()
                     .expect("its rows")
@@ -847,8 +848,8 @@ impl Views {
                     let toast = self.toast.map(|it| self.view(it.0.view).root);
                     let kids = tree.kids(WINDOW);
                     let place = kids.iter().position(|it| Some(*it) == toast);
-                    tree.insert(WINDOW, place.unwrap_or(usize::MAX), part.node)
-                        .expect("the window has room");
+                    // One that is too deep can't be seen, as anywhere else.
+                    let _ = tree.insert(WINDOW, place.unwrap_or(usize::MAX), part.node);
                 }
             }
         }

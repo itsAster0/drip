@@ -760,7 +760,7 @@ fn row(of: app.Day) -> text {
 }
 
 const FORM: &str = include_str!("../../../plugins/form.drip");
-const LINKS: &str = include_str!("../../drip-compiler/tests/plugins/links.drip");
+const LINKS: &str = include_str!("../../../samples/phone/plugins/links.drip");
 const SAMPLE: &str = include_str!("../../drip-compiler/tests/plugins/sample.drip");
 
 /// A form for a record, a link to a screen and made-up records, each in one line of the app.
@@ -1511,8 +1511,13 @@ enum Error {
     assert_eq!((code, text.as_str()), (0, want));
     let has = [
         ("App", "\neffect App { on active: nil  on background: nil }"),
+        ("App", "\nstate App.wide: bool\n"),
         ("App", "\n`drip guide state` says more\n"),
         ("Clock.now", "\n  now() -> time\n"),
+        ("Clock", "\nfn Clock.zone() -> Zone\n"),
+        ("Clock", "\nfn Clock.epoch() -> time\n"),
+        ("text", "\nfn has(self: text, part: text) -> bool\n"),
+        ("text", "\nfn codes(self: text) -> [int]\n"),
         (
             "Source",
             "\nfn refresh<T>(self: Source<T>)  // may change state\n",
@@ -1709,6 +1714,34 @@ Still waits for an answer, which a test can give with `answer(..)`:
     ] {
         assert_eq!(show(&[name]), (1, want.into()));
     }
+}
+
+#[test]
+fn show_keeps_plain_branches_public_and_private_ones_hidden() {
+    let app = r#"
+enum Kind { A, B }
+state kind = Kind.A
+state secret: private text = "top-secret"
+state note: text? = nil
+
+screen Home(flag: bool) {
+  column {
+    text(if flag { "Public yes" } else { "Public no" })
+    text(match kind { .A => "Case A", .B => "Case B" })
+    text((if flag { note } else { nil }) ?? "Fallback")
+    text(if flag { secret } else { "Other" })
+  }
+}
+
+fn main() { open(Home(true)) }
+"#;
+    let (_, code, shown) = drip("show-plain-branch", &[("a.drip", app)], &["show", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.contains("\"Public yes\""), "{shown}");
+    assert!(shown.contains("\"Case A\""), "{shown}");
+    assert!(shown.contains("\"Fallback\""), "{shown}");
+    assert!(shown.contains("a private text"), "{shown}");
+    assert!(!shown.contains("top-secret"), "{shown}");
 }
 
 const ASKS: &str = r#"
@@ -2074,12 +2107,28 @@ test "each when it's due" {
   check(runs == 4)
   check(log == "news news ")
 }
-test "one that fails is tried again" {
+test "one that fails is tried again soon, and still has its next turn" {
   answer(Net.get, fail("offline"))
-  Clock.move(2h)
+  Clock.move(2h + 29s)
+  check(calls(Net.get) == 1)
+  Clock.move(1s)
   answer(Net.get, "news ")
-  check(log == "")
-  Clock.move(2h)
+  Clock.move(59s)
+  check(log == "" && calls(Net.get) == 2)
+  Clock.move(1s)
+  check(log == "news ")
+  Clock.move(2h - 91s)
+  check(log == "news ")
+  Clock.move(1s)
+  check(log == "news news ")
+}
+test "its next turn is also the next try" {
+  answer(Net.get, fail("offline"))
+  Clock.move(4h - 1s)
+  answer(Net.get, "news ")
+  Clock.move(1s)
+  check(log == "news ")
+  Clock.move(1h)
   check(log == "news ")
 }
 test "one at a time" {
@@ -2113,4 +2162,267 @@ pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { nam
     let (_, code, shown) = drip("jobs_bug", &files, &["test", "a.drip"]);
     assert_eq!(code, 1, "{shown}");
     assert!(shown.contains("all[0]"), "{shown}");
+}
+
+#[test]
+fn a_link_is_for_one_account() {
+    const APP: &str = r#"
+use links
+use links.to(Mark) as mark_link
+scope Account(key number: text) { }
+state said = ""
+screen Mark(id: text, tab: int = 1) in Account { text("{number} {id} {tab}") }
+screen Start() { text("start {said}") }
+on Links.opened { link =>
+  let account = Account.current else { return }
+  let mark = mark_link.read(link, account: account.number) else err {
+    said = if err == .Denied { "for another account" } else { "broken" }
+    return
+  }
+  go(mark)
+}
+saved link = ""
+
+test "a link opens for its account alone, also after another start" {
+  earlier {
+    Account.open("ada")
+    link = mark_link.write(account: "ada", "x/1", tab: 2)
+  }
+  check(!link.has("ada"))
+  open(Start())
+  happen(Links.opened, link)
+  check(shows("start"))
+  Account.open("bob")
+  happen(Links.opened, link)
+  check(shows("start for another account"))
+  // Neither does one that names no account.
+  said = ""
+  happen(Links.opened, "a.Mark?id=1")
+  check(shows("start for another account"))
+  Account.open("ada")
+  happen(Links.opened, link.split("&tab=2").join("&tab=two"))
+  check(shows("start broken"))
+  happen(Links.opened, "https://a.example/open/{link}#top")
+  check(shows("ada x/1 2"))
+}
+"#;
+    let files = [("a.drip", APP), ("plugins/links.drip", LINKS)];
+    let (_, code, shown) = drip("one_account", &files, &["test", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    let (_, code, shown) = drip("one_account", &files, &["test", "plugins/links.drip"]);
+    assert_eq!(code, 0, "{shown}");
+}
+
+#[test]
+fn a_test_makes_the_event_of_an_effect_happen() {
+    const BELL: &str = "pub type Ring { who: text, times: int }
+pub effect Bell { on rung: Ring  on quiet: nil  mute() }
+test answer Bell { mute() { } }
+/// Only for tests.
+pub fn ring(who: text) { happen(Bell.rung, Ring { who, times: 2 }) }
+";
+    const APP: &str = r#"
+use bell
+effect Door { open() -> nil! }
+state log = ""
+on Bell.rung { ring =>
+  Door.open() else { return }
+  log = "{log}{ring.who} {ring.times} "
+}
+on Bell.quiet { log = "{log}quiet " }
+view Seen() {
+  state last = "nobody"
+  on Bell.rung { ring => last = ring.who }
+  text("last {last}")
+}
+screen Home() { Seen() }
+
+test "all who wrote an `on` hear it, and the test waits for them" {
+  answer(Door.open, nil)
+  open(Home())
+  happen(Bell.rung, bell.Ring { who: "ada", times: 1 })
+  check(log == "ada 1 " && shows("last ada"))
+  happen(Bell.quiet)
+  check(log == "ada 1 quiet ")
+}
+test "one after the other, when an answer takes time" {
+  answer(Door.open, nil, after: 1s)
+  bell.ring("ada")
+  bell.ring("bob")
+  check(log == "")
+  Clock.move(1s)
+  check(log == "ada 2 ")
+  Clock.move(1s)
+  check(log == "ada 2 bob 2 ")
+}
+"#;
+    let files = [("a.drip", APP), ("plugins/bell.drip", BELL)];
+    let (_, code, shown) = drip("happen", &files, &["test", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    let wrong = |call: &str, want: &str| {
+        let app = format!("{APP}\ntest \"wrong\" {{\n  {call}\n}}\n");
+        let files = [("a.drip", &*app), ("plugins/bell.drip", BELL)];
+        let (_, code, shown) = drip("happen_wrong", &files, &["check", "a.drip"]);
+        assert_eq!(code, 1, "{call}: {shown}");
+        assert!(shown.contains(want), "{call}: {shown}");
+    };
+    wrong("happen(Bell.rung)", "`Bell.rung` comes with one value");
+    wrong("happen(Bell.quiet, 1)", "`Bell.quiet` comes with nothing");
+    wrong("happen(Bell.rung, 1)", "`Bell.rung` gives");
+    wrong(
+        "happen(Bell.mute)",
+        "`Bell.mute` is a function, not an event",
+    );
+    wrong("happen(1)", "`1` isn't an event");
+    // On a phone, only the phone makes it happen.
+    let app = "use bell\nfn main() { bell.ring(\"ada\") }\n";
+    let files = [("a.drip", app), ("plugins/bell.drip", BELL)];
+    let (_, code, shown) = drip("happen_build", &files, &["build", "a.drip", "a"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("`happen` works only in a test"), "{shown}");
+}
+
+#[test]
+fn a_plugin_brings_what_tests_see_instead_of_the_phone() {
+    const WAKES: &str = "pub type Job { name: text, every: duration?, at: duration?, run: () -> nil! }
+pub word fn job(name: text, every: duration? = nil, at: duration? = nil, run: () -> nil!) -> Job { Job { name, every, at, run } }
+pub effect Jobs { plan(name: text, at: time?)  planned() -> int  on late: text }
+state count = 0
+test answer Jobs {
+  plan(name: text, at: time?) {
+    count += 1
+    Clock.wake(name, at)
+  }
+  planned() -> int { count }
+}
+";
+    const APP: &str = r#"
+use wakes
+effect Net { get(path: text) -> text! }
+state log = ""
+job Digest(at: 8h) { log = "{log}digest " }
+job Remind() { log = "{log}remind " }
+job Fetch() {
+  let news = Net.get("news") else fail
+  log = "{log}{news}"
+}
+scope Account(key id: text) {
+  job Sync() { log = "{log}{id} " }
+}
+fn in_time(time: duration) { Jobs.plan(Remind.name, at: Clock.now() + time) }
+
+test "at its time of the day" {
+  Clock.move(8h)
+  check(log == "digest ")
+  Clock.move(23h)
+  check(log == "digest ")
+  Clock.move(1h)
+  check(log == "digest digest ")
+}
+test "at a moment, once" {
+  in_time(1h)
+  Clock.move(59m)
+  check(log == "")
+  Clock.move(2m)
+  check(log == "remind ")
+  Clock.move(3h)
+  check(log == "remind " && calls(Jobs.plan) == 1 && Jobs.planned() == 1)
+}
+test "a new moment takes the place of the last, and nil takes it away" {
+  in_time(1h)
+  in_time(2h)
+  Clock.move(1h)
+  check(log == "")
+  Clock.move(1h)
+  check(log == "remind ")
+  in_time(1h)
+  Jobs.plan(Remind.name, at: nil)
+  Clock.move(2h)
+  check(log == "remind ")
+}
+test "a moment that is over is now" {
+  Clock.move(1h)
+  in_time(-30m)
+  Clock.move(1ms)
+  check(log == "remind ")
+}
+test "one that fails is tried again soon" {
+  answer(Net.get, fail(.Offline))
+  Jobs.plan(Fetch.name, at: Clock.now() + 1h)
+  Clock.move(1h)
+  answer(Net.get, "news ")
+  Clock.move(29s)
+  check(log == "")
+  Clock.move(1s)
+  check(log == "news ")
+  Clock.move(4h)
+  check(log == "news " && calls(Net.get) == 2)
+}
+test "in each open scope" {
+  let ada = Account.open("ada")
+  Jobs.plan(ada.Sync.name, at: Clock.now() + 1m)
+  Clock.move(1h)
+  check(log == "ada ")
+}
+test "a test can still answer itself" {
+  answer(Jobs.plan, nil)
+  answer(Jobs.planned, 7)
+  in_time(1h)
+  Clock.move(2h)
+  check(log == "" && Jobs.planned() == 7)
+}
+fn main() { in_time(1h) }
+"#;
+    let files = [("a.drip", APP), ("plugins/wakes.drip", WAKES)];
+    let (_, code, shown) = drip("stand_in", &files, &["test", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    // An app has nothing of a stand-in, neither its code nor its state.
+    let app = "use wakes\nfn main() { log(\"on\") }\njob Often(every: 1h) { log(\"often\") }\n";
+    let start = WAKES.find("state count").unwrap();
+    let module = |name: &str, wakes: &str| {
+        let files = [("a.drip", app), ("plugins/wakes.drip", wakes)];
+        let (folder, code, shown) = drip(name, &files, &["build", "a.drip", "a"]);
+        assert_eq!(code, 0, "{shown}");
+        std::fs::read(folder.join("a")).unwrap()
+    };
+    let (with, without) = (
+        module("stand_in_with", WAKES),
+        module("stand_in_without", &WAKES[..start]),
+    );
+    assert_eq!(with, without);
+    // Outside of tests it's nobody's answer.
+    let (_, code, shown) = drip("stand_in_build", &files, &["build", "a.drip", "a"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(
+        shown.contains("No plugin does the work of `Jobs.plan`"),
+        "{shown}"
+    );
+    let wrong = |from: &str, to: &str, want: &str| {
+        assert!(WAKES.contains(from), "{from}");
+        let wakes = WAKES.replace(from, to);
+        let files = [("a.drip", APP), ("plugins/wakes.drip", &*wakes)];
+        let (_, code, shown) = drip("stand_in_wrong", &files, &["check", "a.drip"]);
+        assert_eq!(code, 1, "{shown}");
+        assert!(shown.contains(want), "{shown}");
+    };
+    wrong(
+        "  planned() -> int { count }\n",
+        "",
+        "This doesn't say what `Jobs.planned` does",
+    );
+    wrong(
+        "    Clock.wake(name, at)\n",
+        "    wait(1s)\n",
+        "Nobody waits for `Jobs.plan`, so it can't pause",
+    );
+    wrong(
+        "test answer Jobs {",
+        "test answer Http {",
+        "`Http` isn't an effect of this file",
+    );
+    wrong(
+        "test answer Jobs {",
+        "test answer Jobs with b {",
+        "A stand-in for tests is written here, and no plugin has it",
+    );
 }

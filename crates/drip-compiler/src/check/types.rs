@@ -327,6 +327,28 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether comparing two values of this type says something about a private one inside. Records are only compared by which one it is.
+    pub fn compares_private(&self, ty: &Type) -> bool {
+        let mut left = vec![ty.clone()];
+        let mut seen = vec![];
+        while let Some(ty) = left.pop() {
+            match &ty {
+                Type::Private(_) => return true,
+                Type::List(of) | Type::Maybe(of) => left.push((**of).clone()),
+                Type::Map(key, value) => left.extend([(**key).clone(), (**value).clone()]),
+                Type::Named(id, _) if !seen.contains(id) => {
+                    seen.push(*id);
+                    left.extend(self.inside.get(id).cloned());
+                    let cases = self.cases(*id);
+                    let values = cases.iter().flat_map(|case| &case.values);
+                    left.extend(values.map(|(_, ty)| ty.clone()));
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     pub fn is_handle(&self, id: Id) -> bool {
         matches!(&self.nodes[id], Node::Record(tree) if matches!(&tree.kind, crate::tree::TypeKind::Record(fields) if fields.is_empty()))
             || matches!(self.nodes[id], Node::Scope(_))

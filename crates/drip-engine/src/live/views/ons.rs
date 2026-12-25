@@ -5,6 +5,7 @@ use super::super::{Live, Outside, Value};
 use super::*;
 use crate::layout::DragState;
 use drip_code::border::Interpreter;
+use drip_code::needs::without_marks;
 use drip_code::views::{Draws, Told};
 
 /// The most values that wait for one `on`. Something that sends faster than its block ends would fill the memory.
@@ -112,6 +113,15 @@ impl Views {
             on.times = times;
             on.due = Some(now.saturating_add(time.max(0)));
         }
+    }
+
+    /// The start of an `on` for this event, with [`marks`](drip_code::needs::marks). Those of other views take the same.
+    pub fn hearer(&self, event: &str) -> Option<&str> {
+        let mut ons = self.ons.iter().flatten().filter(|it| it.when == When::Sent);
+        ons.find_map(|on| {
+            let (tale, line) = (&self.view(on.view).tale, on.line as usize);
+            (tale.text(line, EFFECT) == event).then(|| tale.text(line, on.when.start()))
+        })
     }
 
     /// The part is gone. Gives the run that has to stop.
@@ -244,7 +254,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let (place, quiet) = ((on.view, on.line), on.when == When::Change);
             let name = on.when.start();
             let tale = &self.views.view(on.view).tale;
-            let start = tale.text(on.line as usize, name).to_owned();
+            let start = without_marks(tale.text(on.line as usize, name)).to_owned();
             let task = self.call_at(out, place, 0, &start, inputs, quiet);
             if let Some(on) = &mut self.views.ons[at] {
                 on.task = task.unwrap_or(0);
@@ -255,7 +265,26 @@ impl<I: Interpreter + Draws> Live<I> {
         any
     }
 
-    /// An effect sent something. Everyone who wrote an `on` for it hears of it, each in the order in which it came.
+    /// An effect sent something, which all `starts` at the top of a file and all views that wrote an `on` for it hear.
+    pub fn happened(
+        &mut self,
+        out: &mut impl Outside,
+        event: &str,
+        starts: &[u32],
+        mut inputs: Vec<Value>,
+    ) {
+        for &start in starts {
+            self.on(out, super::super::APP, start, inputs.clone());
+        }
+        // A view gets it as one value, as from a list.
+        let value = match inputs.len() {
+            0 | 1 => inputs.pop(),
+            _ => Some(Value::Record(inputs)),
+        };
+        self.sent(out, event, value);
+    }
+
+    /// The same for views alone, each in the order in which it came.
     pub fn sent(&mut self, out: &mut impl Outside, effect: &str, value: Option<Value>) {
         let value: Vec<Value> = value.into_iter().collect();
         let hears = |views: &Views, on: &On| {

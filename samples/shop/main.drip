@@ -1,0 +1,398 @@
+// Shop: catalog list, product detail, basket, and checkout form with record rules.
+
+use form
+
+enum Category { Coffee, Tea, Gear }
+
+type Product {
+  key id: text
+  name: text
+  category: Category
+  price: num
+  unit: text
+  description: text
+  stock: int
+}
+
+type BasketLine { key product_id: text, qty: int }
+
+type CheckoutDetails {
+  full_name: text
+  email: text
+  street: text
+  city: text
+  postal_code: text
+  note: text = ""
+  rule full_name.len >= 2, "Enter your full name"
+  rule email.has("@"), "Enter a valid email address"
+  rule street.len >= 5, "Enter a street address"
+  rule city.len >= 2, "Enter your city"
+  rule postal_code.len >= 4, "Enter a postal code"
+}
+
+use form.of(CheckoutDetails) as checkout_form
+
+type PlacedOrder { key id: int, customer: text, city: text, total: num, item_count: int }
+
+let catalog = [
+  Product {
+    id: "ethiopia",
+    name: "Ethiopia Yirgacheffe",
+    category: .Coffee,
+    price: 16.50,
+    unit: "250g bag",
+    stock: 8,
+    description: "Washed light roast with jasmine and citrus notes."
+  },
+  Product {
+    id: "sencha",
+    name: "Kyoto Sencha",
+    category: .Tea,
+    price: 12.00,
+    unit: "100g tin",
+    stock: 6,
+    description: "Fresh spring harvest green tea, sweet and crisp."
+  },
+  Product {
+    id: "dripper",
+    name: "Ceramic Dripper",
+    category: .Gear,
+    price: 28.00,
+    unit: "Size 02",
+    stock: 4,
+    description: "Ribbed ceramic pour-over cone for clean filter coffee."
+  }
+]
+
+saved basket: [BasketLine] = []
+saved orders: [PlacedOrder] = []
+saved next_order_id = 1001
+saved checkout_draft = checkout_form.draft()
+
+fn category_name(cat: Category) -> text {
+  match cat { .Coffee => "Coffee", .Tea => "Tea", .Gear => "Gear" }
+}
+
+fn money(amount: num) -> text {
+  let cents = round(amount * 100)
+  let whole = div(cents, 100)
+  let rem = cents % 100
+  let frac = if rem < 10 { "0{rem}" } else { "{rem}" }
+  return "${whole.show()}.{frac}"
+}
+
+fn find_product(id: text) -> Product? { catalog.find(id) }
+fn basket_count() -> int { basket.sum(.qty) }
+
+fn basket_qty(product_id: text) -> int {
+  let line = basket.find(product_id) else { return 0 }
+  return line.qty
+}
+
+fn basket_subtotal() -> num {
+  var sum = 0.0
+  for line in basket {
+    if let p = find_product(line.product_id) { sum += p.price * line.qty }
+  }
+  return sum
+}
+
+fn delivery_fee(subtotal: num) -> num { if subtotal <= 0 || subtotal >= 40.0 { 0.0 } else { 5.0 } }
+
+fn add_to_basket(product: Product, count: int) -> nil! {
+  if count <= 0 { fail("Choose at least 1") }
+  if basket_qty(product.id) + count > product.stock { fail("Only {product.stock} in stock") }
+  if let line = basket.find(product.id) {
+    line.qty += count
+  } else {
+    basket.push(BasketLine { product_id: product.id, qty: count })
+  }
+  return nil
+}
+
+fn set_line_qty(product_id: text, qty: int) {
+  if qty <= 0 {
+    basket = basket.filter(l => l.product_id != product_id)
+    return
+  }
+  let p = find_product(product_id) else { return }
+  let capped = if qty > p.stock { p.stock } else { qty }
+  if let line = basket.find(product_id) { line.qty = capped }
+}
+
+fn place_order(details: CheckoutDetails) -> PlacedOrder {
+  let sub = basket_subtotal()
+  let order = PlacedOrder {
+    id: next_order_id,
+    customer: details.full_name,
+    city: details.city,
+    total: sub + delivery_fee(sub),
+    item_count: basket_count()
+  }
+  next_order_id += 1
+  orders.push(order)
+  basket = []
+  checkout_draft = checkout_form.draft()
+  return order
+}
+
+fn ascii_lower(s: text) -> text {
+  var out = ""
+  for code in s.codes() {
+    let ch = if code >= 65 && code <= 90 { character(code + 32) } else { character(code) }
+    out = "{out}{ch}"
+  }
+  return out
+}
+
+fn filtered_products(tab: int, query: text) -> [Product] {
+  let q = ascii_lower(query)
+  var out: [Product] = []
+  for p in catalog {
+    let cat_ok = tab == 0 ||
+        (tab == 1 && p.category == .Coffee) ||
+        (tab == 2 && p.category == .Tea) ||
+        (tab == 3 && p.category == .Gear)
+    if !cat_ok { continue }
+    if q.len == 0 || ascii_lower(p.name).has(q) || ascii_lower(p.description).has(q) {
+      out.push(p)
+    }
+  }
+  return out
+}
+
+view ProductRow(product: Product) {
+  let in_basket = basket_qty(product.id)
+
+  card {
+    tap { go(ProductDetail(product)) }
+    row(justify: .between, align: .center) {
+      column(gap: 2) {
+        text(product.name, .item_title)
+        text("{category_name(product.category)}  |  {product.unit}", .muted)
+      }
+      column(align: .end, gap: 2) {
+        text(money(product.price), .price)
+        if in_basket > 0 {
+          badge("{in_basket} in basket")
+        }
+      }
+    }
+  }
+}
+
+screen ProductDetail(product: Product) {
+  state qty = 1
+  state problem = ""
+
+  column(pad: .large, gap: .medium, height: .fill, fill: .page) {
+    top_bar(product.name) {
+      button("Back") { back() }
+    }
+    card {
+      badge(category_name(product.category))
+      text(product.name, .title)
+      text("{money(product.price)} / {product.unit}", .price)
+      divider()
+      text(product.description, .body)
+      text("In stock: {product.stock}", .muted)
+    }
+    card {
+      row(justify: .between, align: .center) {
+        text("Quantity", .label)
+        row(gap: .small, align: .center) {
+          button("-", .quiet) { if qty > 1 { qty -= 1 } }
+          text("{qty}", .item_title)
+          button("+", .quiet) { if qty < product.stock { qty += 1 } }
+        }
+      }
+      if problem.len > 0 {
+        text(problem, .bad)
+      }
+      button("Add to basket ({money(product.price * qty)})", .main) {
+        add_to_basket(product, qty) else err {
+          problem = err.message
+          return
+        }
+        problem = ""
+        toast("Added to basket")
+        back()
+      }
+    }
+  }
+}
+
+view BasketRow(line: BasketLine) {
+  if let p = find_product(line.product_id) {
+    card {
+      row(justify: .between, align: .center) {
+        column(gap: 2) {
+          text(p.name, .item_title)
+          text("{money(p.price)} each", .muted)
+        }
+        text(money(p.price * line.qty), .price)
+      }
+      row(gap: .small, align: .center) {
+        button("Less", .quiet) { set_line_qty(line.product_id, line.qty - 1) }
+        text("Qty: {line.qty}", .label)
+        button("More", .quiet) { set_line_qty(line.product_id, line.qty + 1) }
+        button("Remove", .danger) { set_line_qty(line.product_id, 0) }
+      }
+    }
+  }
+}
+
+screen Basket() {
+  let sub = basket_subtotal()
+  let fee = delivery_fee(sub)
+  let total = sub + fee
+
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    top_bar("Basket") {
+      button("Back") { back() }
+    }
+    if basket.len == 0 {
+      card {
+        text("Your basket is empty.", .muted)
+      }
+    } else {
+      list(basket) { line => BasketRow(line) }
+      card {
+        row(justify: .between) {
+          text("Subtotal", .muted)
+          text(money(sub), .body)
+        }
+        row(justify: .between) {
+          text("Delivery", .muted)
+          text(if fee == 0.0 { "Free" } else { money(fee) }, .body)
+        }
+        divider()
+        row(justify: .between) {
+          text("Total", .item_title)
+          text(money(total), .price)
+        }
+        button("Checkout", .main) { go(Checkout()) }
+      }
+    }
+  }
+}
+
+screen Checkout() {
+  let sub = basket_subtotal()
+  let total = sub + delivery_fee(sub)
+
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    top_bar("Checkout") { button("Back") { back() } }
+    card { text("Order total: {money(total)} ({basket_count()} items)", .item_title) }
+    scroll {
+      card {
+        checkout_form.Form(checkout_draft) { details =>
+          let order = place_order(details)
+          go(OrderDone(order))
+        }
+      }
+    }
+  }
+}
+
+screen OrderDone(order: PlacedOrder) {
+  column(pad: .large, gap: .medium, height: .fill, fill: .page) {
+    card {
+      text("Order confirmed", .title)
+      text("Order #{order.id}", .price)
+      text("Thank you, {order.customer}.", .body)
+      text("Shipping {order.item_count} items to {order.city}.", .muted)
+      text("Total paid: {money(order.total)}", .item_title)
+      button("Back to shop", .main) { go(Shop()) }
+    }
+  }
+}
+
+screen Shop() {
+  state tab = 0
+  state query = ""
+  let shown = filtered_products(tab, query)
+  let count = basket_count()
+
+  column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
+    top_bar("Roastery Shop") { button("Basket ({count})", .main) { go(Basket()) } }
+    input(value: query, hint: "Search coffee, tea, or gear") { v => query = v }
+    tabs(["All", "Coffee", "Tea", "Gear"], tab) { idx => tab = idx }
+    list(shown) { p => ProductRow(p) }
+  }
+}
+
+theme Base {
+  colors {
+    page: #F7F5F2  card: #FFFFFF  ink: #1C1917  muted: #6B6560
+    accent: #9A3412  on_accent: #FFFFFF  quiet_bg: #ECE7E1  bad: #B91C1C
+  }
+  dark { page: #12100E  card: #1E1B18  ink: #F5F2EE  muted: #A8A29E  quiet_bg: #2B2622 }
+  space { small: 8  medium: 12  large: 16 }
+  corners { card: 12 }
+  fonts {
+    body: font("Sans", 15)  label: font("Sans", 14, bold: true)
+    item_title: font("Sans", 16, bold: true)  title: font("Sans", 21, bold: true)
+  }
+}
+
+look card { fill: .card  corners: .card  pad: .medium  gap: .small }
+look text.title { font: .title  ink: .ink }
+look text.item_title { font: .item_title  ink: .ink }
+look text.price { font: .item_title  ink: .accent }
+look text.label { font: .label  ink: .ink }
+look text.body { font: .body  ink: .ink }
+look text.muted { font: .body  ink: .muted }
+look text.bad { font: .label  ink: .bad }
+look button.main { fill: .accent  ink: .on_accent  corners: 8 }
+look button.quiet { fill: .quiet_bg  ink: .ink  corners: 8 }
+look button.danger { fill: .bad  ink: .on_accent  corners: 8 }
+
+fn main() { open(Shop()) }
+
+test "checkout rules reject invalid email and accept valid details" {
+  let bad = CheckoutDetails {
+    full_name: "Ada Lovelace",
+    email: "not-an-email",
+    street: "12 High Street",
+    city: "London",
+    postal_code: "SW1A"
+  } else err {
+    check(err.message == "Enter a valid email address")
+    return
+  }
+  check(false)
+}
+
+test "shop flow from product detail to basket and checkout" {
+  open(Shop())
+  check(shows("Ethiopia Yirgacheffe"))
+  press("Ethiopia Yirgacheffe")
+  press("+")
+  press("Add to basket ($33.00)")
+  check(shows("Basket (2)"))
+
+  press("Basket (2)")
+  check(shows("$33.00"))
+  check(shows("$5.00"))
+  check(shows("$38.00"))
+  press("More")
+  check(shows("Free"))
+  check(shows("$49.50"))
+
+  press("Checkout")
+  write("Ada Lovelace", by: "Full name")
+  write("not-an-email", by: "Email")
+  write("12 High Street", by: "Street")
+  write("London", by: "City")
+  write("SW1A", by: "Postal code")
+  press("Save")
+  check(shows("Enter a valid email address"))
+
+  write("ada@example.com", by: "Email")
+  press("Save")
+  check(shows("Order confirmed"))
+  check(shows("Thank you, Ada Lovelace."))
+  check(basket.len == 0)
+  check(orders.len == 1)
+}

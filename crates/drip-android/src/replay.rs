@@ -1,0 +1,629 @@
+//! Writes down what a user does, so that a developer can go through it on a computer. `docs/replay.md` has the format, what never gets into
+//! it, and the reasons.
+
+#[cfg(test)]
+mod tests;
+pub mod values;
+
+use crate::app::Now;
+use crate::values::News;
+use drip_code::border::{Cell, Interpreter, Value};
+use drip_code::needs::{hidden, without_hosts};
+use drip_code::{Checked, Type};
+use drip_engine::layout::{Content, Id};
+use drip_engine::live::Live;
+use drip_engine::values::Reader;
+use drip_vm::Vm;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+use std::fs::{self, File};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use values::{Kinds, Rows, put, quoted};
+
+/// So many bytes are kept of one start. The beginning is what counts, because a replay from the middle is none.
+pub const MOST: usize = 2 << 20;
+
+/// The user can change the clock of the phone. Less than this is only how the two clocks differ.
+const DRIFT: i64 = 100;
+
+const DRAG: u8 = 3;
+const SCROLLED: u8 = 4;
+const TYPED: u8 = 5;
+const TAP: u8 = 1;
+const PICTURED: u8 = 10;
+const CALLED: u8 = 17;
+
+/// An event of the renderer, as docs/screen.md has them.
+pub struct Shape {
+    pub number: u8,
+    pub name: &'static str,
+    /// It begins with a node.
+    pub has_node: bool,
+    /// What comes after that: `b` is a `u8`, `h` a `u16`, `i` an `i32` and `f` an `f32`.
+    pub rest: &'static str,
+}
+
+const fn event(number: u8, name: &'static str, has_node: bool, rest: &'static str) -> Shape {
+    Shape {
+        number,
+        name,
+        has_node,
+        rest,
+    }
+}
+
+pub const EVENTS: [Shape; 17] = [
+    event(TAP, "tap", true, "ff"),
+    event(2, "long", true, ""),
+    event(DRAG, "drag", true, "bffff"),
+    event(SCROLLED, "scrolled", true, "ii"),
+    // And the text.
+    event(TYPED, "typed", true, "i"),
+    event(6, "submit", true, ""),
+    event(7, "focus", true, "b"),
+    event(8, "back", false, ""),
+    event(9, "window", false, "iiffiiiiibbb"),
+    event(PICTURED, "pictured", true, "ii"),
+    event(11, "rests", true, "h"),
+    event(12, "link", true, "h"),
+    event(13, "offer", true, "b"),
+    event(14, "backs", false, "bb"),
+    event(15, "arrives", true, ""),
+    event(16, "zoomed", true, "f"),
+    // Which function of a native view, as an `i64`, and the values that it gets.
+    event(CALLED, "called", true, ""),
+];
+
+/// Where the app keeps what is written down.
+pub struct Files {
+    folder: PathBuf,
+}
+
+impl Files {
+    /// In the folder that is in no backup.
+    pub fn new(device: &Path) -> Self {
+        Files {
+            folder: device.join("replay"),
+        }
+    }
+
+    /// The app wants what happens from now on: a new file for it, and whether there is one of the start before.
+    pub fn begin(&self) -> Option<(File, bool)> {
+        if !self.folder.join("on").exists() {
+            return None;
+        }
+        let [now, before] = ["now", "before"].map(|it| self.folder.join(it));
+        // A job in the background is no start that a user saw.
+        let seen = |text: String| {
+            text.lines()
+                .any(|it| it.split(' ').nth(1) == Some("window"))
+        };
+        if fs::read_to_string(&now).is_ok_and(seen) {
+            fs::rename(&now, &before).ok()?;
+        }
+        Some((File::create(now).ok()?, before.exists()))
+    }
+
+    pub fn record(&self, on: bool) -> std::io::Result<()> {
+        if on {
+            fs::create_dir_all(&self.folder)?;
+            return fs::write(self.folder.join("on"), "");
+        }
+        match fs::remove_dir_all(&self.folder) {
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn read(&self, name: &str) -> Option<String> {
+        fs::read_to_string(self.folder.join(name)).ok()
+    }
+}
+
+/// What an app has for this. Both are nothing for most apps.
+#[derive(Default)]
+pub struct Replays {
+    /// Only on a phone.
+    pub files: Option<Files>,
+    pub recorder: Option<Recorder>,
+}
+
+impl Replays {
+    /// For the app: what happened since this start, or in the one before.
+    pub fn text(&mut self, now: bool) -> Option<String> {
+        let recorder = self.recorder.as_mut();
+        match (&self.files, recorder) {
+            (Some(files), _) if !now => files.read("before"),
+            (Some(files), Some(recorder)) => {
+                recorder.moved();
+                files.read("now")
+            }
+            (None, Some(it)) => (now || it.before).then(|| it.text.clone()),
+            _ => None,
+        }
+    }
+
+    /// In a replay nothing changes, because nothing is kept.
+    pub fn record(&mut self, on: bool) -> std::io::Result<()> {
+        let Some(files) = &self.files else {
+            return Ok(());
+        };
+        if !on {
+            self.recorder = None;
+        }
+        files.record(on)
+    }
+}
+
+/// An event that is worked on now.
+pub struct Line {
+    kind: u8,
+    node: Id,
+    name: &'static str,
+    /// Empty for what has nothing to do with a part of the screen.
+    way: String,
+    is_private: bool,
+    rest: String,
+}
+
+/// The last move of a scroll or a finger, which changed nothing. The next one takes its place.
+struct Moves {
+    kind: u8,
+    node: Id,
+    round: u64,
+    ms: u64,
+    line: String,
+}
+
+pub struct Recorder {
+    /// Where the random numbers of the app begin.
+    pub random: u64,
+    /// The app has something of the start before.
+    pub before: bool,
+    kinds: Kinds,
+    /// What the clock of the phone said at 0.
+    clock: i64,
+    /// Without a file, as in a replay, `text` has all of it.
+    file: Option<File>,
+    pub text: String,
+    size: usize,
+    is_full: bool,
+    /// Milliseconds since the engine began.
+    ms: u64,
+    /// How often the engine looked what is new, and when it was that a line was written.
+    round: u64,
+    written: Option<u64>,
+    moves: Option<Moves>,
+    /// What the app did since the last line.
+    did: String,
+    calls: HashMap<u64, (String, usize)>,
+    /// How often each effect was asked for.
+    asked: HashMap<String, usize>,
+    /// The random numbers of the app, which a test needs that `drip replay` writes. Only without a file.
+    pub numbers: Vec<(String, Value)>,
+}
+
+impl Recorder {
+    /// `module` is what the engine runs, and `sha` the name of its bytes.
+    pub fn new(
+        module: &Checked,
+        sha: &str,
+        release: &str,
+        now: Now,
+        random: u64,
+        file: Option<File>,
+        before: bool,
+    ) -> Self {
+        let ms = now.run.as_millis() as u64;
+        let mut it = Recorder {
+            random,
+            before,
+            kinds: Kinds::new(module),
+            clock: now.clock - ms as i64,
+            file,
+            text: String::new(),
+            size: 0,
+            is_full: false,
+            ms,
+            round: 0,
+            written: None,
+            moves: None,
+            did: String::new(),
+            calls: HashMap::new(),
+            asked: HashMap::new(),
+            numbers: vec![],
+        };
+        let release = if release.is_empty() { "none" } else { release };
+        it.write(&format!(
+            "drip replay 1\nrelease {release}\nmodule {sha}\nclock {}\nrandom {random}\n",
+            it.clock
+        ));
+        if before {
+            it.write("before\n");
+        }
+        it.timed("start");
+        it
+    }
+
+    /// The engine looks what is new. From here on it has whole milliseconds, so that a replay counts the same.
+    pub fn moment(&mut self, now: Now) -> Now {
+        self.ms = now.run.as_millis() as u64;
+        self.round += 1;
+        if (now.clock - self.clock - self.ms as i64).abs() > DRIFT {
+            self.clock = now.clock - self.ms as i64;
+            self.write(&format!("clock {}\n", self.clock));
+        }
+        Now {
+            clock: self.clock + self.ms as i64,
+            run: Duration::from_millis(self.ms),
+        }
+    }
+
+    /// Before the engine hears of it. Afterwards, what it is about can be gone.
+    pub fn event(&mut self, live: &mut Live<Vm>, bytes: &[u8]) -> Option<Line> {
+        live.views.set = Some(vec![]);
+        let shape = EVENTS.iter().find(|it| Some(&it.number) == bytes.first())?;
+        let mut left = &bytes[1..];
+        let node = if shape.has_node {
+            u32::from_le_bytes(take(&mut left)?)
+        } else {
+            0
+        };
+        let mut line = Line {
+            kind: shape.number,
+            node,
+            name: shape.name,
+            way: String::new(),
+            is_private: false,
+            rest: String::new(),
+        };
+        if shape.has_node {
+            let way = live.views.way_of(node);
+            if way.steps.is_empty() {
+                return None;
+            }
+            line.is_private = way.is_private();
+            line.way = way.to_string();
+        }
+        let shown = live.views.size_and_content(node);
+        match shape.number {
+            TAP => {
+                // How large the part is could say how long a text in it is.
+                let ([width, height], _) = shown?;
+                for size in [width, height] {
+                    let at = f32::from_le_bytes(take(&mut left)?);
+                    let at = (at * 1000.0 / size.max(1) as f32).round();
+                    _ = write!(line.rest, " {}", at as i32);
+                }
+            }
+            TYPED => {
+                left = left.get(8..)?;
+                line.is_private |=
+                    matches!(shown, Some((_, Some(Content::Input(it)))) if it.is_hidden());
+                line.rest = String::from_utf8_lossy(left).into_owned();
+            }
+            CALLED => {
+                let number = i64::from_le_bytes(take(&mut left)?);
+                let values = Reader::new(left, 0).all(0).ok()?;
+                let functions = live.views.functions(node);
+                // One from before, which nobody hears.
+                let which = functions.iter().position(|it| it.0 == number)?;
+                let start = live.vm.text(functions[which].1);
+                let (types, hides) = self.kinds.call(start)?;
+                _ = write!(line.rest, " {which}");
+                put_all(&mut line.rest, &self.kinds, &types, &hides, &values);
+            }
+            PICTURED if line.is_private => line.rest = " hidden".into(),
+            _ => {
+                for kind in shape.rest.bytes() {
+                    _ = match kind {
+                        b'b' => write!(line.rest, " {}", take::<1>(&mut left)?[0]),
+                        b'h' => write!(line.rest, " {}", u16::from_le_bytes(take(&mut left)?)),
+                        b'i' => write!(line.rest, " {}", i32::from_le_bytes(take(&mut left)?)),
+                        _ => write!(line.rest, " {:?}", f32::from_le_bytes(take(&mut left)?)),
+                    };
+                }
+            }
+        }
+        Some(line)
+    }
+
+    /// The engine has done all that came of it.
+    pub fn ended(&mut self, live: &mut Live<Vm>, line: Option<Line>) {
+        let set = live.views.set.take().unwrap_or_default();
+        let Some(mut line) = line else {
+            return self.rest(live);
+        };
+        let hides = gives_private(&self.kinds, &live.vm, &set);
+        let text = match line.kind {
+            TYPED if hides || line.is_private => format!("{} {} hidden", line.name, line.way),
+            TYPED => format!("{} {} {}", line.name, line.way, quoted(&line.rest)),
+            _ if hides => format!("{} hidden", line.name),
+            _ => {
+                if line.kind == SCROLLED
+                    && let Some((row, away)) = live.views.list_top(line.node)
+                {
+                    line.rest = format!(" row {row} {away}");
+                }
+                let space = if line.way.is_empty() { "" } else { " " };
+                format!("{}{space}{}{}", line.name, line.way, line.rest)
+            }
+        };
+        let is_move = match line.kind {
+            SCROLLED => true,
+            // Neither its begin nor its end.
+            DRAG => line.rest.starts_with(" 1"),
+            _ => false,
+        };
+        let same = |it: &Moves| (it.kind, it.node) == (line.kind, line.node);
+        if self.moves.as_ref().is_some_and(same) {
+            self.moves = None;
+        }
+        self.moved();
+        if is_move && set.is_empty() && self.did.is_empty() {
+            self.moves = Some(Moves {
+                kind: line.kind,
+                node: line.node,
+                round: self.round,
+                ms: self.ms,
+                line: text,
+            });
+            return;
+        }
+        self.timed(&text);
+        self.rest(live);
+    }
+
+    /// Before the engine hears of it. Nothing for what changes nothing in the app.
+    pub fn news(&mut self, live: &Live<Vm>, news: &News) -> Option<String> {
+        Some(match news {
+            News::Answer { call, results } => {
+                let (effect, nth) = self.calls.remove(call)?;
+                let mut line = format!("answer {} {nth}", without_hosts(&effect).0);
+                let (types, hides) = self.kinds.effects.get(&effect)?;
+                put_all(&mut line, &self.kinds, types, hides, results);
+                line
+            }
+            News::Happened { event, inputs } | News::Wakes { event, inputs, .. } => {
+                let how = if matches!(news, News::Wakes { .. }) {
+                    "wakes"
+                } else {
+                    "happened"
+                };
+                let mut line = format!("{how} {event}");
+                match self.kinds.event(&live.views, event, inputs.len()) {
+                    Some((types, hides)) => put_all(&mut line, &self.kinds, &types, &hides, inputs),
+                    // Nothing says what is private in it.
+                    None => line += &" hidden".repeat(inputs.len()),
+                }
+                line
+            }
+            News::Active => "active".into(),
+            News::Background => "background".into(),
+            News::Online => "online".into(),
+            News::Renderer => "renderer".into(),
+            News::Leaves => "leaves".into(),
+            News::Job(job) => format!("job {} {}", job.name, job.most.as_millis()),
+            // A replay has only one version, so this is the end of it.
+            News::Edit(_) => {
+                self.moved();
+                self.timed("edit");
+                return None;
+            }
+            News::Trouble(_) | News::Drawn => return None,
+        })
+    }
+
+    /// Something else than an event of the renderer: news, or only time.
+    pub fn heard(&mut self, live: &mut Live<Vm>, line: Option<String>) {
+        if let Some(line) = line {
+            self.moved();
+            self.timed(&line);
+        }
+        self.rest(live);
+    }
+
+    pub fn asks(&mut self, call: u64, effect: &str) {
+        let name = without_hosts(effect).0;
+        let nth = self.asked.entry(name.into()).or_default();
+        *nth += 1;
+        _ = writeln!(self.did, "> ask {name} {nth}");
+        self.calls.insert(call, (effect.into(), *nth));
+    }
+
+    pub fn call_of(&self, effect: &str, nth: usize) -> Option<u64> {
+        let mut calls = self.calls.iter();
+        let is = |it: &(String, usize)| it.1 == nth && without_hosts(&it.0).0 == effect;
+        calls.find(|it| is(it.1)).map(|it| *it.0)
+    }
+
+    pub fn waits(&self) -> Vec<String> {
+        let mut calls: Vec<_> = self.calls.iter().collect();
+        calls.sort();
+        let names = calls.into_iter().map(|it| without_hosts(&it.1.0).0);
+        names.map(String::from).collect()
+    }
+
+    pub fn number(&mut self, effect: String, value: &Value) {
+        if self.file.is_none() {
+            self.numbers.push((effect, value.clone()));
+        }
+    }
+
+    pub fn cancels(&mut self, call: u64) {
+        self.calls.remove(&call);
+    }
+
+    pub fn tells(&mut self, effect: &str) {
+        _ = writeln!(self.did, "> tell {}", without_hosts(effect).0);
+    }
+
+    pub fn bug(&mut self, bug: &str) {
+        _ = writeln!(self.did, "> bug {bug}");
+    }
+
+    /// Writes what the app read and did since the last line.
+    pub fn rest(&mut self, live: &mut Live<Vm>) {
+        let reads = live.saved().and_then(|it| it.reads.as_mut());
+        let read = reads.map(|it| std::mem::take(&mut it.read));
+        let mut lines = String::new();
+        for (first, kept) in read.unwrap_or_default() {
+            let Some((state, _)) = live.vm.state_of(first) else {
+                continue;
+            };
+            _ = write!(lines, "saved {}", state.name);
+            if let Some(kept) = kept
+                && let Some((types, hides)) = self.kinds.states.get(&state.name)
+            {
+                let mut rows = Rows::new(&kept.rows);
+                for (at, (&ty, value)) in types.iter().zip(&kept.values).enumerate() {
+                    let hides = hides.get(at).copied().unwrap_or(false);
+                    lines.push(' ');
+                    put(&mut lines, &self.kinds, ty, value, hides, &mut rows);
+                }
+                rows.put(&mut lines, &self.kinds);
+            }
+            lines.push('\n');
+        }
+        lines += &std::mem::take(&mut self.did);
+        if !lines.is_empty() {
+            self.moved();
+            self.write(&lines);
+        }
+    }
+
+    /// Something else comes after the last move.
+    pub fn moved(&mut self) {
+        if let Some(it) = self.moves.take() {
+            let now = (self.round, self.ms);
+            (self.round, self.ms) = (it.round, it.ms);
+            self.timed(&it.line);
+            (self.round, self.ms) = now;
+        }
+    }
+
+    fn timed(&mut self, line: &str) {
+        if self.written == Some(self.round) {
+            self.write(&format!("+ {line}\n"));
+        } else {
+            self.written = Some(self.round);
+            self.write(&format!("{} {line}\n", self.ms));
+        }
+    }
+
+    fn write(&mut self, lines: &str) {
+        if self.is_full {
+            return;
+        }
+        self.size += lines.len();
+        self.is_full = self.size > MOST;
+        let lines = if self.is_full { "full\n" } else { lines };
+        match &mut self.file {
+            // What isn't written is missing, and the app goes on.
+            Some(file) => self.is_full |= file.write_all(lines.as_bytes()).is_err(),
+            None => self.text += lines,
+        }
+    }
+}
+
+fn take<const N: usize>(from: &mut &[u8]) -> Option<[u8; N]> {
+    let (own, rest) = from.split_first_chunk::<N>()?;
+    *from = rest;
+    Some(*own)
+}
+
+fn put_all(line: &mut String, kinds: &Kinds, types: &[u16], hides: &[bool], values: &[Value]) {
+    // From a plugin that gives something else than it promised. The app doesn't take it.
+    if types.len() != values.len() {
+        *line += &" hidden".repeat(values.len());
+        return;
+    }
+    for (at, (&ty, value)) in types.iter().zip(values).enumerate() {
+        line.push(' ');
+        let hides = hides.get(at).copied().unwrap_or(false);
+        put(line, kinds, ty, value, hides, &mut Rows::new(&[]));
+    }
+}
+
+/// Whether one of these cells has something private now that isn't empty. A tap that did this may be a key of a PIN pad, so where it was
+/// says what the user typed.
+fn gives_private(kinds: &Kinds, vm: &Vm, set: &[Cell]) -> bool {
+    let mut seen = HashSet::new();
+    set.iter().any(|&cell| {
+        let (hides, at, ty, value) = match cell {
+            Cell::State { scope, value } => {
+                let Some((state, at)) = vm.state_of(value) else {
+                    return true;
+                };
+                let Some(hides) = hidden(&state.means) else {
+                    return false;
+                };
+                let values = vm.state_values(scope, value - at as u32);
+                let ty = kinds.states.get(&state.name).and_then(|it| it.0.get(at));
+                (hides, at, ty, values.and_then(|it| it.get(at).cloned()))
+            }
+            Cell::Field { column, row } => {
+                let (name, at) = vm.field_of(column);
+                let Some(hides) = hidden(name) else {
+                    return false;
+                };
+                let record = vm.record(column);
+                let values = vm.row_values(drip_code::border::Row { record, row });
+                let ty = kinds.fields.get(name).and_then(|it| it.get(at));
+                (hides, at, ty, values.and_then(|it| it.get(at).cloned()))
+            }
+        };
+        let is_hidden = hides.get(at).copied().unwrap_or(false);
+        match (ty, value) {
+            (Some(&ty), Some(value)) => holds(kinds, vm, ty, &value, is_hidden, &mut seen),
+            // It's gone already, or from another version. It may have been.
+            _ => true,
+        }
+    })
+}
+
+fn holds(
+    kinds: &Kinds,
+    vm: &Vm,
+    ty: u16,
+    value: &Value,
+    is_hidden: bool,
+    seen: &mut HashSet<drip_code::border::Row>,
+) -> bool {
+    let is_empty = match value {
+        Value::Nil | Value::Int(0) | Value::Bool(false) => true,
+        Value::Num(number) => *number == 0.0,
+        Value::Text(text) => text.is_empty(),
+        Value::List(items) => items.is_empty(),
+        Value::Map(entries) => entries.is_empty(),
+        _ => false,
+    };
+    if is_empty || is_hidden {
+        return !is_empty;
+    }
+    match (kinds.inside(ty), value) {
+        (Type::List(of), Value::List(items)) => {
+            let mut items = items.iter();
+            items.any(|it| holds(kinds, vm, of, it, false, seen))
+        }
+        (Type::Map(_, of), Value::Map(entries)) => {
+            let mut entries = entries.iter();
+            entries.any(|it| holds(kinds, vm, of, &it.1, false, seen))
+        }
+        (Type::Record(record), Value::Row(row)) => {
+            if !seen.insert(*row) {
+                return false;
+            }
+            let (types, hides) = &kinds.records[usize::from(record)];
+            let fields = vm.row_values(*row).unwrap_or_default();
+            let mut fields = types.iter().zip(&fields).enumerate();
+            fields.any(|(at, (&ty, value))| {
+                let hides = hides.get(at).copied().unwrap_or(false);
+                holds(kinds, vm, ty, value, hides, seen)
+            })
+        }
+        _ => false,
+    }
+}

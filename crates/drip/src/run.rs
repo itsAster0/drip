@@ -34,7 +34,7 @@ pub fn checked(app: &App) -> Option<typed::App> {
 }
 
 /// The app of one file, after what couldn't be read was shown.
-fn only(file: &String) -> Option<App> {
+pub fn only(file: &String) -> Option<App> {
     let (apps, problems) = load(&[file]);
     for problem in &problems {
         eprintln!("{problem}");
@@ -128,38 +128,40 @@ pub fn main_of(app: &App, typed: &typed::App) -> Result<Id, String> {
     })
 }
 
-/// `drip build app.drip out/app`: the module that a phone runs, for trying the app. Next to it is a file for `drip bug`, which stays on
-/// this computer because the sources are in it.
-pub fn build(file: &String, to: &str) -> bool {
-    let Some(app) = &only(file) else {
-        return false;
-    };
-    let Some(mut typed) = checked(app) else {
-        return false;
-    };
+/// The app with its types, and where it starts, as a phone gets it.
+pub fn typed_for_phone(app: &App) -> Option<(typed::App, Id)> {
+    let mut typed = checked(app)?;
     typed.asks_user = match needs::asked(app, &typed) {
         Ok(asked) => asked,
         Err(wrong) => {
             wrong.iter().for_each(|it| eprintln!("{it}"));
-            return false;
+            return None;
         }
     };
-    let main = match main_of(app, &typed) {
-        Ok(main) => main,
+    match main_of(app, &typed) {
+        Ok(main) => Some((typed, main)),
         Err(why) => {
             eprintln!("{why}");
-            return false;
+            None
         }
-    };
-    let has = |of, part| can(&typed, of, part);
-    let built = match build_for(&typed, &[main], &has) {
+    }
+}
+
+/// The module that a phone runs, with [`can`] as `has`. Nothing when something can't run there, which was shown then.
+pub fn built_for_phone<'t>(
+    app: &App,
+    typed: &'t typed::App,
+    main: Id,
+    has: &'t dyn Fn(Id, usize) -> bool,
+) -> Option<Built<'t>> {
+    let built = match build_for(typed, &[main], has) {
         Ok(built) => built,
         Err(errors) => {
             show_errors(app, &errors);
-            return false;
+            return None;
         }
     };
-    let nobody = unanswered(app, &typed, &built);
+    let nobody = unanswered(app, typed, &built);
     nobody.iter().for_each(|it| eprintln!("{it}"));
     let mut good = nobody.is_empty();
     for run in &built.runs {
@@ -168,9 +170,22 @@ pub fn build(file: &String, to: &str) -> bool {
             good = false;
         }
     }
-    if !good {
+    good.then_some(built)
+}
+
+/// `drip build app.drip out/app`: the module that a phone runs, for trying the app. Next to it is a file for `drip bug`, which stays on
+/// this computer because the sources are in it.
+pub fn build(file: &String, to: &str) -> bool {
+    let Some(app) = &only(file) else {
         return false;
-    }
+    };
+    let Some((typed, main)) = typed_for_phone(app) else {
+        return false;
+    };
+    let has = |of, part| can(&typed, of, part);
+    let Some(built) = built_for_phone(app, &typed, main, &has) else {
+        return false;
+    };
     let module = drip_code::encode(&built.module);
     let lines = built.lines(&app.shown()).encode();
     let to = Path::new(to);

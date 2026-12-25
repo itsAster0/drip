@@ -127,11 +127,11 @@ fn a_phone_finds_all_that_words_made() {
     let want = names.map(|name| (job, format!("main.{name}")));
     let want: Vec<(&str, &str)> = want.iter().map(|it| (it.0, &*it.1)).collect();
     assert_eq!(shown, want);
-    // The name that the word got is the last part, and a time is in milliseconds.
+    // The word gets the same name, and a time is in milliseconds.
     assert_eq!(
         words[0].fields,
         [
-            ("name".to_owned(), text("CheckForChanges")),
+            ("name".to_owned(), text("main.CheckForChanges")),
             ("every".to_owned(), Value::Int(7_200_000))
         ]
     );

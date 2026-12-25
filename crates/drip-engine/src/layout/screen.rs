@@ -79,9 +79,24 @@ impl Screen {
         if u8::get(r)? != VERSION {
             return r.wrong(0, "another version");
         }
+        let (mut count, mut dropped) = (self.nodes.len(), false);
         while !r.is_done() {
             self.change(r)?;
             self.changes += 1;
+            dropped |= self.nodes.len() < count;
+            count = self.nodes.len();
+        }
+        if dropped {
+            // Nothing moves any more what followed one of those that were dropped. No other node ever gets their number.
+            let nodes: Vec<Id> = self.nodes.keys().copied().collect();
+            for node in self.nodes.values_mut() {
+                node.follows.retain(|it| match it.along {
+                    Along::Time(_) | Along::Back => true,
+                    Along::FingerAcross(id) | Along::FingerDown(id) | Along::Scroll(id) => {
+                        nodes.binary_search(&id).is_ok()
+                    }
+                });
+            }
         }
         if let Some((place, at)) = r.highest_color
             && place as usize >= self.colors.len()
@@ -196,16 +211,6 @@ impl Screen {
                 let mut left = vec![id];
                 while let Some(id) = left.pop() {
                     left.extend(self.nodes.remove(&id).expect("a child exists").kids);
-                }
-                // Nothing moves any more what followed one of these.
-                let nodes: Vec<Id> = self.nodes.keys().copied().collect();
-                for node in self.nodes.values_mut() {
-                    node.follows.retain(|it| match it.along {
-                        Along::Time(_) | Along::Back => true,
-                        Along::FingerAcross(id) | Along::FingerDown(id) | Along::Scroll(id) => {
-                            nodes.binary_search(&id).is_ok()
-                        }
-                    });
                 }
             }
             change::PLACE => {

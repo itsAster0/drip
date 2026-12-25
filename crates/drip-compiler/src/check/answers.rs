@@ -81,11 +81,38 @@ impl<'a> Checker<'a> {
             );
             vec![]
         } else {
-            self.answers_in_drip(id, found, parts.len())
+            let all = self.answers_in_drip(id, found, parts.len(), false);
+            all.into_iter().flatten().collect()
         };
         self.decls[id].kind = DeclKind::Answer {
             effect: found,
             with: plugin,
+            parts,
+        };
+    }
+
+    /// `test answer Jobs { .. }`: it stands beside the effect, so every app with the plugin has it.
+    pub(super) fn stand_in(&mut self, id: Id, effect: &'a tree::Path, parts: &'a [tree::Fn]) {
+        let file = self.decls[id].file;
+        let name = &effect.names[effect.names.len() - 1].text;
+        let found = self.own[file].get(&**name).copied();
+        let found = found.filter(|&id| matches!(self.nodes[id], Node::Effect(_)));
+        let Some(found) = found else {
+            let message = format!("`{name}` isn't an effect of this file");
+            let fix = "write the stand-in for tests beside the effect";
+            self.error_in(file, "E087", effect.span, message, fix);
+            return;
+        };
+        let same =
+            |it: &Decl| matches!(it.kind, DeclKind::StandIn { effect, .. } if effect == found);
+        if self.decls.iter().any(same) {
+            let message = format!("`{name}` has two stand-ins for tests");
+            self.error_in(file, "E087", effect.span, message, "leave out one of them");
+            return;
+        }
+        let parts = self.answers_in_drip(id, found, parts.len(), true);
+        self.decls[id].kind = DeclKind::StandIn {
+            effect: found,
             parts,
         };
     }
@@ -154,8 +181,9 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The functions of `answer Track { event(name: text) { .. } }`, which were declared right after it, in the order of the effect.
-    fn answers_in_drip(&mut self, id: Id, effect: Id, count: usize) -> Vec<Id> {
+    /// The functions of `answer Track { event(name: text) { .. } }`, which were declared right after it, in the order of the effect. In a
+    /// `test` no phone is needed, so there is none only for what sends or opens something.
+    fn answers_in_drip(&mut self, id: Id, effect: Id, count: usize, test: bool) -> Vec<Option<Id>> {
         let DeclKind::Effect { inputs, calls } = &self.decls[effect].kind else {
             return vec![];
         };
@@ -176,10 +204,12 @@ impl<'a> Checker<'a> {
             } = &call.kind
             else {
                 native = Some("sends something");
+                parts.push(None);
                 continue;
             };
             if opens(inputs) {
                 native = Some("opens something");
+                parts.push(None);
                 continue;
             }
             let called = format!("{name}.{}", call.name);
@@ -190,9 +220,10 @@ impl<'a> Checker<'a> {
                     message,
                     format!("write `{}(..) {{ .. }}` in the block", call.name),
                 ));
+                parts.push(None);
                 continue;
             };
-            parts.push(part);
+            parts.push(Some(part));
             let DeclKind::Fn(function) = &self.decls[part].kind else {
                 continue;
             };
@@ -226,7 +257,7 @@ impl<'a> Checker<'a> {
                 wrong.push((self.decls[it].span, message, "leave it out".into()));
             }
         }
-        if let Some(why) = native {
+        if let Some(why) = native.filter(|_| !test) {
             let message = format!("`{name}` {why}, which only native code can answer");
             let fix = "leave out the block, and write the native code in the folder `native` of the plugin";
             wrong = vec![(self.decls[id].span, message, fix.into())];

@@ -14,6 +14,9 @@ internal fun ByteBuffer.text(): String = part().decodeToString()
 
 internal fun ByteBuffer.values(): List<Any?> = List(getInt()) { value() }
 
+/** Values with their names. */
+internal fun ByteBuffer.fields(): Map<String, Any?> = buildMap { repeat(getInt()) { put(text(), value()) } }
+
 private fun ByteBuffer.value(): Any? = when (val kind = get().toInt()) {
     0 -> null
     1 -> getLong()

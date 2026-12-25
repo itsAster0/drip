@@ -133,6 +133,8 @@ pub(crate) enum Node<'a> {
     Word(&'a tree::Word),
     Needs(&'a tree::Expr),
     Answer(&'a tree::Path, Option<&'a tree::Path>, &'a [tree::Fn]),
+    /// `test answer Jobs { .. }`
+    StandIn(&'a tree::Path, &'a [tree::Fn]),
     /// What makes the value of this `saved` from one of another type.
     Turn(&'a tree::Turn, Id),
 }
@@ -251,6 +253,8 @@ pub(crate) struct Checker<'a> {
     pub used_looks: HashSet<(Id, String)>,
     /// Effects with inputs that a file `needs`.
     pub needed: HashSet<(usize, Id)>,
+    /// The types that are `new` for something private, so all of their values are.
+    pub private_new: HashSet<Id>,
     /// What is `checked by` a function, with its name.
     pub checked: Vec<(Id, &'a tree::Name)>,
     /// See [`App::checked_by`].
@@ -428,7 +432,9 @@ impl<'a> Checker<'a> {
     pub fn new(sources: &[Source<'a>], written: &'a [Written], trees: &'a [Rc<Read>]) -> Self {
         let mut files: Vec<File> = sources
             .iter()
-            .map(|source| File {
+            .enumerate()
+            .map(|(home, source)| File {
+                home,
                 name: source.name.to_string(),
                 from: if source.plugin {
                     From::Plugin
@@ -437,11 +443,15 @@ impl<'a> Checker<'a> {
                 },
             })
             .collect();
-        files.extend(written.iter().map(|it| File {
-            name: it.name.clone(),
-            from: From::Plugin,
-        }));
+        for it in written {
+            files.push(File {
+                home: it.home.unwrap_or(files.len()),
+                name: it.name.clone(),
+                from: From::Plugin,
+            });
+        }
         files.push(File {
+            home: files.len(),
             name: "language".into(),
             from: From::Language,
         });
@@ -485,6 +495,7 @@ impl<'a> Checker<'a> {
             looks: vec![],
             used_looks: HashSet::new(),
             needed: HashSet::new(),
+            private_new: HashSet::new(),
             answered: vec![],
             rows: vec![],
             local_saved: Default::default(),

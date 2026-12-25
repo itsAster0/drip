@@ -22,7 +22,7 @@ build() {
   folder=out/lib/${arch#*:}
   "$tools/$target$min-clang" -Wall -Werror -fsyntax-only crates/drip-android/src/jni.c
   # A folder for each, so that the two don't wait for each other.
-  CARGO_TARGET_DIR="$CARGO_TARGET_DIR/${arch#*:}" cargo build --release --quiet -p drip-android ${EDITS:+--features edits} --target "$target"
+  CARGO_TARGET_DIR="$CARGO_TARGET_DIR/${arch#*:}" cargo rustc --release --quiet -p drip-android --lib --crate-type cdylib ${EDITS:+--features edits} --target "$target"
   mkdir -p "$folder"
   cp "$CARGO_TARGET_DIR/${arch#*:}/$target/release/libdrip.so" "$folder/"
   # The border and nothing else.

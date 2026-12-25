@@ -1,0 +1,49 @@
+// Notifications, for the tests in android/test/PluginTests.kt.
+use notices
+
+let lessons = notices.Channel { id: "lessons", title: "Lessons" }
+let messages = notices.Channel { id: "messages", title: "Messages", loudness: .Quiet }
+
+saved pressed = ""
+state problem = ""
+state there = ""
+
+fn show(notice: notices.Notice) {
+  problem = ""
+  Notices.show(notice) else err {
+    problem = err.message
+    return
+  }
+}
+
+on Notices.pressed { it =>
+  // As if it were sent somewhere, so the app has to stay for it.
+  wait(500ms)
+  pressed = "{pressed} {it.notice}/{it.button}"
+}
+
+screen Home() {
+  text("pressed{pressed}")
+  text("problem {problem}")
+  text("there {there}")
+  button("Lesson") {
+    show(notices.Notice {
+      name: "lesson"
+      news: "one"
+      channel: lessons
+      title: "Compilers"
+      body: "In ten minutes"
+      buttons: [notices.Button { id: "come", title: "I'm coming" }, notices.Button { id: "a/b?c", title: "Not today" }]
+    })
+  }
+  button("Moved") { show(notices.Notice { name: "lesson", news: "one", channel: lessons, title: "Compilers", body: "In room 12" }) }
+  button("Next") { show(notices.Notice { name: "lesson", news: "two", channel: lessons, title: "Physics" }) }
+  button("Secret") { show(notices.Notice { name: "secret", news: "1", channel: messages, title: "A message", secret: "from Zoë" }) }
+  button("Public") {
+    show(notices.Notice { name: "public", news: "1", channel: messages, title: "A message", secret: "from Zoë", on_lock_screen: true })
+  }
+  button("Take") { Notices.take("lesson") }
+  button("What") { there = Notices.there().map(it => "{it.name}: {it.title}, {it.body}").join("; ") }
+}
+
+fn main() { open(Home()) }

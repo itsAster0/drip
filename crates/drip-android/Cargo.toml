@@ -7,7 +7,9 @@ publish.workspace = true
 
 [lib]
 name = "drip"
-crate-type = ["cdylib"]
+# For `drip replay`, which runs the same app on a computer. `tools/android-library` makes the `cdylib` for a phone: with both here, Cargo would
+# leave out the optimization over all crates.
+crate-type = ["rlib"]
 
 [lints]
 workspace = true
