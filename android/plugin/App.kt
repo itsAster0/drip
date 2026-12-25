@@ -5,7 +5,9 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Why something failed, as in the language. `Offline`, `Denied` and `Full` promise that nothing happened, so a script may do it again.
@@ -135,8 +137,15 @@ class App(val context: Context) {
     }
 
     internal companion object {
-        /** Threads for slow work. One that has nothing to do for a minute ends. */
-        val threads = Executors.newCachedThreadPool { run -> Thread(run, "plugin").apply { isDaemon = true } }
+        /**
+         * Threads for slow work. One that has nothing to do for a minute ends. A script can ask for any number of things at once, and each thread
+         * takes memory, so what comes after these waits for its turn.
+         */
+        val threads = ThreadPoolExecutor(MOST, MOST, 1, TimeUnit.MINUTES, LinkedBlockingQueue()) { run ->
+            Thread(run, "plugin").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
+
+        private const val MOST = 64
     }
 }
 

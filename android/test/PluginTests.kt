@@ -16,6 +16,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import drip.demo.DemoActivity
 import drip.plugin.App
@@ -30,6 +31,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -236,6 +238,18 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         fun given(value: String) = hears("https://a.example.com/", "a.example.com\t/\tfalse\tfalse\t0\ta\t$value")
         same("a=b", given("b\rX: y\r\nnonsense"), "the rest isn't from here")
         same("", given("b\u0000X: y"), "what no header can have")
+    },
+
+    "plugins: a script that asks for a thousand things gets no thousand threads" to {
+        val script = Script(this)
+        fun threads() = Thread.getAllStackTraces().keys.count { it.name == "plugin" }
+        val go = CountDownLatch(1)
+        repeat(300) { script.begin(Kinds.nil) { call -> call.work { go.await(); call.done(Unit) } } }
+        SystemClock.sleep(300)
+        val most = threads()
+        go.countDown()
+        check(most <= 64) { "$most threads" }
+        repeat(300) { check(script.next() != null) { "one was forgotten" } }
     },
 
     "http_android closes the connection of a call that nobody waits for" to {
