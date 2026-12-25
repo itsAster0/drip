@@ -114,7 +114,12 @@ pub view item(label: text, note: text = "", run: () -> nil) {
     tap { run() }
     pair {
       text(label)
-      text(if note == "" { "›" } else { "{note} ›" }, .note)
+      // The arrow is a text of its own: behind a note in letters from left to right it would stay to the right of it on a phone that goes
+      // from right to left.
+      row(gap: 4) {
+        if note != "" { text(note, .note) }
+        text("›", .note)
+      }
     }
   }
 }

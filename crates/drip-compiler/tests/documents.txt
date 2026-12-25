@@ -459,7 +459,7 @@ screen Courses() {
 fn main() { open(Profile()) }
 test "the page reads like what it shows" {
   open(Profile())
-  check(shows("Programme") && shows("B.Tech") && shows("7 ›"))
+  check(shows("Programme") && shows("B.Tech") && shows("7"))
   press("Quiet hours")
   check(quiet)
   press("Courses, 7")

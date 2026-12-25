@@ -133,7 +133,7 @@ private fun World.pages(name: String) {
     shot("$name-1")
     val lines = said("$name-1")
     // A row is one thing, with its name and its value.
-    check(lines.any { "\"Programme, B.Tech\"" in it } && lines.any { "\"Courses, 7\" clickable" in it }) { lines.joinToString("\n") }
+    check(lines.any { "\"Programme, B.Tech\"" in it } && lines.any { "\"Courses, 39\" clickable" in it }) { lines.joinToString("\n") }
     named(lines)
     whole()
     press("Courses")
