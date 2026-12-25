@@ -460,3 +460,43 @@ fn main() { Bugs.found("mine", release: "") }
     );
     assert_eq!(app.said(), ["tell crash.Send.it 1: mine"]);
 }
+
+const ENDLESS: &str = r#"
+use sync
+effect Turn { next(what: text) -> nil }
+fn main() {
+  Sync.note(1)
+  Turn.next("a")
+  Sync.note(2)
+  Turn.next("b")
+  Turn.next(if sync.worked() { "well" } else { "nothing" })
+}
+"#;
+
+/// Scripts that set each other off without ever waiting for something from outside. The app goes on after each.
+#[test]
+fn what_would_go_on_for_ever_ends_with_a_bug() {
+    // An answer can't tell itself, because the build refuses that (E088). But a value or a source can stand in between.
+    let by_itself = "on change(sent) { Sync.note(sent) }";
+    let source = "\
+type Item { key id: int }
+source all: [Item] = next()
+fn next() -> [Item]! { [Item { id: sent }] }
+fn ask() { all.refresh() }
+on all.changed { sent += 1  all.refresh() }";
+    for (more, asks) in [(by_itself, ""), (source, "ask()")] {
+        let sync = format!(
+            r#"
+pub effect Sync {{ note(n: int) }}
+answer Sync {{ note(n: int) {{ sent += 1  {asks} }} }}
+state sent = 0
+{more}
+pub fn worked() -> bool {{ sent > 0 }}
+"#
+        );
+        let mut app = App::new(ENDLESS, &[("sync", &sync)]);
+        assert_eq!(app.said(), ["ask main.Turn.next a"], "{sync}");
+        assert_eq!(app.answer(), ["ask main.Turn.next b"], "{sync}");
+        assert_eq!(app.answer(), ["ask main.Turn.next well"], "{sync}");
+    }
+}

@@ -125,9 +125,12 @@ pub struct Store {
     begun: Vec<(u64, u32)>,
     /// The events that set something in the answer of a source, each with the start of its key. Those that are over leave at `write`.
     unsure: BTreeSet<(Vec<u8>, u64)>,
+    /// The answers of sources that left the cache because of an event that isn't over, by the start of their key. Each with its scope and value,
+    /// and all who set something in it since. When all of that is taken back, it goes back to the cache.
+    left_cache: BTreeMap<Vec<u8>, (u64, u32, Vec<By>)>,
     pub(super) changes: Changes,
-    /// The files have something private that isn't sealed, from a release where it wasn't private yet.
-    unsealed: bool,
+    /// The starts of keys whose values another release kept elsewhere, or not sealed though they are private now. With the place.
+    moved: BTreeMap<Vec<u8>, (Option<Place>, bool)>,
     /// The keys that were forgotten since the last write start with these.
     forgotten: Vec<Vec<u8>>,
     too_deep: bool,
@@ -136,8 +139,16 @@ pub struct Store {
 
 struct Touch {
     cell: Cell,
-    /// The event that set it, but not a fetch or the engine
-    by: Option<u64>,
+    /// Who set it, but not a fetch or the engine
+    by: Option<By>,
+}
+
+/// What a script does up to its next pause.
+#[derive(Clone, Copy, PartialEq)]
+pub struct By {
+    pub event: u64,
+    pub task: u64,
+    pub part: u32,
 }
 
 /// What the entry of [`unsure`] holds.
@@ -173,8 +184,9 @@ impl Store {
             touched: Vec::new(),
             begun: Vec::new(),
             unsure: BTreeSet::new(),
+            left_cache: BTreeMap::new(),
             changes: Changes::new(),
-            unsealed: false,
+            moved: BTreeMap::new(),
             forgotten: Vec::new(),
             too_deep: false,
             room: Room::default(),
@@ -239,6 +251,9 @@ impl Store {
             };
             self.states.insert(state.first, Rc::new(known));
         }
+        if self.states.values().any(|known| known.private) {
+            self.room.look_for_plain();
+        }
     }
 
     pub fn unload(&mut self, version: u64) {
@@ -282,6 +297,7 @@ impl Store {
 
     pub fn close(&mut self, scope: u64) {
         self.scopes.remove(&scope);
+        self.left_cache.retain(|_, it| it.0 != scope);
         self.open.retain(|at, _| at.0 != scope);
         self.fetched.retain(|at, _| at.0 != scope);
         self.turned.retain(|at| at.0 != scope);
@@ -374,16 +390,9 @@ impl Store {
 
     /// For the key of a value under a name from before: that of the same value now. Nothing when no `was` has that name.
     pub(super) fn now(&self, old: &Parts) -> Option<Vec<u8>> {
-        let is = |old: &[u8], now: &[u8], was: &[Bytes]| {
-            old == value_of(now) || was.iter().any(|it| old == value_of(it))
-        };
         let known = self.states.values().find(|known| {
-            let around = self.around(known.state.kind);
-            let mut scopes = around.iter().zip(old.scopes.iter().rev());
             let mut names = known.was.iter().map(|(name, _)| name).chain([&known.name]);
-            names.any(|name| value_of(old.name) == value_of(name))
-                && around.len() == old.scopes.len()
-                && scopes.all(|(kind, scope)| is(scope.name, &kind.name, &kind.was))
+            names.any(|name| value_of(old.name) == value_of(name)) && self.fits(known, old)
         })?;
         let mut path = vec![];
         let around = self.around(known.state.kind);
@@ -393,6 +402,47 @@ impl Store {
             path.extend(scope.key);
         }
         Some(key_of(&path, value_of(&known.name)))
+    }
+
+    /// The scopes around a key are those of this state, also under names from before.
+    fn fits(&self, known: &Known, key: &Parts) -> bool {
+        let around = self.around(known.state.kind);
+        let is = |kind: &Kind, name: &[u8]| {
+            *kind.name == *name || kind.was.iter().any(|it| **it == *name)
+        };
+        let mut scopes = around.iter().zip(key.scopes.iter().rev());
+        around.len() == key.scopes.len() && scopes.all(|(kind, scope)| is(kind, scope.name))
+    }
+
+    /// Whether the value with this key is private now, also under a name from before.
+    pub(super) fn hides(&self, key: &Parts) -> bool {
+        let is = |known: &Known| {
+            let mut names = known.was.iter().map(|(name, _)| name).chain([&known.name]);
+            names.any(|name| **name == *key.name) && self.fits(known, key)
+        };
+        let mut all = self.states.values().filter(|known| known.private);
+        all.any(|known| is(known))
+    }
+
+    /// Adds all that starts with this and is elsewhere or not sealed, as the bytes it has.
+    pub(super) fn as_it_is(
+        &self,
+        start: &[u8],
+        place: Option<Place>,
+        private: bool,
+        changes: &mut Changes,
+    ) {
+        for (key, bytes) in self.saved.under(start) {
+            let was = self.saved.find(key).map_or(Place::Files, |it| it.1);
+            let value = saved::Value {
+                bytes: bytes.clone(),
+                place: place.unwrap_or(was),
+                private: private || self.saved.is_private(key),
+            };
+            if value.place != was || value.private != self.saved.is_private(key) {
+                changes.insert(key.clone(), Some(value));
+            }
+        }
     }
 
     /// Whether there is any plain `saved` in the cache.
@@ -604,30 +654,44 @@ impl Store {
                 open.set = true;
             }
             // Another release may have written it another way, or to another place. The bytes stay the same, so that it can still read them.
-            for (key, bytes) in self.saved.under(&found) {
-                let unsealed = open.known.private && !self.saved.is_private(key);
+            // Under an older name it stays where it is, because only a release that has that name reads it there.
+            let to = (found == open.key).then_some(open.place);
+            for (key, _) in self.saved.under(&found) {
                 let was = self.saved.find(key).map_or(open.place, |it| it.1);
-                // Under an older name it stays where it is, because only a release that has that name reads it there.
-                let place = if found == open.key { open.place } else { was };
-                if was == Place::Cache && place != Place::Cache {
+                let moves = to.is_some_and(|to| to != was);
+                if moves && was == Place::Cache {
                     self.changes.insert(time_of_use(&open.key), None);
                 }
-                if unsealed || was != place {
-                    let value = saved::Value {
-                        place,
-                        ..open.value(bytes.clone())
-                    };
-                    self.changes.entry(key.clone()).or_insert(Some(value));
-                    self.unsealed |= unsealed;
+                if moves || open.known.private && !self.saved.is_private(key) {
+                    self.moved.insert(found.clone(), (to, open.known.private));
                 }
             }
             self.open.insert((scope, first), open);
         }
     }
 
-    /// A cell changed, for the first time in this part of a task. `by` is the event, unless it was a fetch or the engine.
-    pub fn touch(&mut self, cell: Cell, by: Option<u64>) {
+    /// A cell changed, for the first time in this part of a task.
+    pub fn touch(&mut self, cell: Cell, by: Option<By>) {
         self.touched.push(Touch { cell, by });
+    }
+
+    /// What these set was taken back.
+    pub fn take_back(&mut self, which: impl Fn(&By) -> bool) {
+        for touch in &mut self.touched {
+            touch.by = touch.by.filter(|by| !which(by));
+        }
+        let mut back = vec![];
+        self.left_cache.retain(|_, (scope, value, by)| {
+            let had = by.len();
+            by.retain(|by| !which(by));
+            if by.is_empty() && had > 0 {
+                back.push((*scope, *value));
+            }
+            !by.is_empty()
+        });
+        for (scope, value) in back {
+            self.own(scope, value, Place::Cache);
+        }
     }
 
     /// The same while drawing. A view only gives what is `saved` in it a first value, and that isn't written: a later release can begin
@@ -675,6 +739,9 @@ impl Store {
 
     /// Keeps an entry for each source in which an event set something that isn't over yet.
     fn note_unsure(&mut self, waits: impl Fn(u64) -> bool) {
+        // Once one of them is over, what it set stays.
+        self.left_cache
+            .retain(|_, (_, _, all)| all.iter().all(|by| waits(by.event)));
         let all = std::mem::take(&mut self.unsure);
         let (wait, over): (BTreeSet<_>, _) = all.into_iter().partition(|it| waits(it.1));
         self.unsure = wait;
@@ -745,7 +812,7 @@ impl Store {
 
     /// Takes what changed since the last write out of the interpreter.
     pub fn collect(&mut self, vm: &impl Interpreter) {
-        let mut own = BTreeSet::new();
+        let mut own = vec![];
         for &Touch { cell, by } in &self.touched {
             // Its value, and not when it came
             let is_value = |open: &Open| open.known.source.as_ref().is_some_and(|it| it.1 == 0);
@@ -756,7 +823,7 @@ impl Store {
                     if let Some((_, open)) = before.last()
                         && value - open.known.state.first < open.known.state.count
                     {
-                        own.extend(by(open).map(|event| (scope, open.known.state.first, event)));
+                        own.push((scope, open.known.state.first, by(open), open.place));
                         open.changed.push(ITSELF);
                         open.set = true;
                     }
@@ -766,17 +833,28 @@ impl Store {
                     let row = number_of(Row { record, row });
                     for (&(scope, first), open) in &mut self.open {
                         if let Some(&entry) = open.rows.get(&row) {
-                            own.extend(by(open).map(|event| (scope, first, event)));
+                            own.push((scope, first, by(open), open.place));
                             open.changed.push(entry);
                         }
                     }
                 }
             }
         }
-        for (scope, value, event) in own {
+        for (scope, value, by, was) in own {
+            let (Some(by), Some(answer)) = (by, self.answer(scope, value)) else {
+                continue;
+            };
             self.own(scope, value, Place::Files);
-            self.unsure
-                .extend(self.answer(scope, value).map(|it| (it, event)));
+            if was == Place::Cache {
+                let new = || (scope, value, vec![]);
+                self.left_cache.entry(answer.clone()).or_insert_with(new);
+            }
+            if let Some((_, _, all)) = self.left_cache.get_mut(&answer)
+                && !all.contains(&by)
+            {
+                all.push(by);
+            }
+            self.unsure.insert((answer, by.event));
         }
         for (&(scope, _), open) in &mut self.open {
             if !open.changed.is_empty() {
@@ -794,10 +872,20 @@ impl Store {
         for path in std::iter::once(path).chain(older) {
             self.open.retain(|_, open| !open.key.starts_with(&path));
             self.unsure.retain(|it| !it.0.starts_with(&path));
+            self.left_cache.retain(|it, _| !it.starts_with(&path));
             self.changes.retain(|key, _| !key.starts_with(&path));
             remove(&self.saved, &path, &mut self.changes);
             self.forgotten.push(path);
         }
+    }
+
+    /// What another release kept elsewhere or not sealed is written by itself. So it's done whatever happens to the event.
+    fn move_all(&mut self) {
+        let mut changes = Changes::new();
+        for (start, (place, private)) in std::mem::take(&mut self.moved) {
+            self.as_it_is(&start, place, private, &mut changes);
+        }
+        self.saved.move_as_it_is(changes);
     }
 
     /// Everything since the last time is saved together, or nothing but what was forgotten. `shown` gives the [`answer`](Self::answer)s
@@ -818,6 +906,7 @@ impl Store {
         }
         self.touched.clear();
         self.note_unsure(waits);
+        self.move_all();
         let forgotten = std::mem::take(&mut self.forgotten);
         let mut changes = std::mem::take(&mut self.changes);
         if self.saved.over(&changes) > 0 {
@@ -825,13 +914,12 @@ impl Store {
             self.fit(&mut changes, &shown);
         }
         // New files, so that the old value doesn't stay in them.
-        let anew = std::mem::take(&mut self.unsealed) || !forgotten.is_empty();
         let result = if std::mem::take(&mut self.too_deep) {
             Err(saved::Error::TooDeep)
         } else if changes.is_empty() && forgotten.is_empty() {
             Ok(())
         } else {
-            self.saved.write(changes, anew)
+            self.saved.write(changes, !forgotten.is_empty())
         };
         if result.is_err() && !forgotten.is_empty() {
             let mut changes = Changes::new();

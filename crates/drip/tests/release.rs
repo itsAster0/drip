@@ -417,6 +417,44 @@ fn a_permission_is_never_missing_in_silence() {
     assert_eq!(project.look(&mut phone), Ok(Next::Nothing));
 }
 
+/// The phone's storage, which only old versions of Android ask about.
+#[test]
+fn a_permission_ends_with_a_version_of_android() {
+    let project = Project::new("ends");
+    project.release();
+    project.with_camera();
+    project.write("app.drip", SCANNER);
+    let write = "  permission: \"android.permission.WRITE_EXTERNAL_STORAGE\" up_to 28 for Camera.scan\n  min";
+    project.write(
+        "plugins/camera/plugin.drip",
+        &NEEDS_CAMERA.replace("  min", write),
+    );
+    let refused = project.refused();
+    let line = "add this line to AndroidManifest.xml: \
+                <uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"28\" />\n";
+    assert!(refused.contains(line), "{refused}");
+    let upto = |newest: &str| {
+        let all = manifest(&["INTERNET", "CAMERA", "WRITE_EXTERNAL_STORAGE"]);
+        let end = format!("STORAGE\" android:maxSdkVersion=\"{newest}\"");
+        project.write("AndroidManifest.xml", &all.replace("STORAGE\"", &end));
+    };
+    upto("27");
+    assert!(project.refused().contains(line));
+    // The app in the store has it for longer than the plugin needs it, and so an update for that one lacks nothing.
+    upto("30");
+    let text = project.release();
+    assert!(!text.contains("nothing in its scripts uses it"), "{text}");
+    let more = SCANNER.replace("found = Camera", "found = \"\"  found = Camera");
+    project.write("app.drip", &more);
+    let text = project.release();
+    assert!(!text.contains("STORAGE"), "{text}");
+    // It runs on no phone that asks about it.
+    let new = manifest(&["INTERNET", "CAMERA"]).replace("\"26\"", "\"29\"");
+    project.write("AndroidManifest.xml", &new);
+    let text = project.release();
+    assert!(!text.contains("needs the permission"), "{text}");
+}
+
 /// The call itself brings Android's question, so it needs a way to hear a no.
 #[test]
 fn what_the_user_can_refuse_has_to_be_able_to_fail() {

@@ -166,10 +166,18 @@ open class Call<T> internal constructor(
     /** Also the number of the handle, for a call that opens something. */
     val number: Long,
     protected val app: App,
-    protected val effect: String,
+    name: String,
     protected val opens: Boolean,
     protected val kind: Kind<T>,
 ) {
+    protected val effect = name.substringBefore(' ')
+
+    /**
+     * What the file of the script `needs`, such as `a.com` and `*.b.com`, for an effect with a `host`. The engine has checked the address of the call.
+     * A plugin that goes on to another one, because a server sends it there, asks [isOn] first.
+     */
+    val hosts: List<String> = name.split(' ').drop(1)
+
     /** The script goes on. Only the first answer counts, and after a cancel none does. */
     open fun done(value: T) = app.answer(number, opens, together(Slots().also { kind.write(value, it) }.toList()))
 
@@ -198,8 +206,8 @@ open class Call<T> internal constructor(
 }
 
 /** A script that waits for a `T!`. */
-class Tries<T> internal constructor(number: Long, app: App, effect: String, opens: Boolean, kind: Kind<T>) :
-    Call<T>(number, app, effect, opens, kind) {
+class Tries<T> internal constructor(number: Long, app: App, name: String, opens: Boolean, kind: Kind<T>) :
+    Call<T>(number, app, name, opens, kind) {
     /** Whether the value goes into a record, because there would be too many results. */
     private val packed get() = 1 + Kinds.error.size + kind.size > MOST && kind.size > 1
 

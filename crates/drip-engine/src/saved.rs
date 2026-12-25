@@ -314,7 +314,8 @@ impl Saved {
     }
 
     /// How many bytes have to go before these changes fit. What makes it smaller is always fine. For a while an eighth more than the limit
-    /// is fine too, when that much is in the cache: an event doesn't wait until it's removed.
+    /// is fine too, when that much is in the cache: an event doesn't wait until it's removed. What isn't in the cache can never be removed
+    /// for others, so that alone has to be within the limit.
     pub(crate) fn over(&self, changes: &Changes) -> usize {
         let new = changes
             .iter()
@@ -324,8 +325,13 @@ impl Saved {
         if self.size() + new <= self.most {
             return 0;
         }
-        let size = self.values.size_after(changes);
+        let sizes = self.values.size_after(changes);
+        let size: usize = sizes.iter().sum();
         let over = size.saturating_sub(self.most);
+        let stays = size - sizes[Place::Cache as usize];
+        if stays > self.most && stays > self.size() - self.cache_size() {
+            return over;
+        }
         if size <= self.size() || over <= self.cache_size().min(self.most / 8) {
             return 0;
         }
@@ -373,6 +379,21 @@ impl Saved {
             ..Batch::default()
         });
         Ok(())
+    }
+
+    /// Writes values again that are there already, sealed or to another place. No limit is in the way, because they bring nothing new. When
+    /// one gets sealed, new files are written, so that it doesn't stay readable in the old ones.
+    pub(crate) fn move_as_it_is(&mut self, changes: Changes) {
+        let mut all = changes.iter();
+        let forget =
+            all.any(|(key, it)| it.as_ref().is_some_and(|it| it.private) && !self.is_private(key));
+        if !changes.is_empty() {
+            self.give(Batch {
+                changes,
+                forget,
+                ..Batch::default()
+            });
+        }
     }
 
     /// Removes every value in the cache. It frees space first and needs none for that, so it also works when the phone is full.

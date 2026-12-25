@@ -1,0 +1,41 @@
+#!/bin/sh
+# Writes down what a user does in two apps on the emulator, and goes through it here with `drip replay`: each step has to do the same, and the
+# end has to show the same texts. Run tools/apk before. With `check` it only looks again at the recordings that are in out/shots.
+set -eu
+cd "$(dirname "$0")/.."
+adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s emulator-5554"
+drip="${CARGO_TARGET_DIR:-target}/debug/drip"
+if [ "${1:-}" != check ]; then
+  for apk in demo test; do $adb install -r "out/$apk.apk" > /dev/null; done
+  $adb shell cmd package compile -m speed -f drip.demo > /dev/null
+  rm -f out/shots/*.replay out/shots/*.shows
+  for test in 'report: what a user does' 'phone, recorded'; do
+    $adb shell am instrument -w -e only "'$test'" drip.test/.Runner | tee out/tests.txt
+    grep -q '^1 tests, 0 failed' out/tests.txt || grep -q ' 1 tests, 0 failed' out/tests.txt
+  done
+  $adb pull /sdcard/Android/data/drip.demo/files/shots out > /dev/null
+fi
+wrong=0
+for file in out/shots/*.replay; do
+  name=$(basename "$file" .replay)
+  app="out/apps/${name%-*}.drip"
+  "$drip" replay "$file" "$app" > "out/shots/$name.steps"
+  last=$(sed -n 's/^\([0-9][0-9]*\) .*/\1/p' "out/shots/$name.steps" | tail -1)
+  "$drip" replay "$file" "$app" "$last" > "out/shots/$name.end"
+  why=$(grep -h "isn't the same as on the phone\|Another version\|^It ends there" "out/shots/$name.steps" || true)
+  # What the phone doesn't show yet is out of sight, and a list has other rows here, because the letters have another size.
+  while IFS= read -r text; do
+    [ -z "$text" ] || grep -qF "\"$text\"" "out/shots/$name.end" || why="$why
+the phone also shows: $text"
+  done < "out/shots/$name.shows"
+  if grep -n "s3cr3t" "$file"; then why="$why
+something private is in it"; fi
+  if [ "$why" ]; then
+    wrong=1
+    echo "$name: NOT THE SAME"
+    echo "$why"
+  else
+    echo "$name: $last steps, $(wc -c < "$file") bytes, and the same at the end"
+  fi
+done
+exit $wrong
