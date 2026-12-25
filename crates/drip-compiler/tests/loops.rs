@@ -137,7 +137,7 @@ impl Bodies {
                 let of = self.rng.pick(&["<", "<=", ">", "=="]);
                 format!("({} {of} {})", self.num(deep.min(1)), self.num(0))
             }
-            0..=6 => {
+            1..=3 | 5 | 6 => {
                 let of = self.rng.pick(&["<", "<=", ">", ">=", "==", "!="]);
                 format!("({} {of} {})", self.int(deep.min(1)), self.int(0))
             }
@@ -199,7 +199,7 @@ held = ints",
                 let leave = self.rng.pick(&["break", "continue", "continue"]);
                 format!("if {} {{ {leave} }}", self.bool(1))
             }
-            0..=14 => return,
+            9 | 14 => return,
             _ => {
                 let mut line = format!("if {} {{\n", self.bool(2));
                 self.body(deep - 1, &mut line);
