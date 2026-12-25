@@ -576,7 +576,7 @@ impl<I: Interpreter> Live<I> {
                 self.keep(scope, source.loading, &[1]);
             }
             self.sources.place(scope, fetch).expired = false;
-            let event = Event::new(scope, fetch, Vec::new());
+            let event = Event::set_off(scope, fetch, Vec::new());
             self.start(out, Job::Source, false, event);
         } else if wants {
             self.sources.due = self.sources.due.min(again);
@@ -672,7 +672,7 @@ impl<I: Interpreter> Live<I> {
             for scope in hears {
                 // One that still waits takes these changes too.
                 if !(self.queue.iter()).any(|it| (it.scope, it.start) == (scope, start)) {
-                    self.queue.push(Event::new(scope, start, Vec::new()));
+                    self.queue.push(Event::set_off(scope, start, Vec::new()));
                 }
             }
         }

@@ -3,6 +3,7 @@
 //! ```text
 //! android {
 //!   permission: "android.permission.CAMERA" for Camera.photo, Camera.scan
+//!   permission: "android.permission.WRITE_EXTERNAL_STORAGE" up_to 28 for Files.save
 //!   min: 24
 //! }
 //! ```
@@ -18,9 +19,33 @@ pub struct Plugin {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Permission {
     pub name: String,
+    /// The last version of Android on which it's needed. Newer ones do the same without it.
+    pub up_to: Option<u32>,
     /// What asks for it: `Camera.scan`, or `Camera` for all of it.
     pub uses: Vec<String>,
     pub line: usize,
+}
+
+impl Permission {
+    /// As the list of a build and [`crate::Manifest`] have it.
+    pub fn listed(&self) -> String {
+        listed(&self.name, self.up_to)
+    }
+}
+
+const UP_TO: &str = " up_to ";
+
+/// One that ends with a version is another one than that without an end, because an app can't count on it everywhere.
+pub(crate) fn listed(name: &str, up_to: Option<u32>) -> String {
+    up_to.map_or(name.into(), |newest| format!("{name}{UP_TO}{newest}"))
+}
+
+/// The name, and the last version of Android with it.
+pub(crate) fn unlisted(permission: &str) -> (&str, Option<u32>) {
+    match permission.split_once(UP_TO) {
+        Some((name, newest)) => (name, newest.parse().ok()),
+        None => (permission, None),
+    }
 }
 
 /// The permissions that Android asks the user about. It gives all others when the app is installed. One that isn't here fails in the
@@ -74,8 +99,8 @@ pub fn asks_user(permission: &str) -> bool {
     name.is_some_and(|name| ASKED.contains(&name))
 }
 
-const FORM: &str =
-    "it's one of `permission: \"android.permission.CAMERA\" for Camera.scan` and `min: 24`";
+const FORM: &str = "it's one of `permission: \"android.permission.CAMERA\" for Camera.scan`, with `up_to 28` before `for` when newer versions of Android \
+     don't want it, and `min: 24`";
 
 impl Plugin {
     pub fn read(text: &str) -> Result<Self, String> {
@@ -118,7 +143,14 @@ impl Plugin {
 
 fn permission(value: &str, line: usize) -> Option<Permission> {
     let (name, uses) = value.strip_prefix('"')?.split_once('"')?;
-    let uses = uses.trim().strip_prefix("for ")?;
+    let mut uses = uses.trim();
+    let mut up_to = None;
+    if let Some(rest) = uses.strip_prefix("up_to ") {
+        let (newest, rest) = rest.trim().split_once(' ')?;
+        up_to = Some(newest.parse().ok()?);
+        uses = rest.trim();
+    }
+    let uses = uses.strip_prefix("for ")?;
     let uses: Vec<String> = uses.split(',').map(|it| it.trim().to_string()).collect();
     let good = |text: &str| {
         let good = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_');
@@ -127,6 +159,7 @@ fn permission(value: &str, line: usize) -> Option<Permission> {
     let all = good(name) && uses.iter().all(|it| good(it));
     all.then(|| Permission {
         name: name.into(),
+        up_to,
         uses,
         line,
     })
@@ -142,6 +175,7 @@ mod tests {
                     permission: \"x.Y\" for Camera\n  min: 24\n}\n";
         let permission = |name: &str, uses: &[&str], line| Permission {
             name: name.into(),
+            up_to: None,
             uses: uses.iter().map(|it| it.to_string()).collect(),
             line,
         };
@@ -158,6 +192,10 @@ mod tests {
         };
         assert_eq!(Plugin::read(text), Ok(want));
         assert_eq!(Plugin::read(""), Ok(Plugin::default()));
+        let old = Plugin::read("android {\n  permission: \"x.Y\" up_to 28 for Files.save\n}");
+        let old = old.unwrap().permissions.remove(0);
+        assert_eq!((&*old.name, old.up_to), ("x.Y", Some(28)));
+        assert_eq!(old.listed(), "x.Y up_to 28");
     }
 
     #[test]
@@ -169,6 +207,9 @@ mod tests {
             "permission: \"CAMERA\" for",
             "permission: \"CAMERA\" for Camera,",
             "permission: \"a b\" for Camera",
+            "permission: \"CAMERA\" up_to for Camera",
+            "permission: \"CAMERA\" up_to new for Camera",
+            "permission: \"CAMERA\" up_to 28",
             "permissions: \"CAMERA\" for Camera",
             "min: old",
             "min 24",

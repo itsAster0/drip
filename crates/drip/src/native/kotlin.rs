@@ -408,7 +408,7 @@ pub fn plugins(typed: &App, native: &Native, code: &Code, mark: &str) -> String 
     if !words.is_empty() {
         out += &format!("\n    override fun words(words: List<Word>) {{\n{words}    }}\n");
     }
-    out += "\n    override fun asked(call: Long, effect: String, inputs: Slots): Boolean {\n        when (effect) {\n";
+    out += "\n    override fun asked(call: Long, effect: String, inputs: Slots): Boolean {\n        when (effect.substringBefore(' ')) {\n";
     for (at, effect) in native.effects.iter().enumerate() {
         for call in &effect.calls {
             let path = format!("{}.{}", typed.path(effect.id), call.name);
