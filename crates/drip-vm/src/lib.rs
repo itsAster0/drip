@@ -1,5 +1,7 @@
 //! Runs checked Drip instructions, and keeps the memory they use.
 
+#![cfg_attr(not(test), deny(clippy::cast_possible_truncation))]
+
 mod arena;
 #[cfg(test)]
 mod dangers;
@@ -25,14 +27,21 @@ mod world;
 pub use arena::Arena;
 
 use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, More, Rest, Row};
-use drip_code::{Bug, Checked};
+use drip_code::{Bug, Checked, fits};
 use heap::{Heap, Kind};
 use std::iter;
 use std::ops::Deref;
 use std::sync::Arc;
 
-// Item numbers and places in memory are used as `usize` without a check that they fit.
-const _: () = assert!(size_of::<usize>() == 8);
+// Every place in a table fits in 32 bits.
+const _: () = assert!(size_of::<usize>() >= 4);
+
+/// Where a text, a list, a map or a row is in its table. `check` and `Heap::has` make sure that it's one of these. A number that a script worked out
+/// can be anything, so that one goes through `usize::try_from`.
+#[inline(always)]
+fn place(handle: u64) -> usize {
+    fits!(handle, usize)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Limits {

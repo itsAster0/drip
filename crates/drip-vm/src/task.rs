@@ -7,6 +7,7 @@ use crate::value::Records;
 use crate::world::{Key, Scope, Spot, StateAt, Version, frames, way_back};
 use crate::{Failure, Slot, Vm};
 use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Kept, Rest, Row as Place, Value};
+use drip_code::fits;
 use drip_code::views::Held;
 use drip_code::{Bug, Checked, Ins, Op, Type};
 
@@ -361,7 +362,7 @@ impl Vm {
                 scope,
             },
             Op::Together => Rest::Together {
-                parts: of.module.groups[k].len() as u32,
+                parts: fits!(of.module.groups[k].len(), u32),
             },
             op => {
                 let (parent, kind, key) = (scope, of.scopes[k].into(), 0);
@@ -377,7 +378,7 @@ impl Vm {
             let from = usize::from(inside);
             let parts = (row.takes[from..].iter()).zip(&task.stack[row.inputs + from..]);
             let parts = parts.map(|(&ty, &value)| self.slot_of(ty, value)).collect();
-            let key = self.key(kind as u16, parts);
+            let key = self.key(fits!(kind, u16), parts);
             if ins.op == Op::Forget {
                 task.at += 1;
                 return Ok(Rest::Forget { parent, kind, key });
@@ -629,7 +630,7 @@ impl Interpreter for Vm {
             assert!(good, "an unknown key");
         }
         let new = Scope {
-            kind: kind as u16,
+            kind: fits!(kind, u16),
             open: true,
             parent,
             key,
@@ -726,7 +727,7 @@ impl Interpreter for Vm {
     }
 
     fn row_values(&self, row: Place) -> Option<Vec<Value>> {
-        self.look(self.heap.fields(row.record as u16, row.row as usize))
+        self.look(self.heap.fields(fits!(row.record, u16), row.row as usize))
     }
 
     fn record(&self, column: u32) -> u32 {
@@ -975,7 +976,7 @@ impl Interpreter for Vm {
 
 impl Vm {
     /// How many bytes [`Interpreter::asked`] would take.
-    pub(crate) fn asked_size(&self, task: u64) -> usize {
+    pub(crate) fn asked_size(&self, task: u64) -> u64 {
         let task = self.world.task(task);
         let row = self.row(task);
         let inputs = row.takes.iter().zip(&task.stack[row.inputs..]);

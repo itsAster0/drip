@@ -2,14 +2,14 @@
 # Builds the library, the renderer, the demo, its apps in Drip and the tests into out/. Needs the Android SDK and NDK, a JDK, kotlinc and Rust.
 #   tools/apk            out/demo.apk and out/test.apk, to work with
 #   tools/apk release    out/release.apk, as small as it gets, and out/phone.apk with only the library for ARM
-#   `--target android-x86` at the end builds the library only for that target, and then there is no out/phone.apk
+#   `--target android-arm32` at the end builds the library only for that target, and then there is no out/phone.apk. `--target all` is for all three
 set -eu
 cd "$(dirname "$0")/.."
 kind=debug
 if [ "${1:-}" = release ]; then kind=release; shift; fi
 case "$#:${1:-}" in
   0:) target= ;;
-  2:--target) target=$2 ;;
+  2:--target) target=$2; [ "$target" != all ] || target="android-arm64 android-x86 android-arm32" ;;
   *) echo "tools/apk [release] [--target <name>]"; exit 1 ;;
 esac
 sdk=${ANDROID_HOME:-$HOME/android}

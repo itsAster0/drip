@@ -2,6 +2,7 @@
 //! usual one stays as it is. What is measured belongs to the thread, because a run and its heap never leave theirs.
 
 use crate::{Place, Vm};
+use drip_code::fits;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -30,7 +31,7 @@ struct Profile {
 pub struct Total {
     pub time: Duration,
     /// Bytes for texts, lists, maps and records, also those that were free again soon.
-    pub made: usize,
+    pub made: u64,
 }
 
 /// What one instruction took.
@@ -89,7 +90,7 @@ pub(crate) fn leave() {
 }
 
 pub(crate) fn made(bytes: usize) {
-    PROFILE.with_borrow_mut(|it| it.total.made += bytes);
+    PROFILE.with_borrow_mut(|it| it.total.made += bytes as u64);
 }
 
 /// After so many times an instruction's own time says something.
@@ -100,7 +101,7 @@ impl Profile {
     /// taking them off would leave nothing of the lines that run most.
     fn cost(&self) -> Duration {
         let often = self.lines.iter().filter(|it| it.times >= OFTEN);
-        let each = often.map(|it| it.time / it.times as u32);
+        let each = often.map(|it| it.time / fits!(it.times, u32));
         each.fold(self.cost, Duration::min)
     }
 
@@ -135,7 +136,7 @@ impl Vm {
             let ran = ran.filter(|(at, line)| line.times > 0 && *at < version.code.len());
             ran.map(|(at, line)| Spent {
                 place: version.place(at),
-                time: line.time.saturating_sub(cost * line.times as u32),
+                time: line.time.saturating_sub(cost * fits!(line.times, u32)),
                 times: line.times,
             })
             .collect()

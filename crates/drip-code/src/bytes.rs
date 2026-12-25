@@ -294,7 +294,7 @@ fn text(out: &mut Vec<u8>, text: &str) {
 }
 
 fn list<T>(out: &mut Vec<u8>, items: &[T], mut item: impl FnMut(&mut Vec<u8>, &T)) {
-    out.extend((items.len() as u32).to_le_bytes());
+    out.extend(fits!(items.len(), u32).to_le_bytes());
     for one in items {
         item(out, one);
     }

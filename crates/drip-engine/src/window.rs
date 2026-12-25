@@ -134,7 +134,7 @@ pub struct Cost {
     /// Where everything goes, and what the renderer is told.
     pub layout: Duration,
     /// Bytes for the values of the script.
-    pub made: usize,
+    pub made: u64,
     /// The views that were drawn, and why.
     pub drawn: Vec<(String, String)>,
     /// The sources that were fetched, and why.

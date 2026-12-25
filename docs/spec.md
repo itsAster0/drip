@@ -989,9 +989,11 @@ A target is a kind of phone that an app is built for:
 |---|---|
 | `android-arm64` | Nearly every phone |
 | `android-x86` | Emulators and Chromebooks, with 64 bits |
-| `android-arm32`, `ios` | Known names that can't be built yet |
+| `android-arm32` | Old and cheap phones, only when the app lists it |
+| `ios` | A known name that can't be built yet |
 
-- **`targets android-arm64, android-x86` in `app.drip`** lists them. Without that line, an app is built for all that can be built.
+- **`targets android-arm64, android-x86` in `app.drip`** lists them. Without that line, an app is built for these two. `android-arm32` makes a
+  download larger that has all libraries in it, or needs an APK of its own, so an app asks for it.
 - `drip build app.drip out/app` checks `has` and `needs` for each of them, and `--target android-arm64` only for this one.
 - **A plugin runs on all targets**, or says on which: `targets: android-arm64` in the block `android` of its `plugin.drip`. On the others `has` is false for its effects and
   its native views. Who uses them there without asking `has` first gets an error with the name of the target.

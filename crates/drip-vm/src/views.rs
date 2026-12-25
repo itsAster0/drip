@@ -2,9 +2,11 @@
 
 use crate::Vm;
 use crate::heap::{Heap, SOME_ZERO, func_parts};
+use crate::place;
 use crate::value::Records;
 use crate::world::{Spot, World, frames};
 use drip_code::border::{APP, Cell, Engine, Value};
+use drip_code::fits;
 use drip_code::views::{Draws, Held, Told};
 use drip_code::{Bug, Type};
 
@@ -114,7 +116,7 @@ impl Draws for Vm {
         let Type::List(ty) = self.heap.types[usize::from(list.ty)] else {
             return;
         };
-        for &value in &self.heap.lists[list.value as usize].items {
+        for &value in &self.heap.lists[place(list.value)].items {
             each(Held { ty, value }, self.found_by(ty, value, 0));
         }
     }
@@ -137,27 +139,27 @@ const MOST_ITEMS: usize = 64;
 impl Vm {
     /// The cells of all records in a value that went through `measure`.
     fn each_field(&self, ty: u16, value: u64, each: &mut dyn FnMut(Cell)) {
-        let (heap, at) = (&self.heap, value as usize);
+        let (heap, at) = (&self.heap, || place(value));
         match heap.types[usize::from(ty)] {
             Type::Opt(_) if value == 0 => {}
             Type::Opt(inner) => {
                 self.each_field(inner, if value == SOME_ZERO { 0 } else { value }, each);
             }
             Type::List(item) if self.has_fields(item) => {
-                let items = heap.lists[at].items.iter();
+                let items = heap.lists[at()].items.iter();
                 items.for_each(|&it| self.each_field(item, it, each));
             }
             // No key is a record.
             Type::Map(_, item) if self.has_fields(item) => {
-                let items = heap.maps[at].values.iter();
+                let items = heap.maps[at()].values.iter();
                 items.for_each(|&it| self.each_field(item, it, each));
             }
             Type::Record(record) if value != 0 => {
-                let first = heap.tables[usize::from(record)].first as u32;
-                for (column, (field, ty)) in (first..).zip(heap.fields(record, at)) {
+                let first = fits!(heap.tables[usize::from(record)].first, u32);
+                for (column, (field, ty)) in (first..).zip(heap.fields(record, at())) {
                     each(Cell::Field {
                         column,
-                        row: value as u32,
+                        row: fits!(value, u32),
                     });
                     self.each_field(ty, field, each);
                 }
@@ -189,7 +191,7 @@ impl Vm {
                 self.same_parts(inner, of(one), of(other), depth)
             }
             Type::List(item) => {
-                let items = |list: u64| &self.heap.lists[list as usize].items;
+                let items = |list: u64| &self.heap.lists[place(list)].items;
                 let (one, other) = (items(one), items(other));
                 let mut both = one.iter().zip(other);
                 one.len() == other.len()
@@ -213,7 +215,7 @@ impl Vm {
     }
 
     fn same_rows(&self, record: u16, rows: [u64; 2], depth: usize) -> bool {
-        let [one, other] = rows.map(|row| self.heap.fields(record, row as usize));
+        let [one, other] = rows.map(|row| self.heap.fields(record, place(row)));
         let mut both = one.zip(other);
         both.all(|((a, ty), (b, _))| self.same_parts(ty, a, b, depth + 1))
     }
@@ -253,7 +255,7 @@ impl Vm {
         match self.heap.types[usize::from(ty)] {
             Type::Text => mix(START, self.heap.str(value).as_bytes()),
             Type::Record(record) if value != 0 && self.is_hidden(record) => {
-                self.found_by_fields(START, record, value as usize, depth, mix)
+                self.found_by_fields(START, record, place(value), depth, mix)
             }
             Type::Func(_) => match (func_parts(value), self.heap.taken(value)) {
                 (Some((case, _)), Some((record, row))) => {

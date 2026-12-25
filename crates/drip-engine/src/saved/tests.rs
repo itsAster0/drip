@@ -869,3 +869,40 @@ fn hostile_format_lying_lengths_and_cuts() {
         }
     }
 }
+
+/// Saved files move in backups between 32-bit and 64-bit phones, so both must write and read the exact same bytes.
+#[test]
+fn saved_file_bytes_are_word_size_independent() {
+    let mut changes = kept("k", "val");
+    changes.insert(
+        b"big"[..].into(),
+        Some(Value {
+            bytes: i64::MAX.to_le_bytes().as_slice().into(),
+            place: Place::Files,
+            private: false,
+        }),
+    );
+    let disk = Pretend::new(0);
+    let mut saved = Saved::open_on(disk.places(), ToyVault::default()).unwrap();
+    saved.write(changes, false).unwrap();
+    saved.flush().unwrap();
+    drop(saved);
+
+    let written = disk.world().bytes("files/saved").clone();
+
+    // Fixed wire bytes: header (16 B) + record header (12 B) + two empty links (32 B) + sorted changes ("big", "k").
+    const EXPECTED: [u8; 93] = [
+        b'S', b'A', b'V', b'E', 1, 0, 0, 0, 116, 249, 188, 68, 7, 220, 131, 225, 65, 0, 0, 0, 43,
+        10, 254, 199, 33, 219, 14, 222, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 0, 0, 0, 8, 0, 0, 0, b'b', b'i', b'g', 255, 255,
+        255, 255, 255, 255, 255, 127, 1, 1, 0, 0, 0, 3, 0, 0, 0, b'k', b'v', b'a', b'l',
+    ];
+    assert_eq!(written.as_slice(), &EXPECTED);
+
+    // Reading the exact fixed bytes back works identically on 32-bit and 64-bit.
+    let disk2 = Pretend::new(0);
+    disk2.world().put("files/saved", &EXPECTED);
+    let reopened = Saved::open_on(disk2.places(), ToyVault::default()).unwrap();
+    assert_eq!(reopened.get(b"k"), Some(&b"val"[..]));
+    assert_eq!(reopened.get(b"big"), Some(&i64::MAX.to_le_bytes()[..]));
+}

@@ -137,6 +137,20 @@
 //! An `Ask` of an effect that [tells](Effect::tells) goes on right away, and its inputs stay in the interpreter.
 //! See [`views::Hears::tells`].
 
+#![cfg_attr(not(test), deny(clippy::cast_possible_truncation))]
+
+/// `$value as $to` for a number that is known to fit. Builds with `debug_assertions`, such as the tests, look whether it does.
+#[macro_export]
+macro_rules! fits {
+    ($value:expr, $to:ty) => {{
+        let value = $value;
+        debug_assert!(<$to>::try_from(value).is_ok(), "{value} is cut");
+        #[allow(clippy::cast_possible_truncation)]
+        let value = value as $to;
+        value
+    }};
+}
+
 pub mod border;
 mod bytes;
 mod check;

@@ -267,7 +267,7 @@ impl<'a> Flow<'a> {
                 if op != Op::GetS {
                     read_row(regs, a.into(), values)?;
                 } else {
-                    for i in 0..values as u8 {
+                    for i in 0..fits!(values, u8) {
                         self.set(regs, a + i, State::Owned)?;
                     }
                 }
@@ -298,7 +298,7 @@ impl<'a> Flow<'a> {
                 self.after_row(regs, a, row.results.len())?;
             }
             Op::Ret => {
-                for i in 0..self.f.results.len() as u8 {
+                for i in 0..fits!(self.f.results.len(), u8) {
                     own(regs, a + i)?;
                 }
             }
