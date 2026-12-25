@@ -23,9 +23,11 @@ worker fn spin(n: int) -> int {
 
 worker fn boom(all: [int]) -> int { all[9] }
 
-worker fn forever() -> int! {
-  while true { }
-  return 1
+// One worker after the other, because a single one would come to its limit of steps.
+fn forever() -> int! {
+  var n = 0
+  while true { n = spin(n) }
+  return n
 }
 
 screen Home() {
