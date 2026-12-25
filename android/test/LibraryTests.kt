@@ -3,28 +3,42 @@ package drip.test
 import android.app.LocaleManager
 import android.os.Build
 import android.os.SystemClock
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import drip.demo.DemoActivity
+import drip.engine.AppEngine
 import drip.engine.Engine
 import drip.engine.Languages
+import drip.engine.Permissions
 import drip.engine.Phone
 import drip.engine.Vault
 import drip.renderer.BadBytes
 import drip.renderer.BoxPart
 import drip.renderer.Colours
+import drip.renderer.Renderer
+import drip.renderer.Screen
 import drip.renderer.ScrollPart
 import drip.renderer.TextPart
 import drip.renderer.Texts
 import drip.renderer.Tree
 import java.io.File
+import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 
 internal fun View.parts(): List<View> =
     listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).parts() } else emptyList()
@@ -513,6 +527,22 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         val other = Vault(file)
         same(gone, bytes(other.open(two.duplicate()))?.toList())
         same("new", value(other.open(other.seal(direct(*"new".encodeToByteArray()))!!)))
+    },
+
+    "library: a permission's name is never the name of a file" to {
+        val folder = activity.noBackupFilesDir
+        val file = File(folder, "not-a-permission").apply { writeText("of the app") }
+        File(folder, "refused").mkdirs()
+        val answers = LinkedBlockingQueue<List<Any?>>()
+        val permissions = Permissions(drip.plugin.App(activity.applicationContext)) { _, result -> answers += result }
+        for (effect in listOf("Permission.state", "Permission.ask")) {
+            check(permissions.asked(1, effect, listOf("../not-a-permission"))) { "not asked" }
+            // Android knows no such permission, so there is nothing to ask for.
+            same(if (effect == "Permission.ask") listOf(true) else listOf(0L), answers.poll(5, TimeUnit.SECONDS))
+            check(file.exists()) { "$effect deleted a file of the app" }
+        }
+        permissions.ended()
+        file.delete()
     },
 
     "library: the renderer refuses what the one for tests in Rust refuses" to {
