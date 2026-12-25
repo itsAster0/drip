@@ -142,10 +142,101 @@ screen Marks() {
       if problem != "" { text(problem, .bad) }
       UpdateBanner()
       Sheet()
-      button("Check for updates") {
-        if let .Nothing = Updates.check() { toast("Up to date") }
+      row(gap: 8) {
+        button("Charts") { go(Charts()) }
+        button("Check for updates") {
+          if let .Nothing = Updates.check() { toast("Up to date") }
+        }
       }
       page(marks) { all => list(all, gap: 12) { mark => MarkRow(mark) } }
+    }
+  }
+}
+
+/// A line chart, a progress ring and a curved path, drawn with `canvas`.
+screen Charts() {
+  column(pad: 16, gap: 12, height: .fill) {
+    top_bar("Charts") { button("Rows") { go(ChartList()) } }
+    text("Marks over the term", .title)
+    canvas("Marks chart", width: .fill, height: 140) { w, h =>
+      let pts = [0.25, 0.45, 0.35, 0.72, 0.65, 0.9]
+      let pad = 16.0
+      let dx = (w - pad * 2) / (pts.len - 1)
+      var steps: [PathStep] = []
+      var figures: [Figure] = [
+        rect(0, 0, w, h, corners: 12, fill: .card, line: .line, stroke: 1)
+        line(pad, h / 2, w - pad, h / 2, .line, stroke: 1)
+      ]
+      for i in 0..pts.len {
+        let x = pad + i * dx
+        let y = h - pad - pts[i] * (h - pad * 2)
+        steps.push(if i == 0 { .Move(x, y) } else { .Line(x, y) })
+        figures.push(circle(x, y, 5, fill: .accent))
+      }
+      figures.push(path(steps, line: .accent, stroke: 4, round: true))
+      return figures
+    }
+    row(gap: 16) {
+      canvas("75% done", width: 120, height: 120) { w, h =>
+        let r = min(w, h) / 2 - 12
+        return [
+          circle(w / 2, h / 2, r, line: .line, stroke: 12)
+          arc(w / 2, h / 2, r, from: -90, by: 270, line: .accent, stroke: 12, round: true)
+        ]
+      }
+      column(gap: 6) {
+        text("Term progress", .title)
+        text("75% of classes done")
+      }
+    }
+    text("Trend", .title)
+    canvas("Wave path", width: .fill, height: 100) { w, h =>
+      [
+        rect(0, 0, w, h, corners: 12, fill: .card, line: .line, stroke: 1)
+        path(
+          [
+            .Move(16, h - 16),
+            .Curve(w * 0.3, 12, w * 0.6, h - 12, w - 16, 20),
+            .Line(w - 16, h - 16),
+            .Close,
+          ],
+          fill: .accent,
+          line: .ink,
+          stroke: 3,
+          round: true,
+        )
+      ]
+    }
+    // Empty `about`: decorative divider, skipped by screen readers.
+    canvas(width: .fill, height: 16) { w, h => [line(0, h / 2, w, h / 2, .line, stroke: 2)] }
+  }
+}
+
+type ChartRow { key id: int, peak: num }
+
+fn make_chart_rows() -> [ChartRow] {
+  var out: [ChartRow] = []
+  for i in 0..30 { out.push(ChartRow { id: i, peak: 0.25 + (i % 5) * 0.15 }) }
+  return out
+}
+
+state chart_rows = make_chart_rows()
+
+screen ChartList() {
+  column(pad: 16, gap: 8, height: .fill) {
+    top_bar("Chart rows") { }
+    list(chart_rows, gap: 8, height: .fill) { item =>
+      column(gap: 4) {
+        text("Chart row {item.id}")
+        canvas("Row {item.id} chart", width: .fill, height: 52) { w, h =>
+          let mid = h * (1.0 - item.peak)
+          return [
+            rect(0, 0, w, h, corners: 8, fill: .card, line: .line, stroke: 1)
+            path([.Move(12, h - 10), .Line(w / 2, mid), .Line(w - 12, 14)], line: .accent, stroke: 4, round: true)
+            circle(w / 2, mid, 5, fill: .accent)
+          ]
+        }
+      }
     }
   }
 }

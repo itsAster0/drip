@@ -8,6 +8,8 @@ cargo install --path crates/drip
 drip lsp < /dev/null    # ends at once, and says nothing
 ```
 
+`mise run build` makes the command too, but only for a shell in this folder. An editor then needs its full path, `~/drip/target/release/drip`.
+
 Below, `~/drip` is the folder of this repository.
 
 ## VS Code

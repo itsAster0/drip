@@ -1634,6 +1634,82 @@ fn the_finished_app_can_do_what_its_list_says() {
 }
 
 #[test]
+fn saved_in_generic_view_is_checked_by_release() {
+    let project = Project::new("generic-view-saved");
+    let v1 = r#"
+type Stop { key id: text, name: text }
+view Pick<T: Save>(key name: text, all: [T]) {
+  saved chosen: T? = nil
+  text("{name}")
+}
+view Row<T>(item: T) {
+  saved open = false
+  text("{open}")
+}
+screen Home() {
+  Pick("a", [1, 2])
+  Pick("b", ["x", "y"])
+  Row(Stop { id: "s1", name: "One" })
+}
+fn main() { go(Home()) }
+"#;
+    project.write("app.drip", v1);
+    project.release();
+
+    // Adding a field with a default to `Stop` keeps `Row<app.Stop>.open`.
+    let v2 = v1.replace(
+        "type Stop { key id: text, name: text }",
+        "type Stop { key id: text, name: text, note: text = \"\" }",
+    );
+    project.write("app.drip", &v2);
+    let ok = project.release();
+    assert!(ok.contains("Over the air"), "{ok}");
+
+    // Dropping `Pick<int>` stops the release and names its exact key.
+    let dropped = v2.replace("  Pick(\"a\", [1, 2])\n", "");
+    project.write("app.drip", &dropped);
+    let (ok, text) = project.tried();
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("app.Pick.chosen in app.Pick<int> saved(text)"),
+        "{text}"
+    );
+
+    // Renaming `chosen` with `was chosen` passes for both `Pick<int>` and `Pick<text>`.
+    let renamed = v2.replace(
+        "saved chosen: T? = nil",
+        "saved picked: T? = nil was chosen",
+    );
+    project.write("app.drip", &renamed);
+    let (ok, text) = project.tried();
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("app.Pick.chosen in app.Pick<int> saved(text)")
+            && text.contains("app.Pick.chosen in app.Pick<text> saved(text)"),
+        "{text}"
+    );
+
+    // Renaming `Stop` to `Station` without `was` stops the release; with `type Station was Stop` it passes.
+    let no_was = v2.replace("Stop", "Station");
+    project.write("app.drip", &no_was);
+    let (ok, text) = project.tried();
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("app.Row.open in app.Row<app.Stop> saved(text)"),
+        "{text}"
+    );
+
+    let with_was = no_was.replace("type Station {", "type Station was Stop {");
+    project.write("app.drip", &with_was);
+    let (ok, text) = project.tried();
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("app.Row.open in app.Row<app.Stop> saved(text)"),
+        "{text}"
+    );
+}
+
+#[test]
 fn weight_and_notes_through_cli_and_phone() {
     let project = Project::new("weights");
     let app = |label: &str| {

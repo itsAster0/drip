@@ -89,7 +89,7 @@ the engine takes what is there under the old one and writes it under the new one
   file it's `was app.weekly`. With a source go the time when its answer came and what the user set in it.
 - **A value under the new name wins.** Of `was b, a`, the first one that the phone has counts, so the last name comes first.
 - The type fits by the same rules as in an update, but what a type of the app is called doesn't count there. So `type Profile` can become
-  `type Person` in the same release. One that doesn't fit stays where it is, and the new name begins with its first value.
+  `type Person` in the same release. When that type fills in a generic view with `saved`, `type Task was Todo { .. }` keeps its saved values under the new name too. One that doesn't fit stays where it is, and the new name begins with its first value.
 - When nobody ever set the old one, nothing is written. So a release can still change what a value begins with.
 - One in a scope is written when that scope opens, also long after. `Account.forget` removes what is there under the old names too.
 - What is private is sealed under the new name too. If it wasn't private under the old one, that one is sealed as well.

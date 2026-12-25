@@ -284,6 +284,20 @@ impl<'a> Checker<'a> {
                     let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
                     self.within(id, |c| c.can_be_saved_there(id, &name, &ty, span));
                 }
+                if saved.is_some()
+                    && let Some(tree) = &it.restart
+                    && let DeclKind::State {
+                        restart: Some(body),
+                        ..
+                    } = &self.decls[id].kind
+                    && let Some(value) = &body.block.value
+                {
+                    let r_ty = value.ty.clone();
+                    let span = tree.span;
+                    self.within(id, |c| {
+                        c.can_be_saved_for(&name, &r_ty, span);
+                    });
+                }
             }
             Node::Source(it) => self.source_body(id, it, &name),
             Node::Scope(it) => {
@@ -472,7 +486,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn can_be_saved(&mut self, name: &str, ty: &Type, span: Span) {
+    pub(super) fn can_be_saved(&mut self, name: &str, ty: &Type, span: Span) {
         if let Some(part) = self.unsaved_part(ty) {
             self.error(
                 "E074",
@@ -481,6 +495,54 @@ impl<'a> Checker<'a> {
                 "functions and what the engine owns can't be saved. Use `state`, or leave that part out",
             );
         }
+    }
+
+    /// What follows `for` on a `saved` has to be saved and compared by value across restarts. A record with a `key` counts by its `key`.
+    pub(super) fn can_be_saved_for(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        span: Span,
+    ) -> (Type, Option<usize>) {
+        let (inner, is_private) = match ty {
+            Type::Private(of) => (&**of, true),
+            _ => (ty, false),
+        };
+        if let Some((field, key_ty)) = self.key_of(inner) {
+            let key_ty = if is_private {
+                Type::Private(key_ty.into())
+            } else {
+                key_ty
+            };
+            return (key_ty, Some(field));
+        }
+        self.can_be_saved(name, ty, span);
+        if !self.has_ability(ty, Ability::Equal) {
+            let shown = self.show(ty);
+            self.error(
+                "E019",
+                span,
+                format!("`{name}` can't use `{shown}` after `for`, because it can't be compared with `==`"),
+                "use a value that can be compared, or leave out the `for`",
+            );
+        }
+        let record = self.part_where(ty, &|part| match part {
+            Type::Named(id, _)
+                if matches!(self.nodes[*id], Node::Record(_)) && !self.is_handle(*id) =>
+            {
+                Some((self.show(part), ""))
+            }
+            _ => None,
+        });
+        if let Some(part) = record {
+            self.error(
+                "E073",
+                span,
+                format!("`{name}` can't use {part} after `for`, because records are compared by identity, which changes after a restart"),
+                "write `key` before a field of its type, or use one of its fields after `for`",
+            );
+        }
+        (ty.clone(), None)
     }
 
     fn function_decl(
@@ -1254,6 +1316,7 @@ impl<'a> Checker<'a> {
                         ty,
                         place,
                         was: was.collect(),
+                        restart: restart.as_ref().map(|expr| (expr.ty.clone(), expr.span)),
                     };
                     self.local_saved.insert((owner, local), saved);
                 }
