@@ -268,8 +268,8 @@ impl Inner {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The next call, or nothing when the thread has to end.
-    fn next(&self) -> Option<(Call, Room)> {
+    /// The next call, or nothing when the thread has to end. One that counts as gone holds no memory any more.
+    fn next(&self, ready: &mut Option<Ready>) -> Option<(Call, Room)> {
         let mut state = self.lock();
         let mut late = false;
         loop {
@@ -278,6 +278,13 @@ impl Inner {
                 return Some(next);
             }
             if state.closed || late {
+                if ready.is_some() {
+                    // That takes a while, so without the lock. A call may come meanwhile.
+                    drop(state);
+                    *ready = None;
+                    state = self.lock();
+                    continue;
+                }
                 state.threads -= 1;
                 return None;
             }
@@ -307,7 +314,7 @@ fn begin(own: Arc<Inner>) -> io::Result<()> {
 fn work(inner: &Inner) {
     (inner.config.begins)();
     let mut ready: Option<Ready> = None;
-    while let Some((call, room)) = inner.next() {
+    while let Some((call, room)) = inner.next(&mut ready) {
         let number = call.call;
         // The old one goes before the new one comes.
         ready = ready.filter(|it| it.version == call.version);
