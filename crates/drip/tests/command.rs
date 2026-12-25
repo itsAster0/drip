@@ -2202,7 +2202,8 @@ test \"runs\" {
 }
 ";
     let b = "\
-pub screen OnlyFromTest() { canvas() }
+fn load() -> int! { 1 }
+pub screen OnlyFromTest() { source n: int = load() }
 ";
     let (_, code, text) = drip(
         "cannot-both",
@@ -2211,7 +2212,7 @@ pub screen OnlyFromTest() { canvas() }
     );
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("`Clock.move` works only in a test"), "{text}");
-    assert!(text.contains("`canvas` can't run yet"), "{text}");
+    assert!(text.contains("Sources in a view can't run yet"), "{text}");
 }
 
 #[test]
@@ -2229,7 +2230,7 @@ fn batched_multi_file_tests_find_failures_in_later_batches() {
     ));
     files.push((
         "f11.drip".into(),
-        "screen S() { canvas() }\ntest \"not yet in batch 2\" { open(S()) }\n".into(),
+        "fn load() -> int! { 1 }\nscreen S() { source n: int = load() }\ntest \"not yet in batch 2\" { open(S()) }\n".into(),
     ));
     let refs: Vec<(&str, &str)> = files
         .iter()
