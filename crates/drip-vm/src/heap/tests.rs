@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn a_table_gives_back_only_what_was_counted() {
     for event in [0, 512, 2048, 8191, 8192, 100_000] {
-        let mut heap = Heap::new(1 << 20, event);
+        let mut heap = Heap::new(1 << 20, event, None);
         let fixed = heap.bytes();
         assert_eq!(heap.budget.held, 0);
         let many = heap.marks.maps.first + 100;

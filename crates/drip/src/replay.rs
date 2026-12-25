@@ -13,6 +13,7 @@ use drip_android::engine::Phone;
 use drip_android::replay::values::Kinds;
 use drip_android::replay::{EVENTS, Recorder, Replays};
 use drip_android::values::{Job, News, Say};
+use drip_code::Bug;
 use drip_code::border::Value;
 use drip_compiler::{Built, quoted};
 use drip_engine::layout::{Id, Measure, WINDOW};
@@ -21,6 +22,7 @@ use drip_engine::release::sha256;
 use drip_engine::saved::{Pretend, Reads, Saved, ToyVault};
 use drip_engine::values::put_all;
 use drip_engine::window::{Letters, Seen, Window};
+use drip_vm::{Failure, Place};
 use read::{Recording, count, read, saved, typed, values};
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -405,23 +407,17 @@ impl<'a> Run<'a> {
                 (News::Job(job), says)
             }
             "worked" => {
-                let mut parts = rest.split(' ');
-                let effect = parts.next().unwrap_or("");
-                let nth = parts.next().and_then(|it| it.parse::<usize>().ok());
-                let says = format!("{} finishes", short(effect));
-                let call = nth.and_then(|nth| self.app.call_of(effect, nth));
-                return match call {
-                    Some(call) if self.app.replay_worker(call, &mut self.screen) => {
-                        (What::Quiet, says, None)
-                    }
-                    _ => (
-                        What::Other,
-                        says,
-                        Some(there(format!(
-                            "the app doesn't wait for `{}` here",
-                            short(effect)
-                        ))),
-                    ),
+                let (effect, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+                let (nth, bug) = rest.split_once(' ').unwrap_or((rest, ""));
+                let says = format!("{} is done", short(effect));
+                let call = nth.parse().ok();
+                let call = call.and_then(|nth| self.app.call_of(effect, nth));
+                let bug = beside(bug, self.is_same);
+                let went = call.is_some_and(|it| self.app.work_now(it, bug, &mut self.screen));
+                let why = || format!("the app doesn't wait for `{}` here", short(effect));
+                return match went {
+                    true => (What::Quiet, says, None),
+                    false => (What::Other, says, Some(there(why()))),
                 };
             }
             "answer" | "happened" | "wakes" => {
@@ -809,6 +805,26 @@ fn said(name: &str) -> &str {
         "offer" => "another action of",
         name => name,
     }
+}
+
+/// The bug of a worker that came from what else ran on the phone, such as `Memory 12:34`. In another version of the app its places are others.
+fn beside(said: &str, is_same: bool) -> Option<Failure> {
+    let mut parts = said.split(' ');
+    let bug = match parts.next()? {
+        "Memory" => Bug::Memory,
+        "Time" => Bug::Time,
+        _ => return None,
+    };
+    let place = |it: &str| {
+        let (func, at) = it.split_once(':')?;
+        let (func, at) = (func.parse().ok()?, at.parse().ok()?);
+        Some(Place { func, at })
+    };
+    let places = parts.filter(|_| is_same).filter_map(place);
+    Some(Failure {
+        bug,
+        places: places.collect(),
+    })
 }
 
 /// An effect without its file, as a script writes it: `Http.get`.

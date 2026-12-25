@@ -1,6 +1,6 @@
 //! `drip replay`: an app runs with the engine of a phone, which writes down what happens, and then the command goes through that file.
 
-use drip_android::app::{App, Now, load};
+use drip_android::app::{App, LIMITS, Now, load};
 use drip_android::engine::Phone;
 use drip_android::replay::{Recorder, Replays};
 use drip_android::values::{News, Say};
@@ -9,9 +9,12 @@ use drip_engine::layout::Measure;
 use drip_engine::release::sha256;
 use drip_engine::saved::{Pretend, Saved, ToyVault};
 use drip_engine::window::{Letters, Window};
+use drip_vm::workers::{Config, Done, Workers};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 const APP: &str = r#"use campus
@@ -186,6 +189,14 @@ impl Runs {
             self.deliver(&events.expect(by));
             self.wait(90);
         }
+    }
+
+    /// The next worker is done.
+    fn works(&mut self, hears: &Receiver<Done>) {
+        let done = hears.recv_timeout(Duration::from_secs(30)).unwrap();
+        self.now.clock += 5;
+        self.now.run += Duration::from_millis(5);
+        self.round(|app, screen| app.worked(done, screen));
     }
 
     fn answers(&mut self, results: Vec<Value>) {
@@ -650,21 +661,8 @@ screen Home() {
 fn main() { open(Home()) }
 "#;
     let mut runs = Runs::of("workers", app, "");
-    let (tx, rx) = std::sync::mpsc::channel();
-    runs.app.enable_workers(
-        std::sync::Arc::new(move |done| {
-            let _ = tx.send(done);
-        }),
-        drip_android::workers::Config::default(),
-        &mut runs.screen,
-    );
-
-    let deliver_worker = |runs: &mut Runs| {
-        let done = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        runs.now.clock += 5;
-        runs.now.run += Duration::from_millis(5);
-        runs.round(|app, screen| app.worker_done(done, screen));
-    };
+    let done = beside(&mut runs, Config::new(LIMITS));
+    let deliver_worker = |runs: &mut Runs| runs.works(&done);
 
     runs.press("Compute");
     deliver_worker(&mut runs);
@@ -708,6 +706,64 @@ fn main() { open(Home()) }
     let said = runs.replay(&[]);
     assert!(!said.contains("isn't the same"), "{said}");
     assert!(said.contains("The bug at step"), "{said}");
+}
+
+/// Too little memory and too many calls depend on what else runs on the phone, so a replay is told of them.
+#[test]
+fn a_replay_has_the_same_bug_without_the_crowd() {
+    let app = r#"
+state shown = "nothing"
+worker fn grow(rows: int) -> int {
+  var all: [text] = []
+  for i in 0..rows { all.push("{i} is a long line of a list that gets larger and larger") }
+  return all.len
+}
+worker fn spin() -> int! {
+  while true { }
+  return 1
+}
+screen Home() {
+  text(shown)
+  button("Grow") { shown = "{grow(100_000)} rows" }
+  button("Crowd") {
+    let a, b, c = together(spin(), spin(), spin()) else { return }
+    shown = "{a + b + c}"
+  }
+}
+fn main() { open(Home()) }
+"#;
+    let mut runs = Runs::of("crowd", app, "");
+    let mut config = Config::new(LIMITS);
+    (config.threads, config.waiting) = (1, 1);
+    config.limits.bytes = 1 << 20;
+    let done = beside(&mut runs, config);
+    runs.press("Grow");
+    runs.works(&done);
+    runs.press("Crowd");
+    runs.works(&done);
+    let text = runs.ends();
+    let worked = |name: &str| {
+        let mut lines = text.lines().filter(|it| it.contains("worked worker:app."));
+        lines.find(|it| it.contains(name)).expect(name).to_string()
+    };
+    // Its place in the worker is there, and the one that never ran has none.
+    assert!(worked("grow").contains("1 Memory "), "{text}");
+    assert!(worked("spin").ends_with(" Time"), "{text}");
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
+    assert_eq!(said.matches("The bug at step").count(), 2, "{said}");
+    // A repair of the app is another version, in which the places are others.
+    let file = runs.folder.join("app.drip");
+    fs::write(file, app.replace("rows\"", "lines\"")).unwrap();
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}");
+}
+
+fn beside(runs: &mut Runs, config: Config) -> Receiver<Done> {
+    let (tells, hears) = channel();
+    let sink = Arc::new(move |done| _ = tells.send(done));
+    runs.app.work_beside(Workers::new(config, sink));
+    hears
 }
 
 /// Whether a recording ends here as it did on the phone. `tools/android-replay` asks the same of new ones.

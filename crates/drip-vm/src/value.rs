@@ -268,6 +268,25 @@ impl Heap {
         Ok(())
     }
 
+    /// How many bytes the copy of a value that went through `measure` has outside, besides its own `Value`.
+    pub(crate) fn size_outside(&self, value: u64, ty: u16) -> usize {
+        let at = value as usize;
+        let size = |value, ty| size_of::<Value>() + self.size_outside(value, ty);
+        match self.types[usize::from(ty)] {
+            Type::Text => self.texts[at].len(),
+            Type::Opt(_) | Type::Record(_) if value == 0 => 0,
+            Type::Opt(inner) => self.size_outside(some(value), inner),
+            Type::List(item) => (self.lists[at].items.iter().map(|&it| size(it, item))).sum(),
+            Type::Map(key, item) => {
+                let map = &self.maps[at];
+                let both = map.keys.iter().zip(&map.values);
+                both.map(|(&k, &v)| size(k, key) + size(v, item)).sum()
+            }
+            Type::Record(record) => (self.fields(record, at).map(|(it, ty)| size(it, ty))).sum(),
+            Type::Int | Type::Num | Type::Bool | Type::Scope(_) => 0,
+        }
+    }
+
     /// The fields of a record, with their types.
     pub(crate) fn fields(&self, record: u16, row: usize) -> impl Iterator<Item = (u64, u16)> {
         let table = &self.tables[usize::from(record)];

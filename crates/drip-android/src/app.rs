@@ -6,7 +6,6 @@ use self::jobs::Jobs;
 use crate::engine::Phone;
 use crate::replay::{Recorder, Replays};
 use crate::values::{News, Say};
-use crate::workers::{self, WorkerDone, WorkerLine, WorkerOutcome, Workers};
 use drip_code::border::{APP, Interpreter, Value};
 use drip_code::needs::{ANSWER, WORKER, allow, for_plugin, heard, without_hosts};
 use drip_code::{Checked, Refused, Type};
@@ -15,14 +14,15 @@ use drip_engine::live::{End, Live, Out, Outside, Views};
 use drip_engine::saved::{Reads, Saved};
 use drip_engine::timers::{Spans, Timers};
 use drip_plugin::Plugins;
+use drip_vm::workers::{self, Call, Done, Line, Workers};
 use drip_vm::{Failure, Limits, Vm};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A script that never ends stops here, after about a second on a phone.
-const LIMITS: Limits = Limits {
+pub const LIMITS: Limits = Limits {
     steps: 100_000_000,
     depth: 1_000,
     copies: 100_000_000,
@@ -126,16 +126,12 @@ pub struct App {
     release: String,
     jobs: Jobs,
     replays: Replays,
-    /// Modules kept by version number so background workers run on the same version as their caller.
-    versions: Vec<(u64, Arc<Checked>)>,
-    /// Lazy pool for `worker fn` calls; `None` until the first worker call runs.
+    /// Nothing in a replay, which does the work itself, and in `main`, which runs before they are there.
     workers: Option<Workers>,
-    worker_tx: Option<workers::Sink>,
-    worker_config: workers::Config,
-    /// Calls owned by workers (even after the thread finished, until delivered or cancelled), so `Say::Cancel` never goes to Kotlin.
-    worker_calls: BTreeSet<u64>,
-    /// Worker calls waiting when no thread pool is attached (e.g. during `drip replay` or `main()`).
-    pending_workers: HashMap<u64, (u64, String, Vec<Value>)>,
+    /// The modules of the versions that have a `worker fn`.
+    works: Vec<(u64, Arc<Checked>)>,
+    /// The calls that a worker has to do, until the app hears of them. Nothing in one says that `workers` have it.
+    asked: BTreeMap<u64, Option<Call>>,
     /// There may be something to clean up.
     untidy: bool,
     /// The user left the last screen.
@@ -255,7 +251,7 @@ impl App {
         }
         let hears = Hears::new(&module);
         let main = module.starts.first().map(|it| it.name.clone());
-        let first_version = Arc::new(module.clone());
+        let works = workers::module(&module).map(|it| (0, it));
         let mut said = Said::default();
         let mut live = Live::new(Vm::empty(LIMITS), module, saved, &mut said);
         live.tick(&mut said, now.clock);
@@ -276,12 +272,9 @@ impl App {
             release,
             jobs: Jobs::default(),
             replays,
-            versions: vec![(0, first_version)],
             workers: None,
-            worker_tx: None,
-            worker_config: workers::Config::default(),
-            worker_calls: BTreeSet::new(),
-            pending_workers: HashMap::new(),
+            works: works.into_iter().collect(),
+            asked: BTreeMap::new(),
             untidy: true,
             done: false,
         };
@@ -399,161 +392,69 @@ impl App {
         self.note(line);
     }
 
-    /// Attaches a sink for background `worker fn` calls without spawning any thread until one is called.
-    /// Any worker calls already queued during `main()` are submitted now.
-    pub fn enable_workers(
-        &mut self,
-        sink: workers::Sink,
-        config: workers::Config,
-        phone: &mut dyn Phone,
-    ) {
-        self.worker_tx = Some(sink);
-        self.worker_config = config;
-        if !self.pending_workers.is_empty() {
-            let mut pending: Vec<_> = self.pending_workers.drain().collect();
-            pending.sort_by_key(|(call, _)| *call);
-            for (call, (version, start, inputs)) in pending {
-                self.submit_worker(call, version, start, inputs);
-            }
-            self.settle(phone);
-            self.note(None);
+    /// From now on, others do what a `worker fn` has to do.
+    pub fn work_beside(&mut self, workers: Workers) {
+        self.workers = Some(workers);
+        let asked: Vec<Call> = self.asked.values_mut().filter_map(Option::take).collect();
+        asked.into_iter().for_each(|call| self.beside(call));
+    }
+
+    fn beside(&mut self, call: Call) {
+        match &self.workers {
+            Some(workers) => workers.start(call),
+            None => _ = self.asked.insert(call.call, Some(call)),
         }
     }
 
-    /// How many worker threads have been spawned for this app (0 if no `worker fn` ran).
-    pub fn worker_threads_spawned(&self) -> usize {
-        self.workers.as_ref().map_or(0, Workers::spawned)
-    }
-
-    /// Delivers the result or bug of a completed `worker fn` call back onto the engine thread.
-    pub fn worker_done(&mut self, done: WorkerDone, phone: &mut dyn Phone) {
+    /// A worker is done, which is an event like an answer of a plugin.
+    pub fn worked(&mut self, done: Done, phone: &mut dyn Phone) {
         self.untidy = true;
-        let Some(at) = self.calls.iter().position(|it| *it == done.call) else {
+        if self.asked.remove(&done.call).is_none() {
+            // It was cancelled after the worker was done.
             return;
-        };
-        self.calls.swap_remove(at);
-        self.worker_calls.remove(&done.call);
-        self.pending_workers.remove(&done.call);
-        let line = self
-            .replays
-            .recorder
-            .as_mut()
-            .and_then(|it| it.worked(done.call));
-        for entry in done.lines {
-            match entry {
-                WorkerLine::Log(text) => self.tell_native(SAID, &[Value::Text(text)], phone),
-                WorkerLine::Took(name, time) => {
-                    let time = Value::Int(time.as_millis() as i64);
-                    self.tell_native(TOOK, &[Value::Text(name), time], phone);
-                }
-            }
         }
-        if done.left_out > 0 {
-            let why = format!(
-                "{} more lines of `log` and `span` were left out",
-                done.left_out
-            );
-            phone.say(&Say::Trouble(&why));
+        let recorder = self.replays.recorder.as_mut();
+        let line = recorder.and_then(|it| it.worked(&done));
+        for line in done.lines {
+            self.said.line(match line {
+                Line::Log(text) => Heard::Out(Out::Log { text }),
+                Line::Took(name, time) => Heard::Took(name, time),
+            });
         }
-        match done.outcome {
-            WorkerOutcome::Ok {
-                results,
-                _reservation,
-            } => {
-                self.live.answer(&mut self.said, done.call, results);
-                drop(_reservation);
-            }
-            WorkerOutcome::Bug(mut failure) => {
-                let version = self.live.version_of(done.call).unwrap_or(0);
-                if let Some(task) = self.live.task_of(done.call)
-                    && let Some((_, places)) = self.live.vm.task_places(task)
-                {
-                    let left = Failure::MOST.saturating_sub(failure.places.len());
-                    failure.places.extend(places.into_iter().take(left));
+        self.said.left_out += done.left_out;
+        match done.result {
+            Ok(results) => self.live.answer(&mut self.said, done.call, results),
+            Err(failure) => {
+                if let Some((task, _)) = self.live.asker(done.call) {
+                    self.live.vm.failed_beside(task, failure);
                 }
-                self.live.vm.record_failure(version, failure);
-                self.live.fail_call(&mut self.said, done.call);
+                self.live.failed(&mut self.said, done.call);
             }
         }
         self.settle(phone);
         self.note(line);
     }
 
-    /// Re-runs one pure worker call synchronously during `drip replay`, spawning no threads.
-    pub fn replay_worker(&mut self, call: u64, phone: &mut dyn Phone) -> bool {
-        let Some((version, start, inputs)) = self.pending_workers.remove(&call) else {
+    /// A replay does this call now, or has it end with this bug. Says whether the app waits for it.
+    pub fn work_now(&mut self, call: u64, bug: Option<Failure>, phone: &mut dyn Phone) -> bool {
+        let Some(Some(asked)) = self.asked.get_mut(&call).map(Option::take) else {
             return false;
         };
-        let Some(module) = self.version_module(version) else {
-            return false;
+        let done = match bug {
+            Some(failure) => Done::failed(call, failure),
+            None => workers::run(asked, workers::Config::new(LIMITS)),
         };
-        let done = workers::run_worker_sync(
-            call,
-            version,
-            &module,
-            &start,
-            inputs,
-            self.worker_config.limits,
-        );
-        self.worker_done(done, phone);
+        self.worked(done, phone);
         true
     }
 
-    fn version_module(&self, version: u64) -> Option<Arc<Checked>> {
-        self.versions
-            .iter()
-            .find(|(v, _)| *v == version)
-            .map(|(_, m)| m.clone())
-    }
-
     #[cfg(any(test, feature = "edits"))]
-    fn sync_versions(&mut self, added: Option<Arc<Checked>>) {
-        let live: Vec<u64> = self.live.versions().collect();
-        if let Some(module) = added
-            && let Some(&newest) = live.first()
-            && !self.versions.iter().any(|(v, _)| *v == newest)
-        {
-            self.versions.push((newest, module));
-        }
-        self.versions.retain(|(v, _)| live.contains(v));
-    }
-
-    fn submit_worker(&mut self, call: u64, version: u64, start: String, inputs: Vec<Value>) {
-        let Some(sink) = &self.worker_tx else {
-            self.pending_workers.insert(call, (version, start, inputs));
-            return;
-        };
-        let Some(module) = self.version_module(version) else {
-            self.fail_worker_call(call, drip_code::Bug::Stop(0));
-            return;
-        };
-        let pool = self
-            .workers
-            .get_or_insert_with(|| Workers::new(self.worker_config, sink.clone()));
-        if let Err(bug) = pool.submit(call, version, module, start, inputs) {
-            self.fail_worker_call(call, bug);
-        }
-    }
-
-    fn fail_worker_call(&mut self, call: u64, bug: drip_code::Bug) {
-        self.calls.retain(|it| *it != call);
-        self.worker_calls.remove(&call);
-        if let Some(recorder) = &mut self.replays.recorder {
-            recorder.cancels(call);
-        }
-        let version = self.live.version_of(call).unwrap_or(0);
-        if let Some(task) = self.live.task_of(call) {
-            self.live.vm.fail_task(task, bug);
-        } else {
-            self.live.vm.record_failure(
-                version,
-                Failure {
-                    bug,
-                    places: Vec::new(),
-                },
-            );
-        }
-        self.live.fail_call(&mut self.said, call);
+    fn load(&mut self, module: Checked, now: bool) {
+        let works = workers::module(&module);
+        self.live.load(&mut self.said, module, now);
+        let all: Vec<u64> = self.live.versions().collect();
+        self.works.retain(|it| all.contains(&it.0));
+        self.works.extend(works.map(|it| (all[0], it)));
     }
 
     /// The next version, while developing. State, saved values and pages stay. Tasks that are in its way end.
@@ -561,10 +462,8 @@ impl App {
     fn edit(&mut self, module: Checked) {
         // A replay has only one version.
         self.replays.recorder = None;
-        let copy = Arc::new(module.clone());
         let hears = Hears::new(&module);
-        self.live.load(&mut self.said, module, true);
-        self.sync_versions(Some(copy));
+        self.load(module, true);
         self.hears = hears.numbers(&mut self.live.vm);
         (self.jobs.same, self.jobs.known) = (false, None);
         // They were in code that is gone.
@@ -613,16 +512,16 @@ impl App {
                         if let Some(recorder) = &mut self.replays.recorder {
                             recorder.cancels(call);
                         }
-                        let pending = self.pending_workers.remove(&call).is_some();
-                        let was_worker = self.worker_calls.remove(&call);
-                        let worker = self.workers.as_ref().is_some_and(|it| it.cancel(call));
-                        let own = pending
-                            || was_worker
-                            || worker
-                            || self
-                                .plugins
-                                .as_ref()
-                                .is_some_and(|it| it.app.cancelled(call));
+                        if self.asked.remove(&call).is_some() {
+                            if let Some(workers) = &self.workers {
+                                workers.cancel(call);
+                            }
+                            continue;
+                        }
+                        let own = self
+                            .plugins
+                            .as_ref()
+                            .is_some_and(|it| it.app.cancelled(call));
                         if !own {
                             phone.say(&Say::Cancel { call });
                         }
@@ -679,11 +578,19 @@ impl App {
             if let Some(recorder) = &mut self.replays.recorder {
                 recorder.asks(call, &name);
             }
-            let start = without_hosts(&name).0.to_string();
-            let version = self.live.version_of(call).unwrap_or(0);
-            self.calls.push(call);
-            self.worker_calls.insert(call);
-            self.submit_worker(call, version, start, inputs);
+            self.asked.insert(call, None);
+            // Nobody when the task was stopped right after it asked. Then the call is cancelled next.
+            if let Some((_, version)) = self.live.asker(call)
+                && let Some((_, module)) = self.works.iter().find(|it| it.0 == version)
+            {
+                self.beside(Call {
+                    call,
+                    version,
+                    module: module.clone(),
+                    start: without_hosts(&name).0.into(),
+                    inputs,
+                });
+            }
             return;
         }
         let own = match (&*name, &*inputs) {
@@ -875,6 +782,8 @@ pub mod tests {
     use drip_compiler::{Source, build_for, check};
     use drip_engine::layout::Measure;
     use drip_engine::window::{Letters, Window};
+    use drip_vm::workers::Config;
+    use std::sync::mpsc::{Receiver, channel};
 
     const DEMO: &str = include_str!("../../../android/demo/demo.drip");
     const SIGNIN: &str = include_str!("../../../docs/examples/signin.drip");
@@ -1544,38 +1453,85 @@ pub mod tests {
         assert!(runs.shows("Hello, Ada"));
     }
 
-    fn enable_test_workers(
-        runs: &mut Runs,
-        config: crate::workers::Config,
-    ) -> std::sync::mpsc::Receiver<crate::workers::WorkerDone> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        runs.app.enable_workers(
-            Arc::new(move |done| {
-                let _ = tx.send(done);
-            }),
-            config,
-            &mut runs.phone,
-        );
+    fn enable_test_workers(runs: &mut Runs, config: Config) -> Receiver<Done> {
+        let (tx, rx) = channel();
+        let sink = Arc::new(move |done| _ = tx.send(done));
+        runs.app.work_beside(Workers::new(config, sink));
         rx
     }
 
-    fn recv_worker(runs: &mut Runs, rx: &std::sync::mpsc::Receiver<crate::workers::WorkerDone>) {
+    fn recv_worker(runs: &mut Runs, rx: &Receiver<Done>) {
         let done = rx
             .recv_timeout(Duration::from_secs(10))
             .expect("worker done");
         runs.app.at(runs.now, &mut runs.phone);
-        runs.app.worker_done(done, &mut runs.phone);
+        runs.app.worked(done, &mut runs.phone);
         runs.app.present(&mut runs.phone).unwrap();
     }
 
     #[test]
     fn app_without_workers_spawns_no_threads() {
         let mut runs = Runs::new(DEMO);
-        let _rx = enable_test_workers(&mut runs, crate::workers::Config::default());
+        let _rx = enable_test_workers(&mut runs, Config::new(LIMITS));
         runs.press("Row 3");
         runs.write("Ada", "Your name");
         assert!(runs.shows("Hello, Ada"));
-        assert_eq!(runs.app.worker_threads_spawned(), 0);
+        assert!(runs.app.works.is_empty(), "not even a copy of the module");
+        assert_eq!(runs.app.workers.as_ref().unwrap().threads(), 0);
+    }
+
+    #[test]
+    fn a_worker_that_main_calls_waits_for_the_threads() {
+        let mut runs = Runs::new(
+            r#"
+            state shown = "nothing"
+            worker fn twice(n: int) -> int { n * 2 }
+            screen Home() { text(shown) }
+            fn main() {
+              open(Home())
+              shown = "{twice(21)}"
+            }
+            "#,
+        );
+        assert!(runs.shows("nothing"));
+        let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
+        recv_worker(&mut runs, &rx);
+        assert!(runs.shows("42"));
+    }
+
+    /// Whether the thread is warm or new, a call finds what the app began with.
+    #[test]
+    fn what_a_worker_changes_in_a_let_is_gone_with_the_call() {
+        let mut runs = Runs::new(
+            r#"
+            type Count { n: int }
+            let count = Count { n: 0 }
+            state shown = "nothing"
+            worker fn more() -> int {
+              count.n += 1
+              return count.n
+            }
+            screen Home() {
+              text(shown)
+              button("More") {
+                count.n = 10
+                let a = more()
+                let b = more()
+                shown = "{a} {b} {count.n}"
+              }
+            }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let one = Config {
+            threads: 1,
+            ..Config::new(LIMITS)
+        };
+        let rx = enable_test_workers(&mut runs, one);
+        runs.press("More");
+        recv_worker(&mut runs, &rx);
+        recv_worker(&mut runs, &rx);
+        assert!(runs.shows("1 1 10"), "{}", runs.phone.window.screen);
     }
 
     #[test]
@@ -1606,7 +1562,7 @@ pub mod tests {
             fn main() { open(Home()) }
         "#;
         let mut runs = Runs::new(code);
-        let rx = enable_test_workers(&mut runs, crate::workers::Config::default());
+        let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
         runs.press("OpenA");
         runs.press("Start");
         // Wait for the worker to finish so we explicitly test a late answer arriving AFTER Account("a") closed.
@@ -1616,7 +1572,7 @@ pub mod tests {
             runs.phone.cancelled.is_empty(),
             "worker cancel stays internal"
         );
-        runs.app.worker_done(done, &mut runs.phone);
+        runs.app.worked(done, &mut runs.phone);
         runs.app.present(&mut runs.phone).unwrap();
         assert!(runs.shows("leaked:"), "late answer must be dropped");
         assert!(!runs.shows("from-a"), "must not mutate after scope closed");
@@ -1641,14 +1597,11 @@ pub mod tests {
         "#;
         let v1 = v0.replace("x + 100", "x + 200");
         let mut runs = Runs::new(v0);
-        let rx = enable_test_workers(&mut runs, crate::workers::Config::default());
+        let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
 
         // Compatible release load (`now = false`) keeps v0 running while v1 handles new calls.
         runs.press("Go1");
-        let v1_mod = load(&module(&v1)).unwrap();
-        let copy = Arc::new(v1_mod.clone());
-        runs.app.live.load(&mut runs.app.said, v1_mod, false);
-        runs.app.sync_versions(Some(copy));
+        runs.app.load(load(&module(&v1)).unwrap(), false);
         runs.app.settle(&mut runs.phone);
         runs.app.present(&mut runs.phone).unwrap();
         recv_worker(&mut runs, &rx);
@@ -1708,10 +1661,10 @@ pub mod tests {
             fn main() { open(Home()) }
         "#;
         let mut runs = Runs::new(code);
-        let cfg = crate::workers::Config {
-            max_threads: 1,
-            max_queue: 2,
-            ..crate::workers::Config::default()
+        let cfg = Config {
+            threads: 1,
+            waiting: 2,
+            ..Config::new(LIMITS)
         };
         let rx = enable_test_workers(&mut runs, cfg);
         // R0 starts on thread 0; R1 and R2 fill the 2-slot queue; R3 overflows immediately (bug at call line even without `!`).
@@ -1765,9 +1718,8 @@ pub mod tests {
             fn main() { open(Home()) }
         "#;
         let mut runs = Runs::new(code);
-        let cfg = crate::workers::Config {
-            shared_budget: 1_400_000,
-            max_threads: 2,
+        let cfg = Config {
+            threads: 2,
             limits: Limits {
                 steps: 100_000_000,
                 depth: 1_000,
@@ -1775,7 +1727,7 @@ pub mod tests {
                 bytes: 1_400_000,
                 event: 128 << 10,
             },
-            ..crate::workers::Config::default()
+            ..Config::new(LIMITS)
         };
         let rx = enable_test_workers(&mut runs, cfg);
 
@@ -1831,9 +1783,9 @@ pub mod tests {
             fn main() { open(Home()) }
         "#;
         let mut runs = Runs::new(code);
-        let cfg = crate::workers::Config {
-            max_threads: 1,
-            ..crate::workers::Config::default()
+        let cfg = Config {
+            threads: 1,
+            ..Config::new(LIMITS)
         };
         let rx = enable_test_workers(&mut runs, cfg);
         runs.press("Open");
@@ -1882,7 +1834,7 @@ pub mod tests {
             fn main() { open(Home()) }
         "#;
         let mut runs = Runs::new(code);
-        let rx = enable_test_workers(&mut runs, crate::workers::Config::default());
+        let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
         for n in 0..20 {
             runs.press(&format!("Job{n}"));
         }
@@ -1938,14 +1890,19 @@ pub mod tests {
                     .name
                     .clone();
                 let spinner = Arc::new(spinner);
-                let cfg = crate::workers::Config {
-                    max_threads: 4,
-                    ..crate::workers::Config::default()
+                let cfg = Config {
+                    threads: 4,
+                    ..Config::new(LIMITS)
                 };
                 let pool = Workers::new(cfg, Arc::new(|_| {}));
                 for call in 1..=16u64 {
-                    pool.submit(call, 0, spinner.clone(), start.clone(), vec![])
-                        .unwrap();
+                    pool.start(Call {
+                        call,
+                        version: 0,
+                        module: spinner.clone(),
+                        start: start.clone(),
+                        inputs: vec![],
+                    });
                 }
                 // Let all 4 busy workers start spinning.
                 std::thread::sleep(Duration::from_millis(15));

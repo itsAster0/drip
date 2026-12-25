@@ -138,6 +138,12 @@ fn body_must_be_pure_and_call_site_may_pause() {
         "worker fn bad() { wait(1ms) }",
         "worker fn bad() { toast(\"hi\") }",
         "worker fn bad() { back() }",
+        "screen Home() { text(\"x\") }\nworker fn bad() { open(Home()) }",
+        "worker fn bad() -> int { Random.int(1, 6) }",
+        "worker fn bad() -> time { Clock.now() }",
+        "worker fn a() -> int { 1 }\nworker fn bad() -> int { a() }",
+        "fn risky() -> int! { fail }\nworker fn bad() -> int { risky() else undo }",
+        "fn risky() -> int! { fail }\nfn ends() -> int { risky() else undo }\nworker fn bad() -> int { ends() }",
         "scope Account(key id: text) { }\nworker fn bad() { Account.open(\"a\") }",
         "use http\nneeds Http(\"a.com\")\nworker fn bad() -> text! { let p = Http.get(\"/\") else fail\nreturn p.body }",
     ];
@@ -347,14 +353,21 @@ test "bug inside together cancels sibling" {
   check(a + b < 0)
 }
 
+// The order in which the threads end changes nothing: the one that was asked first is told first.
+test "the first one is told first" {
+  let a, b = together(spin(), boom([1])) else fail
+  check(a + b < 0)
+}
+
 test "infinite loop hits time limit" {
   let a = spin() else fail
   check(a < 0)
 }
 "#;
     let results = run_tests(code, &[]);
-    assert_eq!(results.len(), 3);
+    assert_eq!(results.len(), 4);
     for (name, expected) in [
+        ("the first one is told first", Bug::Time),
         ("bug stops event", Bug::Range),
         ("bug inside together cancels sibling", Bug::Range),
         ("infinite loop hits time limit", Bug::Time),

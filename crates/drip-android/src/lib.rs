@@ -28,8 +28,6 @@ pub mod replay;
 mod updates;
 #[forbid(unsafe_code)]
 pub mod values;
-#[forbid(unsafe_code)]
-pub mod workers;
 
 // The plugins of the app, or none.
 include!(concat!(env!("OUT_DIR"), "/plugins.rs"));
@@ -67,17 +65,15 @@ thread_local! {
     static PANIC: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-/// Sets the current worker thread to Android's background priority (nice 10) so it never steals frames from drawing.
-pub(crate) fn background_priority() {
-    #[cfg(all(any(target_os = "android", target_os = "linux"), not(miri)))]
+/// A thread of a worker takes the time that the screen leaves, as Android's own `THREAD_PRIORITY_BACKGROUND` does.
+fn in_background() {
+    #[cfg(any(target_os = "android", target_os = "linux"))]
     {
         unsafe extern "C" {
-            fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+            fn setpriority(which: i32, who: u32, priority: i32) -> i32;
         }
-        // `PRIO_PROCESS = 0`, `who = 0` targets the calling thread on Linux/Android NPTL; `nice 10` is
-        // `Process.THREAD_PRIORITY_BACKGROUND`.
-        // SAFETY: POSIX `setpriority(0, 0, 10)` takes plain integers and touches no pointers or Rust memory.
-        let _ = unsafe { setpriority(0, 0, 10) };
+        // SAFETY: it takes three numbers. `PRIO_PROCESS` and 0 are the thread that calls it. If it can't, nothing changes.
+        unsafe { setpriority(0, 0, 10) };
     }
 }
 
