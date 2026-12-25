@@ -11,8 +11,10 @@ pub use drip_compiler::native::shown_part;
 use drip_compiler::native::{
     Case, Effect, How, Input, Is, Native, Phone, Ty, View, Zero, answered, native, phones,
 };
+use drip_compiler::tree::FnKind;
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id};
 use drip_compiler::{Built, show_place};
+use drip_release::Manifest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,14 +30,14 @@ pub struct Code {
     pub folders: BTreeMap<usize, PathBuf>,
 }
 
-/// `drip native main.drip out/native`
-pub fn write(file: &String, to: &str) -> bool {
+/// `drip native main.drip out/native`, or with the app's own manifest after it
+pub fn write(file: &String, to: &str, own: Option<&String>) -> bool {
     let (apps, problems) = load(&[file]);
     let all = match apps.first().filter(|_| problems.is_empty()) {
         // It has shown the mistakes.
         Some(app) => checked(app)
             .ok_or(vec![])
-            .and_then(|typed| write_all(app, &typed, Path::new(to))),
+            .and_then(|typed| write_all(app, &typed, Path::new(to), own.map(Path::new))),
         None => Err(problems),
     };
     match &all {
@@ -47,7 +49,12 @@ pub fn write(file: &String, to: &str) -> bool {
     all.is_ok()
 }
 
-fn write_all(app: &app::App, typed: &App, to: &Path) -> Result<String, Vec<String>> {
+fn write_all(
+    app: &app::App,
+    typed: &App,
+    to: &Path,
+    own: Option<&Path>,
+) -> Result<String, Vec<String>> {
     // Without the file where the app starts, some of its plugins would be missing in silence.
     main_of(app, typed).map_err(|it| vec![it])?;
     let (code, missing) = find(app, typed);
@@ -92,6 +99,10 @@ fn write_all(app: &app::App, typed: &App, to: &Path) -> Result<String, Vec<Strin
         }
         let all: String = all.iter().map(|it| format!("{}\n", it.display())).collect();
         files.push(("kotlin/files".into(), all));
+        files.push((
+            MANIFEST.into(),
+            manifest(&code, own).map_err(|it| vec![it])?,
+        ));
     }
     // What an older run wrote for a plugin that is gone would be compiled too.
     for folder in ["kotlin", "rust"] {
@@ -127,6 +138,95 @@ fn clear(folder: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The one in the folder `native` of a plugin, and the one that `drip native` puts together for the build of the app.
+const MANIFEST: &str = "AndroidManifest.xml";
+
+/// What a plugin puts into the manifest of its app, such as a `service`, with the file that says so.
+pub fn manifest_of(native: &Path) -> Result<Option<(PathBuf, Manifest)>, String> {
+    let path = native.join(MANIFEST);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let wrong = |why: String| format!("{}: {why}", path.display());
+    let bytes = fs::read(&path).map_err(|error| wrong(error.to_string()))?;
+    let manifest = Manifest::read_library(&bytes).map_err(wrong)?;
+    Ok(Some((path, manifest)))
+}
+
+/// All of those in the app's `own` one. Without that, they stand alone, and the build of the app merges them as those of any library.
+fn manifest(code: &Code, own: Option<&Path>) -> Result<String, String> {
+    let mut all = match own {
+        Some(path) => {
+            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?
+        }
+        None => "<!-- `drip native` wrote this file. A change here is lost. -->\n\
+                 <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n  <application>\n  </application>\n</manifest>\n"
+            .into(),
+    };
+    // One that isn't whole yet, such as without its `package`, is for the build of the app.
+    let app = Manifest::read(all.as_bytes()).map_or(String::new(), |it| it.app);
+    for native in code.folders.values() {
+        let Some((path, _)) = manifest_of(native)? else {
+            continue;
+        };
+        let mut text = fs::read_to_string(&path).unwrap_or_default();
+        // As Gradle does it. The name of a provider has to be another one in each app.
+        if !app.is_empty() {
+            text = text.replace("${applicationId}", &app);
+        }
+        let parts = text.split_once("<application>").and_then(|(start, rest)| {
+            let start = start.split_once("<manifest")?.1.split_once('>')?.1;
+            Some((start, rest.split_once("</application>")?.0))
+        });
+        let Some((start, inside)) = parts else {
+            let form = "it's `<manifest ..>`, then permissions, and then `<application>` without anything in its tag";
+            return Err(format!("{}: {form}", path.display()));
+        };
+        let whole = own.unwrap_or(&path).display();
+        all = into_manifest(&all, start, inside)
+            .ok_or(format!("{whole}: there is no `<application>` in it"))?;
+    }
+    Ok(all)
+}
+
+/// Puts `before` in front of the `<application>` of this manifest, without the lines that it has, and `inside` at its end.
+fn into_manifest(text: &str, before: &str, inside: &str) -> Option<String> {
+    let lines = |text: &str| {
+        let lines = text.lines().filter(|it| !it.trim().is_empty());
+        lines.map(|it| format!("{it}\n")).collect::<String>()
+    };
+    let new = before.lines().filter(|it| !text.contains(it.trim()));
+    let new = lines(&new.collect::<Vec<_>>().join("\n"));
+    let tag = text.find("<application")?;
+    let start = text[..tag].rfind('\n').map_or(tag, |it| it + 1);
+    // A `>` may also be in a value.
+    let mut quote = None;
+    let end = text[tag..].char_indices().find(|&(_, c)| {
+        match quote {
+            Some(open) if c == open => quote = None,
+            None if c == '"' || c == '\'' => quote = Some(c),
+            _ => {}
+        }
+        quote.is_none() && c == '>'
+    });
+    let end = tag + end?.0;
+    let (first, tag) = (&text[..start], &text[start..end]);
+    let inside = lines(inside);
+    Some(match tag.strip_suffix('/') {
+        Some(tag) => {
+            let tag = tag.trim_end();
+            let rest = &text[end + 1..];
+            format!("{first}{new}{tag}>\n{inside}  </application>{rest}")
+        }
+        None => {
+            let close = text.rfind("</application>")?;
+            let close = text[..close].rfind('\n').map_or(close, |it| it + 1);
+            let (body, rest) = (&text[end..close], &text[close..]);
+            format!("{first}{new}{tag}{body}{inside}{rest}")
+        }
+    })
 }
 
 /// How each file that this writes begins.
@@ -304,6 +404,14 @@ struct Group<'n> {
     types: Vec<usize>,
     effects: Vec<&'n Effect>,
     views: Vec<&'n View>,
+}
+
+/// Whether the file of this effect also brings words, such as `job`. Then who does the effect gets what the app made with them.
+fn has_words(typed: &App, effect: Id) -> bool {
+    let file = typed.decls[effect].file;
+    let all = typed.decls.iter().filter(|it| it.file == file && it.public);
+    all.into_iter()
+        .any(|it| matches!(&it.kind, DeclKind::Fn(it) if it.kind == FnKind::Word))
 }
 
 /// The types, effects and native views of each plugin.

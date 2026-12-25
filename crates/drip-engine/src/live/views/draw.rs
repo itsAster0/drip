@@ -212,6 +212,7 @@ impl<I: Interpreter> Live<I> {
         let view = self.views.all[v as usize].take();
         let view = view.expect("a view goes once");
         self.views.free.push(v);
+        self.views.lines -= view.tale.len();
         // The part around a behaviour can stay, and the renderer has to hear that it does less now.
         let heard = self.views.hears.iter().filter(|it| it.1 == v);
         self.views.was.extend(heard.map(|it| it.0));
@@ -713,6 +714,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 self.redraw(out, tree, v, false);
             }
             self.views.dress_those_again(tree);
+            self.views.close_up();
             // A row can have a list of its own, which comes after this one.
             let mut at = 0;
             while at < self.views.lists.len() {
@@ -738,7 +740,7 @@ impl<I: Interpreter + Draws> Live<I> {
     /// Finds the view of each screen that was asked for. In a new version, everything is drawn again, and a screen that isn't there any
     /// more or takes something else is closed. So is one whose answer nobody waits for any more. Says whether one that somebody waits
     /// for was closed.
-    fn find_screens(&mut self, out: &mut impl Outside) -> bool {
+    pub(in super::super) fn find_screens(&mut self, out: &mut impl Outside) -> bool {
         let newest = self.versions[0].number;
         let other = self.views.dressed.is_some_and(|it| it != newest);
         if other {
@@ -1153,13 +1155,15 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
             }
             // The window itself takes none.
-            if node != NONE && tree.set_hears(node, views.bits(node)).is_ok() {
-                views.hears.push((node, v, part.line));
-                let bits = views.bits(node);
-                tree.set_hears(node, bits).expect("it took the others");
-                if part.means == Means::Input {
-                    views.hears.push((tree.kids(node)[0], v, part.line));
-                }
+            if node == NONE {
+                continue;
+            }
+            views.hears.push((node, v, part.line));
+            if tree.set_hears(node, views.bits(node)).is_err() {
+                // What scrolls or is only a text takes no taps, and neither does the window.
+                views.hears.pop();
+            } else if part.means == Means::Input {
+                views.hears.push((tree.kids(node)[0], v, part.line));
             }
         }
         views.sort_hears(v);
@@ -1212,7 +1216,11 @@ impl<I: Interpreter + Draws> Live<I> {
         inputs.clear();
         inputs.extend(&self.views.view(v).inputs);
         let start = self.views.view(v).start;
+        // The new ones take the place of those that it told before.
+        let others = self.views.lines - self.views.view(v).tale.len();
+        self.views.room = MOST_LINES - others;
         let good = scope.is_some_and(|scope| self.run_told(out, version, start, scope, &inputs));
+        self.views.room = MOST_LINES;
         self.views.passed = inputs;
         self.views.drawing = NONE;
         if good {
@@ -1319,20 +1327,35 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             gone.push((from, to));
         }
+        let mut nodes = std::mem::take(&mut self.views.kids);
         for (from, to) in gone.drain(..) {
-            for part in &old[from as usize..to as usize] {
-                self.drop_inside(out, *part);
+            let mut around = from;
+            for at in from..to {
+                let part = old[at as usize];
+                self.drop_inside(out, part);
                 self.views.bury_in(tree);
-                // What was inside another one that is gone went with it.
                 let _ = tree.goes(part.node);
-                let _ = tree.remove(part.node);
+                // What is inside another one that is gone goes with it, except what lies over the screen.
+                if at >= around || part.means == Means::Above {
+                    nodes.push(part.node);
+                }
+                if at >= around && part.node != NONE {
+                    around = part.end;
+                }
+            }
+            // The last one first, which is quick for thousands.
+            for node in nodes.drain(..).rev() {
+                let _ = tree.remove(node);
             }
         }
+        self.views.kids = nodes;
         (self.views.open, self.views.gone) = (open, gone);
         let mut told = std::mem::take(&mut self.views.told);
         let view = self.views.view_mut(v);
         std::mem::swap(&mut told, &mut view.tale);
         view.parts = fresh;
+        self.views.lines += self.views.view(v).tale.len();
+        self.views.lines -= told.len();
         told.clear();
         self.views.told = told;
         self.views.fresh = old;
@@ -1398,6 +1421,9 @@ impl<I: Interpreter + Draws> Live<I> {
         rows.stays.clear();
         rows.stays
             .extend(stays.filter_map(|it| it.parse::<usize>().ok()));
+        // They are in order, unless the module is a bad one.
+        rows.stays.sort_unstable();
+        rows.stays.dedup();
         let other = !self.vm.alike(rows.function, function);
         if other {
             rows.function = function;

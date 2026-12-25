@@ -91,26 +91,11 @@ impl Reader<'_> {
                     self.event("something that the phone does")?,
                 ))
             }
-            "answer" if next == Kind::Name => {
+            "test" if named && self.text(self.at + 1) == "answer" => {
                 self.bump();
-                let effect = self.path("an effect")?;
-                let with = if self.is("with") {
-                    self.bump();
-                    Some(self.path("a plugin")?)
-                } else {
-                    None
-                };
-                let parts = if self.kind() == Kind::BraceOpen {
-                    self.braces(|r| r.function_of(FnKind::Plain))?
-                } else {
-                    vec![]
-                };
-                Ok(ItemKind::Answer {
-                    effect,
-                    with,
-                    parts,
-                })
+                self.answer(true)
             }
+            "answer" if next == Kind::Name => self.answer(false),
             "state" | "saved" | "source" if named => self.state_or_source(),
             "saved" if next == Kind::ParenOpen && (!self.fragment || self.ahead(2) == Kind::In) => {
                 self.state_or_source()
@@ -174,6 +159,29 @@ impl Reader<'_> {
                 _ => Err(self.expected("a declaration, such as `fn` or `screen`")),
             },
         }
+    }
+
+    /// `answer Http with http_android`, `answer Http { .. }`, or the second one after `test`.
+    fn answer(&mut self, test: bool) -> Res<ItemKind> {
+        self.bump();
+        let effect = self.path("an effect")?;
+        let with = if self.is("with") {
+            self.bump();
+            Some(self.path("a plugin")?)
+        } else {
+            None
+        };
+        let parts = if self.kind() == Kind::BraceOpen {
+            self.braces(|r| r.function_of(FnKind::Plain))?
+        } else {
+            vec![]
+        };
+        Ok(ItemKind::Answer {
+            effect,
+            with,
+            parts,
+            test,
+        })
     }
 
     /// The rest of `use form.of(Outing) as outing`.
@@ -991,8 +999,15 @@ impl Reader<'_> {
         self.bump();
         // The parts of a kit are views in lower case, such as `card`, so any name is right.
         let head = self.attempt(|r| {
+            // A theme can also build one of another file, such as `design.page`.
+            let (name, of) = if r.theme && r.ahead(1) == Kind::Dot {
+                let path = r.path("the name of a view")?;
+                (path.names[path.names.len() - 1].clone(), Some(path))
+            } else {
+                (r.name("the name of a view")?, None)
+            };
             let head = (
-                r.name("the name of a view")?,
+                (name, of),
                 r.generics()?,
                 r.inputs(true)?,
                 match r.kind() {
@@ -1009,9 +1024,10 @@ impl Reader<'_> {
             Ok(head)
         })?;
         let body = self.block(Place::View, false)?;
-        let (name, generics, inputs, within) = head.ok_or(Stop)?;
+        let ((name, of), generics, inputs, within) = head.ok_or(Stop)?;
         Ok(View {
             name,
+            of,
             generics,
             inputs,
             within,

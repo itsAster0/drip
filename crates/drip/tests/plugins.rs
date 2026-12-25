@@ -20,11 +20,12 @@ fn good(args: &[&str]) -> String {
 
 #[test]
 fn the_app_and_its_plugins_pass_their_own_tests() {
-    assert!(good(&["test", "main.drip"]).ends_with("3 tests: 3 passed\n"));
+    assert!(good(&["test", "main.drip"]).ends_with("7 tests: 7 passed\n"));
+    assert!(good(&["test", "plugins/links.drip"]).ends_with("2 tests: 2 passed\n"));
     assert!(good(&["test", "plugins/html.drip"]).ends_with("5 tests: 5 passed\n"));
     assert_eq!(
         good(&["check", "main.drip"]),
-        "7 files checked, no mistakes\n"
+        "15 files checked, no mistakes\n"
     );
 }
 
@@ -32,30 +33,48 @@ fn the_app_and_its_plugins_pass_their_own_tests() {
 fn every_effect_has_its_code_and_its_permission() {
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("phone-plugins");
     let _ = fs::remove_dir_all(&out);
-    let said = good(&["native", "main.drip", out.to_str().unwrap()]);
-    assert!(said.ends_with("3 effects, 0 native views\n"), "{said}");
+    let to = out.to_str().unwrap();
+    let said = good(&["native", "main.drip", to, "AndroidManifest.xml"]);
+    assert!(said.ends_with("8 effects, 0 native views\n"), "{said}");
     let plugins = fs::read_to_string(out.join("kotlin/Plugins.kt")).unwrap();
     for class in [
         "http_android.HttpAnswer",
         "http_android.PicturesAnswer",
         "share_android.ShareAnswer",
+        "background_android.JobsAnswer",
+        "notices_android.NoticesAnswer",
+        "links_android.LinksAnswer",
+        "downloads_android.DownloadsAnswer",
+        "downloads_android.FilesAnswer",
     ] {
         assert!(plugins.contains(class), "{plugins}");
     }
 
-    good(&["release", "main.drip", "AndroidManifest.xml", "--try"]);
-    let manifest = fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../samples/phone/AndroidManifest.xml"
-    ));
-    let line = "android.permission.INTERNET";
-    let without: Vec<String> = manifest.unwrap().lines().map(String::from).collect();
-    let without: Vec<String> = without
-        .into_iter()
-        .filter(|it| !it.contains(line))
-        .collect();
-    let bare = out.join("AndroidManifest.xml");
-    fs::write(&bare, without.join("\n")).unwrap();
-    let (good, said) = drip(&["release", "main.drip", bare.to_str().unwrap(), "--try"]);
-    assert!(!good && said.contains(line), "{said}");
+    // The app's own manifest has none of what the plugins bring themselves.
+    let (well, said) = drip(&["release", "main.drip", "AndroidManifest.xml", "--try"]);
+    let brought = "RECEIVE_BOOT_COMPLETED, plugin.background_android.JobsService, plugin.background_android.Moments";
+    assert!(!well && said.contains(brought), "{said}");
+    let whole = out.join("AndroidManifest.xml");
+    let said = good(&["release", "main.drip", whole.to_str().unwrap(), "--try"]);
+    assert!(!said.contains("nothing in its scripts uses it"), "{said}");
+    let manifest = fs::read_to_string(&whole).unwrap();
+    assert!(
+        manifest.contains("android:authorities=\"drip.phone.downloads\""),
+        "{manifest}"
+    );
+    for line in [
+        "android.permission.INTERNET",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.POST_NOTIFICATIONS",
+        "plugin.notices_android.PressService",
+        "plugin.links_android.OwnLinks",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "plugin.downloads_android.LoadsService",
+        "plugin.downloads_android.Shelf",
+    ] {
+        let bare = out.join("bare.xml");
+        fs::write(&bare, manifest.replace(line, "something.else")).unwrap();
+        let (well, said) = drip(&["release", "main.drip", bare.to_str().unwrap(), "--try"]);
+        assert!(!well && said.contains(line), "{said}");
+    }
 }

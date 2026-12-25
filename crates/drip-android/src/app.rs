@@ -7,7 +7,7 @@ use crate::engine::Phone;
 use crate::replay::{Recorder, Replays};
 use crate::values::{News, Say};
 use drip_code::border::{APP, Interpreter, Value};
-use drip_code::needs::{ANSWER, allow, without_hosts};
+use drip_code::needs::{ANSWER, allow, for_plugin, heard, without_hosts};
 use drip_code::{Checked, Refused, Type};
 use drip_engine::layout::Mistake;
 use drip_engine::live::{End, Live, Out, Outside, Views};
@@ -151,11 +151,7 @@ impl Hears<String> {
         };
         let mut events: HashMap<String, Vec<String>> = HashMap::new();
         for start in &module.starts {
-            // An `on Camera.code` starts by `main.on 1 camera.Camera.code(text)`.
-            let mut words = start.name.splitn(3, ' ');
-            if words.next().is_some_and(|first| first.ends_with(".on"))
-                && let Some(event) = words.nth(1).and_then(|it| it.split('(').next())
-            {
+            if let Some(event) = heard(&start.name) {
                 let all = events.entry(event.into()).or_default();
                 all.push(start.name.clone());
             }
@@ -288,7 +284,7 @@ impl App {
     }
 
     /// Writes down what happened, and what the app did after it. Nothing when nobody wants that.
-    fn note(&mut self, line: Option<String>) {
+    pub fn note(&mut self, line: Option<String>) {
         if let Some(recorder) = &mut self.replays.recorder {
             recorder.heard(&mut self.live, line);
         }
@@ -355,17 +351,7 @@ impl App {
             News::Active => self.begin(&self.hears.active.clone()),
             News::Background => self.begin(&self.hears.background.clone()),
             News::Online => self.live.online(&mut self.said),
-            News::Happened { event, mut inputs } => {
-                for start in self.hears.events.get(&event).cloned().unwrap_or_default() {
-                    self.live.on(&mut self.said, APP, start, inputs.clone());
-                }
-                // A view gets it as one value, as from a list.
-                let value = match inputs.len() {
-                    0 | 1 => inputs.pop(),
-                    _ => Some(Value::Record(inputs)),
-                };
-                self.live.sent(&mut self.said, &event, value);
-            }
+            News::Happened { event, inputs } => self.happened(&event, inputs),
             News::Trouble(why) => phone.say(&Say::Trouble(&why)),
             News::Renderer => {
                 phone.say(&Say::Renderer);
@@ -373,6 +359,12 @@ impl App {
                 self.has_window = false;
             }
             News::Job(job) => self.jobs.add(job),
+            News::Wakes {
+                number,
+                most,
+                event,
+                inputs,
+            } => (self.jobs).wake((number, event, inputs), self.now.run, most),
             News::Leaves => self.leaves(phone),
             // Only for the release.
             News::Drawn => {}
@@ -396,9 +388,16 @@ impl App {
         let hears = Hears::new(&module);
         self.live.load(&mut self.said, module, true);
         self.hears = hears.numbers(&mut self.live.vm);
+        (self.jobs.same, self.jobs.known) = (false, None);
         // They were in code that is gone.
         self.bug = None;
         self.told.clear();
+    }
+
+    /// Everyone who wrote an `on` for it hears of it.
+    fn happened(&mut self, event: &str, inputs: Vec<Value>) {
+        let starts = self.hears.events.get(event).map_or(&[][..], |it| it);
+        self.live.happened(&mut self.said, event, starts, inputs);
     }
 
     fn begin(&mut self, starts: &[u32]) {
@@ -447,6 +446,7 @@ impl App {
                     Out::Tell { effect, inputs } => self.tell(effect, inputs, phone),
                     Out::Log { text } => self.tell_native(SAID, &[Value::Text(text)], phone),
                     Out::Leave => self.done = true,
+                    Out::Opened { .. } | Out::Closed { .. } => self.jobs.same = false,
                     Out::Ended { end: End::Bug, .. } | Out::BadFirst | Out::BadTurn { .. } => {
                         for (_, failure) in self.live.vm.failures() {
                             let bug = failure.to_string();
@@ -512,11 +512,10 @@ impl App {
                         if own.is_some_and(|it| it.plugins.asked(call, effect, &inputs)) {
                             return;
                         }
-                        let inputs = &inputs;
                         phone.say(&Say::Call {
                             call,
-                            effect,
-                            inputs,
+                            effect: &for_plugin(&name),
+                            inputs: &inputs,
                         });
                     }
                     Err(why) => {
@@ -761,6 +760,9 @@ pub mod tests {
         pub lefts: usize,
         /// The number of each job that is over, and why it didn't work.
         pub worked: Vec<(u64, Option<String>)>,
+        pub begun: Vec<u64>,
+        /// The names of the words, each time that there were others.
+        pub words: Vec<Vec<String>>,
     }
 
     impl Measure for Test {
@@ -790,7 +792,11 @@ pub mod tests {
                 Say::Release { number, is_new, .. } => self.releases.push((number, is_new)),
                 Say::First => self.firsts += 1,
                 Say::Left => self.lefts += 1,
+                Say::Begins { number } => self.begun.push(number),
                 Say::Worked { number, why } => self.worked.push((number, why.map(Into::into))),
+                Say::Words(words) => {
+                    (self.words).push(words.iter().map(|it| it.name.clone()).collect())
+                }
                 Say::Renderer => {
                     self.window = Window::default();
                     self.swaps += 1;
@@ -887,6 +893,10 @@ pub mod tests {
         }
     }
 
+    /// With the hosts that the file needs, for a plugin that a server sends on.
+    const GET: &str = "http.Http.get vtop.vitap.ac.in";
+    const POST: &str = "http.Http.post vtop.vitap.ac.in";
+
     /// How long the engine takes for each step of a fast scroll: `cargo test --release -p drip-android -- --ignored --nocapture fling`.
     #[test]
     #[ignore = "it only measures"]
@@ -978,7 +988,7 @@ pub mod tests {
         runs.write("secret", "Password");
         runs.press("Sign in");
         // The plugin gets a whole address, after the engine looked at what the file needs.
-        let inputs = runs.answers("http.Http.get", &page("a picture", 401));
+        let inputs = runs.answers(GET, &page("a picture", 401));
         assert_eq!(
             inputs,
             [text("https://vtop.vitap.ac.in/vtop/open/page"), text("")]
@@ -988,12 +998,12 @@ pub mod tests {
             [text("a picture")]
         );
         // What the server wants to hear again goes along with the next question.
-        let inputs = runs.answers("http.Http.post", &page("code", 200));
+        let inputs = runs.answers(POST, &page("code", 200));
         assert_eq!(inputs.last(), Some(&text("after a picture")));
         assert!(runs.shows("Enter the code from your email"));
         runs.write("123456", "");
         runs.press("Sign in");
-        let inputs = runs.answers("http.Http.post", &page("in", 200));
+        let inputs = runs.answers(POST, &page("in", 200));
         assert_eq!(inputs.last(), Some(&text("after code")));
         assert!(runs.shows("Signed in as 23BCE0001"));
         assert_eq!(runs.phone.troubles, [""; 0]);
@@ -1134,7 +1144,7 @@ pub mod tests {
             text(""),
             Value::Nil,
         ];
-        runs.answers("http.Http.get", &offline);
+        runs.answers(GET, &offline);
         assert!(runs.shows("There is no connection"));
         // Nothing is asked before the time for that has come.
         let rests = runs.app.rests(runs.now).unwrap();
@@ -1142,7 +1152,7 @@ pub mod tests {
         assert!(runs.phone.calls.is_empty());
         runs.wait(1);
         let courses = "Compilers|Dr. Rao|9|10|90|theory\nPhysics|Dr. Sen|5|10|50|theory";
-        runs.answers("http.Http.get", &page(courses, 200));
+        runs.answers(GET, &page(courses, 200));
         assert!(runs.shows("Can skip 2") && runs.shows("Attend 10"));
         runs.press("Compilers");
         assert!(!runs.shows("Attend 10"));

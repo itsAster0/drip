@@ -4,8 +4,18 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.Instrumentation.ActivityResult
+import android.app.Notification
+import android.app.Notification.EXTRA_TEXT as TEXT
+import android.app.Notification.EXTRA_TITLE as TITLE
+import android.app.NotificationManager
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Environment
+import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.view.accessibility.AccessibilityNodeInfo
 import drip.demo.DemoActivity
 import drip.plugin.App
@@ -14,18 +24,33 @@ import drip.plugin.Kinds
 import drip.plugin.Outlet
 import drip.plugin.Record
 import drip.plugin.Tries
+import drip.plugin.isOn
+import drip.plugin.sameServer
+import drip.plugin.sentTo
 import drip.renderer.ImagePart
 import java.io.File
+import java.net.URL
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
+import plugin.background_android.Plans
+import plugin.downloads.Place
+import plugin.downloads.State
+import plugin.downloads_android.DownloadsAnswer
+import plugin.downloads_android.Load
+import plugin.downloads_android.Loads
+import plugin.downloads_android.Secrets
+import plugin.downloads_android.fileName
 import plugin.http.Page
 import plugin.http.PageKind
 import plugin.http_android.HttpAnswer
 import plugin.http_android.PicturesAnswer
 
 /** Asks a plugin without a script, as the engine does. */
-private class Script(world: World) : Outlet {
+private class Script(world: World, private val effect: String = "test") : Outlet {
     val app = App(world.activity.applicationContext).also { it.outlet = this }
     private val answers = LinkedBlockingQueue<String>()
     private var calls = 0L
@@ -40,7 +65,7 @@ private class Script(world: World) : Outlet {
 
     fun <T> begin(kind: Kind<T>, run: (Tries<T>) -> Unit): Long {
         app.begins(++calls)
-        run(Tries(calls, app, "test", false, kind))
+        run(Tries(calls, app, effect, false, kind))
         return calls
     }
 
@@ -55,13 +80,117 @@ private class Script(world: World) : Outlet {
 private fun World.hills() = activity.assets.open("hills.png").use { it.readBytes() }
 
 /** Presses a button of Android's own question. */
-private fun World.system(button: String) {
-    val id = "com.android.permissioncontroller:id/$button"
+internal fun World.system(button: String) {
+    val id = "com.android.${if (Build.VERSION.SDK_INT < 29) "packageinstaller" else "permissioncontroller"}:id/$button"
     // Only then Android tells the names of the views.
     runner.uiAutomation.serviceInfo = runner.uiAutomation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
     fun found() = runner.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()
     until("Android's $button") { found() != null }
     check(found()!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Android doesn't take the press on $button" }
+    // While Android's question still leaves, it takes the taps that are for the app below it.
+    runner.uiAutomation.waitForIdle(500, 10_000)
+}
+
+private val World.scheduler get() = activity.getSystemService(JobScheduler::class.java)
+
+/** What Android has planned for this job. */
+internal fun World.planned(name: String, app: String = "wakes") = scheduler.allPendingJobs.filter { it.extras.getString("job") == "$app.$name" }
+
+/** The bytes of all that the app has saved, for a look without it. */
+private fun World.saved() = File(activity.filesDir, "saved").walk().filter { it.isFile }.joinToString { it.readBytes().decodeToString() }
+
+/** Lets Android begin a job now, without waiting for its time or for the network. */
+internal fun World.begins(job: JobInfo) {
+    val said = runner.uiAutomation.executeShellCommand("cmd jobscheduler run -f drip.demo ${job.id}")
+    val words = android.os.ParcelFileDescriptor.AutoCloseInputStream(said).use { it.readBytes().decodeToString() }
+    check("Running job" in words) { words }
+}
+
+internal const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+
+private val World.notices get() = activity.getSystemService(NotificationManager::class.java)
+
+/** What Android has for this name now, once it's there. */
+internal fun World.notice(name: String, title: String = ""): Notification {
+    fun found() = notices.activeNotifications.firstOrNull { it.tag == name && title in it.notification.extras.getString("drip.title", "") }
+    until("the notice $name") { found() != null }
+    return found()!!.notification
+}
+
+private fun Notification.says(what: String) = extras.getCharSequence(what).toString()
+
+/** Asks for downloads as a script that `needs Downloads("a.example.com", "*.files.example.com")`, from the server of [Web]. */
+private class Loading(world: World) {
+    val context = world.activity.applicationContext!!
+    val script = Script(world, "test *.files.example.com a.example.com")
+    val loads = Loads.of(context)
+    val private = File(context.noBackupFilesDir, "downloads")
+    private val downloads = DownloadsAnswer(script.app)
+
+    /** What the server heard, with everything that could be private. */
+    val asked = CopyOnWriteArrayList<String>()
+
+    init {
+        for (load in loads.all()) loads.remove(load.name)
+    }
+
+    /** Remembers each question before the [answer]. */
+    fun serve(answer: (Asked) -> Reply) {
+        asked.clear()
+        Web.answer = {
+            asked += listOfNotNull(it.method, it.path, it.body.ifEmpty { null }, it.headers["authorization"], it.cookies.ifEmpty { null }, it.headers["x-plain"]).joinToString(" ")
+            answer(it)
+        }
+    }
+
+    /** Gives why it can't begin, or "". */
+    fun start(
+        path: String, title: String = "A file", to: Place = Place.App, public: Boolean = false, fileName: String? = null,
+        headers: Map<String, String> = emptyMap(), secret: Map<String, String> = emptyMap(), cookies: String = "", form: Map<String, String>? = null,
+        onMobile: Boolean = true, roaming: Boolean = false, charging: Boolean = false, done: Boolean = false,
+    ) = script.ask(Kinds.nil) {
+        val url = "https://a.example.com$path"
+        if (public) {
+            downloads.start_public(it, url, path, title, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done)
+        } else {
+            downloads.start(it, url, path, title, to, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done)
+        }
+    }
+
+    fun one(path: String) = loads.all().firstOrNull { it.name == path }
+
+    fun ends(world: World, path: String): State {
+        world.until("the end of $path", 30) { one(path)!!.state.let { it == State.Done || it == State.Failed } }
+        return one(path)!!.state
+    }
+
+    /** As another app reads it. */
+    fun read(path: String) = context.contentResolver.openInputStream(loads.places.address(loads.find(path)!!))!!.use { it.readBytes() }
+
+    fun nameOf(path: String) = context.contentResolver.query(loads.places.address(loads.find(path)!!), null, null, null, null)!!.use {
+        it.moveToFirst()
+        it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))!!
+    }
+}
+
+/** What a yes to an old phone's question about the phone's Downloads gives. Android gives both for one yes. A test that waits for the question comes before the first with this. */
+private fun World.mayWrite() {
+    if (Build.VERSION.SDK_INT < 29) for (what in listOf("READ", "WRITE")) runner.uiAutomation.grantRuntimePermission("drip.demo", "android.permission.${what}_EXTERNAL_STORAGE")
+}
+
+/** Half of the file at first, and later the rest when it's asked for that, as servers with an `ETag` do. */
+private fun part(asked: Asked, file: ByteArray, tag: String = "\"one\"", cut: Boolean = false): Reply {
+    val from = asked.headers["range"]?.takeIf { asked.headers["if-range"] == tag }?.removePrefix("bytes=")?.substringBefore('-')?.toInt()
+    val headers = listOf("ETag: $tag", "Content-Type: application/pdf")
+    if (from == null) return Reply(200, file, headers, cut)
+    return Reply(206, file.copyOfRange(from, file.size), headers + "Content-Range: bytes $from-${file.size - 1}/${file.size}", cut)
+}
+
+/** As a browser does it. Android would ask which app to take, because nobody has the server of this address. */
+private fun World.follows(link: String) {
+    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage("drip.demo")
+    runner.targetContext.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    runner.waitForIdleSync()
 }
 
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
@@ -75,6 +204,13 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         Web.answer = { asked ->
             when (asked.path) {
                 "/old", "/sent" -> Reply(302, headers = listOf("Location: /new"))
+                "/same-port" -> Reply(302, headers = listOf("Location: https://a.example.com:443/new"))
+                "/other-port" -> Reply(302, "other port".toByteArray(), listOf("Location: https://a.example.com:8443/new"))
+                "/slash" -> Reply(302, "slash".toByteArray(), listOf("Location: https://evil.com\\@a.example.com/new"))
+                "/slash-post" -> Reply(307, "slash".toByteArray(), listOf("Location: https://evil.com\\@a.example.com/new"))
+                "/user" -> Reply(302, "user".toByteArray(), listOf("Location: https://user@a.example.com/new"))
+                "/space" -> Reply(302, "space".toByteArray(), listOf("Location: https://a.example.com/new path"))
+                "/broken-url" -> Reply(302, "broken".toByteArray(), listOf("Location: http://[bad"))
                 "/again" -> Reply(307, headers = listOf("Location: /new"))
                 "/away" -> Reply(302, "elsewhere".toByteArray(), listOf("Location: https://b.example.com/new"))
                 "/round" -> Reply(302, headers = listOf("Location: /round"))
@@ -87,6 +223,12 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("[GET Größe, 200, ]", get("https://a.example.com/new"))
         same("[nicht da: Ü, 404, ]", get("https://a.example.com/none?a=1"))
         same("[GET Größe, 200, ]", get("https://a.example.com/old"))
+        same("[GET Größe, 200, ]", get("https://a.example.com/same-port"))
+        same("[other port, 302, ]", get("https://a.example.com/other-port"))
+        same("[slash, 302, ]", get("https://a.example.com/slash"))
+        same("[user, 302, ]", get("https://a.example.com/user"))
+        same("[space, 302, ]", get("https://a.example.com/space"))
+        same("[broken, 302, ]", get("https://a.example.com/broken-url"))
         same("[elsewhere, 302, ]", get("https://a.example.com/away"), "the engine hasn't allowed the other server")
         same("failed 4 The server sends this from one address to the next", get("https://a.example.com/round"))
         same("[POST Größe, 200, ]", post("/again"))
@@ -103,6 +245,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         val form = "name=Zo%C3%AB+%26+co&x="
         same(listOf("POST /again $form", "POST /new $form", "POST /sent $form", "GET /new"), Web.asked.filter { "POST" in it || it == "GET /new" }.dropWhile { "POST" !in it }.take(4))
+        same("[slash, 307, ]", post("/slash-post"))
         same(1, Web.asked.count { it == "GET /cut" }, "how often the broken one was asked")
     },
 
@@ -120,6 +263,10 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 ))
                 "/vtop/renews" -> Reply(200, headers = listOf("Set-Cookie: JSESSIONID=c; Path=/vtop", "Set-Cookie: SERVER=; Domain=example.com; Path=/; Max-Age=0"))
                 "/vtop/short" -> Reply(200, headers = listOf("Set-Cookie: short=1; Max-Age=1; Path=/"))
+                "/suffix" -> Reply(200, headers = listOf(
+                    "Set-Cookie: bad=1; Domain=ac.in", "Set-Cookie: bad2=1; Domain=co.uk", "Set-Cookie: bad3=1; Domain=github.io",
+                    "Set-Cookie: ok=1; Domain=vitap.ac.in",
+                ))
                 else -> Reply(200)
             }
         }
@@ -149,6 +296,24 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         fun given(value: String) = hears("https://a.example.com/", "a.example.com\t/\tfalse\tfalse\t0\ta\t$value")
         same("a=b", given("b\rX: y\r\nnonsense"), "the rest isn't from here")
         same("", given("b\u0000X: y"), "what no header can have")
+        // Multi-label public suffixes never get wide cookies.
+        val vitap = get("https://vtop.vitap.ac.in/suffix", "")
+        same("ok=1", hears("https://login.vitap.ac.in/", vitap), "same university")
+        same("", hears("https://other.ac.in/", vitap), "not all of ac.in")
+        same("", hears("https://other.ac.in/", "ac.in\t/\ttrue\tfalse\t0\tbad\t1"), "stored public suffix")
+        same("", hears("https://other.github.io/", get("https://a.github.io/suffix", "")), "not all of github.io")
+    },
+
+    "plugins: a script that asks for a thousand things gets no thousand threads" to {
+        val script = Script(this)
+        fun threads() = Thread.getAllStackTraces().keys.count { it.name == "plugin" }
+        val go = CountDownLatch(1)
+        repeat(300) { script.begin(Kinds.nil) { call -> call.work { go.await(); call.done(Unit) } } }
+        SystemClock.sleep(300)
+        val most = threads()
+        go.countDown()
+        check(most <= 64) { "$most threads" }
+        repeat(300) { check(script.next() != null) { "one was forgotten" } }
     },
 
     "http_android closes the connection of a call that nobody waits for" to {
@@ -192,6 +357,26 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val second = load()
         check(second != first && File(first).exists()) { "$first and then $second" }
         same(second, load())
+        same(emptyList<String>(), folder.listFiles().orEmpty().map { it.name }.filter { it.startsWith("half") }, "no half files left")
+        folder.deleteRecursively()
+    },
+
+    "http_android makes room for pictures, but keeps those that the app has got" to {
+        val script = Script(this)
+        val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }
+        val size = hills().size.toLong()
+        fun load(pictures: PicturesAnswer, name: String) = File(script.ask(Kinds.image) { pictures.load(it, "https://a.example.com/$name.png") }!!)
+        Web.answer = { Reply(200, hills()) }
+        val before = PicturesAnswer(script.app, 2 * size)
+        val old = listOf("a", "b").map { load(before, it) }
+        old.forEachIndexed { at, file -> file.setLastModified(System.currentTimeMillis() - 10_000 + 1000 * at) }
+        // The app begins again. There is room for two, and it shows three new ones.
+        val now = PicturesAnswer(script.app, 2 * size)
+        val first = load(now, "c")
+        same(listOf(false, true, true), (old + first).map { it.exists() }, "the oldest one goes")
+        val all = listOf(first, load(now, "d"), load(now, "e"))
+        same(listOf(false, false), old.map { it.exists() }, "those of the last run")
+        check(all.all { it.exists() }) { "a picture is gone that the app shows" }
         folder.deleteRecursively()
     },
 
@@ -259,5 +444,548 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Look")
         shows("I can see")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "background_android knows the next time of a day, whatever the clock did" to {
+        fun time(text: String) = java.time.ZonedDateTime.parse(text).toInstant().toEpochMilli()
+        /** When a job at eight in the morning is next, in the zone of [now]. */
+        fun next(ran: String, now: String, at: Long = 8 * 60): String {
+            val zone = java.time.ZonedDateTime.parse(now).zone
+            return java.time.Instant.ofEpochMilli(Plans.daily(at * 60_000, time(ran), time(now), zone)).atZone(zone).toLocalDateTime().toString()
+        }
+        val delhi = "+05:30[Asia/Kolkata]"
+        val berlin = "+01:00[Europe/Berlin]"
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2026-12-24T08:00:01$delhi"), "it just ran")
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2026-12-25T08:20:00$delhi"), "a late alarm")
+        same("2026-12-25T08:00", next("2026-12-20T08:00:01$delhi", "2026-12-25T07:00:00$delhi"), "after days without power")
+        same("2026-12-25T08:00", next("2026-12-20T08:00:01$delhi", "2026-12-25T09:00:00$delhi"), "after days without power, an hour late")
+        same("2026-12-26T08:00", next("2026-12-20T08:00:01$delhi", "2026-12-25T21:00:00$delhi"), "the next is closer than the one that was missed")
+        same("2026-12-25T23:50", next("2026-12-25T00:30:00$delhi", "2026-12-25T00:30:00$delhi", 23 * 60 + 50), "it ran after midnight for the day before")
+        // The same moment is half past three in the morning there.
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2026-12-24T03:30:02$berlin"), "a flight to the west")
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$berlin", "2026-12-25T10:00:00$delhi"), "a flight to the east, over the time")
+        same("2025-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2025-12-24T09:00:00$delhi"), "a clock that was a year ahead")
+        // In the night to the 29th of March, there is no half past two.
+        same("2027-03-28T03:30", java.time.Instant.ofEpochMilli(Plans.daily(9_000_000, time("2027-03-27T02:30:01$berlin"), time("2027-03-27T12:00:00$berlin"), java.time.ZoneId.of("Europe/Berlin"))).atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDateTime().toString())
+    },
+
+    "wakes: a job runs at its moment, also while the app is closed" to {
+        until("the plan") { planned("Often").size == 1 }
+        val often = planned("Often").single()
+        same(listOf<Any>(true, 900_000L, true, JobInfo.NETWORK_TYPE_ANY), often.run {
+            @Suppress("DEPRECATION")
+            listOf<Any>(isPeriodic, intervalMillis, isPersisted, networkType)
+        }, "every 15 minutes")
+        press("Never")
+        press("Later")
+        shows("done later")
+        restart {
+            begins(often)
+            until("the job without the app") { "often" in saved() }
+        }
+        shows("done later often")
+        // Opening the app again doesn't begin its time anew.
+        same(1, planned("Often").size)
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "wakes: one that fails comes again, and one that runs isn't started twice" to {
+        press("Stubborn")
+        until("the first try") { planned("Stubborn").singleOrNull()?.let { it.backoffPolicy == JobInfo.BACKOFF_POLICY_EXPONENTIAL } == true }
+        // Android would wait for half a minute.
+        android.os.SystemClock.sleep(1000)
+        begins(planned("Stubborn").single())
+        shows("done stubborn")
+        until("the end") { planned("Stubborn").isEmpty() }
+        press("Slow")
+        until("the slow one") { planned("Slow").size == 1 }
+        android.os.SystemClock.sleep(500)
+        begins(planned("Slow").single())
+        shows("done stubborn slow")
+        android.os.SystemClock.sleep(4000)
+        same(true, main { renderer.view.words() }.contains("done stubborn slow"), "it ran once")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: a notice needs the user's yes, and comes once for the same news" to {
+        if (Build.VERSION.SDK_INT >= 33) {
+            check(activity.checkSelfPermission(NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) { "tools/android-test takes the permission back first" }
+            press("Lesson")
+            // The demo has a screen of its own before Android's question.
+            press("Continue")
+            system("permission_deny_button")
+            until("the reason") { renderer.view.words().any { it.startsWith("problem ") && it.length > 10 } }
+            runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        }
+        press("Lesson")
+        val first = notice("lesson")
+        same(listOf("Compilers", "In ten minutes", "I'm coming, Not today"), first.run { listOf(says(TITLE), says(TEXT), actions.joinToString { it.title }) })
+        val channel = notices.getNotificationChannel("lessons")
+        same("Lessons ${NotificationManager.IMPORTANCE_DEFAULT}", "${channel.name} ${channel.importance}")
+        press("Moved")
+        until("the change") { notices.activeNotifications.any { it.tag == "lesson" && it.notification.says(TEXT) == "In room 12" } }
+        check(notice("lesson").flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) { "it would make a sound again" }
+        // The user takes it away, and the app begins anew.
+        notices.cancel("lesson", 1)
+        until("the end") { notices.activeNotifications.isEmpty() }
+        restart()
+        press("Lesson")
+        press("What")
+        shows("there ")
+        same(0, notices.activeNotifications.size, "it isn't told again")
+        press("Next")
+        same("Physics", notice("lesson").says(TITLE))
+        check(notice("lesson").flags and Notification.FLAG_ONLY_ALERT_ONCE == 0) { "other news makes a sound" }
+        press("What")
+        shows("there lesson: Physics, ")
+        press("Take")
+        until("the end") { notices.activeNotifications.isEmpty() }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: a button works while the app is closed" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Next")
+        press("Lesson")
+        val buttons = notice("lesson", "Compilers").actions
+        restart {
+            buttons[0].actionIntent.send()
+            until("the press") { saved().contains("lesson/come") }
+            same(0, notices.activeNotifications.size, "it goes when it's pressed")
+        }
+        shows("pressed lesson/come")
+        // Next to an open app too, and any name works.
+        buttons[1].actionIntent.send()
+        shows("pressed lesson/come lesson/a/b?c")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "tells: nothing private on the lock screen unless the app says so" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Secret")
+        val secret = notice("secret")
+        same(listOf("from Zoë", Notification.VISIBILITY_SECRET), listOf(secret.says(TEXT), secret.visibility))
+        press("Public")
+        val public = notice("public")
+        same(listOf("from Zoë", Notification.VISIBILITY_PRIVATE), listOf(public.says(TEXT), public.visibility))
+        same(listOf("A message", ""), public.publicVersion.run { listOf(says(TITLE), says(TEXT)) })
+        same(NotificationManager.IMPORTANCE_LOW, notices.getNotificationChannel("messages").importance)
+        // The plugin that a test asks has no secret in it either.
+        press("What")
+        shows("there secret: A message, ; public: A message, ")
+    },
+
+    "loads: a download goes on where it stopped, and leaves nothing when it is cancelled" to {
+        val file = ByteArray(400_000) { (it * 31 / 7).toByte() }
+        val it = Loading(this)
+        val folder = File(activity.getExternalFilesDir(null), "downloads")
+        val ranges = CopyOnWriteArrayList<String>()
+        var open = false
+        it.serve { asked ->
+            if (asked.path == "/none") return@serve Reply(404)
+            ranges += asked.headers["range"] ?: "-"
+            // The first answer breaks off in the middle, and then the server has too much to do.
+            if (ranges.size > 1 && !open) Reply(503) else part(asked, file, cut = ranges.size == 1)
+        }
+        same("", it.start("/notes", "The notes", cookies = "who=ada"))
+        // The app itself begins one too, with what a script says.
+        press("Begin")
+        until("the break") { ranges.size >= 3 && it.one("/notes")!!.run { state == State.Waiting && loaded == 200_000L } }
+        // Nobody has the app open when the rest comes, and the app hears of it.
+        restart {
+            open = true
+            begins(scheduler.allPendingJobs.single { job -> job.id == Loads.FIRST + it.loads.find("/notes")!!.number })
+            until("the end", 60) { "/notes true" in saved() }
+        }
+        same(listOf("-", "bytes=200000-"), ranges.distinct())
+        check(it.read("/notes").contentEquals(file)) { "it's another file" }
+        same("The notes.pdf", it.nameOf("/notes"))
+        same(listOf("The notes", 400_000L, 400_000L), it.one("/notes")!!.run { listOf(title, loaded, size) })
+        shows("files /notes 400000, begun 0")
+        press("Cancel")
+        shows("files /notes 400000")
+        press("Open")
+        shows("problem This file isn't there any more")
+
+        // One that hangs is cancelled, and takes its half file along.
+        it.serve { asked -> part(asked, file, cut = true) }
+        it.start("/slow")
+        until("some of it") { it.one("/slow")!!.loaded > 0 }
+        shows("open true")
+        val files = folder.walk().count { it.isFile }
+        // The same name again changes nothing about it.
+        it.start("/slow")
+        it.loads.remove("/slow")
+        until("the end of the half file") { folder.walk().count { it.isFile } == files - 1 }
+        until("the end of the connection") { "/slow" in Web.left }
+        same(listOf("GET /slow"), it.asked)
+        shows("open false")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        for (load in it.loads.all()) it.loads.remove(load.name)
+        same(0, folder.walk().count { it.isFile }, "files")
+    },
+
+    "loads: Android can stop it in the middle, and it goes on from there" to {
+        val it = Loading(this)
+        val file = ByteArray(300_000) { (it * 7 / 3).toByte() }
+        val ranges = CopyOnWriteArrayList<String>()
+        it.serve { asked ->
+            ranges += asked.headers["range"] ?: "-"
+            part(asked, file, cut = ranges.size == 1)
+        }
+        it.start("/slow")
+        until("the middle") { it.one("/slow")!!.loaded == 150_000L }
+        val job = Loads.FIRST + it.loads.find("/slow")!!.number
+        val said = runner.uiAutomation.executeShellCommand("cmd jobscheduler timeout drip.demo $job")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(said).use { it.readBytes() }
+        until("the stop") { it.one("/slow")!!.state == State.Waiting }
+        same(150_000L, it.one("/slow")!!.loaded)
+        begins(scheduler.allPendingJobs.single { it.id == job })
+        same(State.Done, it.ends(this, "/slow"))
+        same(listOf("-", "bytes=150000-"), ranges)
+        check(it.read("/slow").contentEquals(file)) { "it's another file" }
+        it.loads.remove("/slow")
+    },
+
+    "loads: another version of the file never meets the half one" to {
+        val it = Loading(this)
+        val old = ByteArray(300_000) { 1 }
+        val new = ByteArray(250_000) { 2 }
+        for (path in listOf("/changed", "/weak", "/wrong", "/liar")) {
+            var count = 0
+            it.serve { asked ->
+                count += 1
+                when {
+                    count == 1 -> part(asked, old, if (path == "/weak") "W/\"one\"" else "\"one\"", cut = true)
+                    // It sends a part of another file, or another part. Both are as long as what is missing.
+                    path == "/wrong" && count == 2 -> Reply(206, ByteArray(150_000), listOf("ETag: \"two\"", "Content-Range: bytes 150000-299999/300000"))
+                    path == "/liar" && count == 2 -> Reply(206, ByteArray(150_000), listOf("ETag: \"one\"", "Content-Range: bytes 10-150009/300000"))
+                    else -> part(asked, new, "\"two\"")
+                }
+            }
+            it.start(path)
+            same(State.Done, it.ends(this, path), path)
+            check(it.read(path).contentEquals(new)) { "$path has two halves" }
+        }
+        // One that says how long it is and sends less is never done.
+        it.serve { asked -> part(asked, old, cut = asked.path == "/short") }
+        it.start("/short")
+        until("two halves") { it.asked.size >= 2 && it.one("/short")!!.loaded > 0 }
+        check(it.one("/short")!!.state != State.Done) { "half a file is done" }
+        it.loads.remove("/short")
+    },
+
+    "loads: what is private goes to the first server and to no other" to {
+        val it = Loading(this)
+        val to = mapOf(
+            "/same" to "/file", "/other" to "https://x.files.example.com/file", "/port" to "https://a.example.com:8443/file",
+            "/plain" to "http://a.example.com/file", "/evil" to "https://evil.com/file", "/near" to "https://files.example.com/file",
+            "/user" to "https://a.example.com@evil.com/file", "/slash" to "https://evil.com\\@a.example.com/file", "/round" to "/round",
+            "/out" to "https://x.files.example.com/back", "/back" to "https://a.example.com/file",
+        )
+        fun asks(path: String, status: Int = 302, form: Map<String, String>? = null): Pair<State, List<String>> {
+            it.serve { asked -> to[asked.path]?.let { Reply(status, headers = listOf("Location: $it")) } ?: Reply(200, "file".toByteArray()) }
+            same("", it.start(path, headers = mapOf("X-Plain" to "open"), secret = mapOf("Authorization" to "Bearer 7"), cookies = "who=ada", form = form))
+            return (it.ends(this, path) to it.asked.toList()).also { _ -> it.loads.remove(path) }
+        }
+        val all = "Bearer 7 who=ada open"
+        same(State.Done to listOf("GET /same $all", "GET /file $all"), asks("/same"))
+        same(State.Done to listOf("GET /other $all", "GET /file open"), asks("/other"))
+        // Whoever has the other server could have picked where it goes back to.
+        same(State.Done to listOf("GET /out $all", "GET /back open", "GET /file open"), asks("/out"))
+        // `needs` doesn't name them, or nobody could be sure who listens.
+        for (path in listOf("/port", "/plain", "/evil", "/near", "/user", "/slash")) same(State.Failed to listOf("GET $path $all"), asks(path), path)
+        same(State.Failed to List(6) { "GET /round $all" }, asks("/round"))
+        val form = mapOf("a" to "ü&", "b" to "")
+        val sent = "a=%C3%BC%26&b="
+        same(State.Done to listOf("POST /same $sent $all", "POST /file $sent $all"), asks("/same", 307, form))
+        same(State.Done to listOf("POST /same $sent $all", "GET /file $all"), asks("/same", 303, form))
+        same(State.Failed to listOf("POST /other $sent $all"), asks("/other", 308, form))
+        same(State.Done to listOf("POST /other $sent $all", "GET /file open"), asks("/other", 302, form))
+    },
+
+    "web: a plugin reads an address as the engine does" to {
+        val hosts = listOf("a.com", "*.b.com", "c.com:8443")
+        val from = URL("https://a.com/x/y?z")
+        fun reach(location: String) = sentTo(from, location)?.takeIf { it.isOn(hosts) }?.toString()
+        // The same ones as in crates/drip-code/src/needs.rs, and what only a server can say.
+        val good = mapOf(
+            "https://a.com" to "https://a.com", "https://a.com:443/X" to "https://a.com:443/X", "https://x.y.b.com/" to "https://x.y.b.com/",
+            "HTTPS://A.com/" to "https://A.com/", "https://c.com:8443/" to "https://c.com:8443/", "/w" to "https://a.com/w", "w" to "https://a.com/x/w",
+            "//x.b.com/w" to "https://x.b.com/w",
+        )
+        for ((location, to) in good) same(to, reach(location), location)
+        val bad = listOf(
+            "", "http://a.com/", "https:/a.com", "https:a.com", "https://", "https:///a.com", "https://evil.com/a.com", "https://a.com.evil.com/", "https://evila.com/",
+            "https://a.com@evil.com/", "https://a.com:x@evil.com/", "https://evil.com\\a.com/", "https://evil.com\\@a.com/", "https://a.com./", "https://a.com:80/",
+            "https://b.com/", "https://evilb.com/", "https://*.b.com/", "https://c.com/", "https://a.com\n.b.com/", "https://\u0430.b.com/", " https://a.com/", "//evil.com/w",
+            "file:///data/x", "javascript:x", "https://[::1]/",
+        )
+        for (location in bad) same(null, reach(location), location)
+        check(sameServer(from, URL("https://A.com:443/")) && !sameServer(from, URL("https://a.com:444/"))) { "another port is another server" }
+    },
+
+    "loads: a form is sent once, and nothing private stays on the phone" to {
+        val it = Loading(this)
+        val secret = "s3cr3t"
+        fun kept() = it.private.walk().filter { it.isFile }.map { it.readBytes().decodeToString() }.joinToString("\n")
+        it.serve { asked -> part(asked, ByteArray(100_000), cut = true) }
+        fun start(path: String) = it.start(path, "Marks", secret = mapOf("X-Key" to secret), cookies = "who=$secret", form = mapOf("pin" to secret))
+        start("/broken")
+        same(State.Failed, it.ends(this, "/broken"))
+        same(1, it.asked.size, "how often the server got the form")
+        check(secret !in kept()) { "something private stays" }
+        // While it waits it has to be somewhere: in the one folder that no backup and no other app has.
+        it.serve { asked -> part(asked, ByteArray(100_000), cut = true) }
+        start("/slow")
+        until("the server") { it.asked.isNotEmpty() }
+        check(secret in kept()) { "it couldn't begin again" }
+        check(secret !in File(it.private, "list").readText()) { "it's in the list" }
+        it.loads.remove("/slow")
+        check(secret !in kept()) { "something private stays" }
+        // The phone ended the app after it had sent the form.
+        it.asked.clear()
+        it.loads.start("/sent", Secrets(emptyMap(), "", mapOf("pin" to secret))) { number ->
+            Load(number, "/sent", "Marks", "App", "Marks", "https://a.example.com/sent", emptyList(), emptyMap(), true, true, false, false, false).apply { sent = true }
+        }
+        same(State.Failed, it.ends(this, "/sent"))
+        same(emptyList<String>(), it.asked.toList(), "what the server got")
+        // The address of one that is over could be good for others too.
+        it.serve { Reply(200, "file".toByteArray()) }
+        it.start("/file?key=$secret", "Marks", headers = mapOf("X-Plain" to secret))
+        it.ends(this, "/file?key=$secret")
+        same(1, File(it.private, "list").readText().split(secret).size - 1, "only its name")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "loads: a header that would say something else is an error without its value" to {
+        val it = Loading(this)
+        it.serve { Reply(200) }
+        fun plain(name: String, value: String = "s3cr3t") = it.start("/file", headers = mapOf(name to value))
+        same("failed 4 The header `authorization` is private, so it belongs in `secret_headers`", plain("authorization"))
+        same("failed 4 The header `Proxy-Authorization` is private, so it belongs in `secret_headers`", plain("Proxy-Authorization"))
+        same("failed 4 The header `Cookie` is private, so it belongs in `cookies`", plain("Cookie"))
+        for (name in listOf("Host", "content-length", "Transfer-Encoding", "Connection", "Range")) same("failed 4 The header `$name` can't be set", plain(name))
+        for (name in listOf("", "X Y", "X:", "X\r\nY", "Ü", "X\u0000")) same("failed 4 This isn't the name of a header", plain(name), name)
+        for (value in listOf("s3cr3t\r\nHost: evil.com", "s3cr3t\n", "s3cr3t\u0000", "s3cr3t ü")) {
+            same("failed 4 The header `X-Key` has a character that no header can have", plain("X-Key", value))
+            same("failed 4 The header `X-Key` has a character that no header can have", it.start("/file", secret = mapOf("X-Key" to value)))
+            same("failed 4 The cookies have a character that no header can have", it.start("/file", cookies = value))
+        }
+        same("failed 4 The header `x-key` is there twice", it.start("/file", headers = mapOf("X-Key" to "1"), secret = mapOf("x-key" to "2")))
+        same(emptyList<String>(), it.asked.toList(), "what the server heard")
+        same(emptyList<Any>(), it.loads.all())
+    },
+
+    "loads: a file has a name that is safe and says what it is" to {
+        val names = mapOf(
+            "Notes" to "Notes.pdf", "Notes.pdf" to "Notes.pdf", "Notes for week 3.5" to "Notes for week 3.5.pdf", "a/b\\c" to "a_b_c.pdf",
+            "../../databases/x" to "_._databases_x.pdf", "..hidden.txt" to "hidden.txt", "" to "file.pdf", " . / . " to "_.pdf", "...." to "file.pdf",
+            "a\r\nb\u0000c.txt" to "abc.txt", "invoice\u202Efdp.apk" to "invoicefdp.apk", "Zoë 🙂 நிலை.txt" to "Zoë 🙂 நிலை.txt", ".pdf" to "pdf.pdf",
+        )
+        same(names.values.toList(), names.keys.map { fileName(it, "application/pdf") })
+        same(listOf("Notes", "a.zip"), listOf(fileName("Notes", null), fileName("a.zip", "text/plain")))
+        // A family is one character of 25 bytes. No name ends inside of it, and its end stays.
+        val family = "👨‍👩‍👧‍👦"
+        val long = fileName(family.repeat(40) + ".tar.gz", null)
+        check(long.toByteArray().size in 150..180 && long.endsWith(".gz")) { "${long.toByteArray().size} bytes" }
+        same("", long.removeSuffix(".gz").replace(family, ""))
+    },
+
+    "loads: only an old phone asks before a file goes into the phone's Downloads" to {
+        val it = Loading(this)
+        it.serve { Reply(200, "file".toByteArray(), listOf("Content-Type: text/plain")) }
+        if (Build.VERSION.SDK_INT < 29) {
+            check(activity.checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") != PackageManager.PERMISSION_GRANTED) { "it's allowed already" }
+            press("Public")
+            // The app's own screen says why first.
+            press("Continue")
+            system("permission_deny_button")
+            shows("problem denied")
+            same(emptyList<Any>(), it.loads.all())
+            // No tap counts while that screen still leaves.
+            until("the end of the reason") { "Continue" !in renderer.view.words() }
+            settle()
+            press("Public")
+            press("Continue")
+            system("permission_allow_button")
+        } else {
+            press("Public")
+        }
+        until("the beginning") { it.one("public") != null }
+        same(State.Done, it.ends(this, "public"))
+        same("Everybody.txt", it.nameOf("public"))
+        it.loads.remove("public")
+    },
+
+    "loads: a file is where the script wants it, and two with one name are two" to {
+        mayWrite()
+        val it = Loading(this)
+        it.serve { asked -> Reply(200, asked.path.toByteArray(), listOf("Content-Type: text/plain")) }
+        @Suppress("DEPRECATION")
+        val public = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Drip demo")
+        // What a run that failed left behind.
+        public.listFiles().orEmpty().forEach { it.delete() }
+        val ways = listOf<(String) -> String?>(
+            { path -> it.start(path, "Week 1") },
+            { path -> it.start(path, "Week 1", to = Place.Private) },
+            { path -> it.start(path, "Week 1", public = true) },
+            { path -> it.start(path, "Any", public = true, fileName = "My/list.csv") },
+        )
+        val paths = ways.indices.flatMap { at -> listOf("/$at/one", "/$at/two").onEach { path -> same("", ways[at](path)) } }
+        for (path in paths) same(State.Done, it.ends(this, path), path)
+        for (path in paths) same(path, it.read(path).decodeToString())
+        same(listOf("Week 1.txt", "Week 1.txt", "Week 1.txt", "Week 1.txt"), paths.take(4).map(it::nameOf))
+        // Android may leave out the space.
+        fun two(names: List<String>) = names.map { name -> name.replace(" (1)", "(1)") }.sorted()
+        same(listOf("Week 1(1).txt", "Week 1.txt"), two(paths.subList(4, 6).map(it::nameOf)))
+        same(listOf("My_list(1).csv", "My_list.csv"), two(paths.subList(6, 8).map(it::nameOf)))
+        same(4, public.list()!!.size, "files that everybody can find")
+        check(File(it.private, "files").walk().count { it.isFile } == 2) { "the private ones" }
+
+        // Another app may read the one that was opened, and nothing else.
+        val address = it.loads.places.address(it.loads.find("/1/one")!!)
+        check(runCatching { it.context.contentResolver.openOutputStream(address, "rw") }.isFailure) { "another app can write into it" }
+        val beside = address.buildUpon().path("/../list").build()
+        check(runCatching { it.context.contentResolver.openInputStream(beside) }.isFailure) { "another app can read more" }
+
+        // The user takes some away, in another app.
+        File(public, "Week 1.txt").delete()
+        File(it.private, "files").listFiles()!!.first().deleteRecursively()
+        until("the look") { it.loads.look().size == 6 }
+        for (load in it.loads.all()) it.loads.remove(load.name)
+        same(0, public.list().orEmpty().size, "files in the end")
+    },
+
+    "loads: many with one name begin at once, and each has its own file" to {
+        mayWrite()
+        val it = Loading(this)
+        it.serve { asked -> Reply(200, asked.path.toByteArray(), listOf("Content-Type: text/plain")) }
+        val paths = List(8) { "/$it" }
+        for (path in paths) same("", it.start(path, "Same", public = true))
+        for (path in paths) same(State.Done, it.ends(this, path), path)
+        same(paths, paths.map { path -> it.read(path).decodeToString() })
+        same(8, paths.map(it::nameOf).toSet().size, "names")
+        for (path in paths) it.loads.remove(path)
+    },
+
+    // Android throws a half one out of the phone's Downloads when it waited for a week, and a user can clear the app's folder.
+    "loads: one begins anew when somebody has deleted its half file" to {
+        mayWrite()
+        val it = Loading(this)
+        val file = ByteArray(300_000) { (it * 7 / 3).toByte() }
+        for (public in listOf(false, true)) {
+            var count = 0
+            it.serve { asked ->
+                count += 1
+                if (count in 2..3) Reply(503) else part(asked, file, cut = count == 1)
+            }
+            val path = "/gone/$public"
+            same("", it.start(path, public = public))
+            until("the wait") { count == 3 && it.one(path)!!.state == State.Waiting }
+            same(150_000L, it.one(path)!!.loaded)
+            val load = it.loads.find(path)!!
+            val half = it.loads.places.file(load)
+            check(half?.delete() ?: (it.context.contentResolver.delete(android.net.Uri.parse(load.public), null, null) == 1)) { "it can't be deleted" }
+            until("the job") { scheduler.allPendingJobs.any { it.id == Loads.FIRST + load.number } }
+            begins(scheduler.allPendingJobs.single { it.id == Loads.FIRST + load.number })
+            same(State.Done, it.ends(this, path), path)
+            check(it.read(path).contentEquals(file)) { "$path is another file" }
+            it.loads.remove(path)
+        }
+    },
+
+    "loads: it waits for the network and the charger that the script wants" to {
+        val it = Loading(this)
+        it.serve { asked -> part(asked, ByteArray(100_000), cut = true) }
+        fun job(path: String) = scheduler.allPendingJobs.single { job -> job.id == Loads.FIRST + it.loads.find(path)!!.number }
+        @Suppress("DEPRECATION")
+        fun kind(path: String) = job(path).networkType to job(path).isRequireCharging
+        it.start("/slow?1")
+        it.start("/slow?2", onMobile = false)
+        it.start("/slow?3", roaming = true)
+        it.start("/slow?4", charging = true)
+        same(
+            listOf(JobInfo.NETWORK_TYPE_NOT_ROAMING to false, JobInfo.NETWORK_TYPE_UNMETERED to false, JobInfo.NETWORK_TYPE_ANY to false, JobInfo.NETWORK_TYPE_NOT_ROAMING to true),
+            (1..4).map { kind("/slow?$it") },
+        )
+        if (Build.VERSION.SDK_INT >= 34) same(listOf(true, false), listOf(job("/slow?1"), job("/slow?4")).map { it.isUserInitiated })
+        check((1..4).all { number -> job("/slow?$number").isPersisted }) { "a restart of the phone would end it" }
+        for (load in it.loads.all()) it.loads.remove(load.name)
+        same(emptyList<Int>(), scheduler.allPendingJobs.map { it.id }.filter { it in Loads.FIRST..Loads.FIRST + 100_000 }, "jobs in the end")
+    },
+
+    "loads: the user sees it, can stop it, and can open it when it is done" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        val it = Loading(this)
+        fun shown(title: String) = notices.activeNotifications.firstOrNull { it.notification.extras.getString(TITLE) == title }?.notification
+        it.serve { asked -> if (asked.path == "/slow") part(asked, ByteArray(100_000), cut = true) else Reply(200, "file".toByteArray(), listOf("Content-Type: text/plain")) }
+        it.start("/slow", "The slow one", cookies = "who=s3cr3t")
+        until("the notification") { shown("The slow one") != null }
+        check("s3cr3t" !in "${shown("The slow one")!!.extras}") { "it says something private" }
+        shown("The slow one")!!.actions.single().actionIntent.send()
+        until("the end") { it.one("/slow") == null && shown("The slow one") == null }
+        it.start("/quiet", "The quiet one")
+        it.start("/loud", "The loud one", done = true)
+        until("the other notification") { shown("The loud one")?.smallIcon?.resId == android.R.drawable.stat_sys_download_done }
+        same(State.Done, it.ends(this, "/quiet"))
+        until("the end of the quiet one") { shown("The quiet one") == null }
+        it.loads.remove("/loud")
+        until("the end of the loud one") { shown("The loud one") == null }
+        it.loads.remove("/quiet")
+    },
+
+    "places: a link of the web opens its place, and back goes to where the user was" to {
+        follows("https://marks.example.com/open/places.About?part=3&utm_source=mail#top")
+        shows("about 3")
+        main { renderer.back() }
+        shows("start nobody")
+        // What anybody could send.
+        for (bad in listOf("", "places.About?part=three", "places.Mark?id=%C3", "%00%FF", "../places.About?part=4/", "places.About?part=" + "9".repeat(5000))) {
+            follows("https://marks.example.com/open/$bad")
+        }
+        follows("https://marks.example.com/open/places.About?part=5")
+        shows("about 5")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "places: a link for an account waits for it, and says when it's for another" to {
+        press("Ada")
+        shows("start 23BCE0001")
+        press("Write")
+        until("the link") { renderer.view.words().any { it.startsWith("written places.Mark?") } }
+        val link = renderer.view.words().first { it.startsWith("written ") }.removePrefix("written ")
+        check("23BCE" !in link && link.endsWith("&id=a%2Fb%20%C3%BC&tab=Best")) { link }
+        restart()
+        follows("https://marks.example.com/open/$link")
+        shows("said sign in first")
+        press("Zoe")
+        shows("said for another account")
+        press("Ada")
+        follows("https://marks.example.com/open/$link")
+        shows("mark a/b ü true 23BCE0001")
+    },
+
+    "places: a tap on a notice opens its place" to {
+        if (Build.VERSION.SDK_INT >= 33) runner.uiAutomation.grantRuntimePermission("drip.demo", NOTIFICATIONS)
+        press("Notice")
+        notice("mark").contentIntent.send()
+        shows("about 7")
+        main { renderer.back() }
+        shows("start nobody")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "wakes: to the minute only when the user allows it" to {
+        fun allow(how: String) = runner.uiAutomation.executeShellCommand("appops set drip.demo SCHEDULE_EXACT_ALARM $how").close()
+        val alarms = activity.getSystemService(android.app.AlarmManager::class.java)
+        // Android would end the app if a test took it back.
+        check(!alarms.canScheduleExactAlarms()) { "tools/android-test takes the permission back first" }
+        press("Exactly")
+        until("the reason") { renderer.view.words().any { it.startsWith("problem ") && it.length > 10 } }
+        allow("allow")
+        until("the yes") { alarms.canScheduleExactAlarms() }
+        press("Exactly")
+        shows("done later")
     },
 )

@@ -1,21 +1,60 @@
-// An app that uses the plugins of this folder: it reads a table out of a web page, shows a picture from the web, and shares a line.
+// An app that uses the plugins of this folder: it reads a table out of a web page, also while it's closed, and then tells of new marks. It
+// shows a picture from the web, and shares a line.
+use background
+use downloads
 use html
 use http
+use links
+use links.to(OneMark) as mark_link
+use notices
 use pictures
 use share
 needs Http("marks.example.com")
 needs Pictures("marks.example.com")
+needs Downloads("marks.example.com")
 
 type Mark { key course: text, points: text }
 
 source marks: [Mark] = fetch_marks() fresh for 1h
 source photo: Image? = fetch_photo() fresh for 1d
 state problem = ""
+saved quiet_until: time? = nil
 
 fn fetch_marks() -> [Mark]! {
   let answer = Http.get("/marks") else fail
   if answer.status != 200 { fail("The server says {answer.status}") }
   return marks_in(answer.body)
+}
+
+let new_marks = notices.Channel { id: "marks", title: "New marks" }
+
+// So the marks are there when somebody opens the app without a network.
+job Refresh(every: 6h, network: true) {
+  let all = marks.get() else fail
+  if let time = quiet_until { if Clock.now() < time { return } }
+  let lines = all.map(it => "{it.course}: {it.points}").join("\n")
+  if lines == "" { return }
+  // The same marks are the same news, so it's told once. A user who wants no notices still has the marks in the app.
+  Notices.show(notices.Notice {
+    name: "marks"
+    news: lines
+    channel: new_marks
+    title: "New marks"
+    secret: lines
+    buttons: [notices.Button { id: "later", title: "Not today" }]
+    // The newest one is the last of the table.
+    link: mark_link.write(all[all.len - 1].course)
+  }) else { return }
+}
+
+on Links.opened { link =>
+  // One that is broken or from an older release opens the app and nothing more.
+  let place = mark_link.read(link) else { return }
+  go(place)
+}
+
+on Notices.pressed { it =>
+  if it.button == "later" { quiet_until = Clock.now() + 1d }
 }
 
 fn marks_in(body: text) -> [Mark] {
@@ -44,11 +83,44 @@ view MarkRow(mark: Mark) {
   }
 }
 
+/// All marks on one sheet, to print or to keep.
+view Sheet() {
+  if let done = downloads.progress() {
+    progress(done, "Loading the sheet")
+    button("Cancel") { Files.remove("sheet") }
+  } else if downloads.is_done("sheet") {
+    button("Open the sheet") {
+      Files.open("sheet") else err {
+        problem = err.message
+        return
+      }
+    }
+  } else {
+    button("Get the sheet") {
+      Downloads.start_public("/sheet.pdf", "sheet", "Marks", notice_done: true) else err {
+        problem = err.message
+        return
+      }
+    }
+  }
+}
+
 screen Marks() {
   column(pad: 16, gap: 12, height: .fill) {
     if let picture = photo.value { image(picture, .photo, about: "Your photo") }
     if problem != "" { text(problem, .bad) }
+    Sheet()
     page(marks) { all => list(all, gap: 12) { mark => MarkRow(mark) } }
+  }
+}
+
+/// The course may be gone from the page since the link was written.
+screen OneMark(course: text) {
+  column(pad: 16, gap: 12) {
+    top_bar(course) { }
+    page(marks) { all =>
+      if let mark = all.find(course) { text(mark.points, .title) } else { text("There is no mark for this") }
+    }
   }
 }
 
@@ -66,6 +138,60 @@ test "the marks of a page, one shared, and its picture" {
   check(shows("Physics & more") && shows("7 / 10") && !shows("Points") && photo.value != nil)
   press("Share", by: "Compilers")
   check(calls(Share.send) == 1 && problem == "")
+}
+
+test "the marks come while the app is closed, and are told once" {
+  answer(Http.get, http.Page { body: sample, status: 200 })
+  Clock.move(6h)
+  check(calls(Http.get) == 1 && marks.value.len == 2)
+  check(Notices.there().map(.title) == ["New marks"])
+  Notices.take("marks")
+  Clock.move(6h)
+  check(calls(Http.get) == 2 && Notices.there().len == 0)
+}
+
+test "a notice opens its mark, and a broken link only the app" {
+  answer(Http.get, http.Page { body: sample, status: 200 })
+  answer(Pictures.load, picture("photo.png"))
+  open(Marks())
+  Clock.move(6h)
+  happen(Links.opened, "main.OneMark?curse=Compilers")
+  check(shows("Compilers") && shows("Share"))
+  happen(Links.opened, Notices.there()[0].link)
+  check(shows("Physics & more") && shows("7 / 10") && !shows("Compilers"))
+  happen(Links.opened, mark_link.write("Poetry"))
+  check(shows("There is no mark for this"))
+}
+
+test "the sheet loads, also from the middle, and opens" {
+  answer(Http.get, http.Page { body: sample, status: 200 })
+  answer(Pictures.load, picture("photo.png"))
+  open(Marks())
+  press("Get the sheet")
+  downloads.becomes("sheet", .Loading, loaded: 10, size: 40)
+  check(downloads.progress() == 0.25 && !shows("Get the sheet"))
+  // One progress counts all of them, and a second start changes nothing about one that loads.
+  Downloads.start("/other.pdf", "other", "Other") else fail
+  Downloads.start("/sheet.pdf", "sheet", "Marks") else fail
+  check(downloads.progress() == 0.125 && downloads.all().map(.name) == ["sheet", "other"])
+  Files.remove("other")
+  press("Cancel")
+  check(shows("Get the sheet") && Files.all().len == 0)
+  press("Get the sheet")
+  downloads.becomes("sheet", .Done, loaded: 40, size: 40)
+  press("Open the sheet")
+  check(problem == "")
+}
+
+test "a day without notices" {
+  answer(Http.get, http.Page { body: sample, status: 200 })
+  Clock.move(6h)
+  check(notices.press("marks", "Not today") && Notices.there().len == 0)
+  answer(Http.get, http.Page { body: sample.split("9 / 10").join("10 / 10"), status: 200 })
+  Clock.move(18h)
+  check(Notices.there().len == 0)
+  Clock.move(12h)
+  check(Notices.there().len == 1)
 }
 
 test "without a screen to share from, it says so" {

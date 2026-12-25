@@ -66,8 +66,8 @@ new one would change the interpreter, the model and the format.
 - A view that is gone is closed as [events.md](events.md) says: its events run to their end, and its state stays until then.
 - `body: view` is a function, and `body()` draws right where it's called. What it reads counts for whoever calls it.
 - A bug in a view shows an empty place there, and the rest of the screen works. Tests fail.
-- **A view that draws itself ends.** 100 views inside each other and 20,000 at once are the most. One more is a bug in that view, so the app
-  doesn't hang.
+- **A view that draws itself ends.** 100 views inside each other, 20,000 at once and 100,000 parts are the most. What is more than that isn't
+  drawn, so the app doesn't hang and the phone has room for it.
 
 **A view with a type to fill in**, such as `Picker<T>`, has a kind of scope for each type it's used with, because its state has another type in
 each: `home.Picker<text>`. The start has the same name.
@@ -145,7 +145,8 @@ state that the engine finds by its name.
 
 - **What a screen reader needs is a part of each control.** `slider(n, about: "Volume")` and `progress(n, "Loaded")` have no words of their own, so
   `about` is their name. A tick, the letters of an `avatar` and what lies behind a dialog aren't read.
-- **`says(.none, "3 results", live: true)`** is said when it comes and when it changes, wherever the reader is. A toast does that by itself.
+- **`says(.None)`** hides what is only for the eye. With words, as in `says(.None, "Programme, B.Tech")`, a reader says those for all that is inside.
+- **`says(.None, "3 results", live: true)`** is said when it comes and when it changes, wherever the reader is. A toast does that by itself.
 - **Sideways means forwards.** Where reading goes from right to left, a slider fills from the right, and a finger to the left makes it more. So does
   every `drag`.
 - **Letters grow as the user wants, in two cases less.** In a part with a fixed size below 48 in both directions they stay as they are, because it's a
@@ -436,7 +437,8 @@ palette, `dark` or `pressed`.
 - `themed(Paper) { .. }` is a holder that says which theme counts inside. It begins with the plain `ink` and `font` of that theme: the ink
   from outside may not be readable on it.
 - **The first theme** is the last one in the app that isn't made from another one. The app's own come after those of the libraries, so it
-  has only to write one. `Paper.use()` changes it.
+  has only to write one. `Paper.use()` changes it. A name that only another theme from nothing has, such as a space of a plugin, is still what that
+  one says, so an app's own theme leaves no part of a plugin without its spaces.
 - **A plain `button` has a pad**, so that it's large enough for a finger without a look.
 - **`gradient` is a second colour that `fill` runs into**, down or by `gradient_angle` in degrees as in CSS. Not a list of colours: two of the
   theme are what apps use, a new palette changes them like any colour, and the build can warn about text on both. For more there is an `image`.
@@ -446,6 +448,7 @@ palette, `dark` or `pressed`.
 - **A `view` in a theme is a view of its own for the build**, with the path `home.Paper.TabBar`. The theme tells its name, and a view for any type
   has one for each. When a view is reached and the theme there builds another one than before, the engine drops it with its state and begins the
   other. All else keeps its nodes and its state, also when another theme comes from the same one. Without such a view in the app, nothing is looked up.
+  A view of another file is told with it, as in `view design.detail(..)`, and then its path is `home.Paper.design.detail`.
   In a theme's view, its own name means the same as everywhere: what the theme builds. So a comment can hold comments. To put a frame around the
   usual one, its parts have to be in a view with a name of their own. What the engine draws, such as `button`, a theme can only give a look.
 - **A theme as a value is a text**: its path, such as `main.Paper`, and after `Base.with(..)` each change on a line of its own. So `mine == Paper`

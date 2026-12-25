@@ -80,6 +80,12 @@ fn everything_from_outside_is_written_down() {
         event: "more.Scanner.code".into(),
         inputs: vec![Value::Text("42".into())],
     });
+    it.hear(News::Wakes {
+        number: 1,
+        most: Duration::from_secs(9),
+        event: "more.Scanner.code".into(),
+        inputs: vec![Value::Text("43".into())],
+    });
     it.hear(News::Background);
     let want = [
         "saved main.name",
@@ -92,6 +98,7 @@ fn everything_from_outside_is_written_down() {
         // Nothing is due after 400 ms.
         "6250 wake",
         "6250 happened more.Scanner.code \"42\"",
+        "6250 wakes more.Scanner.code 9000 \"43\"",
         "6250 background",
     ];
     assert_eq!(lines(&mut it), want);
@@ -298,6 +305,236 @@ fn nothing_private_is_written_down() {
         "saved main.session @0 | (\"Ada\", hidden, 3)",
     ];
     assert_eq!(all, want);
+}
+
+/// A type that is private by itself says so nowhere else, and a private value can be far inside another one.
+#[test]
+fn a_private_type_is_hidden_wherever_it_is() {
+    let plugin = r#"
+        pub type Token = new private text
+        pub type Deep = new Token
+        pub type Pin = new private int
+        pub type Box<T> { it: T }
+        pub type Session { user: text, token: Token }
+        pub type Account { name: text, sessions: [Session], best: Box<Session>? }
+        pub enum Login { No, Yes(user: text, token: Deep) }
+        pub effect Auth {
+          token() -> Token
+          deep() -> Deep
+          tries() -> Token!
+          boxed() -> Box<Token>
+          accounts() -> [Account]
+          keyed() -> [Token: text]
+          named() -> [text: Session]
+          login() -> Login?
+          on came: Token
+          on many: [Session]
+          on box: Box<Deep>
+          on keys: [Token: int]
+          on account: Account
+          on viewed: Token
+          on seen: Account
+        }
+    "#;
+    let app = r#"
+        use more
+        saved kept = more.Token("")
+        saved accounts: [more.Account] = []
+        state keyed: [more.Token: text] = [:]
+        state deep = more.Deep(more.Token(""))
+        state boxed: more.Box<more.Token>? = nil
+        state named: [text: more.Session] = [:]
+        state login: more.Login? = nil
+        state pin = more.Pin(0)
+        state failed = ""
+        state seen = 0
+        on more.Auth.came { it => kept = it }
+        on more.Auth.many { all => seen += all.len }
+        on more.Auth.box { it => deep = it.it }
+        on more.Auth.keys { all => seen += all.len }
+        on more.Auth.account { it => accounts.push(it) }
+        screen Home() {
+          on more.Auth.viewed { it => kept = it }
+          on more.Auth.seen { it => accounts.push(it) }
+          text("{seen} {failed}")
+          input(value: "", hint: "Typed") { new => kept = more.Token(new) }
+          input(value: kept.raw, hint: "Shown") { new => failed = "" }
+          button("s3cr3t 7") { pin = more.Pin(7) }
+          button("s3cr3t 8") { boxed = more.Box { it: more.Token("8") } }
+          button("s3cr3t 9") { keyed[more.Token("9")] = "" }
+          button("Load") {
+            kept = more.Auth.token()
+            deep = more.Auth.deep()
+            kept = more.Auth.tries() else err {
+              failed = err.message
+              return
+            }
+            boxed = more.Auth.boxed()
+            accounts = more.Auth.accounts()
+            keyed = more.Auth.keyed()
+            named = more.Auth.named()
+            login = more.Auth.login()
+          }
+        }
+        fn main() { open(Home()) }
+    "#;
+    let files = Pretend::new(0);
+    let mut it = runs(app, plugin, &files);
+    let secret = || Value::Text(SECRET.into());
+    let ada = || Value::Text("Ada".into());
+    let session = || Value::Record(vec![ada(), secret()]);
+    let account = || {
+        let all = Value::List(vec![session(), session()]);
+        Value::Record(vec![ada(), all, Value::Record(vec![session()])])
+    };
+    it.write(SECRET, "Typed");
+    for key in ["s3cr3t 7", "s3cr3t 8", "s3cr3t 9"] {
+        it.press(key);
+    }
+    it.press("Load");
+    let good = [
+        Value::Bool(false),
+        Value::Int(0),
+        Value::Nil,
+        Value::Text(String::new()),
+    ];
+    let whole = "(\"Ada\", [(\"Ada\", hidden), (\"Ada\", hidden)], ";
+    let answers = [
+        ("token", vec![secret()], "hidden".to_string()),
+        ("deep", vec![secret()], "hidden".into()),
+        (
+            "tries",
+            [&good[..], &[secret()]].concat(),
+            "false 0 nil \"\" hidden".into(),
+        ),
+        (
+            "boxed",
+            vec![Value::Record(vec![secret()])],
+            "hidden".into(),
+        ),
+        // The box says of itself that something private is in it, and not where.
+        (
+            "accounts",
+            vec![Value::List(vec![account()])],
+            format!("[{whole}hidden)]"),
+        ),
+        (
+            "keyed",
+            vec![Value::Map(vec![(secret(), ada())])],
+            "hidden".into(),
+        ),
+        (
+            "named",
+            vec![Value::Map(vec![(ada(), session())])],
+            "[\"Ada\": (\"Ada\", hidden)]".into(),
+        ),
+    ];
+    for (name, results, _) in &answers {
+        it.answers(&format!("more.Auth.{name}"), results);
+    }
+    let events = [
+        ("came", secret(), "hidden".to_string()),
+        (
+            "many",
+            Value::List(vec![session()]),
+            "[(\"Ada\", hidden)]".into(),
+        ),
+        ("box", Value::Record(vec![secret()]), "hidden".into()),
+        (
+            "keys",
+            Value::Map(vec![(secret(), Value::Int(1))]),
+            "hidden".into(),
+        ),
+        ("account", account(), format!("{whole}hidden)")),
+        ("viewed", secret(), "hidden".into()),
+        ("seen", account(), format!("{whole}hidden)")),
+    ];
+    for (name, value, _) in &events {
+        let (event, inputs) = (format!("more.Auth.{name}"), vec![value.clone()]);
+        it.hear(News::Happened {
+            event: event.clone(),
+            inputs: inputs.clone(),
+        });
+        it.hear(News::Wakes {
+            number: 1,
+            most: Duration::from_secs(9),
+            event,
+            inputs,
+        });
+        it.wait(0);
+    }
+    // It shows something private, and what it does isn't.
+    it.write(SECRET, SECRET);
+    it.hear(News::Background);
+    assert!(it.phone.troubles.is_empty(), "{:?}", it.phone.troubles);
+    it.app.flush(&mut it.phone);
+    let text = it.app.recorded(0).to_string();
+    assert!(!text.contains(SECRET), "{text}");
+    let all = lines(&mut it);
+    let has = |line: String| assert!(all.contains(&line), "{line}\n{all:#?}");
+    for (name, _, written) in answers {
+        has(format!("5000 answer more.Auth.{name} 1 {written}"));
+    }
+    for (name, _, written) in events {
+        has(format!("5000 happened more.Auth.{name} {written}"));
+        has(format!("5000 wakes more.Auth.{name} 9000 {written}"));
+    }
+    let count = |line: &str| all.iter().filter(|it| *it == line).count();
+    assert_eq!(count("5000 typed AT hidden"), 2, "{all:#?}");
+    assert_eq!(count("5000 tap hidden"), 1, "{all:#?}");
+    drop(it);
+    let mut it = runs(app, plugin, &files);
+    let text = it.app.recorded(0).to_string();
+    assert!(!text.contains(SECRET), "{text}");
+    let all = lines(&mut it);
+    let has = |line: &str| assert!(all.iter().any(|it| it.starts_with(line)), "{all:#?}");
+    has("saved main.kept hidden");
+    has("saved main.accounts [@");
+}
+
+/// How many letters a password has, and how many keys of a PIN pad were tapped, says a lot about them.
+#[test]
+fn nobody_can_count_what_is_hidden() {
+    let app = r#"
+        use more
+        state password: private text = ""
+        state pin: private text = ""
+        screen Home() {
+          input(value: password, hint: "Password", secret: true) { new => password = new }
+          button("1") { pin = "{pin}1" }
+          button("2") { pin = "{pin}2" }
+          button("In") { more.Web.send(pin) }
+          button("Last") {
+            pin = "{pin}3"
+            more.Web.send(pin)
+          }
+        }
+        fn main() { open(Home()) }
+    "#;
+    let plugin = "pub effect Web { send(what: private text) }";
+    let typed = |letters: usize, keys: &[&str]| {
+        let mut it = runs(app, plugin, &Pretend::new(0));
+        for end in 1..=letters {
+            let by = if end > 1 { "" } else { "Password" };
+            it.write(&"x".repeat(end), by);
+        }
+        keys.iter().for_each(|key| it.press(key));
+        it.press("In");
+        keys.iter().for_each(|key| it.press(key));
+        it.press("Last");
+        lines(&mut it)
+    };
+    let want = [
+        "5000 focus AT 1",
+        "5000 typed AT hidden",
+        "5000 tap hidden",
+        "5000 tap AT 500 500",
+        "> tell more.Web.send",
+        "5000 tap hidden",
+        "> tell more.Web.send",
+    ];
+    assert_eq!(typed(3, &["1"]), want);
+    assert_eq!(typed(9, &["1", "1", "2", "1"]), want);
 }
 
 #[test]

@@ -3245,6 +3245,28 @@ app:3:3: E071: `text` draws something, and a behaviour draws nothing
   3 |   text(label)
     |   ^^^^^^^^^^^
   Fix: make it a `view`, or draw this in the part that the behaviour is in
+=== Behaviours: a scroll takes no taps
+--- good
+view Page() {
+  scroll {
+    column {
+      tap { back() }
+      text("x")
+    }
+  }
+}
+--- bad
+view Page(on: bool) {
+  scroll {
+    if on { tap { back() } }
+    box { tap { back() } }
+  }
+}
+--- says
+app:3:13: E071: `tap` does nothing in a `scroll`, which only scrolls
+  3 |     if on { tap { back() } }
+    |             ^^^^^^^^^^^^^^
+  Fix: put a `column` into the `scroll`, and this and the rest into that
 === Private: it fits only where a private value is asked for
 --- good
 fn send(password: private text) { }
@@ -3355,6 +3377,66 @@ app:1:40: E090: `"{password}!"` is private, but this function gives a plain `tex
   1 | fn f(password: private text) -> text { "{password}!" }
     |                                        ^^^^^^^^^^^^^
   Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: a `new` type of something private is private wherever it stands
+--- good
+type Token = new private text
+type Key = new Token
+type Login { user: text, token: Token }
+fn send(token: Token) { }
+fn inside(token: Token) -> private text { token.raw }
+fn both(a: Token, b: Token) -> private bool { a == b }
+fn f(login: Login, secret: private text) {
+  send(Token(secret))
+  login.token.send()
+  let key = Key(login.token)
+  send(key.raw)
+}
+--- bad
+type Token = new private text
+fn f(secret: private text) { log("{Token(secret)}") }
+--- says
+app:2:34: E090: `"{Token(secret)}"` is private, but the input `message` of `log` takes a plain `text`
+  2 | fn f(secret: private text) { log("{Token(secret)}") }
+    |                                  ^^^^^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: a `saved` in a view isn't kept by a private key of a scope either
+--- good
+scope Account(key token: private text) { state name = "" }
+screen Home() in Account {
+  state note = ""
+  text(note)
+}
+--- bad
+scope Account(key token: private text) { state name = "" }
+screen Home() in Account {
+  saved note = ""
+  text(note)
+}
+--- says
+app:3:9: E077: `note` can't be saved, because the key of `Account` is private
+  3 |   saved note = ""
+    |         ^^^^
+  Fix: the key says in the file which value it is, so it can't be sealed. Use `state`, or a key that isn't private
+=== Private: a `saved source` in a view isn't either
+--- good
+scope Account(key token: private text) { state name = "" }
+fn fetch() -> [text]! { [] }
+screen Home() in Account {
+  source all: [text] = fetch()
+  text("{all.value.len}")
+}
+--- bad
+scope Account(key token: private text) { state name = "" }
+fn fetch() -> [text]! { [] }
+screen Home() in Account {
+  saved source all: [text] = fetch()
+  text("{all.value.len}")
+}
+--- says
+app:4:21: E077: `all` can't be saved, because the key of `Account` is private
+  4 |   saved source all: [text] = fetch()
+    |                     ^^^^^^
+  Fix: the key says in the file which value it is, so it can't be sealed. Use `state`, or a key that isn't private
 === Tests: `answer` is for functions that may pause
 --- good
 use bus
@@ -3711,6 +3793,20 @@ app:1:30: E084: The first input of `get` isn't `url: text`
   1 | pub effect Web(host: text) { get(path: text) -> text! }
     |                              ^^^
   Fix: the engine compares it with the `host` that a file needs
+=== The web: the host of an effect has no default
+--- good
+pub effect Web(host: text) { get(url: text) -> text! }
+needs Web("safe.com")
+fn f() { Web.get("/") else { return } }
+--- bad
+pub effect Web(host: text = "safe.com") { get(url: text) -> text! }
+needs Web
+fn f() { Web.get("/") else { return } }
+--- says
+app:1:16: E084: The `host` of an effect can't have a default
+  1 | pub effect Web(host: text = "safe.com") { get(url: text) -> text! }
+    |                ^^^^
+  Fix: leave it out, so that each file that needs it says which addresses it may ask
 === The web: an effect asks only for hosts
 --- good
 pub effect Files { read(folder: text, name: text) -> text! }
@@ -3964,6 +4060,24 @@ maps:2:51: E094: Native code can't make a record with rules, because only script
   2 | pub view map(spot: Spot, tapped: (Spot) -> nil) { phone("Map", spot: spot, tapped: tapped) }
     |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   Fix: let it give a `type` without the rules, and make this one from it
+=== Match: a branch block that gives a value names `match`
+--- good
+enum Kind { A, B }
+fn f(k: Kind) -> int { match k { .A => 1, .B => 2 } }
+--- bad
+enum Kind { A, B }
+fn f(k: Kind) -> int {
+  let n = match k {
+    .A => { let a = 1 }
+    .B => 2
+  }
+  return n
+}
+--- says
+app:4:11: E044: This branch has to give a value, so it's one expression or it leaves
+  4 |     .A => { let a = 1 }
+    |           ^
+  Fix: write only the value, or work it out before the `match`
 === Native code: it fails only with `Error`
 --- good
 pub fn f() { }

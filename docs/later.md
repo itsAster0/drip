@@ -6,18 +6,18 @@ later breaks no code.
 
 | Feature | Example | Waits for |
 |---|---|---|
-| Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | The language standing still for a while |
+| Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | See [next](#next) |
 | Calls that have to arrive | `saved fn save_note(id: CourseId, note: text) -> nil!` | A decision about waiting calls whose inputs change in an update |
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
 | Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
 | Asking whether a field changed during a pause | `let seen = watch(account.balance)`, then `seen.changed`. It counts changes, so going back to the old value counts too | A case that the warning and `source` don't solve. It costs memory and time while running |
-| Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | Real code where it helps |
+| Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | See [next](#next) |
 | Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | A case that an `enum` with one case, or a list, doesn't cover |
 | Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
 | A promise that a function only works things out | `pure fn percent(..)`. The compiler knows it already without the word, so this only stops a later change | A public function where that matters |
 | Types with a limit | `type Percent = new int where 0..100`, checked once where the value is made | Someone who needs it. It's the same idea as a [`rule`](spec.md#rules) in a type |
-| Looking into something that can be `nil` | `student.mentor?.name ?? "None"` | Real code where `if let` is too long |
-| Taking a record apart | `let { attended, total } = course` | The same |
+| Looking into something that can be `nil` | `student.mentor?.name ?? "None"` | See [next](#next) |
+| Taking a record apart | `let { attended, total } = course` | See [next](#next) |
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
 | JIT on Android | | Measurements on a phone that show the interpreter is too slow |
 | Compiled modules | [Updates replace single ones](#compiled-modules) | Its trial, see [next](#next) |
@@ -35,21 +35,26 @@ The owner wants these after steps 5 to 10 and 12 of the [plan](plan.md), before 
 needs something else comes after it:
 
 1. **Tools:** the [language server](editor.md) and [replaying what a user did](replay.md). Both are there, and help with everything that is written after them.
-2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
+2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background. [All four are there](phone.md)
 3. **Calls that have to arrive, workers, and sources that stay connected.**
 
-The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
-one makes the language bigger for everybody.
+The short forms, such as `?.`, short names for inputs and taking a record apart, come [next](#next). Each one makes the language bigger for everybody, so
+each has to show first what it saves in real code.
 
 ## Next
 
-The owner took these three out of the backlog on 25 December 2026. They come after [the order](#the-order) above, and each begins with a design.
+The owner took the first three out of the backlog on 25 December 2026, and 4 to 7 later on that day. They come after [the order](#the-order) above, and
+each begins with a design.
 
 | | What | Begins with |
 |---|---|---|
 | 1 | [Updates from a script](#updates-from-a-script), with a weight and a note for each release | A design. What was open is decided there. Phone, signed list, tools and script exist, so it adds to all four |
 | 2 | [Compiled modules](#compiled-modules) | The trial, which decides whether the rest is built |
 | 3 | [Build targets](#targets) | The processors of Android phones: arm64, arm32 and x86. The name of iOS is kept free |
+| 4 | Short forms: `?.`, short names for inputs, taking a record apart | The apps in `samples`: each place that gets shorter, and whether it's still easy to read. One that saves little stays out |
+| 5 | Looking into the network, screens and themes, in the developer's tools | What `drip run` and `drip profile` know already. Nothing `private` is shown, and a released app has none of it |
+| 6 | [Shaders](#shaders) | The device check and the `else` that are written down there. An app without one pays nothing |
+| 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. What the service has to know, and what it never learns about a user |
 
 ### Compiled modules
 
@@ -134,6 +139,23 @@ them stays as it is, and nothing before them waits for them or gets another shap
 - **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
 - **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
 
+### Ideas to pick from
+
+Written down on 25 December 2026. Nothing here is designed or decided, and the names are only examples.
+
+| | Idea | What it would do |
+|---|---|---|
+| 1 | **Search for bad timing**, `drip sim` | Runs an app in many random orders: slow answers, answers in another order, fast taps, back, restarts, a clock that jumps, an update in the middle. The app says what always has to be true. A failure is made as small as possible, with a number that brings it back and a file for [`drip replay`](replay.md) |
+| 2 | **The last minutes before a bug** | A small buffer on the phone that always has the newest events and answers, without what is `private`. A user who agrees sends it with a report. [Replays](replay.md) keep the beginning of a start today, because one from the middle would need the state too |
+| 3 | **Checks of the screen**, `drip check --ui` | Draws each screen light and dark, with letters of 200%, from right to left, on a narrow phone and on a wide one. Finds text that is cut or covered, weak contrast, small places to tap, missing names for a screen reader and translations that are too long. Also says what moved since the last time |
+| 4 | **`private` with a destination** | `private(for: SchoolHttp)` may only go to that plugin and the hosts it's allowed to reach. The compiler refuses the rest, so it costs nothing on the phone |
+| 5 | **Small apps from others inside an app** | Runs code that nobody trusts with few effects, its own `scope`, its own room for `saved`, and limits for steps and memory. Also themes that a user can install, which are only data |
+| 6 | **Work without a network, and sync**, as plugins | Changes wait on the phone and are sent once, also after a restart. Types that merge changes from two phones, and sync between phones that are near each other. On top of `saved`, `Table` and `derive` |
+| 7 | **Smaller updates** | Modules named by what is in them, updates that hold only the bytes that differ, and screens that are rarely used and come signed when they're needed |
+| 8 | **A map of the app**, `drip graph` | Finds screens that nobody can reach, ways without an end, links that go around a `scope`, and steps of an `enum` that can't happen. Draws the screens, scopes and sources |
+| 9 | **Code from a server's description** | A plugin with `made by` reads OpenAPI, GraphQL or SQL and writes the records, errors, `json` and sources. `derive Fake` fills an app with made-up data, to show or test it without an account |
+| 10 | **Proofs for an app's own rules** | A tool on the developer's computer shows that a plain function never divides by zero, stays inside its limits and keeps its rules, or gives an example where it doesn't |
+
 ## Rules for these
 
 - **Saved values:** the old value stays until the new release has started well, so going back finds it.
@@ -149,19 +171,19 @@ wrong. The code here is only an example of how it could look.
 | Nr | Idea | In Mate | Already there | Still needs |
 |---|---|---|---|---|
 | 1 | Another semester on one screen | Grades shows last semester, and the reminders stay on the active one | [Sources](spec.md#sources) with inputs, in a [scope](spec.md#scopes) for the account | Nothing new: a pattern and a test |
-| 2 | One clock for the campus | Countdowns to the next class, exam and meal | `Clock`, `on`, [jobs](spec.md#words-that-make-a-name) | A plugin that wakes the app at a moment |
-| 3 | Downloads that go on in the background | Course files, a few at a time, with one progress for all screens | [Effects](spec.md#effects), `saved` | A native plugin. Files as handles |
+| 2 | One clock for the campus | Countdowns to the next class, exam and meal | `Clock`, `on`, [jobs](spec.md#words-that-make-a-name) | Nothing: [`background`](phone.md#jobs-at-a-moment) wakes the app at a moment |
+| 3 | Downloads that go on in the background | Course files, a few at a time, with one progress for all screens | [Effects](spec.md#effects), `saved` | Nothing: [`downloads`](phone.md#downloads) gives them to Android |
 | 4 | Sources that stay connected | Community: posts arrive by themselves and are there offline | `saved source`, the end of a fetch when nobody shows it | A source whose effect answers more than once |
 | 5 | Changes to single fields | One entry and one notification for a new room, mark or attendance | `on courses.changed` with the old and new record | An inbox plugin. A notification plugin |
 | 6 | Forms | Outings: which fields count depends on the kind, then a review before sending | The plugin [`form`](forms.md) | Nothing new. The review is a screen that shows the record before it's sent |
 | 7 | Sending what must not be sent twice | An outing whose reply got lost | [Kinds of errors](spec.md#kinds-of-errors), `single fn`, `saved` | A plugin for the steps below. "Calls that have to arrive" [above](#after-version-1) is the other case, where a repeat is safe |
 | 8 | Widgets | The next class on the home screen | Views and looks | "Widgets and the lock screen" [above](#after-version-1): a renderer for the few parts that Android allows there |
 | 9 | A view as PNG or PDF | Sharing Wrapped, a timetable or grades | Views, themes, the [private values](spec.md#private-values) | A renderer that can draw off the screen |
-| 10 | Links to a place in the app | A notification opens one mark. A friend opens a shared timetable | `go(Detail(item))` with typed inputs, scopes | Links from a screen's inputs, and a check of the account when one is opened |
+| 10 | Links to a place in the app | A notification opens one mark. A friend opens a shared timetable | `go(Detail(item))` with typed inputs, scopes | Nothing: [`links`](phone.md#links) makes them from a screen's inputs, and checks the account when one is opened |
 | 11 | Gestures that work together | A week that is swiped while attendance is fetched | [Behaviours](spec.md#behaviours), and the renderer moves what a finger holds | A pager in the renderer's contract that says where it came to rest |
 | 12 | Many reads with a limit | Wrapped, or the attendance history of ten courses | [`together`](spec.md#several-things-at-once), scopes that cancel | A function in the library, in Drip alone |
 | 13 | A field for a code from a message | Signing in: a new code empties the field and its error | [`state .. for ..`](spec.md#state) does the emptying | A plugin with the field and its looks. Reading the message needs a native one |
-| 14 | Pages that read like what they show | `section("Academic") { detail("Programme", student.programme) }` on the profile | Views that take views, looks, themes | A design system with `page`, `section` and `detail` |
+| 14 | Pages that read like what they show | `section("Academic") { detail("Programme", student.programme) }` on the profile | The plugin [`design`](pages.md) with `page`, `section` and `detail` | Nothing new |
 | 15 | Settings | `toggle("Dark mode", bind: dark_mode)` and `choice("Refresh every", bind: refresh_interval, options: [1h, 3h, 6h, 12h])` | `saved` | The parts of 14, and `bind` through a public `Binding<T>`, an [open question](plan.md#decisions-still-needed) |
 
 What each has to get right:
@@ -215,11 +237,11 @@ plugin is one.** The engine only gets what a plugin can't do, and that is open t
 | 2 | Translations over the air | A plugin, all in Drip | Nothing. `Language.fill` works. See below |
 | 3 | Policies for sources | **Works today**, as a function | Nothing |
 | 4 | A place for a whole scope | After version 1 | It can't be a plugin. An app has few `saved`, so writing it at each is clear enough until one shows otherwise |
-| 5 | Jobs | A plugin with `job` and `answer Jobs with ..` | [The engine runs a job without a screen](native.md#an-engine-without-a-screen), and in a test `Clock.move(2h)` runs what is due. The plugin that wakes the app is missing |
+| 5 | Jobs | A plugin with `job` and `answer Jobs with ..` | [The engine runs a job without a screen](native.md#an-engine-without-a-screen), and in a test `Clock.move(2h)` runs what is due. [Done](phone.md#jobs-at-a-moment) |
 | 6 | Settings from a server, and trying something with a part of the users | A plugin, all in Drip: a `saved source` of a type whose fields have defaults | Nothing |
 | 7 | Pictures | A plugin, [as decided](plan.md#10-plugins-and-updates) | A folder that the phone may clear, for the native half. The `.cache` of a `saved` isn't for this: it's all in memory |
 | 8 | Counting what users do | A plugin: `Track.event("opened")` | Nothing any more: [effects that nobody waits for](spec.md#effects) work |
-| 9 | Links | A plugin that says `on Links.open(url)`. Which screen that is, a `match` in the app says | Nothing. [Links made from a screen's inputs](#plugins-after-the-language) come with number 4 of [the order](#the-order). What was open when the phone closed the app is for the engine, [as the spec says](spec.md#when-the-phone-closes-the-app) |
+| 9 | Links | A plugin that says `on Links.opened`, and writes and reads the links of a screen | [Done](phone.md#links). What was open when the phone closed the app is for the engine, [as the spec says](spec.md#when-the-phone-closes-the-app) |
 | 10 | Options on an effect, `with timeout(5s), retry(3)` | No. `retry(3) { .. }` and `timeout(5s) { .. }` do it for any function, and one way is enough | `timeout` is in the library. A plugin with an own one needs an error that carries a value |
 
 **A policy is a function** that takes the fetch. This runs today:
@@ -413,7 +435,7 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 
 ## A release manager
 
-An idea for when every step of the [plan](plan.md) is done, also the comparison with Mate. It changes nothing in step 10.
+[Planned](#next) for after the weights and notes of [updates from a script](#updates-from-a-script). It changes nothing in step 10.
 
 A plugin for the developer's tools adds to `drip release`: a service that hands out releases, which anyone can run on a server of
 their own, and a dashboard for it that can be left out. Mate does something like it for Google Play: it promotes a release, sends it

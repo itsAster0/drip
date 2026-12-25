@@ -3,6 +3,16 @@ use http
 use captcha
 answer Http
 answer Captcha
+answer Desk
+
+/// What stands on a card, which nobody else may see.
+pub type Card = new private text
+
+pub effect Desk {
+  /// The user's cards, and what each one is for.
+  cards() -> [Card: text]
+  on used: Card
+}
 
 /// A view of Android's own. A tap on it tells its words.
 pub view note(words: text, pressed: (text) -> nil) { phone("Note", words: words, pressed: pressed) }

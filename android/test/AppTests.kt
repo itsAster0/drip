@@ -20,7 +20,7 @@ import plugin.hears.Heard
 import plugin.stand_in.Vtop
 
 /** The folder that `tools/android-test` copies from. */
-private fun World.shots() = File(runner.targetContext.getExternalFilesDir(null), "shots").apply { mkdirs() }
+internal fun World.shots() = File(runner.targetContext.getExternalFilesDir(null), "shots").apply { mkdirs() }
 
 /** Writes what the app shows into that folder. */
 internal fun World.shot(name: String) {
@@ -105,6 +105,28 @@ private fun World.whole() = main {
     }
 }
 
+/** The pages of the plugin `design`: what is on them, what a screen reader says, and a picture of each. */
+private fun World.pages(name: String) {
+    shows("Profile")
+    shot("$name-1")
+    val lines = said("$name-1")
+    // A row is one thing, with its name and its value.
+    check(lines.any { "\"Programme, B.Tech\"" in it } && lines.any { "\"Courses, 7\" clickable" in it }) { lines.joinToString("\n") }
+    named(lines)
+    whole()
+    press("Courses")
+    shows("Course 1")
+    shot("$name-2")
+    named(said("$name-2"))
+    whole()
+    key(KeyEvent.KEYCODE_BACK)
+    shows("Profile")
+    press("Another appearance")
+    settle()
+    shot("$name-3")
+    whole()
+}
+
 /** Goes through the whole kit and leaves a picture of each page. */
 private fun World.kit(name: String) {
     shows("The kit")
@@ -177,6 +199,10 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "kit, dark, large: every part, as a person sees it" to { kit("kit-dark-large") },
     "kit, mirrored: every part, as a person sees it" to { kit("kit-mirrored") },
 
+    "pages: the design system" to { pages("pages") },
+    "pages, dark, large: the design system" to { pages("pages-dark-large") },
+    "pages, mirrored: the design system" to { pages("pages-mirrored") },
+
     "signin: a person signs in with a code" to {
         shows("Sign in to VTOP")
         // `autofocus` opens the keyboard for the first field.
@@ -227,7 +253,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("kept")
         close()
         // The key can't be read, but it isn't gone.
-        val key = File(runner.targetContext.filesDir, "vault")
+        val key = File(runner.targetContext.noBackupFilesDir, "vault")
         val aside = File(key.path + ".aside")
         check(key.renameTo(aside) && key.mkdir()) { "the key can't be moved" }
         try {
@@ -492,7 +518,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         turn(false)
     },
 
-    "links: a finger, the keyboard and a screen reader follow a link in a text" to {
+    "phrases: a finger, the keyboard and a screen reader follow a link in a text" to {
         val words = "I agree to the terms of use and to the rules."
         fun text() = showing(words) as TextPart
         /** The middle of these letters in the window. */
@@ -542,7 +568,33 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
-    "links: what a swipe does has a name for a long press and a screen reader" to {
+    "phrases: a text changes while a finger is on its link" to {
+        fun at(words: String, part: String) = main {
+            val text = showing(words) as TextPart
+            val place = IntArray(2).also(text::getLocationInWindow)
+            val from = words.indexOf(part)
+            place[0] + text.lines!!.layout.getPrimaryHorizontal(from + 1).roundToInt() to place[1] + text.height / 2
+        }
+        fun held(words: String, part: String, then: String) {
+            shows(words)
+            press("Change")
+            val (x, y) = at(words, part)
+            down(x, y)
+            shows(then)
+            // It's drawn at least once with the finger on it.
+            settle()
+            up(x, y)
+            settle()
+        }
+        held("Not yet, but in a while, read about it", "about", "Now go")
+        check("went" !in texts()) { "it followed a link that nobody touched" }
+        press("Back")
+        // This one is only at another place, and means the same.
+        held("9 seconds Stop", "Stop", "10 seconds Stop")
+        shows("stopped")
+    },
+
+    "phrases: what a swipe does has a name for a long press and a screen reader" to {
         fun card(text: String): BoxPart {
             var step = showing(text)!!
             while ((step as? BoxPart)?.offers.isNullOrEmpty()) step = step.parent as View

@@ -196,12 +196,14 @@ for tests. In memory the values are as they are.
 | Not now: it's tried again after 20, 80 and 200 ms, for the whole start together | The first screen waits for it, and most bad moments are over by then |
 | Still not now: the app starts with the first value of everything private, and the sealed bytes stay in the files until the app sets that `saved` or forgets it | The next start has them again. Half of a list would look like all of it, so no private value is opened then |
 | When a release makes a value private, the next start seals what is there, as it is, and writes the files anew | The old text doesn't stay in the file, and an older release can still read it |
+| It's a write of its own, before what an event brings. A scope seals its values when it opens, and `Live::clean` the rest: those of accounts that nobody opens, and those under a name from before | An event that is refused, such as one that is too large, doesn't leave a password readable. An account that the user has left may never open again |
 
 `open` runs once for each sealed entry when the app starts, so a long list doesn't belong in a private `saved`. The names of
 scopes, their keys and the length of a value can still be read. That is why a scope with a private key can't have a `saved` (E077).
 
-On Android, [Vault.kt](../android/engine/Vault.kt) seals with AES-GCM. Its key is made on the phone and lies in a file next to the values, sealed
-by another key that never leaves the Keystore. So the slow Keystore is asked once for each start, and not for each value. Whoever copies
+On Android, [Vault.kt](../android/engine/Vault.kt) seals with AES-GCM. Its key is made on the phone and lies in a file of `noBackupFilesDir`, sealed
+by another key that never leaves the Keystore. That one has a name of its own, which is in the file too, so two engines with other folders never
+take each other's. A file from before, in `filesDir` and with a name that all had together, moves there and still opens. So the slow Keystore is asked once for each start, and not for each value. Whoever copies
 the files to another phone can read nothing private, and there the private values begin new.
 
 ## All or nothing
@@ -299,10 +301,13 @@ over a limit is refused as a whole, with an error that says the size. But first 
   plain `saved` when it's set, and both when a screen begins or stops to show them. For that there is an entry ` used`, with milliseconds
   since 1970 as an `i64`. It's written at most once a day.
 - **What a screen shows stays, and so does what the user set.** Once something else than its fetch sets the value of a source, or a field in
-  it, all of that answer moves from `cache-7` to `saved`, and is like any other `saved` from then on. That ends when `keep for` empties it.
+  it, all of that answer moves from `cache-7` to `saved`, and is like any other `saved` from then on. That ends when `keep for` empties it, or when
+  all that was set in it is taken back by `else undo` or a bug: then it goes back to the cache with the next write.
 - **The running app loses nothing.** Only the files do, and the next change of such an answer writes all of it again.
 - **No tap waits for it.** `Live::clean` does it in small steps, when the app has nothing else to do. Until then 4 MB more are fine, as
   long as that much is in the cache.
+- **Everything outside of the cache is never more than 32 MB.** So an answer of which the user sets something needs room there, too. Only what a new release
+  moves out of the cache always gets it, because nobody could bring it back.
 - When an app never calls `clean`, or one event brings more than that, the event itself makes room.
 
 | On a cloud machine, about 28 MB | Slowest idle step | The event itself |

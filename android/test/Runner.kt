@@ -22,7 +22,7 @@ fun check(good: Boolean, message: () -> String) {
 fun same(expected: Any?, found: Any?, what: String = "") = check(expected == found) { "$what: expected $expected, found $found" }
 
 /** The apps in Drip that a test can run. One belongs to such an app when its name begins with it, as in `signin: ..`. */
-val apps = listOf("demo", "kit", "signin", "attendance", "keeps", "views", "native", "broken", "holds", "rows", "moves", "phone", "asks", "links", "days", "map", "jobs", "spoken", "updates")
+val apps = listOf("demo", "kit", "pages", "signin", "attendance", "keeps", "views", "native", "broken", "holds", "rows", "moves", "phone", "asks", "phrases", "days", "map", "jobs", "wakes", "tells", "places", "loads", "report", "spoken", "updates")
 
 /** What the words after the name of an app mean, as in `kit, dark, large: ..`. */
 private fun settingsOf(name: String): Configuration.() -> Unit {
@@ -57,7 +57,7 @@ class Runner : Instrumentation() {
         Web.begin()
         var failed = 0
         val report = StringBuilder()
-        val some = (tests + libraryTests + appTests + pluginTests + updateTests).filter { only in it.first }.filterIndexed { at, _ -> at % part[1] == part[0] - 1 }
+        val some = (tests + libraryTests + appTests + pluginTests + replayTests + updateTests).filter { only in it.first }.filterIndexed { at, _ -> at % part[1] == part[0] - 1 }
         val chosen = List(times) { some }.flatten()
         for ((name, test) in chosen) {
             var world: World? = null
@@ -71,6 +71,8 @@ class Runner : Instrumentation() {
                 // Each one begins as a phone that never had the app.
                 for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
                 for (name in listOf("releases", "releases.looked", "refused")) File(targetContext.noBackupFilesDir, name).deleteRecursively()
+                for (name in listOf("background", "notices")) File(targetContext.noBackupFilesDir, name).delete()
+                targetContext.getSystemService(android.app.NotificationManager::class.java).cancelAll()
                 targetContext.getSharedPreferences("drip", 0).edit().clear().commit()
                 if (Build.VERSION.SDK_INT >= 33) targetContext.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.getEmptyLocaleList()
                 drip.demo.DemoActivity.troubles.clear()

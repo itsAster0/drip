@@ -64,12 +64,12 @@ impl Download {
             if at != self.list.len() as u64 {
                 return Err(Error::NotWanted);
             }
+            let room = (4 + MAX_SIGNATURE + MAX_LIST).saturating_sub(self.list.len());
+            if bytes.len() > room {
+                return Err(Error::List("it's too large"));
+            }
             self.list.extend(bytes);
-            return if self.list.len() > 4 + MAX_SIGNATURE + MAX_LIST {
-                Err(Error::List("it's too large"))
-            } else {
-                Ok(())
-            };
+            return Ok(());
         };
         let file = files.last().ok_or(Error::NotWanted)?;
         releases.piece(file, at, bytes)
@@ -271,6 +271,10 @@ mod tests {
         let (mut download, want) = Download::new(&releases);
         let long = vec![0; want.most as usize + 1];
         assert!(download.piece(&mut releases, 0, &long).is_err());
+        assert!(
+            download.list.is_empty(),
+            "oversized list piece must not allocate or buffer"
+        );
     }
 
     #[test]

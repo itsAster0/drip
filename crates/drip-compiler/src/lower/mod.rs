@@ -508,12 +508,17 @@ fn lower_with<'t>(
         .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
     if lower.test {
         lower.find_answered(roots);
-        // `calls.rs` reports `NOT_YET` when a test answers a `made by` function; don't skip already-lowered callers then.
+        // `calls.rs` reports `NOT_YET` when a test answers a `made by` function, and `test answer`
+        // stand-ins are only lowered when `self.test` is true; don't skip already-lowered callers then.
         let answers_made = lower.answered.iter().any(|&id| {
             app.exact.contains(&id)
                 || matches!(&app.decls[id].kind, DeclKind::Fn(f) if f.maker.is_some())
         });
-        if answers_made {
+        let has_stand_in = app
+            .decls
+            .iter()
+            .any(|decl| matches!(decl.kind, DeclKind::StandIn { .. }));
+        if answers_made || has_stand_in {
             lower.skip = None;
         }
     }

@@ -257,7 +257,8 @@ impl Views {
                 continue;
             }
             let inside = self.dress_part(tree, v, at, worn);
-            if part.means == Means::List {
+            // A bad module can tell a list without its rows.
+            if part.means == Means::List && part.of != NONE {
                 self.lists[part.of as usize]
                     .as_mut()
                     .expect("its rows")
@@ -796,8 +797,8 @@ impl Views {
                     let toast = self.toast.map(|it| self.view(it.0.view).root);
                     let kids = tree.kids(WINDOW);
                     let place = kids.iter().position(|it| Some(*it) == toast);
-                    tree.insert(WINDOW, place.unwrap_or(usize::MAX), part.node)
-                        .expect("the window has room");
+                    // One that is too deep can't be seen, as anywhere else.
+                    let _ = tree.insert(WINDOW, place.unwrap_or(usize::MAX), part.node);
                 }
             }
         }
@@ -836,7 +837,8 @@ impl Views {
         let is = |at, bit| if tale.is_true(line, at) { bit } else { 0 };
         let mut state = is(OFF, state::DISABLED) | is(LIVE, state::LIVE);
         match role {
-            Role::None if state & state::LIVE != 0 => {}
+            // With words of its own it has something to say.
+            Role::None if state & state::LIVE != 0 || !tale.text(line, LABEL).is_empty() => {}
             Role::None => state |= state::HIDDEN,
             Role::Switch | Role::Checkbox | Role::Radio => {
                 state |= state::CAN_BE_ON | is(ON, state::ON);

@@ -2,8 +2,9 @@
 //! `android/README.md` has the table.
 
 use drip_code::border::Value;
+use drip_engine::live::Word;
 use drip_engine::release::Want;
-use drip_engine::values::{Reader, put_all, put_count, put_text};
+use drip_engine::values::{Reader, put, put_all, put_count, put_text};
 use std::time::Duration;
 
 /// Something happened that isn't from the renderer.
@@ -29,6 +30,14 @@ pub enum News {
     Edit(Vec<u8>),
     /// The phone has time for something that the app made with a word. [`Say::Worked`] is the answer.
     Job(Job),
+    /// As [`News::Happened`], from something that Android woke the app for, such as a button on a notification. So it waits until `main` is over,
+    /// and [`Say::Worked`] says when each `on` for it is.
+    Wakes {
+        number: u64,
+        most: Duration,
+        event: String,
+        inputs: Vec<Value>,
+    },
     /// The user has left for good. The engine only goes on while it has a job.
     Leaves,
 }
@@ -73,8 +82,13 @@ pub enum Say<'a> {
     },
     /// The renderer has the first screen. The answer is [`News::Drawn`], once the user can see it.
     First,
-    /// A job is over, and what it saved is on the disk. `why` it didn't work can be a text of the app, so it's for no log.
+    /// The app now does something about a job or a [`News::Wakes`], so nobody may do it once more.
+    Begins { number: u64 },
+    /// A job or a [`News::Wakes`] is over, and what it saved is on the disk. `why` it didn't work can be a text of the app, so it's for no log.
     Worked { number: u64, why: Option<&'a str> },
+    /// What the app made with words, for the plugins that brought them. First when `main` is over, and again when others are there. One in
+    /// several scopes is there once.
+    Words(&'a [Word]),
     /// The user has left, and everything is on the disk. The engine goes on for its jobs, and shows nothing until the next [`Say::Renderer`].
     Left,
 }
@@ -134,6 +148,23 @@ pub fn write(say: &Say) -> Vec<u8> {
             put_text(&mut out, why.unwrap_or_default());
         }
         Say::Left => out.push(9),
+        Say::Begins { number } => {
+            out.push(11);
+            out.extend(number.to_le_bytes());
+        }
+        Say::Words(words) => {
+            out.push(10);
+            put_count(&mut out, words.len());
+            for word in *words {
+                put_text(&mut out, &word.word);
+                put_text(&mut out, &word.name);
+                put_count(&mut out, word.fields.len());
+                for (name, value) in &word.fields {
+                    put_text(&mut out, name);
+                    put(&mut out, value);
+                }
+            }
+        }
     }
     out
 }
@@ -201,6 +232,12 @@ pub fn read(bytes: &[u8]) -> Result<News, usize> {
             name: left.text()?,
         }),
         11 => News::Leaves,
+        12 => News::Wakes {
+            number: u64::from_le_bytes(left.take()?),
+            most: Duration::from_millis(u64::from_le_bytes(left.take()?)),
+            event: left.text()?,
+            inputs: left.all(0)?,
+        },
         _ => return Err(0),
     };
     if left.at == bytes.len() {
@@ -269,7 +306,19 @@ pub mod tests {
         });
         assert_eq!(read(&job(3, "main.Sync", 60_000)), Ok(news));
         assert_eq!(read(&[11]), Ok(News::Leaves));
-        assert_eq!(read(&[12]), Err(0));
+        let mut bytes = vec![12];
+        bytes.extend(4u64.to_le_bytes());
+        bytes.extend(9u64.to_le_bytes());
+        put_text(&mut bytes, "a.A.b");
+        put_all(&mut bytes, &[Value::Int(1)]);
+        let news = News::Wakes {
+            number: 4,
+            most: Duration::from_millis(9),
+            event: "a.A.b".into(),
+            inputs: vec![Value::Int(1)],
+        };
+        assert_eq!(read(&bytes), Ok(news));
+        assert_eq!(read(&[13]), Err(0));
         assert_eq!(read(&[]), Err(0));
     }
 

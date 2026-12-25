@@ -5,7 +5,9 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Why something failed, as in the language. `Offline`, `Denied` and `Full` promise that nothing happened, so a script may do it again.
@@ -29,6 +31,41 @@ interface Outlet {
     /** For the developer. No value of the user may be in it. */
     fun trouble(why: String)
 }
+
+/**
+ * Something that the app made with a word of a plugin, such as `job Sync(every: 2h) { }`. [word] is `background.job`, [name] is `main.Sync`, and
+ * [fields] has what is one plain value in its record. One that is `nil` isn't there. A release can bring other fields, so nothing is sure to be.
+ */
+data class Word(val word: String, val name: String, val fields: Map<String, Any?>)
+
+/** The app as something that Android can wake without a screen. The `AppEngine` is one. */
+interface Wakes {
+    /**
+     * Runs what the app made with a word, by the name of the [Word]. It may take [most] milliseconds. [done] hears of it once, on any thread, when
+     * what it saved is on the disk: with null, or with the reason why it didn't work, which can be a text of the app and belongs in no log.
+     */
+    fun job(name: String, most: Long = LONGEST, done: (why: String?) -> Unit)
+
+    /**
+     * Something that each `on` of the app for this [event] hears, such as a button on a notification. The interfaces that `drip native` writes
+     * call this with the right type. [done] hears of it once, as in [job], when all of them are over.
+     */
+    fun happened(event: String, inputs: List<Any?>, most: Long = LONGEST, done: (why: String?) -> Unit)
+
+    companion object {
+        /** Android gives a job ten minutes, and the engine needs some time to write everything. */
+        const val LONGEST = 9 * 60_000L
+    }
+}
+
+/** The `Application` of an app with a plugin that wakes it. Android makes that one first, also when it only starts a service. */
+interface Home {
+    val wakes: Wakes
+}
+
+/** With the types of an effect. */
+fun <T> Wakes.happened(event: String, kind: Kind<T>, value: T, done: (why: String?) -> Unit) =
+    happened(event, Slots().also { kind.write(value, it) }.toList(), done = done)
 
 /** The app that a plugin is in. There is one for each engine. */
 class App(val context: Context) {
@@ -79,12 +116,24 @@ class App(val context: Context) {
                 return
             }
         }
-        run()
+        guard("a plugin that closes something", run)
     }
 
     internal fun cancelled(call: Long) {
         val waiting = synchronized(calls) { calls.remove(call) } ?: return
         for (run in waiting.onCancel) guard("a plugin that closes something", run)
+    }
+
+    /** Cleans up an unanswered call after a crash, running registered cancel hooks before sending any failure answer. */
+    internal fun crashed(call: Long, results: List<Any?>? = null) {
+        val waiting = synchronized(calls) {
+            val it = calls[call] ?: return
+            if (it.answered) return
+            it.answered = true
+            calls.remove(call)
+        } ?: return
+        for (run in waiting.onCancel) guard("a plugin that closes something", run)
+        if (results != null) outlet.answer(call, results)
     }
 
     /** The engine is over, so everything that is still open is closed. */
@@ -100,8 +149,15 @@ class App(val context: Context) {
     }
 
     internal companion object {
-        /** Threads for slow work. One that has nothing to do for a minute ends. */
-        val threads = Executors.newCachedThreadPool { run -> Thread(run, "plugin").apply { isDaemon = true } }
+        /**
+         * Threads for slow work. One that has nothing to do for a minute ends. A script can ask for any number of things at once, and each thread
+         * takes memory, so what comes after these waits for its turn.
+         */
+        val threads = ThreadPoolExecutor(MOST, MOST, 1, TimeUnit.MINUTES, LinkedBlockingQueue()) { run ->
+            Thread(run, "plugin").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
+
+        private const val MOST = 64
     }
 }
 
@@ -110,10 +166,18 @@ open class Call<T> internal constructor(
     /** Also the number of the handle, for a call that opens something. */
     val number: Long,
     protected val app: App,
-    protected val effect: String,
+    name: String,
     protected val opens: Boolean,
     protected val kind: Kind<T>,
 ) {
+    protected val effect = name.substringBefore(' ')
+
+    /**
+     * What the file of the script `needs`, such as `a.com` and `*.b.com`, for an effect with a `host`. The engine has checked the address of the call.
+     * A plugin that goes on to another one, because a server sends it there, asks [isOn] first.
+     */
+    val hosts: List<String> = name.split(' ').drop(1)
+
     /** The script goes on. Only the first answer counts, and after a cancel none does. */
     open fun done(value: T) = app.answer(number, opens, together(Slots().also { kind.write(value, it) }.toList()))
 
@@ -130,7 +194,7 @@ open class Call<T> internal constructor(
     fun main(run: () -> Unit) = app.main { guard(run) }
 
     internal open fun guard(run: () -> Unit) {
-        app.guard("the plugin for `$effect`", run)
+        if (!app.guard("the plugin for `$effect`", run)) app.crashed(number)
     }
 
     internal companion object {
@@ -142,8 +206,8 @@ open class Call<T> internal constructor(
 }
 
 /** A script that waits for a `T!`. */
-class Tries<T> internal constructor(number: Long, app: App, effect: String, opens: Boolean, kind: Kind<T>) :
-    Call<T>(number, app, effect, opens, kind) {
+class Tries<T> internal constructor(number: Long, app: App, name: String, opens: Boolean, kind: Kind<T>) :
+    Call<T>(number, app, name, opens, kind) {
     /** Whether the value goes into a record, because there would be too many results. */
     private val packed get() = 1 + Kinds.error.size + kind.size > MOST && kind.size > 1
 
@@ -153,6 +217,12 @@ class Tries<T> internal constructor(number: Long, app: App, effect: String, open
 
     fun fail(why: Error) = results(true, why) { if (packed) it.add(null) else kind.zeros(it) }
 
+    private fun failure(why: Error): List<Any?> = Slots().apply {
+        add(true)
+        Kinds.error.write(why, this)
+        if (packed) add(null) else kind.zeros(this)
+    }.toList()
+
     private fun results(failed: Boolean, why: Error?, fill: (Slots) -> Unit) {
         val all = Slots().apply { add(failed) }
         if (why == null) Kinds.error.zeros(all) else Kinds.error.write(why, all)
@@ -161,7 +231,7 @@ class Tries<T> internal constructor(number: Long, app: App, effect: String, open
     }
 
     override fun guard(run: () -> Unit) {
-        if (!app.guard("the plugin for `$effect`", run)) fail(Error.Failed("Something went wrong"))
+        if (!app.guard("the plugin for `$effect`", run)) app.crashed(number, failure(Error.Failed("Something went wrong")))
     }
 }
 
@@ -203,6 +273,9 @@ abstract class Plugins(val app: App) {
 
     /** Gives `false` when none of them does this effect. [call] is 0 for one that is only told. It's called on the engine's thread. */
     abstract fun asked(call: Long, effect: String, inputs: Slots): Boolean
+
+    /** What the app made with words, once its `main` is over, and again when there are others. */
+    open fun words(words: List<Word>) {}
 
     /** The native views, by their plugin and class, such as `maps.Map`. */
     abstract val views: Map<String, (App, Caller) -> Shown>
