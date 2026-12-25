@@ -614,12 +614,9 @@ impl App {
     }
 
     /// What was written down so far, from this byte on. Only in a replay.
-    pub fn recorded(&mut self, from: usize) -> &str {
-        let Some(recorder) = &mut self.replays.recorder else {
-            return "";
-        };
-        recorder.moved();
-        &recorder.text[from..]
+    pub fn recorded(&self, from: usize) -> &str {
+        let recorder = self.replays.recorder.as_ref();
+        recorder.map_or("", |it| &it.text[from..])
     }
 
     /// The call that still waits for the answer to this effect, where 1 is the first time that it was asked for.

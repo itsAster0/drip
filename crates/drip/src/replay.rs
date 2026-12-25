@@ -102,7 +102,7 @@ pub fn replay(file: &str, app: &String, until: Option<usize>, as_test: bool) -> 
         println!("\nFrom step {number} on it isn't the same as on the phone: {why}");
         if run.is_same {
             println!(
-                "It's the same version, so it can only be the letters: they have another size here, and a list can show other rows"
+                "It's the same version, so it comes from something that was hidden, or from the letters: they have another size here, and a list can show other rows"
             );
         }
     }

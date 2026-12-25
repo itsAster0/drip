@@ -496,3 +496,63 @@ fn a_new_start_keeps_the_one_before() {
     files.record(false).unwrap();
     fs::remove_dir_all(&folder).unwrap();
 }
+
+/// How long the engine takes for each event, alone and while it writes them down:
+/// `cargo test --release -p drip-android -- --ignored --nocapture what_it_costs`.
+#[test]
+#[ignore = "it only measures"]
+fn what_it_costs() {
+    let app = r#"
+        state name = ""
+        state taps = 0
+        state all = 0..1000
+        screen Home() {
+          input(value: name, hint: "Name") { new => name = new }
+          button("Tap") { taps += 1 }
+          text("{taps} {name}")
+          list(all) { at => text("Row {at}") }
+        }
+        fn main() { open(Home()) }
+    "#;
+    let module = module_with(app, "");
+    let path = std::env::temp_dir().join(format!("drip-cost-{}", std::process::id()));
+    let mut times: HashMap<(&str, bool), Vec<f64>> = HashMap::new();
+    for round in 0..12 {
+        for on in [round % 2 == 0, round % 2 != 0] {
+            let replays = match on {
+                true => recorder(&module, Some(File::create(&path).unwrap())),
+                false => Replays::default(),
+            };
+            let mut it = Runs::with(&module, None, replays);
+            let nodes = &it.phone.window.screen.nodes;
+            let list = nodes.iter().find(|(_, node)| node.scroll.is_some());
+            let list = *list.unwrap().0;
+            let mut each = |what, run: &mut dyn FnMut(&mut Runs, i32)| {
+                let began = std::time::Instant::now();
+                (0..1000).for_each(|at| run(&mut it, at));
+                let took = began.elapsed().as_secs_f64() * 1000.0;
+                times.entry((what, on)).or_default().push(took);
+            };
+            each("a tap", &mut |it, _| it.press("Tap"));
+            each("a letter", &mut |it, at| {
+                let by = if at == 0 { "Name" } else { "" };
+                it.write(if at % 2 == 0 { "Ada" } else { "Bo" }, by);
+            });
+            each("a step of a scroll", &mut |it, at| {
+                let mut event = vec![SCROLLED];
+                event.extend(list.to_le_bytes());
+                event.extend([0i32.to_le_bytes(), (at * 20).to_le_bytes()].concat());
+                it.deliver(&event);
+            });
+        }
+    }
+    for what in ["a tap", "a letter", "a step of a scroll"] {
+        let [off, on] = [false, true].map(|on| {
+            let times = times.get_mut(&(what, on)).unwrap();
+            times.sort_by(f64::total_cmp);
+            times[times.len() / 2]
+        });
+        println!("{what}: {off:.2} µs, and written down {on:.2} µs");
+    }
+    fs::remove_file(path).unwrap();
+}

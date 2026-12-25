@@ -5,13 +5,17 @@ computer:
 
 ```
 $ drip replay report.txt app.drip
- 1       0s  the app starts           asks Http.get
- 2    0.4s  Http.get answers
- 3    2.1s  press("Attendance")       asks Http.get
- 4    2.9s  Http.get answers          bug Range 12:34 7:5
+1     0.0s  the app starts          asks Http.get
+2     0.0s  the window is 392x800
+3     0.4s  Http.get answers
+4     2.1s  press("Attendance")     asks Http.get
+5     2.9s  Http.get answers        has the bug Range 12:34 7:5
+
+The bug at step 5:
+app.drip:21:35: There is no item at this place of a list
 ```
 
-`drip replay report.txt app.drip 3` shows the screen after step 3, as [`drip show`](design.md) does. `drip replay report.txt app.drip --test` writes the
+`drip replay report.txt app.drip 3` shows the screen after step 3, as [`drip show`](design.md#docs-for-agents-and-people) does. `drip replay report.txt app.drip --test` writes the
 whole thing as a `test` of the app.
 
 ## In an app
@@ -46,26 +50,31 @@ Everything that the engine hears from outside, because the rest follows from tha
 ```
 drip replay 1
 release 3-1f0c
-module 8d0c2b1e
+module 8d0c2b1e..
 clock 1780000000000
 random 1234567890
+5 start
+saved main.name "Ada"
 > ask http.Http.get 1
-0 window 1080 2340 2.75 1.0 0 84 0 48 0 false false false
-412 answer http.Http.get 1 false 0 nil "[{\"name\":\"Physics\"}]"
+9 window 1080 2340 2.75 1.0 0 84 0 48 0 0 0 0
+412 answer http.Http.get 1 false 0 nil "" ("[]", 200)
 2100 tap 4f2a.0/99.0#3/77.1 500 500
 > ask http.Http.get 2
 + active
-9000 typed 11.0 hidden
+9000 typed 11.0+0 hidden
 9100 wake
 ```
 
-- A line begins with the milliseconds since the start. `+` is the same moment as the line before, without a look at the screen between them. `>` is what the app did
+- A line begins with the milliseconds since the engine began. `+` is the same moment as the line before, without a look at the screen between them. `>` is what the app did
   then: what it asked for, and its bugs. A replay needs none of the `>` lines. It compares them.
 - **A part of the screen** is named by the calls in the source that drew it, from the outside in, each with how many of the same there were before it. `#3` is the row of
-  a list. These names stay when other code changes.
-- **A list tells which row is at its top**, and not how far it is scrolled. The letters on a computer have another size.
+  a list, and `+0` the first thing inside a part. These names stay when other code changes. Only a new `button` before other `button`s of the same view
+  moves those on.
+- **A list tells which row is at its top**, as in `scrolled 99.0 row 50 250`, where a quarter of that row is gone. It doesn't tell how far it is scrolled, because the
+  letters on a computer have another size.
 - `wake` is a moment when only time went by, such as the end of a `wait`.
-- `saved` is what the phone had kept, when the app read it.
+- `saved` is what the phone had kept, when the app read it. Without a value there was nothing. Its records come at the end: `@0 | ("Ada", 3)`.
+- `before` in the first lines says that the app also has the start before.
 - `clock` comes again when the user changed the time of the phone. Random numbers all come from the one after `random`.
 
 **What isn't in it:** what an effect was asked with, `log` lines, the size of any text, and how the screen looked. The first is known again in the
@@ -80,7 +89,7 @@ The build knows what is [`private`](spec.md), so nobody has to think of it here:
 | A private part of an answer, of an event or of a `saved` | `hidden`. Whether there is a value at all is told |
 | Text in a field that is `secret` or shows something private | `typed .. hidden`, not even its length |
 | A tap, a drag or a choice that gave something private a value at once, such as a key of an app's own PIN pad | `hidden`, without where it was |
-| An event of a plugin that nothing in the app listens to | Only its name |
+| An event of a plugin that nothing in the app listens to | Its name, and `hidden` for each value |
 
 A replay puts something in place of what is hidden: `"hidden"`, 0, `false` or an empty list. It says where, and whoever knows a better value for the case can
 write it into the file. A tap that is hidden does nothing in the replay until a part is written there.
@@ -113,8 +122,16 @@ an older engine asks with `has Replay`.
 - An answer goes to the same call of the same effect: the third answer of `Http.get` to the third call.
 - A call without an answer in the file stays open, as it did on the phone.
 
-**As a test:** `--test` writes what a person did with `press` and `write`, what came with `answer`, and the time with `Clock.move`. It has a comment
-where something was hidden and where a step can't be written in a test, such as a drag. The last line is a `check` to fill in.
+**As a test:** `--test` writes what a person did with `press` and `write`, what came with `answer`, what was saved with `earlier`, and the time with `Clock.move`. It has a
+comment where something was hidden, and where no test can do a step, such as a drag, an event of a plugin or a `saved` of another file. A test has one answer for all calls of an effect in
+the same step, so a comment is also where there were more. The last line is a `check` to fill in.
+
+| It shows | When |
+|---|---|
+| The steps, each with what the app did then | Always |
+| The line of each bug | It had one in this version |
+| `From step 4 on it isn't the same as on the phone: ..` | The app did something else than its `>` lines say, or a step isn't possible |
+| `Another version of the app wrote this down` | The module isn't the one that ran on the phone |
 
 ## Decisions
 
@@ -122,6 +139,7 @@ where something was hidden and where a step can't be written in a test, such as 
 |---|---|
 | It's written where events come into the engine, not in Kotlin and not in a script | Every event passes there once, with its order, and a replay is the same code from there on |
 | It begins at the next start | From the middle, the state would have to be in it, with everything that somebody typed before they agreed |
+| The window has one pixel for each unit in the replay | Places are the numbers of the source then, as in `drip show`, and not those of one phone |
 | Text, and not bytes | A user can see what is sent, and a developer can change it. It's a third larger, and nobody sends many |
 | `>` lines, although they follow from the rest | Without them, a replay couldn't say that it differs |
 | Marks for private values are in names in the module: ` ~2` after the name of an effect, a record or a state is its third place | The format of a module stays, and so does what is proved about it. An engine that knows no marks doesn't look at them |

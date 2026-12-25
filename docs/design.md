@@ -416,6 +416,7 @@ match its version and work without a network.
 | `drip bug lines "Range 3:7"` | The line of a bug that a phone told of |
 | `drip explain E012` | One error: a wrong example, the right one and why |
 | `drip check --json`, `drip test --json` | Every message with its code, place and the exact change that fixes it. `drip fix` makes the safe ones |
+| `drip replay report.txt app.drip` | [What a user did](replay.md), step by step on this computer, and from where this version of the app does something else. With a number it shows the screen after that step, and with `--test` it writes all of it as a test |
 | `drip show app.drip "a test"` | The screen at the end of that test as text: its parts, their places and states, what a screen reader says and the line behind each. Without a test it's the screen that `main` opens, where no effect gets an answer. No phone needed |
 | `drip profile app.drip "a test"` | For each step of a test, such as a tap: its time, that of the script and the layout in it, the memory made, which views were drawn and why, and which sources were fetched and why. Then the lines of the script that took the most time. It runs the test [more than once](#the-profiler) |
 | `drip lsp` | The same in an [editor](editor.md) while someone types |
