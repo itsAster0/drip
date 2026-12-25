@@ -120,3 +120,17 @@ fn equal_uses_are_looked_at_once() {
     let found = warnings(&checked.app.unwrap(), &sources, &[], &[], &run);
     assert_eq!((found.len(), calls.get()), (501, 2));
 }
+
+/// Batched `checked by` runs (>4 distinct calls) still report every warning and fall back cleanly when one checker bugs.
+#[test]
+fn batched_warnings_still_report_all_warnings_and_broken_checker() {
+    let mut text = String::from("use careful\nfn main() -> int {\n");
+    for i in 1..=6 {
+        text += &format!("  careful.now(\"zone-{i}\")\n");
+    }
+    text += "  careful.day(\"YYYY\")\n  return careful.bug(1)\n}\n";
+    let out = shown(&text);
+    assert_eq!(out.matches("`now` goes away").count(), 6, "{out}");
+    assert!(out.contains("`YYYY` is the year of the week"), "{out}");
+    assert!(out.contains("with_bug"), "{out}");
+}

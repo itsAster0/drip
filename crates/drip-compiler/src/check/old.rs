@@ -702,10 +702,16 @@ impl<'t> Follow<'_, '_, 't> {
             }
             return all;
         }
-        // Pure functions called with no tracked state reads cannot read, write or propagate old state.
+        // Pure functions with no tracked state reads and no record/scope inputs cannot read, write or propagate field reads.
+        let has_record = function.inputs.iter().any(|input| {
+            input.ty.any(&mut |ty| {
+                matches!(ty, Type::Named(id, _) if matches!(c.nodes[*id], Node::Record(_) | Node::Scope(_)))
+            })
+        });
         if !waits
             && !c.does(id, Act::Change)
             && !c.does(id, Act::Read)
+            && !has_record
             && args.iter().all(Vec::is_empty)
         {
             return vec![];
@@ -885,9 +891,19 @@ impl Checker<'_> {
 
     pub(super) fn old_values(&mut self) {
         let mut shared = Shared::default();
-        // Only bodies that can pause can trigger W01; callee summaries are computed on demand.
+        // Only bodies that can pause (via an effect/wait or a function input) can trigger W01; callee summaries are computed on demand.
         for (id, decl) in self.decls.iter().enumerate() {
-            if decl.file == self.language || !self.acts.may_wait(id) {
+            let has_fn_input = match &decl.kind {
+                DeclKind::Fn(f)
+                | DeclKind::Screen(f)
+                | DeclKind::View(f)
+                | DeclKind::Behavior(f) => f
+                    .inputs
+                    .iter()
+                    .any(|it| matches!(it.ty.open().0, Type::Fn(..))),
+                _ => false,
+            };
+            if decl.file == self.language || (!self.acts.may_wait(id) && !has_fn_input) {
                 continue;
             }
             match &decl.kind {

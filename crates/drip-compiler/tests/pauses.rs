@@ -488,6 +488,19 @@ fn f(a: Account, b: Account) {
 ];
 
 #[test]
+fn pure_helper_on_fresh_record_still_warns_w01() {
+    let code = "fn read_balance(a: Account) -> int { a.balance }
+fn f() {
+  let a = Account { id: \"1\", name: \"Ada\", balance: 100 }
+  let left = read_balance(a)
+  wait(1s)
+  a.balance = left - 10
+}";
+    let got = mistakes(code);
+    assert_eq!(got.matches(": warning W01: ").count(), 1, "{got}");
+}
+
+#[test]
 fn an_old_value_is_seen() {
     let mut wrong = String::new();
     for (name, code) in OLD {

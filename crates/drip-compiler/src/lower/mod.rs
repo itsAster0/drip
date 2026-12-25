@@ -508,6 +508,14 @@ fn lower_with<'t>(
         .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
     if lower.test {
         lower.find_answered(roots);
+        // `calls.rs` reports `NOT_YET` when a test answers a `made by` function; don't skip already-lowered callers then.
+        let answers_made = lower.answered.iter().any(|&id| {
+            app.exact.contains(&id)
+                || matches!(&app.decls[id].kind, DeclKind::Fn(f) if f.maker.is_some())
+        });
+        if answers_made {
+            lower.skip = None;
+        }
     }
     let mut ids: Vec<(FuncId, String)> = roots.iter().map(|&id| lower.root(id)).collect();
     if matches!(tells, Tells::All | Tells::Results) {
