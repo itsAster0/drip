@@ -3,28 +3,42 @@ package drip.test
 import android.app.LocaleManager
 import android.os.Build
 import android.os.SystemClock
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import drip.demo.DemoActivity
+import drip.engine.AppEngine
 import drip.engine.Engine
 import drip.engine.Languages
+import drip.engine.Permissions
 import drip.engine.Phone
 import drip.engine.Vault
 import drip.renderer.BadBytes
 import drip.renderer.BoxPart
 import drip.renderer.Colours
+import drip.renderer.Renderer
+import drip.renderer.Screen
 import drip.renderer.ScrollPart
 import drip.renderer.TextPart
 import drip.renderer.Texts
 import drip.renderer.Tree
 import java.io.File
+import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 
 internal fun View.parts(): List<View> =
     listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).parts() } else emptyList()
@@ -438,6 +452,54 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(0, one.ends.size + two.ends.size + three.ends.size, "more ends")
     },
 
+    "library: each one that leaves hears of the end, also when the next one leaves at once" to {
+        val (one, two) = List(2) { Notes() }
+        val engine = Engine(scratch())
+        engine.start(module("demo"), one)
+        // The engine still opens its files, so it hears of all three together.
+        engine.leave(one)
+        if (engine.show(two)) engine.leave(two) else two.ended()
+        same(listOf("ended", "ended"), listOf(one.next(), two.next()))
+        same(0, one.ends.size + two.ends.size, "more ends")
+    },
+
+    "library: a job that an engine never began goes to the next one, once" to {
+        val module = module("jobs")
+        val folder = scratch()
+        for ((broken, end) in listOf(1 to "Count null", 9 to "Count the app was closed")) {
+            val ends = LinkedBlockingQueue<String>()
+            val made = AtomicInteger()
+            val app = AppEngine({ Engine(folder) }) { engine, phone ->
+                engine.start(if (made.incrementAndGet() <= broken) byteArrayOf(1, 2, 3) else module, phone)
+            }
+            app.job("jobs.Count", 20_000) { ends += "Count $it" }
+            same(end, ends.poll(20, TimeUnit.SECONDS))
+            same(null, ends.poll(300, TimeUnit.MILLISECONDS), "a second end")
+            same(2, made.get(), "engines")
+        }
+    },
+
+    "library: a renderer that is closed leaves nothing behind" to {
+        fun threads() = Thread.getAllStackTraces().keys.count { it.name == "drip pictures" }
+        val before = threads()
+        // The activity stays, as with a `FailedPage`.
+        val gone = main {
+            val renderer = Renderer(activity, emptyMap()) {}
+            renderer.open()
+            // The thread begins with the first picture.
+            val screen = Renderer::class.java.getDeclaredField("screen").apply { isAccessible = true }.get(renderer) as Screen
+            screen.pictures.get("nothing.png", 10) {}
+            renderer.close()
+            activity.setContentView(View(activity))
+            WeakReference(renderer)
+        }
+        until("the end of the thread") { threads() <= before }
+        until("the end of the renderer") {
+            Runtime.getRuntime().gc()
+            gone.get() == null
+        }
+    },
+
     "library: a mistake is an exception, and a closed engine does nothing" to {
         val module = module("demo")
         val engine = Engine(scratch())
@@ -514,6 +576,51 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         val other = Vault(file)
         same(gone, bytes(other.open(two.duplicate()))?.toList())
         same("new", value(other.open(other.seal(direct(*"new".encodeToByteArray()))!!)))
+    },
+
+    "library: two vaults of one app leave each other's key alone" to {
+        val folder = scratch()
+        val files = listOf("one", "two").map { File(folder, it) }
+        val sealed = files.map { Vault(it).seal(direct(*it.name.encodeToByteArray()))!! }
+        for ((file, value) in files zip sealed) {
+            val opened = Vault(file).open(value)!!
+            same("${file.name}\u0001", ByteArray(opened.remaining()).also { opened.get(it) }.decodeToString())
+        }
+    },
+
+    "library: a vault from before is found, and opens what it sealed" to {
+        // As it was: in the backup, and by a key that all of them had together.
+        val outer = KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
+            val purposes = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            init(KeyGenParameterSpec.Builder("drip", purposes).setBlockModes("GCM").setEncryptionPaddings("NoPadding").setKeySize(256).build())
+            generateKey()
+        }
+        fun sealed(key: SecretKey, value: ByteArray) = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, key)
+            iv + doFinal(value)
+        }
+        val key = ByteArray(32) { it.toByte() }
+        val old = File(scratch(), "old").apply { writeBytes(sealed(outer, key)) }
+        val value = sealed(SecretKeySpec(key, "AES"), byteArrayOf(5))
+        val file = File(old.parentFile, "vault")
+        same(listOf<Byte>(5, 1), Vault(file, old).open(direct(*value))!!.let { listOf(it.get(), it.get()) })
+        check(!old.exists() && file.exists()) { "it's where a backup takes it" }
+    },
+
+    "library: a permission's name is never the name of a file" to {
+        val folder = activity.noBackupFilesDir
+        val file = File(folder, "not-a-permission").apply { writeText("of the app") }
+        File(folder, "refused").mkdirs()
+        val answers = LinkedBlockingQueue<List<Any?>>()
+        val permissions = Permissions(drip.plugin.App(activity.applicationContext)) { _, result -> answers += result }
+        for (effect in listOf("Permission.state", "Permission.ask")) {
+            check(permissions.asked(1, effect, listOf("../not-a-permission"))) { "not asked" }
+            // Android knows no such permission, so there is nothing to ask for.
+            same(if (effect == "Permission.ask") listOf(true) else listOf(0L), answers.poll(5, TimeUnit.SECONDS))
+            check(file.exists()) { "$effect deleted a file of the app" }
+        }
+        permissions.ended()
+        file.delete()
     },
 
     "library: the renderer refuses what the one for tests in Rust refuses" to {

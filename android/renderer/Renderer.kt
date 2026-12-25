@@ -106,6 +106,8 @@ class Renderer(
     fun close() {
         screen.close()
         forget()
+        // The activity can stay, with a `FailedPage`.
+        activity.window.decorView.setOnGenericMotionListener(null)
     }
 
     /** Android's back, for an activity on Android 12 and older, which gets it in `onBackPressed`. */
