@@ -348,7 +348,9 @@ impl Reader<'_> {
             if let Some((_, _, before)) = again
                 && strength == COMPARE
             {
-                if before == Binary::Less && with == Binary::More && self.ahead(1) == Kind::ParenOpen
+                if before == Binary::Less
+                    && with == Binary::More
+                    && self.ahead(1) == Kind::ParenOpen
                 {
                     return Err(self.error(
                         "A call doesn't take type inputs in `< >`",

@@ -117,9 +117,8 @@ pub fn built_in(name: &str) -> Option<Docs> {
         };
         let first = function.inputs.first();
         item.public
-            && first.is_some_and(|it| {
-                it.name.text == "self" && called_on(&it.ty) == Some(member_type)
-            })
+            && first
+                .is_some_and(|it| it.name.text == "self" && called_on(&it.ty) == Some(member_type))
     };
     let items = &trees[file].file.items;
     let has_own = items.iter().any(|item| own(&item));
@@ -147,8 +146,9 @@ pub fn built_in(name: &str) -> Option<Docs> {
             if item.doc.is_none() {
                 continue;
             }
-            let id = (0..checker.decls.len())
-                .find(|&id| checker.decls[id].file == file && checker.decls[id].span == item_name.span);
+            let id = (0..checker.decls.len()).find(|&id| {
+                checker.decls[id].file == file && checker.decls[id].span == item_name.span
+            });
             if let Some(mut offer) = checker.offer(item, id) {
                 let dotted = format!("{name}.{member}");
                 offer.text = offer.text.replacen(&item_name.text, &dotted, 1);
