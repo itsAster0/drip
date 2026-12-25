@@ -144,7 +144,7 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         text.replace(start, text.length - same, value, start, value.length - same)
         byEngine = false
         // Android 8's keyboard keeps its own buffer of the word being typed unless it is told to start again.
-        if (hasFocus()) screen.restartInput(this)
+        if (hasFocus() && Build.VERSION.SDK_INT < 29) screen.restartInput(this)
     }
 
     override fun recolour() {
