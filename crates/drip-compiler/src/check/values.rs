@@ -1509,14 +1509,15 @@ impl<'a> Checker<'a> {
 
     fn field_type(&self, id: Id, field: &Input, types: &[Type]) -> Type {
         let ty = field.ty.fill(id, types);
-        match &ty {
-            // The value of a source with a list or a map is never `nil`.
-            Type::Maybe(of)
+        match ty.open() {
+            // The value of a source with a list or a map is never `nil`, also when it's private.
+            (Type::Maybe(of), hides)
                 if id == self.known.source
                     && field.name == "value"
                     && matches!(**of, Type::List(_) | Type::Map(..)) =>
             {
-                (**of).clone()
+                let of = (**of).clone();
+                if hides { Type::private(of) } else { of }
             }
             _ => ty,
         }
