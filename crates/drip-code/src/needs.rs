@@ -83,6 +83,12 @@ pub fn without_hosts(name: &str) -> (&str, Vec<&str>) {
     (effect, hosts.collect())
 }
 
+/// The name for a plugin that may ask servers itself, such as one that follows where the first sends it: the effect and its hosts.
+pub fn for_plugin(name: &str) -> String {
+    let (effect, hosts) = without_hosts(name);
+    with_hosts(effect, &hosts)
+}
+
 /// Has to come before a plugin hears of a call. Gives the name of the effect that the plugin knows, and makes the address in
 /// `inputs` a whole one. An error means that the script gets `.Denied`.
 pub fn allow<'a>(name: &'a str, inputs: &mut [Value]) -> Result<&'a str, &'static str> {
@@ -256,6 +262,11 @@ mod tests {
         let plain = ask("clip.Clipboard.copy", "/x");
         assert_eq!(plain.1, Value::Text("/x".into()));
         assert_eq!(without_hosts("wait"), ("wait", vec![]));
+        // A plugin in Kotlin hears of the hosts, and of nothing else that is in the name.
+        let marked =
+            with_hosts(&with_block("Socket.open"), &["*.b.com", "a.com"]) + &marks(&[true]);
+        assert_eq!(for_plugin(&marked), "Socket.open *.b.com a.com");
+        assert_eq!(for_plugin("clip.Clipboard.copy"), "clip.Clipboard.copy");
         let open = with_hosts(&with_block("Socket.open"), &["a.com"]);
         assert_eq!(without_hosts(&open), ("Socket.open", vec!["a.com"]));
         assert!(has_block(&open) && !has_block("Http.get a.com"));

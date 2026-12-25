@@ -2,6 +2,8 @@ package plugin.http_android
 
 import drip.plugin.Error
 import drip.plugin.Tries
+import drip.plugin.sameServer
+import drip.plugin.sentTo
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -123,30 +125,8 @@ private fun <T> fetch(
 /** Only to the same server, because the engine has checked the address for no other one. The script gets the answer of any other. */
 private fun HttpURLConnection.redirect(from: URL): URL? {
     if (responseCode !in listOf(301, 302, 303, 307, 308)) return null
-    return redirectTarget(from, getHeaderField("Location"))
+    return sentTo(from, getHeaderField("Location"))?.takeIf { sameServer(from, it) }
 }
-
-internal fun redirectTarget(from: URL, location: String?): URL? {
-    if (location.isNullOrEmpty()) return null
-    if (location.any { it <= ' ' || it == '\\' || it.isISOControl() }) return null
-    // Refuse scheme-without-slashes such as `https:evil.com/x`, which parsers don't read the same way.
-    val colon = location.indexOf(':')
-    if (colon >= 0) {
-        val end = location.indexOfAny(charArrayOf('/', '?', '#'))
-        if ((end < 0 || colon < end) && !location.startsWith("${from.protocol}://", true)) return null
-    }
-    val to = runCatching { URL(from, location) }.getOrNull() ?: return null
-    if (to.userInfo != null) return null
-    if (!to.protocol.equals(from.protocol, true)) return null
-    if (to.host.isEmpty() || !to.host.equals(from.host, true)) return null
-    val expectedAuthority = if (to.port == -1) to.host else "${to.host}:${to.port}"
-    if (!to.authority.equals(expectedAuthority, true)) return null
-    val fromPort = from.effectivePort()
-    val toPort = to.effectivePort()
-    return to.takeIf { fromPort > 0 && toPort == fromPort }
-}
-
-private fun URL.effectivePort() = if (port != -1) port else defaultPort
 
 private fun HttpURLConnection.copyBody(status: Int, most: Int, out: OutputStream): Boolean {
     var total = 0
