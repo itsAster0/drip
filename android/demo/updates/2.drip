@@ -14,6 +14,11 @@ fn weight_name(w: UpdateWeight) -> text {
   }
 }
 
+fn channel_now() -> text {
+  let joined = Updates.channel() else { return "on its own channel" }
+  return "on {joined}"
+}
+
 screen Home() {
   if restarting {
     column(pad: .large, gap: 10) { text("Starting new version", .title) }
@@ -35,6 +40,15 @@ screen Home() {
       button("Tap") {
         taps += 1
         session += 1
+      }
+      button("Which") { checked = channel_now() }
+      button("Join beta") {
+        Updates.join("beta")
+        checked = channel_now()
+      }
+      button("Leave beta") {
+        Updates.join(nil)
+        checked = channel_now()
       }
       button("Check") {
         let got = Updates.check()

@@ -42,7 +42,7 @@ each begins with a design.
 | 4 | Short forms: `?.`, short names for inputs, taking a record apart | [They're there](spec.md#nothing-and-errors), and become what the longer form makes |
 | 5 | Looking into the network, screens and themes, in the developer's tools | What `drip run` and `drip profile` know already. Nothing `private` is shown, and a released app has none of it |
 | 6 | [Shaders](#shaders) | The device check and the `else` that are written down there. An app without one pays nothing |
-| 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. [Its server](server.md) takes releases and has channels. The bucket, the dashboard and the phone's side come next |
+| 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. [Its server](server.md) takes releases, and has channels and shares. The dashboard comes next |
 | 8 | `undo` for single changes: `+=` and `-=` note what they added, not only the old value | [It's there](live.md#what-a-note-holds). Two quick likes from 10, of which one fails, make 11 in any order of the answers |
 | 9 | Records that are values | The compiler alone: `==` by what is inside, and no field that can be set. Then a measurement: does a list that holds them directly save memory or time? |
 | 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | What always has to be true in an app, as a test says it. Settings: how many runs, what may go wrong, the number that brings a run back |

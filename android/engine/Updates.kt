@@ -17,8 +17,11 @@ class Release(
     val isNew: Boolean,
 )
 
-/** Bytes that a server is asked for: those of [path] after the first [from], and never more than [most]. [here] of [all] missing bytes have come. */
-internal class Want(val path: String, val from: Long, val most: Long, val here: Long = 0, val all: Long = 0)
+/**
+ * Bytes that a server is asked for: those of [path] after the first [from], and never more than [most]. [here] of [all] missing bytes have come.
+ * After one that is [spare] another list comes, so any error of the server only means that it hasn't this one.
+ */
+internal class Want(val path: String, val from: Long, val most: Long, val here: Long = 0, val all: Long = 0, val spare: Boolean = false)
 
 /** `Update` in the file of the language. */
 internal sealed class UpdateState {
@@ -34,8 +37,9 @@ internal sealed class UpdateState {
  * The releases of the app, as docs/release.md says: the one that is inside it, and newer ones that come over the air into [folder].
  * [module], [list] and [second] are what `drip release` wrote for the app build. The other side is `crates/drip-android/src/updates.rs`.
  *
- * [server] is the address of the folder with the updates, which has to begin with `https://`. Without one, none ever come. [told] hears what
- * became of each look for one, for the developer.
+ * [server] is the address of the folder with the updates, which has to begin with `https://`. Without one, none ever come. For a server that
+ * runs `drip-server`, [channel] is the one that this app build asks for, such as `main`. [told] hears what became of each look for an update,
+ * for the developer.
  */
 class Updates(
     folder: File,
@@ -43,22 +47,25 @@ class Updates(
     private val list: ByteArray,
     private val second: ByteArray,
     server: String? = null,
+    channel: String? = null,
     told: (String) -> Unit = {},
 ) {
     /** With what `drip release` left in `release/app`, which is in the folder [assets] of the app's assets. */
-    constructor(context: Context, server: String? = null, assets: String = "release", told: (String) -> Unit = {}) : this(
+    constructor(context: Context, server: String? = null, channel: String? = null, assets: String = "release", told: (String) -> Unit = {}) : this(
         // Not in backups: another phone may have another build.
         File(context.noBackupFilesDir, "releases"),
         "$assets/files".let { files -> context.asset("$files/${context.assets.list(files)!!.single()}") },
         context.asset("$assets/release.list"),
         context.asset("$assets/second.der"),
         server,
+        channel,
         told,
     )
 
     private val path = folder.path.encodeToByteArray()
     private val place = ByteBuffer.allocateDirect(path.size).put(path)
 
+    internal val channels = channel?.let { Channels(it, folder) }
     internal val server = server?.let { Server(this, it, folder, told) }
 
     /** What `run` gets besides the folders for `saved`. */
@@ -71,7 +78,7 @@ class Updates(
     /** What waits for the next start of an engine. */
     @Synchronized
     internal fun ready(): UpdateState.Ready? {
-        came(place, 0)
+        came(place, 0, true)
         return ready
     }
 
@@ -83,7 +90,8 @@ class Updates(
     @Synchronized
     internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean, loads: (Double) -> Unit = {}): UpdateState.Ready? {
         val room = ByteBuffer.allocateDirect(ROOM)
-        val look = look(place)
+        val lines = channels?.lines().orEmpty().encodeToByteArray()
+        val look = look(place, ByteBuffer.allocateDirect(lines.size).put(lines))
         while (true) {
             val next = want ?: return ready
             val before = next.here - next.from
@@ -97,9 +105,7 @@ class Updates(
                 }
                 if (next.all > 0) loads((before + at + count).toDouble() / next.all)
             }
-            // Only the list may be missing, when there is no update for this build.
-            if (!there) return ready()
-            came(place, look)
+            came(place, look, there)
         }
     }
 
@@ -109,7 +115,13 @@ class Updates(
     private fun wants(block: ByteBuffer) {
         val bytes = block.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
         val kind = bytes.get().toInt()
-        want = if (kind == 1) List(4) { bytes.getLong() }.let { (from, most, here, all) -> Want(bytes.text(), from, most, here, all) } else null
+        want = if (kind == 1) {
+            val (from, most, here, all) = List(4) { bytes.getLong() }
+            val spare = bytes.get().toInt() == 1
+            Want(bytes.text(), from, most, here, all, spare)
+        } else {
+            null
+        }
         ready = if (kind == 2) UpdateState.Ready(bytes.get().toInt(), List(bytes.getInt()) { bytes.text() to bytes.text() }.toMap()) else null
     }
 
@@ -132,9 +144,9 @@ class Updates(
         return ByteBuffer.allocateDirect(1).put(if (good) 1 else 0)
     }
 
-    private external fun look(place: ByteBuffer): Long
+    private external fun look(place: ByteBuffer, channels: ByteBuffer): Long
     private external fun piece(place: ByteBuffer, look: Long, at: Long, bytes: ByteBuffer, size: Int)
-    private external fun came(place: ByteBuffer, look: Long)
+    private external fun came(place: ByteBuffer, look: Long, there: Boolean)
 
     private companion object {
         const val ROOM = 1 shl 16

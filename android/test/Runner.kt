@@ -72,7 +72,7 @@ class Runner : Instrumentation() {
             var result = try {
                 // Each one begins as a phone that never had the app.
                 for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
-                for (name in listOf("releases", "releases.looked", "refused")) File(targetContext.noBackupFilesDir, name).deleteRecursively()
+                for (name in listOf("releases", "releases.looked", "releases.channel", "releases.chance", "refused")) File(targetContext.noBackupFilesDir, name).deleteRecursively()
                 for (name in listOf("background", "notices")) File(targetContext.noBackupFilesDir, name).delete()
                 targetContext.getSystemService(android.app.NotificationManager::class.java).cancelAll()
                 targetContext.getSharedPreferences("drip", 0).edit().clear().commit()
@@ -81,6 +81,7 @@ class Runner : Instrumentation() {
                 drip.demo.DemoActivity.looks.clear()
                 drip.engine.Server.forget()
                 drip.demo.DemoActivity.server = null
+                drip.demo.DemoActivity.channel = null
                 drip.demo.DemoActivity.watch = null
                 drip.demo.DemoActivity.settings = settingsOf(name)
                 // A key of the test before it would leave a shade on whatever has the focus.

@@ -1,0 +1,52 @@
+# For tools/android-update and tools/android-channels, which set `adb`, the `address` of their server and its `log`: what a user does with the
+# app on the emulator, and what is seen then. `channel` is for a server that has some.
+channel=
+seen=$(mktemp)
+
+starts() { $adb shell am start -W -n drip.demo/.DemoActivity --es app updates --es server "$address" ${channel:+--es channel $channel} > /dev/null; }
+stops() { $adb shell am force-stop drip.demo; }
+# Closes it as a user does: first the home screen, then away with it. Android tells the app about a second later that nobody sees it.
+leaves() {
+  $adb shell input keyevent KEYCODE_HOME
+  for _ in $(seq 40); do
+    if $adb shell dumpsys activity activities | grep -A40 "Hist .*drip.demo/.DemoActivity" | grep -m1 "state=" | grep -q "state=STOPPED"; then
+      sleep 0.3
+      stops
+      return
+    fi
+    sleep 0.1
+  done
+  wrong "the app never went to the background"
+}
+wrong() {
+  echo "WRONG: $1"
+  $adb logcat -d -s drip AndroidRuntime:E | tail -20
+  cat "$log"
+  exit 1
+}
+looks() { $adb shell 'uiautomator dump /data/local/tmp/seen.xml > /dev/null 2>&1; cat /data/local/tmp/seen.xml; rm -f /data/local/tmp/seen.xml' > "$seen"; }
+# Waits until the user can read this.
+sees() {
+  for _ in $(seq 20); do
+    looks
+    if grep -q "\"$1\"" "$seen"; then echo "  the user sees \"$1\""; return; fi
+  done
+  wrong "nobody sees \"$1\", but $(grep -o 'text="[^"]\{1,\}"' "$seen" | tr '\n' ' ')"
+}
+taps() {
+  looks
+  at=$(tr '>' '\n' < "$seen" | grep "\"$1\"" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | tail -1)
+  [ "$at" ] || wrong "there is no \"$1\" to tap"
+  # shellcheck disable=SC2086
+  set -- $at "$1"
+  echo "  the user taps \"$5\""
+  $adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
+# Waits until the app says this about a look for an update.
+hears() {
+  for _ in $(seq 60); do
+    if $adb logcat -d -s drip:I | grep -q "$1"; then echo "  the app says \"$1\""; $adb logcat -c; return; fi
+    sleep 0.25
+  done
+  wrong "the app never says \"$1\""
+}

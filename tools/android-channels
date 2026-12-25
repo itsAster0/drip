@@ -1,0 +1,117 @@
+#!/bin/sh
+# Channels and shares from end to end on the emulator: `drip-server` runs on this machine, `drip release --send` and `drip channel` change what it
+# has, and the app is a process of its own. Run tools/apk before. Takes about four minutes.
+set -eu
+cd "$(dirname "$0")/.."
+adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s emulator-5554"
+port=8188
+address=http://127.0.0.1:$port
+work=$(mktemp -d)
+log=$work/log
+server=
+cargo build --quiet -p drip -p drip-server
+built=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
+app=$work/app/main.drip
+manifest=$PWD/out/native/AndroidManifest.xml
+. tools/on-phone
+channel=main
+trap '[ -z "$server" ] || kill $server; $adb reverse --remove tcp:$port > /dev/null 2>&1 || true; rm -rf "$work" "$seen"' EXIT
+
+serves() {
+  "$built/drip-server" run "$work/home" >> "$log" 2>&1 &
+  server=$!
+  for _ in $(seq 50); do curl -s -o /dev/null "$address/" && return; sleep 0.1; done
+  wrong "the server doesn't answer"
+}
+drip() { "$built/drip" "$@" > "$work/said" 2>&1 || { cat "$work/said"; wrong "drip $*"; }; }
+# A release that shows this word, for wherever new ones go.
+sends() {
+  sed "s/\"Two /\"$1 /" android/demo/updates/2.drip > "$app"
+  drip release "$app" "$manifest" --send --yes --note "This is $1"
+  echo "  sent: $(tail -1 "$work/said")"
+}
+changes() { drip channel "$app" "$@" --yes; }
+# A start as an hour later, so it looks again.
+again() {
+  leaves
+  $adb shell rm -f /data/data/drip.demo/no_backup/releases.looked
+  $adb logcat -c
+  starts; sees "$1 0"; hears "$2"
+}
+newer="an update is here for the next start"
+none="there is no update"
+# The next start of the app shows it.
+shows() { leaves; starts; sees "$1 0"; }
+asked() { grep -c "GET /drip.demo/$1/" "$log" || true; }
+
+"$built/drip-server" new "$work/home" > /dev/null
+printf 'listen 127.0.0.1:%s\nlook 1s\nlog all\n' $port > "$work/home/settings"
+cp -r out/updates "$work/app"
+"$built/drip-server" login "$work/home" owner > "$work/app/.keys/login" 2> /dev/null
+echo "server $address" > "$work/app/release/settings"
+serves
+# As root of the emulator, what the app keeps can be read.
+$adb root > /dev/null 2>&1 || true
+$adb wait-for-device
+$adb reverse tcp:$port tcp:$port > /dev/null
+$adb shell pm clear drip.demo > /dev/null
+$adb logcat -c
+
+echo "The server doesn't know the app"
+starts; sees "One 0"; hears "$none"
+
+echo "All of main gets a release"
+sends Six; again One "$newer"; shows Six
+
+echo "The next one goes to nobody, and then to a part"
+changes main --new --share 0
+sends Seven; again Six "$none"
+# With the phone's own number it's known what it has to decide.
+number=$(sed -n 's/^Sent release \([0-9]*\).*/\1/p' "$work/said")
+lot=$($adb shell cat /data/data/drip.demo/no_backup/releases.chance | python3 -c '
+import hashlib, sys
+mixed = hashlib.sha256(sys.stdin.read().strip().encode() + int(sys.argv[1]).to_bytes(8, "little")).digest()
+print(int.from_bytes(mixed[:8], "little") % 100)' "$number")
+echo "  for release $number this phone is in from $((lot + 1)) of 100 on"
+changes main --share "$lot"; again Six "$none"
+changes main --share $((lot + 1)); again Six "$newer"
+
+echo "It stops, and this phone has it already"
+changes main --stop; again Seven "$none"
+
+echo "Another one stops before this phone looks"
+sends Eight; changes main --share 99; changes main --stop; again Seven "$none"
+
+echo "A plan: nobody, and all after a minute"
+changes main --new --share "0, 100 after 1m"
+sends Nine; again Seven "$none"
+next=$(grep -o "/drip.demo/main/.*next" "$log" | tail -1)
+for _ in $(seq 90); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$address$next")" = 404 ] && break; sleep 1; done
+again Seven "$newer"; shows Nine
+
+echo "Going back goes to all at once. The two that were stopped were never good"
+drip rollback "$app" "$manifest" --send --yes --to main@-1
+echo "  sent: $(tail -1 "$work/said")"
+again Nine "$newer"; shows Six
+
+echo "A channel that isn't there"
+changes main --new --share 100
+taps "Join beta"; sees "Session 0 on beta"; hears "$none"
+[ "$(asked beta)" -gt 0 ] || wrong "nobody asked for beta"
+sends Ten; again Six "$newer"; shows Ten
+
+echo "Beta has a newer one, and main doesn't"
+changes beta --add; changes beta --new
+sends Eleven; again Ten "$newer"; shows Eleven
+
+echo "Who leaves beta keeps it until main has passed it"
+taps "Leave beta"; sees "Session 0 on its own channel"
+again Eleven "$none"
+changes main --new
+sends Twelve; again Eleven "$newer"; shows Twelve
+
+echo "The server is away"
+kill $server; wait $server 2> /dev/null || true; server=
+again Twelve "no update: "
+serves; again Twelve "$none"
+echo "All of it worked"

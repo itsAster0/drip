@@ -61,6 +61,24 @@ pub struct Releases {
     seen: bool,
 }
 
+/// A signed list that this phone would take.
+pub(super) struct Offer {
+    id: Id,
+    signed: Vec<u8>,
+    list: List,
+}
+
+impl Offer {
+    pub(super) fn number(&self) -> u64 {
+        self.id.number
+    }
+
+    /// The higher one is newer. A new key may begin with low numbers again.
+    pub(super) fn age(&self) -> (u32, u64) {
+        (self.list.key.turn, self.id.number)
+    }
+}
+
 /// A release that is being downloaded.
 struct Coming {
     id: Id,
@@ -372,9 +390,8 @@ impl Releases {
         now.saturating_sub(self.state.seen.max(self.inside.made_at))
     }
 
-    /// Takes the signed list of a release and says which files are missing. Each goes to [`Releases::file`]. This forgets
-    /// a list that was offered before, but not the files that came for it.
-    pub fn offer(&mut self, signed: &[u8]) -> Result<Vec<File>, Error> {
+    /// Whether this phone would take the release with this signed list now. Changes nothing.
+    pub(super) fn check(&self, signed: &[u8]) -> Result<Offer, Error> {
         let (signer, name, list) = self.open(signed)?;
         accept(&self.inside, &self.running, &self.state.key, signer, &list)?;
         let id = Id {
@@ -385,23 +402,38 @@ impl Releases {
         if signer == Signer::First {
             self.is_newer(id)?;
         }
+        Ok(Offer {
+            id,
+            signed: signed.into(),
+            list,
+        })
+    }
+
+    /// Takes the signed list of a release and says which files are missing. Each goes to [`Releases::file`]. This forgets
+    /// a list that was offered before, but not the files that came for it.
+    pub fn offer(&mut self, signed: &[u8]) -> Result<Vec<File>, Error> {
+        let offer = self.check(signed)?;
+        Ok(self.take(offer))
+    }
+
+    pub(super) fn take(&mut self, offer: Offer) -> Vec<File> {
+        let Offer { id, signed, list } = offer;
         let mut files = list.files.clone();
         files.sort_unstable_by_key(|file| file.name);
         files.dedup_by_key(|file| file.name);
         // One that a cut-off download left here is as good as any: it only got its name once it was whole and synced.
         files.retain(|file| self.read_file(file).is_none());
-        let made_at = list.made_at;
+        self.state.seen = self.state.seen.max(list.made_at);
         self.coming = Some(Coming {
             id,
-            signed: signed.into(),
+            signed,
             list,
             missing: files.iter().map(|file| file.name).collect(),
             part: None,
         });
-        self.state.seen = self.state.seen.max(made_at);
         // The date can wait for the next save, and an error is in `trouble`.
         let _ = self.save();
-        Ok(files)
+        files
     }
 
     fn is_newer(&self, id: Id) -> Result<(), Error> {
@@ -437,6 +469,10 @@ impl Releases {
         write_whole(&mut *self.disk, &name.to_string(), bytes)?;
         coming.missing.remove(&name);
         Ok(())
+    }
+
+    pub(super) fn app(&self) -> &str {
+        &self.inside.app
     }
 
     /// Where the server has the newest release for this phone.
