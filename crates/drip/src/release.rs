@@ -7,8 +7,9 @@ use crate::lists::{
 };
 use crate::native;
 use crate::needs::{self, Needs, parts_of};
-use crate::others;
+use crate::rollback::ask;
 use crate::run::{checked, main_of};
+use crate::send::{self, make_waiting};
 use crate::targets;
 use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::native::phones;
@@ -16,7 +17,7 @@ use drip_compiler::typed::{App, From, Id};
 use drip_compiler::{ORIGINAL, Spot, build_for, saved, show_place};
 use drip_engine::live::own_effects;
 use drip_engine::release::{
-    Key, Kind, Lack, List, Name, Weight, file_path, lacks, list_path, sha256,
+    Key, Kind, Lack, List, MAX_SIGNATURE, Name, Weight, file_path, lacks, list_path, sha256,
 };
 use drip_release::{
     About, Build, History, Keys, Made, Manifest, Release, Sent, Signed, Way, covers, gone,
@@ -46,9 +47,11 @@ pub struct Asked {
     pub files: Vec<String>,
     pub tries: bool,
     pub about: About,
-    /// Only for `drip rollback`: the name of a release, and whether nobody has to be asked.
-    pub to: Option<String>,
+    /// Whether it goes to the server, and whether nobody has to be asked before.
+    pub send: bool,
     pub yes: bool,
+    /// Only for `drip rollback`: the name of a release.
+    pub to: Option<String>,
 }
 
 /// Reads that. `None` when it isn't as the help says. Some of these flags have a value, unlike those of all other commands.
@@ -61,7 +64,11 @@ pub fn asked(args: &[String], back: bool) -> Option<Result<Asked>> {
                 asked.tries = true;
                 continue;
             }
-            "--yes" if back => {
+            "--send" => {
+                asked.send = true;
+                continue;
+            }
+            "--yes" => {
                 asked.yes = true;
                 continue;
             }
@@ -108,8 +115,7 @@ pub fn command(args: &[String]) -> Option<bool> {
         [file, manifest, second] => (file, manifest, Some(Path::new(second))),
         _ => return None,
     };
-    let (tries, about) = (asked.tries, &asked.about);
-    Some(say(make(file, Path::new(manifest), second, tries, about)))
+    Some(say(make(file, Path::new(manifest), second, &asked)))
 }
 
 /// A note is only for a language that the app has. `texts` are those that it's translated to.
@@ -148,13 +154,8 @@ pub fn folder_of(file: &str) -> &Path {
     Path::new(file).parent().unwrap_or(Path::new(""))
 }
 
-fn make(
-    file: &str,
-    manifest_path: &Path,
-    second: Option<&Path>,
-    tries: bool,
-    about: &About,
-) -> Result<String> {
+fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) -> Result<String> {
+    let (tries, about) = (asked.tries, &asked.about);
     let (apps, problems) = load(&[&file.to_string()]);
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Err(problems);
@@ -168,8 +169,9 @@ fn make(
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let scripts = Scripts::new(app, &typed, &manifest)?;
     let project = folder_of(file);
-    others::look(project)?;
-    let kept = Kept::read(&project.join("release"))?;
+    let command = format!("{file} {}", manifest_path.display());
+    let (kept, online) = send::begin(project, &manifest.app, &command, asked.send, second)?;
+    let send = online.as_ref().filter(|_| asked.send);
 
     let keys = Keys::new(project);
     let no_key = no_key(file);
@@ -218,6 +220,15 @@ fn make(
     }
     let mut said = plan.to_string() + &warnings;
     said += &stays(names.iter(), old(), &moved, plan.number);
+    let air = plan.groups.iter().filter_map(|group| match &group.way {
+        Way::Air(release) => Some(&**release),
+        _ => None,
+    });
+    let air: Vec<&Release> = air.collect();
+    let is_new = !air.is_empty() || plan.store.is_some();
+    if let Some(online) = send {
+        said += &online.will(is_new.then_some((plan.number, None, !air.is_empty())))?;
+    }
     if tries {
         said += "This was only a try: nothing is signed or written\n";
         if !has_key {
@@ -225,11 +236,20 @@ fn make(
         }
         return Ok(said);
     }
-    let air = plan.groups.iter().filter_map(|group| match &group.way {
-        Way::Air(release) => Some(&**release),
-        _ => None,
-    });
-    let air: Vec<&Release> = air.collect();
+    let mut to = kept.folder.clone();
+    if let Some(online) = send {
+        if !is_new && !online.has_unsent() {
+            return Ok(said);
+        }
+        println!("{}", said.trim_end());
+        said.clear();
+        if !asked.yes {
+            ask("Send it?")?;
+        }
+        if is_new {
+            to = make_waiting(project)?;
+        }
+    }
     let signed = match second {
         Some(second) => plan.sign_new_key(&keys, second, &kept.builds),
         None => plan.sign(&keys, &kept.builds),
@@ -244,11 +264,14 @@ fn make(
     } else {
         turn..turn + 1
     };
-    said += &kept.serve(&air, &signed, turns)?;
+    let serves = serve(&to, &air, &signed, turns)?;
+    if send.is_none() {
+        said += &serves;
+    }
     let mut build_list = vec![];
     if let Some(store) = &plan.store {
         build_list = bytes_of(&list_inside(&now.list, &store.inside.list))?;
-        let inside = kept.folder.join("app");
+        let inside = to.join("app");
         if inside.exists() {
             kept.keep_modules()?;
             fs::remove_dir_all(&inside).map_err(|error| at(&inside, error))?;
@@ -262,7 +285,7 @@ fn make(
         write(&inside.join("version"), plan.version.as_bytes())?;
         said += &format!(
             "{} goes into the app for the store, with `versionCode` {} and `versionName` {}\n",
-            inside.display(),
+            kept.folder.join("app").display(),
             store.build,
             plan.version
         );
@@ -275,17 +298,24 @@ fn make(
             back_to: None,
         };
         let lines = scripts.lines.borrow();
-        kept.note(&sent, &releases, |module| lines.get(module).cloned())?;
+        note(&to, &sent, &releases, |module| lines.get(module).cloned())?;
     }
     if let Some(store) = &plan.store {
         let native = now.native.iter();
         let native: String = native.map(|(name, it)| format!("{name} {it}\n")).collect();
-        let builds = kept.folder.join("builds");
+        let builds = to.join("builds");
         write(
             &builds.join(format!("{}.native", store.build)),
             native.as_bytes(),
         )?;
         write(&builds.join(format!("{}.list", store.build)), &build_list)?;
+    }
+    match send {
+        Some(online) => said += &online.send(project, &kept, &now.list.key, second)?,
+        None if online.is_some() && is_new => {
+            said += "It isn't on the server. `drip release .. --send` sends it\n";
+        }
+        None => {}
     }
     Ok(said)
 }
@@ -770,6 +800,38 @@ impl Kept {
         (!all.is_empty()).then(|| all.swap_remove(good.unwrap_or(0)))
     }
 
+    /// The signed form of a list, when it's among the newest for the web server.
+    pub fn signed(&self, list: &List, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+        let folder = self.folder.join("server").join(&list.made_for);
+        if !folder.is_dir() {
+            return Ok(None);
+        }
+        let mut found = None;
+        for path in native::files_in(&folder).map_err(one)? {
+            let signed = read(&path)?;
+            if signed.ends_with(bytes) && signed.len() <= 4 + MAX_SIGNATURE + bytes.len() {
+                found = Some(signed);
+            }
+        }
+        Ok(found)
+    }
+
+    /// What `drip release` wrote about the native halves of a build.
+    pub fn native(&self, build: &Build) -> Result<Vec<u8>> {
+        let name = format!("{}.native", build.number);
+        read(&self.folder.join("builds").join(name))
+    }
+
+    /// Puts the folder of a new app build in the place of `app`.
+    pub fn replace_app(&self, new: &Path) -> Result<()> {
+        let inside = self.folder.join("app");
+        if inside.exists() {
+            self.keep_modules()?;
+            fs::remove_dir_all(&inside).map_err(|error| at(&inside, error))?;
+        }
+        fs::rename(new, &inside).map_err(|error| at(&inside, error))
+    }
+
     /// The next app build takes the place of the one in `app`. Its modules go to those for the server, or nobody could go back to them.
     fn keep_modules(&self) -> Result<()> {
         for path in native::files_in(&self.folder.join("app/files")).map_err(one)? {
@@ -782,65 +844,9 @@ impl Kept {
         Ok(())
     }
 
-    /// Writes what the web server needs, and says so.
-    pub fn serve(
-        &self,
-        releases: &[&Release],
-        signed: &[Signed],
-        turns: Range<u32>,
-    ) -> Result<String> {
-        let server = self.folder.join("server");
-        for release in releases {
-            write_modules(&server, release)?;
-        }
-        for release in signed {
-            for turn in turns.clone() {
-                let path = server.join(list_path(&release.short_name, turn));
-                write(&path, &release.bytes)?;
-            }
-        }
-        if signed.is_empty() {
-            return Ok(String::new());
-        }
-        Ok(format!(
-            "{} is for the web server. Copy its folder `files` before the rest\n",
-            server.display()
-        ))
-    }
-
-    /// Notes what was sent. All of these have the same number. `lines` gives the lines of a module.
-    pub fn note(
-        &self,
-        sent: &Sent,
-        releases: &[&Release],
-        lines: impl Fn(&Name) -> Option<Vec<u8>>,
-    ) -> Result<()> {
-        let mut text = format!("version {}\n", sent.version);
-        if let Some(number) = sent.back_to {
-            text += &format!("back to {number}\n");
-        }
-        let folder = self.folder.join("sent");
-        // The lists come last, so that none is there without the rest.
-        for release in releases {
-            let about = folder.join(format!("{}.about", release.list.number));
-            write(&about, text.as_bytes())?;
-            for module in release.modules.keys() {
-                if let Some(lines) = lines(module) {
-                    write(&self.lines_of(&release.list), &lines)?;
-                }
-            }
-        }
-        for release in releases {
-            let path = self.lines_of(&release.list).with_extension("list");
-            write(&path, &bytes_of(&release.list)?)?;
-        }
-        Ok(())
-    }
-
     /// Where the lines of the instructions of a release are.
     pub fn lines_of(&self, list: &List) -> PathBuf {
-        let name = format!("{}-{}.lines", list.number, list.made_for);
-        self.folder.join("sent").join(name)
+        lines_in(&self.folder, list)
     }
 
     /// The key that signs, with its turn. For a try without one it's as if it was still that of the last release.
@@ -859,7 +865,7 @@ impl Kept {
     }
 
     /// The first key of the last release.
-    fn last_key(&self) -> Option<&Key> {
+    pub fn last_key(&self) -> Option<&Key> {
         let builds = self.builds.iter().map(|build| &build.app.list);
         let all = builds.chain(&self.sent).map(|list| &list.key);
         all.max_by_key(|key| key.turn)
@@ -888,7 +894,66 @@ impl Kept {
     }
 }
 
-/// What `Kept::note` wrote about a release. The number has to do as the name of one without that.
+/// Writes what the web server needs, and says so. The folder is `release`, or where a release waits until the server has it.
+pub fn serve(
+    folder: &Path,
+    releases: &[&Release],
+    signed: &[Signed],
+    turns: Range<u32>,
+) -> Result<String> {
+    let server = folder.join("server");
+    for release in releases {
+        write_modules(&server, release)?;
+    }
+    for release in signed {
+        for turn in turns.clone() {
+            let path = server.join(list_path(&release.short_name, turn));
+            write(&path, &release.bytes)?;
+        }
+    }
+    if signed.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "{} is for the web server. Copy its folder `files` before the rest\n",
+        server.display()
+    ))
+}
+
+/// Notes what was sent. All of these have the same number. `lines` gives the lines of a module.
+pub fn note(
+    folder: &Path,
+    sent: &Sent,
+    releases: &[&Release],
+    lines: impl Fn(&Name) -> Option<Vec<u8>>,
+) -> Result<()> {
+    let mut text = format!("version {}\n", sent.version);
+    if let Some(number) = sent.back_to {
+        text += &format!("back to {number}\n");
+    }
+    // The lists come last, so that none is there without the rest.
+    for release in releases {
+        let about = folder.join(format!("sent/{}.about", release.list.number));
+        write(&about, text.as_bytes())?;
+        for module in release.modules.keys() {
+            if let Some(lines) = lines(module) {
+                write(&lines_in(folder, &release.list), &lines)?;
+            }
+        }
+    }
+    for release in releases {
+        let path = lines_in(folder, &release.list).with_extension("list");
+        write(&path, &bytes_of(&release.list)?)?;
+    }
+    Ok(())
+}
+
+fn lines_in(folder: &Path, list: &List) -> PathBuf {
+    let name = format!("{}-{}.lines", list.number, list.made_for);
+    folder.join("sent").join(name)
+}
+
+/// What `note` wrote about a release. The number has to do as the name of one without that.
 fn read_note(folder: &Path, number: u64) -> Result<Sent> {
     let path = folder.join("sent").join(format!("{number}.about"));
     let mut sent = Sent {
@@ -963,7 +1028,7 @@ pub fn read(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).map_err(|error| at(path, error))
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let folder = path.parent().unwrap_or(Path::new(""));
     let written = fs::create_dir_all(folder).and_then(|()| fs::write(path, bytes));
     written.map_err(|error| at(path, error))
