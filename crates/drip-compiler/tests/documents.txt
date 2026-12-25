@@ -278,6 +278,19 @@ use track
 fn opened() { Track.event("opened") }
 >>> track plugin
 HERE
+=== spec.md: // In the plugin `background`, beside the effect
+>>> alarms plugin
+HERE
+>>> app
+use alarms
+use background
+state rung = 0
+job Ring(every: 1h) { rung += 1 }
+test "the stand-in is its alarm" {
+  alarms.Jobs.plan(Ring.name, at: Clock.now() + 10m)
+  Clock.move(10m)
+  check(rung == 1)
+}
 === spec.md: // In the plugin `background`
 >>> background plugin
 pub type Job { name: text, every: duration, run: () -> nil! }

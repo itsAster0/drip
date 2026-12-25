@@ -2,10 +2,9 @@
 
 use drip_code::Checked;
 use drip_code::border::{APP, Cell, Interpreter, Value};
-use drip_code::needs::TELL;
-use drip_code::needs::without_hosts;
-use drip_compiler::{ANSWERED, EVENT, GAVE, OLDER, duration, quoted};
-use drip_engine::live::{End, Live, Out, Outside, Watch, Why, WhyFetched, Word, take_older};
+use drip_code::needs::{TELL, heard, without_hosts};
+use drip_compiler::{ANSWERED, EVENT, GAVE, HAPPEN, OLDER, duration, quoted};
+use drip_engine::live::{End, Live, Out, Outside, Views, Watch, Why, WhyFetched, Word, take_older};
 use drip_engine::saved::{Pretend, Saved, ToyVault};
 use drip_engine::timers::{Spans, Timers};
 use drip_engine::window::{
@@ -14,6 +13,9 @@ use drip_engine::window::{
 use drip_vm::{Failure, Limits, Vm, profile};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+
+/// What the stand-in of a plugin tells the test about a moment.
+const WAKE: &str = "tell Clock.wake";
 
 /// How a run ended.
 pub enum Outcome {
@@ -245,10 +247,15 @@ fn see(live: &Live<Vm>, window: &Window, seen: &mut Seen) {
             .map(|it| (it.place.func, it.place.at, it.time, it.times))
             .collect();
     }
+    show(&live.views, window, seen);
+}
+
+/// What a window shows now.
+pub fn show(views: &Views, window: &Window, seen: &mut Seen) {
     let texts = |found: Vec<(u32, String)>| {
         let with_sites = |(node, text)| Text {
             text,
-            sites: live.views.sites(node),
+            sites: views.sites(node),
         };
         found.into_iter().map(with_sites).collect()
     };
@@ -261,8 +268,8 @@ fn see(live: &Live<Vm>, window: &Window, seen: &mut Seen) {
     }
     if seen.want != Want::Texts {
         let sites = |part: Part| {
-            let of_text = part.text.as_ref().map(|it| live.views.sites(it.0));
-            let own = live.views.sites(part.node);
+            let of_text = part.text.as_ref().map(|it| views.sites(it.0));
+            let own = views.sites(part.node);
             (part, own, of_text.unwrap_or_default())
         };
         seen.parts = window.parts().into_iter().map(sites).collect();
@@ -315,51 +322,138 @@ pub fn run_test(
     once(module.clone(), start, limits, time, &mut now, saved, seen)
 }
 
-/// A word of the app that wants to run again and again, such as `job Sync(every: 2h) { }`. The name of the field `every` says so, because the
-/// record belongs to the plugin. On a phone the native half of that plugin reads the same field.
+/// A word of the app that has a time, such as `job Sync(every: 2h) { }` or `job Digest(at: 8h) { }`. The names of its fields say so, because
+/// the record belongs to the plugin. On a phone the native half of that plugin reads the same fields.
 struct Due {
     word: Word,
     start: u32,
-    every: Duration,
+    again: Option<Again>,
     at: Duration,
+}
+
+#[derive(Clone, Copy)]
+enum Again {
+    Every(Duration),
+    /// A time of the day. The days of a test begin in London.
+    Daily(Duration),
+}
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a phone waits before it tries once more, and at most after many times.
+const AGAIN: Duration = Duration::from_secs(30);
+const AT_MOST: Duration = Duration::from_secs(5 * 60 * 60);
+
+impl Again {
+    fn after(self, clock: i64, now: Duration) -> Duration {
+        match self {
+            Again::Every(every) => now + every,
+            Again::Daily(at) => {
+                let day = DAY.as_millis() as i64;
+                let gone = (clock - at.as_millis() as i64).rem_euclid(day);
+                now + Duration::from_millis((day - gone) as u64)
+            }
+        }
+    }
 }
 
 /// The jobs in a test, which `Clock.move` runs when they are due. One at a time, as on a phone.
 #[derive(Default)]
 struct Jobs {
     all: Vec<Due>,
+    /// The moments from `Clock.wake`, each with the name of its word and how often it failed.
+    moments: Vec<(String, Duration, u32)>,
+    /// Those of the last moment, one for each open scope.
+    waiting: Vec<(u64, u32)>,
+    /// The last moment.
+    last: Option<(String, u32)>,
     /// The task of the one that runs.
     runs: Option<u64>,
 }
 
 impl Jobs {
     /// Those in a scope are there as long as it's open. Each counts from when it came.
-    fn look(&mut self, live: &mut Live<Vm>, said: &mut Said, now: Duration) {
+    fn look(&mut self, live: &mut Live<Vm>, said: &mut Said, clock: i64, now: Duration) {
         let words = live.words(said);
         self.all.retain(|due| words.contains(&due.word));
         for word in words {
-            let every = word.fields.iter().find_map(|field| match field {
-                (name, Value::Int(time)) if name == "every" => u64::try_from(*time).ok(),
-                _ => None,
-            });
-            let every = every.filter(|it| *it > 0).map(Duration::from_millis);
-            if let (Some(every), Some(start)) = (every, word.start)
+            let field = |of: &str| {
+                word.fields.iter().find_map(|field| match field {
+                    (name, Value::Int(time)) if name == of => {
+                        u64::try_from(*time).ok().map(Duration::from_millis)
+                    }
+                    _ => None,
+                })
+            };
+            let every = field("every").filter(|it| !it.is_zero());
+            let again = field("at").map(Again::Daily).or(every.map(Again::Every));
+            if let Some(start) = word.start
                 && !self.all.iter().any(|due| due.word == word)
             {
                 self.all.push(Due {
+                    at: again.map_or(now, |it| it.after(clock, now)),
                     word,
                     start,
-                    every,
-                    at: now + every,
+                    again,
                 });
             }
         }
     }
 
-    /// The one that is due first until then.
-    fn next(&mut self, until: Duration) -> Option<&mut Due> {
-        let all = self.all.iter_mut().filter(|due| due.at <= until);
-        all.min_by_key(|due| due.at).filter(|_| self.runs.is_none())
+    /// What `Clock.wake` says.
+    fn wake(&mut self, name: &str, at: Option<Duration>) {
+        self.moments.retain(|it| it.0 != name);
+        self.moments.extend(at.map(|at| (name.into(), at, 0)));
+    }
+
+    /// The moment of the one that is due first until then.
+    fn next(&self, now: Duration, until: Duration) -> Option<Duration> {
+        if self.runs.is_some() {
+            return None;
+        }
+        if !self.waiting.is_empty() {
+            return Some(now);
+        }
+        let there = |name: &str| self.all.iter().any(|due| due.word.name == name);
+        let all = self.all.iter().filter(|due| due.again.is_some());
+        let moments = self.moments.iter().filter(|it| there(&it.0));
+        let all = all.map(|due| due.at).chain(moments.map(|it| it.1));
+        all.min().map(|at| at.max(now)).filter(|at| *at <= until)
+    }
+
+    /// The scope and the start of the one that [`Jobs::next`] meant, now that it's time.
+    fn take(&mut self, clock: i64, now: Duration) -> Option<(u64, u32)> {
+        if self.waiting.is_empty() {
+            self.last = None;
+            let mut dues = self.all.iter_mut();
+            if let Some(due) = dues.find(|due| due.again.is_some() && due.at <= now) {
+                // On a phone that slept too, it runs once for all the times that it missed.
+                due.at = due.again.map_or(now, |it| it.after(clock, now));
+                let name = &due.word.name;
+                // This is the next try too, if the last turn failed.
+                self.moments.retain(|it| it.2 == 0 || it.0 != *name);
+                self.last = Some((name.clone(), 0));
+                return Some((due.word.scope, due.start));
+            }
+            let there = |name: &str| self.all.iter().any(|due| due.word.name == name);
+            let mut moments = self.moments.iter();
+            let at = moments.position(|it| it.1 <= now && there(&it.0))?;
+            let (name, _, failed) = self.moments.remove(at);
+            let all = self.all.iter().filter(|due| due.word.name == name);
+            self.waiting = all.map(|due| (due.word.scope, due.start)).collect();
+            self.last = Some((name, failed));
+        }
+        self.waiting.pop()
+    }
+
+    /// The one that runs says that it failed, so it's tried again.
+    fn failed(&mut self, now: Duration) {
+        if let Some((name, failed)) = self.last.take()
+            && !self.moments.iter().any(|it| it.0 == name)
+        {
+            let wait = AGAIN * 2u32.pow(failed.min(16));
+            self.moments
+                .push((name, now + wait.min(AT_MOST), failed + 1));
+        }
     }
 }
 
@@ -383,6 +477,9 @@ fn once(
         ..Said::default()
     };
     let kinds = module.scopes.clone();
+    let hears: Vec<String> = (module.starts.iter().map(|it| it.name.clone()))
+        .filter(|name| heard(name).is_some())
+        .collect();
     let mut live = Live::new(Vm::empty(limits), module, saved, &mut said);
     let start = live.vm.name(start);
     let mut meter = Meter {
@@ -413,7 +510,7 @@ fn once(
     let mut jobs = Jobs::default();
     // `drip run` has no clock that moves.
     if seen.want != Want::Start {
-        jobs.look(&mut live, &mut said, *now);
+        jobs.look(&mut live, &mut said, time.now(*now), *now);
     }
     live.deliver(&mut said, &Window::begins())
         .expect("a window has a size");
@@ -471,6 +568,13 @@ fn once(
                         seen.asked[at].came = Came::Dropped(*now, why);
                     }
                 }
+                Out::Tell { effect, inputs } if live.vm.text(*effect) == WAKE => {
+                    if let [Value::Text(name), Value::Bool(there), Value::Int(at)] = &**inputs {
+                        let left = u64::try_from(at - time.now(*now)).unwrap_or(0);
+                        let at = there.then(|| *now + Duration::from_millis(left));
+                        jobs.wake(name, at);
+                    }
+                }
                 Out::Tell { effect, inputs } => {
                     let name = live.vm.text(*effect).strip_prefix(TELL);
                     if let Some(name) = name.filter(|it| it.starts_with(ANSWERED)) {
@@ -489,7 +593,7 @@ fn once(
             }
             match out {
                 Out::Opened { .. } | Out::Closed { .. } if seen.want != Want::Start => {
-                    jobs.look(&mut live, &mut said, *now);
+                    jobs.look(&mut live, &mut said, time.now(*now), *now);
                 }
                 Out::Ended { task, .. } if jobs.runs == Some(task) => jobs.runs = None,
                 Out::Ended { task, .. } if own == Some(task) => return Outcome::Stopped,
@@ -522,8 +626,11 @@ fn once(
                         }
                         return Outcome::Gave(inputs);
                     }
-                    // A job is over. One that failed is tried again on a phone, and here the next time that it's due.
-                    ("word.done" | "word.failed", _) => {
+                    // A job is over.
+                    (how @ ("word.done" | "word.failed"), _) => {
+                        if how == "word.failed" {
+                            jobs.failed(*now);
+                        }
                         live.answer(&mut said, call, vec![]);
                     }
                     ("Clock.now", _) => {
@@ -604,6 +711,14 @@ fn once(
                         }
                         timers.quiet(call, *now);
                     }
+                    (name, _) if name.starts_with(HAPPEN) => {
+                        let event = name[HAPPEN.len()..].to_string();
+                        meter.begin(&live, call, format!("happen({})", in_file(&event)));
+                        let starts = hears.iter().filter(|it| heard(it) == Some(&event));
+                        let starts: Vec<u32> = starts.map(|it| live.vm.name(it)).collect();
+                        live.happened(&mut said, &event, &starts, inputs);
+                        timers.quiet(call, *now);
+                    }
                     (name, _) if seen.want == Want::Start => {
                         seen.waits.push(without_hosts(name).0.into());
                     }
@@ -619,21 +734,18 @@ fn once(
             see(&live, &window, seen);
             return Outcome::Stopped;
         };
-        let due = jobs.next(next.max(*now)).map(|due| {
-            let at = due.at.max(*now);
-            // On a phone that slept too, it runs once for all the times that it missed.
-            due.at = at + due.every;
-            (at, due.word.scope, due.start)
-        });
-        let next = due.map_or(next, |it| it.0);
+        let due = jobs.next(*now, next.max(*now));
+        let next = due.unwrap_or(next);
         if !time.sleep(next.saturating_sub(*now)) {
             return Outcome::TooLong;
         }
         *now = next.max(*now);
         said.made_up = time.made_up(*now);
         live.tick(&mut said, time.now(*now));
-        if let Some((_, scope, start)) = due {
-            jobs.runs = event(&mut live, &mut said, scope, start);
+        if due.is_some() {
+            if let Some((scope, start)) = jobs.take(time.now(*now), *now) {
+                jobs.runs = event(&mut live, &mut said, scope, start);
+            }
             continue;
         }
         let call = timers.over(*now).expect("it was due next");

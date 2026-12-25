@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Only Android's own downloads have this permission. -->
+    <receiver android:name="plugin.downloads_android.Ended" android:exported="true"
+        android:permission="android.permission.SEND_DOWNLOAD_COMPLETED_INTENTS">
+      <intent-filter>
+        <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

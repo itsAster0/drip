@@ -16,6 +16,8 @@
 //! - Then it frees that, also in pieces.
 
 mod order;
+#[cfg(test)]
+mod tests;
 
 use crate::Arena;
 use crate::find::find;
@@ -669,12 +671,13 @@ impl Heap {
             copies: Vec::with_capacity(event / 2048 + event / 8192 + 1),
             rest: None,
         };
-        let mut texts = Vec::new();
+        // Exactly as large as these, because nobody counts them. With more room than that, `Budget::cut` would give back what it never took.
+        let mut texts = Vec::with_capacity(marks.texts.first);
         texts.resize_with(marks.texts.first, || Vec::new_in(budget.lasts.clone()));
-        let mut lists = Vec::new();
+        let mut lists = Vec::with_capacity(marks.lists.first);
         lists.resize_with(marks.lists.first, || List::new(&budget));
         lists[0].shared = true;
-        let mut maps = Vec::new();
+        let mut maps = Vec::with_capacity(marks.maps.first);
         maps.resize_with(marks.maps.first, || Map::new(&budget));
         maps[0].shared = true;
         budget.plan_next();

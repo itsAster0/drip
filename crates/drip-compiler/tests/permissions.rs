@@ -39,6 +39,8 @@ struct App {
     live: Live<Vm>,
     said: Said,
     calls: Vec<u64>,
+    /// Whether anybody sees the app.
+    screen: bool,
 }
 
 fn typed(main: &str, plugins: &[(&str, &str)]) -> Typed {
@@ -89,11 +91,13 @@ impl App {
             live,
             said,
             calls: vec![],
+            screen: true,
         }
     }
 
     fn said(&mut self) -> Vec<String> {
         let mut lines = vec![];
+        let mut screens = vec![];
         for out in std::mem::take(&mut self.said.0) {
             if let Out::Start {
                 call,
@@ -101,6 +105,10 @@ impl App {
                 inputs,
             } = out
             {
+                if self.live.vm.text(effect) == "Phone.has_screen" {
+                    screens.push(call);
+                    continue;
+                }
                 self.calls.push(call);
                 let mut line = self.live.vm.text(effect).to_string();
                 for input in &inputs {
@@ -111,6 +119,11 @@ impl App {
                 }
                 lines.push(line);
             }
+        }
+        for call in screens {
+            let there = Value::Bool(self.screen);
+            self.live.answer(&mut self.said, call, vec![there]);
+            lines.extend(self.said());
         }
         lines
     }
@@ -187,6 +200,23 @@ fn a_plugin_can_say_why_first() {
         ["why.Screen.open Camera.scan Bool(true)"]
     );
     assert_eq!(app.answer(YES), ["Permission.state CAMERA"]);
+    assert_eq!(app.answer(ALLOWED), ["camera.Camera.scan"]);
+}
+
+/// A job runs while the app is closed, and would wait there for an answer that nobody can give.
+#[test]
+fn without_a_screen_nobody_is_asked() {
+    let all = [("camera", CAMERA), ("why", WHY)];
+    for state in [NOT_YET, BLOCKED] {
+        let mut app = App::new(MAIN, &all, true);
+        app.screen = false;
+        app.said();
+        app.answer(state.clone());
+        assert_eq!(app.answer(state), ["main.Say.it no: true"]);
+    }
+    let mut app = App::new(MAIN, &all, true);
+    app.screen = false;
+    app.said();
     assert_eq!(app.answer(ALLOWED), ["camera.Camera.scan"]);
 }
 

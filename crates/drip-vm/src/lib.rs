@@ -135,6 +135,23 @@ pub struct Vm {
 unsafe impl Send for Vm {}
 
 impl Vm {
+    /// What the newest version says about the state with this value, and which of its values it is.
+    pub fn state_of(&self, value: u32) -> Option<(&drip_code::ScopeState, usize)> {
+        let version = self.world.versions.last()?;
+        let mut states = version.states.iter().zip(&version.module.states);
+        states.find_map(|(it, state)| {
+            let at = value.checked_sub(it.first)?;
+            (at < u32::from(it.count)).then_some((state, at as usize))
+        })
+    }
+
+    /// What a module calls the record of this column, and which of its fields it is.
+    pub fn field_of(&self, column: u32) -> (&str, usize) {
+        let record = self.heap.record_of[column as usize];
+        let first = self.heap.tables[usize::from(record)].first;
+        (self.names.record(record), column as usize - first)
+    }
+
     /// Without any version yet, for an engine.
     pub fn empty(limits: Limits) -> Self {
         Self {

@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <service android:name="plugin.notices_android.PressService" android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE" />
+    <receiver android:name="plugin.notices_android.Pressed" android:exported="false" />
+  </application>
+</manifest>

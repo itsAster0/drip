@@ -26,7 +26,7 @@ fn why(link: text) -> text {
   return "good"
 }
 --- gives
-"app.Course?id=A%261&tab=3&find=a%3Db app.Course?id=B&tab=1&find=50%25 | good, good | `id` is missing | `tab` isn't a number | this link goes somewhere else"
+"app.Course?id=A%261&tab=3&find=a%3Db app.Course?id=B&tab=1&find=50%25 | good, good | `id` is missing | `tab` has a wrong value | this link goes somewhere else"
 
 === A record with others in it
 use sample.of(Mark) as marks
@@ -364,3 +364,58 @@ app:2:26: E005: There are two things called `outing`
   1 | use pane.of(Outing) as outing
     |                        ^^^^^^
   Fix: give one of them another name
+
+=== A link with every type that it can hold
+use links.to(Page) as page_link
+type Id = new int
+enum Tab { All, Best as "best one" }
+screen Page(id: Id, tab: Tab, day: date?, part: num = 0.5, old: bool = false, note: text?) { text("") }
+fn main() -> text {
+  let day = "2026-12-24".date() else { return "" }
+  let link = page_link.write(Id(-7), .Best, day, old: true, note: nil)
+  let wrong = ["id=1&tab=All&note=%A", "id=1.5&tab=All", "id=1&tab=all", "id=1&tab=All&day=2026-13-01", "id=1&tab=All&old=1", "id=1&tab=All&part=", "id=1&tab=%A"]
+  return "{link} {why(link)}, {why("app.Page?tab=All&id=1&other")}, {wrong.map(it => why("app.Page?{it}")).join(", ")}"
+}
+fn why(link: text) -> text {
+  let screen = page_link.read(link) else err { return err.message }
+  return "good"
+}
+--- gives
+"app.Page?id=-7&tab=best%20one&day=2026-12-24&part=0.5&old=true good, good, no text, `id` has a wrong value, `tab` has a wrong value, `day` has a wrong value, `old` has a wrong value, `part` has a wrong value, no text"
+
+=== Inputs that no link can hold
+use links.to(Page) as page_link
+screen Page(pin: private text) { text(pin) }
+fn main() -> text { "" }
+--- gives
+app:1:5: E058: `links.to<app.Page>` can't be made: a link can't hold `pin`, which is `private text`
+  1 | use links.to(Page) as page_link
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  links:24:8: this function writes the names
+  24 | pub fn to(shape: Shape) -> text! {
+     |        ^^
+
+=== A default that a link would lose
+use links.to(Page) as page_link
+screen Page(find: text? = "a") { text(find ?? "") }
+fn main() -> text { "" }
+--- gives
+app:1:5: E058: `links.to<app.Page>` can't be made: a link leaves out what is `nil`, so the default of `find` has to be that
+  1 | use links.to(Page) as page_link
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  links:24:8: this function writes the names
+  24 | pub fn to(shape: Shape) -> text! {
+     |        ^^
+
+=== Two accounts in one link
+use links.to(Page) as page_link
+scope Account(key number: text) { }
+screen Page(account: text) in Account { text(account) }
+fn main() -> text { "" }
+--- gives
+app:1:5: E058: `links.to<app.Page>` can't be made: the link has an `account` already, so no input can have that name
+  1 | use links.to(Page) as page_link
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  links:24:8: this function writes the names
+  24 | pub fn to(shape: Shape) -> text! {
+     |        ^^

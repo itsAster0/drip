@@ -15,6 +15,7 @@ mod store;
 mod tests;
 mod told;
 mod views;
+mod way;
 mod words;
 
 use crate::saved::{self, Saved};
@@ -32,8 +33,8 @@ use shape::{Defaults, Shapes};
 use sources::Sources;
 use std::collections::BTreeSet;
 use store::{AllKeeps, Keeps, Store};
-use views::Views;
-pub use views::{Fetched, Watch, Why, WhyFetched, own_effects};
+pub use views::{Fetched, Views, Watch, Why, WhyFetched, own_effects};
+pub use way::{Step, Way};
 pub use words::Word;
 
 /// What the engine tells the app.
@@ -336,7 +337,10 @@ impl Hears for Here<'_> {
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
         let Lines { log, begins, ends } = self.lines;
         if ![log, begins, ends].contains(&effect) {
-            return self.views.told.add(effect, inputs);
+            if self.views.told.len() < self.views.room {
+                self.views.told.add(effect, inputs);
+            }
+            return;
         }
         let text = match inputs.next() {
             Some(Told::Text(text)) => text.to_owned(),
@@ -374,6 +378,9 @@ impl Hears for Here<'_> {
 
 impl Engine for Here<'_> {
     fn changes(&mut self, cell: Cell, old: u64) {
+        if let Some(set) = &mut self.views.set {
+            set.push(cell);
+        }
         if let Some(task) = &mut self.task {
             let new = (self.notes).add(&mut task.notes, task.number, task.part, cell, old);
             if let Some(store) = &mut self.store
@@ -481,6 +488,12 @@ impl<I: Interpreter> Live<I> {
     pub fn on(&mut self, out: &mut impl Outside, scope: u64, start: u32, inputs: Vec<Value>) {
         self.queue.push(Event::new(scope, start, inputs));
         self.settle(out);
+    }
+
+    /// Whether an `on` with this start still runs, or something waits for its turn there.
+    pub fn is_on(&self, scope: u64, start: u32) -> bool {
+        let runs = self.tasks.iter().any(|t| t.is(Job::On, scope, start));
+        runs || (self.queue.iter()).any(|it| (it.scope, it.start) == (scope, start))
     }
 
     /// Ends an event that waits, as when its screen closes. What it changed before stays.
@@ -769,45 +782,59 @@ impl<I: Interpreter> Live<I> {
         let states = self.store.as_ref().map(|store| store.wanted(scope));
         for first in states.unwrap_or_default() {
             let store = self.store.as_mut().expect("it wants something");
-            let mut defaults = Defaults::new();
-            if let Some((version, funcs)) = store.missing(scope, first) {
-                for func in funcs {
-                    let engine = &mut here(
-                        &self.scopes,
-                        &mut self.notes,
-                        &mut self.store,
-                        &mut self.views,
-                        self.lines,
-                        Some(out),
-                    );
-                    defaults.insert(func, self.vm.default_value(version, func, engine));
-                }
+            if store.give(scope, first, &self.vm) {
+                continue;
             }
+            self.fetch_state(out, scope, first);
             let store = self.store.as_mut().expect("it's still there");
-            let said = match store.fetch(scope, first, &defaults) {
-                Ok(None) => continue,
-                Ok(Some((version, func))) => {
-                    let old = store.fetched(scope, first).expect("it was read").clone();
-                    let engine = &mut here(
-                        &self.scopes,
-                        &mut self.notes,
-                        &mut self.store,
-                        &mut self.views,
-                        self.lines,
-                        Some(out),
-                    );
-                    let new = self.vm.turn(version, func, &old, engine);
-                    let store = self.store.as_mut().expect("it's still there");
-                    let Err(state) = store.turned(scope, first, new) else {
-                        continue;
-                    };
-                    Out::BadTurn { scope, state }
-                }
-                Err(state) => Out::NoFit { scope, state },
-            };
-            self.sources.does_not_fit(scope, first);
-            out.say(said);
+            if store.saved.reads.is_some() {
+                let kept = store.fetched(scope, first).cloned();
+                let reads = store.saved.reads.iter_mut();
+                reads.for_each(|it| it.read.push((first, kept.clone())));
+            }
         }
+    }
+
+    fn fetch_state(&mut self, out: &mut impl Outside, scope: u64, first: u32) {
+        let store = self.store.as_mut().expect("it wants something");
+        let mut defaults = Defaults::new();
+        if let Some((version, funcs)) = store.missing(scope, first) {
+            for func in funcs {
+                let engine = &mut here(
+                    &self.scopes,
+                    &mut self.notes,
+                    &mut self.store,
+                    &mut self.views,
+                    self.lines,
+                    Some(out),
+                );
+                defaults.insert(func, self.vm.default_value(version, func, engine));
+            }
+        }
+        let store = self.store.as_mut().expect("it's still there");
+        let said = match store.fetch(scope, first, &defaults) {
+            Ok(None) => return,
+            Ok(Some((version, func))) => {
+                let old = store.fetched(scope, first).expect("it was read").clone();
+                let engine = &mut here(
+                    &self.scopes,
+                    &mut self.notes,
+                    &mut self.store,
+                    &mut self.views,
+                    self.lines,
+                    Some(out),
+                );
+                let new = self.vm.turn(version, func, &old, engine);
+                let store = self.store.as_mut().expect("it's still there");
+                let Err(state) = store.turned(scope, first, new) else {
+                    return;
+                };
+                Out::BadTurn { scope, state }
+            }
+            Err(state) => Out::NoFit { scope, state },
+        };
+        self.sources.does_not_fit(scope, first);
+        out.say(said);
     }
 }
 

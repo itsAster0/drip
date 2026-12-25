@@ -15,6 +15,7 @@ plugins/http_android/
   plugin.drip                What it needs from Android
   native/HttpAnswer.kt       In Kotlin, one file for each effect
   native/lib.rs              Or in Rust: one file for all its effects, with what it needs beside it
+  native/AndroidManifest.xml Services and receivers, if it has some
 ```
 
 `drip native main.drip out/native` looks at an app and its plugins, and writes:
@@ -25,6 +26,7 @@ plugins/http_android/
 | `kotlin/Plugins.kt` | Which class does which effect, and which class draws which native view |
 | `rust/plugins.rs` | The same for the plugins in Rust |
 | `kotlin/files` | The files in Kotlin to compile, one on each line |
+| `AndroidManifest.xml` | [What the plugins bring](#what-android-has-to-know), put into the app's own manifest when that is the third word |
 | `made` | A name for all native code of the app, which is also in the code itself. [`drip built`](release.md#whether-the-list-of-an-app-build-is-true) compares it with the list of a release |
 
 - **It stops when `http_android` says `answer Http` and has no code for it**, or when both languages have some. The types and interfaces
@@ -62,7 +64,7 @@ class HttpAnswer(private val app: App) : Http {
 | `name() -> text`, `flush() -> nil` | `fun name(call: Call<String>)`, `Call<Unit>` | `Call<String>`, `Call<()>` |
 | `event(name: text)`, which is only told | `fun event(name: String)` | `fn event(&mut self, name: String)` |
 | `open<T>(run: (Session) -> T!) -> T!` | `fun open(call: Tries<Unit>)` | `Tries<()>` |
-| `on code: text` | `CameraEvents(app).code("..")` | `CameraEvents(app).code(..)` |
+| `on code: text` | `CameraEvents(app).code("..")`, or [`CameraEvents.code(wakes, "..") { why -> }`](#a-plugin-that-wakes-the-app) | `CameraEvents(app).code(..)` |
 
 | Type | In Kotlin | In Rust |
 |---|---|---|
@@ -135,6 +137,8 @@ The app in [samples/phone](../samples/phone/main.drip) has plugins that use noth
 | [http_android](../samples/phone/plugins/http_android) | Slow work, cancelling, which failure is which, and two effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. [Cookies](#cookies) are the script's |
 | [html](../samples/phone/plugins/html.drip) | Needs no native code: a reader for web pages in Drip, so it changes over the air |
 | [share_android](../samples/phone/plugins/share_android) | Work on Android's main thread with the app's screen, and `.Denied` without one |
+
+The four of [phone.md](phone.md) are larger ones: `background_android` has a service, a receiver and words, `notices_android` sends an event to an app that is closed, and `links_android` has an activity.
 
 ### Cookies
 
@@ -240,6 +244,62 @@ emulator:
 The same build differs from itself by up to 16% there, so a holder costs less than this can show, but not nothing. It's four views, with the one of the
 plugin, whatever is inside. No phone was measured. Other native views and screens without one do nothing for it.
 
+## What Android has to know
+
+Android starts a service or a receiver by its name in the manifest, also when the app is closed. A plugin that has some brings `native/AndroidManifest.xml`:
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <application>
+    <service android:name="plugin.background_android.JobsService" android:permission="android.permission.BIND_JOB_SERVICE" />
+  </application>
+</manifest>
+```
+
+- **It's the manifest of an ordinary Android library**, so a build with Gradle merges it by itself. Without Gradle, `drip native main.drip out AndroidManifest.xml` writes the app's own manifest with those of
+  all plugins that the app uses.
+- Names are written out in full. The app's own manifest wins: what it has already isn't added again.
+- `drip release` stops when the finished manifest lacks something of a plugin that the app uses, and names it.
+- It counts as native code, so a change of it needs the store.
+- **R8 has to keep these classes by their names.** `aapt2 link --proguard` writes the rules, and Gradle does that without being asked.
+
+### Words for Kotlin
+
+A plugin with a [word](spec.md#words-that-make-a-name) hears which ones the app has:
+
+```kotlin
+class JobsAnswer(private val app: App) : Jobs {
+    override fun words(words: List<Word>) = later.execute { plans.know(words) }
+}
+```
+
+- `Word` has the `word`, such as `background.job`, its `name`, such as `main.Sync`, and the `fields` of what it made that are one plain value: `"every"` is a `Long`.
+- **It gets all of them, once `main` is over**, and again when there are others: after an edit, or when a scope opens or closes. So what isn't in the list is gone from the app.
+- Only the words of its own plugin come, and only when the file of the effect has a `pub word fn`. That call makes the object of the plugin, so it should be quick.
+- Only Kotlin hears of them, because only a class of Android can be woken.
+
+### A plugin that wakes the app
+
+`context.applicationContext as? Home` is the app itself. Its `wakes` works with and without a screen, and says how it ended:
+
+| Call | Does |
+|---|---|
+| `wakes.job(name) { why -> }` | Runs the block of a word |
+| `NoticesEvents.pressed(wakes, press) { why -> }` | Every `on Notices.pressed` of the app hears it, also those in views |
+
+```kotlin
+class MyApp : Application(), Home {
+    override val wakes by lazy { AppEngine({ Engine(this, Plugins(App(this))) }) { engine, phone -> engine.start(Updates(this, server), phone) } }
+}
+```
+
+- **An app that uses such a plugin has an `Application` with `Home`**, because Android makes that before anything else, also when it only starts a service. `AppEngine` is a `Wakes`.
+- The call comes from the main thread, and the answer from any.
+- **An event waits until `main` is over, and for no job**, because a user stands behind it. When `main` still waits for something after five seconds, such as a server, it comes anyway.
+- `why` is there when one of them ended with a bug, or took longer than nine minutes. Nobody runs it again then, because an event is no job.
+- **What an engine took and never began goes to the next one, once.** An engine can fail, or end with a release that nobody has seen, while a job still waits in it.
+
 ## The log and bugs
 
 ```
@@ -255,6 +315,7 @@ The language has two effects that no script calls. An app says who answers them,
 | `Log.said(message)`, `Log.took(name, time)` | At each `log`, and at the end of each `span` | Native code |
 | `Bugs.found(bug, release)` | At a bug of a script | Native code, or Drip |
 
+- **How it came to it** is in [`Replay.now()`](replay.md), for an app that writes down what its user does.
 - **`bug` is what it was and where**, such as `Range 3:7 0:2`. `release` is `3-1f0c`, the name of the file for `drip bug release/sent/3-1f0c.lines`, and
   empty in an app without releases.
 - **Nothing in it is private.** The text has only the kind of the bug and [numbers of places](release.md#the-line-of-a-bug): no value at all, so
@@ -303,16 +364,14 @@ app.job("main.Sync") { why -> jobFinished(params, why != null) }
   its last pause stays.
 - **`done` hears how it ended when all that was saved is on the disk**, because Android may end the app right after that. The reason can be a text of
   the app, so it belongs in no log. A bug also goes to `Bugs`.
-- `app.activity` is `null` there, and `Permission.ask` says no at once. A plugin that needs a screen fails with `.Denied`.
+- `app.activity` is `null` there. **What needs a yes from the user that isn't there fails with `.Denied`**, and `explain` doesn't run: nobody would see its screen. A plugin that needs a screen does the same.
 - **A job says nothing about a release**, good or bad: see [release.md](release.md#a-job-without-a-screen). It looks for no update either.
-- In a test, `Clock.move(2h)` runs [the jobs that are due](spec.md#tests-and-tracing).
+- [`background_android`](phone.md#jobs-at-a-moment) wakes the app for them. In a test, `Clock.move(2h)` runs [the jobs that are due](spec.md#tests-and-tracing).
 
 ## What comes later fits in here
 
 - **`timeout`** ends a call like any other cancel, so plugins have nothing to do for it.
 - **`Language.fill`** gives a list of texts for a list of texts, which is an ordinary function with `T!`.
-- **Who wakes the app for a job:** a plugin such as `background`, with a service of Android. It asks for the words of the app, plans them,
-  and calls `AppEngine.job`. The engine has all that it needs for that, but no such plugin is written yet, and nothing gives it the words.
 
 ## Decisions
 
@@ -333,6 +392,9 @@ app.job("main.Sync") { why -> jobFinished(params, why != null) }
 | `Bugs` gives a text and no list of callers | It's what `drip bug` reads. The lines of the source aren't on the phone, and shouldn't be |
 | The app takes over the engine of a job, and leaves it to the job when the user goes | A job may be in the middle of sending something. Ending it would leave open whether that arrived, and people open an app for a few seconds all the time |
 | `main` runs before a job | Only `main` knows who is signed in. A second way to start an app would be one more thing to write and to get wrong |
+| Words are told to the plugin, and it doesn't ask for them | It would have to ask at the right time: after `main` has opened the scopes, and after each edit |
+| `Home` is an interface of the app's `Application` | It's the one object that Android makes in every start. A field that somebody sets would be empty when Android starts a service first |
+| A manifest of its own next to the code, and not more lines in `plugin.drip` | Android's own form can say everything that Android understands, people know it, and Gradle merges it |
 | `drip native` is a command of its own | A build of an app without native plugins doesn't need it |
 | A native view gets values with types and not one text | Every plugin had to write and read a text of its own, and a mistake in it showed on the phone |
 | The inputs of `phone` are declared nowhere | The view around it names their types already. A second list would only repeat them |

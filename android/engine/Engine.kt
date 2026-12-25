@@ -9,6 +9,8 @@ import android.view.Choreographer
 import drip.plugin.Outlet
 import drip.plugin.Plugins
 import drip.plugin.Slots
+import drip.plugin.Wakes
+import drip.plugin.Word
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -53,7 +55,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private val number = open()
     private val folders = listOf(files, device, cache).map { File(it, "saved").path.encodeToByteArray() }
     private val permissions = plugins?.let { Permissions(it.app, ::answer) }
-    private val vault = Vault(File(files, "vault"))
+    private val vault = Vault(File(device, "vault"), File(files, "vault"))
     private val languages = plugins?.app?.context?.let(::Languages)
 
     /** What a new renderer begins with, as `Renderer.mirrored`. */
@@ -78,11 +80,24 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         override fun failed(why: Throwable) = trouble("an engine for a job can't go on: $why")
     }
 
-    /** The one that [leave] was called for, until it hears that the engine is done with it. Only inside `synchronized`. */
-    private var leaving: Phone? = null
+    /**
+     * Those that [leave] was called for, until they hear that the engine is done with them, and a null wherever another one came in between.
+     * The engine hears of all that in the same order. Only inside `synchronized`.
+     */
+    private val leaving = ArrayDeque<Phone?>()
 
-    /** Who waits for each job. */
-    private val jobs = HashMap<Long, (String?) -> Unit>()
+    /** A job, or an event that wakes the app, and who waits for its end. */
+    private class Work(val news: (number: Long) -> Bytes, val done: (String?) -> Unit) {
+        /** The app has begun with it, so it may not come a second time. */
+        @Volatile var begun = false
+        /** It came from another engine. One goes no further than that, or an app that can't start would do nothing else. */
+        var moved = false
+    }
+
+    private val jobs = HashMap<Long, Work>()
+
+    /** Gives another engine what this one took and never began. It says whether there is one. For the [AppEngine]. */
+    internal var elsewhere: ((Engine) -> Boolean) -> Boolean = { false }
     private var lastJob = 0L
 
     /** What runs, once it's known. Always null without [Updates]. */
@@ -130,11 +145,15 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         }
         close()
         // Nobody can add one any more.
-        for (done in synchronized(jobs) { jobs.values.toList().also { jobs.clear() } }) done("the app was closed")
+        for (work in synchronized(jobs) { jobs.entries.sortedBy { it.key }.map { it.value }.also { jobs.clear() } }) {
+            val again = !work.begun && !work.moved
+            work.moved = true
+            if (!again || !elsewhere { it.takes(work) }) work.done("the app was closed")
+        }
         val end: (Phone) -> Unit = { if (why == null) it.ended() else it.failed(why) }
         synchronized(this) {
             this.end = end
-            listOfNotNull(leaving, newest)
+            leaving.filterNotNull() + listOfNotNull(newest)
         }.forEach(end)
     }
 
@@ -146,9 +165,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun attach(phone: Phone) {
         val end = synchronized(this) {
             newest = phone
+            if (end == null && tell(Bytes().byte(7))) leaving += null
             end
         }
-        if (end == null) tell(Bytes().byte(7)) else end(phone)
+        end?.invoke(phone)
     }
 
     /**
@@ -158,7 +178,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun show(phone: Phone): Boolean = synchronized(this) {
         if (newest !== nobody || end != null) return false
         newest = phone
-        tell(Bytes().byte(7)).also { if (!it) newest = nobody }
+        tell(Bytes().byte(7)).also { if (it) leaving += null else newest = nobody }
     }
 
     /**
@@ -169,17 +189,13 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         // It went back from the last screen, or another one is here already.
         if (newest !== phone || end != null) return
         newest = nobody
-        leaving = phone
+        leaving += phone
         tell(Bytes().byte(11))
     }
 
-    /** The engine is done with whoever left. */
-    private fun left(phone: Phone?) {
-        synchronized(this) {
-            leaving = null
-            if (newest === phone) newest = nobody
-        }
-        phone?.ended()
+    /** Whoever left before the next one came. */
+    private fun left(): List<Phone> = synchronized(this) {
+        generateSequence { leaving.firstOrNull()?.also { leaving.removeFirst() } }.toList()
     }
 
     /**
@@ -187,10 +203,20 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      * time, and each may take [most] milliseconds. [done] hears of it once, on any thread, when what the job saved is on the disk: with
      * null, or with the reason why it didn't work. That can be a text of the app, so it's for no log. `false` when the engine is over.
      */
-    fun job(name: String, most: Long = LONGEST, done: (why: String?) -> Unit): Boolean {
-        val number = synchronized(jobs) { (++lastJob).also { jobs[it] = done } }
+    fun job(name: String, most: Long = Wakes.LONGEST, done: (why: String?) -> Unit) =
+        takes(Work({ Bytes().byte(10).long(it).long(most).text(name) }, done))
+
+    /**
+     * As [happened], for something that Android woke the app for. So it waits some seconds for a `main` that isn't over, and an engine without
+     * a screen stays until each `on` for it is over. Then [done] hears of it, as in [job], but it waits for no job.
+     */
+    fun wakes(event: String, inputs: List<Any?>, most: Long = Wakes.LONGEST, done: (why: String?) -> Unit) =
+        takes(Work({ Bytes().byte(12).long(it).long(most).text(event).values(inputs) }, done))
+
+    private fun takes(work: Work): Boolean {
+        val number = synchronized(jobs) { (++lastJob).also { jobs[it] = work } }
         // When it's gone from the list, it has heard of the end.
-        return tell(Bytes().byte(10).long(number).long(most).text(name)) || synchronized(jobs) { jobs.remove(number) } == null
+        return tell(work.news(number)) || synchronized(jobs) { jobs.remove(number) } == null
     }
 
     /** What the thread does, until the engine ends. */
@@ -286,7 +312,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             3 -> phone.trouble(bytes.text())
             4 -> asked(0, bytes.text(), bytes.values())
             5 -> {
-                synchronized(this) { leaving }?.let(::left)
+                left().forEach(Phone::ended)
+                synchronized(this) { leaving.removeFirst() }
                 val before = phone
                 phone = synchronized(this) { newest!! }
                 if (before === nobody && release != null) server?.begins()
@@ -302,16 +329,21 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 server?.drawn()
             }
             8 -> {
-                val done = synchronized(jobs) { jobs.remove(bytes.getLong()) }
+                val work = synchronized(jobs) { jobs.remove(bytes.getLong()) }
                 val well = bytes.get().toInt() == 1
                 val why = bytes.text()
-                done?.invoke(if (well) null else why)
+                work?.done?.invoke(if (well) null else why)
             }
             9 -> {
                 // Without a `leave` the user went back from the last screen. One that was made anew meanwhile stays.
-                left(synchronized(this) { leaving ?: phone.takeIf { it === newest } })
+                val gone = left().ifEmpty {
+                    synchronized(this) { listOfNotNull(phone.takeIf { it === newest }).onEach { newest = nobody } }
+                }
                 phone = nobody
+                gone.forEach(Phone::ended)
             }
+            11 -> synchronized(jobs) { jobs[bytes.getLong()] }?.begun = true
+            10 -> plugins?.words(List(bytes.getInt()) { Word(bytes.text(), bytes.text(), bytes.fields()) })
             else -> throw IllegalStateException("the engine said $kind")
         }
     }
@@ -338,6 +370,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             "Log.said" -> Log.i("drip", inputs[0] as String)
             "Log.took" -> Log.i("drip", "${inputs[0]} took ${inputs[1]} ms")
             "Bugs.found" -> {}
+            "Phone.has_screen" -> answer(call, listOf(plugins?.app?.activity != null))
             else -> if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
         }
     }
@@ -355,9 +388,6 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private external fun close(engine: Long)
 
     internal companion object {
-        /** Android gives a job ten minutes, and the engine needs some time to write everything. */
-        const val LONGEST = 9 * 60_000L
-
         init {
             System.loadLibrary("drip")
         }

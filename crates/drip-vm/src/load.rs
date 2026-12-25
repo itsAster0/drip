@@ -482,8 +482,9 @@ fn rewrite_all(version: &mut Version, heap: &Heap, limits: Limits) {
     // "Frames" in the contract: a new one starts at most as many registers after that of its caller as the caller has.
     let regs = version.module.funcs.iter().map(|f| f.regs.len());
     let depth = limits.depth.max(1) as usize;
+    // At least one, because `run_alone` also hands the scope to a first value that takes nothing.
     version.stack = depth
-        .saturating_mul(regs.max().unwrap_or(0))
+        .saturating_mul(regs.max().unwrap_or(0).max(1))
         .saturating_add(FIRST);
     version.code = code;
     version.funcs = funcs;

@@ -17,9 +17,17 @@ import kotlin.math.abs
 internal class Links(private val part: TextPart, private val screen: Screen) {
     private val all get() = part.lines?.links.orEmpty()
 
-    /** The one under the finger, and the one that the keyboard is at. */
-    private var held: Lines.Link? = null
+    /**
+     * The one under the finger, by its number and its words. The text can become another one meanwhile, and then this link has moved or is gone.
+     */
+    private var touched: Pair<Int, String>? = null
+    private val held get() = touched?.let { it -> all.firstOrNull { link -> named(link) == it } }
+
+    private fun named(link: Lines.Link) = part.lines!!.words.let { link.number to it.substring(link.start, minOf(link.end, it.length)) }
+
+    /** The one that the keyboard is at. */
     private var at = -1
+        get() = minOf(field, all.size - 1)
     private var downX = 0f
     private var downY = 0f
     private val shape = Path()
@@ -35,19 +43,19 @@ internal class Links(private val part: TextPart, private val screen: Screen) {
     fun touched(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                held = closest(event.x, event.y) ?: return false
+                touched = named(closest(event.x, event.y) ?: return false)
                 downX = event.x
                 downY = event.y
             }
             MotionEvent.ACTION_MOVE -> {
                 val far = ViewConfiguration.get(part.context).scaledTouchSlop
-                if (abs(event.x - downX) > far || abs(event.y - downY) > far) held = null
+                if (abs(event.x - downX) > far || abs(event.y - downY) > far) touched = null
             }
             MotionEvent.ACTION_UP -> {
                 held?.let(::follow)
-                held = null
+                touched = null
             }
-            MotionEvent.ACTION_CANCEL -> held = null
+            MotionEvent.ACTION_CANCEL -> touched = null
             else -> return false
         }
         part.invalidate()

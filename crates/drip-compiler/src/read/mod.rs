@@ -675,7 +675,7 @@ impl Reader<'_> {
         if self.is("_") {
             return Err(self.error(
                 "`_` isn't a name",
-                "it can only stand for something that you don't use",
+                "only `match`, `for` and small functions take `_`; pick a name here",
             ));
         }
         self.name_or_any(what)
