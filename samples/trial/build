@@ -29,12 +29,13 @@ for app in expenses news habits timer shop; do
   "$drip" build "samples/$app/main.drip" "$out/$app"
   cp "$out/$app" "$out/assets"
 done
+"$drip" build samples/trial/speed.drip "$out/assets/speed"
 # `views` is the one that uses the native view of `stand_in`.
 "$drip" native "$out/apps/views.drip" "$out/native"
 DRIP_PLUGINS="$out/native/rust/plugins.rs" tools/android-library &
 library=$!
 kotlinc -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d "$out/app.jar" \
-  android/renderer/*.kt android/plugin/*.kt android/engine/*.kt samples/trial/Trial.kt \
+  android/renderer/*.kt android/plugin/*.kt android/engine/*.kt samples/trial/Trial.kt samples/trial/Speed.kt \
   samples/phone/plugins/http_android/native/Asks.kt \
   samples/phone/plugins/http_android/native/Cookies.kt \
   samples/phone/plugins/http_android/native/HttpAnswer.kt \
@@ -53,7 +54,7 @@ wait $library
 "$tools/apksigner" sign --ks "$keystore" --ks-pass pass:android --min-sdk-version $min --v4-signing-enabled false \
   --out "$out_apk" "$out/aligned"
 "$tools/apksigner" verify "$out_apk"
-for part in classes.dex lib/arm64-v8a/libdrip.so assets/kit assets/expenses assets/news assets/habits assets/timer assets/shop; do
+for part in classes.dex lib/arm64-v8a/libdrip.so assets/kit assets/speed assets/expenses assets/news assets/habits assets/timer assets/shop; do
   unzip -l "$out_apk" "$part" > /dev/null || { echo "The app has no $part"; exit 1; }
 done
 ls -l "$out_apk"
