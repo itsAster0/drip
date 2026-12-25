@@ -103,7 +103,9 @@ pub struct App {
     /// The `id` and the `text` of each form that was sent.
     pub posted: Vec<(String, String)>,
     /// The moments of the jobs, as they were planned.
-    pub planned: Vec<Value>,
+    pub planned: Vec<Option<i64>>,
+    /// The calls of `wait(0ms)`.
+    waits: Vec<u64>,
 }
 
 impl App {
@@ -121,6 +123,7 @@ impl App {
             gave: None,
             posted: vec![],
             planned: vec![],
+            waits: vec![],
         };
         app.heard(said);
         app.moves(0);
@@ -156,7 +159,9 @@ impl App {
                     ("net.Wires.next", [Value::Int(wire)]) => {
                         self.asked.push((call, format!("next {wire}")));
                     }
-                    ("http.Http.post", [_, Value::Text(path), Value::Map(form), _]) => {
+                    (name, [Value::Text(path), Value::Map(form), _])
+                        if name.starts_with("http.Http.post") =>
+                    {
                         let named = |name: &str| {
                             let name = Value::Text(name.into());
                             match form.iter().find(|it| it.0 == name) {
@@ -168,16 +173,27 @@ impl App {
                         self.asked.push((call, what));
                         self.posted.push((named("id"), named("text")));
                     }
+                    ("Clock.now", []) => {
+                        let now = Value::Int(self.now);
+                        self.does(|live, out| live.answer(out, call, vec![now]));
+                    }
                     ("Random.int", &[Value::Int(from), Value::Int(to)]) => {
                         // Another one each time, also after a new start of the app.
                         let next = CHANCE.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
                         let number = from + ((next >> 20) as i64) % (to - from + 1);
                         self.does(|live, out| live.answer(out, call, vec![Value::Int(number)]));
                     }
-                    ("background.Jobs.plan", [_, at]) => self.planned.push(at.clone()),
+                    ("wait", [Value::Int(0)]) => self.waits.push(call),
+                    (name, inputs) => panic!("{name} {inputs:?}"),
+                },
+                Out::Tell { effect, inputs } => match (self.live.vm.text(effect), &*inputs) {
+                    ("tell background.Jobs.plan", &[_, Value::Bool(some), Value::Int(at)]) => {
+                        self.planned.push(some.then_some(at));
+                    }
                     (name, inputs) => panic!("{name} {inputs:?}"),
                 },
                 Out::Cancel { call } => {
+                    self.waits.retain(|it| *it != call);
                     self.asked.retain(|it| it.0 != call);
                     self.cancelled += 1;
                 }
@@ -200,6 +216,13 @@ impl App {
         }
         self.now = to;
         self.does(|live, out| live.tick(out, to));
+    }
+
+    /// Every `wait(0ms)` is over.
+    pub fn goes_on(&mut self) {
+        for call in std::mem::take(&mut self.waits) {
+            self.does(|live, out| live.answer(out, call, vec![]));
+        }
     }
 
     pub fn call(&mut self, name: &str) {

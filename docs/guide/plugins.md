@@ -43,7 +43,7 @@ view ScanButton() {
 - Work without a screen is a `job` of the plugin `background`: `job Sync(every: 6h, network: true) { }`, `job Digest(at: 8h) { }`, or `Jobs.plan(Remind.name, at: time)` for once.
   Times are about, unless it's `Jobs.plan_exactly`.
 - What has to reach the server, also after days without a signal, waits in a `saved` of the plugin `outbox`: `notes.add(value, SendNotes.name) else undo`, and in that job
-  `notes.send { it => .. } else fail`. [arrive.md](../arrive.md) has an app with it, and one for what must not be sent twice.
+  `notes.send { it => put(it) else fail } else fail`. [arrive.md](../arrive.md) has an app with it, and one for what must not be sent twice.
 - A notification is `Notices.show(news)` with a `Notice` of the plugin `notices`, and one at a moment is a job that shows it. [phone.md](../phone.md) has both.
 - `use links.to(Course) as course_link` writes and reads links to a screen: `course_link.write(id)`, and `course_link.read(link)` in `on Links.opened`.
 - `Downloads.start("/notes.pdf", id, "Notes")` of the plugin `downloads` goes on while the app is closed. Any view can show `downloads.progress()` and `downloads.get(id)`.

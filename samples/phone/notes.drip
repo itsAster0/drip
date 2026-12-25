@@ -119,8 +119,11 @@ test "nothing goes out while nobody is signed in, or under another account" {
 test "one too many is taken back" {
   answer(Http.post, fail(.Offline))
   let ada = Account.open("ada")
-  for i in 1..1001 { ada.save_note("Physics", "Note {i}") }
+  for i in 0..1000 { ada.save_note("Physics", "Note {i}") }
   check(ada.notes.all.len == 1000)
+  check(!event { ada.save_note("Physics", "One too many") })
+  check(ada.notes.all.len == 1000)
+  check(ada.notes.all[999].value.text == "Note 999")
 }
 
 /// Their order doesn't matter, and there may be many.
