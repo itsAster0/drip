@@ -216,7 +216,7 @@ this, and `drip release` warns when it's missing.
 
 ## `drip release`
 
-`drip release app.drip AndroidManifest.xml` decides, says why, signs and writes files. Nothing is uploaded. `drip keys app.drip` makes the
+`drip release app.drip AndroidManifest.xml` decides, says why, signs and writes files. Nothing is uploaded, except with `--send` to [a server of your own](server.md). `drip keys app.drip` makes the
 keys before the first time. The manifest is the finished one, which the build of the app leaves as a text after merging all libraries.
 
 **With `--try` it says the same, needs no key and writes nothing.** So whoever changes a `saved` can see what people would lose, also without
@@ -227,11 +227,12 @@ release says, and `check` runs after every edit and stays quick.
 |---|---|
 | `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there. The modules of older app builds are here too, for [going back](#going-back) |
 | `app/` | What goes into the app for the store: `release.list`, `files`, `second.der` and `version` |
+| `settings` | The address of [the server](server.md#settings), if there is one. You write it |
 | `builds/` | Each app build in use: what it can do, and the SHA-256 of its native halves. Take a build out when nobody uses it any more |
 | `gone` | The names of saved values that may be lost, one in a line. You write it, and it stays. The phones [remove them](#what-is-gone-leaves-the-phone) |
 | `sent/` | The list of every release. Never remove one, because phones can still hold what it saved. Its version and [what it went back to](#going-back), in `9.about`. And which line each instruction comes from, with the sources, so it never goes to the server |
 
-`builds`, `gone` and `sent` belong in git. Decided here:
+`settings`, `builds`, `gone` and `sent` belong in git. Decided here:
 
 - **The version is `42.3`:** the newest app build, and how many releases came after it. Nobody writes it down, so nobody forgets it. A
   build for the store gets the next first number, also when it's never published.
@@ -329,6 +330,7 @@ is different on the phone. It says what will happen, asks, and then signs and wr
 | `@` | The newest |
 | `@-1`, `@-2` | The good one before it, and the one before that. Without `--to` it's `@-1` |
 | `42.7` | The one with this version |
+| `beta@`, `beta@-1` | The same in [a channel](server.md#channels-shares-and-stopping) of the server |
 
 **One that was undone doesn't count, and one that went back counts as the release whose code it has.** After 5, 6, 7, 8 and 9, which went back to 7, `@` is 9 and
 `@-1` is 6. `drip bug @-1 "Range 3:7"` takes the same names. `release/sent/9.about` says `back to 7`, so everybody with the repository has the same `@-1`.
@@ -377,7 +379,8 @@ upstream branch and compare `release/sent`. When a release there is missing here
 
 - It's `git fetch` and nothing else: no file, branch or setting changes. Only what git remembers of the server does, as `origin/main`.
 - Without git, an upstream branch or an answer within 20 seconds, one line says that nobody looked, and it goes on. A repair can't wait for that.
-- Two who do it in the same minute aren't stopped. Only [the server](server.md) can do that.
+- Two who do it in the same minute aren't stopped. [The server](server.md#sending-a-release) does that: with `--send` the second one hears whose release it is, and `drip sync` gets it.
+- When a server is set, it's asked too, also without `--send`.
 
 ## The line of a bug
 
