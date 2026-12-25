@@ -76,7 +76,10 @@ fn a_table_says_why_a_type_does_not_fit() {
             "{ key at: int, all: [private text] }",
             "`all`: a `private` field",
         ),
-        ("{ key at: int, picture: Image }", "`picture`: a table can't hold a `Image`"),
+        (
+            "{ key at: int, picture: Image }",
+            "`picture`: a table can't hold a `Image`",
+        ),
     ];
     for (fields, why) in cases {
         let app = format!(
