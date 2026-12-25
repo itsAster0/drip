@@ -1,0 +1,49 @@
+// Pages of the plugin `design`, to look at.
+use design
+
+state quiet = true
+state name = "Ada Lovelace"
+state opened = 0
+
+theme Sharp from design.Calm {
+  colors { page: #FFFFFF  card: #F4F1EA  accent: #7A3E00 }
+  corners { card: 0  button: 0 }
+  view design.detail(label: text, value: text) {
+    design.entry {
+      says(.None, "{label}, {value}")
+      text(label, .label)
+      text(value, bold: true)
+    }
+  }
+}
+
+screen Profile() {
+  design.page("Profile") {
+    design.section("Academic") {
+      design.detail("Programme", "B.Tech")
+      design.detail("Specialisation", "Computer Science and Engineering, networks and security")
+      design.detail("Semester", "Fall 2026")
+      design.item("Courses", "7") { go(Courses()) }
+    }
+    design.section("On this phone") {
+      design.entry { input(value: name, hint: "Your name") { new => name = new } }
+      design.switch("Quiet hours", quiet) { on => quiet = on }
+      design.item("Opened", "{opened}") { opened += 1 }
+    }
+    design.section { design.item("Another appearance") { Sharp.use() } }
+  }
+}
+
+fn courses() -> [int] {
+  var all: [int] = []
+  for at in 1..40 { all.push(at) }
+  return all
+}
+
+screen Courses() {
+  design.page("Courses", moves: false) {
+    list(courses(), height: .fill) { at => design.item("Course {at}", "{at * 2} classes") { back() } }
+  }
+}
+
+fn main() { open(Profile()) }
