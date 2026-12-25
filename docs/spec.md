@@ -172,6 +172,8 @@ until one of them changes.
 
 - `Item { id: 1, name: "Milk" }`. Fields with a default can be left out. Commas can be line breaks.
 - `Item { id, name }` is short for `Item { id: id, name: name }`. `drip fmt` writes the short one.
+- `let { attended, total } = course` takes two fields out by their own names, in a function or a view. `course` is worked out once. Another name, or a
+  field of a field, is a `let` of its own. What can be `nil` or fail has its `else` after it: `let { total } = load() else fail`.
 - A record can be in several places. Changing it in one changes it everywhere. **That also holds for a copied list:** it is a
   new list of the same records. To change one only in the copy, put a changed copy of it there:
 

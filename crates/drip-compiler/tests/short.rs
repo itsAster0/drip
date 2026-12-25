@@ -167,6 +167,66 @@ fn what_may_not_be_there_is_an_if_let() {
 }
 
 #[test]
+fn a_record_that_is_taken_apart_is_a_let_for_each_field() {
+    are_the_same(
+        "type Room { name: text, seats: int }\n\
+         type Course { attended: int, total: int = 9, room: Room? = nil }\n\
+         state courses: [Course] = []\n\
+         state made = 0\n\
+         fn make() -> Course { made += 1  return Course { attended: 1 } }\n\
+         fn load() -> Course! { if made > 2 { fail(\"No\") }  return make() }\n",
+        &[
+            (
+                "fn f(it: Course) -> int { let { total, attended } = it  return total - attended }",
+                "fn f(it: Course) -> int { let total = it.total  let attended = it.attended  return total - attended }",
+            ),
+            // One name alone is fine, so a name can go away again.
+            (
+                "fn f(it: Course) -> int { let { total } = it  return total }",
+                "fn f(it: Course) -> int { let total = it.total  return total }",
+            ),
+            // The right side is worked out once.
+            (
+                "fn f() -> int { let { attended, total } = make()  return total - attended }",
+                "fn f() -> int { let x = make()  let attended = x.attended  let total = x.total  return total - attended }",
+            ),
+            (
+                "fn f() -> int { let { attended, total } = courses[0]  return total - attended }",
+                "fn f() -> int { let x = courses[0]  let attended = x.attended  let total = x.total  return total - attended }",
+            ),
+            (
+                "fn f() -> int! { let { total } = load() else fail  return total }",
+                "fn f() -> int! { let x = load() else fail  let total = x.total  return total }",
+            ),
+            (
+                "fn f() -> text { let { name } = courses.get(0)?.room else { return \"\" }  return name }",
+                "fn f() -> text { let x = courses.get(0)?.room else { return \"\" }  let name = x.name  return name }",
+            ),
+            (
+                "fn f(it: Room?) -> int { let { seats } = it else { return 0 }  return seats }",
+                "fn f(it: Room?) -> int { let x = it else { return 0 }  let seats = x.seats  return seats }",
+            ),
+            (
+                "fn f(it: Room?) -> int { if it == nil { return 0 }  let { seats } = it  return seats }",
+                "fn f(it: Room?) -> int { if it == nil { return 0 }  let seats = it.seats  return seats }",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_formatter_writes_what_is_taken_apart_like_a_record() {
+    for (written, want) in [
+        ("let {a,b} = c", "let { a, b } = c"),
+        ("let { a, b, } = c", "let { a, b } = c"),
+        ("let {\n  a\n  b\n} = c", "let {\n    a\n    b\n  } = c"),
+    ] {
+        let line = |code: &str| format!("fn f() {{\n  {code}\n}}\n");
+        assert_eq!(format(&line(written)).unwrap(), line(want));
+    }
+}
+
+#[test]
 fn the_formatter_keeps_the_question_at_its_dot() {
     for (written, want) in [
         ("a ?. b", "a?.b"),

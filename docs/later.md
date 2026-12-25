@@ -14,7 +14,6 @@ later breaks no code.
 | Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
 | A promise that a function only works things out | `pure fn percent(..)`. The compiler knows it already without the word, so this only stops a later change | A public function where that matters |
 | Types with a limit | `type Percent = new int where 0..100`, checked once where the value is made | Someone who needs it. It's the same idea as a [`rule`](spec.md#rules) in a type |
-| Taking a record apart | `let { attended, total } = course` | See [next](#next) |
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
 | JIT on Android | | Measurements on a phone that show the interpreter is too slow |
 | Compiled modules | [Updates replace single ones](#compiled-modules) | Its trial, see [next](#next) |
@@ -34,8 +33,8 @@ needs something else comes after it:
 2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background. [All four are there](phone.md)
 3. **Workers.** [Sources that stay connected](sources.md#sources-that-stay-connected) and [calls that have to arrive](arrive.md) are there.
 
-The short forms, such as `?.`, short names for inputs and taking a record apart, come [next](#next). Each one makes the language bigger for everybody, so
-each has to show first what it saves in real code.
+The short forms `?.`, `area(w:)` and `let { attended, total } = course` [are there](spec.md#nothing-and-errors). Another one makes the language bigger for
+everybody, so it has to show first what it saves in real code.
 
 ## Next
 
@@ -47,7 +46,7 @@ each begins with a design.
 | 1 | Updates from a script, with a weight and a note for each release | [It's there](release.md#updates-from-a-script) |
 | 2 | [Compiled modules](#compiled-modules) | The trial, which decides whether the rest is built |
 | 3 | [Build targets](#targets) | arm64 and x86 [are there](spec.md#targets). Next is arm32, and the name of iOS is kept free |
-| 4 | Short forms: `?.`, short names for inputs, taking a record apart | The apps in `samples`: each place that gets shorter, and whether it's still easy to read. One that saves little stays out |
+| 4 | Short forms: `?.`, short names for inputs, taking a record apart | [They're there](spec.md#nothing-and-errors), and become what the longer form makes |
 | 5 | Looking into the network, screens and themes, in the developer's tools | What `drip run` and `drip profile` know already. Nothing `private` is shown, and a released app has none of it |
 | 6 | [Shaders](#shaders) | The device check and the `else` that are written down there. An app without one pays nothing |
 | 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. What the service has to know, and what it never learns about a user |

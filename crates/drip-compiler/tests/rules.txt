@@ -1318,6 +1318,120 @@ app:3:3: E023: This `match` doesn't cover `.Waiting` and `.Failed`
   3 |   match load {
     |   ^^^^^
   Fix: add `.Waiting => ..`, or `_ => ..` for every other case
+=== Records: `let { }` takes fields that are there
+--- good
+type Course { attended: int, total: int, room: text? }
+fn f(it: Course) -> int { let { total, attended } = it  return total - attended }
+--- bad
+type Course { attended: int, total: int, room: text? }
+fn f(it: Course) -> int { let { total, atended } = it  return total }
+--- says
+app:2:40: E008: `Course` has no field `atended`
+  2 | fn f(it: Course) -> int { let { total, atended } = it  return total }
+    |                                        ^^^^^^^
+  Fix: write `attended`
+=== Records: `let { }` takes fields and nothing that a list has
+--- good
+fn f(all: [int]) -> int { let len = all.len  return len }
+--- bad
+fn f(all: [int]) -> int { let { len } = all  return len }
+--- says
+app:1:41: E010: `all` is a `[int]`, and only a record can be taken apart
+  1 | fn f(all: [int]) -> int { let { len } = all  return len }
+    |                                         ^^^
+  Fix: write one `let` for each value
+=== Records: `let { }` needs a record that is there
+--- good
+type Course { attended: int, total: int, room: text? }
+fn f(it: Course?) -> int { let { total } = it else { return 0 }  return total }
+--- bad
+type Course { attended: int, total: int, room: text? }
+fn f(it: Course?) -> int { let { total } = it  return total }
+--- says
+app:2:44: E013: `it` can be `nil`, so it may have no fields to take
+  2 | fn f(it: Course?) -> int { let { total } = it  return total }
+    |                                            ^^
+  Fix: add `else { return }`, or look inside with `if let` first
+=== Records: `let { }` handles what can fail
+--- good
+type Course { attended: int, total: int, room: text? }
+fn load() -> Course! { fail("no") }
+fn f() -> int! { let { total } = load() else fail  return total }
+--- bad
+type Course { attended: int, total: int, room: text? }
+fn load() -> Course! { fail("no") }
+fn f() -> int! { let { total } = load()  return total }
+--- says
+app:3:34: E014: `load` can fail, and nothing handles that
+  3 | fn f() -> int! { let { total } = load()  return total }
+    |                                  ^^^^^^
+  Fix: write `else fail` after it, as in `let x = f() else fail`, or handle it with `else err { }`
+=== Records: a name of `let { }` hides no other one
+--- good
+type Course { attended: int, total: int, room: text? }
+fn f(total: int, it: Course) -> int { let all = it.total  return total + all }
+--- bad
+type Course { attended: int, total: int, room: text? }
+fn f(total: int, it: Course) -> int { let { total } = it  return total }
+--- says
+app:2:45: E007: `total` would hide the one that is already here
+  2 | fn f(total: int, it: Course) -> int { let { total } = it  return total }
+    |                                             ^^^^^
+  app:2:6: the first one is here
+  2 | fn f(total: int, it: Course) -> int { let { total } = it  return total }
+    |      ^^^^^
+  Fix: write `let other = it.total` on a line of its own
+=== Records: a field of `let { }` that can be `nil`
+--- good
+type Course { attended: int, total: int, room: text? }
+fn f(it: Course) -> text { let { room } = it  return room ?? "" }
+--- bad
+type Course { attended: int, total: int, room: text? }
+fn f(it: Course) -> text { let { room } = it  return room }
+--- says
+app:2:54: E013: `room` can be `nil`, but this function gives a `text`
+  2 | fn f(it: Course) -> text { let { room } = it  return room }
+    |                                                      ^^^^
+  Fix: use `??` for another value, `if let` to look inside, or `else { return }` after a `let`
+=== Records: a name of `let { }` never changes
+--- good
+type Course { attended: int, total: int, room: text? }
+fn f(it: Course) -> int { var total = it.total  total += 1  return total }
+--- bad
+type Course { attended: int, total: int, room: text? }
+fn f(it: Course) -> int { let { total } = it  total += 1  return total }
+--- says
+app:2:47: E030: `total` is a `let`, and that never changes
+  2 | fn f(it: Course) -> int { let { total } = it  total += 1  return total }
+    |                                               ^^^^^
+  app:2:33: it's declared here
+  2 | fn f(it: Course) -> int { let { total } = it  total += 1  return total }
+    |                                 ^^^^^
+  Fix: copy it first: `var copy = total`
+=== Records: what `let { }` takes out of something private is private
+--- good
+type Login { name: text }
+fn f(it: private Login) -> private text { let { name } = it  return name }
+--- bad
+type Login { name: text }
+fn f(it: private Login) -> text { let { name } = it  return name }
+--- says
+app:2:61: E090: `name` is private, but this function gives a plain `text`
+  2 | fn f(it: private Login) -> text { let { name } = it  return name }
+    |                                                             ^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+=== Records: an unknown field of `let { }` gives one message
+--- good
+type Course { attended: int, total: int, room: text? }
+fn f(it: Course) -> int { let { total } = it  return total }
+--- bad
+type Course { attended: int, total: int, room: text? }
+fn f(it: Course) -> int { let { sum } = it  return sum + 1 }
+--- says
+app:2:33: E008: `Course` has no field `sum`
+  2 | fn f(it: Course) -> int { let { sum } = it  return sum + 1 }
+    |                                 ^^^
+  Fix: it has `attended`, `total` and `room`
 === Nothing: `?.` looks inside only when it's there, and gives a `T?`
 --- good
 type Mentor { name: text }
@@ -1523,13 +1637,10 @@ fn f(all: [int]?) { if let x = all { var copy = x  copy.push(1)  log("{copy.len}
 --- bad
 fn f(all: [int]?) { all?.push(1) }
 --- says
-app:1:21: E030: `_` is a `let`, and that never changes
+app:1:21: E030: What `all?.` looks into never changes, as with `if let`
   1 | fn f(all: [int]?) { all?.push(1) }
     |                     ^^^^^^^^^^^^
-  app:1:21: it's declared here
-  1 | fn f(all: [int]?) { all?.push(1) }
-    |                     ^^^
-  Fix: copy it first: `var copy = _`
+  Fix: copy it first: `if let x = all { var copy = x  .. }`
 === Calls: `name:` alone takes the value with this name
 --- good
 fn area(w: int, h: int = 1) -> int { w * h }

@@ -198,6 +198,14 @@ impl Reader<'_> {
         let word = self.at;
         let var = self.raw() == Kind::Var;
         self.bump();
+        match self.kind() {
+            Kind::BraceOpen => return self.apart(word),
+            Kind::BracketOpen | Kind::ParenOpen => {
+                let message = "`let` takes only a record apart, as in `let { id, name } = item`";
+                return Err(self.error(message, "write one `let` for each value"));
+            }
+            _ => {}
+        }
         let mut names = vec![self.name("a name")?];
         while self.eat(Kind::Comma) {
             self.join();
@@ -223,8 +231,82 @@ impl Reader<'_> {
         }
         Ok(Let {
             var,
+            apart: false,
             names,
             ty,
+            value,
+            handler: self.handler()?,
+        })
+    }
+
+    /// `let { attended, total } = course`: fields by their own names, and nothing else. The next word is the `{`.
+    fn apart(&mut self, word: usize) -> Res<Let> {
+        let (open, errors) = (self.at, self.errors.len());
+        if self.words[word].kind == Kind::Var {
+            let fix = "write `let { .. }`, and a `var` of its own for what changes";
+            self.error_at(self.word_span(word), "Only `let` takes a record apart", fix);
+        }
+        // The names after a `:`, or nothing when it goes on with something else
+        let mut others: Vec<(Name, Option<Name>)> = vec![];
+        let names = self.list(Kind::BraceClose, |r| {
+            if r.raw() == Kind::DotDot {
+                let message = "`let { }` only names the fields it takes";
+                return Err(r.error(message, "leave the `..` out"));
+            }
+            let name = r.name("the name of a field")?;
+            if r.eat(Kind::Colon) {
+                r.join();
+                let other = match r.kind() {
+                    Kind::Name => Some(r.name("a name")?),
+                    _ => {
+                        r.skip(true);
+                        None
+                    }
+                };
+                others.push((name.clone(), other));
+            }
+            Ok(name)
+        });
+        if names.is_empty() && self.errors.len() == errors {
+            let message = "This takes no field out of the record";
+            self.error_at(
+                self.word_span(open),
+                message,
+                "name them, as in `let { id, name } = item`",
+            );
+        }
+        if self.kind() == Kind::Colon {
+            let message = "The fields have their types already";
+            return Err(self.error(message, "leave the type out"));
+        }
+        self.expect(Kind::Set, "`=` and a record")?;
+        self.join();
+        let value = self.value()?;
+        let of = match &value.kind {
+            ExprKind::Name(_) | ExprKind::Member { .. } => {
+                &self.source[value.span.start..value.span.end]
+            }
+            // Written twice, it would be worked out twice.
+            _ => "it",
+        };
+        let of = of.to_string();
+        for (name, other) in others {
+            let (span, name) = (name.span, name.text);
+            let fix = match other {
+                Some(other) if other.text == name => format!("write only `{name}`"),
+                Some(other) => {
+                    format!("write `let {} = {of}.{name}` on a line of its own", other.text)
+                }
+                None => format!("write `let {{ .. }} = {of}.{name}` on a line of its own"),
+            };
+            let message = format!("`{name}` keeps its own name in a `let {{ }}`");
+            self.error_at(span, message, &fix);
+        }
+        Ok(Let {
+            var: false,
+            apart: true,
+            names,
+            ty: None,
             value,
             handler: self.handler()?,
         })
@@ -527,6 +609,11 @@ impl Reader<'_> {
                     r.expect(Kind::Set, "`=` and a value of an `enum`")?;
                     r.join();
                     return Ok(Condition::Case(pattern, r.value()?));
+                }
+                if r.kind() == Kind::BraceOpen {
+                    let message = "`if let` gives one value a name, and takes no record apart";
+                    let fix = "write `if let x = .. { }`, and in it `let { id, name } = x`";
+                    return Err(r.error(message, fix));
                 }
                 let name = r.name("a name")?;
                 r.expect(Kind::Set, "`=` and a value that can be `nil`")?;

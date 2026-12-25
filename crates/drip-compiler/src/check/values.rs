@@ -1946,6 +1946,26 @@ impl<'a> Checker<'a> {
             .collect()
     }
 
+    /// A record has no field with this name. Gives the nearest one that isn't given yet.
+    pub(super) fn no_field(
+        &mut self,
+        id: Id,
+        name: &tree::Name,
+        given: &[&str],
+    ) -> Option<String> {
+        let names: Vec<String> = self.fields(id).iter().map(|it| it.name.clone()).collect();
+        let left = names.iter().map(String::as_str);
+        let left: Vec<&str> = left.filter(|it| !given.contains(it)).collect();
+        let close = closest(&name.text, left).map(str::to_string);
+        let fix = match &close {
+            Some(close) => format!("write `{close}`"),
+            None => format!("it has {}", all_of(&names[..names.len().min(10)])),
+        };
+        let message = format!("`{}` has no field `{}`", self.path_of(id), name.text);
+        self.error("E008", name.span, message, fix);
+        close
+    }
+
     fn record(
         &mut self,
         path: &'a tree::Path,
@@ -1998,26 +2018,11 @@ impl<'a> Checker<'a> {
             let name = &field.name;
             let Some(at) = all.iter().position(|other| other.name == name.text) else {
                 good = false;
-                let names: Vec<String> = all.iter().map(|field| field.name.clone()).collect();
-                let left: Vec<&str> = names
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|other| !fields.iter().any(|field| field.name.text == *other))
-                    .collect();
-                let close = closest(&name.text, left).map(str::to_string);
-                let fix = match &close {
-                    Some(close) => format!("write `{close}`"),
-                    None => format!("it has {}", all_of(&names[..names.len().min(10)])),
-                };
+                let given: Vec<&str> = fields.iter().map(|field| &*field.name.text).collect();
                 let short = name.is_all(&field.value);
-                let error = self.error(
-                    "E008",
-                    name.span,
-                    format!("`{shown}` has no field `{}`", name.text),
-                    fix,
-                );
-                if let Some(close) = close
+                if let Some(close) = self.no_field(id, name, &given)
                     && !short
+                    && let Some(error) = self.errors.last_mut()
                 {
                     error.edit(name.span, close);
                 }

@@ -92,7 +92,9 @@ pub struct Ignore {
 #[derive(Clone, Debug)]
 pub struct Let {
     pub var: bool,
-    /// More than one only with `together`.
+    /// `let { attended, total } = course`
+    pub apart: bool,
+    /// More than one only with `together`, or when it takes a record apart.
     pub names: Vec<Name>,
     pub ty: Option<Ty>,
     pub value: Expr,

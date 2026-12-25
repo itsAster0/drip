@@ -131,6 +131,13 @@ impl Reader<'_> {
             }
             _ => match self.kind() {
                 Kind::Fn => self.function(FnKind::Plain),
+                Kind::Let if self.fragment && self.ahead(1) == Kind::BraceOpen => {
+                    Ok(ItemKind::Statement(self.statement(Place::Fragment)?))
+                }
+                Kind::Let if self.ahead(1) == Kind::BraceOpen => Err(self.error(
+                    "Only a function or a view takes a record apart",
+                    "write one `let` for each name",
+                )),
                 Kind::Let => {
                     let let_ = self.let_()?;
                     if let (Some(handler), false) = (&let_.handler, self.fragment) {

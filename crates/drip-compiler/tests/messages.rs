@@ -3,7 +3,7 @@
 use drip_compiler::{format, read};
 
 /// Source with one mistake, where and what the error is, and how to fix it.
-const MISTAKES: [(&str, &str, &str); 94] = [
+const MISTAKES: [(&str, &str, &str); 106] = [
     (
         "fn (a: int) { }",
         "1:4 Expected the name of a function, but found `(`",
@@ -214,6 +214,66 @@ const MISTAKES: [(&str, &str, &str); 94] = [
         "fn f() {\n  a.b?.c?.d[0].e += 1\n}",
         "2:3 What comes after `?.` can't be set, because it may not be there",
         "write `if let x = a.b?.c { x.d[0].e += .. }`",
+    ),
+    (
+        "fn f() {\n  var { a, b } = c\n}",
+        "2:3 Only `let` takes a record apart",
+        "write `let { .. }`, and a `var` of its own for what changes",
+    ),
+    (
+        "fn f() {\n  let { a: x, b } = c.d\n}",
+        "2:9 `a` keeps its own name in a `let { }`",
+        "write `let x = c.d.a` on a line of its own",
+    ),
+    (
+        "fn f() {\n  let { a: a, b } = c()\n}",
+        "2:9 `a` keeps its own name in a `let { }`",
+        "write only `a`",
+    ),
+    (
+        "fn f() {\n  let { a, b: { d, e } } = c()\n}",
+        "2:12 `b` keeps its own name in a `let { }`",
+        "write `let { .. } = it.b` on a line of its own",
+    ),
+    (
+        "fn f() {\n  let { a, ..b } = c\n}",
+        "2:12 `let { }` only names the fields it takes",
+        "leave the `..` out",
+    ),
+    (
+        "fn f() {\n  let { } = c\n}",
+        "2:7 This takes no field out of the record",
+        "name them, as in `let { id, name } = item`",
+    ),
+    (
+        "fn f() {\n  let { a }: Item = c\n}",
+        "2:12 The fields have their types already",
+        "leave the type out",
+    ),
+    (
+        "fn f() {\n  let { a }\n}",
+        "2:12 Expected `=` and a record, but found the end of the line",
+        "",
+    ),
+    (
+        "fn f() {\n  let [a, b] = c\n}",
+        "2:7 `let` takes only a record apart, as in `let { id, name } = item`",
+        "write one `let` for each value",
+    ),
+    (
+        "fn f() {\n  let (a, b) = c\n}",
+        "2:7 `let` takes only a record apart, as in `let { id, name } = item`",
+        "write one `let` for each value",
+    ),
+    (
+        "fn f() {\n  if let { a } = c { }\n}",
+        "2:10 `if let` gives one value a name, and takes no record apart",
+        "write `if let x = .. { }`, and in it `let { id, name } = x`",
+    ),
+    (
+        "let { a } = c",
+        "1:1 Only a function or a view takes a record apart",
+        "write one `let` for each name",
     ),
     (
         "let x = a?.[0]",

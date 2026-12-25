@@ -108,6 +108,21 @@ fn it_offers_the_functions_that_a_dot_reaches() {
     assert_eq!(after("all.get(0)?.@"), after("stop.@"));
     assert_eq!(after("all.get(0)?.na@"), after("stop.@"));
     assert_eq!(after("all.get(0)?.name.@"), after("stop.name.@"));
+    // The fields that a `let { }` can still take, and nothing else.
+    for (code, want) in [
+        ("let { @ } = stop", vec!["id: bus.StopId", "name: text"]),
+        ("let { id, @ } = stop", vec!["name: text"]),
+        ("let { id, na@ } = stop", vec!["name: text"]),
+        ("let { @ } = all[0]", vec!["id: bus.StopId", "name: text"]),
+    ] {
+        let code = format!(
+            "use bus\nfn f(stop: bus.Stop, all: [bus.Stop]) {{\n  {code}\n}}\n"
+        );
+        assert_eq!(fits(&code), want, "{code}");
+        let name = |it: &&str| format!("{}*", it.split(':').next().unwrap());
+        let names: Vec<String> = want.iter().map(name).collect();
+        assert_eq!(offered(&code), names, "{code}");
+    }
     let all = after("all.@");
     assert!(
         all.contains(&"largest(..): bus.Stop? function".into()),

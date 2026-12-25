@@ -419,6 +419,10 @@ impl Checker<'_> {
     ) {
         if self.is_asked(span) {
             let names = names(self);
+            // No other name can be there, whatever stands around it.
+            if let Some(probe) = &mut self.probe {
+                probe.others.clear();
+            }
             self.remember(span, Some(wants.into()), names);
         }
     }

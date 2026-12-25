@@ -160,10 +160,27 @@ impl Renames<'_> {
     fn uses(&self, asked: &Asked, new: &str) -> Why<Vec<Edit>> {
         let (target, old) = (&asked.target, &asked.old);
         let alias = matches!(target.means, Means::File(_));
+        // `let { name } = item` is the place of a name and one more use of the field, which has to have the same name.
+        let apart = asked.names.windows(2).filter_map(|two| {
+            let here = Some((two[1].file, two[1].span));
+            let is_one = matches!(two[0].means, Means::Field(..))
+                && here == Some((two[0].file, two[0].span))
+                && matches!(two[1].means, Means::Local(..))
+                && here == two[1].place;
+            is_one.then_some((two[0].place, two[1].place))
+        });
+        let apart: Vec<_> = apart.collect();
+        if apart.iter().any(|it| it.1 == target.place) {
+            return Err(format!(
+                "`{old}` has the name of the field that is taken here. Write `let {new} = ..{old}` on a line of its own for another one"
+            ));
+        }
+        let with = apart.iter().filter(|it| it.0 == target.place);
+        let with: HashSet<Option<At>> = with.map(|it| it.1).collect();
         let is_it = |it: &Named| match alias {
             true => it.file == target.file && it.means == target.means,
             // What a plugin made from this has the same name there, and gets the new one too.
-            false => it.place == target.place || self.follows(asked, it),
+            false => it.place == target.place || with.contains(&it.place) || self.follows(asked, it),
         };
         let mut edits: Vec<Edit> = vec![];
         for (at, named) in asked.names.iter().enumerate() {
