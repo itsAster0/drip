@@ -44,26 +44,33 @@ test "people keep what they chose" {
 
 Without `--try` it signs the release with the key that `drip keys app.drip` makes once.
 
-## Weight, notes and updates from code
+## Updates in the app
 
-Pass `--weight important` or `--weight urgent` (default `usual`), `--note "Fixes sign-in"` for the main language, and `--note-in hi "..."` for other languages of the app (at most 300 characters each). A phone that skips releases takes the highest weight among them and shows only the newest note.
-
-Native code always looks for updates by itself; a script cannot stop or delay it, and no weight restarts the app by itself. The app draws all update UI itself from `Updates.state`:
+The phone looks for updates by itself, and the next start of the app shows a new one. An app that wants more draws it itself:
 
 ```
-view UpdateBanner() {
+state updating = false
+
+view Update() {
   match Updates.state {
-    .Loading(done) => progress(done, "Downloading update")
+    .Loading(done) => progress(done, "Downloading an update")
     .Ready(.Important, note) => card {
       text(if note != "" { note } else { "An update is ready" })
-      button("Restart to update") { Updates.restart() }
+      button("Restart to update") {
+        updating = true          // the app shows a loading screen while this is true
+        Updates.restart()
+        updating = false         // only when nothing was started
+      }
     }
     _ => { }
   }
 }
 ```
 
-- `Updates.check() -> Update` looks now (or joins a look already running, rate-limited to once a minute).
-- `Updates.restart()` starts the ready release now (`saved` stays, `state` begins anew). Does nothing when none is ready.
-- `Updates.setup(UpdateSetup { after: 1s, every: 10m, on_leave: true })` tunes native looks once per start: `after` (0 to 3s), `every` (1m to 30m), and `on_leave` (start a ready release the next time the user leaves and returns idle).
-- `on Updates.changed { state => }` runs as the state changes. In tests, use `answer(Updates.check, ...)`, `happen(Updates.changed, ...)`, and `calls(Updates.restart)`.
+- `drip release .. --weight important --note "Fixes sign-in" --note-in hi ".."` says how much a release matters: `usual`, `important` or `urgent`. A phone that skips releases gets the highest weight of them and the newest note, which has at most 300 letters.
+- **No weight starts an update by itself.** The app asks, the user taps, or the next start brings it.
+- `Updates.restart()` keeps what is `saved`, and `state` begins anew. The last picture stays until the new version has its first.
+- `Updates.check()` looks now, and gives `.Nothing`, `.Ready(weight, note)` or `.Failed(why)`. The server is asked at most once a minute, also in a loop.
+- `Updates.setup(UpdateSetup { every: 10m, on_leave: true })` in `main` looks more often, and starts a ready update when the user comes back to the app. A form that was half full is empty then, so leave `on_leave` out of an app with long ones.
+- The phone goes on looking whatever the script does.
+- In a test there is no update: `answer(Updates.check, .Failed(.Offline))` and `happen(Updates.changed, .Ready(.Urgent, "Fixes sign-in"))` make one. `Updates.restart()` never goes on there, as on a phone. `answer(Updates.restart, nil)` lets it.

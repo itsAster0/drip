@@ -11,12 +11,12 @@ build can do, and the rest describes the release inside the app.
 ## The list
 
 Numbers are little-endian. A list is its length as `u32`, then its items. A text is its length as one byte, 1 to 255, then
-UTF-8 without control characters. Types, features (first by kind), saved values, addresses and permissions are in the order of
-their names' bytes, and none comes twice. So each list has only one way to be written. Nothing may follow.
+UTF-8 without control characters. Types, features (first by kind), saved values, addresses, permissions and notes are in the order of
+their names' bytes, and none comes twice. So each list has only one way to be written.
 
 | Part | Bytes |
 |---|---|
-| Start | `DREL`, then the version as `u32`, 1 or 2 |
+| Start | `DREL`, then the version as `u32`, 1 |
 | App | Its id as a text |
 | Number | `u64`, goes up with each release |
 | Made for | The short name of the builds that this is for, as a text |
@@ -29,8 +29,8 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Web addresses | A list of texts from `a-z 0-9 . - : *` |
 | Permissions | A list of texts |
 | Files | A list: 32 bytes of SHA-256, size as `u32` |
-| Weights (version 2) | `important_at` and `urgent_at`, each `u64`: the highest release number up to this one of that weight or higher, or 0 |
-| Notes (version 2) | A sorted list of language code (a text) and note (`u16` byte length, 1 to 1,200 bytes, UTF-8 without control characters, at most 300 characters) |
+| Weights | The number of the newest release up to this one that is `Important` or `Urgent`, and of the newest that is `Urgent`, each as `u64`, or 0. The second is never higher than the first |
+| Notes | A list: the language, and the note as its length in bytes as `u16`, then UTF-8 without control characters |
 
 A type is one byte: `nil` 0, `int` 1, `num` 2, `bool` 3, `text` 4, `duration` 5, `time` 6, `date` 7. With types after it:
 `[T]` 8, `T?` 9, `private T` 10, `[K: V]` 11, `T!E` 12, a function 13 with a list of inputs and a result. And 14 with a name from
@@ -43,9 +43,12 @@ What is sent is the signature's length as `u32`, the signature (ECDSA with P-256
 | The list, its signature | 256 KB, 72 bytes |
 | Files, one file, all files | 1,000, 4 MB, 16 MB |
 | Types inside each other | 16 |
-| Notes, one note | 128 languages, 300 characters (1,200 bytes) |
+| A note | 300 characters |
 
-Version 1 has no weights and no notes, and stands for `Usual` with no note. A list whose `important_at` and `urgent_at` are 0 and whose notes are empty is always written as version 1, and version 2 refuses an all-default tail and `urgent_at > important_at` or `important_at > number`. So every list still has one canonical encoding, and new apps read all older version 1 lists. For an older app build in `release/builds` that does not list `Updates.check` among its features, `drip release` leaves weights and notes out so that its list is version 1 and the older app goes on taking updates at the next start.
+**An app reads the lists of every later Drip.** A new part goes to the end, and an app that doesn't know it leaves it out. What can't
+be left out is a kind of feature or a type that the app doesn't know, or a higher version. Then the app says that it needs the one from the
+store. `drip release` sends no such list, because it knows what each build can do. The version only goes up when older apps mustn't
+follow a list any more. The short name of a build only covers its types, features and permissions, so a new part changes no short name.
 
 ## On the phone
 
@@ -174,7 +177,7 @@ phone was measured. If it's too slow there, the phone's own SHA-256 can take its
 ### The download
 
 [`Download`](../crates/drip-engine/src/release/download.rs) says which bytes it wants, and the app's native code asks the server for
-them. A script has no part in it, so a broken one can't stop its own repair. The server is a folder of files:
+them. A script can only [ask for more looks](#updates-from-a-script), so a broken one can't stop its own repair. The server is a folder of files:
 
 | File | Holds |
 |---|---|
@@ -193,7 +196,7 @@ The turn is in the name, so that a plain server still has the release with a new
 
 | Decision | Reason |
 |---|---|
-| It looks **at the start and each time the user comes back**, but not within 30 minutes of the last look that went through | A repair arrives soon, and a user who changes between two apps doesn't ask each time. A look costs one small file |
+| It looks **at the start, each time the user comes back, and while the app stays open**, but not within 30 minutes of the last look that went through | A repair arrives soon, and a user who changes between two apps doesn't ask each time. A look costs one small file |
 | **After a crash, the next start looks at once.** The time of the last look is only on the disk while the app is in the background | That is when a repair is needed most |
 | An engine that can't go on makes it look at once too | The user sees a page with "Try again", and that can already be the repaired release |
 | After a look that didn't go through, a minute passes before the next one | Being offline costs nothing, and a server that is broken gets some rest |
@@ -372,54 +375,66 @@ stops.drip:12:9: There is no item at this place of a list
 
 ## Updates from a script
 
-Native code still finds, checks and undoes every update. A script can ask to look now, hear what comes, start a ready release, and tune the timing within safe limits. The app draws all UI itself in Drip; Drip has no dialog, bar or loading screen of its own.
+Native code finds, checks, tries and undoes every update. A script can look sooner, hear how far it is, and start the ready one. [The guide](guide/release.md)
+says how, and [language.drip](../crates/drip-compiler/src/language.drip) has the words. Decided by the owner on 25 December 2026: **the app draws all of it**, and
+**no weight starts an update by itself**.
 
-### Weight and notes in the signed list
+### The weight and the note
 
-- **Weights:** `Usual`, `Important`, `Urgent`. `drip release` takes `--weight usual|important|urgent` (default `usual`), `--note <text>` for the app's main language (`ORIGINAL`, `"en"`, as in [languages.md](languages.md)), and repeatable `--note-in <lang> <text>` for other languages of the app.
-- **Skipped releases:** the list stores two `u64` numbers, `important_at` and `urgent_at` (the highest release number up to this one with at least that weight, or 0). A phone running release `r` gets `Urgent` if `urgent_at > r`, `Important` if `important_at > r`, else `Usual`. That stays 16 bytes forever regardless of how many releases were sent, and still works when a skipped release failed on the phone.
-- **Notes:** only the newest release's note is stored and shown. Counted in Unicode characters (`<= 300`) for the author, and bounded to 1,200 UTF-8 bytes with a `u16` length in version 2 of the list (so 300 characters in scripts like Hindi, ~900 bytes, fit without raising the 255-byte limit of other texts). On the phone, the note is chosen for the app's active language, then its base tag, then the app's main language (`ORIGINAL`), else empty text; switching the app's language while a release is ready re-emits the note in the new language.
-- **Compatibility:** new apps read version 1 and version 2 lists. Old builds (which lack `Updates.check` in their feature list) get a version 1 list from `drip release` and keep updating at the next start.
+`drip release app.drip AndroidManifest.xml --weight urgent --note "Fixes sign-in" --note-in hi ".."` sets both. They are in the list, so they are signed with it.
 
-### Script interface
+- **A phone that skips releases takes the highest weight of those.** For that a list has two numbers: the newest release up to it that is `Important` or `Urgent`, and
+  the newest that is `Urgent`. A phone compares them with the release that it runs. That is 16 bytes, however many releases there were.
+- It counts too when the skipped one didn't work on this phone, because the phone still doesn't have what was urgent.
+- **Only the newest note is shown**, in the language that the app is in, or else in its main one. A phone that skipped releases reads nothing about those.
+- `drip release` refuses a note in a language that the app doesn't have, and one that is longer than 300 letters.
 
-Declared in the language (no new module format or VM instruction):
+### What a script can do
 
-- `enum UpdateWeight { Usual, Important, Urgent }`
-- `enum Update { Nothing, Loading(done: num), Ready(weight: UpdateWeight, note: text), Failed(why: Error) }`
-- `type UpdateSetup { after: duration = 3s, every: duration = 30m, on_leave: bool = false }`
-- `effect Updates`:
-  - `check() -> Update` — looks now or joins a look already running, and returns the outcome.
-  - `restart()` — starts the ready release now. `saved` stays, `state` begins anew. Does nothing when no release is ready.
-  - `setup(how: UpdateSetup)` — tunes native looking once per start (later calls are ignored).
-  - `on changed: Update` — fires as state changes (`Loading`, `Ready`, `Nothing`, `Failed`).
-- `Updates.state` — read-only reactive state holding the latest `Update`, wired only in modules that read it (zero cost for apps that don't).
-
-### Rules and failure modes
+| Call | Does |
+|---|---|
+| `Updates.check()` | Looks now, or waits for the look that runs, and gives what came of it |
+| `Updates.restart()` | Starts the ready release. It goes on only when nothing was started |
+| `Updates.setup(..)` | Looks earlier or more often, and may start a ready release when the user comes back |
+| `Updates.state`, `on Updates.changed` | How far it is. An app that doesn't use them doesn't have them |
 
 | Decision | Reason |
 |---|---|
-| **No weight restarts the app by itself** | Even `Urgent` only tells the script; the app asks and the user taps, or the next start brings it |
-| **`setup` only makes looks earlier or more often** (`after` clamped to `0..=3s`, `every` to `1m..=30m`, applied at most once) | A broken or stolen script can never stop, delay or hide native looks. After a crash (`!well` or `failed()`), the look is still immediate regardless of `after`. `every` also runs a periodic timer while the app is in the foreground and stops it in `background()` |
-| **Native looks stay quiet on failure** | A native look only emits `Updates.changed` for `Loading` once there are files to download (`total > 0`), and for `Ready`. `Failed` only goes to a script-requested `Updates.check()` (and never overwrites a waiting `Ready` in `Updates.state`). An undone release (`Error::Failed`) reports `Nothing` to the script (or `Ready` if another release waits) and still logs to `told` for the developer |
-| **Progress is throttled to whole percents** | Emit `Loading` at 0.0 when files start and only when `floor(done * 100)` increases (at most 100 events), serialized so no stale `Loading` arrives after `Ready`/`Failed`/`Nothing` |
-| **Manual checks are rate-limited and survive restarts** | `check()` joins any in-flight look; within 60 seconds of a finished look it returns the waiting `Ready` (if any) or the last outcome (`Nothing` or `Failed`), and hits the server only after 60 seconds (or sooner after `failed()`, or after `online()` following a failure). In an engine without `Updates` (developing), `check()` answers `Nothing` at once. Look timestamps (`looked`, `tried`, `manualTried`) live in a process-wide map keyed by folder and `.looked` is written on a clean restart, so restarting does not look like a crash and does not reset the 60-second limit |
-| **Looking again while a release waits says `Ready`** | `Download::ended` checks `Releases::ready()` on `Here`/`Older` and on 404, returning `Ready` (with weight and note, 0 file downloads) instead of `Nothing`. When an engine opens a screen after a job (`Releases::opens`), `Engine` also checks `updates.ready()` right away so `Updates.state` is `Ready` from the start |
-| **How `restart()` tells the activity and handles jobs** | `Phone` gets `fun restart() { ended() }` (called on `Say::Restart` instead of `ended()`). The activity overrides `restart()` to call `AppEngine.restart(activity, phone)` — which always creates a fresh engine instead of attaching to an unseen job engine — while keeping the old renderer's view on screen until the new engine's first `present()`. Unbegun queued jobs move via `elsewhere`; a job woken in between waits on the folder lock and never hijacks the restart |
-| **`restart()` waits until the running release is good** | While `release.is_unsure()` (`shown` has not yet completed), a pending `restart()` waits so held `saved` values are flushed and `state.tried` is cleared before starting `state.next`. Once good, `restart()` presents one final frame (so the app's own loading screen stays visible), flushes `saved`, marks `went_well`, closes the inbox, and sends `Say::Restart`. Double taps restart once |
-| **`on_leave: true` restarts only on an idle, visible return** | Never starts a new release while hidden in the background (so leaving never burns `TRIES = 2`). On `background()`, `saved` is flushed and `left` is noted; on `active()`, Kotlin sends `News::ReturnRestart`, and the engine thread restarts only if `calls` is empty, no job is running, and `!is_unsure()`. Otherwise (for instance during `Permission.open_settings()`, a camera or browser sign-in) it runs as a normal `Active` so the waiting call gets its answer, and waits for the next idle return. Screen rotation does not call `background()` and never restarts. If `restart()` races with leaving (`!started`), starting the new engine waits for `onStart` |
-| **Same trial and rollback ("undone")** | A release started by `Updates.restart()` or `on_leave` goes through `Releases::start(..., seen: true)` with `saved.hold()` and `drawn()`/`shown()`. If the engine fails before its first screen, `engine.goesBack` retries it once automatically and then falls back to the last good release. If the process itself crashes before the first screen, the next launch retries once and undoes it after the second failed try |
-| **Replays** | `Updates.check` answers and `Updates.changed` events record as normal effect answers and events. `News::ReturnRestart` / `Updates.restart` record as `restart`, and `drip replay` stops cleanly there with a note that the app restarted into another release |
-| **Early look (`after: 0ms`) measured first** | First-screen latency is measured with `after: 3s` vs `after: 0ms`; if `0ms` slows the first screen noticeably, `after` is clamped to a floor or removed |
+| `setup` takes `after` from 0 to 3 s and `every` from 1 to 30 minutes, once for each start. Any other time becomes the nearest of these | A release that is broken or stolen can't keep its own repair away |
+| A look of native code never waits because a script has just looked | The same |
+| **The server hears a script at most once a minute.** Until then `check` gives what came of the last look. That also counts after a start anew | A loop in a script would ask all the time |
+| After `.Offline` it's five seconds | Nobody was asked, and the user may have a connection by now |
+| `Updates.state` is `.Failed` only after a `check` | Nobody can do anything about a look that nobody asked for. The developer hears of it |
+| `check` says `.Ready` when one waits, also when this look failed | That one is on the phone, so the button works without a connection |
+| A release that was undone here is `.Nothing` | For the user the app is the newest one that works. The developer hears why |
+| `.Loading` comes for each whole percent, and not for each piece | A page is drawn at most 101 times for it |
 
-### How each promise is tested
+### Starting it now
 
-- **List format & compatibility:** round-trip v1 and v2, canonical uniqueness under byte/bit damage, 300-char Hindi note (~900 bytes) accepted and 301-char refused, skipped-release max weight (`3 -> 6` with `4` Urgent / `5` Important / `6` Usual), old build getting v1 while new build gets v2 in `drip release`.
-- **Looking again while ready & state at start:** Rust and Android tests verifying a second look while a release waits returns `Ready` with weight and note without re-downloading files, returns `Nothing` once that release is running, and shows `Ready` immediately when opening after a job while a release waits.
-- **Restart edge cases:** `restart()` called from `main()` waits for `shown`, saves values, and launches `next` (not `tried`); look limits survive across `restart()` without triggering a crash-look; `on_leave: true` during `Permission.open_settings()` (waiting call) does not restart on return and delivers the answer, then restarts on the next idle return; `on_leave: true` never burns a trial try when leaving without returning.
-- **End-to-end with a local server:** `Loading` progress (throttled per percent) -> `Ready` with weight & localized note -> `Updates.restart()` keeping `saved` and resetting `state`; cut download in the middle and resume; broken release (both engine failure with `goesBack` and process crash) rolling back after two tries; list signed by another key refused; old list refused; double-tap on Update restarting once; offline/no network reporting `Failed(.Offline)` to `check()` while staying quiet for native looks; script loop calling `Updates.check()` hitting the server only once.
-- **App tests (`drip test`):** `answer(Updates.check, ...)`, `happen(Updates.changed, ...)`, `Updates.state`, `calls(Updates.restart)` and `calls(Updates.setup)`, plus an example in `samples/phone`.
-- **Performance:** first-screen time measured before and after (and with `after: 0ms`) on one machine.
+`Updates.restart()` and a return with `on_leave` end the engine as when the user closes the app, and the next one picks the release as at any other start. So the
+[trial](#on-the-phone) is the same: what it saves is held back until its first screen, and it's undone after two tries.
+
+| Decision | Reason |
+|---|---|
+| **`restart` goes on when nothing was started** | An app with a loading screen could otherwise stay on it for ever |
+| It starts nothing when something can't be saved, as on a full phone | What the user just wrote would be gone |
+| What comes to the engine while it ends is still done | The same |
+| While the release that runs is on trial itself, `restart` waits until its first screen was seen | Until then what it saved isn't on the disk |
+| It goes on when the screen that asked is closed, and a second tap changes nothing | A loading screen often takes the place of the one with the button |
+| In a job without a screen it starts nothing | A new release is never tried without a user. Android would also wake the app for the same job again and again |
+| **`on_leave` starts it when the user comes back**, not when they leave | A first screen that nobody sees counts as a try that didn't work |
+| Not while a call waits, such as `Permission.open_settings()` | The user comes back with an answer that the app waits for. The next return starts it |
+| A job that runs is cut off, and Android asks for it again | The user would look at a picture that doesn't move, for up to nine minutes |
+
+**The last picture stays** until the new release has drawn its first. The engine can't do that alone, because it's a view in the activity: see `Phone.restart`
+in [Engine.kt](../android/engine/Engine.kt) and what [DemoActivity](../android/demo/DemoActivity.kt) does there. An activity without it just closes, and the next start
+shows the update.
+
+A [recording](replay.md) ends at `restart`, because the next release begins its own.
+
+### What it costs
+
+FIRSTSCREEN
 
 ## Still open
 

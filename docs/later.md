@@ -24,7 +24,6 @@ later breaks no code.
 | iPhone | A renderer for UIKit, with the same three calls | The owner, see the [backlog](#backlog) |
 | The web, desktop | [Other screens](#other-screens) | The same |
 | Build targets | [`--target`](#targets) | See [next](#next) |
-| Updates that a script starts or sets up | [With a weight and a note](#updates-from-a-script) | See [next](#next) |
 | More for tablets, foldables and a mouse | [Other screens](#other-screens) | An app that needs it |
 | Widgets and the lock screen | | |
 | Sending a user's screen, with their consent | The change blocks, without private values | Tracing |
@@ -48,7 +47,7 @@ each begins with a design.
 
 | | What | Begins with |
 |---|---|---|
-| 1 | [Updates from a script](#updates-from-a-script), with a weight and a note for each release | A design. What was open is decided there. Phone, signed list, tools and script exist, so it adds to all four |
+| 1 | Updates from a script, with a weight and a note for each release | [It's there](release.md#updates-from-a-script) |
 | 2 | [Compiled modules](#compiled-modules) | The trial, which decides whether the rest is built |
 | 3 | [Build targets](#targets) | The processors of Android phones: arm64, arm32 and x86. The name of iOS is kept free |
 | 4 | Short forms: `?.`, short names for inputs, taking a record apart | The apps in `samples`: each place that gets shorter, and whether it's still easy to read. One that saves little stays out |
@@ -86,50 +85,6 @@ between them. The rule that [updates hold only instructions](design.md#updates) 
 **Measure first,** in a trial with a few functions compiled by hand: what the look into the table and the registers of a task cost, how much of a real tap is
 script at all ([the profiler](design.md#the-profiler) says that), and how many modules a usual update changes. The steps of [step 8](plan.md#8-speed) come before it, because they
 also help the modules that came with an update.
-
-### Updates from a script
-
-Today native code [looks for updates](release.md#the-download) by itself, and the next start shows the new release. A script has no part in it.
-
-**What a script could do:**
-
-- **Look now**, for a button "Check for updates", and hear what came of it: nothing new, one that is ready, or why it failed.
-- **Start the ready one now**, for a bar "Restart to update". `saved` values stay, `state` begins anew. Never by itself while the user does something.
-- **Set it up** in one place of the app: how early to look, how often, and whether a ready release starts when the user leaves the app.
-- **Follow the download**: how much of it is there, for a bar or a loading screen.
-
-**The app draws all of it** (decided by the owner on 25 December 2026). Drip has no dialog, bar or loading screen of its own for updates. It gives a script the
-state of the update, its weight and its note, and the app makes from them what fits: a line "Tap to update", a full screen with its own animation, or nothing.
-While the new release starts, no script runs. So the last picture of the old one stays on the screen until the new one has drawn its first.
-
-**A weight for each release** (also the owner's idea). Whoever makes the release says how much it matters, and the app decides what it does with that:
-
-| Weight | What an app could do |
-|---|---|
-| Usual | Nothing. The next start shows it, as today |
-| Important | Show the bar "Restart to update" |
-| Urgent, such as a hole in the safety | Show a full screen that says the app needs the update, with a button |
-
-**No weight restarts the app by itself** (decided by the owner on 25 December 2026), not even an urgent one. The weight only tells the script. The app asks, the user
-taps, or the next start brings it.
-
-It belongs into the signed list, so that a server in the middle can't change it. A release that was skipped still counts: a phone that goes from 3 to 6
-takes the highest weight of 4, 5 and 6. An urgent release that doesn't work is undone like any other.
-
-**A short note for each release**, such as "Fixes sign-in", for the app to show next to the button. It's signed like the weight. It has at
-most 300 letters, may be there once for each language of the app, and falls back to the app's first language. A phone that skipped releases shows the newest note only.
-
-Whoever makes the release sets both, and a script reads them from the release that is ready. The script that reads them is the one already on the phone. So an
-app needs that code before the first release where it matters, and an older one takes the update at the next start, as today.
-
-**What has to stay:**
-
-- The look from native code goes on. A script can add looks and make them earlier. It can't stop, delay or hide one, because a broken release or one from
-  a thief would then hold back its own repair.
-- A release that a script starts goes through the same trial as every other, and is undone in the same way.
-- A loop in a script can't ask the server all the time.
-
-**Measure first** what an early look costs the first screen. If a user can feel it, that choice stays out.
 
 ## Backlog
 
@@ -435,7 +390,7 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 
 ## A release manager
 
-[Planned](#next) for after the weights and notes of [updates from a script](#updates-from-a-script). It changes nothing in step 10.
+[Planned](#next) for after the weights and notes of [updates from a script](release.md#updates-from-a-script). It changes nothing in step 10.
 
 A plugin for the developer's tools adds to `drip release`: a service that hands out releases, which anyone can run on a server of
 their own, and a dashboard for it that can be left out. Mate does something like it for Google Play: it promotes a release, sends it
