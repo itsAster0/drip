@@ -139,14 +139,17 @@ pub fn types(typed: &App, native: &Native, code: &Code) -> Vec<(String, String)>
 fn named(out: &mut String, names: &Names, at: usize) {
     let of = &names.native.types[at];
     let name = &names.typed.decls[of.decl].name;
+    let ours = |it: &str| names.own(it, "drip.plugin");
+    let [kind, cases_kind, slots_name, shared] = ["Kind", "CasesKind", "Slots", "Shared"].map(ours);
+    let long = names.own("Long", "kotlin");
     match &of.is {
         Is::Handle => {
             *out += &format!(
-                "\n/** Something that a plugin keeps open. */\ndata class {name}(val number: Long)\n\n\
-                 object {name}Kind : Kind<{name}>(1, false) {{\n    \
-                 override fun read(from: Slots) = {name}(from.next() as Long)\n    \
-                 override fun write(value: {name}, to: Slots) = to.add(value.number)\n    \
-                 override fun zeros(to: Slots) = to.add(0L)\n}}\n"
+                "\n/** Something that a plugin keeps open. */\ndata class {name}(val number: {long})\n\n\
+                 object {name}Kind : {kind}<{name}>(1, false) {{\n    \
+                 override fun read(from: {slots_name}) = {name}(from.next() as {long})\n    \
+                 override fun write(value: {name}, to: {slots_name}) = to.add(value.number)\n    \
+                 override fun zeros(to: {slots_name}) = to.add(0L)\n}}\n"
             );
         }
         Is::Record(fields) => {
@@ -169,10 +172,10 @@ fn named(out: &mut String, names: &Names, at: usize) {
                 })
                 .collect();
             *out += &format!(
-                "\ndata class {name}({})\n\nobject {name}Kind : Kind<{name}>(1, true) {{\n    \
-                 override fun read(from: Slots) = from.record().let {{ {name}({}) }}\n    \
-                 override fun write(value: {name}, to: Slots) = to.record {{\n{write}    }}\n    \
-                 override fun zeros(to: Slots) = to.add(null)\n}}\n",
+                "\ndata class {name}({})\n\nobject {name}Kind : {kind}<{name}>(1, true) {{\n    \
+                 override fun read(from: {slots_name}) = from.record().let {{ {name}({}) }}\n    \
+                 override fun write(value: {name}, to: {slots_name}) = to.record {{\n{write}    }}\n    \
+                 override fun zeros(to: {slots_name}) = to.add(null)\n}}\n",
                 all.join(", "),
                 read.join(", ")
             );
@@ -203,10 +206,12 @@ fn named(out: &mut String, names: &Names, at: usize) {
             }
             let zeros: Vec<&str> = slots.iter().map(|it| zero(*it)).collect();
             *out += &format!(
-                "}}\n\nobject {name}Kind : CasesKind<{name}>({boxed}, listOf({})) {{\n",
+                "}}\n\nobject {name}Kind : {cases_kind}<{name}>({boxed}, listOf({})) {{\n",
                 zeros.join(", ")
             );
-            *out += "    override fun read(case: Int, from: Shared) = when (case) {\n";
+            let int = names.own("Int", "kotlin");
+            *out +=
+                &format!("    override fun read(case: {int}, from: {shared}) = when (case) {{\n");
             for (at, case) in cases.iter().enumerate() {
                 let values: Vec<String> = case
                     .1
@@ -221,7 +226,7 @@ fn named(out: &mut String, names: &Names, at: usize) {
                 *out += &format!("        {at} -> {name}.{}{values}\n", case.0);
             }
             *out += &format!(
-                "        else -> wrong()\n    }}\n\n    override fun write(value: {name}, to: Shared) = when (value) {{\n"
+                "        else -> wrong()\n    }}\n\n    override fun write(value: {name}, to: {shared}) = when (value) {{\n"
             );
             for (at, case) in cases.iter().enumerate() {
                 let values: String = names_of(case)
