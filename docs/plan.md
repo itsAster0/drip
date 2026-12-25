@@ -204,8 +204,9 @@ only, and a new theme runs no script.
 
 ## 8. Speed
 
-- [ ] The improvements from the [design](design.md#from-source-to-instructions), one at a time
-- [ ] Work on columns and 256 numbers at a time
+- [x] The improvements from the [design](design.md#from-source-to-instructions), one at a time. Three of them [would gain less than 10%](speed.md#what-isnt-built-and-why)
+- [x] Work on columns and [256 numbers at a time](speed.md#many-rows-at-a-time). Sorting takes at most 1.3 times as long as compiled Rust, sums and counts 1.6 to
+      1.7 times, two conditions 3 times and the largest number 4.8 times
 - [x] [Keeping the answers](views.md#answers-that-a-view-keeps) of pure work in a view: a new name for a course doesn't add up all classes again
 - [x] [The profiler](design.md#the-profiler): time for each line of a script, and for a tap which views were drawn again, layout time and
       memory made

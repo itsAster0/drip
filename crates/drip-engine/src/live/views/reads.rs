@@ -1,6 +1,6 @@
 //! What a view read. One that sorts reads the same cells hundreds of thousands of times, so they are folded on the way.
 
-use super::{Cell, keep_reads};
+use super::{Cell, MOST_CELLS, keep_reads};
 
 /// So many are noted before they are folded for the first time.
 const ROOM: usize = 1024;
@@ -62,6 +62,27 @@ impl Reads {
         }
     }
 
+    /// So many reads of a column at once. Many count as all of it, also when some are of the same row.
+    pub fn note_rows(&mut self, column: u32, count: usize, rows: impl Iterator<Item = u32>) {
+        if self.whole.get(column as usize) == Some(&self.run) {
+            return;
+        }
+        if count > MOST_CELLS {
+            self.note(Cell::Field { column, row: 0 });
+            self.is_whole(column);
+        } else {
+            rows.for_each(|row| self.note(Cell::Field { column, row }));
+        }
+    }
+
+    fn is_whole(&mut self, column: u32) {
+        let at = column as usize;
+        if self.whole.len() <= at {
+            self.whole.resize(at + 1, 0);
+        }
+        self.whole[at] = self.run;
+    }
+
     #[cold]
     fn fold(&mut self) {
         let from = self.parts.last().copied().unwrap_or(0);
@@ -71,11 +92,7 @@ impl Reads {
         keep_reads(&mut read, &mut folded);
         for &cell in &folded {
             if let Cell::Field { column, row: 0 } = cell {
-                let at = column as usize;
-                if self.whole.len() <= at {
-                    self.whole.resize(at + 1, 0);
-                }
-                self.whole[at] = self.run;
+                self.is_whole(column);
             }
         }
         self.cells.extend(&folded);
