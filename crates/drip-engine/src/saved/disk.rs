@@ -3,6 +3,10 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const LOCK_POLL: Duration = Duration::from_millis(20);
 
 /// Files in one folder, by name. What was written is only safe from a loss of power after `sync`, and a new name, a
 /// changed one or a removed one only after `sync_folder`.
@@ -43,8 +47,13 @@ impl Folder {
 
     /// Takes an exclusive non-blocking lock on the folder itself, without adding a file to it.
     pub fn locked(path: &Path) -> io::Result<Self> {
+        Self::locked_for(path, Duration::ZERO)
+    }
+
+    /// The same, retrying every 20 ms for up to `wait` while another process finishes releasing the lock.
+    pub fn locked_for(path: &Path, wait: Duration) -> io::Result<Self> {
         let mut folder = Self::new(path)?;
-        folder.lock()?;
+        folder.lock_for(wait)?;
         Ok(folder)
     }
 
@@ -52,16 +61,59 @@ impl Folder {
         &self.path
     }
 
-    pub(crate) fn lock(&mut self) -> io::Result<()> {
+    pub(crate) fn lock_for(&mut self, wait: Duration) -> io::Result<()> {
         let dir = File::open(&self.path)?;
-        dir.try_lock().map_err(|error| match error {
-            TryLockError::WouldBlock => {
-                io::Error::new(ErrorKind::WouldBlock, "the folder is in use")
-            }
-            TryLockError::Error(error) => error,
-        })?;
-        self._lock = Some(dir);
+        if try_lock_for(wait, || dir.try_lock())? {
+            self._lock = Some(dir);
+        }
         Ok(())
+    }
+}
+
+/// Whether an `io::Error` means this filesystem or kernel does not support `flock`.
+fn lock_unsupported(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        ErrorKind::Unsupported | ErrorKind::InvalidInput
+    ) {
+        return true;
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const ENOLCK: i32 = 37;
+    #[cfg(target_os = "macos")]
+    const ENOLCK: i32 = 77;
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+    {
+        error.raw_os_error() == Some(ENOLCK)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+    {
+        false
+    }
+}
+
+/// Retries `attempt` for up to `wait`. Gives `Ok(true)` when locked, `Ok(false)` when locks aren't supported.
+fn try_lock_for(
+    wait: Duration,
+    mut attempt: impl FnMut() -> Result<(), TryLockError>,
+) -> io::Result<bool> {
+    let began = Instant::now();
+    loop {
+        match attempt() {
+            Ok(()) => return Ok(true),
+            Err(TryLockError::Error(error)) if lock_unsupported(&error) => return Ok(false),
+            Err(TryLockError::Error(error)) => return Err(error),
+            Err(TryLockError::WouldBlock) => {
+                let left = wait.saturating_sub(began.elapsed());
+                if left.is_zero() {
+                    return Err(io::Error::new(
+                        ErrorKind::WouldBlock,
+                        "the folder is in use",
+                    ));
+                }
+                thread::sleep(LOCK_POLL.min(left));
+            }
+        }
     }
 }
 
@@ -134,5 +186,58 @@ impl Disk for Folder {
 
     fn remove(&mut self, name: &str) -> io::Result<()> {
         fs::remove_file(self.path.join(name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_lock_errors_proceed_without_a_lock() {
+        let mut errors = vec![
+            io::Error::new(ErrorKind::Unsupported, "unsupported"),
+            io::Error::new(ErrorKind::InvalidInput, "einval"),
+        ];
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        errors.push(io::Error::from_raw_os_error(37)); // ENOLCK
+        #[cfg(target_os = "macos")]
+        errors.push(io::Error::from_raw_os_error(77)); // ENOLCK
+
+        for error in errors {
+            let mut once = Some(error);
+            let result = try_lock_for(Duration::from_millis(50), || {
+                Err(TryLockError::Error(once.take().unwrap()))
+            });
+            assert!(!result.unwrap());
+        }
+
+        let denied = try_lock_for(Duration::from_millis(50), || {
+            Err(TryLockError::Error(io::Error::new(
+                ErrorKind::PermissionDenied,
+                "denied",
+            )))
+        });
+        assert_eq!(denied.unwrap_err().kind(), ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn waiting_lock_retries_until_released_or_times_out() {
+        let mut tries = 0;
+        let locked = try_lock_for(Duration::from_millis(200), || {
+            tries += 1;
+            if tries < 3 {
+                Err(TryLockError::WouldBlock)
+            } else {
+                Ok(())
+            }
+        });
+        assert!(locked.unwrap());
+        assert_eq!(tries, 3);
+
+        let began = Instant::now();
+        let busy = try_lock_for(Duration::from_millis(60), || Err(TryLockError::WouldBlock));
+        assert_eq!(busy.unwrap_err().kind(), ErrorKind::WouldBlock);
+        assert!(began.elapsed() >= Duration::from_millis(50));
     }
 }

@@ -5,6 +5,7 @@ use crate::engine::lock;
 use crate::values::{Say, Wants};
 use drip_engine::release::{Download, Error, List, Next, Release, Releases, Verify, sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -15,6 +16,8 @@ const WELL: Duration = Duration::from_secs(10);
 /// After an error of the disk it's tried again so much later, and after a look at what the download is doing.
 const AGAIN: Duration = Duration::from_secs(1);
 const BUSY: Duration = Duration::from_millis(100);
+/// How long an engine waits on its own thread for an ending process to release the folder lock.
+pub(crate) const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 /// What `drip release` put into the app, and where the ones from the network are kept.
 pub struct Inside {
@@ -81,6 +84,15 @@ impl Running {
         screen: bool,
         say: &mut dyn FnMut(&Say),
     ) -> Result<(Option<Self>, Vec<u8>), String> {
+        Self::start_with_wait(inside, screen, LOCK_WAIT, say)
+    }
+
+    fn start_with_wait(
+        inside: Inside,
+        screen: bool,
+        wait: Duration,
+        say: &mut dyn FnMut(&Say),
+    ) -> Result<(Option<Self>, Vec<u8>), String> {
         let list = List::decode(&inside.list);
         let list = list.map_err(|why| format!("the list in the app: {why}"))?;
         // If the two don't belong together, nothing that the list promises is sure.
@@ -92,14 +104,20 @@ impl Running {
         let mut held = lock(&updates);
         // A download that is on its way is over. The next look goes on where it was.
         *held = None;
-        let start = if screen {
-            Releases::start
-        } else {
-            Releases::start_unseen
-        };
-        let started = start(&inside.folder, list, inside.second, inside.verify);
+        let started = Releases::start_for(
+            &inside.folder,
+            list,
+            inside.second,
+            inside.verify,
+            screen,
+            wait,
+        );
         let (releases, release) = match started {
             Ok(started) => started,
+            Err(Error::Disk(ErrorKind::WouldBlock)) => {
+                // Never fall back to the older module inside the app while another process holds the releases folder.
+                return Err("the releases folder is in use by another process".into());
+            }
             Err(why) => {
                 say(&Say::Trouble(&format!("the releases: {why}")));
                 return Ok((None, inside.module));
@@ -897,5 +915,71 @@ mod tests {
         app.1 = module_with(ADDS, "");
         let (ended, _) = place.runs(&app, true, |_, _| {});
         assert!(ended.unwrap_err().contains("isn't the one of its list"));
+    }
+
+    #[test]
+    fn a_busy_releases_lock_never_falls_back_to_old_code() {
+        let place = Place::new("busy-lock");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        place.shows(&app, "two 10");
+
+        // Drop the in-process holder so the OS lock is held only by another handle, as by another process.
+        *lock(&find(&place.releases())) = None;
+        let _held = drip_engine::saved::Folder::locked(&place.releases()).unwrap();
+        let mut troubles = vec![];
+        let started = Running::start_with_wait(
+            place.inside(&app),
+            true,
+            Duration::from_millis(80),
+            &mut |say| {
+                if let Say::Trouble(why) = say {
+                    troubles.push(why.to_string());
+                }
+            },
+        );
+        let err = started.err().expect("busy lock must not return old module");
+        assert!(err.contains("in use"), "{err}");
+        assert!(troubles.is_empty(), "{troubles:?}");
+    }
+
+    #[test]
+    fn engine_waits_for_a_briefly_held_lock_on_releases_and_saved() {
+        let place = Place::new("wait-lock");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        place.shows(&app, "two 10");
+
+        *lock(&find(&place.releases())) = None;
+        let rel_lock = drip_engine::saved::Folder::locked(&place.releases()).unwrap();
+        let saved_lock = drip_engine::saved::Folder::locked(&place.0.join("saved")).unwrap();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(rel_lock);
+            drop(saved_lock);
+        });
+        // `place.shows` runs `engine::run` -> `Running::start` and `Saved::open_for`, waiting up to 2s.
+        place.shows(&app, "two 20");
+        releaser.join().unwrap();
+    }
+
+    #[test]
+    fn fast_restarts_and_unseen_then_seen_never_hit_the_lock() {
+        let place = Place::new("fast-restarts");
+        let app = release(1, &works("one", ""));
+        // Rapid start/close/start in one process.
+        for n in 0..8 {
+            place.shows(&app, &format!("one {n}"));
+            let first = vec![Came::News(job_news(n + 1, "main.Count", 60_000))];
+            let (ended, test) = place.starts(&app, true, first, |_, _| {});
+            assert_eq!((ended, test.troubles), (Ok(()), vec![]));
+        }
+        // `start_unseen` (background job) immediately followed by `start` (user opens the app).
+        let first = vec![Came::News(job_news(99, "main.Count", 60_000))];
+        let (ended, test) = place.starts(&app, true, first, |_, _| {});
+        assert_eq!((ended, test.troubles), (Ok(()), vec![]));
+        place.shows(&app, "one 9");
     }
 }
