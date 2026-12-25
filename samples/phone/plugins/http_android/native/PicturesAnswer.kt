@@ -18,9 +18,11 @@ private const val ROOM = 64_000_000L
  */
 class PicturesAnswer(app: App) : Pictures {
     private val folder = File(app.context.cacheDir, "pictures")
+    private val lock = Any()
+    private val writing = HashSet<File>()
 
-    /** Once for each start of the app, before the first picture. */
-    private val tidied by lazy { makeRoom() }
+    /** Cleans leftovers from earlier runs before the first picture. */
+    private val tidied by lazy { makeRoom(cleanHalf = true) }
 
     override fun load(call: Tries<Image>, url: String) = call.work {
         tidied
@@ -28,32 +30,68 @@ class PicturesAnswer(app: App) : Pictures {
         val old = folder.listFiles { file -> file.name.startsWith(name) }?.maxByOrNull { it.lastModified() }
         val now = System.currentTimeMillis()
         if (old != null && now - old.lastModified() in 0 until DAY) return@work call.done(Image(old))
-        val answered = try {
-            ask(call, url, null, MOST)
-        } catch (error: Broken) {
-            // Yesterday's picture is better than none.
-            return@work if (old != null) call.done(Image(old)) else call.fail(error.why)
-        }
-        if (answered.status != 200) return@work call.fail(Error.Failed("There is no picture here (${answered.status})"))
-        if (old != null && old.readBytes().contentEquals(answered.body)) {
-            old.setLastModified(now)
-            return@work call.done(Image(old))
-        }
         folder.mkdirs()
         // It gets its name when all of it is there, because the app can end at any time.
-        val half = File.createTempFile("half", null, folder)
-        half.writeBytes(answered.body)
-        val new = File(folder, "$name-$now")
-        if (!half.renameTo(new)) return@work call.fail(Error.Full)
-        call.done(Image(new))
+        val half = synchronized(lock) {
+            File.createTempFile("half", null, folder).also { writing += it }
+        }
+        var kept = false
+        try {
+            val status = try {
+                askInto(call, url, MOST, half)
+            } catch (error: Broken) {
+                // Yesterday's picture is better than none.
+                return@work if (old != null) call.done(Image(old)) else call.fail(error.why)
+            }
+            if (status != 200) return@work call.fail(Error.Failed("There is no picture here ($status)"))
+            if (old != null && sameBytes(old, half)) {
+                old.setLastModified(now)
+                return@work call.done(Image(old))
+            }
+            var new = File(folder, "$name-$now")
+            if (new == old) new = File(folder, "$name-${now + 1}")
+            if (!half.renameTo(new)) return@work call.fail(Error.Full)
+            kept = true
+            makeRoom(keep = new)
+            call.done(Image(new))
+        } finally {
+            synchronized(lock) { writing -= half }
+            if (!kept) half.delete()
+        }
+    }
+
+    private fun sameBytes(a: File, b: File): Boolean {
+        if (a.length() != b.length()) return false
+        val one = ByteArray(16_384)
+        val two = ByteArray(16_384)
+        a.inputStream().use { first ->
+            b.inputStream().use { second ->
+                while (true) {
+                    val count = first.read(one)
+                    if (count < 0) return second.read() < 0
+                    var at = 0
+                    while (at < count) {
+                        val got = second.read(two, at, count - at)
+                        if (got < 0) return false
+                        at += got
+                    }
+                    for (i in 0 until count) if (one[i] != two[i]) return false
+                }
+            }
+        }
     }
 
     /** Those asked for longest ago go first. */
-    private fun makeRoom() {
-        var room = ROOM
+    private fun makeRoom(keep: File? = null, cleanHalf: Boolean = false) = synchronized(lock) {
+        var room = ROOM - (keep?.length() ?: 0L)
         for (file in folder.listFiles().orEmpty().sortedByDescending { it.lastModified() }) {
+            if (file == keep || file in writing) continue
+            if (file.name.startsWith("half")) {
+                if (cleanHalf) file.delete()
+                continue
+            }
             room -= file.length()
-            if (room < 0 || file.name.startsWith("half")) file.delete()
+            if (room < 0) file.delete()
         }
     }
 }

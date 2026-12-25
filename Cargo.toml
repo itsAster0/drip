@@ -20,4 +20,5 @@ opt-level = 1
 [profile.release]
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# `drip-android` and `drip-plugin` catch panics at the native border with `catch_unwind`.
+panic = "unwind"

@@ -98,7 +98,10 @@ def is : Read Is := do
 
 def of : Read Of := do
   match ← u8 with
-  | 0 => return .scope (← u32)
+  | 0 =>
+    let kind ← u32
+    if kind > 65535 then failure
+    return .scope kind
   | 1 => return .state (← u32)
   | _ => failure
 

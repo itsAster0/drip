@@ -114,12 +114,24 @@ class App(val context: Context) {
                 return
             }
         }
-        run()
+        guard("a plugin that closes something", run)
     }
 
     internal fun cancelled(call: Long) {
         val waiting = synchronized(calls) { calls.remove(call) } ?: return
         for (run in waiting.onCancel) guard("a plugin that closes something", run)
+    }
+
+    /** Cleans up an unanswered call after a crash, running registered cancel hooks before sending any failure answer. */
+    internal fun crashed(call: Long, results: List<Any?>? = null) {
+        val waiting = synchronized(calls) {
+            val it = calls[call] ?: return
+            if (it.answered) return
+            it.answered = true
+            calls.remove(call)
+        } ?: return
+        for (run in waiting.onCancel) guard("a plugin that closes something", run)
+        if (results != null) outlet.answer(call, results)
     }
 
     /** The engine is over, so everything that is still open is closed. */
@@ -165,7 +177,7 @@ open class Call<T> internal constructor(
     fun main(run: () -> Unit) = app.main { guard(run) }
 
     internal open fun guard(run: () -> Unit) {
-        app.guard("the plugin for `$effect`", run)
+        if (!app.guard("the plugin for `$effect`", run)) app.crashed(number)
     }
 
     internal companion object {
@@ -188,6 +200,12 @@ class Tries<T> internal constructor(number: Long, app: App, effect: String, open
 
     fun fail(why: Error) = results(true, why) { if (packed) it.add(null) else kind.zeros(it) }
 
+    private fun failure(why: Error): List<Any?> = Slots().apply {
+        add(true)
+        Kinds.error.write(why, this)
+        if (packed) add(null) else kind.zeros(this)
+    }.toList()
+
     private fun results(failed: Boolean, why: Error?, fill: (Slots) -> Unit) {
         val all = Slots().apply { add(failed) }
         if (why == null) Kinds.error.zeros(all) else Kinds.error.write(why, all)
@@ -196,7 +214,7 @@ class Tries<T> internal constructor(number: Long, app: App, effect: String, open
     }
 
     override fun guard(run: () -> Unit) {
-        if (!app.guard("the plugin for `$effect`", run)) fail(Error.Failed("Something went wrong"))
+        if (!app.guard("the plugin for `$effect`", run)) app.crashed(number, failure(Error.Failed("Something went wrong")))
     }
 }
 

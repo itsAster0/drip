@@ -3,6 +3,9 @@
 
 mod kinds;
 
+#[cfg(not(panic = "unwind"))]
+compile_error!("drip-plugin needs panic = \"unwind\" so catch_unwind can catch plugin panics");
+
 pub use drip_code::border::Value;
 pub use kinds::{Image, Kind, Map, Shared, Slots, wrong, zeros};
 use std::collections::BTreeMap;
@@ -115,6 +118,7 @@ impl App {
         };
         if catch_unwind(AssertUnwindSafe(|| run(call))).is_err() {
             self.trouble(format!("the plugin for `{effect}` panicked"));
+            self.crashed(number, None);
         }
     }
 
@@ -131,7 +135,7 @@ impl App {
             let run = AssertUnwindSafe(|| run(Tries(call)));
             if catch_unwind(run).is_err() {
                 app.trouble(format!("the plugin for `{effect}` panicked"));
-                app.answer(number, false, failure::<T>(Error::Failed(STOPPED.into())));
+                app.crashed(number, Some(failure::<T>(Error::Failed(STOPPED.into()))));
             }
         });
     }
@@ -149,9 +153,7 @@ impl App {
             return false;
         };
         for run in waiting.on_cancel {
-            if catch_unwind(AssertUnwindSafe(run)).is_err() {
-                self.trouble("a plugin panicked while it closed something");
-            }
+            self.close_one(run);
         }
         true
     }
@@ -161,6 +163,32 @@ impl App {
         let open: Vec<u64> = lock(&self.calls).keys().copied().collect();
         for call in open {
             self.cancelled(call);
+        }
+    }
+
+    fn close_one(&self, run: impl FnOnce()) {
+        if catch_unwind(AssertUnwindSafe(run)).is_err() {
+            self.trouble("a plugin panicked while it closed something");
+        }
+    }
+
+    /// Cleans up an unanswered call after a panic, running registered cancel hooks before sending any failure answer.
+    fn crashed(&self, call: u64, results: Option<Vec<Value>>) {
+        let waiting = {
+            let mut calls = lock(&self.calls);
+            match calls.get(&call) {
+                Some(it) if !it.answered => calls.remove(&call),
+                _ => None,
+            }
+        };
+        let Some(waiting) = waiting else {
+            return;
+        };
+        for run in waiting.on_cancel {
+            self.close_one(run);
+        }
+        if let Some(results) = results {
+            (self.tell)(Told::Answer { call, results });
         }
     }
 
@@ -210,7 +238,7 @@ impl<T> Call<T> {
             waiting.on_cancel.push(Box::new(run));
             return;
         }
-        run();
+        self.app.close_one(run);
     }
 }
 
@@ -326,6 +354,68 @@ mod tests {
             panic!("{all:?}");
         };
         assert_eq!(results[..2], [Value::Bool(true), Value::Int(4)]);
+    }
+
+    #[test]
+    fn a_panic_runs_on_cancel_and_immediate_on_cancel_is_guarded() {
+        let (said, hears) = channel();
+        let app = App::new(move |told| said.send(told).unwrap());
+        let (closed, closes) = channel();
+        // `tries` panicking before answering must still run its `on_cancel` cleanup.
+        let c1 = closed.clone();
+        app.tries::<String>(1, "a.A.b", false, |call| {
+            call.on_cancel(move || c1.send("tries").unwrap());
+            panic!("boom 1");
+        });
+        assert_eq!(closes.try_iter().collect::<Vec<_>>(), ["tries"]);
+        assert!(!app.cancelled(1));
+        let all: Vec<Told> = hears.try_iter().collect();
+        assert!(
+            all.iter()
+                .any(|t| matches!(t, Told::Answer { call: 1, .. }))
+        );
+
+        // `starts` panicking before answering must also run its `on_cancel` cleanup.
+        let c2 = closed.clone();
+        app.starts::<String>(2, "a.A.c", false, |call| {
+            call.on_cancel(move || c2.send("starts").unwrap());
+            panic!("boom 2");
+        });
+        assert_eq!(closes.try_iter().collect::<Vec<_>>(), ["starts"]);
+        assert!(!app.cancelled(2));
+
+        // A panic inside `on_cancel` during crash cleanup must still send the failure answer.
+        app.tries::<String>(3, "a.A.d", false, |call| {
+            call.on_cancel(|| panic!("cleanup secret 5678"));
+            panic!("boom 3");
+        });
+        let all: Vec<Told> = hears.try_iter().collect();
+        assert!(
+            all.iter()
+                .any(|t| matches!(t, Told::Answer { call: 3, .. }))
+        );
+        assert!(!format!("{all:?}").contains("5678"));
+
+        // Immediate `on_cancel` on an already-cancelled call must catch panics.
+        let mut kept = None;
+        app.starts::<i64>(4, "a.A.e", false, |call| kept = Some(call));
+        assert!(app.cancelled(4));
+        let call = kept.unwrap();
+        call.on_cancel(|| panic!("late secret 9999"));
+        let all: Vec<Told> = hears.try_iter().collect();
+        assert!(all.iter().any(|t| matches!(t, Told::Trouble(_))));
+        assert!(!format!("{all:?}").contains("9999"));
+
+        // An open handle already answered before a panic stays open until the engine cancels it.
+        let c5 = closed.clone();
+        app.tries::<()>(5, "a.A.open", true, |call| {
+            call.on_cancel(move || c5.send("later").unwrap());
+            call.done(());
+            panic!("after done");
+        });
+        assert!(closes.try_recv().is_err());
+        assert!(app.cancelled(5));
+        assert_eq!(closes.try_iter().collect::<Vec<_>>(), ["later"]);
     }
 
     #[test]

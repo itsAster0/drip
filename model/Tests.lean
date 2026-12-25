@@ -736,6 +736,7 @@ def asking : List (String × ByteArray) := [
   ("refused", named #[(.state 2, "a")]),
   ("refused", named #[(.scope 0, "a")]),
   ("refused", named #[(.scope 2, "a")]),
+  ("refused", named #[(.scope 65536, "a")]),
   -- A value of another type under the old name
   ("asks", turned),
   ("refused", turned (of := .scope 1)),
