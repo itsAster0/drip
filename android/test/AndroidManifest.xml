@@ -1,4 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="drip.test">
-  <application />
+  <application>
+    <service android:name="drip.test.Keyboard" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
+      <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
+      <meta-data android:name="android.view.im" android:resource="@xml/keyboard" />
+    </service>
+  </application>
   <instrumentation android:name="drip.test.Runner" android:targetPackage="drip.demo" />
 </manifest>

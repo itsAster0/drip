@@ -25,9 +25,9 @@ compile() { # name, class path, sources
     -Xno-receiver-assertions -cp "$path:$stdlib" -d "out/$name.jar" "$@"
 }
 
-pack() { # name, manifest, folder with the dex, assets, folder with lib
+pack() { # name, manifest, folder with the dex, assets, folder with lib, resources
   "$tools/aapt2" link -o "out/$1.base" --manifest "$2" -I "$android/android.jar" --min-sdk-version $min \
-    --target-sdk-version 36 ${4:+-A "$4"}
+    --target-sdk-version 36 ${4:+-A "$4"} ${6:+"$6"}
   (cd "$3" && zip -q -X "$OLDPWD/out/$1.base" classes*.dex)
   # Android reads the library straight from the file, so it isn't compressed and starts on a page of 16 kB.
   if [ "${5:-}" ]; then (cd "$5" && zip -q -X -0 -r "$OLDPWD/out/$1.base" lib); fi
@@ -156,6 +156,7 @@ else
   "$drip" build out/edits/demo.drip out/test-assets/again
   # Damaged blocks, and what the renderer for tests in Rust says about each.
   VERDICTS="$PWD/out/test-assets/verdicts" cargo test --quiet -p drip-engine --lib -- --ignored write_verdicts > /dev/null
-  pack test android/test/AndroidManifest.xml out/test-dex out/test-assets
+  "$tools/aapt2" compile --dir android/test/res -o out/test-res.zip
+  pack test android/test/AndroidManifest.xml out/test-dex out/test-assets "" out/test-res.zip
   ls -l out/demo.apk out/test.apk
 fi

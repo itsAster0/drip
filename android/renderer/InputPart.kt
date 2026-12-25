@@ -3,6 +3,7 @@ package drip.renderer
 import android.annotation.SuppressLint
 import android.graphics.Rect
 import android.os.Build
+import android.os.SystemClock
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
@@ -14,6 +15,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 
@@ -28,6 +30,7 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     /** A password that the user has typed, and not one that only was there. */
     val signsIn get() = form?.purpose in 2..3 && run > 0
     private var run = 0
+    private var typed = 0L
     private var byEngine = false
     private val natural = TextPaint()
 
@@ -138,9 +141,14 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         while (same < minOf(value.length, text.length) - start && value[value.length - 1 - same] == text[text.length - 1 - same]) {
             same++
         }
+        val composed = BaseInputConnection.getComposingSpanStart(text) >= 0
         byEngine = true
         text.replace(start, text.length - same, value, start, value.length - same)
         byEngine = false
+        // The word that was being composed is gone. Some keyboards, such as Samsung's, would write all of it again with the
+        // next letter, unless they begin anew. That cuts off a letter on its way, so it isn't done while somebody types.
+        val gone = composed && BaseInputConnection.getComposingSpanStart(text) < 0
+        if (gone && SystemClock.uptimeMillis() - typed > PAUSE) screen.restartInput(this)
     }
 
     override fun recolour() {
@@ -166,6 +174,7 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     override fun afterTextChanged(text: Editable) {
         if (byEngine) return
         run++
+        typed = SystemClock.uptimeMillis()
         node?.let { screen.events.typed(it, run, text) }
     }
 
@@ -206,6 +215,9 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     }
 
     private companion object {
+        /** Longer than from one letter to the next, and shorter than the way from the last letter to a button, in ms. */
+        const val PAUSE = 200
+
         /** The names that Android's password managers know, by what a field is for. */
         val HINTS = arrayOf(null, AUTOFILL_HINT_USERNAME, AUTOFILL_HINT_PASSWORD, "newPassword", "smsOTPCode")
     }

@@ -13,6 +13,7 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import android.view.animation.AnimationUtils
 import android.widget.EdgeEffect
 import android.widget.OverScroller
 import kotlin.math.abs
@@ -165,8 +166,25 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) {
         super.onScrollChanged(x, y, oldX, oldY)
+        hurry(abs(x - oldX + y - oldY))
         if (heard && this !in screen.scrolled) screen.scrolled += this
         for (i in followers.indices) followers[i].moved()
+    }
+
+    private var scrolledAt = 0L
+
+    /**
+     * Tells Android how fast the page goes, as its own `ScrollView` does. Then a phone with more than 60 Hz uses them for a
+     * fast page, and fewer when it gets slow. It counts for one frame, so a page at rest asks for nothing. What moves in
+     * another way needs nothing: Android sees it, and gives a finger the most by itself.
+     */
+    private fun hurry(way: Int) {
+        if (Build.VERSION.SDK_INT < 35) return
+        val now = AnimationUtils.currentAnimationTimeMillis()
+        val time = now - scrolledAt
+        scrolledAt = now
+        // It began just now, or this is the second change for the same frame.
+        if (time in 1..100) frameContentVelocity = way * 1000f / time
     }
 
     /** Called before a frame is drawn, so at most once for each, and before a tap in it. */

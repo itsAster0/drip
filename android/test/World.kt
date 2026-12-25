@@ -5,6 +5,8 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -338,8 +340,55 @@ class World(val runner: Runner, private val app: String?) {
         )
     }
 
-    fun type(text: String) = runner.sendStringSync(text)
+    /**
+     * Types as fast as nobody does. The keys go to the window behind the keyboard, as the letters of a finger come out of
+     * it. Android's own way asks the keyboard about each key, and one that has only just come up can take the first and
+     * hand it back after the second: then "the" is "hte", in any `EditText`.
+     */
+    fun type(text: String) {
+        for (event in KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())) {
+            main { activity.window.decorView.dispatchKeyEvent(KeyEvent.changeTimeRepeat(event, SystemClock.uptimeMillis(), 0)) }
+            if (event.action == KeyEvent.ACTION_UP) SystemClock.sleep(16)
+        }
+    }
+
+    /** Types on a real keyboard. The phone then knows that nobody uses a finger. */
+    fun keys(text: String) = runner.sendStringSync(text)
+
+    /** A key of the phone or of a real keyboard. */
     fun key(code: Int) = runner.sendKeyDownUpSync(code)
+
+    /** What a command of `adb shell` says. */
+    fun shell(command: String): String =
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(runner.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString().trim() }
+
+    /** Types with the [Keyboard] that composes, and gives the phone its own back at the end. */
+    fun composing(work: () -> Unit) {
+        val own = shell("settings get secure default_input_method")
+        shell("ime enable drip.test/.Keyboard")
+        shell("ime set drip.test/.Keyboard")
+        try {
+            // Android needs a moment to start it, and drops what is said to it before.
+            val first = main { android.widget.EditText(activity).also { activity.addContentView(it, ViewGroup.LayoutParams(100, 100)) } }
+            main { first.requestFocus() }
+            for (i in 1..200) if (main { first.length() } == 0) {
+                press(first, "word", "a")
+                SystemClock.sleep(50)
+            }
+            check(main { first.length() } > 0) { "the keyboard that composes doesn't come" }
+            main { (first.parent as ViewGroup).removeView(first) }
+            work()
+        } finally {
+            shell("ime set $own")
+            shell("ime disable drip.test/.Keyboard")
+        }
+    }
+
+    /** Tells the [Keyboard] to do something in [field]: `letter`, `word`, `type`, `finish`, `delete` or `Listen`. */
+    fun press(field: View, what: String, text: String = "") = main {
+        activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            .sendAppPrivateCommand(field, what, android.os.Bundle().apply { putString("text", text) })
+    }
 
     // What is seen and spoken
 

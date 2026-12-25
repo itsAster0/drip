@@ -108,7 +108,7 @@ private fun World.box(text: String): View {
     return step
 }
 
-private fun World.turning() = renderer.view.parts().first { it is BoxPart && it.rotation != 0f }
+private fun World.turning() = renderer.view.parts().firstOrNull { it is BoxPart && it.rotation != 0f }
 private fun World.unit() = renderer.view.resources.displayMetrics.density
 
 /** Whatever a tap does something to has a name. */
@@ -134,6 +134,8 @@ private fun World.pages(name: String) {
     val lines = said("$name-1")
     // A row is one thing, with its name and its value.
     check(lines.any { "\"Programme, B.Tech\"" in it } && lines.any { "\"Courses, 39\" clickable" in it }) { lines.joinToString("\n") }
+    // The sign at the end of a row is only for the eye.
+    check(lines.none { "›" in it }) { lines.joinToString("\n") }
     named(lines)
     whole()
     press("Courses")
@@ -446,7 +448,10 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         // The one with the new number, whatever moved.
         same(1, blocks.get(), "blocks")
         // This one never ends.
-        val bell = main { turning() }
+        // It swings through the middle, where nothing is turned.
+        var turned: View? = null
+        until("a bell that isn't upright") { turning().also { turned = it } != null }
+        val bell = turned!!
         val before = main { bell.rotation }
         until("another angle") { bell.rotation != before }
     },

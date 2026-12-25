@@ -179,6 +179,20 @@ finger can't pull it past the first or the last one.
 
 A box with places says in `drag` where it is, and one without says how far the finger went. Only the first can begin somewhere else than at 0.
 
+## How many frames in a second
+
+From Android 15 on each view says how many frames it needs, and most get about 60. Drip only says what Android can't see by itself.
+
+| What moves | Who asks | For how long |
+|---|---|---|
+| A list or a page, by a finger, a fling or the script | A scroll box tells Android its speed, as Android's own `ScrollView` does. Fast gets 120 Hz, slower 80 and very slow 60 | One frame, so a page at rest asks for nothing |
+| A part that goes to another place | Android sees it and gives more | While it moves |
+| Anything under a finger | Android, for each touch | Until a moment after it |
+| What only fades, grows, turns or changes its colour | Nobody, so it's about 60 Hz | A turning sign can go on for minutes, and would cost battery for nothing |
+
+Before Android 15 the phone decides alone, and a [tablet with 90 Hz](speed.md#real-devices) used them all. An app could only ask for its whole window
+there, and Android can drop a frame at each change, so Drip doesn't.
+
 ## The back gesture
 
 From Android 14 on the page follows the finger that comes in from the edge, and the one below can be seen.
@@ -269,6 +283,9 @@ closes.
 - Hidden text is never kept by the renderer, never read out and never in a log. The keyboard learns nothing from it, nor from one with bit 2.
 - **Hiding is a bit and not a kind**, so a button that shows the password loses neither a letter nor the cursor, and a PIN has the keyboard with numbers.
 - "Next" goes to the next field without asking the engine. All others send `submit`.
+- **A word that is being composed** stays so when the engine changes it, and the keyboard goes on with it. When the engine takes it away, the keyboard
+  is told to begin anew, or some would bring all of it back with the next letter. That can cut off a letter on its way, so within 200 ms of the last one
+  it isn't told.
 - When a field for a password that someone has typed in leaves the screen, the renderer tells the phone that signing in is over. A password manager can
   offer to keep it then.
 
