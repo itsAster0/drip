@@ -641,6 +641,19 @@ fn once(
                     ("Phone.language" | "Phone.zone", _) => {
                         live.answer(&mut said, call, vec![Value::List(vec![])]);
                     }
+                    ("Updates.check", _) => {
+                        live.answer(
+                            &mut said,
+                            call,
+                            vec![
+                                Value::Int(0),
+                                Value::Num(0.0),
+                                Value::Int(0),
+                                Value::Text(String::new()),
+                                Value::Nil,
+                            ],
+                        );
+                    }
                     (name, [Value::Int(time), inputs @ ..]) if name.starts_with(ANSWERED) => {
                         timers.after(call, *time, *now);
                         answers.insert(call, seen.asked.len());

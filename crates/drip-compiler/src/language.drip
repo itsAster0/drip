@@ -1189,6 +1189,38 @@ pub effect Replay {
   /// The same for the start before this one, which may have ended with a crash.
   before() -> text?
 }
+/// How much an update matters, as `drip release --weight` set it. No weight restarts the app by itself.
+pub enum UpdateWeight { Usual, Important, Urgent }
+/// What became of looking for an update, or what is happening now.
+pub enum Update {
+  Nothing
+  Loading(done: num)
+  Ready(weight: UpdateWeight, note: text)
+  Failed(why: Error)
+}
+/// How the app looks for updates. A script can only make looks earlier or more often than the defaults, never slower or off.
+pub type UpdateSetup {
+  /// How long the first look waits after the app opens (default 3s, at most 3s).
+  after: duration = 3s
+  /// How often to look when the user comes back (default 30m, between 1m and 30m).
+  every: duration = 30m
+  /// Whether a ready update starts the next time the user leaves and returns to the app (default false).
+  on_leave: bool = false
+}
+/// Updates over the air. Native code looks by itself, and the app draws what it wants from `Updates.state`.
+pub effect Updates {
+  /// Looks for an update now, or joins a look that runs, and gives what came of it.
+  check() -> Update
+  /// Starts the ready update now. `saved` stays, `state` begins anew. Does nothing when no update is ready.
+  restart()
+  /// Sets how early and how often native code looks, and whether a ready one starts when the user leaves. Only the first call counts.
+  setup(how: UpdateSetup)
+  /// Fires whenever the update state changes: loading with progress, ready, nothing new, or failed.
+  on changed: Update
+}
+/// The latest update state that came from native code or `Updates.check`.
+state updates_state: Update = .Nothing
+on Updates.changed { next => updates_state = next }
 
 // Tests.
 

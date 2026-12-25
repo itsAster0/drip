@@ -46,7 +46,7 @@ pub use memo::{read_once, rest};
 pub use outline::{Outline, outline};
 pub use rename::{Renamed, Renames};
 pub use show::{Half, Looked, Why, duration, quoted};
-pub use texts::{IN_TEXTS, Missing, Texts, missing, translate, untranslated};
+pub use texts::{IN_TEXTS, Missing, ORIGINAL, Texts, missing, translate, untranslated};
 pub use uses::{ignored, warnings};
 
 /// The effect by which a function that was built to run tells what it gave.
