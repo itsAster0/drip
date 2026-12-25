@@ -1,0 +1,513 @@
+//! `canvas` from the source to the shapes sent to the renderer: line charts, rings of progress, signatures, themes, right to left, and limits.
+
+use drip_code::Bug;
+use drip_code::border::{APP, Interpreter};
+use drip_compiler::{Source, build_to_run, check};
+use drip_engine::layout::{Color, Content, Form, Role, Shape, Step};
+use drip_engine::live::{End, Live, Out, Outside};
+use drip_engine::window::{Letters, Window};
+use drip_vm::{Limits, Vm};
+
+const LIMITS: Limits = Limits {
+    steps: 10_000_000,
+    depth: 1000,
+    copies: 10_000_000,
+    bytes: 1 << 26,
+    event: 1 << 20,
+};
+
+#[derive(Default)]
+struct Said(Vec<Out>);
+
+impl Outside for Said {
+    fn say(&mut self, out: Out) {
+        self.0.push(out);
+    }
+}
+
+struct Phone {
+    live: Live<Vm>,
+    window: Window,
+    said: Said,
+    stops: Vec<String>,
+}
+
+fn window(width: i32, unit: f32, dark: bool, right_to_left: bool) -> Vec<u8> {
+    let mut out = vec![9u8];
+    for n in [width, 800] {
+        out.extend(n.to_le_bytes());
+    }
+    out.extend(unit.to_le_bytes());
+    out.extend(1.0f32.to_le_bytes());
+    for n in [0i32; 5] {
+        out.extend(n.to_le_bytes());
+    }
+    out.push(u8::from(dark));
+    out.push(1); // less_motion
+    out.push(u8::from(right_to_left));
+    out
+}
+
+fn checked(text: &str) -> Result<drip_compiler::typed::App, String> {
+    let sources = [Source {
+        name: "main",
+        text,
+        plugin: false,
+    }];
+    let checked = check(&sources);
+    let files = [("main", text)];
+    let shown: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
+    if shown.is_empty() {
+        Ok(checked.app.unwrap())
+    } else {
+        Err(shown)
+    }
+}
+
+impl Phone {
+    fn new(text: &str) -> Phone {
+        Phone::with(text, &window(400, 1.0, false, false))
+    }
+
+    fn with(text: &str, win: &[u8]) -> Phone {
+        let app = checked(text).unwrap_or_else(|errors| panic!("{errors}\n{text}"));
+        let main = app.decls.iter().position(|decl| decl.name == "main");
+        let built = build_to_run(&app, &[main.unwrap()]);
+        let built = built.unwrap_or_else(|errors| panic!("{errors:?}"));
+        if let Err(errors) = &built.runs[0].func {
+            panic!("{errors:?}");
+        }
+        let stops = (0..).map_while(|at| built.stop(at)).map(str::to_owned);
+        let mut said = Said::default();
+        let mut live = Live::new(Vm::empty(LIMITS), built.module.clone(), None, &mut said);
+        live.tick(&mut said, 1_000);
+        live.deliver(&mut said, win).unwrap();
+        let start = live.vm.name(&built.runs[0].start);
+        live.event(&mut said, APP, start, vec![]);
+        let call = said.0.iter().find_map(|out| match out {
+            Out::Start { call, .. } => Some(*call),
+            _ => None,
+        });
+        live.answer(&mut said, call.unwrap(), vec![]);
+        let mut phone = Phone {
+            live,
+            window: Window::default(),
+            said,
+            stops: stops.collect(),
+        };
+        phone.draw();
+        phone
+    }
+
+    /// Gives how often a canvas was painted in this frame.
+    fn draw(&mut self) -> usize {
+        let before = self.live.views.painted;
+        let bytes = self.live.present(&mut self.said, &mut Letters).unwrap();
+        self.window.apply(&bytes).unwrap();
+        self.live.views.painted - before
+    }
+
+    fn press(&mut self, what: &str) -> usize {
+        let parent = |node| self.live.views.parent(node);
+        let tap = self.window.press(what, "", parent).expect(what);
+        self.live.deliver(&mut self.said, &tap).unwrap();
+        self.draw()
+    }
+
+    fn send(&mut self, bytes: &[u8]) -> usize {
+        self.live.deliver(&mut self.said, bytes).unwrap();
+        self.draw()
+    }
+
+    fn bugs(&mut self) -> Vec<String> {
+        let bug = |out: &Out| matches!(out, Out::Ended { end: End::Bug, .. });
+        let count = self.said.0.drain(..).filter(bug).count();
+        let last = self.live.vm.failure().map(|(_, it)| match it.bug {
+            Bug::Stop(number) => self.stops[number as usize].clone(),
+            bug => format!("{bug:?}"),
+        });
+        vec![last.unwrap_or_default(); count]
+    }
+
+    /// Every canvas node on the screen, with its shapes, size, and accessibility label.
+    fn canvases(&self) -> Vec<(Vec<Shape>, [i32; 4], Role, String)> {
+        let mut out = vec![];
+        for node in self.window.screen.nodes.values() {
+            if let Some(Content::Canvas(shapes)) = &node.content {
+                out.push((
+                    shapes.clone(),
+                    node.place,
+                    node.says.role,
+                    node.says.label.clone(),
+                ));
+            }
+        }
+        out
+    }
+
+    fn color(&self, color: Color) -> u32 {
+        match color {
+            Color::None => 0,
+            Color::Is(argb) => argb,
+            Color::Named(at) => self.window.screen.colors[at as usize],
+        }
+    }
+}
+
+#[test]
+fn ring_of_progress_box_line_and_screen_reader() {
+    let text = r#"
+state done = 0.25
+screen Home() {
+  canvas("Progress ring", width: 80, height: 80) { width, height =>
+    let r = min(width, height) / 2 - 4
+    return [
+      rect(2, 2, width - 4, height - 4, corners: 10, fill: .card, line: #112233, stroke: 2)
+      circle(width / 2, height / 2, r, line: .line, stroke: 6)
+      arc(width / 2, height / 2, r, from: -90, by: 360 * done, line: .accent, stroke: 6, round: true)
+      line(0, height, width, height, .ink, stroke: 1, round: true)
+    ]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::with(text, &window(400, 2.0, false, false));
+    assert_eq!(phone.bugs(), [""; 0]);
+    let all = phone.canvases();
+    assert_eq!(all.len(), 1);
+    let (shapes, place, role, label) = &all[0];
+    assert_eq!((place[2], place[3]), (160, 160));
+    assert_eq!((*role, label.as_str()), (Role::Image, "Progress ring"));
+    assert_eq!(shapes.len(), 4);
+
+    // Rounded box scaled by unit = 2.0
+    assert_eq!(
+        shapes[0].form,
+        Form::Rectangle([4.0, 4.0, 152.0, 152.0, 20.0])
+    );
+    assert!(matches!(shapes[0].fill, Color::Named(_)));
+    assert_eq!(shapes[0].line, Color::Is(0xff11_2233));
+    assert_eq!(shapes[0].width, 4.0);
+
+    // Circle scaled by unit = 2.0: center (40,40)->(80,80), r=36->72
+    assert_eq!(shapes[1].form, Form::Circle([80.0, 80.0, 72.0]));
+    assert_eq!(shapes[1].fill, Color::None);
+    assert!(matches!(shapes[1].line, Color::Named(_)));
+    assert_eq!(shapes[1].width, 12.0);
+
+    // Arc from -90 deg by 90 deg (top to right): Move + 2 curves of 45 deg
+    let Form::Path(steps) = &shapes[2].form else {
+        panic!("arc becomes a path");
+    };
+    assert_eq!(steps.len(), 3);
+    let Step::Move([sx, sy]) = steps[0] else {
+        panic!("starts with move");
+    };
+    assert!((sx - 80.0).abs() < 0.01 && (sy - 8.0).abs() < 0.01, "{sx},{sy}");
+    let Step::Curve([_, _, _, _, ex, ey]) = steps[2] else {
+        panic!("ends with curve");
+    };
+    assert!((ex - 152.0).abs() < 0.01 && (ey - 80.0).abs() < 0.01, "{ex},{ey}");
+    assert!(shapes[2].round);
+
+    // Line
+    assert_eq!(shapes[3].form, Form::Line([0.0, 160.0, 160.0, 160.0]));
+    assert!(shapes[3].round);
+}
+
+#[test]
+fn theme_and_dark_mode_redraw_without_running_script() {
+    let text = r#"
+theme Base {
+  colors { accent: #1F5AE0 }
+  dark { accent: #8FB0FF }
+}
+theme Warm from Base {
+  colors { accent: #D94E28 }
+  dark { accent: #FF9470 }
+}
+screen Home() {
+  button("Warm") { Theme.use(Warm) }
+  canvas(width: 100, height: 100) { w, h => [circle(w / 2, h / 2, 20, fill: .accent)] }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    let color_before = phone.color(phone.canvases()[0].0[0].fill);
+    assert_eq!(color_before, 0xff1f_5ae0);
+    // Switch theme: canvas function doesn't run again, only the color table changes.
+    assert_eq!(phone.press("Warm"), 0);
+    let color_warm = phone.color(phone.canvases()[0].0[0].fill);
+    assert_eq!(color_warm, 0xffd9_4e28);
+    // Switch to dark mode: still no canvas script run!
+    assert_eq!(phone.send(&window(400, 1.0, true, false)), 0);
+    let color_dark = phone.color(phone.canvases()[0].0[0].fill);
+    assert_eq!(color_dark, 0xffff_9470);
+    // Empty `about` leaves out screen reader label.
+    assert_eq!(phone.canvases()[0].2, Role::None);
+    assert_eq!(phone.canvases()[0].3, "");
+}
+
+#[test]
+fn right_to_left_mirrors_every_figure() {
+    let text = r#"
+screen Home() {
+  canvas(width: 100, height: 100) { w, h => [
+    line(10, 20, 30, 40, .ink)
+    rect(10, 20, 25, 30, corners: 4, fill: .card)
+    circle(20, 50, 10, fill: .accent)
+    arc(50, 50, 30, from: -90, by: 90, line: .accent, stroke: 4)
+    path([.Move(10, 10), .Curve(20, 10, 30, 20, 40, 30), .Close], line: .ink)
+  ] }
+}
+fn main() { go(Home()) }
+"#;
+    let phone = Phone::with(text, &window(400, 1.0, false, true));
+    let shapes = &phone.canvases()[0].0;
+    assert_eq!(shapes[0].form, Form::Line([90.0, 20.0, 70.0, 40.0]));
+    assert_eq!(shapes[1].form, Form::Rectangle([65.0, 20.0, 25.0, 30.0, 4.0]));
+    assert_eq!(shapes[2].form, Form::Circle([80.0, 50.0, 10.0]));
+    // Arc from top (-90) sweeping 90 deg mirrored goes to left (x=20, y=50)
+    let Form::Path(arc) = &shapes[3].form else {
+        panic!("arc is a path");
+    };
+    let Step::Curve([_, _, _, _, ex, ey]) = arc[2] else {
+        panic!("ends with curve");
+    };
+    assert!((ex - 20.0).abs() < 0.01 && (ey - 50.0).abs() < 0.01, "{ex},{ey}");
+    let Form::Path(p) = &shapes[4].form else {
+        panic!("path");
+    };
+    assert_eq!(
+        p[..],
+        [
+            Step::Move([90.0, 10.0]),
+            Step::Curve([80.0, 10.0, 70.0, 20.0, 60.0, 30.0]),
+            Step::Close,
+        ]
+    );
+}
+
+#[test]
+fn paints_again_only_when_what_it_reads_or_its_size_changes() {
+    let text = r#"
+type Point { x: num, y: num }
+state points = [Point { x: 10, y: 10 }, Point { x: 40, y: 30 }]
+state other = 0
+state tall = 100
+view Chart() {
+  canvas("Signature", width: .fill, height: tall) { w, h =>
+    var steps: [PathStep] = []
+    for p, i in points {
+      steps.push(if i == 0 { .Move(p.x, p.y) } else { .Line(p.x, p.y) })
+    }
+    return [path(steps, line: .ink, stroke: 2, round: true)]
+  }
+}
+screen Home() {
+  text("other {other}")
+  button("Other") { other += 1 }
+  button("Move") { points[1].x = 75 }
+  button("Taller") { tall = 150 }
+  Chart()
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    assert_eq!(phone.live.views.painted, 1);
+    let drawn = phone.live.views.drawn;
+    // Unrelated state changes: canvas does not paint again.
+    assert_eq!(phone.press("Other"), 0);
+    // Record field read inside canvas changes: canvas paints again without redrawing Chart!
+    let drawn_before = phone.live.views.drawn;
+    assert_eq!(phone.press("Move"), 1);
+    assert_eq!(phone.live.views.drawn, drawn_before);
+    let Form::Path(steps) = &phone.canvases()[0].0[0].form else {
+        panic!("path");
+    };
+    assert_eq!(steps[1], Step::Line([75.0, 30.0]));
+    // Height changes: canvas paints again with the new height.
+    assert_eq!(phone.press("Taller"), 1);
+    assert_eq!(phone.canvases()[0].1[3], 150);
+    assert!(drawn >= 1);
+}
+
+#[test]
+fn signature_under_a_finger_with_tap_at() {
+    let text = r#"
+type Point { x: num, y: num }
+state stroke: [Point] = []
+screen Sign() {
+  box(width: 200, height: 100) {
+    tap_at { spot => stroke.push(Point { x: spot.x, y: spot.y }) }
+    canvas("Signature", width: .fill, height: .fill) { w, h =>
+      var steps: [PathStep] = []
+      for p, i in stroke {
+        steps.push(if i == 0 { .Move(p.x, p.y) } else { .Line(p.x, p.y) })
+      }
+      return if steps.len > 0 { [path(steps, line: .ink, stroke: 2, round: true)] } else { [] }
+    }
+  }
+}
+fn main() { go(Sign()) }
+"#;
+    let mut phone = Phone::new(text);
+    assert!(phone.canvases()[0].0.is_empty());
+    // Find the box node that hears tap.
+    let box_id = *phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find(|(_, n)| n.hears != 0)
+        .unwrap()
+        .0;
+    let tap = |x: f32, y: f32| {
+        let mut bytes = vec![1u8];
+        bytes.extend(box_id.to_le_bytes());
+        bytes.extend(x.to_le_bytes());
+        bytes.extend(y.to_le_bytes());
+        bytes
+    };
+    assert_eq!(phone.send(&tap(20.0, 30.0)), 1);
+    assert_eq!(phone.send(&tap(80.0, 60.0)), 1);
+    let Form::Path(steps) = &phone.canvases()[0].0[0].form else {
+        panic!("signature path");
+    };
+    assert_eq!(steps[..], [Step::Move([20.0, 30.0]), Step::Line([80.0, 60.0])]);
+}
+
+#[test]
+fn limits_and_bugs_stop_with_a_clear_message_and_keep_the_screen() {
+    let over_figures = r#"
+screen Home() {
+  text("still here")
+  canvas(width: 100, height: 100) { w, h =>
+    var all: [Figure] = []
+    for i in 0..10001 { all.push(line(0, 0, 1, 1, .ink)) }
+    return all
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(over_figures);
+    assert_eq!(
+        phone.bugs(),
+        ["A canvas can draw at most 10,000 figures at once"]
+    );
+    assert!(phone.canvases()[0].0.is_empty());
+    assert!(phone.window.texts().iter().any(|it| it.1 == "still here"));
+
+    let over_steps = r#"
+screen Home() {
+  canvas(width: 100, height: 100) { w, h =>
+    var steps: [PathStep] = []
+    for i in 0..50001 { steps.push(.Line(0, 0)) }
+    return [path(steps, line: .ink)]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(over_steps);
+    assert_eq!(
+        phone.bugs(),
+        ["A canvas can draw at most 50,000 path steps at once"]
+    );
+    assert!(phone.canvases()[0].0.is_empty());
+}
+
+#[test]
+fn canvas_only_works_something_out() {
+    let app = |body: &str| {
+        checked(&format!(
+            "state n = 0\nscreen Home() {{\n  canvas(width: 50, height: 50) {{ w, h =>\n    {body}\n    return []\n  }}\n}}\nfn main() {{ go(Home()) }}\n"
+        ))
+    };
+    assert!(app("let a = n").is_ok());
+    let changes = app("n += 1").err().unwrap();
+    assert!(changes.contains("E052"), "{changes}");
+    let pauses = app("wait(1s)").err().unwrap();
+    assert!(pauses.contains("E050"), "{pauses}");
+}
+
+#[test]
+fn line_chart_of_1000_points() {
+    let text = r#"
+state shift = 0.0
+screen Home() {
+  button("Next") { shift += 0.1 }
+  canvas("Line chart", width: .fill, height: 200) { w, h =>
+    let n = 1000
+    let dx = w / (n - 1)
+    var steps: [PathStep] = []
+    for i in 0..n {
+      let y = ((i % 20) / 20.0 + shift) % 1.0 * h
+      steps.push(if i == 0 { .Move(0, y) } else { .Line(i * dx, y) })
+    }
+    return [
+      line(0, h, w, h, .line)
+      path(steps, line: .accent, stroke: 2, round: true)
+    ]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    assert_eq!(phone.bugs(), [""; 0]);
+    let shapes = &phone.canvases()[0].0;
+    assert_eq!(shapes.len(), 2);
+    let Form::Path(steps) = &shapes[1].form else {
+        panic!("chart path");
+    };
+    assert_eq!(steps.len(), 1000);
+    assert_eq!(phone.press("Next"), 1);
+    assert_eq!(phone.bugs(), [""; 0]);
+}
+
+/// `cargo test --release -p drip-compiler --test canvas -- --ignored --nocapture speed`
+#[test]
+#[ignore = "a measurement"]
+fn speed() {
+    use std::time::Instant;
+    let text = r#"
+state shift = 0.0
+state other = 0
+screen Home() {
+  text("other {other}")
+  button("Other") { other += 1 }
+  button("Next") { shift += 0.1 }
+  canvas("Line chart", width: .fill, height: 200) { w, h =>
+    let n = 1000
+    let dx = w / (n - 1)
+    var steps: [PathStep] = []
+    for i in 0..n {
+      let y = ((i % 20) / 20.0 + shift) % 1.0 * h
+      steps.push(if i == 0 { .Move(0, y) } else { .Line(i * dx, y) })
+    }
+    return [
+      line(0, h, w, h, .line)
+      path(steps, line: .accent, stroke: 2, round: true)
+    ]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    let mut measure = |what: &str| {
+        let mut times = Vec::new();
+        for _ in 0..25 {
+            let parent = |node| phone.live.views.parent(node);
+            let tap = phone.window.press(what, "", parent).unwrap();
+            phone.live.deliver(&mut phone.said, &tap).unwrap();
+            let start = Instant::now();
+            let bytes = phone.live.present(&mut phone.said, &mut Letters).unwrap();
+            times.push(start.elapsed().as_secs_f64() * 1e6);
+            phone.window.apply(&bytes).unwrap();
+        }
+        times.sort_by(f64::total_cmp);
+        times[times.len() / 2]
+    };
+    let redraw = measure("Next");
+    let skip = measure("Other");
+    println!("1,000-point line chart frame median: redraw {redraw:.0} µs, unrelated tap {skip:.0} µs");
+}

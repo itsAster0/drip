@@ -56,6 +56,25 @@ struct Arranged {
     reads: Vec<Cell>,
 }
 
+/// The function of a `canvas`, which gives the figures to draw once its size is known.
+struct Canvas {
+    node: Id,
+    view: u32,
+    function: Held,
+    /// The start that calls it.
+    start: u32,
+    version: u64,
+    /// The theme of its view, to resolve named colours.
+    theme: i64,
+    /// Inner size in pixels, pixels per unit, and direction for which it was drawn last.
+    size: [i32; 2],
+    unit: f32,
+    right_to_left: bool,
+    stale: bool,
+    /// What it read, besides what it got.
+    reads: Vec<Cell>,
+}
+
 /// What follows a track in one box. What it runs along is looked up when everything is there.
 struct Trails {
     node: Id,
@@ -117,6 +136,10 @@ enum Means {
     Arranged,
     /// What such a function said.
     Placed,
+    /// A function of the app gives figures to draw.
+    Canvas,
+    /// What such a function gave.
+    Shapes,
     Tap,
     /// The same, for a block that gets the place.
     TapAt,
@@ -170,7 +193,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 55] = {
+const MEANS: [(&str, Means); 57] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -197,6 +220,8 @@ const MEANS: [(&str, Means); 55] = {
         ("draw.holder", Means::PhoneHolder),
         ("draw.arranged", Means::Arranged),
         ("draw.placed", Means::Placed),
+        ("draw.canvas", Means::Canvas),
+        ("draw.shapes", Means::Shapes),
         ("draw.tap", Means::Tap),
         ("draw.tap_at", Means::TapAt),
         ("draw.says", Means::Says),
@@ -409,6 +434,8 @@ pub struct Views {
     free_natives: Vec<u32>,
     arranged: Vec<Option<Arranged>>,
     free_arranged: Vec<u32>,
+    canvases: Vec<Option<Canvas>>,
+    free_canvases: Vec<u32>,
     /// The number of the last function that a native view got.
     functions: i64,
     /// How many lines of `look { }` in behaviours there are.
@@ -480,6 +507,8 @@ pub struct Views {
     coming: bool,
     /// How often a layout of the app was asked where its parts go.
     pub arranges: usize,
+    /// How often a `canvas` of the app was asked for its figures.
+    pub painted: usize,
     /// How often a view was drawn.
     pub drawn: usize,
     /// The nodes of views that are gone.
@@ -509,6 +538,8 @@ impl Views {
             free_natives: Vec::new(),
             arranged: Vec::new(),
             free_arranged: Vec::new(),
+            canvases: Vec::new(),
+            free_canvases: Vec::new(),
             functions: 0,
             wearing: 0,
             dress_again: Vec::new(),
@@ -546,6 +577,7 @@ impl Views {
             left: false,
             coming: false,
             arranges: 0,
+            painted: 0,
             drawn: 0,
             hidden: false,
             dead: Vec::new(),
@@ -641,6 +673,10 @@ impl Views {
                 let arranged = self.arranged[part.of as usize].as_ref();
                 let reads = arranged.map_or(&[][..], |it| &it.reads);
                 reads.iter().copied().for_each(&mut *each);
+            } else if part.means == Means::Canvas {
+                let canvas = self.canvases[part.of as usize].as_ref();
+                let reads = canvas.map_or(&[][..], |it| &it.reads);
+                reads.iter().copied().for_each(&mut *each);
             }
         }
     }
@@ -692,6 +728,9 @@ impl Views {
         }
         for arranged in self.arranged.iter().flatten() {
             arranged.functions.iter().for_each(|it| each(*it));
+        }
+        for canvas in self.canvases.iter().flatten() {
+            each(canvas.function);
         }
     }
 
@@ -804,6 +843,11 @@ impl Views {
         for arranged in self.arranged.iter().flatten() {
             if news(None, &arranged.reads).is_some() {
                 tree.arrange_again(arranged.node);
+            }
+        }
+        for canvas in self.canvases.iter_mut().flatten() {
+            if news(None, &canvas.reads).is_some() {
+                canvas.stale = true;
             }
         }
         for (v, view) in self.all.iter_mut().enumerate() {

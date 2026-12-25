@@ -1415,7 +1415,90 @@ pub view paragraph(body: view) { }
 pub view link(label: text, run: () -> nil) { }
 /// A picture in its own shape. When its look sets both sides, what doesn't fit is cut off. `about` is for screen readers.
 pub view image(from: Image, about: text = "") { }
-pub view canvas() { }
+/// One step of a `path` on a `canvas`. Lengths are units, from where reading begins and from the top.
+pub enum PathStep {
+  Move(x: num, y: num)
+  Line(x: num, y: num)
+  Curve(x1: num, y1: num, x2: num, y2: num, x: num, y: num)
+  Close
+}
+enum FigureForm {
+  Line(x1: num, y1: num, x2: num, y2: num)
+  Rect(x: num, y: num, width: num, height: num, corner: num)
+  Circle(x: num, y: num, radius: num)
+  Arc(x: num, y: num, radius: num, from: num, by: num)
+  Path(steps: [PathStep]?)
+}
+/// Something drawn on a `canvas`, made with `line`, `rect`, `circle`, `arc` or `path`.
+pub type Figure { form: FigureForm, fill: Color?, line: Color?, stroke: num, round: bool }
+/// A straight line on a `canvas`.
+pub fn line(x1: num, y1: num, x2: num, y2: num, color: Color, stroke: num = 1, round: bool = false) -> Figure {
+  Figure { form: .Line(x1, y1, x2, y2), fill: nil, line: color, stroke, round }
+}
+/// A box on a `canvas`, rounded when `corners` is above 0. Give `fill`, `line`, or both.
+pub fn rect(
+  x: num
+  y: num
+  width: num
+  height: num
+  corners: num = 0
+  fill: Color? = nil
+  line: Color? = nil
+  stroke: num = 1
+  round: bool = false
+) -> Figure {
+  Figure { form: .Rect(x, y, width, height, corners), fill, line, stroke, round }
+}
+/// A circle on a `canvas`. Give `fill`, `line`, or both.
+pub fn circle(
+  x: num
+  y: num
+  radius: num
+  fill: Color? = nil
+  line: Color? = nil
+  stroke: num = 1
+  round: bool = false
+) -> Figure {
+  Figure { form: .Circle(x, y, radius), fill, line, stroke, round }
+}
+/// An arc on a `canvas`, in degrees: 0 is to the right, positive goes clockwise. Give `fill`, `line`, or both.
+pub fn arc(
+  x: num
+  y: num
+  radius: num
+  from: num
+  by: num
+  fill: Color? = nil
+  line: Color? = nil
+  stroke: num = 1
+  round: bool = false
+) -> Figure {
+  Figure { form: .Arc(x, y, radius, from, by), fill, line, stroke, round }
+}
+/// A path of lines and curves on a `canvas`. Give `fill`, `line`, or both.
+pub fn path(
+  steps: [PathStep]
+  fill: Color? = nil
+  line: Color? = nil
+  stroke: num = 1
+  round: bool = false
+) -> Figure {
+  Figure { form: .Path(steps), fill, line, stroke, round }
+}
+/// Draws figures once its size is known. `draw` gets the inner width and height in units, and can't pause or change state.
+/// `about` is for screen readers.
+pub view canvas(about: text = "", draw: (num, num) -> [Figure]) { }
+fn figures_count(all: [Figure]) -> bool { all.len <= 10000 }
+fn figures_steps(all: [Figure]) -> bool {
+  var total = 0
+  for one in all {
+    match one.form {
+      .Path(steps) => if let list = steps { total += list.len }
+      _ => {}
+    }
+  }
+  return total <= 50000
+}
 /// A native view of a plugin, only for that plugin. What its class gets comes after that, each with a name of its own:
 /// `phone("Map", place: place, moved: moved)`. With a block it holds other views: the class gets them all as one, and decides where that goes
 /// and what happens around it.

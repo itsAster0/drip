@@ -7,8 +7,9 @@ use crate::native::{content, named_inputs};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 28] = [
+const PARTS: [&str; 29] = [
     "arranged",
+    "canvas",
     "paragraph",
     "link",
     "action",
@@ -218,6 +219,63 @@ impl<'t> Lower<'t> {
         self.give(vec![]);
     }
 
+    /// The function of a `canvas` as the engine calls it: one that checks the limits and tells the figures.
+    fn paints(
+        &mut self,
+        call: &'t Call,
+        at: usize,
+        ty: &Type,
+        id: Id,
+        span: Span,
+    ) -> (Slot, FuncId) {
+        let own = match call.inputs.get(at) {
+            Some(Some(value)) => self.expr_as(value, ty),
+            _ => self.zeros(ty),
+        };
+        let told = told_only(ty);
+        let tells = self.function(Key::Paints(ty.clone(), self.f.code.owner, span));
+        let called = format!("canvas {}", self.types.path(id));
+        (
+            self.closure(tells, &told, own, called),
+            self.call_start(&told),
+        )
+    }
+
+    pub(super) fn paints_body(&mut self, ty: &Type) {
+        self.gives(&Type::Nil);
+        let Type::Fn(inputs, result) = ty else {
+            unreachable!("a canvas draws with a function");
+        };
+        let mut from = self.input(ty);
+        for input in inputs.iter() {
+            from.extend(self.input(input));
+        }
+        let at = self.types.function(ty);
+        self.report_type();
+        let apply = self.function(Key::Apply(at));
+        let figures = self.call_function(apply, from, result);
+        for (test, why) in [
+            (
+                "figures_count",
+                "A canvas can draw at most 10,000 figures at once",
+            ),
+            (
+                "figures_steps",
+                "A canvas can draw at most 50,000 path steps at once",
+            ),
+        ] {
+            let good = self.call_language(test, &[], figures.clone(), &Type::Bool);
+            let (yes, no) = (self.block(), self.block());
+            let test = good[0];
+            self.end(End::If { test, yes, no });
+            self.begin(no);
+            self.stop(why);
+            self.begin(yes);
+        }
+        self.tell("draw.shapes", figures, vec![]);
+        self.give(vec![]);
+    }
+
     // Sites.
 
     /// Which call in the source this is. It stays the same when something else there changes.
@@ -369,6 +427,12 @@ impl<'t> Lower<'t> {
                 values.push(vec![function]);
                 continue;
             }
+            if name == "canvas" && matches!(ty, Type::Fn(..)) {
+                let (function, start) = self.paints(call, at, ty, id, span);
+                starts.push(start);
+                values.push(vec![function]);
+                continue;
+            }
             if matches!(ty, Type::Fn(..)) {
                 starts.push(self.call_start(ty));
             }
@@ -382,6 +446,10 @@ impl<'t> Lower<'t> {
         }
         if name == "arranged" {
             let ty = self.types.means(&told_only(&types[0]), &mut vec![]);
+            values.push(vec![self.text_of(&format!("call {ty}"))]);
+        }
+        if name == "canvas" {
+            let ty = self.types.means(&told_only(&types[1]), &mut vec![]);
             values.push(vec![self.text_of(&format!("call {ty}"))]);
         }
         if name == "tap_at" {

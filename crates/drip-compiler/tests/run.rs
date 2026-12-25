@@ -127,8 +127,8 @@ fn what_can_not_run_yet_says_so() {
             "A source as a value can't run yet",
         ),
         (
-            "screen Home() { canvas() }\nfn main() { go(Home()) }",
-            "`canvas` can't run yet",
+            "fn load() -> int! { 1 }\nscreen Home() { source n: int = load() }\nfn main() { go(Home()) }",
+            "Sources in a view can't run yet",
         ),
         (
             "fn all(n: int) -> int { if n == 0 { 0 } else { more([n], n) } }\nfn more<T>(x: T, n: int) -> int { if n == 0 { 0 } else { more([x], n - 1) } }\nfn main() -> int { all(3) }",

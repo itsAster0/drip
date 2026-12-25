@@ -194,6 +194,8 @@ size. Without a fixed `width` or `height` it fills the room that is there, as `p
 - **`about` is for screen readers**, as `Role.Image`, matching `image` and `icon`. Empty leaves it out.
 - **Limits:** at most 10,000 figures and 50,000 path steps at once. Going over stops the canvas with a clear message and shows an empty
   place without breaking the rest of the screen.
+- **Measured** on a cloud machine (`drip-compiler/tests/canvas.rs`): a frame with a 1,000-point line chart takes 275 µs when its data
+  changes and 8 µs after an unrelated tap.
 
 ## Parts made from others
 
@@ -659,5 +661,4 @@ the last one, the app is left.
 
 ## What is still missing
 
-- **Parts:** `canvas`, which has no shapes to write yet.
 - **Views:** `saved` in a view with a type to fill in, and `saved .. for`.
