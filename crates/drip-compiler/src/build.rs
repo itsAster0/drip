@@ -587,6 +587,40 @@ impl Built<'_> {
         all.map(|it| (&*it.0, it.1)).collect()
     }
 
+    /// The effects named by `screen ... needs ...` for every screen that remained in the module.
+    pub fn screen_needs(&self) -> Vec<((Id, usize), Place)> {
+        let mut seen = HashSet::new();
+        let mut out = vec![];
+        for id in self.owners.iter().flatten().copied() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let decl = &self.app.decls[id];
+            let DeclKind::Screen(screen) = &decl.kind else {
+                continue;
+            };
+            let Some((effect, part, span)) = screen.needs else {
+                continue;
+            };
+            let place = Place {
+                file: decl.file,
+                span,
+                ..Place::default()
+            };
+            let DeclKind::Effect { calls, .. } = &self.app.decls[effect].kind else {
+                continue;
+            };
+            let parts = match part {
+                Some(at) => at..at + 1,
+                None => 0..calls.len(),
+            };
+            for at in parts {
+                out.push(((effect, at), place));
+            }
+        }
+        out
+    }
+
     /// Where the module tells the engine something with this name.
     fn told(&self, name: &str) -> Vec<(usize, Span)> {
         let mut all = vec![];

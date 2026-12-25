@@ -302,8 +302,12 @@ impl<'a> Checker<'a> {
             Node::Fn(it) => self.function_decl(id, &it.inputs, &it.body, &name),
             Node::Turn(it, saved) => self.turn(id, it, saved, &name),
             Node::Screen(it) => {
-                if let Some(path) = &it.needs {
-                    self.within(id, |c| c.effect_path(path, false));
+                let needs = it.needs.as_ref().and_then(|path| {
+                    let (effect, part) = self.within(id, |c| c.effect_path(path, false))?;
+                    Some((effect, part, path.span))
+                });
+                if let DeclKind::Screen(screen) = &mut self.decls[id].kind {
+                    screen.needs = needs;
                 }
                 self.function_decl(id, &it.inputs, &it.body, &name);
             }

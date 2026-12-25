@@ -16,6 +16,7 @@ mod release;
 mod replay;
 mod run;
 mod seen;
+mod targets;
 mod texts;
 
 use app::{App, load};
@@ -33,7 +34,7 @@ drip test <files>                          Runs the tests of files
 drip show <file> [test]                    Shows the screen of an app as text: what its `main` opens, or what a test has open at its end.
                                            A part of the test's name is enough
 drip profile <file> [test]                 Says what each step of a test takes, what it draws and fetches and why, and what each line takes
-drip build <file> <module>                 Makes the module of an app, to try it on a phone
+drip build <file> <module> [--target <t>]  Makes the module of an app, to try it on a phone. With --target only for one target
 drip native <file> <folder> [manifest]     Writes the types and interfaces for the native code of an app's plugins, and its manifest with theirs
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
 drip replay <file> <app.drip> [step]       Goes through what a user did, from the text that `Replay` wrote down on a phone, and says from where this app
@@ -81,6 +82,17 @@ fn main() -> ExitCode {
     };
     let (flags, rest): (Vec<&String>, Vec<&String>) =
         rest.iter().partition(|arg| known.contains(&arg.as_str()));
+    let (target, rest) = if command == "build" {
+        match split_target(&rest) {
+            Some(parsed) => parsed,
+            None => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    } else {
+        (None, rest)
+    };
     let has = |name: &str| flags.iter().any(|flag| *flag == name);
     let flag = has("--json") || has("--check");
     let unknown = rest.iter().any(|arg| arg.starts_with('-'));
@@ -104,7 +116,7 @@ fn main() -> ExitCode {
         ("show", [file, test]) => Some(run::show(file, Some(test))),
         ("profile", [file]) => Some(run::profile(file, None)),
         ("profile", [file, test]) => Some(run::profile(file, Some(test))),
-        ("build", [file, to]) => Some(run::build(file, to)),
+        ("build", [file, to]) => Some(targets::build(file, to, target)),
         ("native", [file, to, own @ ..]) if own.len() < 2 => {
             Some(native::write(file, to, own.first().copied()))
         }
@@ -129,6 +141,33 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Extracts `--target <name>` or `--target=<name>` from `build` arguments. `None` when malformed or repeated.
+fn split_target<'a>(args: &[&'a String]) -> Option<(Option<&'a str>, Vec<&'a String>)> {
+    let mut target = None;
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--target" {
+            if target.is_some() || i + 1 >= args.len() {
+                return None;
+            }
+            target = Some(args[i + 1].as_str());
+            i += 2;
+        } else if let Some(value) = arg.strip_prefix("--target=") {
+            if target.is_some() || value.is_empty() {
+                return None;
+            }
+            target = Some(value);
+            i += 1;
+        } else {
+            rest.push(args[i]);
+            i += 1;
+        }
+    }
+    Some((target, rest))
 }
 
 /// Prints a page, or what is wrong with the question.

@@ -39,6 +39,7 @@ view ScanButton() {
 - `drip release app.drip AndroidManifest.xml` makes an update, or says why the store is needed. A native half in `plugins/camera/native`
   says what it needs in `plugins/camera/plugin.drip`. The block `android` there has a line for each permission, such as
   `permission: "android.permission.CAMERA" for Camera.scan`.
+- `targets android-arm64, android-x86` in `app.drip` lists what the app is built for, and `drip build app.drip out/app --target android-x86` builds for one. Without them it's for both.
 
 - Work without a screen is a `job` of the plugin `background`: `job Sync(every: 6h, network: true) { }`, `job Digest(at: 8h) { }`, or `Jobs.plan(Remind.name, at: time)` for once.
   Times are about, unless it's `Jobs.plan_exactly`.
