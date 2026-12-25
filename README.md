@@ -18,11 +18,9 @@ view CourseRow(course: Course) {
 
 To get the command `drip`, with [mise](https://mise.jdx.dev) set up in the shell:
 
-```sh
-mise trust        # once
-mise run build    # again after each change or `git pull`
-drip check samples/timer/main.drip
-```
+    mise trust        # once
+    mise run build    # again after each change or `git pull`
+    drip check samples/timer/main.drip
 
 It's in the `PATH` only in this folder and those below it. For all other places there is `cargo install --path crates/drip`.
 
