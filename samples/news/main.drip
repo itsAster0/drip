@@ -40,8 +40,8 @@ fn matches_query(story: Story, query: text) -> bool {
   if query.len == 0 { return true }
   let q = ascii_lower(query)
   return ascii_lower(story.title).has(q) ||
-    ascii_lower(story.summary).has(q) ||
-    ascii_lower(story.topic).has(q)
+      ascii_lower(story.summary).has(q) ||
+      ascii_lower(story.topic).has(q)
 }
 
 fn visible_stories(all: [Story], query: text, only_saved: bool) -> [Story] {

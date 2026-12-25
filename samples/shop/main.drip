@@ -36,30 +36,32 @@ type PlacedOrder { key id: int, customer: text, city: text, total: num, item_cou
 
 let catalog = [
   Product {
-    id: "ethiopia", name: "Ethiopia Yirgacheffe", category: .Coffee,
-    price: 16.50, unit: "250g bag", stock: 8,
-    description: "Washed light roast with jasmine and citrus notes.",
+    id: "ethiopia",
+    name: "Ethiopia Yirgacheffe",
+    category: .Coffee,
+    price: 16.50,
+    unit: "250g bag",
+    stock: 8,
+    description: "Washed light roast with jasmine and citrus notes."
   },
   Product {
-    id: "espresso", name: "House Espresso", category: .Coffee,
-    price: 14.00, unit: "250g bag", stock: 12,
-    description: "Balanced medium roast for milk drinks and espresso.",
+    id: "sencha",
+    name: "Kyoto Sencha",
+    category: .Tea,
+    price: 12.00,
+    unit: "100g tin",
+    stock: 6,
+    description: "Fresh spring harvest green tea, sweet and crisp."
   },
   Product {
-    id: "sencha", name: "Kyoto Sencha", category: .Tea,
-    price: 12.00, unit: "100g tin", stock: 6,
-    description: "Fresh spring harvest green tea, sweet and crisp.",
-  },
-  Product {
-    id: "earl", name: "Bergamot Black", category: .Tea,
-    price: 10.50, unit: "100g tin", stock: 10,
-    description: "Assam black tea scented with cold-pressed bergamot.",
-  },
-  Product {
-    id: "dripper", name: "Ceramic Dripper", category: .Gear,
-    price: 28.00, unit: "Size 02", stock: 4,
-    description: "Ribbed ceramic pour-over cone for clean filter coffee.",
-  },
+    id: "dripper",
+    name: "Ceramic Dripper",
+    category: .Gear,
+    price: 28.00,
+    unit: "Size 02",
+    stock: 4,
+    description: "Ribbed ceramic pour-over cone for clean filter coffee."
+  }
 ]
 
 saved basket: [BasketLine] = []
@@ -121,8 +123,11 @@ fn set_line_qty(product_id: text, qty: int) {
 fn place_order(details: CheckoutDetails) -> PlacedOrder {
   let sub = basket_subtotal()
   let order = PlacedOrder {
-    id: next_order_id, customer: details.full_name, city: details.city,
-    total: sub + delivery_fee(sub), item_count: basket_count(),
+    id: next_order_id,
+    customer: details.full_name,
+    city: details.city,
+    total: sub + delivery_fee(sub),
+    item_count: basket_count()
   }
   next_order_id += 1
   orders.push(order)
@@ -145,9 +150,9 @@ fn filtered_products(tab: int, query: text) -> [Product] {
   var out: [Product] = []
   for p in catalog {
     let cat_ok = tab == 0 ||
-      (tab == 1 && p.category == .Coffee) ||
-      (tab == 2 && p.category == .Tea) ||
-      (tab == 3 && p.category == .Gear)
+        (tab == 1 && p.category == .Coffee) ||
+        (tab == 2 && p.category == .Tea) ||
+        (tab == 3 && p.category == .Gear)
     if !cat_ok { continue }
     if q.len == 0 || ascii_lower(p.name).has(q) || ascii_lower(p.description).has(q) {
       out.push(p)
@@ -277,12 +282,8 @@ screen Checkout() {
   let total = sub + delivery_fee(sub)
 
   column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
-    top_bar("Checkout") {
-      button("Back") { back() }
-    }
-    card {
-      text("Order total: {money(total)} ({basket_count()} items)", .item_title)
-    }
+    top_bar("Checkout") { button("Back") { back() } }
+    card { text("Order total: {money(total)} ({basket_count()} items)", .item_title) }
     scroll {
       card {
         checkout_form.Form(checkout_draft) { details =>
@@ -314,9 +315,7 @@ screen Shop() {
   let count = basket_count()
 
   column(pad: .medium, gap: .medium, height: .fill, fill: .page) {
-    top_bar("Roastery Shop") {
-      button("Basket ({count})", .main) { go(Basket()) }
-    }
+    top_bar("Roastery Shop") { button("Basket ({count})", .main) { go(Basket()) } }
     input(value: query, hint: "Search coffee, tea, or gear") { v => query = v }
     tabs(["All", "Coffee", "Tea", "Gear"], tab) { idx => tab = idx }
     list(shown) { p => ProductRow(p) }
@@ -349,14 +348,15 @@ look button.main { fill: .accent  ink: .on_accent  corners: 8 }
 look button.quiet { fill: .quiet_bg  ink: .ink  corners: 8 }
 look button.danger { fill: .bad  ink: .on_accent  corners: 8 }
 
-fn main() {
-  open(Shop())
-}
+fn main() { open(Shop()) }
 
 test "checkout rules reject invalid email and accept valid details" {
   let bad = CheckoutDetails {
-    full_name: "Ada Lovelace", email: "not-an-email",
-    street: "12 High Street", city: "London", postal_code: "SW1A",
+    full_name: "Ada Lovelace",
+    email: "not-an-email",
+    street: "12 High Street",
+    city: "London",
+    postal_code: "SW1A"
   } else err {
     check(err.message == "Enter a valid email address")
     return

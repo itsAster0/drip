@@ -185,7 +185,7 @@ view RoundDots(total: int, current: int, done: bool) {
         width: 14,
         height: 14,
         corners: 7,
-        fill: if done || step < current { .good } else if step == current { .accent } else { .track },
+        fill: if done || step < current { .good } else if step == current { .accent } else { .track }
       ) { }
     }
   }

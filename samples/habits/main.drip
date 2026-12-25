@@ -1,8 +1,12 @@
 // Habits: daily check-ins, reminders of the day, streaks, and settings with a dark theme.
 
 type Habit {
-  key id: int, name: text, reminder_hour: int, reminder_minute: int
-  reminder_on: bool = true, done_days: [text] = []
+  key id: int,
+  name: text,
+  reminder_hour: int,
+  reminder_minute: int
+  reminder_on: bool = true,
+  done_days: [text] = []
 }
 
 saved habits: [Habit] = []
@@ -96,7 +100,7 @@ fn add_habit(name: text, hour_text: text, min_text: text, reminder_on: bool) -> 
     name,
     reminder_hour: hour,
     reminder_minute: minute,
-    reminder_on,
+    reminder_on
   }
   next_id += 1
   habits.push(item)
@@ -161,7 +165,7 @@ view HabitRow(habit: Habit, today_time: time, zone: Zone) {
           } else {
             "Streak: {streak}d"
           },
-          .muted,
+          .muted
         )
       }
       checkbox(done, "Done") { _ => toggle_done(habit, today) }

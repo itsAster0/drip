@@ -23,7 +23,7 @@ let all_categories = [
   Category.Transport,
   Category.Housing,
   Category.Fun,
-  Category.Other,
+  Category.Other
 ]
 
 saved expenses: [Expense] = []
@@ -258,7 +258,7 @@ screen Expenses() {
       for m in all_months {
         button(
           month_name(m),
-          if m == current_month { .main } else { .quiet },
+          if m == current_month { .main } else { .quiet }
         ) {
           current_month = m
         }
