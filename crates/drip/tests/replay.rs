@@ -645,7 +645,7 @@ worker fn boom(xs: [int]) -> int { xs[99] }
 screen Home() {
   text("shown:{shown}")
   button("Compute") {
-    let v = compute(14)
+    let v = compute(123456789)
     shown = "val-{v}"
   }
   button("Secret") {
@@ -666,7 +666,7 @@ fn main() { open(Home()) }
 
     runs.press("Compute");
     deliver_worker(&mut runs);
-    assert!(runs.screen.window.shows("shown:val-43"));
+    assert!(runs.screen.window.shows("shown:val-370370368"));
 
     runs.press("Secret");
     deliver_worker(&mut runs);
@@ -700,7 +700,10 @@ fn main() { open(Home()) }
     );
     assert!(text.contains("worked worker:app.boom([int]) 1"), "{text}");
     assert!(!text.contains("my-secret-pin-999"), "secret leaked: {text}");
-    assert!(!text.contains("43"), "worker result payload leaked: {text}");
+    // So long that they can't be a part of the module's hash by chance.
+    for number in ["123456789", "370370368"] {
+        assert!(!text.contains(number), "{number} leaked: {text}");
+    }
 
     // Replaying through `drip replay` runs pure workers synchronously without threads and matches exactly.
     let said = runs.replay(&[]);
