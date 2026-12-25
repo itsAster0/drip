@@ -8,7 +8,7 @@ use crate::state::{Change, Shares};
 use crate::store::{Folder, Store, tests::Temp};
 use drip_code::{Module, encode};
 use drip_engine::release::{
-    Download, Feature, File, Kind, List, Look, Next, Releases, Type, join, sha256,
+    Channels, Download, Feature, File, Kind, List, Look, Next, Releases, Type, is_in, join, sha256,
 };
 use drip_release::{Keys, Listed, Slip, Went};
 use std::collections::BTreeMap;
@@ -1057,10 +1057,14 @@ impl Real {
         );
     }
 
-    fn state(&self) -> State {
+    fn book(&self) -> Book {
         let (status, body) = self.ask(&format!("GET /api/{APP}"), &self.key(), b"");
         assert_eq!(status, 200);
-        Book::read(&body).unwrap().state
+        Book::read(&body).unwrap()
+    }
+
+    fn state(&self) -> State {
+        self.book().state
     }
 
     fn send(&self, parcel: &Parcel) -> (u16, String) {
@@ -1081,46 +1085,129 @@ impl Real {
     }
 }
 
-/// A phone of today with the address `<server>/in.example/main` takes the release, also when the network ends in the middle.
+/// A phone whose app build asks for `main`. `chance` is its own number.
+struct Phone {
+    releases: Releases,
+    channels: Channels,
+}
+
+impl Phone {
+    fn new(real: &Real, name: &str) -> Phone {
+        let inside = List {
+            files: vec![],
+            ..can(&real.dev.key)
+        };
+        let (folder, second) = (real._temp.0.join(name), real.dev.second.clone());
+        let verify = Box::new(drip_release::verify);
+        let (releases, runs) = Releases::start(&folder, inside, second, verify).unwrap();
+        assert!(runs.is_none());
+        Phone {
+            releases,
+            channels: Channels {
+                own: "main".into(),
+                joined: None,
+                chance: name.into(),
+            },
+        }
+    }
+
+    /// Looks for an update, also when the network ends in the middle of each file. Gives the number of what waits then.
+    fn looks(&mut self, real: &Real) -> Option<u64> {
+        let releases = &mut self.releases;
+        let (mut download, mut want) = Download::new(releases, Some(&self.channels));
+        loop {
+            let path = format!("GET /{}", want.path);
+            let (status, all) = real.ask(&path, "", b"");
+            let next = if status == 404 {
+                assert!(!want.path.starts_with("files/"));
+                download.missing(releases)
+            } else {
+                assert_eq!(status, 200);
+                let half = all.len() / 2;
+                if want.path.starts_with("files/") {
+                    // The first half, and then the rest with `Range`.
+                    download.piece(releases, 0, &all[..half]).unwrap();
+                    let range = format!("Range: bytes={half}-\r\n");
+                    let (status, rest) = real.ask(&path, &range, b"");
+                    assert_eq!((status, &rest[..]), (206, &all[half..]));
+                    download.piece(releases, half as u64, &rest).unwrap();
+                } else {
+                    download.piece(releases, 0, &all).unwrap();
+                }
+                download.ended(releases)
+            };
+            match next.unwrap() {
+                Next::Get(next) => want = next,
+                _ => return releases.ready().map(|it| it.number),
+            }
+        }
+    }
+}
+
+/// With the address of the server and its channel, as `docs/server.md` says.
 #[test]
 fn a_phone_takes_what_the_server_has() {
     let real = real("phone", |_| {});
     real.add();
-    for number in 1..=3 {
+    let release = |number| {
         let parcel = real.dev.release(&real.state(), number, number as i64);
         assert_eq!(real.send(&parcel), (200, String::new()));
+    };
+    let ask = |change: Change| {
+        let asked = shown_ask(real.book().count(), &change);
+        let what = format!("POST /api/{APP}/changes");
+        assert_eq!(real.text(&what, &real.owner(), asked.as_bytes()).0, 200);
+    };
+    (1..=3).for_each(release);
+    let mut phones: Vec<Phone> = (0..20)
+        .map(|at| Phone::new(&real, &format!("phone {at}")))
+        .collect();
+    let mut all = |wanted: &dyn Fn(&[u8]) -> u64| {
+        for phone in &mut phones {
+            assert_eq!(phone.looks(&real), Some(wanted(&phone.channels.chance)));
+        }
+    };
+    all(&|_| 3);
+
+    // The next one goes to a part of them. Whoever has it already keeps it when that part gets smaller.
+    ask(Change::New {
+        channel: "main".into(),
+        shares: Shares::read("0, 100 after 7d").unwrap(),
+    });
+    release(4);
+    all(&|_| 3);
+    let share = |share: &str| {
+        ask(Change::Share {
+            channel: "main".into(),
+            shares: Shares::read(share).unwrap(),
+        });
+    };
+    let to = |most: u8| move |it: &[u8]| if is_in(it, 4, most) { 4 } else { 3 };
+    share("10");
+    all(&to(10));
+    share("50");
+    all(&to(50));
+    share("10");
+    all(&to(50));
+    ask(Change::Stop("main".into()));
+    all(&to(50));
+    release(5);
+    all(&to(50));
+    share("100");
+    all(&|_| 5);
+
+    // `beta` has a newer one, and a channel that isn't there changes nothing.
+    ask(Change::Channel("beta".into()));
+    ask(Change::New {
+        channel: "beta".into(),
+        shares: Shares::read("100").unwrap(),
+    });
+    release(6);
+    all(&|_| 5);
+    for (joined, has) in [("nobody", 5), ("beta", 6), ("main", 6)] {
+        phones[0].channels.joined = Some(joined.into());
+        assert_eq!(phones[0].looks(&real), Some(has), "{joined}");
     }
-    let phone = real._temp.0.join("phone");
-    let inside = List {
-        files: vec![],
-        ..can(&real.dev.key)
-    };
-    let verify = Box::new(drip_release::verify);
-    let begins = Releases::start(&phone, inside, real.dev.second.clone(), verify);
-    let (mut releases, runs) = begins.unwrap();
-    assert!(runs.is_none());
-    let (mut download, mut want) = Download::new(&releases);
-    let ready = loop {
-        let path = format!("GET /{APP}/main/{}", want.path);
-        // The first half, and then the rest with `Range`.
-        let (status, all) = real.ask(&path, "", b"");
-        assert_eq!(status, 200);
-        let half = all.len() / 2;
-        if want.path.starts_with("files/") {
-            download.piece(&mut releases, 0, &all[..half]).unwrap();
-            let range = format!("Range: bytes={half}-\r\n");
-            let (status, rest) = real.ask(&path, &range, b"");
-            assert_eq!((status, &rest[..]), (206, &all[half..]));
-            download.piece(&mut releases, half as u64, &rest).unwrap();
-        } else {
-            download.piece(&mut releases, 0, &all).unwrap();
-        }
-        match download.ended(&mut releases).unwrap() {
-            Next::Get(next) => want = next,
-            done => break done,
-        }
-    };
-    assert_eq!(ready, Next::Ready);
 }
 
 /// The table "Who can do what" in `docs/server.md`, line by line.

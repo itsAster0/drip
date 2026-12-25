@@ -300,7 +300,7 @@ pub fn look(folder: &Path) -> Result<(i64, Wants), String> {
     let mut held = lock(&updates);
     let updates = held.as_mut().ok_or(NOBODY)?;
     let number = LAST.fetch_add(1, Ordering::Relaxed) + 1;
-    let (download, want) = Download::new(&updates.releases);
+    let (download, want) = Download::new(&updates.releases, None);
     updates.look = Some((number, download));
     Ok((
         number,

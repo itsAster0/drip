@@ -142,7 +142,7 @@ impl Project {
 
     /// Looks for an update, as the app's native code does.
     fn look(&self, releases: &mut Releases) -> Result<Next, Error> {
-        let (mut download, mut want) = Download::new(releases);
+        let (mut download, mut want) = Download::new(releases, None);
         loop {
             // The server has nothing for this build.
             let Ok(file) = std::fs::read(self.0.join("release/server").join(&want.path)) else {
