@@ -389,7 +389,7 @@ fn opens(r: Reader, sign: int, what: text) -> bool! {
   if peek(r) != sign { fail(wrong(r, " isn't {what}")) }
   r.at += 1
   // The calls for what is inside each other have a limit too, and going over that one would be a bug.
-  if r.deep >= 500 { fail(" is too deep") }
+  if r.deep >= 128 { fail(" is too deep") }
   if peek(r) == (if sign == open_list { close_list } else { close_record }) {
     r.at += 1
     return false
