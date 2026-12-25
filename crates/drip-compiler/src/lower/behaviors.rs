@@ -156,7 +156,7 @@ impl<'t> Lower<'t> {
         let value = match event {
             Event::Open => {
                 let from = vec![self.own_site("open")];
-                return self.tell_on("on.open", from, vec![], &[], body);
+                return self.tell_on("on.open", from, vec![], &[], body, "");
             }
             Event::Effect(effect, at) => {
                 if !self.has(*effect, Some(*at)) {
@@ -167,8 +167,8 @@ impl<'t> Lower<'t> {
                     ..self.f.place
                 };
                 self.heard.push(((*effect, *at), place, self.f.place));
-                let ty = self.sent(*effect, *at).clone();
-                let ty = self.ty(&ty);
+                let whole = self.sent(*effect, *at).clone();
+                let ty = self.ty(&whole);
                 let site = self.own_site("sent");
                 let called = self.effect_name(*effect, *at);
                 let from = vec![site, self.text_of(&called)];
@@ -177,14 +177,16 @@ impl<'t> Lower<'t> {
                 } else {
                     (&[name], vec![ty])
                 };
-                return self.tell_on("on.sent", from, types, names, body);
+                let gives = Type::Fn([whole].into(), Type::Nil.into());
+                let marks = self.types.input_marks(&gives);
+                return self.tell_on("on.sent", from, types, names, body, &marks);
             }
             Event::Value(value) => value,
         };
         if let Some(time) = self.repeating(value) {
             let mut from = vec![self.own_site("every")];
             from.extend(self.expr(time));
-            return self.tell_on("on.every", from, vec![], &[], body);
+            return self.tell_on("on.every", from, vec![], &[], body, "");
         }
         if let Some(of) = self.changing(value) {
             return self.on_change(value, of, body, span);
@@ -201,7 +203,7 @@ impl<'t> Lower<'t> {
             let number = self.drag_number(local);
             let from = vec![site, self.int(number), self.int(which as i64)];
             let names = [Some(local), name];
-            return self.tell_on("on.drag", from, vec![ty, Type::Num], &names, body);
+            return self.tell_on("on.drag", from, vec![ty, Type::Num], &names, body, "");
         }
         self.cannot(
             value.span,
@@ -210,7 +212,7 @@ impl<'t> Lower<'t> {
         );
     }
 
-    /// Tells an `on` with its block, which takes values of these types.
+    /// Tells an `on` with its block, which takes values of these types. `marks` say what is private in them.
     fn tell_on(
         &mut self,
         name: &str,
@@ -218,11 +220,12 @@ impl<'t> Lower<'t> {
         types: Vec<Type>,
         names: &[Option<LocalId>],
         body: &'t Block,
+        marks: &str,
     ) {
         let ty = Type::Fn(types.into(), Type::Nil.into());
         let start = self.call_start(&ty);
         let called = self.types.means(&ty, &mut vec![]);
-        from.push(self.text_of(&format!("call {called}")));
+        from.push(self.text_of(&format!("call {called}{marks}")));
         from.push(self.small(names.to_vec(), body, &ty));
         self.tell(name, from, vec![start]);
     }
@@ -276,7 +279,7 @@ impl<'t> Lower<'t> {
             Some(after) => self.expr(after),
             None => vec![self.int(0)],
         });
-        self.tell_on("on.change", from, vec![], &[], body);
+        self.tell_on("on.change", from, vec![], &[], body, "");
     }
 
     /// The type of what an `on change` in a view keeps, and what it's called.

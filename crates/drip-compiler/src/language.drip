@@ -1173,6 +1173,16 @@ pub effect Log { said(message: text)  took(name: text, time: duration) }
 /// Hears of a bug on a phone: what it is and where, such as `Range 12:34 7:5`, and in which release. `drip bug` shows the lines. No value of
 /// the app is in it. The same bug is told once until the app starts again.
 pub effect Bugs { found(bug: text, release: text) }
+/// Writes down what the user does, so that a developer can go through it with `drip replay`. Ask the user before: what isn't `private` is in it,
+/// such as an answer of the web. Nothing leaves the phone by itself.
+pub effect Replay {
+  /// From the next start of the app on. `false` stops at once, and deletes what is there.
+  record(on: bool)
+  /// What happened since the app started. Nothing when it isn't written down.
+  now() -> text?
+  /// The same for the start before this one, which may have ended with a crash.
+  before() -> text?
+}
 
 // Tests.
 

@@ -483,6 +483,24 @@ impl Store {
         Ok(turn)
     }
 
+    /// In a replay: what the recording says was read, in place of what the files have. Says whether it says anything.
+    pub fn give(&mut self, scope: u64, first: u32, vm: &impl Interpreter) -> bool {
+        let Some(reads) = &mut self.saved.reads else {
+            return false;
+        };
+        let name = vm.text(self.states[&first].state.name);
+        let Some(at) = reads.given.iter().position(|it| it.0 == name) else {
+            return false;
+        };
+        let kept = reads.given.remove(at).1;
+        reads.read.push((first, kept.clone()));
+        if let Some(kept) = kept {
+            let order = vec![];
+            self.fetched.insert((scope, first), Fetched { kept, order });
+        }
+        true
+    }
+
     /// What was made from the value that `fetch` read, or nothing after a bug. Then the old one stays, for the next start or a release
     /// without the bug. Gives the name of the state then.
     pub fn turned(&mut self, scope: u64, first: u32, new: Option<Kept>) -> Result<(), u32> {

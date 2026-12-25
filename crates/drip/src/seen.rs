@@ -33,7 +33,7 @@ impl Line<'_> {
 }
 
 /// The line of the app that drew this, and whether it got something private.
-fn drawn(app: &App, built: &Built, sites: &[i64]) -> (String, bool) {
+pub fn drawn(app: &App, built: &Built, sites: &[i64]) -> (String, bool) {
     let mut calls = sites.iter().map(|&site| built.drawn(site));
     // The call of the part itself says whether it's private. One that isn't known may be.
     let private = calls.clone().next().flatten().is_none_or(|it| it.1);

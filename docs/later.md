@@ -6,7 +6,7 @@ later breaks no code.
 
 | Feature | Example | Waits for |
 |---|---|---|
-| Tools: replaying events, looking into the network, screens and themes | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | The language standing still for a while |
+| Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | The language standing still for a while |
 | Calls that have to arrive | `saved fn save_note(id: CourseId, note: text) -> nil!` | A decision about waiting calls whose inputs change in an update |
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
 | Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
@@ -34,7 +34,7 @@ later breaks no code.
 The owner wants these after steps 5 to 10 and 12 of the [plan](plan.md), before a real screen of an app. What helps most apps comes first, and what
 needs something else comes after it:
 
-1. **Tools:** the [language server](editor.md), which is there, and replaying events. They help with everything that is written after them.
+1. **Tools:** the [language server](editor.md) and [replaying what a user did](replay.md). Both are there, and help with everything that is written after them.
 2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
 3. **Calls that have to arrive, workers, and sources that stay connected.**
 

@@ -540,7 +540,9 @@ impl<'t> Lower<'t> {
             Hidden::Source(id, own) => self.source_means(*id, *own),
             _ => self.types.means(&self.state_type(state), &mut vec![]),
         };
-        let private = saved.is_some() && self.types.holds_private(&self.state_type(state));
+        let ty = self.state_type(state);
+        let means = means + &self.types.marks(&ty);
+        let private = saved.is_some() && self.types.holds_private(&ty);
         let was = match state {
             Hidden::Own(id) => self.app.decls[*id].names_before(""),
             Hidden::Source(id, _) if saved.is_some() => {
@@ -937,7 +939,8 @@ impl<'t> Lower<'t> {
             let slots = self.call_function(function, given.concat(), &result);
             return (slots, result);
         }
-        let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
+        let marks = self.types.marks(self.effect_parts(id, at).1);
+        let name = drip_code::needs::with_hosts(&name, &self.hosts(id)) + &marks;
         let slots = self.when_allowed(id, at, &result, |lower| {
             lower.ask(name, given.concat(), &result)
         });
