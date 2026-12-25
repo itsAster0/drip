@@ -160,6 +160,25 @@ pub fn get<T>(self: Source<T>) -> T! {
 /// Runs after a new answer differs from the last.
 pub fn changed<T>(self: Source<[T]>) -> Event<[Change<T>]> { }
 
+/// The right side of a source whose answer comes more than once: `source posts: [Post] = connected { to => follow(to) }`. The block opens the
+/// connection, asks for everything and gives it with `to.give(all)`, and then again whenever something has changed. It goes on for as long as a
+/// screen shows the source. When it ends, for whatever reason, the source is old and the block begins anew, so it always asks for everything first.
+pub fn connected<T>(run: (Connected<T>) -> nil!) -> T! {
+  // The compiler knows what a source does with this.
+  Engine.wait()
+  run(connection()) else fail
+  fail(.Offline)
+}
+/// The source that a connection brings its answers to. Only the block of `connected` has it, so nothing can give an answer after its connection.
+pub type Connected<T> { }
+fn connection<T>() -> Connected<T> { }
+/// Gives the source its whole new value.
+pub fn give<T>(self: Connected<T>, value: T) {
+  // It doesn't really wait. But a function that may wait can't be kept, so neither can one that uses this.
+  Engine.wait()
+  touched += 1
+}
+
 // What became of a list after a new answer. `twice` is the place of a record whose key was there before, or -1.
 type Merged<T> { all: [T], changed: bool, twice: int, changes: [Change<T>] }
 

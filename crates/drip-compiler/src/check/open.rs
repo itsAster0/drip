@@ -31,6 +31,10 @@ impl Checker<'_> {
         for (file, span, message, fix) in wrong {
             self.error_in(file, "E085", span, message, fix);
         }
+        // `connected { to => .. }` closes `to` in the same way.
+        if (0..self.decls.len()).any(|id| self.stays_connected(id)) {
+            opened.insert(self.known.connection);
+        }
         if !opened.is_empty() {
             self.leaves(&opened);
         }
@@ -81,7 +85,7 @@ impl Checker<'_> {
 
     fn leaves(&mut self, opened: &HashSet<Id>) {
         let mut found: Vec<(usize, Span)> = vec![];
-        for decl in &self.decls {
+        for decl in self.decls.iter().filter(|it| it.file != self.language) {
             let own = |ty: &Type| is_open(ty, opened);
             let mut wrong: Vec<(&Type, Span)> = vec![];
             let all = |inputs: &'_ [Input]| -> Vec<Span> {
@@ -144,6 +148,9 @@ impl Checker<'_> {
         let plain: Vec<bool> = self.decls.iter().map(plain).collect();
         for decl in &mut self.decls {
             let file = decl.file;
+            if file == self.language {
+                continue;
+            }
             each_body(&mut decl.kind, &mut |block| {
                 let mut walk = Walk {
                     opened,

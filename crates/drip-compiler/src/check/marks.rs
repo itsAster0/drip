@@ -229,8 +229,14 @@ impl<'a> Checker<'a> {
             for (at, field) in fields_of(node).iter().enumerate() {
                 add(field.name.span, Means::Field(id, at));
             }
-            for (at, generic) in generics_of(node).iter().enumerate() {
-                add(generic.name.span, Means::Generic(id, at));
+            let generics = match node {
+                Node::Effect(it) => it.parts.iter().map(|part| &*part.generics).collect(),
+                _ => vec![generics_of(node)],
+            };
+            for all in generics {
+                for (at, generic) in all.iter().enumerate() {
+                    add(generic.name.span, Means::Generic(id, at));
+                }
             }
             match node {
                 Node::Enum(it) => {
@@ -328,7 +334,6 @@ impl<'a> Checker<'a> {
                 };
                 place(true).or_else(|| place(false))
             }
-            // The functions of an effect share theirs.
             Means::Generic(id, at) => here(*id, generics_of(self.nodes[*id]).get(*at)?.name.span),
             Means::Word(_) => None,
         }
@@ -398,6 +403,11 @@ pub(crate) fn generics_of<'a>(node: Node<'a>) -> &'a [tree::Generic] {
         Node::Record(it) => &it.generics,
         Node::Enum(it) => &it.generics,
         Node::View(it) => &it.generics,
+        // Its functions share theirs.
+        Node::Effect(it) => {
+            let mut all = it.parts.iter().map(|part| &*part.generics);
+            all.find(|all| !all.is_empty()).unwrap_or_default()
+        }
         _ => &[],
     }
 }

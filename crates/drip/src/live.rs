@@ -191,6 +191,7 @@ impl Meter {
                 WhyFetched::Expired => "`expire()` was called",
                 WhyFetched::Refresh => "`refresh()` was called",
                 WhyFetched::Get => "`get()` was called, and it had no answer that isn't old",
+                WhyFetched::Apart => "its connection had ended",
             };
             // The last view of the app itself, because a `page` of the language says nothing.
             let views = it.shown.iter().rev();

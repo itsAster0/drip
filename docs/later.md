@@ -36,7 +36,7 @@ needs something else comes after it:
 
 1. **Tools:** the [language server](editor.md), which is there, and replaying events. They help with everything that is written after them.
 2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
-3. **Calls that have to arrive, workers, and sources that stay connected.**
+3. **Calls that have to arrive, and workers.** [Sources that stay connected](sources.md#sources-that-stay-connected) are there.
 
 The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
 one makes the language bigger for everybody.
@@ -143,7 +143,7 @@ wrong. The code here is only an example of how it could look.
 | 1 | Another semester on one screen | Grades shows last semester, and the reminders stay on the active one | [Sources](spec.md#sources) with inputs, in a [scope](spec.md#scopes) for the account | Nothing new: a pattern and a test |
 | 2 | One clock for the campus | Countdowns to the next class, exam and meal | `Clock`, `on`, [jobs](spec.md#words-that-make-a-name) | A plugin that wakes the app at a moment |
 | 3 | Downloads that go on in the background | Course files, a few at a time, with one progress for all screens | [Effects](spec.md#effects), `saved` | A native plugin. Files as handles |
-| 4 | Sources that stay connected | Community: posts arrive by themselves and are there offline | `saved source`, the end of a fetch when nobody shows it | A source whose effect answers more than once |
+| 4 | Sources that stay connected | Community: posts arrive by themselves and are there offline | [`connected { to => .. }`](sources.md#sources-that-stay-connected), and server-sent events in `http_android` | Nothing new. A web socket is a plugin with a library |
 | 5 | Changes to single fields | One entry and one notification for a new room, mark or attendance | `on courses.changed` with the old and new record | An inbox plugin. A notification plugin |
 | 6 | Forms | Outings: which fields count depends on the kind, then a review before sending | The plugin [`form`](forms.md) | Nothing new. The review is a screen that shows the record before it's sent |
 | 7 | Sending what must not be sent twice | An outing whose reply got lost | [Kinds of errors](spec.md#kinds-of-errors), `single fn`, `saved` | A plugin for the steps below. "Calls that have to arrive" [above](#after-version-1) is the other case, where a repeat is safe |

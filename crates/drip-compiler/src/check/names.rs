@@ -698,6 +698,8 @@ impl<'a> Checker<'a> {
             own_event: id("event"),
             earlier: id("earlier"),
             older: id("older"),
+            connected: id("connected"),
+            connection: id("Connected"),
             list_view: id("list"),
             phone: id("phone"),
             drag: id("drag"),

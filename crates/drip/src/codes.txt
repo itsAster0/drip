@@ -735,8 +735,8 @@ use http
 answer Http
 === E084 This address can't be used
 `needs` says which hosts a file may ask, and the engine compares each address with them. So a host is written there as a plain text,
-and an effect for the web takes `host: text`, with `url: text` as the first input of its functions. `*.example.com` stands for
-everything that ends with `.example.com`.
+and an effect for the web takes `host: text`, with `url: text` as the first input of its functions. One that takes what another one opened needs none.
+`*.example.com` stands for everything that ends with `.example.com`.
 --- wrong
 use http
 needs Http("https://a.com/")
@@ -879,6 +879,23 @@ fn f() { Track.event("a") }
 >>> track plugin
 pub effect Track { event(name: text) }
 answer Track { event(name: text) { } }
+=== E089 A source that stays connected
+`connected { to => .. }` is the whole right side of a source. The block opens a connection, asks for everything and says `to.give(all)`, again
+whenever something has changed. While it's connected, the answer is never too old, and it never ends well, so nothing can wait for its end.
+--- wrong
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) } fresh for 1h
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
+--- right
+use bus
+source stops: [bus.Stop] = connected { to => follow(to) }
+fn follow(to: Connected<[bus.Stop]>) -> nil! {
+  let all = bus.fetch_stops() else fail
+  to.give(all)
+}
 === W01 An old value is written back after a pause
 While a function waits, other events run and can change the same field. Writing the old value back loses what they did. Read the field
 again after the pause. Pick another name for a copy that is meant to be old.

@@ -176,6 +176,9 @@ HERE
 view Example() {
 HERE
 }
+=== spec.md: saved source messages: [Message] = connected { to => follow(to) }
+type Message { key id: text }
+fn follow(to: Connected<[Message]>) -> nil! { fail("No signal") }
 === spec.md: scope Account(key number: text) {
 type TermId = new text
 type Term { key id: TermId }

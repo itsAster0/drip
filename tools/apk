@@ -45,7 +45,7 @@ if [ "$kind" != release ]; then
   cp crates/drip/tests/native/main.drip out/apps/native.drip
   # Its own plugin for the web fetches its picture, and `stand_in` its page, as the other apps have it.
   cp samples/phone/main.drip out/apps/phone.drip
-  cp -r samples/phone/plugins/html.drip samples/phone/plugins/pictures.drip samples/phone/plugins/share.drip \
+  cp -r samples/phone/plugins/html.drip samples/phone/plugins/pictures.drip samples/phone/plugins/share.drip samples/phone/plugins/lines.drip \
     samples/phone/plugins/http_android samples/phone/plugins/share_android out/apps/plugins
   echo 'answer Http with stand_in' > out/apps/app.drip
   # In a folder of its own, because it has translations next to it.

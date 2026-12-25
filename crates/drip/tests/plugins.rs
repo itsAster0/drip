@@ -24,7 +24,7 @@ fn the_app_and_its_plugins_pass_their_own_tests() {
     assert!(good(&["test", "plugins/html.drip"]).ends_with("5 tests: 5 passed\n"));
     assert_eq!(
         good(&["check", "main.drip"]),
-        "7 files checked, no mistakes\n"
+        "8 files checked, no mistakes\n"
     );
 }
 
@@ -33,10 +33,11 @@ fn every_effect_has_its_code_and_its_permission() {
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("phone-plugins");
     let _ = fs::remove_dir_all(&out);
     let said = good(&["native", "main.drip", out.to_str().unwrap()]);
-    assert!(said.ends_with("3 effects, 0 native views\n"), "{said}");
+    assert!(said.ends_with("4 effects, 0 native views\n"), "{said}");
     let plugins = fs::read_to_string(out.join("kotlin/Plugins.kt")).unwrap();
     for class in [
         "http_android.HttpAnswer",
+        "http_android.LinesAnswer",
         "http_android.PicturesAnswer",
         "share_android.ShareAnswer",
     ] {

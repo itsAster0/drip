@@ -855,8 +855,13 @@ impl<'t> Lower<'t> {
         parts.all(|at| (self.has)(id, at))
     }
 
-    /// The addresses that this file may reach with an effect.
-    fn hosts(&self, effect: Id) -> Vec<&'t str> {
+    /// The addresses that this file may reach with this function of an effect. None when it only uses what is open already.
+    fn hosts(&self, effect: Id, at: usize) -> Vec<&'t str> {
+        if let DeclKind::Effect { calls, .. } = &self.app.decls[effect].kind
+            && uses_opened(calls, self.effect_parts(effect, at).0)
+        {
+            return vec![];
+        }
         let of = |decl: &'t Decl| match &decl.kind {
             DeclKind::Needs { effect: of, inputs } if *of == effect => inputs.first(),
             _ => None,
@@ -927,7 +932,10 @@ impl<'t> Lower<'t> {
                 }
                 None => {
                     let name = drip_code::needs::TELL.to_string() + &name;
-                    (drip_code::needs::with_hosts(&name, &self.hosts(id)), vec![])
+                    (
+                        drip_code::needs::with_hosts(&name, &self.hosts(id, at)),
+                        vec![],
+                    )
                 }
             };
             self.tell(name, given.concat(), starts);
@@ -937,7 +945,7 @@ impl<'t> Lower<'t> {
             let slots = self.call_function(function, given.concat(), &result);
             return (slots, result);
         }
-        let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
+        let name = drip_code::needs::with_hosts(&name, &self.hosts(id, at));
         let slots = self.when_allowed(id, at, &result, |lower| {
             lower.ask(name, given.concat(), &result)
         });
@@ -1007,7 +1015,7 @@ impl<'t> Lower<'t> {
             slots
         } else {
             let name = drip_code::needs::with_block(&self.effect_name(id, at));
-            let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
+            let name = drip_code::needs::with_hosts(&name, &self.hosts(id, at));
             let opened = Type::OrError(opened[0].clone().into(), *kind);
             self.when_allowed(id, at, &opened, |lower| {
                 lower.ask(name, given.concat(), &opened)

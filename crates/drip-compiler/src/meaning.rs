@@ -453,8 +453,18 @@ mod tests {
         "together", "type", "undo", "use", "view", "was", "with", "word",
     ];
 
-    const NET: &str =
-        "/// The network.\npub effect Net {\n  /// Gets a page.\n  get(path: text) -> text!\n}\n";
+    const NET: &str = "\
+/// The network.
+pub effect Net {
+  /// Gets a page.
+  get(path: text) -> text!
+}
+pub type Wire { }
+pub effect Wires {
+  open<T>(path: text, run: (Wire) -> T!) -> T!
+  next(wire: Wire) -> [text]!
+}
+";
 
     fn read(folder: &str) -> Vec<(String, String)> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -488,6 +498,8 @@ mod tests {
         let mut plugins = read("crates/drip-compiler/tests/plugins");
         plugins.extend(read("plugins"));
         plugins.push(("net".to_string(), NET.to_string()));
+        let of_the_phone = read("samples/phone/plugins");
+        plugins.extend(of_the_phone.into_iter().filter(|it| it.0 == "lines"));
         let mut missing = vec![];
         for own in apps() {
             let all: Vec<_> = std::iter::once(&own).chain(&plugins).collect();

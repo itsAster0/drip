@@ -586,6 +586,18 @@ impl<'a> Checker<'a> {
             })
         };
         let (fresh_for, keep_for) = (age(&it.fresh_for), age(&it.keep_for));
+        if let Some(age) = &it.fresh_for
+            && self.stays_connected(id)
+        {
+            self.within(id, |c| {
+                c.error(
+                    "E089",
+                    age.span,
+                    format!("`{name}` stays connected, and it's old exactly when that connection is gone"),
+                    "leave out `fresh for`. `keep for` says when an old answer isn't shown any more",
+                );
+            });
+        }
         if it.saved {
             let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
             self.within(id, |c| c.can_be_saved_there(id, name, &ty, span));
@@ -600,11 +612,24 @@ impl<'a> Checker<'a> {
         };
     }
 
+    /// Whether this is a source whose answer comes more than once.
+    pub(super) fn stays_connected(&self, source: Id) -> bool {
+        let Node::Source(it) = self.nodes[source] else {
+            return false;
+        };
+        let tree::ExprKind::Call { of, .. } = &it.value.kind else {
+            return false;
+        };
+        let own = &self.own[self.decls[source].file];
+        matches!(&of.kind, tree::ExprKind::Name(name) if &**name == "connected" && !own.contains_key(&**name))
+    }
+
     /// The right side of a source, which gives a `T!`.
     fn fetch(&mut self, tree: &'a tree::Expr, want: Option<&Type>, name: &str) -> Expr {
         let event = std::mem::replace(&mut self.ctx.event, true);
+        let around = self.ctx.fetch.replace(tree.span);
         let value = self.infer(tree, want);
-        self.ctx.event = event;
+        (self.ctx.event, self.ctx.fetch) = (event, around);
         let role = format!("the source `{name}` holds");
         match value.ty.clone() {
             Type::OrError(of, kind) => {
@@ -807,6 +832,7 @@ impl<'a> Checker<'a> {
                 for call in calls {
                     if let EffectKind::Call { inputs, .. } = &call.kind
                         && !inputs.first().is_some_and(|input| is(input, "url"))
+                        && !uses_opened(calls, inputs)
                     {
                         let message =
                             format!("The first input of `{}` isn't `url: text`", call.name);
