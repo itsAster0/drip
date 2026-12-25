@@ -1334,3 +1334,28 @@ fn random_apps() {
         }
     }
 }
+
+/// No function of this module has a register, and the only state has a first value that never comes. The scope is still handed over.
+#[test]
+fn a_module_without_registers_opens() {
+    let module = Module {
+        types: vec![Type::Int],
+        texts: vec!["not yet".into()],
+        states: vec![ScopeState {
+            scope: 0,
+            name: "count".into(),
+            means: String::new(),
+            saved: None,
+            private: false,
+            place: drip_code::Place::Files,
+            first: 0,
+        }],
+        funcs: vec![first(&[], &[INT], &[], &[i(Op::Stop, 0, 0, 0, 0)])],
+        ..Module::default()
+    };
+    let mut vm = Vm::empty(LIMITS);
+    vm.load(1, check(module).unwrap());
+    // Its state has a bug, so the scope doesn't open.
+    assert!(!vm.open(APP, 0, 0, 0, &mut Notes::default()));
+    assert_eq!(vm.failure().unwrap().1.bug, Bug::Stop(0));
+}
