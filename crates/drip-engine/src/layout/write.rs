@@ -2,7 +2,7 @@
 
 use super::solve::{X, Y};
 use super::wire::{Look, Mistake, Says, Wire, put_short};
-use super::{Content, FAR, Id, Kind, Measure, NOBODY, Tree, WINDOW, slot};
+use super::{Content, FAR, Id, Kind, Measure, NOBODY, Paint, Tree, WINDOW, slot};
 
 /// The numbers of the changes in docs/screen.md.
 pub(super) mod change {
@@ -42,6 +42,21 @@ pub(super) fn near(place: i32) -> i32 {
 pub(super) fn start(out: &mut Vec<u8>, change: u8, id: Id) {
     change.put(out);
     id.put(out);
+}
+
+impl Paint {
+    fn write_shift(&mut self, id: Id, shift: [i32; 2], out: &mut Vec<u8>) {
+        if shift == [0; 2] {
+            return;
+        }
+        let shift = shift.map(near);
+        start(out, change::SCROLL_BY, id);
+        shift.put(out);
+        if let Some([x, y]) = &mut self.scrolled {
+            *x = x.saturating_add(shift[X]);
+            *y = y.saturating_add(shift[Y]);
+        }
+    }
 }
 
 impl Tree {
@@ -84,9 +99,14 @@ impl Tree {
                 } else {
                     to[X]
                 };
+                let to = [x, to[Y]].map(near);
                 start(&mut out, change::SCROLL_TO, id);
-                [x, to[Y]].map(near).put(&mut out);
+                to.put(&mut out);
                 smooth.put(&mut out);
+                // On a smooth way it says itself how far it is.
+                if !smooth {
+                    self.paint[n].scrolled = Some(to);
+                }
             }
         }
         // A list whose guesses above changed in the same block shifts after `scroll_to`, so `scroll_to` doesn't wipe it.
@@ -94,10 +114,7 @@ impl Tree {
             let n = slot(id);
             if self.paint[n].made {
                 let shift = std::mem::take(&mut self.paint[n].shift);
-                if shift != [0; 2] {
-                    start(&mut out, change::SCROLL_BY, id);
-                    shift.map(near).put(&mut out);
-                }
+                self.paint[n].write_shift(id, shift, &mut out);
             }
         }
         let lost = std::mem::take(&mut self.lost);
@@ -309,10 +326,7 @@ impl Tree {
                     // The renderer counts from the left, but a scroll starts at the right and stays as far from there.
                     shift[X] = shift[X].saturating_add(more);
                 }
-                if shift != [0; 2] {
-                    start(out, change::SCROLL_BY, id);
-                    shift.map(near).put(out);
-                }
+                paint.write_shift(id, shift, out);
             }
         }
     }

@@ -14,8 +14,6 @@ pub(super) struct Rows {
     pub node: Id,
     /// `None` before the first row, and while it makes some.
     pub list: Option<List>,
-    /// It's in another scroll than before, which has to go to the same place.
-    pub moved: bool,
     /// The start that draws a row from the function and an item.
     pub start: u32,
     pub function: Held,
@@ -57,7 +55,6 @@ impl Rows {
             owner,
             node,
             list: None,
-            moved: false,
             start,
             function,
             told,
@@ -100,7 +97,6 @@ impl Rows {
             self.left = 0..0;
             if let Some(list) = &mut self.list {
                 list.begin_in(node);
-                self.moved = true;
             }
         }
     }

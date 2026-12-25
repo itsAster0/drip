@@ -356,7 +356,8 @@ struct Paint {
     /// The last `place` it was sent, which for a leaf is inside its pad.
     place: Option<[i32; 4]>,
     scroll: Option<(bool, [i32; 2])>,
-    /// Where the renderer said that a scroll is, from the left and the top.
+    /// Where a scroll is, from the left and the top: as the renderer said, or as it was told since then. It may be closed before it
+    /// shows that and says so.
     scrolled: Option<[i32; 2]>,
     /// How far the inside of a scroll moves, for `scroll_by`.
     shift: [i32; 2],
@@ -1268,7 +1269,9 @@ impl Tree {
 
     /// Pixels from the start and the top of what is inside a scroll.
     pub fn scroll_to(&mut self, id: Id, to: [i32; 2], smooth: bool) -> Result<(), Refused> {
-        self.known_scroll(id)?;
+        let n = self.known_scroll(id)?;
+        // The place counts with all that has moved so far. Only what moves from here on comes on top of it.
+        self.paint[n].shift = [0; 2];
         self.scroll_to.push((id, to, smooth));
         Ok(())
     }

@@ -98,6 +98,9 @@ engine sends it one block with all there is. That needs no change of its own.
 3. The first block has both tables, every node, a `scroll_to` for each place that was kept, and `focus` for the field that had the keyboard.
    Nothing comes in with a motion, and what was on its way out is gone. All texts are measured again.
 
+**A block that the old one never showed:** Android closes it while blocks are still on their way. So the engine counts a `scroll_to` or
+`scroll_by` as done once it's sent, until a `scrolled` says otherwise. Else a list whose guesses just changed would jump by the difference.
+
 **Why the old one tells the places:** otherwise each scroll would have to tell the engine of every frame, only for this. What only the renderer
 has is lost: the marked part of a text, a fling, and what the view of a plugin holds itself.
 
@@ -139,6 +142,8 @@ One block for each event. It starts with a `u8`:
 A list only has the rows near the visible part. The engine guesses how tall the others are. When a guess above the visible
 part was wrong, the rows get new places and the same block has a `scroll_by` with the difference, so nothing seems to move.
 The engine can't use `scroll_to` for this, because the user has scrolled on since the last `scrolled`.
+
+In one block a `scroll_by` after a `scroll_to` counts from there, and one before it does nothing.
 
 A scroll is only kept inside its content after the whole block, because the size can come before or after the `scroll_by`.
 When that moves it, the renderer sends `scrolled`.

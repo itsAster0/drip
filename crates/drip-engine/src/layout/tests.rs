@@ -2031,7 +2031,7 @@ impl Rows {
             (name.parse().unwrap(), start, start + kid.place[2 + axis])
         });
         let mut rows: Vec<_> = rows
-            .filter(|&(_, start, end)| end > 0 && start < 500)
+            .filter(|&(_, start, end)| end > 0 && start < node.place[2 + axis])
             .collect();
         rows.sort_by_key(|row| row.1);
         rows
@@ -2152,6 +2152,134 @@ fn a_list_never_jumps_and_never_has_a_hole() {
             (&seen[0], seen[0].1)
         };
         assert_eq!((first.0, edge), (rows.real[0].0, 9));
+    }
+}
+
+/// Which part of the old renderer's end is another one than usual.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Restart {
+    Quiet,
+    /// The window got higher or lower just before, and that block came when the old renderer was closed already.
+    Late,
+    /// The next renderer was closed too, before it showed anything.
+    Twice,
+    /// Not the renderer, but the scroll is another one, as when the user comes back to a page.
+    Page,
+}
+
+impl Rows {
+    /// Another renderer, as when Android makes the activity anew: the old one says where it is, and the new one how large its window is.
+    /// `letters` changes the length of every row meanwhile, to this many hundredths.
+    fn restart(&mut self, how: Restart, height: i32, letters: i32) {
+        let (axis, scroll) = (self.list.axis, self.scroll);
+        let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+        let size = |tree: &mut Tree, height| {
+            let rtl = tree.right_to_left;
+            tree.set_window(if axis == X { height } else { 300 }, height, 1.0, rtl);
+        };
+        let place = self.screen.nodes[&scroll].scrolled;
+        let mut told = vec![4];
+        told.extend(scroll.to_le_bytes());
+        told.extend(place.iter().flat_map(|it| it.to_le_bytes()));
+        self.tree.deliver(&told).unwrap();
+        for row in &mut self.real {
+            row.1 = (row.1 * letters / 100).max(1);
+        }
+        for row in self.list.made() {
+            let leaf = self.tree.kids(self.list.row(row).unwrap())[0];
+            let mut values = Values::default();
+            values.size[axis] = Size::Fixed(self.real[row].1 as f32);
+            self.tree.set_values(leaf, values).unwrap();
+        }
+        if how == Restart::Page {
+            self.list.leave();
+            self.tree.remove(scroll).unwrap();
+            let block = self.tree.present(ruler).unwrap();
+            self.screen.apply(&block).unwrap();
+            size(&mut self.tree, height);
+            let values = Values {
+                size: [FILL; 2],
+                ..padded(9.0, GAP as f32)
+            };
+            let kind = Kind::Scroll { across: axis == X };
+            self.scroll = put(&mut self.tree, WINDOW, kind, values);
+            self.list.begin_in(self.scroll);
+            return self.update();
+        }
+        if how == Restart::Late {
+            size(&mut self.tree, height);
+            self.update();
+        }
+        self.tree.begin_again();
+        self.screen = Screen::new();
+        size(&mut self.tree, height);
+        self.update();
+        if how == Restart::Twice {
+            self.tree.begin_again();
+            self.screen = Screen::new();
+            self.update();
+        }
+    }
+
+    /// The first row that can be seen, and where it starts.
+    fn top(&self) -> (usize, i32) {
+        let seen = self.seen();
+        if self.list.axis == X && self.tree.right_to_left {
+            let last = seen.last().unwrap();
+            return (last.0, self.tree.nodes[slot(self.scroll)].size[X] - last.2);
+        }
+        (seen[0].0, seen[0].1)
+    }
+}
+
+#[test]
+fn a_list_stays_where_it_is_in_another_renderer() {
+    stays_after(Restart::Quiet);
+}
+
+#[test]
+fn a_list_stays_where_it_is_when_the_old_renderer_missed_a_block() {
+    stays_after(Restart::Late);
+}
+
+#[test]
+fn a_list_stays_where_it_is_after_two_renderers() {
+    stays_after(Restart::Twice);
+}
+
+#[test]
+fn a_list_stays_where_it_is_when_its_page_comes_back() {
+    stays_after(Restart::Page);
+}
+
+/// With the keyboard open the window is lower, and a new activity begins without it. Then rows above come into the tree that were
+/// only guessed before.
+fn stays_after(how: Restart) {
+    for seed in 0..100 {
+        let mut rng = Rng(seed);
+        let (across, right_to_left) = (seed % 3 == 0, seed % 5 < 2);
+        let tallest = 1 + rng.below(300);
+        let real = (0..2000).map(|i| (i, 20 + rng.below(tallest) as i32));
+        let mut rows = Rows::new(real.collect(), across, right_to_left);
+        rows.update();
+        let far = 5000 + rng.below(30_000) as i32;
+        rows.finger(if across && right_to_left { -far } else { far });
+        rows.update();
+        for (height, letters) in [(900, 100), (500, 100), (900, 130), (500, 85), (1200, 100)] {
+            let (row, start) = rows.top();
+            rows.restart(how, height, letters);
+            // One that is shorter now than what was scrolled away of it has nothing left to show.
+            let want = if start + rows.real[row].1 > 0 {
+                (row, start)
+            } else {
+                (row + 1, GAP)
+            };
+            assert_eq!(
+                rows.top(),
+                want,
+                "{how:?} {height} {letters}, seed {seed}: {row} was at {start}"
+            );
+        }
     }
 }
 

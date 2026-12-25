@@ -1842,10 +1842,6 @@ impl<I: Interpreter + Draws> Live<I> {
         let good = list.update(tree, &mut make, &mut Hands { live, measure });
         let rows = self.views.lists[at as usize].as_mut().expect("its rows");
         rows.came.clear();
-        if std::mem::take(&mut rows.moved) {
-            let to = [0, list.place()];
-            tree.scroll_to(rows.node, to, false).expect("it's a scroll");
-        }
         rows.list = Some(list);
         for row in 0..rows.len() {
             let rows = self.views.rows(at);

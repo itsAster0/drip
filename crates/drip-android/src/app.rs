@@ -1340,16 +1340,13 @@ pub mod tests {
         };
         let (id, _) = list(&runs);
         for place in [90_000i32, 70_000] {
+            // As a finger does it. What the engine moves after that, it never says, as one that is closed before.
+            let nodes = &mut runs.phone.window.screen.nodes;
+            nodes.get_mut(&id).unwrap().scrolled = [0, place];
             let scrolled = [&[4][..], &id.to_le_bytes(), &[0; 4], &place.to_le_bytes()];
             runs.deliver(&scrolled.concat());
         }
-        // The one of this test doesn't scroll by itself, so it has the list in another place.
-        let shown = |runs: &Runs| {
-            let all = runs.phone.window.screen.to_string();
-            let (before, after) = all.split_once(" at=").expect("the list");
-            let (_, after) = after.split_once(' ').expect("what it hears");
-            format!("{before} {after}")
-        };
+        let shown = |runs: &Runs| runs.phone.window.screen.to_string();
         let before = shown(&runs);
         let blocks = runs.phone.blocks;
         runs.hear(News::Renderer);
@@ -1359,7 +1356,8 @@ pub mod tests {
         assert_eq!(runs.phone.blocks, blocks);
         runs.deliver(&Window::begins());
         assert_eq!(shown(&runs), before);
-        assert_eq!(list(&runs).1, [0, 70_000]);
+        // The rows above 70,000 were longer than the guess.
+        assert_eq!(list(&runs).1, [0, 70_025]);
         assert!(runs.shows("Hello, ada"));
         let to = [&[4][..], &id.to_le_bytes(), &[0; 8]].concat();
         runs.deliver(&to);
