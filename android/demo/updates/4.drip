@@ -1,4 +1,5 @@
-// Release 4 of the app in the tests for updates. Its first screen is empty, because of a bug in it.
+// Release 4 of the app in the tests for updates. Its first screen is empty, because of a bug in it. Before
+// that it joins a channel, and that must be gone with it.
 
 saved taps = 0
 state none: [int] = []
@@ -8,6 +9,7 @@ screen Home() {
 }
 
 fn main() {
+  Updates.join("nightly")
   taps += 100
   open(Home())
 }

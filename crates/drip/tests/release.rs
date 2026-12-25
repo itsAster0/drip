@@ -142,7 +142,7 @@ impl Project {
 
     /// Looks for an update, as the app's native code does.
     fn look(&self, releases: &mut Releases) -> Result<Next, Error> {
-        let (mut download, mut want) = Download::new(releases);
+        let (mut download, mut want) = Download::new(releases, None);
         loop {
             // The server has nothing for this build.
             let Ok(file) = std::fs::read(self.0.join("release/server").join(&want.path)) else {
@@ -1895,6 +1895,18 @@ test "default check answers nothing and setup counts" {
   check(calls(Updates.setup) == 1)
   refresh()
   check(seen == "nothing")
+}
+
+test "who joins a channel stays in it" {
+  earlier {
+    check(Updates.channel() == nil)
+    Updates.join("beta")
+  }
+  check(Updates.channel() == "beta")
+  Updates.join(nil)
+  check(Updates.channel() == nil && calls(Updates.join) == 1)
+  answer(Updates.channel, "nightly")
+  check(Updates.channel() == "nightly")
 }
 
 test "answered check and changed events drive the screen" {

@@ -169,8 +169,7 @@ A call pauses when it waits for something outside, such as `Http.get(url)`, `wai
 | `on change(x) { }` | Yes | No. It only brings something outside in step |
 | What a `source` fetches with, a `job`, a `test` | Yes | Yes |
 | Drawing: a `screen` or `view`, and what it calls | No | No |
-| `fresh for` and `keep for`, a `let` at the top of a file, inside a `worker fn` | No | No |
-| A function kept in a record, a list or a state | No | No |
+| `fresh for` and `keep for`, a `let` at the top of a file, inside a `worker fn`, a function kept in a record, a list or a state | No | No |
 
 ## Where a value lives
 

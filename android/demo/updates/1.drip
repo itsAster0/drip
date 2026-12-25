@@ -32,6 +32,11 @@ fn show_update(u: Update) -> text {
   }
 }
 
+fn channel_now() -> text {
+  let joined = Updates.channel() else { return "on its own channel" }
+  return "on {joined}"
+}
+
 /// It's gone as soon as the loading screen is there.
 view Bar() {
   match Updates.state {
@@ -74,6 +79,25 @@ screen Home() {
       button("Leave") {
         Updates.setup(UpdateSetup { after: 0ms, every: 1m, on_leave: true })
         checked = "leave on"
+      }
+      row(gap: 10) {
+        button("Which") { checked = channel_now() }
+        button("Join beta") {
+          Updates.join("beta")
+          checked = channel_now()
+        }
+        button("Join wrong") {
+          Updates.join("Not a name")
+          checked = channel_now()
+        }
+        button("Both ways") {
+          for _ in 0..20 {
+            Updates.join("beta")
+            Updates.join(nil)
+            Updates.check()
+          }
+          checked = "went both ways"
+        }
       }
       button("Settings") {
         Permission.open_settings()

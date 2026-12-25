@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use drip_server::{Book, Logins, Settings, is_app, new, open, start};
+use drip_server::{Book, Logins, OPEN, Settings, Store, is_app, new, open, start};
 
 const USAGE: &str = "\
 drip-server new <folder>             Makes the folder of a server, with a file for its settings
@@ -72,28 +72,30 @@ fn check(home: &Path) -> Result<(), String> {
     let settings = Settings::read(home)?;
     let keeper = open(&settings)?;
     let store = &keeper.store;
-    let read = |path: &str| {
-        let bytes = store.read(path);
-        bytes.map_err(|error| format!("{path}: {error}"))
-    };
-    let list = |path: &str| store.list(path).map_err(|error| format!("{path}: {error}"));
+    let read = |path: &str| store.read(path).map_err(|error| at(path, error));
+    let list = |path: &str| store.list(path).map_err(|error| at(path, error));
     let mut bad = vec![];
     for app in list("apps")?.into_iter().filter(|it| is_app(it)) {
         let mut book: Option<Book> = None;
         let count = list(&format!("apps/{app}/log"))?.len() as u64;
-        for number in 1..=count {
-            let path = format!("apps/{app}/log/{number}");
-            let text = String::from_utf8_lossy(&read(&path)?.unwrap_or_default()).into_owned();
-            let good = match &mut book {
-                None => {
-                    book = Book::new(&text);
-                    book.is_some()
+        let paths: Vec<String> = (1..=count)
+            .map(|it| format!("apps/{app}/log/{it}"))
+            .collect();
+        'log: for some in paths.chunks(64) {
+            let texts = store.read_all(some).map_err(|error| at(&some[0], error))?;
+            for (path, text) in some.iter().zip(texts) {
+                let text = String::from_utf8_lossy(&text.unwrap_or_default()).into_owned();
+                let good = match &mut book {
+                    None => {
+                        book = Book::new(&text);
+                        book.is_some()
+                    }
+                    Some(book) => book.add(&text).is_some(),
+                };
+                if !good {
+                    bad.push(format!("{path} is missing or damaged"));
+                    break 'log;
                 }
-                Some(book) => book.add(&text).is_some(),
-            };
-            if !good {
-                bad.push(format!("{path} is missing or damaged"));
-                break;
             }
         }
         let Some(book) = book else { continue };
@@ -108,17 +110,13 @@ fn check(home: &Path) -> Result<(), String> {
             "{app}: {releases} releases, {} bytes of modules",
             book.state.room
         );
-        for path in list(&format!("apps/{app}/papers"))? {
-            check_name(
-                &read(&format!("apps/{app}/papers/{path}"))?,
-                &path,
-                &mut bad,
-            );
+        check_names(&**store, &format!("apps/{app}/papers"), &mut bad)?;
+        let state = format!("apps/{app}/state");
+        if store.is_public(&state).map_err(|error| at(&state, error))? {
+            bad.push(OPEN.into());
         }
     }
-    for path in list("files")? {
-        check_name(&read(&format!("files/{path}"))?, &path, &mut bad);
-    }
+    check_names(&**store, "files", &mut bad)?;
     if bad.is_empty() {
         println!("Nothing is damaged");
         return Ok(());
@@ -126,13 +124,25 @@ fn check(home: &Path) -> Result<(), String> {
     Err(bad.join("\n"))
 }
 
-fn check_name(bytes: &Option<Vec<u8>>, name: &str, bad: &mut Vec<String>) {
-    let is = bytes
-        .as_ref()
-        .map(|it| drip_engine::release::sha256(it).to_string());
-    if is.as_deref() != Some(name) {
-        bad.push(format!(
-            "{name} is damaged. Whoever has the release sends it again with `drip sync`"
-        ));
+/// The files of a folder whose names are the SHA-256 of what they hold.
+fn check_names(store: &dyn Store, folder: &str, bad: &mut Vec<String>) -> Result<(), String> {
+    let names = store.list(folder).map_err(|error| at(folder, error))?;
+    // Not all at once, because they would all be in memory.
+    for some in names.chunks(64) {
+        let paths: Vec<String> = some.iter().map(|it| format!("{folder}/{it}")).collect();
+        let all = store.read_all(&paths).map_err(|error| at(folder, error))?;
+        for (name, bytes) in some.iter().zip(all) {
+            let is = bytes.map(|it| drip_engine::release::sha256(&it).to_string());
+            if is.as_ref() != Some(name) {
+                bad.push(format!(
+                    "{name} is damaged. Whoever has the release sends it again with `drip sync`"
+                ));
+            }
+        }
     }
+    Ok(())
+}
+
+fn at(path: &str, error: std::io::Error) -> String {
+    format!("{path}: {error}")
 }

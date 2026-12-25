@@ -1,6 +1,6 @@
 //! Runs one function of a module on this computer, with the engine around it and only the clock from outside.
 
-use drip_code::border::{APP, Cell, Interpreter, Kept, Value};
+use drip_code::border::{self, APP, Cell, Interpreter, Value};
 use drip_code::needs::{TELL, WORKER, heard, without_hosts};
 use drip_code::{Bug, Checked};
 use drip_compiler::{ANSWERED, CAME, EVENT, GAVE, HAPPEN, OLDER, duration, quoted};
@@ -297,8 +297,8 @@ pub fn read_kept(live: &mut Live<Vm>) -> Vec<(String, Vec<Value>)> {
 }
 
 /// The values with their records in them. Nothing when one leads to itself, which no source can say.
-pub fn whole(kept: &Kept) -> Option<Vec<Value>> {
-    fn one(kept: &Kept, value: &Value, depth: usize) -> Option<Value> {
+pub fn whole(kept: &border::Kept) -> Option<Vec<Value>> {
+    fn one(kept: &border::Kept, value: &Value, depth: usize) -> Option<Value> {
         if depth > 100 {
             return None;
         }
@@ -436,7 +436,10 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
         limits,
         time,
         &mut now,
-        None,
+        Kept {
+            saved: None,
+            channel: &mut None,
+        },
         (&mut Seen::default(), None),
     )
 }
@@ -459,6 +462,7 @@ pub fn run_test(
             .expect("memory has no trouble and the files are whole")
     };
     let mut now = Duration::ZERO;
+    let mut channel = None;
     for start in earlier {
         let outcome = once(
             module.clone(),
@@ -466,7 +470,10 @@ pub fn run_test(
             limits,
             time,
             &mut now,
-            Some(open()),
+            Kept {
+                saved: Some(open()),
+                channel: &mut channel,
+            },
             (seen, None),
         );
         // It gives a report only when something was wrong.
@@ -482,14 +489,17 @@ pub fn run_test(
         };
         take_older(&mut open(), OLDER).expect("it had room for the same values");
     }
-    let saved = (!earlier.is_empty()).then(open);
+    let kept = Kept {
+        saved: (!earlier.is_empty()).then(open),
+        channel: &mut channel,
+    };
     once(
         module.clone(),
         start,
         limits,
         time,
         &mut now,
-        saved,
+        kept,
         (seen, end),
     )
 }
@@ -700,6 +710,13 @@ fn is_bad_start(out: &Out) -> bool {
     matches!(out, Out::BadFirst | Out::BadTurn { .. })
 }
 
+/// What the phone still has from the start before.
+struct Kept<'a> {
+    saved: Option<Saved>,
+    /// What `Updates.join` said.
+    channel: &'a mut Option<String>,
+}
+
 /// Runs one start of an app.
 fn once(
     module: Checked,
@@ -707,10 +724,10 @@ fn once(
     limits: Limits,
     time: &mut impl Time,
     now: &mut Duration,
-    mut saved: Option<Saved>,
+    mut kept: Kept,
     (seen, mut end): (&mut Seen, AtEnd),
 ) -> Outcome {
-    if let Some(saved) = saved.as_mut().filter(|_| seen.looks) {
+    if let Some(saved) = kept.saved.as_mut().filter(|_| seen.looks) {
         saved.reads = Some(Reads::default());
     }
     let fetches = fetches(&module);
@@ -727,7 +744,7 @@ fn once(
         .filter(|name| heard(name).is_some())
         .collect();
     let mut beside = workers::module(&module).map(|it| Beside::new(it, limits));
-    let mut live = Live::new(Vm::empty(limits), module, saved, &mut said);
+    let mut live = Live::new(Vm::empty(limits), module, kept.saved, &mut said);
     live.views.warn_canvas = true;
     let start = live.vm.name(start);
     let mut meter = Meter {
@@ -913,6 +930,18 @@ fn once(
                             Value::Nil,
                         ];
                         live.answer(&mut said, call, nothing);
+                    }
+                    // As on a phone, but nothing is asked.
+                    ("Updates.channel", _) => {
+                        let joined = kept.channel.clone().map_or(Value::Nil, Value::Text);
+                        live.answer(&mut said, call, vec![joined]);
+                    }
+                    ("Updates.join", [name]) => {
+                        *kept.channel = match name {
+                            Value::Text(name) => Some(name.clone()),
+                            _ => None,
+                        };
+                        live.answer(&mut said, call, vec![]);
                     }
                     // On a phone the next release would run now.
                     ("Updates.restart", _) => {}

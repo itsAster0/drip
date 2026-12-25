@@ -12,6 +12,10 @@ use std::time::Duration;
 /// gives none, it stays after a loss of power.
 pub trait Store: Send + Sync + 'static {
     fn read(&self, path: &str) -> io::Result<Option<Vec<u8>>>;
+    /// Reads several, in the same order. A store that is far away can do them at once.
+    fn read_all(&self, paths: &[String]) -> io::Result<Vec<Option<Vec<u8>>>> {
+        paths.iter().map(|it| self.read(it)).collect()
+    }
     /// Writes a file only if there is none, all of it or nothing. `false` when there is one.
     fn create(&self, path: &str, bytes: &[u8]) -> io::Result<bool>;
     /// Writes a file. Others read the old one or the new one, and never a part.
@@ -20,6 +24,22 @@ pub trait Store: Send + Sync + 'static {
     fn remove(&self, path: &str) -> io::Result<()>;
     /// The names right in a folder. None when it isn't there.
     fn list(&self, folder: &str) -> io::Result<Vec<String>>;
+    /// The paths of the files that lie so many folders deeper.
+    fn list_deep(&self, folder: &str, deeper: usize) -> io::Result<Vec<String>> {
+        let mut all = vec![];
+        for name in self.list(folder)? {
+            let path = format!("{folder}/{name}");
+            match deeper {
+                0 => all.push(path),
+                _ => all.extend(self.list_deep(&path, deeper - 1)?),
+            }
+        }
+        Ok(all)
+    }
+    /// Whether everybody on the internet can read this file without the program.
+    fn is_public(&self, _path: &str) -> io::Result<bool> {
+        Ok(false)
+    }
 }
 
 /// Whether this is one name that means the same everywhere: it leads to no other folder, and hides nothing.
@@ -186,14 +206,24 @@ pub fn try_out(store: &dyn Store) -> io::Result<()> {
     let made = std::thread::scope(|scope| {
         let all: Vec<_> = (0..8).map(|at| scope.spawn(one(at))).collect();
         let all = all.into_iter().map(|it| it.join().expect("it can't panic"));
-        all.collect::<io::Result<Vec<bool>>>()
-    })?;
-    let first = made.iter().position(|it| *it).unwrap_or(0) as u8;
+        all.collect::<Vec<io::Result<bool>>>()
+    });
+    let count = |what: bool| {
+        made.iter()
+            .filter(move |it| matches!(it, Ok(it) if *it == what))
+    };
+    let first = made.iter().position(|it| matches!(it, Ok(true)));
+    let first = first.unwrap_or(0) as u8;
+    let once = count(true).count() == 1 && count(false).count() > 0;
     let read = store.read(&path)?;
     store.remove(&path)?;
-    let once = made.iter().filter(|it| **it).count() == 1;
     if once && read == Some(vec![first; 3]) && store.read(&path)?.is_none() {
         return Ok(());
+    }
+    // One that says that it can't isn't one that lies.
+    let failed = made.into_iter().find_map(Result::err);
+    if let Some(error) = failed.filter(|_| !once) {
+        return Err(error);
     }
     Err(io::Error::other(
         "two programs could write the same file here, so changes would be lost",

@@ -220,9 +220,15 @@ extern "system" fn Java_drip_engine_Engine_close(env: Env, _this: Object, number
 
 /// Begins to look for an update, and gives its number. `wants` hears what to ask the server for.
 #[unsafe(no_mangle)]
-extern "system" fn Java_drip_engine_Updates_look(env: Env, this: Object, place: Object) -> i64 {
+extern "system" fn Java_drip_engine_Updates_look(
+    env: Env,
+    this: Object,
+    place: Object,
+    channels: Object,
+) -> i64 {
     guard(env, || {
-        let (look, wants) = updates::look(&folder(env.read_all(place)?)?)?;
+        let channels = updates::channels(&env.read_all(channels)?)?;
+        let (look, wants) = updates::look(&folder(env.read_all(place)?)?, channels.as_ref())?;
         env.wants(this, &wants)?;
         Ok(look)
     })
@@ -246,11 +252,18 @@ extern "system" fn Java_drip_engine_Updates_piece(
     });
 }
 
-/// The server has sent everything. `wants` hears what comes next.
+/// The server has sent everything, or it hasn't the file. `wants` hears what comes next.
 #[unsafe(no_mangle)]
-extern "system" fn Java_drip_engine_Updates_came(env: Env, this: Object, place: Object, look: i64) {
+extern "system" fn Java_drip_engine_Updates_came(
+    env: Env,
+    this: Object,
+    place: Object,
+    look: i64,
+    there: u8,
+) {
     guard(env, || {
-        let wants = updates::came(&folder(env.read_all(place)?)?, look)?;
+        // As Java writes a `Boolean`.
+        let wants = updates::came(&folder(env.read_all(place)?)?, look, there != 0)?;
         env.wants(this, &wants)
     });
 }

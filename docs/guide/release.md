@@ -46,7 +46,7 @@ Without `--try` it signs the release with the key that `drip keys app.drip` make
 
 When a release was a mistake, `drip rollback app.drip AndroidManifest.xml` sends the code of the one before it again. It first says what that does to saved values.
 
-Both take `--send`, which brings the release to your own server. `drip sync` gets those of others, and `drip channel` says who gets what.
+Both take `--send`, which brings the release to your own server. `drip sync` gets those of others, and `drip channel` says who gets what. `drip guide channels` lets people try new versions.
 
 ## Updates in the app
 
