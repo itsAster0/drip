@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use drip_compiler::{Built, Half, Looked, duration, place, quoted};
-use drip_engine::window::{Came, Seen, Text};
+use drip_engine::window::{Came, PHONES, Seen, Text};
 use std::time::Duration;
 
 /// More texts than this at once help nobody.
@@ -130,6 +130,85 @@ pub fn screen(app: &App, built: &Built, seen: &Seen) -> String {
         }
     }
     out
+}
+
+/// What ends outside of the window of a phone, over all tests of an app.
+#[derive(Default)]
+pub struct Cuts(Vec<CutOff>);
+
+struct CutOff {
+    phone: usize,
+    from: String,
+    what: String,
+    over: i32,
+    below: bool,
+    test: String,
+}
+
+impl Cuts {
+    /// A line of the app is there once for each phone, with the test where it's furthest outside.
+    pub fn add(&mut self, app: &App, built: &Built, seen: &Seen, test: &str) {
+        for cut in &seen.cuts {
+            let (from, mut private) = drawn(app, built, &cut.sites);
+            let what = cut.text.as_ref().map_or(String::new(), |(text, sites)| {
+                private |= drawn(app, built, sites).1;
+                match text.char_indices().nth(LONG) {
+                    _ if private => "a private text".into(),
+                    Some((end, _)) => format!("{}..", quoted(&text[..end])),
+                    None => quoted(text),
+                }
+            });
+            let new = CutOff {
+                phone: cut.phone,
+                from,
+                what,
+                over: cut.over,
+                below: cut.below,
+                test: test.into(),
+            };
+            let same = |it: &&mut CutOff| it.phone == new.phone && it.from == new.from;
+            match self.0.iter_mut().find(same) {
+                Some(it) if it.over < new.over => *it = new,
+                Some(_) => {}
+                None => self.0.push(new),
+            }
+        }
+    }
+
+    /// Nothing when all of it fits.
+    pub fn shown(&self) -> String {
+        let mut out = String::new();
+        for (at, phone) in PHONES.iter().enumerate() {
+            let all: Vec<&CutOff> = self.0.iter().filter(|it| it.phone == at).collect();
+            if all.is_empty() {
+                continue;
+            }
+            out += &format!("Cut off on {}, and nothing scrolls there:\n", phone.name);
+            let first = &all[..all.len().min(SHOWN)];
+            let width = first.iter().map(|it| it.from.chars().count()).max();
+            for it in first {
+                let place = if it.below { "below" } else { "beside" };
+                let what = Some(&it.what).filter(|it| !it.is_empty());
+                let what = what.map_or(String::new(), |it| format!("{it}, "));
+                let test = match it.test.is_empty() {
+                    true => String::new(),
+                    false => format!(", in {}", quoted(&it.test)),
+                };
+                let (from, width) = (&it.from, width.unwrap_or(0));
+                out += &format!(
+                    "  {from:width$}  {what}{} units {place} the window{test}\n",
+                    it.over
+                );
+            }
+            if all.len() > SHOWN {
+                out += &format!("  and {} more\n", all.len() - SHOWN);
+            }
+        }
+        if !out.is_empty() {
+            out += "Put a `scroll` around it, or let one part take the room that is left with `height: .fill`\n";
+        }
+        out
+    }
 }
 
 fn list(title: &str, lines: &[Line]) -> String {

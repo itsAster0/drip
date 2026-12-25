@@ -359,6 +359,61 @@ a.drip:1:27: Something was divided by zero
 }
 
 #[test]
+fn a_test_tells_what_is_cut_off_on_other_phones() {
+    let text = "\
+screen Home() {
+  column(height: .fill) {
+    text(\"Top\")
+    box(height: 600) { }
+    text(\"Never seen\")
+    box {
+      tap { log(\"sent\") }
+      text(\"Send\")
+    }
+  }
+}
+screen Long() {
+  scroll {
+    box(height: 2000) { }
+    text(\"Far down\")
+  }
+}
+screen Side() {
+  box(width: 330) {
+    tap { log(\"sent\") }
+    text(\"Wide\")
+  }
+}
+screen Drawer() {
+  stack(height: .fill) {
+    box(move: 0 - 300, height: 900) { text(\"Menu\") }
+  }
+}
+fn main() { open(Home()) }
+test \"home\" { open(Home()) }
+test \"long\" { open(Long()) }
+test \"side\" { open(Side()) }
+test \"drawer\" { open(Drawer()) }
+";
+    let (_, code, shown) = drip("run-cut", &[("a.drip", text)], &["test", "a.drip"]);
+    let want = "\
+passed: home
+passed: long
+passed: side
+passed: drawer
+Cut off on a small phone (320x640), and nothing scrolls there:
+  a.drip:6   \"Send\", 20 units below the window, in \"home\"
+  a.drip:19  \"Wide\", 10 units beside the window, in \"side\"
+Put a `scroll` around it, or let one part take the room that is left with `height: .fill`
+4 tests: 4 passed
+";
+    assert_eq!((code, &*shown), (0, want));
+    let (_, code, shown) = drip("show-cut", &[("a.drip", text)], &["show", "a.drip"]);
+    assert_eq!(code, 0);
+    assert!(shown.contains("Cut off on a small phone"), "{shown}");
+}
+
+#[test]
 fn a_bug_shows_its_callers() {
     let deep = "\
 fn main() -> int {

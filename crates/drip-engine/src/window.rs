@@ -54,6 +54,42 @@ pub struct Part {
     pub away: bool,
 }
 
+/// A window that tests also look at, besides their own.
+pub struct Phone {
+    /// Such as `a small phone (320x640)`.
+    pub name: &'static str,
+    pub size: [i32; 2],
+    /// How large its letters are, as a part of the usual size.
+    pub letters: f32,
+}
+
+/// Each app should fit these. The first one is about the smallest that is sold, and the second one is a usual one of somebody who
+/// needs larger letters.
+pub const PHONES: [Phone; 2] = [
+    Phone {
+        name: "a small phone (320x640)",
+        size: [320, 640],
+        letters: 1.0,
+    },
+    Phone {
+        name: "a phone with large letters (360x740, letters 1.3 times as large)",
+        size: [360, 740],
+        letters: 1.3,
+    },
+];
+
+/// Something that ends outside of the window, where nothing scrolls to it.
+pub struct Cut {
+    /// The place of the phone in [`PHONES`].
+    pub phone: usize,
+    pub sites: Vec<i64>,
+    /// What it shows, and the sites of that.
+    pub text: Option<(String, Vec<i64>)>,
+    /// So many units are outside, at the side or below.
+    pub over: i32,
+    pub below: bool,
+}
+
 /// What someone wants to know of a run besides how it ended.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Want {
@@ -122,6 +158,9 @@ pub struct Seen {
     pub spent: Vec<(usize, usize, Duration, u64)>,
     /// The effects without an answer, for [`Want::Start`].
     pub waits: Vec<String>,
+    /// Whether to look at the [`PHONES`] at the end, and what doesn't fit them.
+    pub fits: bool,
+    pub cuts: Vec<Cut>,
 }
 
 /// A `press` or a `write` that found nothing.
@@ -204,6 +243,14 @@ impl Window {
         bytes
     }
 
+    /// The window of one of the [`PHONES`].
+    pub fn of_phone(phone: &Phone) -> Vec<u8> {
+        let mut bytes = Self::sized(phone.size[0]);
+        bytes[5..9].copy_from_slice(&phone.size[1].to_le_bytes());
+        bytes[13..17].copy_from_slice(&phone.letters.to_bits().to_le_bytes());
+        bytes
+    }
+
     /// The same window in the dark or not, and with motion or not. Without, a test sees at once what comes at the end.
     pub fn event(dark: bool, moves: bool) -> Vec<u8> {
         let mut bytes = vec![9];
@@ -281,8 +328,21 @@ impl Window {
         found
     }
 
-    fn reading(&self, mut says: impl FnMut(Id) -> Option<String>) -> Vec<(Id, String)> {
-        let (mut found, mut left) = (vec![], vec![WINDOW]);
+    /// The same in one part.
+    pub fn texts_in(&self, part: Id) -> Vec<(Id, String)> {
+        self.reading_in(part, |id| text(&self.screen.nodes[&id]))
+    }
+
+    fn reading(&self, says: impl FnMut(Id) -> Option<String>) -> Vec<(Id, String)> {
+        self.reading_in(WINDOW, says)
+    }
+
+    fn reading_in(
+        &self,
+        part: Id,
+        mut says: impl FnMut(Id) -> Option<String>,
+    ) -> Vec<(Id, String)> {
+        let (mut found, mut left) = (vec![], vec![part]);
         while let Some(id) = left.pop() {
             found.extend(says(id).filter(|it| !it.is_empty()).map(|it| (id, it)));
             left.extend(self.screen.nodes[&id].kids.iter().rev());
@@ -504,6 +564,38 @@ impl Window {
             self.add_parts(id, 0, [0, 0, width, self.height], &mut parts);
         }
         parts
+    }
+
+    /// What can be read or used and ends outside of a window of this size, where nothing scrolls to it. Each with how far it's outside, and
+    /// whether that is below. What the script moves is left out, such as a drawer that waits beside the screen.
+    pub fn cut(&self, size: [i32; 2]) -> Vec<(Id, i32, bool)> {
+        let mut found = vec![];
+        // The parts that are left, and in which directions something around them scrolls.
+        let mut left = vec![(WINDOW, [false; 2])];
+        while let Some((id, mut scrolls)) = left.pop() {
+            let node = &self.screen.nodes[&id];
+            if node.look.shift != [0.0; 2] {
+                continue;
+            }
+            let counts = text(node).is_some_and(|it| !it.is_empty())
+                || matches!(node.content, Some(Content::Input(_)))
+                || node.hears & hears::TAP != 0
+                || node.scroll.is_some();
+            if counts && let Some([x, y, width, height]) = self.place(id) {
+                let over = [(x + width - size[0]).max(-x), y + height - size[1]];
+                let cut = (0..2).find(|&axis| !scrolls[axis] && over[axis] > 0);
+                if let Some(axis) = cut.filter(|_| width > 0 && height > 0) {
+                    found.push((id, over[axis], axis == 1));
+                    // What is in it is cut off with it.
+                    continue;
+                }
+            }
+            if let Some((across, _)) = node.scroll {
+                scrolls[usize::from(!across)] = true;
+            }
+            left.extend(node.kids.iter().rev().map(|&kid| (kid, scrolls)));
+        }
+        found
     }
 
     /// `sight` is the part of the window that what is around it leaves to see.

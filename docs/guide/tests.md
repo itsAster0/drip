@@ -2,6 +2,8 @@
 
 `drip test stops.drip` runs the tests of a file. Keep the working out in a `fn` and test that directly. Then the screen needs few tests. `drip show stops.drip "a failure"` shows the screen at the end of that test as text: each part with its line, place, size and state. Without a test it's what `main` opens, with no answers. `drip profile` takes the same words and says what each step and line took, and why a view was drawn.
 
+A test has a window of 400 x 800 units, and `resize(600)` makes it wide. After a test passes, `drip test` also looks at its last screen on a small phone and on one with large letters. It says what ends outside of the window where nothing scrolls, with its line. Then put a `scroll` around it, or let one part take the room that is left with `height: .fill`.
+
 ```
 use http
 needs Http("bus.example.com")

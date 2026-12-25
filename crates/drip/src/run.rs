@@ -313,6 +313,9 @@ pub fn show(file: &String, test: Option<&String>) -> bool {
         let stopped = want == Want::Start && matches!(outcome, Outcome::Stopped);
         let good = stopped || show_wrong(app, built, id, outcome, &seen);
         print!("{}", seen::screen(app, built, &seen));
+        let mut cuts = seen::Cuts::default();
+        cuts.add(app, built, &seen, "");
+        print!("{}", cuts.shown());
         good
     })
 }
@@ -367,6 +370,7 @@ fn run_one(built: &Built, at: usize, want: Want, costs: bool) -> (Outcome, Seen)
     let mut seen = Seen {
         want,
         costs: costs.then(Vec::new),
+        fits: !costs,
         ..Seen::default()
     };
     let mut time = MadeUp { left: PAUSES };
@@ -426,6 +430,7 @@ pub fn test(files: &[&String]) -> bool {
             continue;
         };
         let tests = tests_of(app, &typed);
+        let mut cuts = seen::Cuts::default();
         // Pack multi-file tests into bounded groups so each test doesn't clone one whole-app module,
         // without rebuilding shared code for every single file.
         for group in test_groups(&typed, &tests) {
@@ -449,11 +454,14 @@ pub fn test(files: &[&String]) -> bool {
                 if show_wrong(app, &mut built, (id, name), outcome, &seen) {
                     passed += 1;
                     println!("passed: {name}");
+                    cuts.add(app, &built, &seen, name);
                 } else {
                     failed += 1;
                 }
             }
         }
+        // It's no mistake, because nobody says how small a phone may be.
+        print!("{}", cuts.shown());
     }
     let mut parts = vec![format!("{passed} passed")];
     parts.extend((failed > 0).then(|| format!("{failed} failed")));

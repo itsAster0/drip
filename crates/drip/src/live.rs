@@ -8,7 +8,7 @@ use drip_engine::live::{End, Live, Out, Outside, Views, Watch, Why, WhyFetched, 
 use drip_engine::saved::{Pretend, Saved, ToyVault};
 use drip_engine::timers::{Spans, Timers};
 use drip_engine::window::{
-    Asked as Told, Came, Cost, Letters, Missed, Part, Seen, Text, Want, Window,
+    Asked as Told, Came, Cost, Cut, Letters, Missed, PHONES, Part, Seen, Text, Want, Window,
 };
 use drip_vm::{Failure, Limits, Vm, profile};
 use std::collections::HashMap;
@@ -251,6 +251,28 @@ fn see(live: &Live<Vm>, window: &Window, seen: &mut Seen) {
     show(&live.views, window, seen);
 }
 
+/// Looks at the last screen on other phones. The test is over, so what a view does because of that counts no more.
+fn fit(live: &mut Live<Vm>, said: &mut Said, window: &mut Window, seen: &mut Seen) {
+    if !seen.fits || live.is_blank() {
+        return;
+    }
+    for (at, phone) in PHONES.iter().enumerate() {
+        live.deliver(said, &Window::of_phone(phone))
+            .expect("a window has a size");
+        draw(live, said, window, &mut Meter::default());
+        for (node, over, below) in window.cut(phone.size) {
+            let texts = window.texts_in(node).into_iter().next();
+            seen.cuts.push(Cut {
+                phone: at,
+                sites: live.views.sites(node),
+                text: texts.map(|(of, text)| (text, live.views.sites(of))),
+                over,
+                below,
+            });
+        }
+    }
+}
+
 /// What a window shows now.
 pub fn show(views: &Views, window: &Window, seen: &mut Seen) {
     let texts = |found: Vec<(u32, String)>| {
@@ -324,6 +346,7 @@ pub fn run_test(
         }
         *seen = Seen {
             want: seen.want,
+            fits: seen.fits,
             costs: seen.costs.is_some().then(Vec::new),
             ..Seen::default()
         };
@@ -636,6 +659,7 @@ fn once(
                         if let Some(files) = live.saved() {
                             files.flush().expect("memory has no trouble");
                         }
+                        fit(&mut live, &mut said, &mut window, seen);
                         return Outcome::Gave(inputs);
                     }
                     // A job is over.
@@ -758,6 +782,7 @@ fn once(
         }
         let Some(next) = timers.next() else {
             see(&live, &window, seen);
+            fit(&mut live, &mut said, &mut window, seen);
             return Outcome::Stopped;
         };
         let due = jobs.next(*now, next.max(*now));
@@ -817,6 +842,7 @@ fn once(
             (_, Some(Asked::Started(results))) => {
                 meter.end(&live, MAIN, seen);
                 see(&live, &window, seen);
+                fit(&mut live, &mut said, &mut window, seen);
                 return Outcome::Gave(results);
             }
             _ => vec![],
