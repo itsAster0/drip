@@ -1,0 +1,161 @@
+/// Stands in for the phone in tests of what uses `table`. A `test` begins with
+///
+/// ```
+/// answer(Table.write, table_pretend.write)
+/// answer(Table.read, table_pretend.read)
+/// answer(Table.rows, table_pretend.rows)
+/// ```
+///
+/// It keeps the rows over a restart, as `earlier { }` has one, and gives them new columns as `table_android` does. An app never has it.
+use table
+
+type Kept {
+  columns: [table.Column]
+  /// By the text of their key, and then by the name of the column
+  rows: [text: [text: table.Cell]] = [:]
+}
+saved kept: [text: Kept] = [:]
+
+pub fn write(plans: [table.Plan], steps: [table.Step]) -> nil! {
+  // First all that can fail, because none of it may be there then.
+  for it in plans { fits(it) else fail }
+  for it in plans { grow(it) }
+  for it in steps {
+    let plan = plans[it.plan]
+    let own = kept[plan.name] else { fail("no table") }
+    match it.does {
+      .Clear => { own.rows = [:] }
+      .Remove(key) => { own.rows.remove(words(key)) }
+      .Put(cells) => {
+        var row: [text: table.Cell] = [:]
+        for column, at in plan.columns { row[column.name] = cells[at] }
+        let key = words(row[plan.key] ?? .Nothing)
+        // What only another release knows stays as it was.
+        let old = own.rows[key] ?? [:]
+        for column in own.columns {
+          if row[column.name] == nil { row[column.name] = old[column.name] ?? column.first ?? .Nothing }
+        }
+        own.rows[key] = row
+      }
+      _ => { fail("table_pretend is older than table") }
+    }
+  }
+}
+
+pub fn read(plan: table.Plan, ask: table.Ask) -> [[table.Cell]]! {
+  fits(plan) else fail
+  grow(plan)
+  let own = kept[plan.name] else { fail("no table") }
+  var rows: [[text: table.Cell]] = []
+  for key, row in own.rows {
+    if ask.where.count(it => !holds(it, row)) == 0 { rows.push(row) }
+  }
+  if ask.columns.len == 0 { return [[.Whole(rows.len)]] }
+  // By the key where they are the same, so that the order is always the same.
+  rows = in_order(in_order(rows, plan.key), ask.by)
+  if ask.down { rows = rows.reverse() }
+  if ask.most > 0 { rows = rows.slice(0, min(ask.most, rows.len)) }
+  return rows.map(row => ask.columns.map(it => row[it] ?? .Nothing))
+}
+
+pub fn rows(plan: table.Plan, keys: [table.Cell]) -> [[table.Cell]]! {
+  fits(plan) else fail
+  grow(plan)
+  let own = kept[plan.name] else { fail("no table") }
+  var rows: [[table.Cell]] = []
+  for key in keys {
+    if let row = own.rows[words(key)] { rows.push(plan.columns.map(it => row[it.name] ?? .Nothing)) }
+  }
+  return rows
+}
+
+// Whether rows that are there can get the columns that are new.
+fn fits(plan: table.Plan) -> nil! {
+  let own = kept[plan.name] else { return nil }
+  for it in plan.columns {
+    let old = own.columns.find(old => old.name == it.name) else {
+      if it.first == nil && own.rows.len > 0 {
+        fail("rows of `{plan.name}` have no `{it.name}`, so it needs a default")
+      }
+      continue
+    }
+    if old.kind != it.kind {
+      fail("`{it.name}` of `{plan.name}` was something else before. Give the new one another name")
+    }
+  }
+}
+
+fn grow(plan: table.Plan) {
+  let own = kept[plan.name] else {
+    kept[plan.name] = Kept { columns: plan.columns }
+    return
+  }
+  for it in plan.columns {
+    if own.columns.count(old => old.name == it.name) > 0 { continue }
+    own.columns.push(it)
+    for key, row in own.rows {
+      var more = row
+      more[it.name] = it.first ?? .Nothing
+      own.rows[key] = more
+    }
+  }
+}
+
+fn words(cell: table.Cell) -> text {
+  match cell {
+    .Nothing => ""
+    .Whole(it) => "{it}"
+    .Number(it) => "{it}"
+    .Words(it) => it
+    _ => ""
+  }
+}
+
+// What has nothing comes first, then numbers, then texts. `sort` leaves those that are the same as they were.
+fn in_order(rows: [[text: table.Cell]], by: text) -> [[text: table.Cell]] {
+  rows.sort(it => words(it[by] ?? .Nothing))
+    .sort(it => number(it[by] ?? .Nothing))
+    .sort(it => kind(it[by] ?? .Nothing))
+}
+fn kind(cell: table.Cell) -> int {
+  match cell {
+    .Nothing => 0
+    .Whole(it) => 1
+    .Number(it) => 1
+    .Words(it) => 2
+    _ => 3
+  }
+}
+fn number(cell: table.Cell) -> num {
+  match cell {
+    .Nothing => 0.0
+    .Whole(it) => it
+    .Number(it) => it
+    _ => 0.0
+  }
+}
+fn is_less(a: table.Cell, b: table.Cell) -> bool {
+  if kind(a) != kind(b) { return kind(a) < kind(b) }
+  if kind(a) == 2 { return words(a) < words(b) }
+  return number(a) < number(b)
+}
+
+fn holds(one: table.If, row: [text: table.Cell]) -> bool {
+  let own = row[one.column] ?? .Nothing
+  let both = own != .Nothing && one.value != .Nothing
+  return match one.how {
+    .Is => own == one.value
+    .Not => own != one.value
+    .Over => both && is_less(one.value, own)
+    .Under => both && is_less(own, one.value)
+    .Holds => both && small(words(own)).has(small(words(one.value)))
+    _ => false
+  }
+}
+// Android knows the letters of every language. These are the ones from A to Z, those with accents in Western Europe, Greek and Cyrillic.
+fn small(all: text) -> text { all.codes().map(it => character(small_one(it))).join("") }
+fn small_one(it: int) -> int {
+  if it >= 65 && it <= 90 || it >= 192 && it <= 222 && it != 215 { return it + 32 }
+  if it >= 913 && it <= 939 || it >= 1040 && it <= 1071 { return it + 32 }
+  return if it >= 1024 && it <= 1039 { it + 80 } else { it }
+}

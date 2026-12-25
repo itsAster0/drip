@@ -32,6 +32,7 @@ Three rules decide the rest:
 | [docs/editing.md](docs/editing.md) | Editing a copy of a record, with the plugin `edit` |
 | [docs/pages.md](docs/pages.md) | Pages that read like what they show, with the plugin `design` |
 | [docs/arrive.md](docs/arrive.md) | Calls that have to arrive, with the plugin `outbox`, and what must not be sent twice |
+| [docs/tables.md](docs/tables.md) | Thousands of records with the plugin `table`, and what a new release does to them |
 | [docs/open.md](docs/open.md) | What plugins can extend, decided and mostly not built yet |
 | [docs/later.md](docs/later.md) | What waits for version 2 |
 | [android](android/README.md) | The Android renderer and its demo |

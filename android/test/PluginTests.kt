@@ -52,6 +52,16 @@ import plugin.http_android.LinesAnswer
 import plugin.http_android.PicturesAnswer
 import plugin.lines.Line
 import plugin.stand_in.Vtop
+import plugin.table.Ask
+import plugin.table.Cell
+import plugin.table.CellKind
+import plugin.table.Column
+import plugin.table.Does
+import plugin.table.Kind as Holds
+import plugin.table.Plan
+import plugin.table.Step
+import plugin.table_android.Store
+import plugin.table_android.TableAnswer
 
 /** Asks a plugin without a script, as the engine does. */
 private class Script(world: World, private val effect: String = "test") : Outlet {
@@ -198,8 +208,142 @@ private fun World.follows(link: String) {
     runner.waitForIdleSync()
 }
 
+private val key = Column("id", Holds.Whole, null)
+private val name = Column("name", Holds.Words, null)
+private val old = Plan("Course", "id", listOf(key, name))
+private val new = Plan("Course", "id", listOf(key, name, Column("credits", Holds.Number, Cell.Number(1.5)), Column("room", Holds.Parts, Cell.Nothing)))
+private val all = Ask(listOf("id", "name"), emptyList(), "id", false, 0)
+
+private fun row(id: Long, name: String) = Does.Put(listOf(Cell.Whole(id), Cell.Words(name)))
+private fun Store.write(plan: Plan, vararg does: Does) = write(listOf(plan), does.map { Step(0, it) })
+private fun Store.names(plan: Plan = old) = read(plan, all).map { (it[1] as Cell.Words).value }
+
+/** An empty folder for the files of a test. */
+private fun World.files(name: String) = File(activity.cacheDir, name).apply {
+    deleteRecursively()
+    mkdirs()
+}
+
+/** What a call says that has to go wrong. */
+private fun wrong(run: () -> Unit): String = try {
+    run()
+    "nothing went wrong"
+} catch (error: Exception) {
+    error.message ?: error.javaClass.simpleName
+}
+
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
 val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "table_android gives a table to a new release, and an older one finds what it had" to {
+        val file = File(files("tables"), "table.db")
+        var store = Store(file)
+        fun again() = store.close().also { store = Store(file) }
+        store.write(old, row(2, "it's \"b\""), row(1, "a\u0000 👍"))
+        same(listOf("a\u0000 👍", "it's \"b\""), store.names())
+        again()
+        val room = Cell.Parts(listOf(Cell.Whole(Long.MAX_VALUE), Cell.Number(2.0), Cell.Nothing, Cell.Words("\"\n"), Cell.Parts(emptyList())))
+        val full = listOf(Cell.Whole(3), Cell.Words(""), Cell.Number(Double.NaN), room)
+        store.write(new, Does.Put(full))
+        val everything = Ask(new.columns.map { it.name }, emptyList(), "id", false, 0)
+        same(listOf(listOf(Cell.Whole(1), Cell.Words("a\u0000 👍"), Cell.Number(1.5), Cell.Nothing), listOf(Cell.Whole(2), Cell.Words("it's \"b\""), Cell.Number(1.5), Cell.Nothing), full), store.read(new, everything))
+        // The older release comes back, and changes only what it knows.
+        again()
+        store.write(old, row(3, "c"))
+        again()
+        same(listOf(full[0], Cell.Words("c"), full[2], full[3]), store.read(new, everything).last())
+        // What can't be done leaves everything as it was, also in the other table.
+        val marks = Plan("Mark", "id", listOf(key))
+        val worse = Plan("Course", "id", listOf(key, Column("name", Holds.Whole, null)))
+        same("`name` of `Course` was something else before. Give the new one another name", wrong { store.write(listOf(marks, worse), listOf(Step(0, Does.Put(listOf(Cell.Whole(1)))))) })
+        same("rows of `Course` have no `hall`, so it needs a default", wrong { store.names(Plan("Course", "id", old.columns + Column("hall", Holds.Words, null))) })
+        same(emptyList<Any>(), store.read(marks, all.copy(columns = listOf("id"))))
+        same(3, store.names().size)
+        store.close()
+    },
+
+    "table_android, stopped at any point, holds each write or nothing of it" to {
+        val folder = files("stops")
+        val store = Store(File(folder, "table.db"))
+        val log = File(folder, "table.db-wal")
+        val marks = Plan("Mark", "id", listOf(key, name))
+        // Each writes the same text into two tables. From the fifth on, there are more columns.
+        val ends = (1..9).map { at ->
+            val course = if (at < 5) row(1, "$at") else Does.Put(listOf(Cell.Whole(1), Cell.Words("$at"), Cell.Number(2.0), Cell.Nothing))
+            val more = (10L..10L + 20 * at).map { Step(1, row(it, "x".repeat(50))) }
+            store.write(listOf(if (at < 5) old else new, marks), listOf(Step(0, course), Step(1, row(1, "$at"))) + more)
+            log.length()
+        }
+        check(ends.zipWithNext().all { (a, b) -> a < b }) { "SQLite began its file anew: $ends" }
+        val data = File(folder, "table.db").readBytes()
+        val written = log.readBytes()
+        val copy = files("stopped")
+        var count = 0
+        fun after(data: ByteArray, log: ByteArray): String {
+            copy.listFiles()!!.forEach { it.delete() }
+            File(copy, "table.db").writeBytes(data)
+            File(copy, "table.db-wal").writeBytes(log)
+            val stopped = Store(File(copy, "table.db"))
+            val course = stopped.names().singleOrNull() ?: "0"
+            val mark = stopped.names(marks).firstOrNull() ?: "0"
+            stopped.close()
+            count++
+            same(course, mark, "the two tables")
+            return course
+        }
+        // The phone went off while it wrote, after any number of bytes.
+        for (cut in (0..written.size step 1999) + ends.flatMap { listOf(it.toInt() - 1, it.toInt()) }) {
+            same("${ends.count { it <= cut }}", after(data, written.copyOf(cut)), "after $cut bytes")
+        }
+        // Something else stands where the rest should be.
+        for (at in listOf(ends[7].toInt() + 40, ends[8].toInt() - 5)) {
+            same("8", after(data, written.clone().also { it[at] = (it[at] + 1).toByte() }), "with another byte at $at")
+        }
+        same("9", after(data, written + ByteArray(5000) { 7 }), "with more behind it")
+        // SQLite moves all of it into the first file, and stops on the way.
+        store.close()
+        val moved = File(folder, "table.db").readBytes()
+        for (cut in 0..moved.size step 2999) same("9", after(moved.copyOf(cut) + data.drop(cut), written), "after $cut bytes were moved")
+        same("9", after(moved, ByteArray(0)), "after all of it")
+        android.util.Log.i("drip", "table_android was stopped $count times")
+    },
+
+    "table_android says when there is no space, and keeps a damaged file" to {
+        val folder = files("damaged")
+        val file = File(folder, "table.db")
+        val store = Store(file)
+        store.write(old, row(1, "a"))
+        val pages = store.database().run {
+            beginTransaction()
+            try {
+                rawQuery("PRAGMA synchronous", null).use { it.moveToFirst(); same(2, it.getInt(0), "FULL") }
+                rawQuery("PRAGMA page_count", null).use { it.moveToFirst(); it.getInt(0) }.also { most -> rawQuery("PRAGMA max_page_count = ${most + 2}", null).use { it.moveToFirst() } }
+            } finally {
+                endTransaction()
+            }
+        }
+        val large = "y".repeat(5000)
+        val said = wrong { store.write(old, row(1, "b"), *Array(50) { row(it + 2L, large) }) }
+        check("SQLITE_FULL" in said) { "$said after $pages pages" }
+        same(listOf("a"), store.names())
+        store.close()
+        file.writeBytes(ByteArray(20_000) { 5 })
+        same("SQLiteDatabaseCorruptException", wrong { store.names() })
+        same(emptyList<String>(), store.names())
+        check(File(folder, "table.db-damaged").length() == 20_000L) { "the damaged file is gone" }
+        store.write(old, row(1, "c"))
+        same(listOf("c"), store.names())
+        store.close()
+    },
+
+    "table_android writes in the order of the calls" to {
+        val script = Script(this)
+        val table = TableAnswer(script.app)
+        val plan = Plan("Order", "id", listOf(key, name))
+        repeat(200) { at -> script.begin(Kinds.nil) { table.write(it, listOf(plan), listOf(Step(0, row(1, "$at")))) } }
+        repeat(200) { same("", script.next()) }
+        same("[[Record(fields=[3, 0, 0.0, 199, []])]]", script.ask(Kinds.list(Kinds.list(CellKind))) { table.read(it, plan, all.copy(columns = listOf("name"))) })
+    },
+
     "http_android asks a server, and says what became of it" to {
         val script = Script(this)
         val http = HttpAnswer(script.app)
