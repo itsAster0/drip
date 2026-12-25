@@ -49,7 +49,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 - Built in: `min` `max` `abs` `round` `floor` `ceil` `div` and `n.is_whole`. `"12.5".num()` and `"12".int()` can fail, as for what people type.
 - `tr("{n} stops", one: "One stop")` is a text in the user's language, and has to stand right there. `drip texts app.drip hi` writes `texts/hi.txt`.
 - For people write `n.show()`, `share.show(.Percent)`, `day.show()` or `t.show()`, as in `1,234`, `76%`, `24 Dec 2026` and `18:45`. A plain `"{n}"` is for servers.
-- `\{` writes a brace, `\"` a quote, `\n` a new line and `\u{915}` a character by its number. Text has `len`, `has`, `find`, `split`, `slice`, `codes`, `int`, `num`, `date` and `time`. `text.len` counts Unicode characters, so some emoji count as more than one. `"a".codes()` is `[97]`, and `character(97)` is `"a"`.
+- `\{` writes a brace, `\"` a quote, `\n` a new line and `\u{915}` a character by its number. Text has `len`, `has`, `find`, `split`, `slice`, `lower`, `upper`, `trim`, `codes`, `int`, `num`, `date` and `time` (`lower` and `upper` cover Latin with accents, Greek and Cyrillic). `"a".codes()` is `[97]`, and `character(97)` is `"a"`.
 
 ## Lists and maps
 
@@ -61,7 +61,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 
 ## Time
 
-`Clock.now()` gives the current `time` and `Clock.zone()` the phone's `Zone`. `time - time` gives a `duration`, and `d / 1ms` (or `/ 1s`, `/ 1m`) a `num`. A `time` becomes a `date` with a zone: `t.date(in: Clock.zone())`. `"2026-12-24".date()` and `"2026-12-24T18:45:00Z".time()` can fail, and `"{t}"` writes them like that. From a number it's `Clock.epoch() + n * 1ms`, or `* 1s`.
+`Clock.now()` gives the current `time` and `Clock.zone()` the phone's `Zone`. `time - time` gives a `duration`, and `d / 1ms` (or `/ 1s`, `/ 1m`) a `num`. With a zone: `t.date(in: zone)` gives the `date` and `t.time_of_day(in: zone)` the `duration` since midnight. `"2026-12-24".date()` and `"2026-12-24T18:45:00Z".time()` can fail, and `"{t}"` writes them like that. From a number it's `Clock.epoch() + n * 1ms`, or `* 1s`.
 
 ## For any type
 

@@ -1047,6 +1047,55 @@ fn main() -> text {
 }
 
 #[test]
+fn time_of_day_handles_zones_and_summer_time() {
+    let text = r#"
+fn at(from: text) -> time { let it = from.time() else { return Clock.epoch() }  return it }
+fn main() -> [text] {
+  let india = Zone { ahead: [19800000] }
+  let europe = Zone { ahead: [3600000, 1774746000000, 7200000, 1792890000000, 3600000] }
+  return [
+    "{at("2026-12-25T03:30:00Z").time_of_day(in: india)}",
+    "{at("2026-12-25T18:30:00Z").time_of_day(in: india)}",
+    "{at("2026-03-29T00:59:00Z").time_of_day(in: europe)}",
+    "{at("2026-03-29T01:00:00Z").time_of_day(in: europe)}",
+    "{at("2026-10-25T00:59:00Z").time_of_day(in: europe)}",
+    "{at("2026-10-25T01:00:00Z").time_of_day(in: europe)}",
+    "{(Clock.epoch() - 1m).time_of_day(in: Zone { ahead: [0] })}"
+  ]
+}
+"#;
+    assert_eq!(
+        run(text, &[]),
+        "[\"9h\", \"0ms\", \"119m\", \"3h\", \"179m\", \"2h\", \"1439m\"]"
+    );
+}
+
+#[test]
+fn text_lower_upper_and_trim() {
+    let text = r#"
+fn main() -> [text] {
+  return [
+    "already lower 123".lower(),
+    "Café NAÏVE Łódź Ÿ".lower(),
+    "café naïve łódź ÿ".upper(),
+    "ΑΛΦΑ ΆΈΉΊΌΎΏ".lower(),
+    "αλφα άέήίόύώ ς".upper(),
+    "ПРИВЕТ ЁЖ".lower(),
+    "привет ёж".upper(),
+    "नमस्ते 42 × ÷".lower(),
+    "  \t\n hello world \r\n\u{a0}".trim(),
+    "   ".trim(),
+    "plain".trim()
+  ]
+}
+"#;
+    assert_eq!(
+        run(text, &[]),
+        "[\"already lower 123\", \"café naïve łódź ÿ\", \"CAFÉ NAÏVE ŁÓDŹ Ÿ\", \"αλφα άέήίόύώ\", \"ΑΛΦΑ ΆΈΉΊΌΎΏ Σ\", \"привет ёж\", \"ПРИВЕТ ЁЖ\", \"नमस्ते 42 × ÷\", \"hello world\", \"\", \"plain\"]"
+    );
+}
+
+#[test]
 fn a_number_from_a_text() {
     let mut seed = 0x1234_5678_9abc_def1u64;
     let mut next = || {
