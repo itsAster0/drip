@@ -49,6 +49,8 @@ private fun World.refuses(why: String, get: (Want, (Long, ByteArray, Int) -> Uni
 private fun World.good(text: String, number: Long) {
     until("\"$text\"") { activity.renderer.view.isAttachedToWindow && text in activity.renderer.view.words() }
     until("release $number") { activity.engine.release.let { it?.number == number && !it.isNew } }
+    // Another one after an update that the app started itself.
+    renderer = main { activity.renderer }
 }
 
 private fun World.hits(words: String) {
@@ -415,8 +417,9 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         Server.forget()
         Folder(this, 2).use { server ->
             server.says = { "404 No" }
+            val looks = DemoActivity.looks.size
             restart()
-            same("there is no update", looks(1))
+            same("there is no update", looks(looks))
             val before = server.asked.size
             Server.forget()
             hits("Loop")
