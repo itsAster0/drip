@@ -109,7 +109,10 @@ view Sheet() {
 /// Only if the user taps does a ready update start now. Otherwise the next start shows it.
 view UpdateBanner() {
   match Updates.state {
-    .Loading(done) => progress(done, "Downloading an update")
+    .Loading(done) => column(gap: 4) {
+      text("Downloading an update")
+      progress(done, "How much is here")
+    }
     .Ready(.Urgent, note) => UpdateCard("This version isn't safe any more", note)
     .Ready(.Important, note) => UpdateCard("An update is ready", note)
     .Failed(why) => text(why.message, .bad)

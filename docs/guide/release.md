@@ -57,9 +57,9 @@ view Update() {
     .Ready(.Important, note) => card {
       text(if note != "" { note } else { "An update is ready" })
       button("Restart to update") {
-        updating = true          // the app shows a loading screen while this is true
+        updating = true // the app shows a loading screen while this is true
         Updates.restart()
-        updating = false         // only when nothing was started
+        updating = false // only when nothing was started
       }
     }
     _ => { }
