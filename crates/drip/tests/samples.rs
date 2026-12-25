@@ -46,6 +46,14 @@ fn five_sample_apps_check_test_and_show() {
     }
 }
 
+#[test]
+fn the_scripts_of_the_speed_test_work() {
+    let (ok, said) = run("trial", &["check", "speed.drip"]);
+    assert!(ok && !said.contains("warning"), "{said}");
+    let (ok, said) = run("trial", &["test", "speed.drip"]);
+    assert!(ok && said.ends_with("1 test: 1 passed\n"), "{said}");
+}
+
 /// Each sample has its own copies of the plugins that it uses, as an app would. A new file of the original has to come along too.
 #[test]
 fn copied_plugins_match_originals() {
@@ -63,6 +71,7 @@ fn copied_plugins_match_originals() {
     let top = root().join("../..");
     for (original, copy) in [
         ("plugins/json.drip", "samples/news/plugins/json.drip"),
+        ("plugins/json.drip", "samples/trial/plugins/json.drip"),
         ("plugins/form.drip", "samples/shop/plugins/form.drip"),
         (
             "samples/phone/plugins/http.drip",
