@@ -627,8 +627,8 @@ fn ends_the_same(folder: &PathBuf, text: &str, shown: &str) -> Result<(), String
     if said.contains("isn't the same") {
         return Err(said);
     }
-    let steps = said.lines().filter_map(|it| it.trim().split(' ').next());
-    let last = steps.filter(|it| it.parse::<usize>().is_ok()).last();
+    let mut steps = said.lines().filter_map(|it| it.trim().split(' ').next());
+    let last = steps.rfind(|it| it.parse::<usize>().is_ok());
     let end = replay(&[last.unwrap()]);
     let missing = shown.lines().find(|it| !end.contains(&format!("\"{it}\"")));
     missing.map_or(Ok(()), |it| Err(format!("{it} is missing:\n{end}")))
