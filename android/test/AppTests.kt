@@ -199,7 +199,15 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "kit, dark, large: every part, as a person sees it" to { kit("kit-dark-large") },
     "kit, mirrored: every part, as a person sees it" to { kit("kit-mirrored") },
 
-    "pages: the design system" to { pages("pages") },
+    "pages: the design system" to {
+        pages("pages")
+        turn(true)
+        until("the wide window") { renderer.view.width > renderer.view.height && renderer.view.parts().any { it is BoxPart && it.width > renderer.view.height } }
+        shot("pages-wide")
+        whole()
+        turn(false)
+    },
+    "pages, dark: the design system" to { pages("pages-dark") },
     "pages, dark, large: the design system" to { pages("pages-dark-large") },
     "pages, mirrored: the design system" to { pages("pages-mirrored") },
 
@@ -984,11 +992,20 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         fun field() = renderer.view.parts().filterIsInstance<EditText>().firstOrNull()
         /** The one view that the plugin got, for the row with this text. */
         fun held(text: String): View? = generateSequence(showing(text) as View?) { it.parent as? View }.firstOrNull { it is Content }
+        /** While the keyboard comes or goes, a row can be away for a moment. */
+        fun <T> with(text: String, run: (View) -> T): T {
+            var done: List<T> = emptyList()
+            until("\"$text\" on the screen") {
+                done = listOfNotNull(showing(text)).map(run)
+                done.isNotEmpty()
+            }
+            return done.single()
+        }
         fun place(text: String) = IntArray(2).also(showing(text)!!::getLocationInWindow)[1]
-        fun top(text: String) = main { place(text) }
-        fun click(text: String) = main { (showing(text)!!.parent as View).performClick() }
+        fun top(text: String) = with(text) { place(text) }
+        fun click(text: String) = with(text) { (it.parent as View).performClick() }
         fun pull(text: String) {
-            val (x, y) = main { IntArray(2).also(showing(text)!!::getLocationInWindow).let { it[0] + 10 to it[1] + 10 } }
+            val (x, y) = with(text) { row -> IntArray(2).also(row::getLocationInWindow).let { it[0] + 10 to it[1] + 10 } }
             drag(x, y, x, y + 200)
         }
 
@@ -996,7 +1013,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("One has 1")
         write("Ad", "Words")
         shows("pulls, Ad")
-        val before = main { held("One has 1")!! }
+        val before = with("One has 1") { held("One has 1")!! }
         val typed = main { field()!! }
         check(top("One has 1") < top("Two has 0")) { "the first row isn't the first" }
         // With the keyboard open. Neither the view of the plugin nor what is inside is made again.
