@@ -1730,24 +1730,26 @@ pub mod tests {
 
     #[test]
     fn worker_shared_budget_reached_by_two_workers_at_once() {
-        // Each worker builds a ~700 kB list of strings; 1 fits in 1.4 MB, 2 at once exceed it.
+        // `grow` fits in the 1.4 MB when it's alone, and not next to what `hold` never gives back.
         let code = r#"
             state ok = 0
-            worker fn grow(n: int) -> int {
+            fn parts(n: int) -> [text] {
               var parts: [text] = []
               var s = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-              for i in 0..n {
-                parts.push("{s}-{i}")
-              }
-              // Hold the list briefly so both workers overlap in memory.
-              var spin = 0
-              for j in 0..2000000 { spin += 1 }
-              return parts.len + spin - spin
+              for i in 0..n { parts.push("{s}-{i}") }
+              return parts
             }
+            worker fn hold(n: int) -> int {
+              let all = parts(n)
+              var i = 0
+              while true { i += 1 }
+              return all.len
+            }
+            worker fn grow(n: int) -> int { parts(n).len }
             worker fn echo(t: text) -> int { t.len }
             screen Home() {
-              button("Grow1") { ok = grow(6000) }
-              button("Grow2") { ok = grow(6000) }
+              button("Hold") { ok = hold(6000) }
+              button("Grow") { ok = grow(8000) }
               button("Huge") {
                 var s = "a"
                 for i in 0..21 { s = "{s}{s}" }
@@ -1757,11 +1759,10 @@ pub mod tests {
             }
             fn main() { open(Home()) }
         "#;
-        let mut runs = Runs::new(code);
         let cfg = Config {
             threads: 2,
             limits: Limits {
-                steps: 100_000_000,
+                steps: u64::MAX >> 1,
                 depth: 1_000,
                 copies: 100_000_000,
                 bytes: 1_400_000,
@@ -1769,12 +1770,34 @@ pub mod tests {
             },
             ..Config::new(LIMITS)
         };
-        let rx = enable_test_workers(&mut runs, cfg);
+        let mut alone = Runs::new(code);
+        let rx = enable_test_workers(&mut alone, cfg);
+        alone.press("Grow");
+        recv_worker(&mut alone, &rx);
+        assert!(alone.shows("ok:8000"), "{:?}", alone.phone.troubles);
 
-        // Two workers running concurrently exceed the shared 1.4 MB budget.
-        runs.press("Grow1");
-        runs.press("Grow2");
-        recv_worker(&mut runs, &rx);
+        // An input that is larger than the budget never gets there.
+        assert!(alone.phone.troubles.is_empty());
+        alone.press("Huge");
+        recv_worker(&mut alone, &rx);
+        assert!(
+            alone
+                .phone
+                .troubles
+                .iter()
+                .any(|t| t.starts_with("bug Memory")),
+            "expected queued input Bug::Memory, got {:?}",
+            alone.phone.troubles
+        );
+
+        let mut runs = Runs::new(code);
+        let rx = enable_test_workers(&mut runs, cfg);
+        runs.press("Hold");
+        // From here on there is too little left for the other one, whichever gets the rest.
+        while runs.app.workers.as_ref().unwrap().held() < 650_000 {
+            std::thread::yield_now();
+        }
+        runs.press("Grow");
         recv_worker(&mut runs, &rx);
         assert!(
             runs.phone
@@ -1784,19 +1807,6 @@ pub mod tests {
             "expected shared budget Bug::Memory, got troubles={:?}, screen={}",
             runs.phone.troubles,
             runs.phone.window.screen
-        );
-
-        // An input that is larger than the budget never gets there.
-        runs.phone.troubles.clear();
-        runs.press("Huge");
-        recv_worker(&mut runs, &rx);
-        assert!(
-            runs.phone
-                .troubles
-                .iter()
-                .any(|t| t.starts_with("bug Memory")),
-            "expected queued input Bug::Memory, got {:?}",
-            runs.phone.troubles
         );
     }
 
