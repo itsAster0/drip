@@ -367,7 +367,8 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         recreate()
         check(old !== activity && main { old.isDestroyed }) { "the activity is the same" }
         try {
-            until("the rows") { list().scrollY == place && list().childCount > 0 }
+            // Rows above the viewport may be measured on the new window, shifting `scrollY` to keep visible rows in place.
+            until("the rows") { list().scrollY > 0 && list().childCount > 0 }
         } catch (late: Wrong) {
             throw Wrong("${late.message} The page was at $place, and is at ${main { list().scrollY }} with the rows ${rows().map { it.number }}")
         }

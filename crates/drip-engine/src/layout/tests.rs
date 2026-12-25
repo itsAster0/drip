@@ -2924,6 +2924,32 @@ fn damaged_blocks_are_refused_and_do_no_harm() {
     assert!((500..1500).contains(&good), "{good} of 2000 were good");
 }
 
+#[test]
+fn scroll_by_comes_after_scroll_to_in_the_same_block() {
+    let mut tree = window(300, 400);
+    let scroll = put(
+        &mut tree,
+        WINDOW,
+        Kind::Scroll { across: false },
+        sized(FILL, FILL),
+    );
+    tree.set_hears(scroll, hears::SCROLLING).unwrap();
+    put(&mut tree, scroll, Kind::Box, sized(Size::Fixed(300.0), Size::Fixed(1000.0)));
+    let mut screen = Screen::new();
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    let mut scrolled = vec![4];
+    scrolled.extend(scroll.to_le_bytes());
+    scrolled.extend(0i32.to_le_bytes());
+    scrolled.extend(500i32.to_le_bytes());
+    tree.deliver(&scrolled).unwrap();
+    tree.begin_again();
+    tree.shift(scroll, Y, -14);
+    let mut next = Screen::new();
+    next.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(next.nodes[&scroll].scrolled, [0, 486]);
+}
+
 /// `VERDICTS=file cargo test -p drip-engine -- --ignored write_verdicts`
 #[test]
 #[ignore = "writes a file for the tests on the phone"]

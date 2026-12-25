@@ -75,7 +75,8 @@ impl Tree {
         }
         self.room.left_over = left_over;
         self.write_moves(&mut out);
-        for (id, to, smooth) in std::mem::take(&mut self.scroll_to) {
+        let scroll_to = std::mem::take(&mut self.scroll_to);
+        for &(id, to, smooth) in &scroll_to {
             let n = slot(id);
             if self.paint[n].made {
                 let x = if self.right_to_left {
@@ -86,6 +87,17 @@ impl Tree {
                 start(&mut out, change::SCROLL_TO, id);
                 [x, to[Y]].map(near).put(&mut out);
                 smooth.put(&mut out);
+            }
+        }
+        // A list whose guesses above changed in the same block shifts after `scroll_to`, so `scroll_to` doesn't wipe it.
+        for &(id, ..) in &scroll_to {
+            let n = slot(id);
+            if self.paint[n].made {
+                let shift = std::mem::take(&mut self.paint[n].shift);
+                if shift != [0; 2] {
+                    start(&mut out, change::SCROLL_BY, id);
+                    shift.map(near).put(&mut out);
+                }
             }
         }
         let lost = std::mem::take(&mut self.lost);
@@ -291,14 +303,16 @@ impl Tree {
             }
             let furthest = (node.inside[X] - node.size[X]).max(0);
             let more = furthest - std::mem::replace(&mut paint.furthest, furthest);
-            let mut shift = std::mem::take(&mut paint.shift);
-            if self.right_to_left {
-                // The renderer counts from the left, but a scroll starts at the right and stays as far from there.
-                shift[X] = shift[X].saturating_add(more);
-            }
-            if shift != [0; 2] {
-                start(out, change::SCROLL_BY, id);
-                shift.map(near).put(out);
+            if !self.scroll_to.iter().any(|&(scroll, ..)| scroll == id) {
+                let mut shift = std::mem::take(&mut paint.shift);
+                if self.right_to_left {
+                    // The renderer counts from the left, but a scroll starts at the right and stays as far from there.
+                    shift[X] = shift[X].saturating_add(more);
+                }
+                if shift != [0; 2] {
+                    start(out, change::SCROLL_BY, id);
+                    shift.map(near).put(out);
+                }
             }
         }
     }
