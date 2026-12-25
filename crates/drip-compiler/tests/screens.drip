@@ -620,3 +620,37 @@ test "a time is picked on a clock" {
   back()
   check(shows("At 2026-12-24T09:52:00Z"))
 }
+
+type Baker { key id: int, likes: int }
+type Cake { key id: int, by: Baker }
+
+state cakes: [Cake] = []
+
+// So many that the interpreter takes them together, and so few that the screen remembers each one that it read.
+fn bake() {
+  for i in 0..40 { cakes.push(Cake { id: i, by: Baker { id: i, likes: 1 } }) }
+}
+
+fn likes(all: [Cake]) -> int {
+  var sum = 0
+  var odd = 0
+  for cake in all {
+    sum += cake.by.likes
+    // It needs a register, as the baker did before.
+    odd += cake.id % 2 * 100
+  }
+  return sum + odd
+}
+
+screen Cakes() {
+  text("{likes(cakes)} likes")
+  button("Like") { cakes[17].by.likes += 1 }
+}
+
+test "a sum over many rows sees a change in one of them" {
+  bake()
+  open(Cakes())
+  check(shows("2040 likes"))
+  press("Like")
+  check(shows("2041 likes"))
+}
