@@ -30,6 +30,7 @@ Three rules decide the rest:
 | [docs/design.md](docs/design.md) | How it works inside, and why |
 | [docs/forms.md](docs/forms.md) | A form for any record, made by the plugin `form` |
 | [docs/editing.md](docs/editing.md) | Editing a copy of a record, with the plugin `edit` |
+| [docs/pages.md](docs/pages.md) | Pages that read like what they show, with the plugin `design` |
 | [docs/open.md](docs/open.md) | What plugins can extend, decided and mostly not built yet |
 | [docs/later.md](docs/later.md) | What waits for version 2 |
 | [android](android/README.md) | The Android renderer and its demo |

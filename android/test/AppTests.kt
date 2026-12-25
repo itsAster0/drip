@@ -105,6 +105,28 @@ private fun World.whole() = main {
     }
 }
 
+/** The pages of the plugin `design`: what is on them, what a screen reader says, and a picture of each. */
+private fun World.pages(name: String) {
+    shows("Profile")
+    shot("$name-1")
+    val lines = said("$name-1")
+    // A row is one thing, with its name and its value.
+    check(lines.any { "\"Programme, B.Tech\"" in it } && lines.any { "\"Courses, 7\" clickable" in it }) { lines.joinToString("\n") }
+    named(lines)
+    whole()
+    press("Courses")
+    shows("Course 1")
+    shot("$name-2")
+    named(said("$name-2"))
+    whole()
+    key(KeyEvent.KEYCODE_BACK)
+    shows("Profile")
+    press("Another appearance")
+    settle()
+    shot("$name-3")
+    whole()
+}
+
 /** Goes through the whole kit and leaves a picture of each page. */
 private fun World.kit(name: String) {
     shows("The kit")
@@ -182,6 +204,10 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "kit: every part, as a person sees it" to { kit("kit") },
     "kit, dark, large: every part, as a person sees it" to { kit("kit-dark-large") },
     "kit, mirrored: every part, as a person sees it" to { kit("kit-mirrored") },
+
+    "pages: the design system" to { pages("pages") },
+    "pages, dark, large: the design system" to { pages("pages-dark-large") },
+    "pages, mirrored: the design system" to { pages("pages-mirrored") },
 
     "signin: a person signs in with a code" to {
         shows("Sign in to VTOP")
