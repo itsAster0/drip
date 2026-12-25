@@ -82,6 +82,8 @@ pub enum Say<'a> {
     },
     /// The renderer has the first screen. The answer is [`News::Drawn`], once the user can see it.
     First,
+    /// The app now does something about a job or a [`News::Wakes`], so nobody may do it once more.
+    Begins { number: u64 },
     /// A job or a [`News::Wakes`] is over, and what it saved is on the disk. `why` it didn't work can be a text of the app, so it's for no log.
     Worked { number: u64, why: Option<&'a str> },
     /// What the app made with words, for the plugins that brought them. First when `main` is over, and again when others are there. One in
@@ -146,6 +148,10 @@ pub fn write(say: &Say) -> Vec<u8> {
             put_text(&mut out, why.unwrap_or_default());
         }
         Say::Left => out.push(9),
+        Say::Begins { number } => {
+            out.push(11);
+            out.extend(number.to_le_bytes());
+        }
         Say::Words(words) => {
             out.push(10);
             put_count(&mut out, words.len());

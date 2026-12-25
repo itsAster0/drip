@@ -86,8 +86,18 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      */
     private val leaving = ArrayDeque<Phone?>()
 
-    /** Who waits for each job. */
-    private val jobs = HashMap<Long, (String?) -> Unit>()
+    /** A job, or an event that wakes the app, and who waits for its end. */
+    private class Work(val news: (number: Long) -> Bytes, val done: (String?) -> Unit) {
+        /** The app has begun with it, so it may not come a second time. */
+        @Volatile var begun = false
+        /** It came from another engine. One goes no further than that, or an app that can't start would do nothing else. */
+        var moved = false
+    }
+
+    private val jobs = HashMap<Long, Work>()
+
+    /** Gives another engine what this one took and never began. It says whether there is one. For the [AppEngine]. */
+    internal var elsewhere: ((Engine) -> Boolean) -> Boolean = { false }
     private var lastJob = 0L
 
     /** What runs, once it's known. Always null without [Updates]. */
@@ -135,7 +145,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         }
         close()
         // Nobody can add one any more.
-        for (done in synchronized(jobs) { jobs.values.toList().also { jobs.clear() } }) done("the app was closed")
+        for (work in synchronized(jobs) { jobs.entries.sortedBy { it.key }.map { it.value }.also { jobs.clear() } }) {
+            val again = !work.begun && !work.moved
+            work.moved = true
+            if (!again || !elsewhere { it.takes(work) }) work.done("the app was closed")
+        }
         val end: (Phone) -> Unit = { if (why == null) it.ended() else it.failed(why) }
         synchronized(this) {
             this.end = end
@@ -190,19 +204,19 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      * null, or with the reason why it didn't work. That can be a text of the app, so it's for no log. `false` when the engine is over.
      */
     fun job(name: String, most: Long = Wakes.LONGEST, done: (why: String?) -> Unit) =
-        works(done) { Bytes().byte(10).long(it).long(most).text(name) }
+        takes(Work({ Bytes().byte(10).long(it).long(most).text(name) }, done))
 
     /**
      * As [happened], for something that Android woke the app for. So it waits some seconds for a `main` that isn't over, and an engine without
      * a screen stays until each `on` for it is over. Then [done] hears of it, as in [job], but it waits for no job.
      */
     fun wakes(event: String, inputs: List<Any?>, most: Long = Wakes.LONGEST, done: (why: String?) -> Unit) =
-        works(done) { Bytes().byte(12).long(it).long(most).text(event).values(inputs) }
+        takes(Work({ Bytes().byte(12).long(it).long(most).text(event).values(inputs) }, done))
 
-    private fun works(done: (String?) -> Unit, news: (number: Long) -> Bytes): Boolean {
-        val number = synchronized(jobs) { (++lastJob).also { jobs[it] = done } }
+    private fun takes(work: Work): Boolean {
+        val number = synchronized(jobs) { (++lastJob).also { jobs[it] = work } }
         // When it's gone from the list, it has heard of the end.
-        return tell(news(number)) || synchronized(jobs) { jobs.remove(number) } == null
+        return tell(work.news(number)) || synchronized(jobs) { jobs.remove(number) } == null
     }
 
     /** What the thread does, until the engine ends. */
@@ -315,10 +329,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 server?.drawn()
             }
             8 -> {
-                val done = synchronized(jobs) { jobs.remove(bytes.getLong()) }
+                val work = synchronized(jobs) { jobs.remove(bytes.getLong()) }
                 val well = bytes.get().toInt() == 1
                 val why = bytes.text()
-                done?.invoke(if (well) null else why)
+                work?.done?.invoke(if (well) null else why)
             }
             9 -> {
                 // Without a `leave` the user went back from the last screen. One that was made anew meanwhile stays.
@@ -328,6 +342,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 phone = nobody
                 gone.forEach(Phone::ended)
             }
+            11 -> synchronized(jobs) { jobs[bytes.getLong()] }?.begun = true
             10 -> plugins?.words(List(bytes.getInt()) { Word(bytes.text(), bytes.text(), bytes.fields()) })
             else -> throw IllegalStateException("the engine said $kind")
         }

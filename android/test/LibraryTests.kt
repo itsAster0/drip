@@ -462,6 +462,22 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(0, one.ends.size + two.ends.size, "more ends")
     },
 
+    "library: a job that an engine never began goes to the next one, once" to {
+        val module = module("jobs")
+        val folder = scratch()
+        for ((broken, end) in listOf(1 to "Count null", 9 to "Count the app was closed")) {
+            val ends = LinkedBlockingQueue<String>()
+            val made = AtomicInteger()
+            val app = AppEngine({ Engine(folder) }) { engine, phone ->
+                engine.start(if (made.incrementAndGet() <= broken) byteArrayOf(1, 2, 3) else module, phone)
+            }
+            app.job("jobs.Count", 20_000) { ends += "Count $it" }
+            same(end, ends.poll(20, TimeUnit.SECONDS))
+            same(null, ends.poll(300, TimeUnit.MILLISECONDS), "a second end")
+            same(2, made.get(), "engines")
+        }
+    },
+
     "library: a renderer that is closed leaves nothing behind" to {
         fun threads() = Thread.getAllStackTraces().keys.count { it.name == "drip pictures" }
         val before = threads()
