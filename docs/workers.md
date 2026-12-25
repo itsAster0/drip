@@ -26,7 +26,30 @@ fn load() -> nil! {
 
 ## What it costs and saves
 
-NUMBERS
+How long the thread of the screen was busy, in ms, on a cloud machine with an AMD EPYC processor: the middle one of 9 rounds. `Press` is the event that
+calls, with the copy that goes there. `Answer` is the event that gets the result. No phone was measured, and one is some times slower. A frame has 16.7 ms.
+
+| Work on records with 6 fields | Records | Without | Press | Answer | Until the result shows |
+|---|---:|---:|---:|---:|---:|
+| Sort by a name | 10,000 | 1.5 | 1.7 | 0.5 | 7.3 |
+| | 100,000 | 16.8 | 17.1 | 3.0 | 84.0 |
+| Search in two texts | 10,000 | 0.5 | 4.0 | 0.1 | 11.1 |
+| | 100,000 | 3.2 | 18.0 | 0.2 | 60.9 |
+| Read json | 1,000 | 6.7 | 0.03 | 0.5 | 7.8 |
+| | 10,000 | **44.8** | 0.1 | **4.7** | 63.2 |
+| | 20,000 | 84.1 | 0.2 | 7.2 | 105.7 |
+| | 50,000 | 216.4 | 0.4 | | `Memory` after 194.8 |
+| | 100,000 | `Memory` after 142.5 | 0.7 | | `Memory` after 193.4 |
+
+- **Json is what it's for.** 10,000 records held up nearly three frames, and with a worker less than a third of one. An app without a worker is as fast as before.
+- **It makes a sort or a search of records slower**, also for the screen: copying all of them there takes as long as the work, or longer. So sort and search where
+  the records are, or let the worker that reads them do it too, and give back only what is shown.
+- **Json needs many times its own size while it's read.** So 50,000 records (7 MB) go over the 64 MB of the workers, though not over the 128 MB of the app, and 100,000
+  over both. Ask the server for less at once.
+- Four busy workers didn't make a fling miss a frame: in 400 steps none took over 8.3 ms, and the slowest 3.1 ms.
+
+`drip build` makes a module of [trials/speed/workers.drip](../trials/speed/workers.drip), with `plugins/json.drip` in a folder `plugins` next to it, and
+`cargo run --release -p drip --example workers -- <module> 10000` presses its buttons.
 
 ## How it works
 

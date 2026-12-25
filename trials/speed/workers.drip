@@ -37,7 +37,7 @@ worker fn read_beside(raw: text) -> [Expense]! { read(raw) }
 
 screen Home() {
   text(got)
-  for n in [10000, 100000] {
+  for n in [1000, 10000, 20000, 50000, 100000] {
     button("make {n}") {
       all = many(n)
       got = "made {n}"
