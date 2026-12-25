@@ -39,6 +39,19 @@ struct Place {
     failed: bool,
     /// It isn't fetched before that by itself.
     again: i64,
+    /// Its own fetch set `loading`, which it does when it has an answer and goes on.
+    set: bool,
+    /// The fetch that runs gave an answer and goes on, for more of them. When the first one came.
+    connected: Option<i64>,
+    /// The last fetch was one of these, and it's over.
+    apart: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Own {
+    Old,
+    Loading,
+    Other,
 }
 
 /// A state of a source that was set, so somebody has to look at it.
@@ -53,8 +66,8 @@ struct Touch {
 pub(super) struct Sources {
     /// Those of the newest version.
     all: Vec<Rc<Source>>,
-    /// The number of each state that can change what the engine does, in order, with its source and whether it's `old`.
-    watched: Vec<(u32, usize, bool)>,
+    /// The number of each state that can change what the engine does, in order, with its source.
+    watched: Vec<(u32, usize, Own)>,
     /// The number of each state that a screen can show, in order, with the fetch of its source.
     seen: Vec<(u32, u32)>,
     places: Vec<Place>,
@@ -67,6 +80,8 @@ pub(super) struct Sources {
     due: i64,
     /// There can be more places than are kept.
     crowded: bool,
+    /// The app is in the background, so nobody sees what the screens show.
+    away: bool,
 }
 
 impl Sources {
@@ -81,6 +96,7 @@ impl Sources {
             now: 0,
             due: i64::MIN,
             crowded: false,
+            away: false,
         }
     }
 
@@ -89,10 +105,12 @@ impl Sources {
         self.watched.clear();
         self.seen.clear();
         for (at, source) in self.all.iter().enumerate() {
-            let others = [source.updated, source.loading].into_iter();
-            let others = others.chain(source.fresh).chain(source.keep);
-            self.watched.extend(others.map(|state| (state, at, false)));
-            self.watched.push((source.old, at, true));
+            let others = [Some(source.updated), source.fresh, source.keep];
+            let others = others.into_iter().flatten();
+            self.watched
+                .extend(others.map(|state| (state, at, Own::Other)));
+            self.watched.push((source.loading, at, Own::Loading));
+            self.watched.push((source.old, at, Own::Old));
             for first in [
                 source.value,
                 source.updated,
@@ -127,15 +145,23 @@ impl Sources {
         Some((scope, self.seen[at].1))
     }
 
-    /// The script is about to set this cell, or something puts it back.
-    pub fn touch(&mut self, cell: Cell) {
+    /// The script is about to set this cell, or something puts it back. `by` is the source that the script fetches.
+    pub fn touch(&mut self, cell: Cell, by: Option<(u64, u32)>) {
         let Cell::State { scope, value } = cell else {
             return;
         };
         let at = self.watched.binary_search_by_key(&value, |it| it.0);
         if let Ok(at) = at {
-            let (_, source, old) = self.watched[at];
-            self.look_at(Touch { scope, source, old });
+            let (_, source, own) = self.watched[at];
+            let fetch = self.all[source].fetch;
+            if own == Own::Loading && by == Some((scope, fetch)) {
+                self.place(scope, fetch).set = true;
+            }
+            self.look_at(Touch {
+                scope,
+                source,
+                old: own == Own::Old,
+            });
         }
     }
 
@@ -187,6 +213,9 @@ impl Sources {
                 tries: 0,
                 failed: false,
                 again: i64::MIN,
+                set: false,
+                connected: None,
+                apart: false,
             });
             self.places.len() - 1
         });
@@ -245,8 +274,10 @@ impl<I: Interpreter> Live<I> {
         due.into_iter().chain(ends.into_iter().flatten()).min()
     }
 
-    /// The network is back, so nothing waits after a failure any more.
+    /// The network is back or another one, so nothing waits after a failure any more. What is connected begins again, because the old
+    /// connection can be gone without anybody hearing of it.
     pub fn online(&mut self, out: &mut impl Outside) {
+        self.disconnect(out);
         for place in &mut self.sources.places {
             (place.tries, place.again) = (0, i64::MIN);
         }
@@ -303,6 +334,32 @@ impl<I: Interpreter> Live<I> {
             .collect();
         all.sort_unstable();
         self.show_only(out, &all);
+    }
+
+    /// The app went to the background, or came back. Meanwhile nothing is fetched for the screens. A fetch that runs goes on, but not one
+    /// that stays connected: it would keep the phone awake for something that nobody sees.
+    pub fn away(&mut self, out: &mut impl Outside, away: bool) {
+        self.sources.away = away;
+        if away {
+            self.disconnect(out);
+        } else {
+            self.touch_sources();
+        }
+        self.settle(out);
+    }
+
+    /// Ends every fetch that stays connected. What is shown begins again.
+    pub(super) fn disconnect(&mut self, out: &mut impl Outside) {
+        let all = self.sources.places.iter();
+        let all: Vec<_> = all
+            .filter(|it| it.connected.is_some())
+            .map(|it| (it.scope, it.fetch))
+            .collect();
+        for (scope, fetch) in all {
+            self.stop(out, |live, t| {
+                t.is(Job::Source, scope, fetch) && !live.is_waited_for(t.number)
+            });
+        }
     }
 
     fn set_seen(&mut self, scope: u64, fetch: u32, seen: Seen) {
@@ -486,6 +543,10 @@ impl<I: Interpreter> Live<I> {
         let store = self.store.as_mut();
         let unsure = store.is_some_and(|store| store.is_unsure(scope, source.value));
         let now = self.sources.now;
+        // For as long as it's connected, it's right.
+        if self.sources.place(scope, source.fetch).connected.is_some() {
+            return Some(held);
+        }
         if let (Some(Some(at)), Some(keep)) = (held.updated, held.keep)
             && now >= at.saturating_add(keep)
         {
@@ -530,13 +591,13 @@ impl<I: Interpreter> Live<I> {
         }
         let Touch {
             scope,
-            source,
+            source: at,
             old: expired,
         } = self.sources.touched.remove(0);
         if !self.scopes.is_open(scope) {
             return true;
         }
-        let source = self.sources.all[source].clone();
+        let source = self.sources.all[at].clone();
         // What `age` says about nothing isn't what the script said.
         let said = expired && self.held(scope, &source).is_some_and(|held| held.old);
         let Some(held) = self.age(scope, &source) else {
@@ -561,9 +622,24 @@ impl<I: Interpreter> Live<I> {
         if expired && run.is_some() {
             place.expired = said;
         }
-        let wants = place.seen == Seen::Now && (held.updated.is_none() || held.old);
+        let set = std::mem::take(&mut place.set);
+        if let Some(run) = run {
+            if set && !held.loading {
+                place.connected.get_or_insert(now);
+                self.gave(run);
+                self.has_answer(scope, at);
+                self.look_connected(out, scope, at, run, false);
+                return true;
+            }
+            if place.connected.is_some() {
+                self.look_connected(out, scope, at, run, held.loading);
+                return true;
+            }
+        }
+        let seen = place.seen == Seen::Now;
         let waits = now < place.again;
         let again = place.again;
+        let wants = seen && !self.sources.away && (held.updated.is_none() || held.old);
         if run.is_some() {
             if !held.loading {
                 self.keep(scope, source.loading, &[1]);
@@ -575,7 +651,8 @@ impl<I: Interpreter> Live<I> {
             if !held.loading {
                 self.keep(scope, source.loading, &[1]);
             }
-            self.sources.place(scope, fetch).expired = false;
+            let place = self.sources.place(scope, fetch);
+            (place.expired, place.apart) = (false, false);
             let event = Event::set_off(scope, fetch, Vec::new());
             self.start(out, Job::Source, false, event);
         } else if wants {
@@ -590,6 +667,46 @@ impl<I: Interpreter> Live<I> {
         true
     }
 
+    /// What a fetch that stays connected changed up to here is final. It can go on for hours, and nobody could keep that many notes.
+    fn gave(&mut self, run: u64) {
+        for task in self.tasks.iter_mut().filter(|t| t.event() == run) {
+            let notes = std::mem::replace(&mut task.notes, Last::NONE);
+            self.notes.settle(notes);
+        }
+    }
+
+    /// The fetch of this source is connected and waits for more. `refresh()` and `expire()` begin it again, because the server is asked for
+    /// everything only at its beginning. It ends when nobody sees it: the user has left, or a `refresh()` began it without a screen.
+    fn look_connected(
+        &mut self,
+        out: &mut impl Outside,
+        scope: u64,
+        source: usize,
+        run: u64,
+        refresh: bool,
+    ) {
+        let fetch = self.sources.all[source].fetch;
+        let now = self.sources.now;
+        let place = self.sources.place(scope, fetch);
+        let expired = std::mem::take(&mut place.expired);
+        let nobody = place.seen == Seen::Not || self.views.hidden || self.sources.away;
+        if !refresh && !expired && !nobody || self.is_waited_for(run) {
+            return;
+        }
+        self.stop(out, |_, t| t.number == run);
+        let place = self.sources.place(scope, fetch);
+        if refresh {
+            let loading = self.sources.all[source].loading;
+            self.keep(scope, loading, &[1]);
+        } else if expired {
+            // As for any other fetch that always says this.
+            place.tries += 1;
+            if place.tries > 1 {
+                place.again = now.saturating_add(wait(place.tries - 1));
+            }
+        }
+    }
+
     /// Notes why this fetch begins, for `drip profile`.
     fn note_fetch(&mut self, scope: u64, source: &Source, held: &Held) {
         let now = self.sources.now;
@@ -597,6 +714,7 @@ impl<I: Interpreter> Live<I> {
         let why = match held.updated {
             _ if held.loading => WhyFetched::Refresh,
             _ if place.failed => WhyFetched::Failed,
+            _ if place.apart => WhyFetched::Apart,
             Some(Some(at)) => match held.fresh {
                 Some(fresh) if now >= at.saturating_add(fresh) => WhyFetched::Late,
                 // So do a crash, a clock that was set back and an answer from before the app opened, but a test has none of these.
@@ -626,6 +744,7 @@ impl<I: Interpreter> Live<I> {
             return;
         }
         let source = self.sources.all[at].clone();
+        let gave = self.held(scope, &source).is_some_and(|it| !it.loading);
         self.keep(scope, source.loading, &[0]);
         self.sources.look_at(Touch {
             scope,
@@ -639,7 +758,23 @@ impl<I: Interpreter> Live<I> {
         let mut versions = self.versions.iter();
         let version = versions.find(|it| it.number == task.version);
         let same = version.is_some_and(|it| it.states.iter().any(|s| s.first == source.value));
-        let place = self.sources.place(scope, fetch);
+        let mut place = self.sources.place(scope, fetch);
+        if std::mem::take(&mut place.set) && gave && same && place.connected.is_none() {
+            // It was over before anybody could look at its only answer.
+            place.connected = Some(now);
+            self.has_answer(scope, at);
+            place = self.sources.place(scope, fetch);
+        }
+        if let Some(since) = place.connected.take() {
+            // It was right up to now, and from now on nobody hears what changes.
+            (place.fetched, place.apart) = (false, true);
+            // One that is over as soon as it's there waits longer each time, like one that never is.
+            if now >= since.saturating_add(wait(place.tries)) {
+                place.tries = 0;
+            }
+            self.keep(scope, source.updated, &[1, now as u64]);
+            place = self.sources.place(scope, fetch);
+        }
         if end == End::Stopped || good && !same {
             return;
         }
@@ -649,19 +784,28 @@ impl<I: Interpreter> Live<I> {
             place.again = now.saturating_add(wait(place.tries));
             return;
         }
-        place.fetched = true;
-        let expired = std::mem::take(&mut place.expired);
-        if expired {
+        if std::mem::take(&mut place.expired) {
             // The first time it's fetched again right away. A fetch that always does this must not go on without an end.
             place.tries += 1;
             if place.tries > 1 {
                 place.again = now.saturating_add(wait(place.tries - 1));
             }
+            self.has_answer(scope, at);
+            self.keep(scope, source.old, &[1]);
         } else {
             (place.tries, place.again) = (0, i64::MIN);
+            self.has_answer(scope, at);
         }
+    }
+
+    /// There is a new answer in the value of a source.
+    fn has_answer(&mut self, scope: u64, source: usize) {
+        let source = self.sources.all[source].clone();
+        let now = self.sources.now;
+        let place = self.sources.place(scope, source.fetch);
+        (place.fetched, place.failed) = (true, false);
         self.keep(scope, source.updated, &[1, now as u64]);
-        self.keep(scope, source.old, &[u64::from(expired)]);
+        self.keep(scope, source.old, &[0]);
         for &start in &source.changed {
             let kind = self.versions[0].start(start).map(|it| it.kind);
             // In a scope that no change is meant for, it finds none and is over.

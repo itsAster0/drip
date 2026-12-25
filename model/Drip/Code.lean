@@ -216,7 +216,7 @@ structure Module where
   funcs : Array Func := #[]
   deriving Inhabited
 
-/-- `Memory` is missing, because the model has no limit on it. -/
+/-- `Memory` and `Copies` are missing, because the model has no limit on them. -/
 inductive Bug where
   | Overflow | DivZero | Range | NoRecord | Time | Depth
   | Stop (k : Int32)

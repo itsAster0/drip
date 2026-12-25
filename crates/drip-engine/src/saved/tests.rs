@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 use super::files::Files;
-use super::format::{Records, VERSION, checksum, header};
+use super::format::{End, Reader, Records, VERSION, checksum, header, put_change};
 use super::pretend::Rng;
 use super::promises::{State, cached, check, kept, part, set, state, without};
 use super::*;
@@ -757,4 +757,115 @@ fn a_secure_store_that_fails_loses_nothing() {
     let saved = Saved::open_on(disk.places(), vault()).unwrap();
     assert_eq!(saved.get(b"login"), Some(&b"secret 2"[..]));
     assert_eq!(saved.get(b"a"), Some(&b"1"[..]));
+}
+
+#[test]
+fn two_processes_can_not_use_the_same_saved_folder() {
+    let folder = RealFolder::new("saved-lock");
+    let mut saved = Saved::open(&Folders::one(&folder.0), ToyVault::default()).unwrap();
+    saved.write(kept("k", "v"), false).unwrap();
+    saved.flush().unwrap();
+
+    // Same folder in the same process is refused.
+    let again = Saved::open(&Folders::one(&folder.0), ToyVault::default());
+    assert_eq!(again.err(), Some(Error::Disk(ErrorKind::WouldBlock)));
+
+    // Same folder from a second OS process is refused.
+    let child = process::Command::new(env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "saved::tests::second_process_saved_helper",
+        ])
+        .env("DRIP_TEST_SAVED_FOLDER", &folder.0)
+        .status()
+        .unwrap();
+    assert!(
+        child.success(),
+        "second process must be refused with WouldBlock"
+    );
+
+    drop(saved);
+    // No extra lock file left in the folder, and reopening works cleanly.
+    assert_eq!(folder.names(), ["saved"]);
+    let reopened = Saved::open(&Folders::one(&folder.0), ToyVault::default()).unwrap();
+    assert_eq!(reopened.get(b"k"), Some(&b"v"[..]));
+    assert_eq!(reopened.unread(), 0);
+}
+
+#[test]
+#[ignore = "child process helper for two_processes_can_not_use_the_same_saved_folder"]
+fn second_process_saved_helper() {
+    let folder = std::path::PathBuf::from(env::var_os("DRIP_TEST_SAVED_FOLDER").unwrap());
+    let again = Saved::open(&Folders::one(&folder), ToyVault::default());
+    assert_eq!(again.err(), Some(Error::Disk(ErrorKind::WouldBlock)));
+}
+
+#[test]
+fn lying_link_size_and_number_do_not_panic() {
+    let disk = Pretend::new(0);
+    // Valid-CRC-64 `saved` file whose links lie with `u64::MAX` for both number and size.
+    let mut saved_bytes = header(VERSION).to_vec();
+    let mut body = Vec::new();
+    for _ in 0..2 {
+        body.extend(u64::MAX.to_le_bytes()); // link.number
+        body.extend(u64::MAX.to_le_bytes()); // link.size
+    }
+    put_change(&mut body, b"k", Some((b"v", false)));
+    let mut end = End::EMPTY;
+    end.add_record(&mut saved_bytes, &body);
+    disk.world().put("files/saved", &saved_bytes);
+    // Tiny existing files matching `link.number = u64::MAX` so `Files::open` reads both.
+    let tiny = header(VERSION);
+    disk.world()
+        .put(&format!("cache/cache-{}", u64::MAX), &tiny);
+    disk.world()
+        .put(&format!("device/device-{}", u64::MAX), &tiny);
+
+    let mut files = Files::open(disk.places(), SMALL).unwrap();
+    assert_eq!(files.values().get(b"k"), Some(&b"v"[..].into()));
+    // Writing to `cache` and `device` increments `link.number` without overflowing.
+    let mut changes = cached("c", "1");
+    changes.extend([set("d", "2", Place::Device)]);
+    files
+        .write(&Batch {
+            changes,
+            ..Batch::default()
+        })
+        .unwrap();
+    files.sync().unwrap();
+    let again = Files::open(disk.places(), SMALL).unwrap();
+    assert_eq!(again.unread(), 0);
+    assert_eq!(again.values().get(b"k"), Some(&b"v"[..].into()));
+    assert_eq!(again.values().get(b"c"), Some(&b"1"[..].into()));
+    assert_eq!(again.values().get(b"d"), Some(&b"2"[..].into()));
+}
+
+#[test]
+fn hostile_format_lying_lengths_and_cuts() {
+    // Lying `u32::MAX` record length never allocates or panics.
+    let mut bad_record = header(VERSION).to_vec();
+    bad_record.extend(u32::MAX.to_le_bytes());
+    bad_record.extend(0u64.to_le_bytes());
+    let mut records = Records::new(&bad_record).unwrap();
+    assert!(records.next().is_none());
+
+    // Lying `u32::MAX` key and value lengths inside a valid-CRC record.
+    for body in [
+        [&[1u8][..], &u32::MAX.to_le_bytes(), &0u32.to_le_bytes()].concat(),
+        [&[1u8][..], &0u32.to_le_bytes(), &u32::MAX.to_le_bytes()].concat(),
+        [&[0u8][..], &u32::MAX.to_le_bytes()].concat(),
+        vec![3u8, 0, 0, 0, 0],
+    ] {
+        assert!(Reader(&body).changes().is_none());
+        let mut file = header(VERSION).to_vec();
+        let mut end = End::EMPTY;
+        end.add_record(&mut file, &body);
+        for cut in 0..=file.len() {
+            let disk = Pretend::new(0);
+            disk.world().put("files/saved", &file[..cut]);
+            let files = Files::open(disk.places(), SMALL).unwrap();
+            assert!(files.values().get(b"anything").is_none());
+        }
+    }
 }

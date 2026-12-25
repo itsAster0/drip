@@ -182,8 +182,13 @@ pub fn run<P: Plugins + 'static>(
         }
     };
     let module = load(&bytes)?;
-    let saved = Saved::open(folders, vault);
-    let mut saved = saved.map_err(|why| format!("the saved values: {why}"))?;
+    let saved = Saved::open_for(folders, vault, crate::updates::LOCK_WAIT);
+    let mut saved = saved.map_err(|why| match why {
+        drip_engine::saved::Error::Disk(std::io::ErrorKind::WouldBlock) => {
+            "the saved values folder is in use by another process".into()
+        }
+        other => format!("the saved values: {other}"),
+    })?;
     if release.as_ref().is_some_and(Running::is_new) {
         saved.hold();
     }

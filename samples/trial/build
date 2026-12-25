@@ -1,5 +1,6 @@
 #!/bin/sh
 # Builds samples/trial/drip-trial.apk, an app to try on a phone. Needs the same tools as tools/apk.
+# KEYSTORE and OUT_APK can be set to keep test builds out of .keys/ and samples/trial/drip-trial.apk.
 set -eu
 cd "$(dirname "$0")/../.."
 sdk=${ANDROID_HOME:-$HOME/android}
@@ -8,9 +9,11 @@ android=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)/android.jar
 stdlib=$(dirname "$(readlink -f "$(command -v kotlinc)")")/../lib/kotlin-stdlib.jar
 min=26
 out=$PWD/out/trial
-rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" "$out/apps/plugins" .keys
+keystore=${KEYSTORE:-.keys/trial.jks}
+out_apk=${OUT_APK:-samples/trial/drip-trial.apk}
+rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" "$out/apps/plugins" "$(dirname "$keystore")" "$(dirname "$out_apk")"
 
-# The plugin `stand_in` does what the examples ask for, as in tools/apk.
+# The plugin `stand_in` does what the older examples ask for, as in tools/apk.
 given=crates/drip-compiler/tests/plugins
 cp android/demo/*.drip docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip "$out/apps"
 cp -r $given/http.drip $given/captcha.drip android/demo/plugins/stand_in "$out/apps/plugins"
@@ -21,12 +24,20 @@ for app in kit demo attendance signin; do
   "$drip" build "$out/apps/$app.drip" "$out/$app"
   cp "$out/$app" "$out/assets"
 done
+# The five sample apps each compile in their own folder, keeping names, saved values, themes, and needs apart.
+for app in expenses news habits timer shop; do
+  "$drip" build "samples/$app/main.drip" "$out/$app"
+  cp "$out/$app" "$out/assets"
+done
 # `views` is the one that uses the native view of `stand_in`.
 "$drip" native "$out/apps/views.drip" "$out/native"
 DRIP_PLUGINS="$out/native/rust/plugins.rs" tools/android-library &
 library=$!
 kotlinc -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d "$out/app.jar" \
   android/renderer/*.kt android/plugin/*.kt android/engine/*.kt samples/trial/Trial.kt \
+  samples/phone/plugins/http_android/native/Asks.kt \
+  samples/phone/plugins/http_android/native/Cookies.kt \
+  samples/phone/plugins/http_android/native/HttpAnswer.kt \
   "$out"/native/kotlin/*.kt $(cat "$out/native/kotlin/files")
 "$tools/d8" --release --min-api $min --lib "$android" --output "$out/dex" "$out/app.jar" "$stdlib"
 wait $library
@@ -37,12 +48,12 @@ wait $library
 (cd out && zip -q -X -0 -r trial/app.base lib)
 "$tools/zipalign" -f -P 16 4 "$out/app.base" "$out/aligned"
 # A key for trying things only. It isn't in git, so an app from another computer has to be removed before this one fits.
-[ -f .keys/trial.jks ] || keytool -genkeypair -keystore .keys/trial.jks -storepass android -keypass android -alias trial \
+[ -f "$keystore" ] || keytool -genkeypair -keystore "$keystore" -storepass android -keypass android -alias trial \
   -keyalg RSA -validity 10000 -dname CN=drip-trial 2> /dev/null
-"$tools/apksigner" sign --ks .keys/trial.jks --ks-pass pass:android --min-sdk-version $min --v4-signing-enabled false \
-  --out samples/trial/drip-trial.apk "$out/aligned"
-"$tools/apksigner" verify samples/trial/drip-trial.apk
-for part in classes.dex lib/arm64-v8a/libdrip.so assets/kit; do
-  unzip -l samples/trial/drip-trial.apk "$part" > /dev/null || { echo "The app has no $part"; exit 1; }
+"$tools/apksigner" sign --ks "$keystore" --ks-pass pass:android --min-sdk-version $min --v4-signing-enabled false \
+  --out "$out_apk" "$out/aligned"
+"$tools/apksigner" verify "$out_apk"
+for part in classes.dex lib/arm64-v8a/libdrip.so assets/kit assets/expenses assets/news assets/habits assets/timer assets/shop; do
+  unzip -l "$out_apk" "$part" > /dev/null || { echo "The app has no $part"; exit 1; }
 done
-ls -l samples/trial/drip-trial.apk
+ls -l "$out_apk"

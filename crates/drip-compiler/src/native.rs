@@ -299,12 +299,14 @@ fn mistake(file: usize, span: Span, message: &str, fix: &str) -> Error {
 /// What these effects and views look like, or what in them only a script can use. Of each class it takes the first view.
 pub fn native(app: &App, effects: &[Id], views: &[Phone]) -> Result<Native, Vec<Error>> {
     let language = app.files.len() - 1;
-    let is_error = |it: &Decl| it.file == language && it.name == "Error";
-    let error = app.decls.iter().position(is_error);
-    let error = error.expect("the language has it");
+    let named = |name: &str| {
+        let mut decls = app.decls.iter();
+        decls.position(|it| it.file == language && it.name == name)
+    };
+    let error = named("Error").expect("the language has it");
     let mut reads = Reads {
         app,
-        types: Types::new(app, error),
+        types: Types::new(app, error, named("Screen"), named("Connected")),
         error,
         native: Native::default(),
         known: HashMap::new(),

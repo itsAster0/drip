@@ -54,6 +54,8 @@ When the type has a `key`, a new answer is merged. A record with the same key st
 its row keeps its state. Records that are gone leave the list. The same key twice in one answer is an error. A field that the
 answer leaves out keeps its value, so a field with a default can belong to the app alone.
 
+What a server sends by itself comes through `connected`: `drip guide connections`.
+
 ## Hearing of changes
 
 ```

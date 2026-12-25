@@ -35,7 +35,7 @@ view ScanButton() {
 - A feature that an engine may lack needs `needs` on its screen or `if has`. Without one, the build fails. `if has maps.map` asks for a native view.
 - The first use asks the user for permission, and a no is the error `.Denied`. A plugin with `answer Reason` can show [a screen before that](../design.md#asking-the-user), and `Permission.ask(Camera.scan)` asks early.
 - An effect starts with a capital, because it may pause: use it in events, never while drawing.
-- The plugin that does the work of an effect says `answer Http`. When there are two, `app.drip` picks one: `answer Http with http_android`.
+- The plugin that does the work of an effect says `answer Http`, and comes with `use http`. A plugin in `plugins/` that nothing uses isn't in the app. When there are two, `app.drip` picks one: `answer Http with http_android`.
 - `drip release app.drip AndroidManifest.xml` makes an update, or says why the store is needed. A native half in `plugins/camera/native`
   says what it needs in `plugins/camera/plugin.drip`. The block `android` there has a line for each permission, such as
   `permission: "android.permission.CAMERA" for Camera.scan`.

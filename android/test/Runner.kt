@@ -89,7 +89,8 @@ class Runner : Instrumentation() {
             } catch (error: Throwable) {
                 failed++
                 Log.e("drip", name, error)
-                "FAILED: $error at " + error.stackTrace.filter { "drip" in it.className }.take(4).joinToString { "${it.fileName}:${it.lineNumber}" }
+                // Android loses a report that is too long, and all that come after it.
+                "FAILED: ${"$error".take(1000)} at " + error.stackTrace.filter { "drip" in it.className }.take(4).joinToString { "${it.fileName}:${it.lineNumber}" }
             }
             try {
                 world?.close()

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::time::Duration;
 
 use super::state::{Id, State};
 use super::{
@@ -83,7 +84,7 @@ impl Releases {
         second: Vec<u8>,
         verify: Box<Verify>,
     ) -> Result<(Self, Option<Release>), Error> {
-        Self::start_on(Box::new(Folder::new(folder)?), inside, second, verify, true)
+        Self::start_for(folder, inside, second, verify, true, Duration::ZERO)
     }
 
     /// For work without a screen, which nobody sees. That says nothing about a release: a new one isn't tried here, and the start of a good
@@ -94,12 +95,24 @@ impl Releases {
         second: Vec<u8>,
         verify: Box<Verify>,
     ) -> Result<(Self, Option<Release>), Error> {
+        Self::start_for(folder, inside, second, verify, false, Duration::ZERO)
+    }
+
+    /// As [`Releases::start`] or [`Releases::start_unseen`], waiting up to `wait` while another process finishes releasing the folder lock.
+    pub fn start_for(
+        folder: &Path,
+        inside: List,
+        second: Vec<u8>,
+        verify: Box<Verify>,
+        seen: bool,
+        wait: Duration,
+    ) -> Result<(Self, Option<Release>), Error> {
         Self::start_on(
-            Box::new(Folder::new(folder)?),
+            Box::new(Folder::locked_for(folder, wait)?),
             inside,
             second,
             verify,
-            false,
+            seen,
         )
     }
 

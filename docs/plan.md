@@ -351,6 +351,6 @@ are in [drip-code](../crates/drip-code/src/lib.rs).
 - [x] Random programs from source with the new functions for text
 
 What waits:
-- **Changing a list inside a record or a list in place.** It needs an instruction that takes a field, and marks that are set when
-  reading instead of storing. `undo` keeps old values, so this comes with [state](#6-state-and-events).
+- **Changing a list inside a record or a list in place.** Not now: `drip check` warns about a loop that needs it. [The rule and the
+  numbers](later.md#changing-a-list-in-place) are in the backlog.
 - **Calling a function by its number.** Asking which one it is works. First measure what it costs.
