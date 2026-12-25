@@ -20,9 +20,11 @@ later breaks no code.
 | Taking a record apart | `let { attended, total } = course` | The same |
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
 | JIT on Android | | Measurements on a phone that show the interpreter is too slow |
-| Compiled modules | [Updates replace single ones](#compiled-modules) | The owner, see the [backlog](#backlog) |
+| Compiled modules | [Updates replace single ones](#compiled-modules) | Its trial, see [next](#next) |
 | iPhone | A renderer for UIKit, with the same three calls | The owner, see the [backlog](#backlog) |
-| The web, build targets, desktop | [Other screens](#other-screens) | The same |
+| The web, desktop | [Other screens](#other-screens) | The same |
+| Build targets | [`--target`](#targets) | See [next](#next) |
+| Updates that a script starts or sets up | [With a weight and a note](#updates-from-a-script) | See [next](#next) |
 | More for tablets, foldables and a mouse | [Other screens](#other-screens) | An app that needs it |
 | Widgets and the lock screen | | |
 | Sending a user's screen, with their consent | The change blocks, without private values | Tracing |
@@ -39,16 +41,15 @@ needs something else comes after it:
 The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
 one makes the language bigger for everybody.
 
-## Backlog
+## Next
 
-**Nobody works on these until the owner brings them back** (decided on 24 December 2026). Android stays the only renderer. What is decided about
-them stays as it is, and nothing in version 1 or in step 12 of the plan waits for them or gets another shape because of them.
+The owner took these three out of the backlog on 25 December 2026. They come after [the order](#the-order) above, and each begins with a design.
 
-- **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
-- **Build targets** and [`--target`](#targets), since they only matter with a second renderer.
-- **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
-- **[Compiled modules](#compiled-modules)** in the app from the store, with updates that replace single ones. The owner's idea. To be discussed first.
-- **[Updates that a script starts or sets up](#updates-from-a-script).** The owner's idea too.
+| | What | Begins with |
+|---|---|---|
+| 1 | [Updates from a script](#updates-from-a-script), with a weight and a note for each release | The answers to what is open there. Phone, signed list, tools and script exist, so it adds to all four |
+| 2 | [Compiled modules](#compiled-modules) | The trial, which decides whether the rest is built |
+| 3 | [Build targets](#targets) | A second thing to choose. With Android alone there is none |
 
 ### Compiled modules
 
@@ -116,6 +117,14 @@ app needs that code before the first release where it matters, and an older one 
 - A loop in a script can't ask the server all the time.
 
 **Measure first** what an early look costs the first screen. If a user can feel it, that choice stays out.
+
+## Backlog
+
+**Nobody works on these until the owner brings them back** (decided on 24 December 2026). Android stays the only renderer. What is decided about
+them stays as it is, and nothing before them waits for them or gets another shape because of them.
+
+- **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
+- **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
 
 ## Rules for these
 
@@ -358,7 +367,7 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 | What | Decision | Why |
 |---|---|---|
 | The web | In the [backlog](#backlog) | It's a third renderer. What it needs from the language is there |
-| `--target` | In the [backlog](#backlog), together with the second renderer | With one target there is nothing to choose |
+| `--target` | One of the [next three](#next) | With one target there is nothing to choose, so first it needs a second one |
 | Tablets and foldables | `wide` in version 1. The rest later | [One condition](spec.md#themes-and-looks) covers a list next to its detail |
 | Several windows of one app, and where the fold is | After version 1 | Each window needs open screens of its own. The fold is one more field of `window` |
 | Mouse and keyboard | [The basics](screen.md#a-mouse-and-a-keyboard) in version 1 | People who can't use a finger need them too |

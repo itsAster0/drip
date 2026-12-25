@@ -1220,7 +1220,7 @@ Simple means that it reads fields, constants and names from outside, and uses nu
 | Way | When |
 |---|---|
 | Interpreter | Everything that comes over the air, and everything while developing |
-| Compiled to Rust | Scripts that ship inside the app, on Android and iPhone. An update of a module replaces it with the interpreted one until the next app release. [In the backlog](later.md#compiled-modules) |
+| Compiled to Rust | Scripts that ship inside the app, on Android and iPhone. An update of a module replaces it with the interpreted one until the next app release. [Planned](later.md#next) |
 | JIT | Later, on Android only |
 
 All of them give the same answers, stop at the same bugs and have the same limits. Tests run in the
