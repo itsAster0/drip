@@ -75,6 +75,13 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         Web.answer = { asked ->
             when (asked.path) {
                 "/old", "/sent" -> Reply(302, headers = listOf("Location: /new"))
+                "/same-port" -> Reply(302, headers = listOf("Location: https://a.example.com:443/new"))
+                "/other-port" -> Reply(302, "other port".toByteArray(), listOf("Location: https://a.example.com:8443/new"))
+                "/slash" -> Reply(302, "slash".toByteArray(), listOf("Location: https://evil.com\\@a.example.com/new"))
+                "/slash-post" -> Reply(307, "slash".toByteArray(), listOf("Location: https://evil.com\\@a.example.com/new"))
+                "/user" -> Reply(302, "user".toByteArray(), listOf("Location: https://user@a.example.com/new"))
+                "/space" -> Reply(302, "space".toByteArray(), listOf("Location: https://a.example.com/new path"))
+                "/broken-url" -> Reply(302, "broken".toByteArray(), listOf("Location: http://[bad"))
                 "/again" -> Reply(307, headers = listOf("Location: /new"))
                 "/away" -> Reply(302, "elsewhere".toByteArray(), listOf("Location: https://b.example.com/new"))
                 "/round" -> Reply(302, headers = listOf("Location: /round"))
@@ -87,6 +94,12 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("[GET Größe, 200, ]", get("https://a.example.com/new"))
         same("[nicht da: Ü, 404, ]", get("https://a.example.com/none?a=1"))
         same("[GET Größe, 200, ]", get("https://a.example.com/old"))
+        same("[GET Größe, 200, ]", get("https://a.example.com/same-port"))
+        same("[other port, 302, ]", get("https://a.example.com/other-port"))
+        same("[slash, 302, ]", get("https://a.example.com/slash"))
+        same("[user, 302, ]", get("https://a.example.com/user"))
+        same("[space, 302, ]", get("https://a.example.com/space"))
+        same("[broken, 302, ]", get("https://a.example.com/broken-url"))
         same("[elsewhere, 302, ]", get("https://a.example.com/away"), "the engine hasn't allowed the other server")
         same("failed 4 The server sends this from one address to the next", get("https://a.example.com/round"))
         same("[POST Größe, 200, ]", post("/again"))
@@ -103,6 +116,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         val form = "name=Zo%C3%AB+%26+co&x="
         same(listOf("POST /again $form", "POST /new $form", "POST /sent $form", "GET /new"), Web.asked.filter { "POST" in it || it == "GET /new" }.dropWhile { "POST" !in it }.take(4))
+        same("[slash, 307, ]", post("/slash-post"))
         same(1, Web.asked.count { it == "GET /cut" }, "how often the broken one was asked")
     },
 
