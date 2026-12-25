@@ -8,17 +8,12 @@ later breaks no code.
 |---|---|---|
 | Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | See [next](#next) |
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
-| Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
-| Asking whether a field changed during a pause | `let seen = watch(account.balance)`, then `seen.changed`. It counts changes, so going back to the old value counts too | A case that the warning and `source` don't solve. It costs memory and time while running |
 | Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | See [next](#next) |
 | Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | A case that an `enum` with one case, or a list, doesn't cover |
 | Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
-| A promise that a function only works things out | `pure fn percent(..)`. The compiler knows it already without the word, so this only stops a later change | A public function where that matters |
-| Types with a limit | `type Percent = new int where 0..100`, checked once where the value is made | Someone who needs it. It's the same idea as a [`rule`](spec.md#rules) in a type |
 | Looking into something that can be `nil` | `student.mentor?.name ?? "None"` | See [next](#next) |
 | Taking a record apart | `let { attended, total } = course` | See [next](#next) |
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
-| JIT on Android | | Measurements on a phone that show the interpreter is too slow |
 | Compiled modules | [Updates replace single ones](#compiled-modules) | Its trial, see [next](#next) |
 | iPhone | A renderer for UIKit, with the same three calls | The owner, see the [backlog](#backlog) |
 | The web, desktop | [Other screens](#other-screens) | The same |
@@ -56,7 +51,7 @@ each begins with a design.
 
 ### Compiled modules
 
-The [spec](spec.md#three-ways-to-run) says that scripts inside the app are compiled to Rust. Until then the interpreter runs everything.
+The [spec](spec.md#two-ways-to-run) says that scripts inside the app are compiled to Rust. Until then the interpreter runs everything.
 
 **The idea:** the app from the store holds every module as compiled Rust. Calls between modules go through a table. An update over the air replaces
 only the modules that changed with instructions, and all others stay compiled:
@@ -125,7 +120,7 @@ joined step. Until that is proved, the step stays switched off.
 
 ### Ideas to pick from
 
-Written down on 25 December 2026. Nothing here is designed or decided, and the names are only examples.
+Written down on 25 December 2026. Nothing here is designed or decided, and the names are only examples. 5 and 10 were taken out, and the others keep their numbers.
 
 | | Idea | What it would do |
 |---|---|---|
@@ -133,12 +128,10 @@ Written down on 25 December 2026. Nothing here is designed or decided, and the n
 | 2 | **The last minutes before a bug** | A small buffer on the phone that always has the newest events and answers, without what is `private`. A user who agrees sends it with a report. [Replays](replay.md) keep the beginning of a start today, because one from the middle would need the state too |
 | 3 | **Checks of the screen**, `drip check --ui` | Draws each screen light and dark, with letters of 200%, from right to left, on a narrow phone and on a wide one. Finds text that is cut or covered, weak contrast, small places to tap, missing names for a screen reader and translations that are too long. Also says what moved since the last time |
 | 4 | **`private` with a destination** | `private(for: SchoolHttp)` may only go to that plugin and the hosts it's allowed to reach. The compiler refuses the rest, so it costs nothing on the phone |
-| 5 | **Small apps from others inside an app** | Runs code that nobody trusts with few effects, its own `scope`, its own room for `saved`, and limits for steps and memory. Also themes that a user can install, which are only data |
 | 6 | **Work without a network, and sync**, as plugins | [Changes wait on the phone](arrive.md) already. Types that merge changes from two phones, and sync between phones that are near each other. On top of `saved`, `Table` and `derive` |
 | 7 | **Smaller updates** | Modules named by what is in them, updates that hold only the bytes that differ, and screens that are rarely used and come signed when they're needed |
 | 8 | **A map of the app**, `drip graph` | Finds screens that nobody can reach, ways without an end, links that go around a `scope`, and steps of an `enum` that can't happen. Draws the screens, scopes and sources |
 | 9 | **Code from a server's description** | A plugin with `made by` reads OpenAPI, GraphQL or SQL and writes the records, errors, `json` and sources. `derive Fake` fills an app with made-up data, to show or test it without an account |
-| 10 | **Proofs for an app's own rules** | A tool on the developer's computer shows that a plain function never divides by zero, stays inside its limits and keeps its rules, or gives an example where it doesn't |
 
 ## Rules for these
 
