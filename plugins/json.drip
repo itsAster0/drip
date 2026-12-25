@@ -120,7 +120,9 @@ fn record_reader(shape: Shape, fields: [ShapeField]) -> text {
   let needed = fields.filter(it => !has_default(it))
   for field in needed {
     if !can_miss(shape, field) {
-      lines.push("let the_{field.name} = got_{field.name} else \{ fail(\".{in_code(field.outside)} is missing\") }")
+      lines.push(
+        "let the_{field.name} = got_{field.name} else \{ fail(\".{in_code(field.outside)} is missing\") }"
+      )
     }
   }
   let name = shape.name.split("<")[0]

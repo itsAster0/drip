@@ -7,7 +7,6 @@ later breaks no code.
 | Feature | Example | Waits for |
 |---|---|---|
 | Tools: looking into the network, screens and themes. [Replaying what a user did](replay.md) is there | "may pause" shown next to a call in the editor. [`drip lsp`](editor.md) says it for the name under the cursor | See [next](#next) |
-| Calls that have to arrive | `saved fn save_note(id: CourseId, note: text) -> nil!` | A decision about waiting calls whose inputs change in an update |
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
 | Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
 | Asking whether a field changed during a pause | `let seen = watch(account.balance)`, then `seen.changed`. It counts changes, so going back to the old value counts too | A case that the warning and `source` don't solve. It costs memory and time while running |
@@ -35,7 +34,7 @@ needs something else comes after it:
 
 1. **Tools:** the [language server](editor.md) and [replaying what a user did](replay.md). Both are there, and help with everything that is written after them.
 2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background. [All four are there](phone.md)
-3. **Calls that have to arrive, and workers.** [Sources that stay connected](sources.md#sources-that-stay-connected) are there.
+3. **Workers.** [Sources that stay connected](sources.md#sources-that-stay-connected) and [calls that have to arrive](arrive.md) are there.
 
 The short forms, such as `?.`, short names for inputs and taking a record apart, come [next](#next). Each one makes the language bigger for everybody, so
 each has to show first what it saves in real code.
@@ -135,7 +134,7 @@ Written down on 25 December 2026. Nothing here is designed or decided, and the n
 | 3 | **Checks of the screen**, `drip check --ui` | Draws each screen light and dark, with letters of 200%, from right to left, on a narrow phone and on a wide one. Finds text that is cut or covered, weak contrast, small places to tap, missing names for a screen reader and translations that are too long. Also says what moved since the last time |
 | 4 | **`private` with a destination** | `private(for: SchoolHttp)` may only go to that plugin and the hosts it's allowed to reach. The compiler refuses the rest, so it costs nothing on the phone |
 | 5 | **Small apps from others inside an app** | Runs code that nobody trusts with few effects, its own `scope`, its own room for `saved`, and limits for steps and memory. Also themes that a user can install, which are only data |
-| 6 | **Work without a network, and sync**, as plugins | Changes wait on the phone and are sent once, also after a restart. Types that merge changes from two phones, and sync between phones that are near each other. On top of `saved`, `Table` and `derive` |
+| 6 | **Work without a network, and sync**, as plugins | [Changes wait on the phone](arrive.md) already. Types that merge changes from two phones, and sync between phones that are near each other. On top of `saved`, `Table` and `derive` |
 | 7 | **Smaller updates** | Modules named by what is in them, updates that hold only the bytes that differ, and screens that are rarely used and come signed when they're needed |
 | 8 | **A map of the app**, `drip graph` | Finds screens that nobody can reach, ways without an end, links that go around a `scope`, and steps of an `enum` that can't happen. Draws the screens, scopes and sources |
 | 9 | **Code from a server's description** | A plugin with `made by` reads OpenAPI, GraphQL or SQL and writes the records, errors, `json` and sources. `derive Fake` fills an app with made-up data, to show or test it without an account |
@@ -144,8 +143,6 @@ Written down on 25 December 2026. Nothing here is designed or decided, and the n
 ## Rules for these
 
 - **Saved values:** the old value stays until the new release has started well, so going back finds it.
-- **Calls that have to arrive** may run more than once with the same `call.id`. The other side has to ignore repeats.
-  Before building them, decide what happens on a conflict, and to waiting calls when the user signs out.
 - **Workers** get copies, so two threads never share a record. A bug in one also stops the event that called it.
 
 ## Plugins after the language
@@ -161,7 +158,7 @@ wrong. The code here is only an example of how it could look.
 | 4 | Sources that stay connected | Community: posts arrive by themselves and are there offline | [`connected { to => .. }`](sources.md#sources-that-stay-connected), and server-sent events in `http_android` | Nothing new. A web socket is a plugin with a library |
 | 5 | Changes to single fields | One entry and one notification for a new room, mark or attendance | `on courses.changed` with the old and new record | An inbox plugin. A notification plugin |
 | 6 | Forms | Outings: which fields count depends on the kind, then a review before sending | The plugin [`form`](forms.md) | Nothing new. The review is a screen that shows the record before it's sent |
-| 7 | Sending what must not be sent twice | An outing whose reply got lost | [Kinds of errors](spec.md#kinds-of-errors), `single fn`, `saved` | A plugin for the steps below. "Calls that have to arrive" [above](#after-version-1) is the other case, where a repeat is safe |
+| 7 | Sending what must not be sent twice | An outing whose reply got lost | [Kinds of errors](spec.md#kinds-of-errors), `single fn`, `saved` | Nothing: [an app writes it](arrive.md#what-must-not-be-sent-twice). [Calls that have to arrive](arrive.md) are the other case, where a repeat is safe |
 | 8 | Widgets | The next class on the home screen | Views and looks | "Widgets and the lock screen" [above](#after-version-1): a renderer for the few parts that Android allows there |
 | 9 | A view as PNG or PDF | Sharing Wrapped, a timetable or grades | Views, themes, the [private values](spec.md#private-values) | A renderer that can draw off the screen |
 | 10 | Links to a place in the app | A notification opens one mark. A friend opens a shared timetable | `go(Detail(item))` with typed inputs, scopes | Nothing: [`links`](phone.md#links) makes them from a screen's inputs, and checks the account when one is opened |

@@ -1,0 +1,3 @@
+// Keeps the records of `table` with the SQLite that every Android has.
+use table
+answer Table

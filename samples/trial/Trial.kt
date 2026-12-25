@@ -38,9 +38,9 @@ import plugin.http.PageKind
 import plugin.http_android.HttpAnswer
 import plugin.stand_in.Vtop
 
-private class Example(val app: String, val title: String, val about: String, val color: Int)
+internal class Example(val app: String, val title: String, val about: String, val color: Int)
 
-private val examples = listOf(
+internal val examples = listOf(
     Example("expenses", "Expenses", "Monthly spending, categories, bar chart, and saved dates.", 0xFF2563EB.toInt()),
     Example("news", "News", "Hacker News front page over HTTPS with offline copy and search.", 0xFF1D4ED8.toInt()),
     Example("habits", "Habits", "Daily check-ins, local reminders, streaks, and dark theme.", 0xFF16A34A.toInt()),
@@ -52,6 +52,9 @@ private val examples = listOf(
     Example("signin", "Sign in", "Not the real VTOP: type any name and password. Code: 123456.", 0xFF475569.toInt()),
 )
 
+/** Opens the examples, runs scripts and scrolls, and says how long this phone takes for it. */
+private val speed = Example("speed", "Speed test", "How fast Drip is on this phone. Takes about half a minute, and sends nothing.", 0xFFBE185D.toInt())
+
 /** Lists the examples, and what stopped the last one. Normal Android views, not Drip. */
 class Start : Activity() {
     override fun onCreate(state: Bundle?) {
@@ -60,68 +63,63 @@ class Start : Activity() {
         val crash = File(filesDir, "crash.txt")
         val old = Thread.getDefaultUncaughtExceptionHandler()
         if (old !is Keeper) Thread.setDefaultUncaughtExceptionHandler(Keeper(crash, old))
-        val d = resources.displayMetrics.density
-        fun dp(v: Int) = (v * d).toInt()
-        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val bgColor = if (dark) 0xFF0F1115.toInt() else 0xFFF5F6F8.toInt()
-        val cardColor = if (dark) 0xFF1A1D24.toInt() else 0xFFFFFFFF.toInt()
-        val inkColor = if (dark) 0xFFF2F3F5.toInt() else 0xFF16181D.toInt()
-        val mutedColor = if (dark) 0xFF9AA0AE.toInt() else 0xFF5F6673.toInt()
+        val look = Look(this)
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(24))
-            setBackgroundColor(bgColor)
+            setPadding(look.dp(16), look.dp(16), look.dp(16), look.dp(24))
+            setBackgroundColor(look.page)
         }
         page.addView(TextView(this).apply {
             text = "Drip trial"
             textSize = 24f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(inkColor)
-            setPadding(0, 0, 0, dp(4))
+            setTextColor(look.ink)
+            setPadding(0, 0, 0, look.dp(4))
         })
         page.addView(TextView(this).apply {
             text = "News fetches Hacker News over HTTPS; the rest work offline."
             textSize = 14f
-            setTextColor(mutedColor)
-            setPadding(0, 0, 0, dp(12))
+            setTextColor(look.muted)
+            setPadding(0, 0, 0, look.dp(12))
         })
 
-        for (one in examples) {
+        for (one in examples + speed) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setPadding(look.dp(12), look.dp(12), look.dp(12), look.dp(12))
                 background = GradientDrawable().apply {
-                    setColor(cardColor)
-                    cornerRadius = dp(12).toFloat()
+                    setColor(look.card)
+                    cornerRadius = look.dp(12).toFloat()
                 }
                 isClickable = true
                 isFocusable = true
                 contentDescription = "${one.title}. ${one.about}"
                 setOnClickListener {
-                    startActivity(Intent(this@Start, AppActivity::class.java).putExtra("app", one.app))
+                    val shows = if (one === speed) SpeedTest::class.java else AppActivity::class.java
+                    startActivity(Intent(this@Start, shows).putExtra("app", one.app))
                 }
             }
             val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10)
+                bottomMargin = look.dp(10)
             }
             row.addView(
                 IconBadge(this, one.app, one.color),
-                LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(12) },
+                LinearLayout.LayoutParams(look.dp(44), look.dp(44)).apply { marginEnd = look.dp(12) },
             )
             val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             texts.addView(TextView(this).apply {
                 text = one.title
                 textSize = 16f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(inkColor)
+                setTextColor(look.ink)
             })
             texts.addView(TextView(this).apply {
                 text = one.about
                 textSize = 13f
-                setTextColor(mutedColor)
-                setPadding(0, dp(2), 0, 0)
+                setTextColor(look.muted)
+                setPadding(0, look.dp(2), 0, 0)
             })
             row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             page.addView(row, lp)
@@ -131,38 +129,55 @@ class Start : Activity() {
             page.addView(TextView(this).apply {
                 text = "The last crash. A picture of this helps:\n" + crash.readText().take(3000)
                 textSize = 12f
-                setTextColor(mutedColor)
+                setTextColor(look.muted)
                 setTextIsSelectable(true)
-                setPadding(0, dp(12), 0, 0)
+                setPadding(0, look.dp(12), 0, 0)
             })
         }
         setContentView(ScrollView(this).apply {
-            setBackgroundColor(bgColor)
+            setBackgroundColor(look.page)
             fitsSystemWindows = true
             addView(page)
         })
-        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-        window.decorView.setBackgroundColor(bgColor)
+        bars(look)
+    }
+}
+
+/** The colours of the pages that aren't Drip, light or dark as the phone is. */
+internal class Look(context: Context) {
+    private val density = context.resources.displayMetrics.density
+    val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    val page = if (dark) 0xFF0F1115.toInt() else 0xFFF5F6F8.toInt()
+    val card = if (dark) 0xFF1A1D24.toInt() else 0xFFFFFFFF.toInt()
+    val ink = if (dark) 0xFFF2F3F5.toInt() else 0xFF16181D.toInt()
+    val muted = if (dark) 0xFF9AA0AE.toInt() else 0xFF5F6673.toInt()
+
+    fun dp(size: Int) = (size * density).toInt()
+}
+
+/** Android's bars in the colour of the page. */
+internal fun Activity.bars(look: Look) {
+    window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+    window.decorView.setBackgroundColor(look.page)
+    @Suppress("DEPRECATION")
+    window.statusBarColor = look.page
+    @Suppress("DEPRECATION")
+    window.navigationBarColor = look.page
+    if (Build.VERSION.SDK_INT >= 29) {
+        window.isNavigationBarContrastEnforced = false
+    }
+    // SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR was added in API 26 (Android 8.0), matching minSdk 26.
+    if (Build.VERSION.SDK_INT >= 30) {
+        val both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (look.dark) 0 else both, both)
+    } else {
         @Suppress("DEPRECATION")
-        window.statusBarColor = bgColor
+        val flags = window.decorView.systemUiVisibility
         @Suppress("DEPRECATION")
-        window.navigationBarColor = bgColor
-        if (Build.VERSION.SDK_INT >= 29) {
-            window.isNavigationBarContrastEnforced = false
-        }
-        // SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR was added in API 26 (Android 8.0), matching minSdk 26.
-        if (Build.VERSION.SDK_INT >= 30) {
-            val both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else both, both)
-        } else {
-            @Suppress("DEPRECATION")
-            val flags = window.decorView.systemUiVisibility
-            @Suppress("DEPRECATION")
-            val both = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = if (dark) flags and both.inv() else flags or both
-        }
+        val both = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (look.dark) flags and both.inv() else flags or both
     }
 }
 
@@ -227,6 +242,11 @@ private class IconBadge(context: Context, private val app: String, private val b
                     canvas.drawCircle(w * 0.28f, h * dy, w * 0.05f, white)
                     canvas.drawLine(w * 0.40f, h * dy, w * 0.74f, h * dy, stroke)
                 }
+            }
+            "speed" -> {
+                box.set(w * 0.24f, h * 0.30f, w * 0.76f, h * 0.82f)
+                canvas.drawArc(box, 180f, 180f, false, stroke)
+                canvas.drawLine(w * 0.50f, h * 0.58f, w * 0.64f, h * 0.42f, stroke)
             }
             "attendance" -> {
                 canvas.drawCircle(w * 0.50f, h * 0.38f, w * 0.13f, stroke)

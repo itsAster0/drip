@@ -1,0 +1,165 @@
+// Calls that have to arrive: written down first, then sent by a job until the other side has them. `docs/arrive.md` has the reasons.
+use background
+
+/// One that hasn't arrived yet. Send its `id` too: it's the same at each try, so the other side can see that it has this one already.
+pub type Call<T> {
+  key id: text
+  value: T
+  added: time
+  /// How often it was sent.
+  tries: int = 0
+  /// Why it hasn't arrived.
+  problem: text? = nil
+  /// Nobody sends it any more, until `again`.
+  stopped: bool = false
+  /// So often in a row the app ended while this was sent.
+  cut: int = 0
+}
+
+/// The oldest first. It belongs in a `saved`, in the scope of the account.
+pub type Calls<T> {
+  all: [Call<T>] = []
+  /// The job that sends them.
+  job: text = ""
+}
+
+/// Writes it down, and has `job` send it. It fails with `.Full` when `most` of them wait already.
+pub fn add<T>(self: Calls<T>, value: T, job: text, most: int = 1000) -> nil! {
+  if self.all.len >= most { fail(.Full) }
+  self.all.push(Call { id: Ids.new(), value, added: Clock.now() })
+  self.job = job
+  soon(job)
+}
+
+/// For the first screen of an account: what is still there is sent now.
+pub fn wake<T>(self: Calls<T>, job: text) {
+  self.job = job
+  if waits(self) { soon(job) }
+}
+
+/// Sends each of them, the oldest first, until it has arrived. Only for the job. When `to` fails, all wait and the job comes again.
+pub fn send<T>(self: Calls<T>, to: (Call<T>) -> nil!) -> nil! {
+  while true {
+    let call = self.all.find(it => !it.stopped) else { break }
+    send_one(self, call, to) else fail
+  }
+  // The plan for later has nothing to do any more.
+  Jobs.plan(self.job, at: nil)
+}
+
+/// Like `send`, but four at a time, and one that fails doesn't hold up the others. For calls that have nothing to do with each other, such as
+/// pictures.
+pub fn send_apart<T>(self: Calls<T>, to: (Call<T>) -> nil!) -> nil! {
+  let round = Round { }
+  // Whatever was sent when the app ended goes alone, or the others would be blamed for it too.
+  while true {
+    let call = self.all.find(it => !it.stopped && it.cut > 0 && !round.had.has(it.id)) else { break }
+    one_of(self, round, call, to)
+  }
+  let a, b, c, d = together(
+    lane(self, round, to),
+    lane(self, round, to),
+    lane(self, round, to),
+    lane(self, round, to)
+  ) else fail
+  if let why = round.why { fail(why) }
+  // One that had stopped, and that the user wanted sent again meanwhile, still needs that plan.
+  if !waits(self) { Jobs.plan(self.job, at: nil) }
+}
+
+/// In the block of `send`: the other side doesn't want it, however often it's sent. Nobody sends it any more, and the next one goes.
+pub fn refuse<T>(self: Call<T>, why: text) {
+  self.problem = why
+  self.stopped = true
+}
+
+/// One that was stopped is sent again, in its old place.
+pub fn again<T>(self: Calls<T>, id: text) {
+  let call = self.all.find(id) else { return }
+  call.stopped = false
+  call.problem = nil
+  call.cut = 0
+  soon(self.job)
+}
+
+/// Nobody sends it any more, and it's gone. It may have arrived when it was sent before.
+pub fn drop<T>(self: Calls<T>, id: text) {
+  self.all = self.all.filter(it => it.id != id)
+}
+
+/// For a release in which the values have another type, and so the `saved` another name: `saved my_notes: outbox.Calls<Note> =
+/// outbox.Calls { } was notes: outbox.Calls<OldNote> => outbox.turned(notes, note_from)`. Each keeps its `id`, because it may have arrived already.
+pub fn turned<A, B>(old: Calls<A>, turn: (A) -> B) -> Calls<B> {
+  return Calls {
+    all: old.all.map(it => Call {
+      id: it.id
+      value: turn(it.value)
+      added: it.added
+      tries: it.tries
+      problem: it.problem
+      stopped: it.stopped
+      cut: it.cut
+    }),
+    job: old.job
+  }
+}
+
+fn send_one<T>(self: Calls<T>, call: Call<T>, to: (Call<T>) -> nil!) -> nil! {
+  if call.cut >= 5 {
+    call.refuse("The app ended each time while this was sent")
+    return
+  }
+  call.tries += 1
+  call.cut += 1
+  // From here on it's written down that it was tried, also when the app ends in the middle.
+  wait(0ms)
+  to(call) else err {
+    call.cut = 0
+    call.problem = err.message
+    // Only the user can change that, and trying it for months would change nothing.
+    if err != .Denied { fail(err) }
+    call.stopped = true
+    return
+  }
+  if !call.stopped { self.drop(call.id) }
+}
+
+fn waits<T>(self: Calls<T>) -> bool { self.all.count(it => !it.stopped) > 0 }
+
+/// What one `send_apart` has done so far.
+type Round { had: [text] = [], why: Error? = nil }
+
+fn lane<T>(self: Calls<T>, round: Round, to: (Call<T>) -> nil!) -> bool! {
+  while true {
+    let call = self.all.find(it => !it.stopped && !round.had.has(it.id)) else { break }
+    one_of(self, round, call, to)
+  }
+  return true
+}
+
+fn one_of<T>(self: Calls<T>, round: Round, call: Call<T>, to: (Call<T>) -> nil!) {
+  round.had.push(call.id)
+  send_one(self, call, to) else err {
+    round.why = err
+    return
+  }
+}
+
+/// Now, and once more in a minute: on a phone, a plan that comes in the moment when the job ends can get lost.
+fn soon(job: text) {
+  Jobs.plan(job, at: Clock.now())
+  Jobs.plan(job, at: Clock.now() + 1m)
+}
+
+/// By chance and not counted, because a phone that gets an old backup would count the same numbers again. In a test they are "call 1", "call 2".
+effect Ids { new() -> text }
+answer Ids {
+  new() -> text { return (0..4).map(it => "{Random.int(1000000000, 2000000000)}").join("") }
+}
+state given = 0
+test answer Ids {
+  new() -> text {
+    given += 1
+    return "call {given}"
+  }
+}

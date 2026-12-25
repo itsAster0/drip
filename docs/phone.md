@@ -7,6 +7,7 @@ Jobs at a moment, notifications, links to a place in the app and downloads that 
   [Which plugins an app uses](native.md#which-plugins-are-in-an-app) doesn't depend on what lies in its folder.
 - **Each brings its own stand-in for tests**, a [`test answer`](spec.md#a-stand-in-for-tests). So a test of an app sees the work without a phone.
 - The app in [samples/phone](../samples/phone/main.drip) uses each of them once.
+- [Calls that have to arrive](arrive.md) are a plugin on top of `background`.
 
 | Plugin | Status |
 |---|---|

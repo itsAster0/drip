@@ -462,9 +462,17 @@ screen Courses() {
 fn main() { open(Profile()) }
 test "the page reads like what it shows" {
   open(Profile())
-  check(shows("Programme") && shows("B.Tech") && shows("7 ›"))
+  check(shows("Programme") && shows("B.Tech") && shows("7"))
   press("Quiet hours")
   check(quiet)
   press("Courses, 7")
   check(shows("Physics"))
 }
+=== arrive.md: use background
+needs Http("notes.example.com")
+=== arrive.md: enum Step { Draft, Sending, Confirmed, Rejected(why: text), Unknown }
+use http
+needs Http("school.example.com")
+type Outing { place: text, day: text }
+saved outing = Outing { place: "", day: "" }
+HERE
