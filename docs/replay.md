@@ -89,9 +89,11 @@ The build knows what is [`private`](spec.md), so nobody has to think of it here:
 | What | What the file has |
 |---|---|
 | A private part of an answer, of an event or of a `saved` | `hidden`. Whether there is a value at all is told |
-| Text in a field that is `secret` or shows something private | `typed .. hidden`, not even its length |
-| A tap, a drag or a choice that gave something private a value at once, such as a key of an app's own PIN pad | `hidden`, without where it was |
+| Text in a field that is `secret` or shows something private | `typed .. hidden`, once for all letters after each other, so nobody can count them |
+| A tap, a drag or a choice that gave something private a value at once, such as a key of an app's own PIN pad | `hidden`, without where it was, and once for all that come after each other |
 | An event of a plugin that nothing in the app listens to | Its name, and `hidden` for each value |
+
+One thing can still be counted: when the app does something after each letter, such as asking the web, there is a line for each time.
 
 A replay puts something in place of what is hidden: `"hidden"`, 0, `false` or an empty list. It says where, and whoever knows a better value for the case can
 write it into the file. A tap that is hidden does nothing in the replay until a part is written there.

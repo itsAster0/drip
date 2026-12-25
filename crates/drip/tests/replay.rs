@@ -280,7 +280,6 @@ fn a_bug_comes_again() {
         "the focus leaves app.drip:13",
         "the focus goes to app.drip:14",
         "write(\"hidden\", by: \"PIN\")          hidden on the phone",
-        "write(\"hidden\", by: \"hidden\")       hidden on the phone",
         "press(\"Load\")                       asks Campus.courses",
         "Campus.courses answers              hidden on the phone",
         "Campus.news comes",
@@ -293,7 +292,7 @@ fn a_bug_comes_again() {
     for (step, want) in steps.iter().zip(want) {
         assert!(step.starts_with(want), "{step}\n{want}");
     }
-    let bug = "The bug at step 16:\napp.drip:21:35: There is no item at this place of a list\n";
+    let bug = "The bug at step 15:\napp.drip:21:35: There is no item at this place of a list\n";
     assert!(end.starts_with(bug), "{end}");
     // It's the same as on the phone, so there is nothing else to say.
     assert!(end.trim_end().ends_with("in `Detail`"), "{end}");
@@ -303,7 +302,7 @@ fn a_bug_comes_again() {
 fn the_screen_after_a_step() {
     let mut runs = a_bug("screen");
     runs.ends();
-    let said = runs.replay(&["11"]);
+    let said = runs.replay(&["10"]);
     let want = "\
 app.drip:11  0,0 392x20     \"Hello Bo\"
 app.drip:12  0,20 392x20
@@ -316,13 +315,13 @@ app.drip:16  0,216 392x44     button \"Art\"";
     let screen = said.split_once("\n\n").unwrap().1.lines();
     let screen: Vec<&str> = screen.map(str::trim_end).collect();
     assert_eq!(screen.join("\n"), want);
-    let said = runs.replay(&["10"]);
+    let said = runs.replay(&["9"]);
     assert!(said.contains("Still waits for an answer") && said.contains("  Campus.courses\n"));
-    let args = ["replay", "report.txt", "app.drip", "17"];
+    let args = ["replay", "report.txt", "app.drip", "16"];
     let (code, said) = drip(&runs.folder, &args);
     assert_eq!(
         (code, &*said),
-        (1, "report.txt: It has the steps 1 to 16\n")
+        (1, "report.txt: It has the steps 1 to 15\n")
     );
 }
 
@@ -376,7 +375,7 @@ fn another_version_says_from_where_it_differs() {
         "course.marks.get(course.marks.len - 1) ?? 0",
     );
     let said = runs.replay(&[]);
-    let why = "From step 16 on it isn't the same as on the phone: there the app has the bug Range";
+    let why = "From step 15 on it isn't the same as on the phone: there the app has the bug Range";
     assert!(said.contains(why), "{said}");
     assert!(said.contains("and here it did nothing more"), "{said}");
     runs.change(
@@ -384,7 +383,7 @@ fn another_version_says_from_where_it_differs() {
         "button(\"Load\") { shown = \"later\" }",
     );
     let said = runs.replay(&[]);
-    let why = "From step 10 on it isn't the same as on the phone: there the app asks Campus.courses, and here it did nothing more";
+    let why = "From step 9 on it isn't the same as on the phone: there the app asks Campus.courses, and here it did nothing more";
     assert!(said.contains(why), "{said}");
     assert!(
         said.contains("the app doesn't wait for `Campus.courses` here"),
@@ -399,7 +398,7 @@ fn another_version_says_from_where_it_differs() {
     let app = app.replace("len - 1]}\" }", "len - 1]}\" } }");
     fs::write(runs.folder.join("app.drip"), app).unwrap();
     let said = runs.replay(&[]);
-    let why = "From step 16 on it isn't the same as on the phone: it isn't on the screen here (line 24 of the file)";
+    let why = "From step 15 on it isn't the same as on the phone: it isn't on the screen here (line 23 of the file)";
     assert!(said.contains(why), "{said}");
 }
 

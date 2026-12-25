@@ -465,6 +465,7 @@ fn a_private_type_is_hidden_wherever_it_is() {
     }
     // It shows something private, and what it does isn't.
     it.write(SECRET, SECRET);
+    it.hear(News::Background);
     assert!(it.phone.troubles.is_empty(), "{:?}", it.phone.troubles);
     it.app.flush(&mut it.phone);
     let text = it.app.recorded(0).to_string();
@@ -480,7 +481,7 @@ fn a_private_type_is_hidden_wherever_it_is() {
     }
     let count = |line: &str| all.iter().filter(|it| *it == line).count();
     assert_eq!(count("5000 typed AT hidden"), 2, "{all:#?}");
-    assert_eq!(count("5000 tap hidden"), 3, "{all:#?}");
+    assert_eq!(count("5000 tap hidden"), 1, "{all:#?}");
     drop(it);
     let mut it = runs(app, plugin, &files);
     let text = it.app.recorded(0).to_string();
@@ -489,6 +490,51 @@ fn a_private_type_is_hidden_wherever_it_is() {
     let has = |line: &str| assert!(all.iter().any(|it| it.starts_with(line)), "{all:#?}");
     has("saved main.kept hidden");
     has("saved main.accounts [@");
+}
+
+/// How many letters a password has, and how many keys of a PIN pad were tapped, says a lot about them.
+#[test]
+fn nobody_can_count_what_is_hidden() {
+    let app = r#"
+        use more
+        state password: private text = ""
+        state pin: private text = ""
+        screen Home() {
+          input(value: password, hint: "Password", secret: true) { new => password = new }
+          button("1") { pin = "{pin}1" }
+          button("2") { pin = "{pin}2" }
+          button("In") { more.Web.send(pin) }
+          button("Last") {
+            pin = "{pin}3"
+            more.Web.send(pin)
+          }
+        }
+        fn main() { open(Home()) }
+    "#;
+    let plugin = "pub effect Web { send(what: private text) }";
+    let typed = |letters: usize, keys: &[&str]| {
+        let mut it = runs(app, plugin, &Pretend::new(0));
+        for end in 1..=letters {
+            let by = if end > 1 { "" } else { "Password" };
+            it.write(&"x".repeat(end), by);
+        }
+        keys.iter().for_each(|key| it.press(key));
+        it.press("In");
+        keys.iter().for_each(|key| it.press(key));
+        it.press("Last");
+        lines(&mut it)
+    };
+    let want = [
+        "5000 focus AT 1",
+        "5000 typed AT hidden",
+        "5000 tap hidden",
+        "5000 tap AT 500 500",
+        "> tell more.Web.send",
+        "5000 tap hidden",
+        "> tell more.Web.send",
+    ];
+    assert_eq!(typed(3, &["1"]), want);
+    assert_eq!(typed(9, &["1", "1", "2", "1"]), want);
 }
 
 #[test]

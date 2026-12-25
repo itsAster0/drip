@@ -168,10 +168,12 @@ pub struct Line {
     rest: String,
 }
 
-/// The last move of a scroll or a finger, which changed nothing. The next one takes its place.
+/// The last move of a scroll or a finger, which changed nothing, or something hidden. The next one takes its place, so nobody can count the
+/// letters of a password or the keys of a PIN.
 struct Moves {
     kind: u8,
     node: Id,
+    is_hidden: bool,
     round: u64,
     ms: u64,
     line: String,
@@ -337,8 +339,13 @@ impl Recorder {
             return self.rest(live);
         };
         let hides = gives_private(&self.kinds, &live.vm, &set);
+        let is_hidden = hides || line.kind == TYPED && line.is_private;
+        if hides && line.kind != TYPED {
+            // Which part it was is hidden too, so another key of a PIN pad is the same.
+            line.node = 0;
+        }
         let text = match line.kind {
-            TYPED if hides || line.is_private => format!("{} {} hidden", line.name, line.way),
+            TYPED if is_hidden => format!("{} {} hidden", line.name, line.way),
             TYPED => format!("{} {} {}", line.name, line.way, quoted(&line.rest)),
             _ if hides => format!("{} hidden", line.name),
             _ => {
@@ -357,15 +364,17 @@ impl Recorder {
             DRAG => line.rest.starts_with(" 1"),
             _ => false,
         };
-        let same = |it: &Moves| (it.kind, it.node) == (line.kind, line.node);
+        let own = (line.kind, line.node, is_hidden);
+        let same = |it: &Moves| (it.kind, it.node, it.is_hidden) == own;
         if self.moves.as_ref().is_some_and(same) {
             self.moves = None;
         }
         self.moved();
-        if is_move && set.is_empty() && self.did.is_empty() {
+        if (is_hidden || is_move && set.is_empty()) && self.did.is_empty() {
             self.moves = Some(Moves {
                 kind: line.kind,
                 node: line.node,
+                is_hidden,
                 round: self.round,
                 ms: self.ms,
                 line: text,
