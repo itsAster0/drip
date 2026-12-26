@@ -84,7 +84,7 @@ sends Eight; changes main --share 99; changes main --stop; again Seven "$none"
 
 echo "A rule that doesn't fit, and then one that does (at 100% in .next)"
 sed "s/\"Two /\"Rule /" android/demo/updates/2.drip > "$app"
-drip release "$app" "$manifest" --send --yes --for "android 99.." --note "Only 99+"
+drip release "$app" "$manifest" --send --yes --share 100 --for "android 99.." --note "Only 99+"
 again Seven "$none"
 changes main --for "android 8.., cpu x86"
 again Seven "$newer"; shows Rule
