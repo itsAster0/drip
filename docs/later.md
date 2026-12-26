@@ -40,22 +40,22 @@ each begins with a design.
 | 4 | Short forms: `?.`, short names for inputs, taking a record apart | [They're there](spec.md#nothing-and-errors), and become what the longer form makes |
 | 5 | Looking into the network, screens and themes, in the developer's tools | [It's there](look.md) |
 | 6 | [Shaders](#shaders) | After 7, 10 and 12. The device check and the `else` that are written down there. An app without one pays nothing |
-| 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. [Its server](server.md) takes releases, has channels and shares, and [a dashboard](server.md#the-dashboard) |
+| 7 | [A release manager](#a-release-manager) | [Its server](server.md) takes releases, [for some phones and at a set time](server.md#which-phones-and-when), and has [a dashboard](server.md#the-dashboard). [Counts](counts.md) and [switches](switches.md) are there on the phone. **Next:** their half on the server, `drip switch`, and the page about memory |
 | 8 | `undo` for single changes: `+=` and `-=` note what they added, not only the old value | [It's there](live.md#what-a-note-holds). Two quick likes from 10, of which one fails, make 11 in any order of the answers |
 | 9 | Records that are values | [They're there](spec.md#records-that-are-values). A list doesn't hold them directly, because [reading would get slower](speed.md#lists-that-hold-values-directly) |
 | 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | [It's there](sim.md) |
 | 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | [They're there](checks.md), without "what moved since the last time" |
-| 12 | The memory limit as a setting in `app.drip`, and a soft one before it | What an app can let go of by itself at the soft limit, before it warns, in the app and in the dashboard. A phone with little memory lowers both, unless the app turns that off. The hard one stays, or Android ends the whole app |
+| 12 | The memory limit as a setting in `app.drip`, and a soft one before it | [They're there](settings.md#memory-in-order). Its page in the dashboard comes with 7 |
 | 13 | More for the `canvas`, together with 6 | Labels that follow the drawing, still grow with the user's letters and are found by a screen reader. Then gradients and dashes. Tried on a chart with an axis, a gauge and a timeline |
 | 14 | `bytes`, for pictures, files and protocols | In the [backlog](#bytes) since 26 December 2026, until an app or a plugin needs it |
 | 15 | One place for the plugins that come with Drip | How an app names one without copying it, and how it takes a copy to change it. Three samples have the same `http_android` today |
 | 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
-| 17 | Values from the environment while building, with a type | What happens when one is missing: the build stops, or warns when the script says that it may be. It's no place for a secret, because whoever has the app can read it |
-| 18 | More limits as settings, built with 12: saved values, workers, how long a script may run, how many answers a source keeps | One form for all of them in `app.drip`, and a list of them with `drip settings`. **What belongs to a plugin is set at that plugin**, which declares its settings itself: the times and sizes of `http` and of pictures. What keeps users safe is never a setting |
+| 17 | Values from the environment while building, with a type | [They're there](settings.md#environment-at-build-time) |
+| 18 | More limits as settings, and settings of a plugin | [They're there](settings.md), with `drip settings` for the list. What keeps users safe is never a setting |
 | 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, springs, and numbers that count. Tried on one app with all five, with frame times |
 | 20 | [A warning when a script holds up the screen](#a-script-that-holds-up-the-screen), while developing | How an app in development measures it, and a release has nothing of it. Small |
 
-The owner added 12 to 20 on 26 December 2026. The order from here on: 7 with 12 and 18, 17, the first app on the server, 20, 6 with 13, 19, 15, 16.
+The owner added 12 to 20 on 26 December 2026. The order from here on: the rest of 7, the first app on the server, 20, 6 with 13, 19, 15, 16.
 All of these come before the backlog.
 
 ### Compiled modules
