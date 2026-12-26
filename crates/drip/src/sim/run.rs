@@ -794,6 +794,10 @@ fn run_with_probe(
                                 && (last.text.starts_with("tap ")
                                     || last.text.starts_with("write "))
                             {
+                                if let Some(tap_spot) = last.spot.take() {
+                                    last.text
+                                        .push_str(&format!(" ({})", plan.format_spot(tap_spot)));
+                                }
                                 let at_spot = spot
                                     .map(|s| format!(" ({})", plan.format_spot(s)))
                                     .unwrap_or_default();

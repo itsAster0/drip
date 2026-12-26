@@ -7,17 +7,20 @@ drip sim app.drip [test] [--seed <n>] [--runs <n>] [--time <dur>] [--replay <dir
 ```
 
 ```
-fault always: "sent at most once" (main.drip:74) in test "sends outing", seed 14 (and 3 other ways)
-  1. open Outing (main.drip:48)
-  2. tap "Send" (main.drip:55) -> asks Http.post (main.drip:24)
-  3. Http.post #1 (main.drip:24) ran, then failed with .TimedOut (answer lost)
-  4. tap "Send" (main.drip:55) -> asks Http.post #2 (main.drip:24)
-  main.drip:75:3: This is false
-    Left:  2
-    Right: 1
-  Replay: drip replay /tmp/drip-sim-14-1.txt main.drip
+fault always: "sent at most once" (once.drip:91) in test "sends outing", seed 17760436175304414712 (and 1 other way)
+  1. open screen
+  2. tap "Send" (once.drip:86) -> asks Http.post (once.drip:24)
+  3. Http.post #1 ran, then failed with .Failed (answer lost) (once.drip:24)
+  4. tap "Send" (once.drip:86) -> asks Http.post (once.drip:24)
+  5. Http.post #2 answers (once.drip:24)
+  once.drip:91:3: This is false
+    91 |   check(calls(Http.post) <= 1)
+       |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Left:  2
+  Right: 1
+  Replay: drip replay /tmp/drip-sim-17760436175304414712-1.txt once.drip
 
-200 runs of 1 test (seed 1, 200 finished; 412 late, 84 reordered, 196 failed, 53 lost, 61 taps, 18 kills): 1 fault
+200 runs of 1 test (seed 1, 198 finished, 143 late, 89 failed, 16 lost, 143 taps, 48 backs, 55 away, 45 kills, 55 clock, 48 phone): 1 fault
 ```
 
 Ends with 0 when no faults are found, and 1 when any are. If `--time` ends the search early, the last line says `stopped by time after 143 of 200 runs`.
@@ -92,6 +95,12 @@ seed 1
   `pub fn sim_links(s: Sim) { s.event(Links.opened, "/broken") }`
   Without one, `drip sim` uses all cases of the effect's declared error type and any `happen` events in the app's tests.
 - **Accepting a finding:** `// sim: <kind> ok, <reason>` on the line or directly above it (as in `checks.md`); without a reason it is ignored.
+
+## Measured on samples
+
+- **False alarms:** 0 across 8,800 runs (200 runs × 44 tests) of all 9 sample entry points (`expenses`, `habits`, `news`, `phone/main`, `phone/notes`, `phone/once`, `shop`, `timer`, `weather`; 0.1–1.5s each, 22s for `weather`).
+- **Seeded faults on sample copies** (5/5 seeds found each): lost-reply double-send in `once.drip` (median 14 runs, range 1–87), stale search answer in `news` (median 2 runs, 1–6), crash on `.TimedOut` in `news` (median 1 run, 1–2), retry loop in `news` (median 6 runs, 5–7), trapped dialog in `shop` (median 1 run, 1–2).
+- **Phone build:** `drip-vm`, `drip-engine`, `drip-android` and `drip-code` are untouched; compiled app modules are byte-for-byte identical.
 
 ## Decisions
 

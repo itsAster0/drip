@@ -873,3 +873,153 @@ fn help_and_guide_cover_sim() {
     assert!(guide_text.contains("always"), "got:\n{guide_text}");
     assert!(guide_text.contains("sim.txt"), "got:\n{guide_text}");
 }
+
+#[test]
+fn phone_module_bytes_are_unchanged_by_always_and_sim_hooks() {
+    let base_app = r#"
+use net
+state count = 0
+
+fn load() {
+  let got = Net.fetch() else { return }
+  if got != "" { count += 1 }
+}
+
+screen Home() {
+  column {
+    text("{count}")
+    button("Load") { load() }
+  }
+}
+
+fn main() { open(Home()) }
+"#;
+    let with_sim = format!("{base_app}\nalways \"non negative\" {{\n  check(count >= 0)\n}}\n");
+    let p_plain = temp_app("phone_plain", base_app);
+    let p_sim = temp_app("phone_with_sim", &with_sim);
+    for (path, plugin) in [
+        (
+            &p_plain,
+            "pub effect Net { fetch() -> text! }\nanswer Net\n",
+        ),
+        (
+            &p_sim,
+            "pub effect Net { fetch() -> text! }\nanswer Net\npub fn sim_net(s: Sim) { s.errors(Net.fetch, [.Offline]) }\n",
+        ),
+    ] {
+        let plugins = path.parent().unwrap().join("plugins");
+        fs::create_dir_all(&plugins).unwrap();
+        fs::write(plugins.join("net.drip"), plugin).unwrap();
+    }
+    let out_plain = p_plain.parent().unwrap().join("plain.bin");
+    let out_sim = p_sim.parent().unwrap().join("sim.bin");
+    for (src, dst) in [(&p_plain, &out_plain), (&p_sim, &out_sim)] {
+        let status = Command::new(env!("CARGO_BIN_EXE_drip"))
+            .arg("build")
+            .arg(src)
+            .arg(dst)
+            .output()
+            .expect("runs drip build");
+        assert!(
+            status.status.success(),
+            "drip build failed:\n{}\n{}",
+            String::from_utf8_lossy(&status.stdout),
+            String::from_utf8_lossy(&status.stderr)
+        );
+    }
+    assert_eq!(
+        fs::read(&out_plain).unwrap(),
+        fs::read(&out_sim).unwrap(),
+        "always blocks and Sim hooks must add 0 bytes to the phone module"
+    );
+}
+
+#[test]
+fn real_samples_have_zero_false_alarms_and_seeded_once_fault_is_found() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for sample in ["samples/news/main.drip", "samples/phone/once.drip"] {
+        let out = run_sim(
+            &root.join(sample),
+            &["--seed", "1", "--runs", "20", "--time", "0"],
+        );
+        assert!(
+            out.status.success(),
+            "unexpected fault in {sample}:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Copy samples/phone, remove the `.Unknown` guard in `once.drip`, and verify `drip sim` catches the double-send.
+    let dir = std::env::temp_dir().join(format!("drip-sim-once-eval-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    copy_dir(&root.join("samples/phone"), &dir);
+    let once = dir.join("once.drip");
+    let mut src = fs::read_to_string(&once).unwrap();
+    src = src
+        .replace(
+            "step = if err == .Offline || err == .Denied || err == .Full { .Draft } else { .Unknown }",
+            "step = .Draft",
+        )
+        .replace(
+            "fn main() {\n  after_a_start()\n  look()\n}",
+            "fn main() {\n  after_a_start()\n  open(OutingScreen())\n}",
+        );
+    src += r#"
+screen OutingScreen() {
+  column {
+    text(match step { .Confirmed => "Sent", .Draft => "Draft", _ => "Pending" })
+    button("Send") { send() }
+  }
+}
+
+always "sent at most once" {
+  check(calls(Http.post) <= 1)
+}
+
+test "sends outing" {
+  answer(Http.post, http.Page { body: "", status: 200 })
+  outing = Outing { place: "Museum", day: "Friday" }
+  open(OutingScreen())
+  press("Send")
+  check(shows("Sent"))
+}
+"#;
+    fs::write(&once, src).unwrap();
+    let out = run_sim(
+        &once,
+        &[
+            "sends outing",
+            "--seed",
+            "1",
+            "--runs",
+            "100",
+            "--time",
+            "0",
+        ],
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !out.status.success(),
+        "expected double-send fault, got:\n{text}"
+    );
+    assert!(
+        text.contains("fault always:") && text.contains("sent at most once"),
+        "got:\n{text}"
+    );
+    assert!(text.contains("answer lost"), "got:\n{text}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let dst = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &dst);
+        } else {
+            fs::copy(entry.path(), dst).unwrap();
+        }
+    }
+}
