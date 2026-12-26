@@ -53,6 +53,8 @@ pub struct Asked {
     /// Optional rollout overrides for `drip release --send`.
     pub share: Option<String>,
     pub rule: Option<String>,
+    pub steps: Option<String>,
+    pub at: Option<String>,
     /// Only for `drip rollback`: the name of a release.
     pub to: Option<String>,
 }
@@ -91,6 +93,24 @@ pub fn asked(args: &[String], back: bool) -> Option<Result<Asked>> {
                     )));
                 }
                 asked.rule = Some(args.next()?.clone());
+                continue;
+            }
+            "--steps" if asked.steps.is_none() => {
+                if back {
+                    return Some(Err(one(
+                        "Going back is a repair and always goes to all phones at once".into(),
+                    )));
+                }
+                asked.steps = Some(args.next()?.clone());
+                continue;
+            }
+            "--at" if asked.at.is_none() => {
+                if back {
+                    return Some(Err(one(
+                        "Going back is a repair and always goes to all phones at once".into(),
+                    )));
+                }
+                asked.at = Some(args.next()?.clone());
                 continue;
             }
             "--to" if back => {
@@ -177,8 +197,14 @@ pub fn folder_of(file: &str) -> &Path {
 
 fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) -> Result<String> {
     let (tries, about) = (asked.tries, &asked.about);
-    if !asked.send && (asked.share.is_some() || asked.rule.is_some()) {
-        return Err(one("`--share` and `--for` only work with `--send`".into()));
+    let has_rollout = asked.share.is_some()
+        || asked.rule.is_some()
+        || asked.steps.is_some()
+        || asked.at.is_some();
+    if !asked.send && has_rollout {
+        return Err(one(
+            "`--share`, `--for`, `--at` and `--steps` only work with `--send`".into(),
+        ));
     }
     let (apps, problems) = load(&[&file.to_string()]);
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
@@ -251,13 +277,20 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     let air: Vec<&Release> = air.collect();
     let is_new = !air.is_empty() || plan.store.is_some();
     let rollout = match send {
-        Some(online) if asked.share.is_some() || asked.rule.is_some() => {
+        Some(online) if has_rollout => {
             if air.is_empty() {
                 return Err(one(
-                    "`--share` and `--for` only count for releases over the air".into(),
+                    "`--share`, `--for`, `--at` and `--steps` only count for releases over the air"
+                        .into(),
                 ));
             }
-            Some(online.resolve_rollout(asked.share.as_deref(), asked.rule.as_deref())?)
+            Some(online.resolve_rollout(
+                asked.share.as_deref(),
+                asked.rule.as_deref(),
+                asked.steps.as_deref(),
+                asked.at.as_deref(),
+                self::now(),
+            )?)
         }
         _ => None,
     };

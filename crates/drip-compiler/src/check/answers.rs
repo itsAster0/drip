@@ -112,7 +112,8 @@ impl<'a> Checker<'a> {
     /// `test answer Jobs { .. }`: it stands beside the effect, so every app with the plugin has it.
     pub(super) fn stand_in(&mut self, id: Id, effect: &'a tree::Path, parts: &'a [tree::Fn]) {
         let file = self.decls[id].file;
-        let name = &effect.names[effect.names.len() - 1].text;
+        let last = &effect.names[effect.names.len() - 1];
+        let name = &last.text;
         let found = self.own[file].get(&**name).copied();
         let found = found.filter(|&id| matches!(self.nodes[id], Node::Effect(_)));
         let Some(found) = found else {
@@ -121,6 +122,7 @@ impl<'a> Checker<'a> {
             self.error_in(file, "E087", effect.span, message, fix);
             return;
         };
+        self.mark_in(file, last.span, || Means::Decl(found));
         let same =
             |it: &Decl| matches!(it.kind, DeclKind::StandIn { effect, .. } if effect == found);
         if self.decls.iter().any(same) {

@@ -12,9 +12,10 @@ use drip_release::{Slip, Went, when};
 use crate::http::{Answer, Connection, Head};
 use crate::keeper::{Part, Trouble, is_seen};
 use crate::settings::{Sessions, same};
-use crate::state::{Book, Change, Channel, MAIN, Shares, State, is_app};
+use crate::state::{Book, Change, Channel, MAIN, Shares, State, is_app, read_remind, shown_span};
 use crate::store::is_plain;
-use crate::words::{ago, has, named, new_ones, phones, room, stopped, told, will};
+use crate::time::{Hours, LocalZone, parse_moment};
+use crate::words::{ago, behind_warning, has, named, new_ones, phones, room, stopped, told, will};
 use crate::{Server, Stop};
 
 /// The first name in the path of each page. No app can have it, because the id of an app has a point.
@@ -376,6 +377,11 @@ impl Server {
                             out.html("<p class=\"lines\">");
                             out.said(&format!("`{name}` {}", has(&book.state, channel)));
                             out.html("</p>\n");
+                            if let Some(warn) = behind_warning(&book.state, name, channel, now) {
+                                out.html("<p class=\"bad lines\">");
+                                out.said(&warn);
+                                out.html("</p>\n");
+                            }
                         }
                         if let Some(last) = told(&book).last() {
                             put!(out; "<p class=\"soft small\">");
@@ -414,7 +420,13 @@ impl Server {
             }
             out.html("<section class=\"card\">\n<h3>New releases</h3>\n<p>");
             out.said(&new_ones(state));
-            out.html(". Going back always goes to all phones</p>\n<details><summary>Let them go somewhere else</summary>\n");
+            out.html(". Going back always goes to all phones</p>\n");
+            let remind = state
+                .remind
+                .map(|secs| format!("after {}", shown_span(secs)))
+                .unwrap_or_else(|| "never".into());
+            put!(out; "<p class=\"soft small\">Phones outside a rule warn " (remind) "</p>\n");
+            out.html("<details><summary>Let them go somewhere else</summary>\n");
             asks.form(out, "new", |out| {
                 out.html("<label>Channel<select name=\"channel\">");
                 for name in state.channels.keys() {
@@ -426,7 +438,20 @@ impl Server {
                 }
                 out.html("</select></label>\n");
                 share_field(out, &state.new_shares.to_string());
+                rule_field(out, &state.new_rule.to_string());
+                let hours = state.new_hours.map(|h| h.to_string()).unwrap_or_default();
+                steps_field(out, &hours);
                 out.html("<button>Change it</button>");
+            });
+            out.html(
+                "</details>\n<details><summary>Remind about phones outside a rule</summary>\n",
+            );
+            asks.form(out, "remind", |out| {
+                let current = state
+                    .remind
+                    .map(shown_span)
+                    .unwrap_or_else(|| "off".into());
+                put!(out; "<label>Warn after (such as 30d, or off)<input name=\"remind\" value=\"" (current) "\" autocomplete=\"off\" spellcheck=\"false\" required></label>\n<button>Change it</button>");
             });
             out.html("</details>\n<details><summary>Make a new channel</summary>\n");
             asks.form(out, "channel", |out| {
@@ -502,7 +527,7 @@ impl Server {
             out.html("</p>\n<p><strong>");
             out.said(&phones(state, &then, &name, &change));
             out.html("</strong></p>\n");
-            if let Some(going) = &then.channels[&name].going {
+            if let Some(going) = then.channels.get(&name).and_then(|it| it.going.as_ref()) {
                 bar(out, going.share);
             }
             put!(out; "<form class=\"ask\" method=\"post\" action=\"/dashboard/" (app) "/do\">\n\
@@ -586,24 +611,51 @@ pub type Form = BTreeMap<String, String>;
 fn wanted(state: &State, form: &Form) -> Result<(String, Change), Stop> {
     let field = |name: &str| form.get(name).map(|it| it.trim()).ok_or(Stop::from(400));
     let shares = || Shares::read(field("share")?).map_err(|why| Stop(422, why));
+    let opt_rule = |default: Rule| -> Result<Rule, Stop> {
+        match form.get("rule").map(|it| it.trim()) {
+            None => Ok(default),
+            Some("") => Ok(Rule::all()),
+            Some(raw) if raw.eq_ignore_ascii_case("all") => Ok(Rule::all()),
+            Some(raw) => Rule::read(raw).map_err(|why| Stop(422, why)),
+        }
+    };
+    let opt_steps = |default: Option<Hours>| -> Result<Option<Hours>, Stop> {
+        match form.get("steps").map(|it| it.trim()) {
+            None => Ok(default),
+            Some("") => Ok(None),
+            Some(raw) => Hours::read(raw, 0).map_err(|why| Stop(422, why)),
+        }
+    };
+    let opt_at = || -> Result<Option<u64>, Stop> {
+        match form.get("at").map(|it| it.trim()) {
+            None | Some("") => Ok(None),
+            Some(raw) => parse_moment(raw, &LocalZone::utc())
+                .map(Some)
+                .map_err(|why| Stop(422, why)),
+        }
+    };
+    let what = field("what")?;
+    if what == "remind" {
+        let limit = read_remind(field("remind")?).map_err(|why| Stop(422, why))?;
+        return Ok((String::new(), Change::Remind(limit)));
+    }
     let channel = field("channel")?.to_string();
     let name = channel.clone();
-    let change = match field("what")? {
+    let change = match what {
         "stop" => Change::Stop(channel),
+        "cancel" => Change::Cancel(channel),
         "share" => {
             let shares = shares()?;
-            let rule = match form.get("rule") {
-                Some(raw) => Rule::read(raw).map_err(|why| Stop(422, why))?,
-                None => state
-                    .see(&name)
-                    .ok()
-                    .and_then(|it| it.going.as_ref())
-                    .map_or_else(Rule::all, |it| it.rule.clone()),
-            };
+            let going = state.see(&name).ok().and_then(|it| it.going.as_ref());
+            let rule = opt_rule(going.map_or_else(Rule::all, |it| it.rule.clone()))?;
+            let hours = opt_steps(going.and_then(|it| it.hours))?;
+            let at = opt_at()?;
             Change::Share {
                 channel,
                 shares,
                 rule,
+                hours,
+                at,
             }
         }
         "next" => {
@@ -622,18 +674,23 @@ fn wanted(state: &State, form: &Form) -> Result<(String, Change), Stop> {
                 channel,
                 shares,
                 rule: going.rule.clone(),
+                hours: going.hours,
+                at: None,
             }
         }
         "give" => Change::Give {
             channel,
             release: field("release")?.parse().map_err(|_| 400)?,
             shares: shares()?,
-            rule: Rule::all(),
+            rule: opt_rule(Rule::all())?,
+            hours: opt_steps(None)?,
+            at: opt_at()?,
         },
         "new" => Change::New {
             channel,
             shares: shares()?,
-            rule: Rule::all(),
+            rule: opt_rule(state.new_rule.clone())?,
+            hours: opt_steps(state.new_hours)?,
         },
         "channel" => Change::Channel(channel),
         _ => return Err(400.into()),
@@ -662,6 +719,23 @@ impl Asks<'_> {
 fn share_field(out: &mut Page, value: &str) {
     put!(out; "<label>Percent of its phones, such as 10, 50 after 6h, 100 after 1d\
         <input name=\"share\" value=\"" (value) "\" autocomplete=\"off\" required></label>\n");
+}
+
+fn rule_field(out: &mut Page, value: &str) {
+    put!(out; "<label>Only for phones that fit (empty for all), such as android 12.., language hi en\
+        <input name=\"rule\" value=\"" (value) "\" autocomplete=\"off\" spellcheck=\"false\"></label>\n");
+}
+
+fn at_field(out: &mut Page) {
+    out.html(
+        "<label>Begin at (UTC, empty for now), such as 2026-12-28 09:00\
+        <input name=\"at\" value=\"\" autocomplete=\"off\" spellcheck=\"false\"></label>\n",
+    );
+}
+
+fn steps_field(out: &mut Page, value: &str) {
+    put!(out; "<label>Step hours (empty for any; UTC unless offset given), such as mon-fri 9-17 +05:30\
+        <input name=\"steps\" value=\"" (value) "\" autocomplete=\"off\" spellcheck=\"false\"></label>\n");
 }
 
 fn in_channel(out: &mut Page, name: &str) {
@@ -731,6 +805,19 @@ fn channel_card(
         };
         put!(out; "<p class=\"soft\">The next step comes " (due) "</p>\n");
     }
+    if let Some(waiting) = &channel.waiting {
+        let starts = if waiting.at <= now {
+            "now".into()
+        } else {
+            ago(waiting.at, now)
+        };
+        put!(out; "<p class=\"soft\">Release " (waiting.release) " begins " (starts) "</p>\n");
+    }
+    if let Some(warn) = behind_warning(state, name, channel, now) {
+        out.html("<p class=\"bad lines\">");
+        out.said(&warn);
+        out.html("</p>\n");
+    }
     let stopped: Vec<String> = stopped(channel).iter().map(u64::to_string).collect();
     if !stopped.is_empty() {
         put!(out; "<p class=\"bad\">Stopped: release " (stopped.join(", ")) "</p>\n");
@@ -747,7 +834,7 @@ fn channel_card(
             if going.then.first().is_none_or(|it| it.share < 100) || !going.rule.is_empty() {
                 asks.form(out, "share", |out| {
                     in_channel(out, name);
-                    out.html("<input type=\"hidden\" name=\"share\" value=\"100\"><input type=\"hidden\" name=\"rule\" value=\"\"><button>Give it to all phones</button>");
+                    out.html("<input type=\"hidden\" name=\"share\" value=\"100\"><input type=\"hidden\" name=\"rule\" value=\"\"><input type=\"hidden\" name=\"steps\" value=\"\"><button>Give it to all phones</button>");
                 });
             }
         }
@@ -758,10 +845,19 @@ fn channel_card(
                     in_channel(out, name);
                     put!(out; "<input type=\"hidden\" name=\"release\" value=\"" (last) "\">");
                     share_field(out, "10");
+                    rule_field(out, "");
+                    at_field(out);
+                    steps_field(out, "");
                     put!(out; "<button>Go on with release " (last) "</button>");
                 });
             }
         }
+    }
+    if let Some(waiting) = &channel.waiting {
+        asks.form(out, "cancel", |out| {
+            in_channel(out, name);
+            put!(out; "<button>Take back release " (waiting.release) "</button>");
+        });
     }
     if channel.newest() > 0 {
         asks.form(out, "stop", |out| {
@@ -771,7 +867,7 @@ fn channel_card(
     }
     out.html("</div>\n");
     if let Some(going) = &channel.going {
-        out.html("<details><summary>Change the share or the plan</summary>\n");
+        out.html("<details><summary>Change the share, rule or hours</summary>\n");
         asks.form(out, "share", |out| {
             in_channel(out, name);
             let shares = Shares {
@@ -779,6 +875,10 @@ fn channel_card(
                 then: going.then.clone(),
             };
             share_field(out, &shares.to_string());
+            rule_field(out, &going.rule.to_string());
+            at_field(out);
+            let hours = going.hours.map(|h| h.to_string()).unwrap_or_default();
+            steps_field(out, &hours);
             out.html("<button>Change it</button>");
         });
         out.html("</details>\n");
@@ -806,6 +906,9 @@ fn channel_card(
                     "100"
                 },
             );
+            rule_field(out, "");
+            at_field(out);
+            steps_field(out, "");
             out.html("<button>Give it</button>");
         });
         out.html("</details>\n");
@@ -867,21 +970,43 @@ fn day(at: u64, now: u64) -> String {
     format!("{ago}, on {}", when(at))
 }
 
-/// Which channels have it now.
+/// Which channels have it now, or are waiting to begin it.
 fn places(state: &State, number: u64) -> String {
     let place = |(name, channel): (&String, &Channel)| {
         let going = channel.going.as_ref().filter(|it| it.release == number);
         match going {
-            Some(it) => Some(format!("{}% of the phones of `{name}`", it.share)),
+            Some(it) if it.rule.is_empty() => {
+                Some(format!("{}% of the phones of `{name}`", it.share))
+            }
+            Some(it) if it.share == 100 => {
+                Some(format!("all phones of `{name}` with {}", it.rule.words()))
+            }
+            Some(it) => Some(format!(
+                "{}% of the phones of `{name}` with {}",
+                it.share,
+                it.rule.words()
+            )),
             None if channel.at() == number => Some(format!("all phones of `{name}`")),
             None => None,
         }
     };
-    let all: Vec<String> = state.channels.iter().filter_map(place).collect();
-    match all.is_empty() {
-        true => String::new(),
-        false => format!("Now for {}", all.join(", and ")),
+    let live: Vec<String> = state.channels.iter().filter_map(place).collect();
+    let waiting: Vec<String> = state
+        .channels
+        .iter()
+        .filter_map(|(name, channel)| {
+            let w = channel.waiting.as_ref().filter(|it| it.release == number)?;
+            Some(format!("`{name}` on {}", when(w.at)))
+        })
+        .collect();
+    let mut parts = vec![];
+    if !live.is_empty() {
+        parts.push(format!("Now for {}", live.join(", and ")));
     }
+    if !waiting.is_empty() {
+        parts.push(format!("Waiting for {}", waiting.join(", and ")));
+    }
+    parts.join(". ")
 }
 
 /// The server has no key, so only a command can do it. Somebody copies this into a shell, so a version that could mean more there isn't shown.

@@ -81,6 +81,10 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     var hears: (UpdateState) -> Unit = {}
     private var heard: UpdateState = UpdateState.Nothing
 
+    /** Runs on this background thread right after each look finishes. */
+    @Volatile
+    var onLooked: (() -> Unit)? = null
+
     /** What the next start will show. */
     @Volatile
     var waits: UpdateState.Ready? = null
@@ -300,6 +304,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         if (state !is UpdateState.Failed || asked || all.isNotEmpty()) tell(state) else if (heard is UpdateState.Loading) tell(UpdateState.Nothing)
         for (done in all) done(state)
         told(line)
+        onLooked?.invoke()
         if (isElsewhere()) {
             look()
             plan()

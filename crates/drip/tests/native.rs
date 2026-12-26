@@ -566,3 +566,143 @@ fn an_app_runs_with_its_plugin_in_rust() {
         .collect();
     assert_eq!(heard, log, "{said}");
 }
+
+#[test]
+fn early_plugin_is_in_begins_only_when_used() {
+    let app = with_door("early", PLAIN);
+    app.write("plugins/door/plugin.drip", "android {\n  early: true\n}\n");
+    app.write(
+        "plugins/door/native/BellAnswer.kt",
+        "package plugin.door\nclass BellAnswer(app: App) : plugin.bell.Bell\n",
+    );
+    // Not used: nothing of `door` or `bell` enters Plugins.kt.
+    assert_eq!(app.good(), "out: 0 effects, 0 native views\n");
+    assert!(!app.read("out/kotlin/Plugins.kt").contains("BellAnswer"));
+    assert!(!app.read("out/kotlin/Plugins.kt").contains("begins()"));
+
+    // Used via `use bell`: `door` is pulled in and started in `begins()`.
+    app.write(
+        "main.drip",
+        "use bell\nscreen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n",
+    );
+    let out = app.good();
+    assert!(out.starts_with("out: "), "{out}");
+    let plugins = app.read("out/kotlin/Plugins.kt");
+    assert!(plugins.contains("override fun begins()"), "{plugins}");
+    assert!(plugins.contains("told(\"Bell\") { answer0 }"), "{plugins}");
+}
+
+#[test]
+fn counts_plugin_checks_tests_and_generates_only_when_used() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = here.join("../..");
+    let app = App::new(
+        "counts_plugin",
+        &[
+            (
+                "main.drip",
+                "screen Home() { text(\"Plain\") }\nfn main() { open(Home()) }\n",
+            ),
+            (
+                "plugins/counts.drip",
+                &fs::read_to_string(root.join("plugins/counts.drip")).unwrap(),
+            ),
+            (
+                "plugins/counts_android/counts_android.drip",
+                &fs::read_to_string(root.join("plugins/counts_android/counts_android.drip"))
+                    .unwrap(),
+            ),
+            (
+                "plugins/counts_android/plugin.drip",
+                &fs::read_to_string(root.join("plugins/counts_android/plugin.drip")).unwrap(),
+            ),
+            (
+                "plugins/counts_android/native/AndroidManifest.xml",
+                &fs::read_to_string(root.join("plugins/counts_android/native/AndroidManifest.xml"))
+                    .unwrap(),
+            ),
+            (
+                "plugins/counts_android/native/CountsAnswer.kt",
+                &fs::read_to_string(root.join("plugins/counts_android/native/CountsAnswer.kt"))
+                    .unwrap(),
+            ),
+            (
+                "plugins/counts_android/native/CountsServerAnswer.kt",
+                &fs::read_to_string(
+                    root.join("plugins/counts_android/native/CountsServerAnswer.kt"),
+                )
+                .unwrap(),
+            ),
+            (
+                "plugins/counts_android/native/CountsCore.kt",
+                &fs::read_to_string(root.join("plugins/counts_android/native/CountsCore.kt"))
+                    .unwrap(),
+            ),
+            (
+                "plugins/counts_android/native/PhoneId.kt",
+                &fs::read_to_string(root.join("plugins/counts_android/native/PhoneId.kt")).unwrap(),
+            ),
+        ],
+    );
+    // Without `use counts`: zero effects, zero classes, zero permissions.
+    assert_eq!(app.good(), "out: 0 effects, 0 native views\n");
+    assert!(!app.read("out/kotlin/Plugins.kt").contains("counts"));
+    assert!(!app.read("out/AndroidManifest.xml").contains("INTERNET"));
+
+    // Undeclared host for CountsServer is refused by `drip check`.
+    app.write(
+        "main.drip",
+        "use counts\nscreen Home() { text(\"Hi\") }\nfn main() {\n  CountsServer.to(\"https://counts.example\")\n  open(Home())\n}\n",
+    );
+    let refused = drip(&app.0, &["check", "main.drip"]);
+    assert!(!refused.status.success());
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refused.stdout),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(
+        err.contains("needs") && err.contains("CountsServer"),
+        "{err}"
+    );
+
+    // With `use counts` and `needs CountsServer`: `drip test` and `drip native` both pass.
+    app.write(
+        "main.drip",
+        "use counts\n\
+         needs CountsServer(\"counts.example\")\n\
+         screen Home() { text(\"Hi\") }\n\
+         fn main() {\n\
+           Counts.setup(counts.Setup { phones: .Month, ask: true })\n\
+           CountsServer.to(\"https://counts.example\")\n\
+           open(Home())\n\
+         }\n\
+         test \"counts test answer works\" {\n\
+           Counts.setup(counts.Setup { phones: .Off, ask: true })\n\
+           check(!Counts.allowed())\n\
+           Counts.allow(true)\n\
+           check(Counts.allowed())\n\
+           Counts.allow(false)\n\
+           check(!Counts.allowed())\n\
+         }\n",
+    );
+    let tested = drip(&app.0, &["test", "main.drip"]);
+    assert!(
+        tested.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&tested.stdout),
+        String::from_utf8_lossy(&tested.stderr)
+    );
+    assert_eq!(app.good(), "out: 2 effects, 0 native views\n");
+    let plugins = app.read("out/kotlin/Plugins.kt");
+    assert!(plugins.contains("override fun begins()"), "{plugins}");
+    assert!(
+        plugins.contains("counts_android.CountsAnswer(app)"),
+        "{plugins}"
+    );
+    assert!(
+        plugins.contains("counts_android.CountsServerAnswer(app)"),
+        "{plugins}"
+    );
+    assert!(app.read("out/AndroidManifest.xml").contains("INTERNET"));
+}

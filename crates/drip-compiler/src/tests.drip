@@ -91,3 +91,4 @@ saved look = Look { theme: .Light, size: 1 }
   other.dark: bool => { let size = 3  return Look { theme: from(dark), size: size } }
 saved source best: Bus = fetch_best() fresh for 5m was one: OldBus => Bus { id: one.id, name: one.name, more: "nothing" }, first
 scope Person(key id: text) was User, Account { saved a = 1 was b }
+always "sizes stay positive" { check(sizes.len > 0) }

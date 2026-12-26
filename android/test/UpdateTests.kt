@@ -218,6 +218,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             hits("Try again")
         }
         good("One 1", 1)
+        same(listOf(2L), activity.engine.plugins!!.app.info.undone, "undone from Rust")
         refuses("didn't work", server(2))
         // Another one is welcome.
         brings(5)

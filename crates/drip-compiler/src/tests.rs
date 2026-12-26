@@ -142,7 +142,7 @@ fn changed(source: &str, random: &mut Random) -> String {
                     "use", "pub", "single", "type", "enum", "key", "private", "new", "state",
                     "saved", "source", "fresh", "keep", "scope", "on", "undo", "screen", "view",
                     "look", "theme", "behavior", "rule", "effect", "needs", "has", "word", "test",
-                    "together", "answer", "with", "from", "was", "worker", "value", "_",
+                    "always", "together", "answer", "with", "from", "was", "worker", "value", "_",
                 ];
                 if !fixed.contains(&name) {
                     out += &"_longer".repeat(random.below(3));
@@ -382,7 +382,7 @@ fn bodies(kind: &DeclKind) -> Vec<&Body> {
             .chain(keep_for)
             .collect(),
         DeclKind::On(on) => vec![&on.body],
-        DeclKind::Test(body) => vec![body],
+        DeclKind::Test(body) | DeclKind::Always(body) => vec![body],
         _ => vec![],
     }
 }

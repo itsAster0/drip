@@ -538,7 +538,7 @@ impl Keeper {
     pub fn ask(&self, app: &str, seen: u64, change: &Change, by: &str) -> Result<Done> {
         if matches!(
             change,
-            Change::App { .. } | Change::Release(_) | Change::Step(_)
+            Change::App { .. } | Change::Release(_) | Change::Step(_) | Change::Begin(_)
         ) {
             return Err(Trouble::Refused("Nobody can ask for that".into()));
         }
@@ -584,15 +584,32 @@ impl Keeper {
             self.state_is_right(&book);
         }
         for name in book.state.channels.keys() {
-            let is_due = |state: &State| {
-                let due = state.channels.get(name).and_then(|it| it.due());
-                due.is_some_and(|it| it <= (self.now)())
+            let begin_due = |state: &State| {
+                state
+                    .channels
+                    .get(name)
+                    .is_some_and(|it| it.begin_ready((self.now)()))
             };
-            if !is_due(&book.state) {
+            if begin_due(&book.state) {
+                let (book, did) = self.change(app, |book| {
+                    Ok(begin_due(&book.state).then(|| (PLAN.into(), Change::Begin(name.clone()))))
+                })?;
+                if did {
+                    self.done(book);
+                }
+                continue;
+            }
+            let step_due = |state: &State| {
+                state
+                    .channels
+                    .get(name)
+                    .is_some_and(|it| it.step_ready((self.now)()))
+            };
+            if !step_due(&book.state) {
                 continue;
             }
             let (book, did) = self.change(app, |book| {
-                Ok(is_due(&book.state).then(|| (PLAN.into(), Change::Step(name.clone()))))
+                Ok(step_due(&book.state).then(|| (PLAN.into(), Change::Step(name.clone()))))
             })?;
             if did {
                 self.done(book);

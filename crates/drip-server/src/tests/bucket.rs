@@ -565,3 +565,133 @@ fn how_long_it_takes() {
         assert_eq!(main_has(&keeper), Some(count + 1));
     }
 }
+
+/// Review point 6: two programs on one bucket see `begin` and each `step` at the same moment (and with one failing mid-way),
+/// and each happens exactly once.
+#[test]
+fn two_programs_on_one_bucket_begin_and_step_once() {
+    let (temp, fake) = (Temp::new("bucket-sched"), Fake::new());
+    let settings = settings(&fake, &temp, "sched");
+    try_out(&store(&settings)).unwrap();
+    let now = Arc::new(AtomicU64::new(NOW));
+    let make = || {
+        let clock = now.clone();
+        Keeper {
+            store: Box::new(store(&settings)),
+            now: Box::new(move || clock.load(Ordering::SeqCst)),
+            seen: Mutex::default(),
+            verify: quick(),
+            tell: Box::new(|_| {}),
+        }
+    };
+    let first = make();
+    let dev = quick_dev("Ann");
+    first
+        .add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
+        .unwrap();
+    for number in 1..=2 {
+        let parcel = dev.release(&state(&first), number, number as i64);
+        dev.send(&first, &parcel).unwrap();
+    }
+    let p3 = dev.release(&state(&first), 3, 3);
+    for (part, bytes) in &p3.parts {
+        first.put(APP, *part, bytes).unwrap();
+    }
+    let begin_at = NOW + 3600;
+    first
+        .take_with(
+            APP,
+            &p3.signed,
+            Some(Rollout {
+                shares: Shares::read("10, 50 after 6h, 100 after 1d").unwrap(),
+                rule: Rule::all(),
+                hours: None,
+                at: Some(begin_at),
+            }),
+        )
+        .unwrap();
+
+    // Advance to `begin_at`: four keepers race to fire `Begin`, and one loses the first PUT to `state` (simulated kill after log create).
+    now.store(begin_at, Ordering::SeqCst);
+    let lost_once = Arc::new(AtomicU64::new(0));
+    let l = lost_once.clone();
+    *fake.plan.lock().unwrap() = Box::new(move |_, req| {
+        if req.starts_with("PUT ")
+            && req.ends_with("/state")
+            && l.fetch_add(1, Ordering::SeqCst) == 0
+        {
+            Act::Lost
+        } else {
+            Act::Good
+        }
+    });
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            let k = make();
+            scope.spawn(move || {
+                let _ = k.tick();
+            });
+        }
+    });
+    *fake.plan.lock().unwrap() = Box::new(|_, _| Act::Good);
+    first.tick().unwrap();
+    assert_eq!(shown(&first, "main", "next"), Some((3, Some(10))));
+    let begins = first
+        .book(APP)
+        .unwrap()
+        .entries()
+        .filter(|it| matches!(it.change, Change::Begin(_)))
+        .count();
+    assert_eq!(begins, 1);
+
+    // Advance +6h: four keepers race to fire the first `Step` (50%), with the winner killed right after writing the log (`Act::Unheard`).
+    now.store(begin_at + 6 * 3600, Ordering::SeqCst);
+    let unheard_once = Arc::new(AtomicU64::new(0));
+    let u = unheard_once.clone();
+    *fake.plan.lock().unwrap() = Box::new(move |_, req| {
+        if req.starts_with("PUT ") && req.contains("/log/") && u.fetch_add(1, Ordering::SeqCst) == 0
+        {
+            Act::Unheard
+        } else {
+            Act::Good
+        }
+    });
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            let k = make();
+            scope.spawn(move || {
+                let _ = k.tick();
+            });
+        }
+    });
+    *fake.plan.lock().unwrap() = Box::new(|_, _| Act::Good);
+    first.tick().unwrap();
+    assert_eq!(shown(&first, "main", "next"), Some((3, Some(50))));
+    let steps = first
+        .book(APP)
+        .unwrap()
+        .entries()
+        .filter(|it| matches!(it.change, Change::Step(_)))
+        .count();
+    assert_eq!(steps, 1);
+
+    // Advance +24h: four keepers race to fire the final `Step` (100%).
+    now.store(begin_at + 30 * 3600, Ordering::SeqCst);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            let k = make();
+            scope.spawn(move || {
+                k.tick().unwrap();
+            });
+        }
+    });
+    assert_eq!(shown(&first, "main", "list"), Some((3, None)));
+    assert_eq!(shown(&first, "main", "next"), None);
+    let steps = first
+        .book(APP)
+        .unwrap()
+        .entries()
+        .filter(|it| matches!(it.change, Change::Step(_)))
+        .count();
+    assert_eq!(steps, 2);
+}

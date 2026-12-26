@@ -135,9 +135,9 @@ fn look_at(
 }
 
 /// Words that begin something at the top of a file.
-const ITEMS: [&str; 19] = [
+const ITEMS: [&str; 20] = [
     "fn", "pub", "type", "enum", "let", "use", "screen", "view", "state", "saved", "source",
-    "scope", "on", "test", "effect", "behavior", "look", "theme", "needs",
+    "scope", "on", "test", "always", "effect", "behavior", "look", "theme", "needs",
 ];
 /// The same in a function, and those that also begin a value.
 const STATEMENTS: [&str; 6] = ["let", "var", "return", "for", "while", "fail"];
@@ -528,6 +528,7 @@ impl Checker<'_> {
             Node::Fn(it) if it.kind == FnKind::Word => no("a `word fn` runs in the build"),
             Node::Fn(it) if it.kind == FnKind::Worker => no("a `worker fn` runs on its own thread"),
             Node::Fn(_) | Node::Test(_) => (true, true, None),
+            Node::Always(_) => no("an `always` block cannot pause or change state"),
             _ if self.ctx.on_change => (true, false, Some("`on change` can't change state".into())),
             _ if self.ctx.event => (true, true, None),
             Node::View(_) | Node::Screen(_) | Node::Behavior(_) => no("this is drawn"),

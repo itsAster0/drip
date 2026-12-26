@@ -19,6 +19,8 @@ pub struct Plugin {
     pub oldest: Option<u32>,
     /// The targets that it runs on. None means all.
     pub targets: Option<Vec<String>>,
+    /// Whether the plugin is made in `Plugins.begins()`, before `main`.
+    pub early: bool,
 }
 
 impl Plugin {
@@ -112,11 +114,12 @@ pub fn asks_user(permission: &str) -> bool {
 }
 
 const FORM: &str = "it's one of `permission: \"android.permission.CAMERA\" for Camera.scan`, with `up_to 28` before `for` when newer versions of Android \
-     don't want it, `min: 24`, and `targets: android-arm64, android-x86`";
+     don't want it, `min: 24`, `targets: android-arm64, android-x86`, and `early: true`";
 
 impl Plugin {
     pub fn read(text: &str) -> Result<Self, String> {
         let mut plugin = Plugin::default();
+        let mut early = None;
         // Whether the block is still to come, open or over.
         let mut block = 0;
         for (at, line) in text.lines().enumerate() {
@@ -145,6 +148,9 @@ impl Plugin {
                             Err(why) => return wrong(&why),
                         },
                         ("targets", _) => return wrong("`targets` is there twice"),
+                        ("early", "true") if early.is_none() => early = Some(true),
+                        ("early", "false") if early.is_none() => early = Some(false),
+                        ("early", _) if early.is_some() => return wrong("`early` is there twice"),
                         _ => return wrong(FORM),
                     }
                 }
@@ -154,6 +160,7 @@ impl Plugin {
         if block == 1 {
             return Err("`android {` doesn't end".into());
         }
+        plugin.early = early.unwrap_or(false);
         Ok(plugin)
     }
 }
@@ -225,9 +232,16 @@ mod tests {
             ],
             oldest: Some(24),
             targets: None,
+            early: false,
         };
         assert_eq!(Plugin::read(text), Ok(want));
         assert_eq!(Plugin::read(""), Ok(Plugin::default()));
+        assert!(Plugin::read("android {\n  early: true\n}\n").unwrap().early);
+        assert!(
+            !Plugin::read("android {\n  early: false\n}\n")
+                .unwrap()
+                .early
+        );
         let limited =
             Plugin::read("android {\n  targets: android-arm64, android-x86\n}\n").unwrap();
         assert!(limited.runs_on("android-arm64"));
@@ -258,9 +272,14 @@ mod tests {
             "min 24",
             "targets:",
             "targets: android-arm64,",
+            "early: yes",
         ] {
             assert_eq!(wrong(line), format!("line 2: {FORM}"), "{line}");
         }
+        assert_eq!(
+            wrong("early: true\nearly: false"),
+            "line 3: `early` is there twice"
+        );
         assert_eq!(wrong("min: 2\nmin: 3"), "line 3: `min` is there twice");
         assert_eq!(
             wrong("targets: android-arm64\ntargets: android-x86"),

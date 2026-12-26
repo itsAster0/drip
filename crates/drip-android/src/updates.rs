@@ -56,6 +56,7 @@ pub struct Running {
     number: u64,
     made_for: String,
     is_new: bool,
+    undone: Vec<u64>,
     step: Step,
     /// When the user opened the app. `None` while it only works for a job.
     opened: Option<Duration>,
@@ -133,6 +134,7 @@ impl Running {
             (number, made_for, modules) = (list.number, list.made_for, files);
         }
         let is_new = releases.is_new();
+        let undone = releases.undone();
         *held = Some(Updates {
             releases,
             look: None,
@@ -143,6 +145,7 @@ impl Running {
             number,
             made_for,
             is_new,
+            undone,
             step: Step::Nothing,
             opened: screen.then_some(Duration::ZERO),
             well: false,
@@ -166,6 +169,7 @@ impl Running {
             number: self.number,
             made_for: &self.made_for,
             is_new: self.is_new,
+            undone: &self.undone,
         });
     }
 
@@ -232,6 +236,7 @@ impl Running {
             done = releases.shown();
             if done.is_ok() {
                 gone = Some(releases.gone());
+                self.undone = releases.undone();
                 self.step = Step::Good;
             }
         }
@@ -835,6 +840,7 @@ mod tests {
             name: sha256(&refused.1),
             size: 7,
         };
+        let mut seen_undone = Vec::new();
         for (bad, why) in [
             (release(2, bug), "no screen after a bug"),
             (release(3, ends), ""),
@@ -853,7 +859,10 @@ mod tests {
                 assert!(ended.contains(why), "{number}: {ended}");
                 assert_eq!(test.releases, [(number, true)]);
             }
-            place.shows(&app, "one 0");
+            seen_undone.push(number);
+            let (ended, test) = place.runs(&app, true, |_, screens| sees(screens, "one 0"));
+            assert_eq!(ended, Ok(()));
+            assert_eq!(test.undone.first(), Some(&seen_undone));
             let again = place.brings(&bad).unwrap_err();
             assert!(again.contains("didn't work"), "{again}");
         }

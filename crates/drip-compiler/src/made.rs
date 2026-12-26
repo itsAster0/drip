@@ -454,7 +454,7 @@ pub(crate) fn each_value<'t>(decl: &'t Decl, f: &mut dyn FnMut(&'t Expr)) {
             }
             bodies.push(&on.body);
         }
-        DeclKind::Test(body) => bodies.push(body),
+        DeclKind::Test(body) | DeclKind::Always(body) => bodies.push(body),
         DeclKind::Effect { .. }
         | DeclKind::Needs { .. }
         | DeclKind::Look(_)
