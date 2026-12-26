@@ -68,7 +68,7 @@ private fun World.hits(words: String) {
 private class Folder(private val world: World, var number: Int) : AutoCloseable {
     private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
 
-    /** Each request: the path without the names, and what it asked for of it. */
+    /** Each update request, without the names. The demo also uses switches, counted separately in heads. */
     val asked = CopyOnWriteArrayList<String>()
 
     /** What it answers in place of the file, by the path. */
@@ -114,10 +114,11 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
         val list = has?.let { path.split("/") }?.takeIf { it.size == 4 }
         list?.let { same("drip.demo", it[0], "the app in $path") }
         val name = list?.let { it[1] + it[3].removePrefix("0") }
-        asked += (if (path.startsWith("files/")) "file" else name ?: "list") + (if (from > 0) " $from" else "")
         same("drip identity", "${said["user-agent"]} ${said["accept-encoding"]}", "what the server hears of the phone")
         val out = one.getOutputStream()
         fun say(text: String) = out.write(text.toByteArray())
+        if (path == "drip.demo/switches") return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
+        asked += (if (path.startsWith("files/")) "file" else name ?: "list") + (if (from > 0) " $from" else "")
         says(path)?.let { return say("HTTP/1.1 $it\r\nContent-Length: 0\r\n\r\n") }
         val all = try {
             val found = if (list == null) "$number/$path" else "${has!![name] ?: throw FileNotFoundException()}/${list[2]}/0.list"
@@ -247,7 +248,9 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         Folder(this, 2).use { server ->
             restart()
             same("an update is here for the next start", looks(0))
+            until("the switch look") { server.heads.size >= 3 }
             same(listOf("list", "file"), server.asked.toList())
+            same("drip.demo/switches", server.heads[2].substringBefore(" "))
             restart()
             good("Two 0", 2)
             for (way in 1..2) main {
@@ -256,6 +259,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
             Thread.sleep(500)
             same(2, server.asked.size, "requests")
+            same(3, server.heads.size, "no extra switch look")
             // Half an hour later.
             server.number = 5
             val note = File(runner.targetContext.noBackupFilesDir, "releases.looked")
@@ -448,7 +452,8 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                         Thread {
                             val lines = one.getInputStream().bufferedReader()
                             for (first in generateSequence { lines.readLine() }) {
-                                asked += first.substringBeforeLast(" ").substringAfterLast(".")
+                                val path = first.substringBeforeLast(" ").substringAfter(" ")
+                                asked += if (path == "/drip.demo/switches") "switches" else path.substringAfterLast(".")
                                 while (lines.readLine() != "") Unit
                                 val page = "<html>There is no such file</html>"
                                 one.getOutputStream().write("HTTP/1.1 404 No\r\nContent-Length: ${page.length}\r\n\r\n$page".toByteArray())
@@ -464,8 +469,9 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             restart()
             good("One 0", 1)
             same("there is no update", looks(0))
+            until("all three requests") { asked.size >= 3 }
         }
-        same(listOf("next", "list"), asked.toList())
+        same(listOf("next", "list", "switches"), asked.toList())
         same(1, connections.get(), "connections")
     },
 
