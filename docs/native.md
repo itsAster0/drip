@@ -393,8 +393,8 @@ Any plugin in Kotlin can watch how an app starts, runs and ends through `App.obs
 `build`, `channel`, `server`, `undone` and `hasScreen`):
 
 - `onStart`, `onShown`, `onWell`, `onBug` (once per distinct bug per start; `bug` holds only the bug kind and source location numbers, never any script
-  or `private` value) and `onFailed` (exception kind only, no message) run **off the engine and main threads** in serial order on the plugin thread
-  pool, guarded against exceptions.
+  or `private` value) and `onFailed` (stable kind only: `Engine`, `OutOfMemory`, `StackOverflow`, `UnsatisfiedLink`, `Security`, `Error` or `Runtime`,
+  never an obfuscated class name or message) run **off the engine and main threads** in serial order on the plugin thread pool, guarded against exceptions.
 - `onSync` runs on the background thread of `Server` right after an update look finishes.
 - When no plugin registers an observer, nothing is allocated or dispatched.
 

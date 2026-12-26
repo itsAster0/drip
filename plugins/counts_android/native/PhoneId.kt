@@ -25,6 +25,7 @@ internal class PhoneId(
     private val keystoreMac: ((ByteArray) -> ByteArray)? = null,
 ) {
     private val saltFile = File(folder, "salt")
+    private val sourceFile = File(folder, "id_source")
 
     @Synchronized
     fun idFor(mode: Phones, app: String, day: String): IdValue? {
@@ -34,32 +35,66 @@ internal class PhoneId(
             Phones.Always -> "always"
         }
         val salt = loadOrCreateSalt() ?: return null
+        val savedSource = readSource()
+        if (savedSource == "random") {
+            val fallback = try {
+                hmacSalt(salt, "$app\n$period".toByteArray(Charsets.UTF_8))
+            } catch (_: Throwable) {
+                return null
+            }
+            return if (fallback.size >= 16) IdValue(toHex16(fallback), "random") else null
+        }
         val tail = "\n$app\n$period".toByteArray(Charsets.UTF_8)
         val input = ByteArray(salt.size + tail.size)
         System.arraycopy(salt, 0, input, 0, salt.size)
         System.arraycopy(tail, 0, input, salt.size, tail.size)
         val ks = try {
             keystoreMac?.invoke(input) ?: hmacKeystore(input)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
-        if (ks != null && ks.size >= 16) return IdValue(toHex16(ks), "keystore")
+        if (ks != null && ks.size >= 16) {
+            if (savedSource != "keystore") writeSource("keystore")
+            return IdValue(toHex16(ks), "keystore")
+        }
+        // Never fall back to `random` on a phone whose id came from Keystore: that would count it twice in the same month.
+        if (savedSource == "keystore" || (savedSource == null && keystoreMac == null && hasKeystoreKey())) return null
         val fallback = try {
             hmacSalt(salt, "$app\n$period".toByteArray(Charsets.UTF_8))
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             return null
         }
-        return if (fallback.size >= 16) IdValue(toHex16(fallback), "random") else null
+        if (fallback.size < 16) return null
+        writeSource("random")
+        return IdValue(toHex16(fallback), "random")
     }
 
     @Synchronized
     fun delete() {
         saltFile.delete()
         File(folder, "salt.new").delete()
+        sourceFile.delete()
+        File(folder, "id_source.new").delete()
         try {
             val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
             if (store.containsAlias(alias)) store.deleteEntry(alias)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun readSource(): String? = try {
+        if (sourceFile.isFile) sourceFile.readText(Charsets.UTF_8).trim().takeIf { it == "keystore" || it == "random" } else null
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun writeSource(value: String) {
+        try {
+            folder.mkdirs()
+            val tmp = File(sourceFile.path + ".new")
+            tmp.writeText(value, Charsets.UTF_8)
+            if (!tmp.renameTo(sourceFile)) tmp.delete()
+        } catch (_: Throwable) {
         }
     }
 

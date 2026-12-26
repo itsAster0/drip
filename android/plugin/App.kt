@@ -88,6 +88,7 @@ interface AppObserver {
     fun onWell(info: AppInfo) {}
     /** [bug] holds only the bug kind and source location numbers (e.g. `Range 3:7 0:2`), never any script or private value. */
     fun onBug(bug: String, release: String) {}
+    /** [kind] is one of the stable names `Engine`, `OutOfMemory`, `StackOverflow`, `UnsatisfiedLink`, `Security`, `Error` or `Runtime` (never an obfuscated class name or message). */
     fun onFailed(kind: String) {}
     fun onSync(info: AppInfo) {}
 }

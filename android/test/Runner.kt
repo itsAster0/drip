@@ -83,6 +83,7 @@ class Runner : Instrumentation() {
                 drip.demo.DemoActivity.troubles.clear()
                 drip.demo.DemoActivity.looks.clear()
                 drip.engine.Server.forget()
+                plugin.counts_android.CountsCore.forget()
                 drip.demo.DemoActivity.server = null
                 drip.demo.DemoActivity.channel = null
                 drip.demo.DemoActivity.watch = null

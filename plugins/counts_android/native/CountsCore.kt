@@ -17,7 +17,6 @@ import java.security.SecureRandom
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
-import java.util.WeakHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -46,8 +45,10 @@ class CountsCore internal constructor(
     private val openFile = File(folder, "open")
     private val queueFile = File(folder, "queue")
     private val metaFile = File(folder, "meta")
+    private val deniedFile = File(folder, "denied")
 
     private var loaded: Boolean = false
+    private var metaBroken: Boolean = false
     private var phones: Phones = Phones.Month
     private var ask: Boolean = false
     private var consent: Boolean? = null
@@ -99,19 +100,32 @@ class CountsCore internal constructor(
         fun isEmpty() = starts == 0 && undone.isEmpty()
     }
 
-    /** Enqueues work off the engine and main threads in strict FIFO order. */
-    private fun enqueue(work: () -> Unit) {
+    private enum class PostResult { OK, DROP, RETRY }
+
+    /** Enqueues work off the engine and main threads in strict FIFO order. Never lets a throwable kill the thread or app. */
+    internal fun enqueue(work: () -> Unit) {
         val start = synchronized(tasks) {
             tasks.addLast(work)
             if (running) false else { running = true; true }
         }
-        if (start) Thread({
-            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-            while (true) {
-                val next = synchronized(tasks) { tasks.removeFirstOrNull() ?: run { running = false; return@Thread } }
-                next()
-            }
-        }, "counts-io").apply { isDaemon = true }.start()
+        if (start) try {
+            Thread({
+                try {
+                    Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                } catch (_: Throwable) {
+                }
+                while (true) {
+                    val next = synchronized(tasks) { tasks.removeFirstOrNull() ?: run { running = false; return@Thread } }
+                    try {
+                        next()
+                    } catch (_: Throwable) {
+                        // A counter must never crash the app or strand the worker queue.
+                    }
+                }
+            }, "counts-io").apply { isDaemon = true }.start()
+        } catch (_: Throwable) {
+            synchronized(tasks) { running = false }
+        }
     }
 
     /** Waits until all queued async work ahead of this call has completed. */
@@ -141,10 +155,14 @@ class CountsCore internal constructor(
             phones = to.phones
             ask = to.ask
             initialized = true
-            if (phones == Phones.Off) deleteId = true
+            if (phones == Phones.Off || !isAllowedLocked()) deleteId = true
             if (!isAllowedLocked()) {
                 current = null
                 finalizedCurrent = false
+                settledCold = false
+                queue.clear()
+                openFile.delete()
+                queueFile.delete()
             } else if (!settledCold && current != null) {
                 settledCold = true
                 finishLeftoverLocked()
@@ -160,15 +178,21 @@ class CountsCore internal constructor(
         lock.withLock {
             ensureLoadedLocked()
             consent = yes
+            metaBroken = false
             initialized = true
             if (!yes) {
+                // Create the empty marker before removing files so opt-out survives even a full disk.
+                createDeniedMarkerLocked()
                 current = null
                 finalizedCurrent = false
+                settledCold = false
                 queue.clear()
                 openFile.delete()
                 queueFile.delete()
+                saveMetaLocked()
+            } else {
+                if (saveMetaLocked()) deniedFile.delete()
             }
-            saveMetaLocked()
         }
         if (!yes) phoneId.delete()
     }
@@ -178,7 +202,7 @@ class CountsCore internal constructor(
         isAllowedLocked()
     }
 
-    private fun isAllowedLocked(): Boolean = consent ?: !ask
+    private fun isAllowedLocked(): Boolean = !metaBroken && (consent ?: !ask)
 
     fun setServer(url: String) {
         customServer = url.trimEnd('/')
@@ -360,10 +384,16 @@ class CountsCore internal constructor(
     }
 
     private fun sendInBackground(info: AppInfo) {
-        Thread({
-            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-            sendDue(info)
-        }, "counts").apply { isDaemon = true }.start()
+        try {
+            Thread({
+                try {
+                    Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                    sendDue(info)
+                } catch (_: Throwable) {
+                }
+            }, "counts").apply { isDaemon = true }.start()
+        } catch (_: Throwable) {
+        }
     }
 
     /** Sends every queued batch when due. Safe to call from any background thread (and from tests). */
@@ -393,22 +423,32 @@ class CountsCore internal constructor(
                     break
                 }
                 val body = formatBatch(bucket, idVal)
-                val ok = post("$base/${bucket.app}/counts", body)
+                val result = post("$base/${bucket.app}/counts", body)
                 val keepGoing = lock.withLock {
                     val now = clock()
                     lastTry = now
-                    if (ok) {
-                        queue.remove(bucket)
-                        fails = 0
-                        lastSent = now
-                        sent++
-                        trimAndSaveQueueLocked()
-                        saveMetaLocked()
-                        true
-                    } else {
-                        fails = minOf(fails + 1, 20)
-                        saveMetaLocked()
-                        false
+                    when (result) {
+                        PostResult.OK -> {
+                            queue.remove(bucket)
+                            fails = 0
+                            lastSent = now
+                            sent++
+                            trimAndSaveQueueLocked()
+                            saveMetaLocked()
+                            true
+                        }
+                        PostResult.DROP -> {
+                            queue.remove(bucket)
+                            fails = 0
+                            trimAndSaveQueueLocked()
+                            saveMetaLocked()
+                            true
+                        }
+                        PostResult.RETRY -> {
+                            fails = minOf(fails + 1, 20)
+                            saveMetaLocked()
+                            false
+                        }
                     }
                 }
                 if (!keepGoing) break
@@ -449,11 +489,11 @@ class CountsCore internal constructor(
         }
     }
 
-    private fun post(url: String, body: ByteArray): Boolean {
+    private fun post(url: String, body: ByteArray): PostResult {
         val connection = try {
             URL(url).openConnection() as HttpURLConnection
-        } catch (_: Exception) {
-            return false
+        } catch (_: Throwable) {
+            return PostResult.RETRY
         }
         return try {
             connection.requestMethod = "POST"
@@ -470,41 +510,97 @@ class CountsCore internal constructor(
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             stream?.use { it.readBytes() }
-            code in 200..299
-        } catch (_: Exception) {
-            false
+            when {
+                code in 200..299 -> PostResult.OK
+                code == 400 || code == 413 || code == 422 -> PostResult.DROP
+                else -> PostResult.RETRY
+            }
+        } catch (_: Throwable) {
+            PostResult.RETRY
         } finally {
             connection.disconnect()
         }
     }
 
+    private fun createDeniedMarkerLocked() {
+        try {
+            folder.mkdirs()
+            deniedFile.createNewFile()
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun readMetaLocked() {
-        val text = readText(metaFile) ?: return
+        val denied = deniedFile.exists()
+        if (denied) {
+            consent = false
+            initialized = true
+        }
+        if (!metaFile.exists()) return
+        val text = try {
+            metaFile.readText(Charsets.UTF_8)
+        } catch (_: Throwable) {
+            // An existing meta file that cannot be read must never fall back to allowed.
+            metaBroken = true
+            consent = false
+            return
+        }
+        var parsedAny = false
         for (line in text.lineSequence()) {
             val k = line.substringBefore('=', "")
             val v = line.substringAfter('=', "")
             when (k) {
-                "phones" -> phones = when (v) {
-                    "off" -> Phones.Off
-                    "always" -> Phones.Always
-                    else -> Phones.Month
+                "phones" -> {
+                    parsedAny = true
+                    phones = when (v) {
+                        "off" -> Phones.Off
+                        "always" -> Phones.Always
+                        else -> Phones.Month
+                    }
                 }
-                "ask" -> ask = v == "1"
-                "consent" -> consent = when (v) {
-                    "1" -> true
-                    "0" -> false
-                    else -> null
+                "ask" -> {
+                    parsedAny = true
+                    ask = v == "1"
                 }
-                "init" -> initialized = v == "1"
-                "last_sent" -> lastSent = v.toLongOrNull() ?: 0L
-                "last_try" -> lastTry = v.toLongOrNull() ?: 0L
-                "fails" -> fails = v.toIntOrNull() ?: 0
-                "undone" -> v.split(',').mapNotNull { it.toLongOrNull() }.forEach(seenUndone::add)
+                "consent" -> {
+                    parsedAny = true
+                    if (!denied) {
+                        consent = when (v) {
+                            "1" -> true
+                            "0" -> false
+                            else -> null
+                        }
+                    }
+                }
+                "init" -> {
+                    parsedAny = true
+                    initialized = v == "1"
+                }
+                "last_sent" -> {
+                    parsedAny = true
+                    lastSent = v.toLongOrNull() ?: 0L
+                }
+                "last_try" -> {
+                    parsedAny = true
+                    lastTry = v.toLongOrNull() ?: 0L
+                }
+                "fails" -> {
+                    parsedAny = true
+                    fails = v.toIntOrNull() ?: 0
+                }
+                "undone" -> {
+                    parsedAny = true
+                    v.split(',').mapNotNull { it.toLongOrNull() }.forEach(seenUndone::add)
+                }
             }
+        }
+        if (text.isNotEmpty() && !parsedAny) {
+            metaBroken = true
+            consent = false
         }
     }
 
-    private fun saveMetaLocked() {
+    private fun saveMetaLocked(): Boolean {
         val sb = StringBuilder()
         sb.append("phones=").append(when (phones) { Phones.Off -> "off"; Phones.Month -> "month"; Phones.Always -> "always" }).append('\n')
         sb.append("ask=").append(if (ask) "1" else "0").append('\n')
@@ -514,7 +610,7 @@ class CountsCore internal constructor(
         sb.append("last_try=").append(lastTry).append('\n')
         sb.append("fails=").append(fails).append('\n')
         if (seenUndone.isNotEmpty()) sb.append("undone=").append(seenUndone.joinToString(",")).append('\n')
-        writeAtomic(metaFile, sb.toString().toByteArray(Charsets.UTF_8))
+        return writeAtomic(metaFile, sb.toString().toByteArray(Charsets.UTF_8))
     }
 
     private fun persistOpenLocked(open: OpenStart) {
@@ -631,14 +727,18 @@ class CountsCore internal constructor(
         null
     }
 
-    private fun writeAtomic(file: File, bytes: ByteArray) {
-        try {
+    private fun writeAtomic(file: File, bytes: ByteArray): Boolean {
+        return try {
             folder.mkdirs()
             val tmp = File(file.path + ".new")
             tmp.writeBytes(bytes)
-            if (!tmp.renameTo(file)) tmp.delete()
-        } catch (_: IOException) {
+            if (tmp.renameTo(file)) true else {
+                tmp.delete()
+                false
+            }
+        } catch (_: Throwable) {
             // Never crash the app because counts couldn't be written.
+            false
         }
     }
 
@@ -661,13 +761,18 @@ class CountsCore internal constructor(
         private val BUG_PLACE = Regex("[A-Za-z][A-Za-z0-9]*( [0-9]+:[0-9]+){0,32}")
         private val random = SecureRandom()
         private val HEX = "0123456789abcdef".toCharArray()
-        private val instances = WeakHashMap<App, CountsCore>()
+        private val instances = HashMap<String, CountsCore>()
 
         fun of(app: App): CountsCore = synchronized(instances) {
-            instances.getOrPut(app) {
-                CountsCore(File(app.context.noBackupFilesDir, "counts"), app.context).also { app.observe(it) }
-            }
+            val dir = File(app.context.noBackupFilesDir, "counts")
+            val key = try { dir.canonicalPath } catch (_: IOException) { dir.absolutePath }
+            val core = instances.getOrPut(key) { CountsCore(dir, app.context) }
+            app.observe(core)
+            core
         }
+
+        /** For tests that clear the counts folder in the same process. */
+        fun forget() = synchronized(instances) { instances.clear() }
 
         internal fun utcDay(ms: Long): String {
             val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))

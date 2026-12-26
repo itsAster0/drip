@@ -173,7 +173,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                     !well
                 }
                 if (notify) {
-                    val kind = error.javaClass.simpleName
+                    val kind = failureKind(error)
                     app.dispatch { it.onFailed(kind) }
                 }
             }
@@ -434,6 +434,16 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             10 -> plugins?.words(List(bytes.getInt()) { Word(bytes.text(), bytes.text(), bytes.fields()) })
             else -> throw IllegalStateException("the engine said $kind")
         }
+    }
+
+    internal fun failureKind(error: Throwable): String = when (error) {
+        is OutOfMemoryError -> "OutOfMemory"
+        is StackOverflowError -> "StackOverflow"
+        is UnsatisfiedLinkError -> "UnsatisfiedLink"
+        is SecurityException -> "Security"
+        is IllegalStateException -> "Engine"
+        is Error -> "Error"
+        else -> "Runtime"
     }
 
     override fun appInfo(): AppInfo =

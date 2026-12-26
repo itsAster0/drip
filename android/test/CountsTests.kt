@@ -29,6 +29,8 @@ private class CountsServerStub : AutoCloseable {
     val received = CopyOnWriteArrayList<Seen>()
     @Volatile
     var status = 204
+    @Volatile
+    var statusFor: ((Seen) -> Int)? = null
     val baseUrl get() = "http://127.0.0.1:${socket.localPort}"
 
     init {
@@ -69,8 +71,10 @@ private class CountsServerStub : AutoCloseable {
             if (n < 0) break
             read += n
         }
-        received += Seen(parts[0], parts[1], headers, String(bodyBytes, 0, read, Charsets.UTF_8))
-        val reply = "HTTP/1.1 $status OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        val seen = Seen(parts[0], parts[1], headers, String(bodyBytes, 0, read, Charsets.UTF_8))
+        received += seen
+        val code = statusFor?.invoke(seen) ?: status
+        val reply = "HTTP/1.1 $code OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         client.getOutputStream().write(reply.toByteArray())
         client.getOutputStream().flush()
     }
@@ -587,5 +591,139 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         check(Regex("[A-Za-z][A-Za-z0-9]*( [0-9]+:[0-9]+){0,32}").matches(seen)) { "unexpected bug text: $seen" }
         check("TOP_SECRET_TOKEN_98765" !in seen) { "private value reached AppObserver.onBug: $seen" }
         check("ready" !in seen) { "script text reached AppObserver.onBug: $seen" }
+        // Verify stable R8-safe failure kinds (never obfuscated class names or exception messages).
+        same("Engine", activity.engine.failureKind(IllegalStateException("secret")), "IllegalStateException -> Engine")
+        same("OutOfMemory", activity.engine.failureKind(OutOfMemoryError("secret")), "OOM -> OutOfMemory")
+        same("StackOverflow", activity.engine.failureKind(StackOverflowError()), "SOE -> StackOverflow")
+        same("UnsatisfiedLink", activity.engine.failureKind(UnsatisfiedLinkError("lib")), "ULE -> UnsatisfiedLink")
+        same("Security", activity.engine.failureKind(SecurityException("denied")), "SE -> Security")
+        same("Error", activity.engine.failureKind(AssertionError("boom")), "Error -> Error")
+        same("Runtime", activity.engine.failureKind(RuntimeException("secret")), "other -> Runtime")
+    },
+
+    "counts: worker catches Throwable, drops 400/413/422, keeps 401/403/404/429/500, sticky keystore, late ask and shared folder" to {
+        val dir = File(runner.targetContext.noBackupFilesDir, "counts-review-fixes").apply { deleteRecursively() }
+        var now = 1_767_222_000_000L
+
+        // 1. Worker queue catches Throwable (RuntimeException, SecurityException, AssertionError) and keeps running.
+        val qCore = CountsCore(dir, runner.targetContext, clock = { now })
+        val ranAfter = AtomicBoolean(false)
+        qCore.enqueue { throw SecurityException("boom 1") }
+        qCore.enqueue { throw AssertionError("boom 2") }
+        qCore.enqueue { ranAfter.set(true) }
+        qCore.drain()
+        same(true, ranAfter.get(), "worker kept running after SecurityException and AssertionError")
+
+        // 2. Sticky keystore source: once a phone uses Keystore, a later Keystore failure sends no id instead of switching to random.
+        val ksDir = File(dir, "sticky").apply { deleteRecursively() }
+        var ksWorks = true
+        val stickyId = PhoneId(ksDir, "drip-counts-sticky", keystoreMac = { input ->
+            if (!ksWorks) throw ProviderException("transient keystore outage")
+            java.security.MessageDigest.getInstance("SHA-256").digest(input)
+        })
+        CountsServerStub().use { server ->
+            val info = AppInfo(id = "in.example", release = 1, server = server.baseUrl)
+            val core = CountsCore(ksDir, runner.targetContext, clock = { now }, phoneId = stickyId)
+            core.setup(Setup(Phones.Month, false))
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "initial keystore batch sent")
+            val r0 = parseLines(server.received[0].body)
+            val ksHex = r0["id"]?.single()!!
+            same(listOf("keystore"), r0["id_source"], "initial source is keystore")
+
+            // Transient Keystore failure -> batch sent WITHOUT id or id_source (never random).
+            ksWorks = false
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 2:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "batch without id still sent")
+            val r1 = parseLines(server.received[1].body)
+            same(null, r1["id"], "keystore outage omits id")
+            same(null, r1["id_source"], "keystore outage omits id_source")
+
+            // Keystore recovers -> exact same keystore id resumes.
+            ksWorks = true
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 3:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "recovered keystore batch sent")
+            val r2 = parseLines(server.received[2].body)
+            same(listOf(ksHex), r2["id"], "recovered keystore id matches original")
+            same(listOf("keystore"), r2["id_source"], "recovered source is keystore")
+        }
+
+        // 3. Drop permanent rejections (400, 413, 422) so batch behind sends; keep on 401, 403, 404, 429, 500.
+        for (dropCode in intArrayOf(400, 413, 422)) {
+            val dDir = File(dir, "drop-$dropCode").apply { deleteRecursively() }
+            CountsServerStub().use { server ->
+                var attempt = 0
+                server.statusFor = { if (++attempt == 1) dropCode else 204 }
+                val info = AppInfo(id = "in.example", release = 1, server = server.baseUrl)
+                val core = CountsCore(dDir, runner.targetContext, clock = { now })
+                core.setup(Setup(Phones.Off, false))
+                core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
+                now += 86_400_000L
+                core.handleStart(info); core.handleShown(info); core.handleBug("Range 2:1"); core.handleWell(info)
+                same(2, core.queueCount(), "two batches queued before $dropCode")
+                same(1, core.sendDue(info, force = true), "batch behind $dropCode succeeded")
+                same(2, server.received.size, "both batches attempted for $dropCode")
+                same(0, core.queueCount(), "dropped $dropCode and sent next -> queue empty")
+            }
+        }
+        for (keepCode in intArrayOf(401, 403, 404, 429, 500)) {
+            val kDir = File(dir, "keep-$keepCode").apply { deleteRecursively() }
+            CountsServerStub().use { server ->
+                server.status = keepCode
+                val info = AppInfo(id = "in.example", release = 1, server = server.baseUrl)
+                val core = CountsCore(kDir, runner.targetContext, clock = { now })
+                core.setup(Setup(Phones.Off, false))
+                core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
+                same(0, core.sendDue(info, force = true), "$keepCode does not count as sent")
+                same(1, core.queueCount(), "$keepCode keeps batch queued")
+            }
+        }
+
+        // 4a. Late setup(ask = true) after first screen wipes previously recorded queue, open and id.
+        val lateDir = File(dir, "late-ask").apply { deleteRecursively() }
+        val lateId = PhoneId(lateDir, "drip-counts-late-ask").apply { delete() }
+        CountsServerStub().use { server ->
+            val info = AppInfo(id = "in.example", release = 1, server = server.baseUrl)
+            val core = CountsCore(lateDir, runner.targetContext, clock = { now }, phoneId = lateId)
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
+            same(1, core.queueCount(), "recorded before late setup")
+            core.setup(Setup(Phones.Month, ask = true))
+            same(false, core.isAllowed(), "disallowed after late ask=true")
+            same(0, core.queueCount(), "late ask=true cleared queue")
+            same(false, File(lateDir, "open").exists(), "late ask=true deleted open")
+            same(false, File(lateDir, "queue").exists(), "late ask=true deleted queue")
+            same(false, lateId.hasSalt(), "late ask=true deleted salt")
+            same(0, core.sendDue(info, force = true), "late ask=true sends nothing")
+        }
+
+        // 4b. Unreadable/corrupt meta is treated as not allowed; allow(false) survives meta write failure via empty denied marker.
+        val badMetaDir = File(dir, "bad-meta").apply { deleteRecursively(); mkdirs() }
+        File(badMetaDir, "meta").writeText("corrupt-garbage-without-keys")
+        val badMetaCore = CountsCore(badMetaDir, runner.targetContext, clock = { now })
+        same(false, badMetaCore.isAllowed(), "corrupt meta must not fall back to allowed")
+
+        val unreadableDir = File(dir, "unreadable-meta").apply { deleteRecursively(); mkdirs() }
+        File(unreadableDir, "meta").mkdirs()
+        val unreadableCore = CountsCore(unreadableDir, runner.targetContext, clock = { now })
+        same(false, unreadableCore.isAllowed(), "unreadable meta must not fall back to allowed")
+
+        val fullDiskDir = File(dir, "full-disk").apply { deleteRecursively(); mkdirs() }
+        val fdCore = CountsCore(fullDiskDir, runner.targetContext, clock = { now })
+        fdCore.setup(Setup(Phones.Off, ask = false))
+        same(true, fdCore.isAllowed(), "allowed before full-disk opt-out")
+        // Block meta.new write by placing a directory there so saveMetaLocked() fails as on a full disk.
+        File(fullDiskDir, "meta.new").mkdirs()
+        fdCore.allow(false)
+        same(true, File(fullDiskDir, "denied").exists(), "empty denied marker created on allow(false)")
+        val reloaded = CountsCore(fullDiskDir, runner.targetContext, clock = { now })
+        same(false, reloaded.isAllowed(), "opt-out survives via denied marker even when meta write fails")
+
+        // 5. CountsCore.of shares one instance per folder across separate App/Engine instances.
+        val appA = drip.plugin.App(runner.targetContext)
+        val appB = drip.plugin.App(runner.targetContext)
+        check(CountsCore.of(appA) === CountsCore.of(appB)) { "CountsCore.of must share one instance per folder" }
+
+        lateId.delete()
+        dir.deleteRecursively()
     },
 )

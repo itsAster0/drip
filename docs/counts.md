@@ -24,8 +24,8 @@ A `test answer Counts` and `test answer CountsServer` in `counts.drip` answer th
 
 **Public plugin interface.** `counts` uses no private door. Three general hooks are added to `drip.plugin` and `plugin.drip` for every plugin:
 
-1. `AppInfo` on `App`: read-only `id`, `release`, `build`, `channel`, `server`, `undone` (failed release numbers from `releases/state`) and `hasScreen`.
-2. `App.observe(AppObserver)`: `onStart`, `onShown`, `onWell`, `onBug`, `onFailed` (kind only, no message) and `onSync`. All callbacks run off the engine and main threads on a serial background worker (`onSync` runs on `Server.kt`'s thread after an update look), guarded against exceptions, allocating nothing when unused.
+1. `AppInfo` on `App`: read-only `id`, `release`, `build`, `channel`, `server`, `undone` (failed release numbers sent by Rust with the release) and `hasScreen`.
+2. `App.observe(AppObserver)`: `onStart`, `onShown`, `onWell`, `onBug`, `onFailed` (stable R8-safe kind only, no message) and `onSync`. All callbacks run off the engine and main threads on a serial background worker (`onSync` runs on `Server.kt`'s thread after an update look), guarded against exceptions, allocating nothing when unused.
 3. `early: true` in `plugin.drip`: instantiates the plugin in `Plugins.begins()`, before `main`, as `Bugs` and `Log` do.
 
 **Starts, bugs, crashes and `cut`.** Only starts with a screen count (headless jobs do not, until opened). `onStart` writes an `open` marker (`pid`, `build`, `release`, `channel`, `day`, `had_bug`) in `noBackupFilesDir/counts/open` on a background thread. Each start is finalized once: at `onWell` (10 s, background, normal exit or restart), at `onFailed`, or on the next start if an old `open` remained. Three outcomes stay separate: **script bugs** (`bug_starts`, in `bad`), **real crashes** (`crashes`, in `bad`: `onFailed`, or on Android 11+ / API 30+ `ActivityManager.getHistoricalProcessExitReasons` matching `pid` with `CRASH`, `CRASH_NATIVE` or `ANR`), and **`cut`** (ended early for another or unknown reason: user swipe, low memory, battery, or any leftover `open` on Android 8–10 / API 26–29 where exit reasons do not exist). **`cut` is reported and shown, never in `bad`.** So `bad <= starts` always holds. Before `allow(true)` (when `ask` is `true`) and after `allow(false)`, nothing is recorded, no id is made and nothing is sent; on a first install before `setup` or `onShown`, the first start stays in memory only so an `ask: true` app never records or sends even if `main` crashes.
@@ -69,7 +69,7 @@ undone 8
 **Never sent:** any script or `private` value, memory contents, error or log message, IP or email address, name, phone model or OS version with the id,
 `ANDROID_ID`, IMEI, or any advertising id.
 
-**When it sends:** once every 24 h with unsent data, or sooner after a bad start (bug, crash or undone release, >= 60 s after last attempt). **Never at start or before the first screen** for a working app. With `Updates`, sends in `onSync` right after the update look (reusing radio wake and keep-alive TLS); without `Updates`, on a background thread after `onShown` / `onWell`. **Failure before first screen:** after rollback, the older release reports `undone <n>`; if nothing to go back to (`onFailed`), `Server.failed()` triggers `onSync` (or a background send runs once the failure page is up, respecting the 60 s backoff and consent). Offline batches stay in `noBackupFilesDir/counts/queue` (<= 16 KB, oldest dropped) with 60 s–1 h backoff. Never blocks startup or decides if a release is good.
+**When it sends:** once every 24 h with unsent data, or sooner after a bad start (bug, crash or undone release, >= 60 s after last attempt). **Never at start or before the first screen** for a working app. With `Updates`, sends in `onSync` right after the update look (reusing radio wake and keep-alive TLS); without `Updates`, on a background thread after `onShown` / `onWell`. **Failure before first screen:** after rollback, the older release reports `undone <n>`; if nothing to go back to (`onFailed`), `Server.failed()` triggers `onSync` (or a background send runs once the failure page is up, respecting the 60 s backoff and consent). Offline batches stay in `noBackupFilesDir/counts/queue` (<= 16 KB, oldest dropped) with 60 s–1 h backoff; **HTTP 400, 413 and 422 drop the rejected batch** so later batches are not blocked, while **401, 403, 404, 429, 5xx and network errors keep it** for retry. Never blocks startup or decides if a release is good.
 
 ## The phone id
 
@@ -80,8 +80,8 @@ undone 8
   `noBackupFilesDir/counts/salt`, and an export-blocked `HmacSHA256` key (`drip-counts-id`) in `AndroidKeyStore`.
   `id = HMAC(keystore_key, salt + "\n" + app + "\n" + period)[0..16]` (`id_source keystore`), where `period` is **the `YYYY-MM` of that
   bucket's `day`** (not the send date) or `always`.
-- **Fallback:** if Keystore fails, `id = HMAC(salt, app + "\n" + period)[0..16]` (`id_source random`). The server keeps only the counts of each source.
-- **Deletion:** `Counts.allow(false)` or `phones: .Off` deletes the Keystore key and salt file immediately. Neither is ever backed up.
+- **Fallback:** the phone remembers its id source beside `salt`. If Keystore fails on a phone that never had a Keystore key, `id = HMAC(salt, app + "\n" + period)[0..16]` (`id_source random`). If Keystore fails later on a `keystore` phone, that batch is sent without an id (never switched to `random`). The server keeps only the counts of each source.
+- **Deletion:** `Counts.allow(false)` writes an empty `denied` marker before clearing files (so opt-out survives even a full disk), and both `allow(false)` and `phones: .Off` delete the Keystore key, `id_source` and `salt` immediately. Neither is ever backed up.
 
 ## On the server (Part B, design only)
 
