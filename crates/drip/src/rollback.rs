@@ -99,7 +99,7 @@ fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
     said += &plan.to_string();
     said += "The files of the app stay as they are here, so repair them before the next `drip release`\n";
     if let Some(online) = send {
-        said += &online.will(Some((plan.plan.number, Some(to), true)))?;
+        said += &online.will(Some((plan.plan.number, Some(to), true)), None)?;
     }
     if asked.tries {
         said += "This was only a try: nothing is signed or written\n";
@@ -133,7 +133,7 @@ fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
         fs::read(kept.lines_of(from)).ok()
     })?;
     match send {
-        Some(online) => said = online.send(project, &kept, &key, None)?,
+        Some(online) => said = online.send(project, &kept, &key, None, None)?,
         None if online.is_some() => {
             said += "It isn't on the server. `drip release .. --send` sends it\n";
         }

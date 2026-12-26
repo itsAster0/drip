@@ -74,9 +74,10 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
     /** What it answers in place of the file, by the path. */
     var says: (String) -> String? = { null }
 
-    /** For a server with channels: which release each list has, such as `beta.list`. Those that end with `.next` go to [share] of 100 phones. */
+    /** For a server with channels: which release each list has, such as `beta.list`. Those that end with `.next` go to [share] of 100 phones matching [rule]. */
     var has: Map<String, Int>? = null
     var share = 100
+    var rule = ""
 
     /** Every request, with all that it says. */
     val heads = CopyOnWriteArrayList<String>()
@@ -121,7 +122,12 @@ private class Folder(private val world: World, var number: Int) : AutoCloseable 
         val all = try {
             val found = if (list == null) "$number/$path" else "${has!![name] ?: throw FileNotFoundException()}/${list[2]}/0.list"
             val bytes = world.runner.context.assets.open("server/$found").use { it.readBytes() }
-            if (name?.endsWith(".next") == true) byteArrayOf(share.toByte()) + bytes else bytes
+            if (name?.endsWith(".next") == true) {
+                val ruleBytes = rule.encodeToByteArray()
+                byteArrayOf(share.toByte(), (ruleBytes.size and 0xff).toByte(), (ruleBytes.size shr 8).toByte()) + ruleBytes + bytes
+            } else {
+                bytes
+            }
         } catch (_: FileNotFoundException) {
             return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
         }

@@ -1,7 +1,7 @@
 //! `drip release --send`, `drip rollback --send`, `drip sync` and `drip channel` with a server that listens on this machine. The keys and
 //! the login are made here.
 
-use drip_engine::release::List;
+use drip_engine::release::{List, decode_next};
 use drip_server::{Folder, Logins, Settings, Store, new, open, start};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -91,7 +91,11 @@ impl Place {
         let bytes = store
             .read(&format!("{APP}/{channel}/{short}/0.{ending}"))
             .unwrap()?;
-        let signed = &bytes[usize::from(ending == "next")..];
+        let signed = if ending == "next" {
+            decode_next(&bytes)?.2
+        } else {
+            &bytes[..]
+        };
         let length = u32::from_le_bytes(signed[..4].try_into().unwrap()) as usize;
         Some(List::decode(&signed[4 + length..]).unwrap().number)
     }
@@ -652,4 +656,94 @@ fn what_the_server_says_is_checked_and_what_it_lost_comes_back() {
         ann.write("release/settings", line);
         assert!(ann.bad(SEND).contains(why));
     }
+}
+
+#[test]
+fn rules_on_channel_and_release_send() {
+    let place = Place::new("rules");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    ann.write("app.drip", &script(2));
+    ann.good(SEND);
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
+    assert_eq!(place.phones(&ann, "main", "next"), None);
+
+    // Send release 3 with `--for` and `--share`: lands in `.next` atomically, `.list` stays at 2.
+    ann.write("app.drip", &script(3));
+    let (ok, text) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--share",
+        "10",
+        "--for",
+        "android 12.., language hi en, maker acme",
+    ]);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains(
+            "10% of the phones of `main` with Android 12 or later, language en or hi, maker acme"
+        ),
+        "{text}"
+    );
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
+    assert_eq!(place.phones(&ann, "main", "next"), Some(3));
+
+    // Raising share without `--for` keeps the existing rule, even at 100%.
+    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--share", "100", "--yes"]);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("all phones with Android 12 or later, language en or hi, maker acme"),
+        "{text}"
+    );
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
+    assert_eq!(place.phones(&ann, "main", "next"), Some(3));
+
+    // Replacing a ruled release with another ruled release warns about phones of the old rule staying on 2.
+    ann.write("app.drip", &script(4));
+    let (ok, text) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--for",
+        "cpu arm64",
+    ]);
+    assert!(ok, "{text}");
+    assert!(text.contains("won't get release 3"), "{text}");
+    assert!(text.contains("stay on release 2"), "{text}");
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
+    assert_eq!(place.phones(&ann, "main", "next"), Some(4));
+
+    // `--for all` widens release 4 to all phones (`.list` = 4, `.next` gone).
+    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--for", "all", "--yes"]);
+    assert!(ok, "{text}");
+    assert_eq!(place.phones(&ann, "main", "list"), Some(4));
+    assert_eq!(place.phones(&ann, "main", "next"), None);
+
+    // `--remind` changes the app reminder threshold, and `drip rollback` refuses `--for`.
+    let (ok, text) = ann.drip(&["channel", "app.drip", "--remind", "14d", "--yes"]);
+    assert!(ok, "{text}");
+    assert!(ann.good("channel app.drip").contains("warn after 14d"));
+    let (ok, text) = ann.drip(&[
+        "rollback",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--for",
+        "android 12..",
+    ]);
+    assert!(!ok && text.contains("always goes to all phones"), "{text}");
+    let (ok, text) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--for",
+        "android 12..",
+    ]);
+    assert!(!ok && text.contains("only work with `--send`"), "{text}");
 }

@@ -7,6 +7,7 @@ import java.nio.ByteOrder
 import java.security.KeyFactory
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
+import java.util.Locale
 
 /** What an engine runs. A developer needs both to find the line of a bug: `drip bug release/sent/<number>-<madeFor>.lines ..` */
 class Release(
@@ -60,7 +61,15 @@ class Updates(
         server,
         channel,
         told,
-    )
+    ) {
+        this.appContext = context.applicationContext ?: context
+    }
+
+    private var appContext: Context? = null
+
+    /** Set by `Engine` once `Phone.language` has chosen the app's language. */
+    @Volatile
+    internal var language: String? = null
 
     private val path = folder.path.encodeToByteArray()
     private val place = ByteBuffer.allocateDirect(path.size).put(path)
@@ -90,7 +99,8 @@ class Updates(
     @Synchronized
     internal fun look(get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean, loads: (Double) -> Unit = {}): UpdateState.Ready? {
         val room = ByteBuffer.allocateDirect(ROOM)
-        val lines = channels?.lines().orEmpty().encodeToByteArray()
+        val spoken = language ?: appContext?.let(Languages::current) ?: Locale.getDefault().toLanguageTag()
+        val lines = channels?.lines(spoken).orEmpty().encodeToByteArray()
         val look = look(place, ByteBuffer.allocateDirect(lines.size).put(lines))
         while (true) {
             val next = want ?: return ready

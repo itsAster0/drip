@@ -50,6 +50,9 @@ pub struct Asked {
     /// Whether it goes to the server, and whether nobody has to be asked before.
     pub send: bool,
     pub yes: bool,
+    /// Optional rollout overrides for `drip release --send`.
+    pub share: Option<String>,
+    pub rule: Option<String>,
     /// Only for `drip rollback`: the name of a release.
     pub to: Option<String>,
 }
@@ -70,6 +73,24 @@ pub fn asked(args: &[String], back: bool) -> Option<Result<Asked>> {
             }
             "--yes" => {
                 asked.yes = true;
+                continue;
+            }
+            "--share" if asked.share.is_none() => {
+                if back {
+                    return Some(Err(one(
+                        "Going back is a repair and always goes to all phones at once".into(),
+                    )));
+                }
+                asked.share = Some(args.next()?.clone());
+                continue;
+            }
+            "--for" if asked.rule.is_none() => {
+                if back {
+                    return Some(Err(one(
+                        "Going back is a repair and always goes to all phones at once".into(),
+                    )));
+                }
+                asked.rule = Some(args.next()?.clone());
                 continue;
             }
             "--to" if back => {
@@ -156,6 +177,9 @@ pub fn folder_of(file: &str) -> &Path {
 
 fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) -> Result<String> {
     let (tries, about) = (asked.tries, &asked.about);
+    if !asked.send && (asked.share.is_some() || asked.rule.is_some()) {
+        return Err(one("`--share` and `--for` only work with `--send`".into()));
+    }
     let (apps, problems) = load(&[&file.to_string()]);
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Err(problems);
@@ -226,8 +250,22 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     });
     let air: Vec<&Release> = air.collect();
     let is_new = !air.is_empty() || plan.store.is_some();
+    let rollout = match send {
+        Some(online) if asked.share.is_some() || asked.rule.is_some() => {
+            if air.is_empty() {
+                return Err(one(
+                    "`--share` and `--for` only count for releases over the air".into(),
+                ));
+            }
+            Some(online.resolve_rollout(asked.share.as_deref(), asked.rule.as_deref())?)
+        }
+        _ => None,
+    };
     if let Some(online) = send {
-        said += &online.will(is_new.then_some((plan.number, None, !air.is_empty())))?;
+        said += &online.will(
+            is_new.then_some((plan.number, None, !air.is_empty())),
+            rollout.as_ref(),
+        )?;
     }
     if tries {
         said += "This was only a try: nothing is signed or written\n";
@@ -311,7 +349,9 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         write(&builds.join(format!("{}.list", store.build)), &build_list)?;
     }
     match send {
-        Some(online) => said += &online.send(project, &kept, &now.list.key, second)?,
+        Some(online) => {
+            said += &online.send(project, &kept, &now.list.key, second, rollout.as_ref())?
+        }
         None if online.is_some() && is_new => {
             said += "It isn't on the server. `drip release .. --send` sends it\n";
         }

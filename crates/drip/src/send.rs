@@ -5,10 +5,10 @@ use crate::native::files_in;
 use crate::others;
 use crate::release::{Kept, Result, at, one, read, write};
 use crate::server::Server;
-use drip_engine::release::{Key, List, Name, sha256};
+use drip_engine::release::{Key, List, Name, Rule, sha256};
 use drip_release::{Keys, Listed, Slip, Went, called, went_by_air, when};
-use drip_server::words::shown_shares;
-use drip_server::{Book, Part, State};
+use drip_server::words::{replaced_warning, shown_shares};
+use drip_server::{Book, Part, Rollout, Shares, State};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -174,8 +174,33 @@ fn compare(server: &Server, book: Option<&Book>, kept: &Kept, command: &str) -> 
 }
 
 impl Online {
+    /// Resolves `--share` and `--for` on `drip release --send`, inheriting omitted fields from app defaults.
+    pub fn resolve_rollout(&self, share: Option<&str>, rule: Option<&str>) -> Result<Rollout> {
+        let default_shares = self
+            .book
+            .as_ref()
+            .map_or_else(Shares::all, |it| it.state.new_shares.clone());
+        let default_rule = self
+            .book
+            .as_ref()
+            .map_or_else(Rule::all, |it| it.state.new_rule.clone());
+        let shares = match share {
+            Some(text) => Shares::read(text).map_err(one)?,
+            None => default_shares,
+        };
+        let rule = match rule {
+            Some(text) => Rule::read(text).map_err(one)?,
+            None => default_rule,
+        };
+        Ok(Rollout { shares, rule })
+    }
+
     /// Says where a new release goes and to whom, before anybody is asked. Without a number nothing is new here.
-    pub fn will(&self, new: Option<(u64, Option<u64>, bool)>) -> Result<String> {
+    pub fn will(
+        &self,
+        new: Option<(u64, Option<u64>, bool)>,
+        rollout: Option<&Rollout>,
+    ) -> Result<String> {
         let mut out = String::new();
         let address = &self.server.address;
         if self.book.is_none() {
@@ -186,6 +211,12 @@ impl Online {
                 )));
             }
             out += &format!("The app is new on {address}. It's added with its two public keys\n");
+        }
+        if rollout.is_some() && !self.server.has_login() {
+            return Err(one(format!(
+                "Sending with `--share` or `--for` needs a login of {address}\n  \
+                 Fix: put what `drip-server login` shows into the file `.keys/login`, or into `DRIP_LOGIN`"
+            )));
         }
         if !self.unsent.is_empty() {
             let all: Vec<String> = self.unsent.iter().map(u64::to_string).collect();
@@ -212,17 +243,31 @@ impl Online {
             back_to,
             ..Slip::default()
         };
-        let (channels, shares) = match &self.book {
-            Some(book) => (book.state.lands_in(&slip), book.state.shares_of(&slip)),
-            None => (
-                vec![drip_server::MAIN.to_string()],
-                drip_server::Shares::all(),
-            ),
+        let (channels, shares, rule) = match &self.book {
+            Some(book) => {
+                let (shares, rule) = book.state.rollout_of(&slip, rollout);
+                (book.state.lands_in(&slip), shares, rule)
+            }
+            None => {
+                let (shares, rule) = match rollout {
+                    Some(it) => (it.shares.clone(), it.rule.clone()),
+                    None => (Shares::all(), Rule::all()),
+                };
+                (vec![drip_server::MAIN.to_string()], shares, rule)
+            }
         };
         out += &format!(
             "Release {number} goes to {address}, to {}\n",
-            shown_shares(&shares, &channels)
+            shown_shares(&shares, &rule, &channels)
         );
+        if let Some(book) = &self.book {
+            let is_all = shares.now == 100 && rule.is_empty();
+            for channel in &channels {
+                if let Some(warn) = replaced_warning(&book.state, channel, number, is_all) {
+                    out += &format!("  {warn}\n");
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -238,6 +283,7 @@ impl Online {
         kept: &Kept,
         key: &Key,
         second: Option<&Path>,
+        rollout: Option<&Rollout>,
     ) -> Result<String> {
         let keys = Keys::new(project);
         let by = name_of(project);
@@ -257,7 +303,7 @@ impl Online {
         let mut said = String::new();
         for &number in &self.unsent {
             let (slip, parts, signed) = parcel(kept, number, after, None)?;
-            said += &self.server.send(&parts, &signed)?;
+            said += &self.server.send(&parts, &signed, None)?;
             said += &format!("Sent release {number}, version {}\n", slip.version);
             after = Some(sha256(&signed));
         }
@@ -274,7 +320,7 @@ impl Online {
         });
         let (slip, parts, signed) = parcel(&new, number, after, second)?;
         write(&waiting.join("slip"), &signed)?;
-        match self.server.send(&parts, &signed) {
+        match self.server.send(&parts, &signed, rollout) {
             Ok(late) => said += &late,
             // The server has refused it, so nobody has it.
             Err(no) if no.status.is_some_and(|it| (400..500).contains(&it)) => {

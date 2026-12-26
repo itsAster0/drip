@@ -1,12 +1,13 @@
 //! `drip channel`: what the server gives to phones, and changes of that. The server works out the same with the same code, so what is said
 //! before is what happens.
 
-use crate::release::{Kept, Result, folder_of, one, say};
+use crate::release::{Kept, Result, folder_of, now, one, say};
 use crate::rollback::ask;
 use crate::server::Server;
+use drip_engine::release::Rule;
 use drip_release::{History, when};
-use drip_server::words::{has, new_ones, room, stopped, told, will};
-use drip_server::{Book, Change, Shares, State};
+use drip_server::words::{behind_warning, has, new_ones, room, stopped, told, will};
+use drip_server::{Book, Change, Shares, State, read_remind, shown_span};
 use std::path::Path;
 
 /// The last changes that are shown.
@@ -16,6 +17,8 @@ const SHOWN: usize = 5;
 struct Asked {
     words: Vec<String>,
     share: Option<String>,
+    rule: Option<String>,
+    remind: Option<String>,
     stop: bool,
     new: bool,
     add: bool,
@@ -29,6 +32,8 @@ pub fn command(args: &[String]) -> Option<bool> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--share" if asked.share.is_none() => asked.share = Some(args.next()?.clone()),
+            "--for" if asked.rule.is_none() => asked.rule = Some(args.next()?.clone()),
+            "--remind" if asked.remind.is_none() => asked.remind = Some(args.next()?.clone()),
             "--stop" => asked.stop = true,
             "--new" => asked.new = true,
             "--add" => asked.add = true,
@@ -37,11 +42,19 @@ pub fn command(args: &[String]) -> Option<bool> {
             _ => asked.words.push(arg.clone()),
         }
     }
-    let one_way = [asked.stop, asked.new, asked.add, asked.words.len() == 3];
+    let has_rollout = asked.share.is_some() || asked.rule.is_some();
+    let one_way = [
+        asked.stop,
+        asked.new,
+        asked.add,
+        asked.remind.is_some(),
+        asked.words.len() == 3,
+    ];
     let ways = one_way.iter().filter(|it| **it).count();
-    let shares = asked.share.is_some() && (asked.stop || asked.add);
-    let bare = asked.words.len() == 1 && (ways > 0 || asked.share.is_some());
-    if !(1..=3).contains(&asked.words.len()) || ways > 1 || shares || bare {
+    let bad_rollout = has_rollout && (asked.stop || asked.add || asked.remind.is_some());
+    let bare = asked.words.len() == 1 && (ways > 0 || has_rollout) && asked.remind.is_none();
+    let bad_remind = asked.remind.is_some() && asked.words.len() != 1;
+    if !(1..=3).contains(&asked.words.len()) || ways > 1 || bad_rollout || bare || bad_remind {
         return None;
     }
     Some(say(channel(&asked)))
@@ -54,12 +67,28 @@ fn channel(asked: &Asked) -> Result<String> {
         one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
     })?;
     let state = &book.state;
+    if let Some(remind) = &asked.remind {
+        let limit = read_remind(remind).map_err(one)?;
+        let change = Change::Remind(limit);
+        let mut then = state.clone();
+        then.apply(&change, now()).map_err(one)?;
+        println!("{}", will(state, &then, "", &change).trim_end());
+        if !asked.yes {
+            ask("Do it?")?;
+        }
+        let late = server.change(book.count(), &change)?;
+        return Ok(format!("{late}Done\n"));
+    }
     let Some(name) = asked.words.get(1) else {
-        return Ok(shown(&book));
+        return Ok(shown(&book, now()));
     };
     let shares = |text: &Option<String>| match text {
         Some(text) => Shares::read(text).map_err(one),
         None => Ok(Shares::all()),
+    };
+    let rule = |text: &Option<String>| match text {
+        Some(text) => Rule::read(text).map_err(one),
+        None => Ok(Rule::all()),
     };
     let change = if asked.add {
         Change::Channel(name.clone())
@@ -69,6 +98,7 @@ fn channel(asked: &Asked) -> Result<String> {
         Change::New {
             channel: name.clone(),
             shares: shares(&asked.share)?,
+            rule: rule(&asked.rule)?,
         }
     } else if let Some(release) = asked.words.get(2) {
         let history = History::new(state.sent(state.slips.keys()));
@@ -76,18 +106,43 @@ fn channel(asked: &Asked) -> Result<String> {
             channel: name.clone(),
             release: find(release, &history, Some(state))?,
             shares: shares(&asked.share)?,
+            rule: rule(&asked.rule)?,
         }
-    } else if asked.share.is_some() {
+    } else if asked.share.is_some() || asked.rule.is_some() {
+        let current = state.see(name).map_err(one)?;
+        let going = current.going.as_ref().ok_or_else(|| {
+            one(format!(
+                "`{name}` has release {} for all phones already, so there is nothing to share out",
+                current.at()
+            ))
+        })?;
+        // Omitting `--for` keeps the existing rule so raising a share never drops a safety filter.
+        let kept_shares = match &asked.share {
+            Some(text) => Shares::read(text).map_err(one)?,
+            None => Shares {
+                now: going.share,
+                then: going.then.clone(),
+            },
+        };
+        let kept_rule = match &asked.rule {
+            Some(text) => Rule::read(text).map_err(one)?,
+            None => going.rule.clone(),
+        };
         Change::Share {
             channel: name.clone(),
-            shares: shares(&asked.share)?,
+            shares: kept_shares,
+            rule: kept_rule,
         }
     } else {
         let channel = state.see(name).map_err(one)?;
-        return Ok(format!("`{name}` {}\n", has(state, channel)));
+        let mut out = format!("`{name}` {}\n", has(state, channel));
+        if let Some(warn) = behind_warning(state, name, channel, now()) {
+            out += &format!("  {warn}\n");
+        }
+        return Ok(out);
     };
     let mut then = state.clone();
-    then.apply(&change, crate::release::now()).map_err(one)?;
+    then.apply(&change, now()).map_err(one)?;
     println!("{}", will(state, &then, name, &change).trim_end());
     if !asked.yes {
         ask("Do it?")?;
@@ -146,11 +201,14 @@ pub fn find(name: &str, history: &History, state: Option<&State>) -> Result<u64>
 }
 
 /// Everything about an app.
-fn shown(book: &Book) -> String {
+fn shown(book: &Book, at: u64) -> String {
     let state = &book.state;
     let mut out = String::new();
     for (name, channel) in &state.channels {
         out += &format!("{name} {}\n", has(state, channel));
+        if let Some(warn) = behind_warning(state, name, channel, at) {
+            out += &format!("    {warn}\n");
+        }
         let stopped: Vec<String> = stopped(channel).iter().map(u64::to_string).collect();
         if !stopped.is_empty() {
             out += &format!("    stopped: release {}\n", stopped.join(", "));
@@ -158,8 +216,13 @@ fn shown(book: &Book) -> String {
     }
     let releases = state.slips.len();
     let end = if releases == 1 { "" } else { "s" };
+    let remind = match state.remind {
+        Some(drip_server::DEFAULT_REMIND) => String::new(),
+        Some(secs) => format!("\nPhones outside a rule warn after {}", shown_span(secs)),
+        None => "\nPhones outside a rule never warn".into(),
+    };
     out += &format!(
-        "{}\n{releases} release{end}, {} of modules\nThe last changes:\n",
+        "{}{remind}\n{releases} release{end}, {} of modules\nThe last changes:\n",
         new_ones(state),
         room(state.room)
     );

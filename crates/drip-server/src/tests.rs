@@ -9,7 +9,8 @@ use crate::state::{Change, Shares};
 use crate::store::{Folder, Store, tests::Temp};
 use drip_code::{Module, encode};
 use drip_engine::release::{
-    Channels, Download, Feature, File, Kind, List, Look, Next, Releases, Type, is_in, join, sha256,
+    Channels, Download, Facts, Feature, File, Kind, List, Look, Next, Releases, Rule, Type,
+    decode_next, is_in, join, sha256,
 };
 use drip_release::{Keys, Listed, Slip, Went};
 use std::collections::BTreeMap;
@@ -198,7 +199,10 @@ fn shown(keeper: &Keeper, channel: &str, ending: &str) -> Option<(u64, Option<u8
     let path = format!("{APP}/{channel}/{short}/0.{ending}");
     let bytes = keeper.store.read(&path).unwrap()?;
     let (share, signed) = match ending {
-        "next" => (Some(bytes[0]), &bytes[1..]),
+        "next" => {
+            let (share, _, signed) = decode_next(&bytes)?;
+            (Some(share), signed)
+        }
         _ => (None, &bytes[..]),
     };
     let list = List::decode(&signed[4 + 3..]).unwrap();
@@ -763,7 +767,7 @@ fn channels_shares_and_stops_do_what_they_say() {
         keeper.store.read(&path.replace('S', &short)).unwrap()
     };
     assert_eq!(
-        read("main/S/0.next").unwrap()[1..],
+        decode_next(&read("main/S/0.next").unwrap()).unwrap().2,
         read("beta/S/0.list").unwrap()
     );
 
@@ -1108,6 +1112,7 @@ impl Phone {
                 own: "main".into(),
                 joined: None,
                 chance: name.into(),
+                facts: Facts::default(),
             },
         }
     }
@@ -1174,6 +1179,7 @@ fn a_phone_takes_what_the_server_has() {
     ask(Change::New {
         channel: "main".into(),
         shares: Shares::read("0, 100 after 7d").unwrap(),
+        rule: Rule::all(),
     });
     release(4);
     all(&|_| 3);
@@ -1181,6 +1187,7 @@ fn a_phone_takes_what_the_server_has() {
         ask(Change::Share {
             channel: "main".into(),
             shares: Shares::read(share).unwrap(),
+            rule: Rule::all(),
         });
     };
     let to = |most: u8| move |it: &[u8]| if is_in(it, 4, most) { 4 } else { 3 };
@@ -1202,6 +1209,7 @@ fn a_phone_takes_what_the_server_has() {
     ask(Change::New {
         channel: "beta".into(),
         shares: Shares::read("100").unwrap(),
+        rule: Rule::all(),
     });
     release(6);
     all(&|_| 5);
@@ -1493,4 +1501,285 @@ fn settings_are_read_or_say_what_is_wrong() {
         let why = Settings::read(&home).unwrap_err();
         assert!(why.contains("settings:2: "), "{bad}: {why}");
     }
+}
+
+/// Server and phone agree on every single rule in the shared table.
+#[test]
+fn shared_table_of_rules_on_server_and_phone() {
+    let real = real("rules-table", |_| {});
+    real.add();
+    let release = |number| {
+        let parcel = real.dev.release(&real.state(), number, number as i64);
+        assert_eq!(real.send(&parcel), (200, String::new()));
+    };
+    (1..=3).for_each(release);
+    let table = include_str!("../../drip-engine/src/release/rule_cases.txt");
+    let mut current: Option<Rule> = None;
+    let mut next_release = 4u64;
+    let mut checked = 0usize;
+    for (line_no, raw) in table.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("rule ") {
+            let (input, canonical) = rest.split_once('|').unwrap();
+            let (input, canonical) = (input.trim(), canonical.trim());
+            let parsed = Rule::parse(input)
+                .unwrap_or_else(|e| panic!("line {}: `{input}` failed: {e}", line_no + 1));
+            assert_eq!(parsed.to_string(), canonical, "line {}", line_no + 1);
+            if !parsed.is_empty() {
+                // Server accepts the rule in a Change, round-trips through log encoding, and writes `.next`.
+                let change = Change::Give {
+                    channel: "main".into(),
+                    release: 3,
+                    shares: Shares::all(),
+                    rule: parsed.clone(),
+                };
+                assert_eq!(Change::decode(&change.encode()), Some(change.clone()));
+                if next_release == 4 {
+                    release(next_release);
+                    next_release += 1;
+                }
+                let give = Change::Give {
+                    channel: "main".into(),
+                    release: 4,
+                    shares: Shares::all(),
+                    rule: parsed.clone(),
+                };
+                // Put release 3 in `had` and release 4 in `.next` with this rule at 100%.
+                let book = real.book();
+                if book.state.channels["main"].at() == 4 {
+                    let stop = Change::Stop("main".into());
+                    let asked = shown_ask(book.count(), &stop);
+                    assert_eq!(
+                        real.text(
+                            &format!("POST /api/{APP}/changes"),
+                            &real.owner(),
+                            asked.as_bytes()
+                        )
+                        .0,
+                        200
+                    );
+                }
+                let asked = shown_ask(real.book().count(), &give);
+                assert_eq!(
+                    real.text(
+                        &format!("POST /api/{APP}/changes"),
+                        &real.owner(),
+                        asked.as_bytes()
+                    )
+                    .0,
+                    200
+                );
+            }
+            current = Some(parsed);
+        } else if let Some(rest) = line
+            .strip_prefix("bad ")
+            .or_else(|| line.strip_prefix("unknown "))
+        {
+            assert!(
+                Rule::parse(rest).is_err(),
+                "line {}: server must refuse `{rest}`",
+                line_no + 1
+            );
+            checked += 1;
+        } else {
+            let (want, rest) = line.split_once(' ').unwrap();
+            let parts: Vec<&str> = rest.split(';').collect();
+            let facts = Facts {
+                android: parts[0].parse().unwrap(),
+                language: parts[1].into(),
+                cpu: parts[2].into(),
+                maker: parts[3].into(),
+                model: parts[4].into(),
+            };
+            let rule = current.as_ref().unwrap();
+            if !rule.is_empty() {
+                let mut phone = Phone::new(&real, &format!("p-{checked}"));
+                phone.channels.facts = facts;
+                let expected = if want == "yes" { 4 } else { 3 };
+                assert_eq!(
+                    phone.looks(&real),
+                    Some(expected),
+                    "line {}: rule `{rule}` on server",
+                    line_no + 1
+                );
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 50);
+}
+
+#[test]
+fn rule_at_100_stays_in_next_warns_on_replace_reminds_and_rollback_clears() {
+    let temp = Temp::new("rule-100");
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let keeper = Keeper {
+        store: Box::new(Folder::new(&temp.0).unwrap()),
+        now: Box::new(move || clock.load(Ordering::SeqCst)),
+        seen: Mutex::default(),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    };
+    let dev = quick_dev("Ann");
+    keeper
+        .add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
+        .unwrap();
+    for number in 1..=3 {
+        let parcel = dev.release(&state(&keeper), number, number as i64);
+        dev.send(&keeper, &parcel).unwrap();
+    }
+    // Release 4 goes to 100% with `android 12..` via `take_with`: stays in `.next`, `.list` stays at 3!
+    let r12 = Rule::parse("android 12..").unwrap();
+    let p4 = dev.release(&state(&keeper), 4, 4);
+    for (part, bytes) in &p4.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    keeper
+        .take_with(
+            APP,
+            &p4.signed,
+            Some(Rollout {
+                shares: Shares::all(),
+                rule: r12.clone(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((3, None)));
+    assert_eq!(shown(&keeper, "main", "next"), Some((4, Some(100))));
+    let st = state(&keeper);
+    assert_eq!(st.channels["main"].at(), 3);
+    assert_eq!(st.channels["main"].newest(), 4);
+    assert!(words::has(&st, &st.channels["main"]).contains("all phones with Android 12 or later"));
+    assert!(words::behind_warning(&st, "main", &st.channels["main"], NOW + 29 * 86_400).is_none());
+
+    // Replacing release 4 with release 5 for `maker acme` warns about phones of the old rule staying on release 3.
+    let p5 = dev.release(&state(&keeper), 5, 5);
+    for (part, bytes) in &p5.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    let acme = Rule::parse("maker acme").unwrap();
+    let warn = words::replaced_warning(&st, "main", 5, false).unwrap();
+    assert!(warn.contains("Android 12 or later"), "{warn}");
+    assert!(warn.contains("release 4"), "{warn}");
+    assert!(warn.contains("release 3"), "{warn}");
+
+    // 15 days later, send release 5 with `maker acme`: behind_since must NOT reset!
+    now.store(NOW + 15 * 86_400, Ordering::SeqCst);
+    keeper
+        .take_with(
+            APP,
+            &p5.signed,
+            Some(Rollout {
+                shares: Shares::all(),
+                rule: acme.clone(),
+            }),
+        )
+        .unwrap();
+    let st = state(&keeper);
+    assert_eq!(shown(&keeper, "main", "list"), Some((3, None)));
+    assert_eq!(shown(&keeper, "main", "next"), Some((5, Some(100))));
+    // At day 30 from the FIRST ruled release (4), the reminder fires!
+    let warn = words::behind_warning(&st, "main", &st.channels["main"], NOW + 30 * 86_400).unwrap();
+    assert!(
+        warn.contains("30 days") && warn.contains("release 3"),
+        "{warn}"
+    );
+
+    // Widening release 5 to all phones promotes it to `.list` and clears `.next` and reminder.
+    let widen = Change::Share {
+        channel: "main".into(),
+        shares: Shares::all(),
+        rule: Rule::all(),
+    };
+    keeper
+        .ask(APP, keeper.book(APP).unwrap().count(), &widen, "owner")
+        .unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((5, None)));
+    assert_eq!(shown(&keeper, "main", "next"), None);
+    let st = state(&keeper);
+    assert!(words::behind_warning(&st, "main", &st.channels["main"], NOW + 60 * 86_400).is_none());
+
+    // Set default rule on `main`, then send a rollback: rollback ignores default rule and refuses custom rollout!
+    let set_new = Change::New {
+        channel: "main".into(),
+        shares: Shares::read("10").unwrap(),
+        rule: r12.clone(),
+    };
+    keeper
+        .ask(APP, keeper.book(APP).unwrap().count(), &set_new, "owner")
+        .unwrap();
+    let p6 = dev.changed(&state(&keeper), 6, 3, |_| {}, |slip| slip.back_to = Some(3));
+    for (part, bytes) in &p6.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    let refused = keeper.take_with(
+        APP,
+        &p6.signed,
+        Some(Rollout {
+            shares: Shares::all(),
+            rule: r12,
+        }),
+    );
+    assert!(refused.is_err());
+    keeper.take(APP, &p6.signed).unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((6, None)));
+    assert_eq!(shown(&keeper, "main", "next"), None);
+}
+
+#[test]
+fn sending_with_rollout_over_http_needs_login_and_is_atomic() {
+    let real = real("send-with", |_| {});
+    real.add();
+    for number in 1..=2 {
+        let parcel = real.dev.release(&real.state(), number, number as i64);
+        assert_eq!(real.send(&parcel), (200, String::new()));
+    }
+    let p3 = real.dev.release(&real.state(), 3, 3);
+    for (part, bytes) in &p3.parts {
+        let path = match part {
+            Part::File(n) => format!("PUT /api/{APP}/files/{n}"),
+            Part::Paper(n) => format!("PUT /api/{APP}/papers/{n}"),
+        };
+        assert_eq!(real.text(&path, &real.owner(), bytes).0, 200);
+    }
+    let rollout = Rollout {
+        shares: Shares::read("100").unwrap(),
+        rule: Rule::parse("android 12.., maker acme").unwrap(),
+    };
+    let body = encode_release_with(&rollout, &p3.signed);
+    // Without login it is refused.
+    assert_eq!(
+        real.text(&format!("POST /api/{APP}/releases/with"), "", &body)
+            .0,
+        401
+    );
+    // With login it lands in one change.
+    let before = real.book().count();
+    assert_eq!(
+        real.text(
+            &format!("POST /api/{APP}/releases/with"),
+            &real.owner(),
+            &body
+        ),
+        (200, String::new())
+    );
+    assert_eq!(real.book().count(), before + 1);
+    let mut matching = Phone::new(&real, "fit");
+    matching.channels.facts = Facts {
+        android: 13,
+        maker: "Acme".into(),
+        ..Facts::default()
+    };
+    let mut other = Phone::new(&real, "nope");
+    other.channels.facts = Facts {
+        android: 11,
+        maker: "Acme".into(),
+        ..Facts::default()
+    };
+    assert_eq!(matching.looks(&real), Some(3));
+    assert_eq!(other.looks(&real), Some(2));
 }

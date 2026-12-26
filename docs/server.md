@@ -55,7 +55,7 @@ back by itself. It shows the line `drip rollback .. --to 42.7` to run.
 | `apps/<app id>/state` | All of the log joined | With each change |
 | `apps/<app id>/papers/<SHA-256>` | Lists with and without a signature, and what a build is made of | Never |
 | `<app id>/<channel>/<short name>/<turn>.list` | What a phone asks for: a copy of a signed list | Follows from the log |
-| `<app id>/<channel>/<short name>/<turn>.next` | One byte with a share from 0 to 100, then the signed list that goes to so many phones | The same |
+| `<app id>/<channel>/<short name>/<turn>.next` | One byte with a share from 0 to 100, a `u16` rule length and its canonical rule text, then the signed list | The same |
 | `sessions/<SHA-256>` | A browser that is logged in to [the dashboard](#the-dashboard): whose login, its SHA-256 and the end | Never. It goes when it ended |
 | `damaged/..` | What a file held before it was mended | Never |
 
@@ -262,10 +262,77 @@ Do it? Type `yes`:
 | A channel can't be removed | An app build may ask for it for years |
 | `beta` doesn't follow `main` by itself | It may stay on something that is tried for longer. `drip channel` shows both. Phones that joined it still take what `main` has when that is newer, so nobody is left behind in it |
 
-**The share isn't signed.** Whoever has the server can send a signed release to more or fewer phones, and can hold it back anyway.
+**The share and the rule aren't signed.** Whoever has the server can send a signed release to more or fewer phones, and can hold it back anyway.
 
-[A phone decides itself](release.md#channels-and-shares) whether it's among them: it makes a random number once, mixes it with the number of the release, and never tells it. So it
-isn't always the same phones that try things first. Phones that leave `beta` keep the higher number until `main` has passed it.
+[A phone decides itself](release.md#channels-and-shares) whether it fits the rule and is in the share: no fact about the phone is ever sent, and it mixes its own random number with the number of the release. A phone that downloads a module file which only a ruled release (such as `language hi`) gives out still shows by asking for that file that it fits the rule; the rule is still the better way, because the server learns nothing from phones that don't fit and the phone names nothing. So it isn't always the same phones that try things first. Phones that leave `beta` keep the higher number until `main` has passed it.
+
+### Which phones, and when
+
+Beside a share, a channel's release can have a **rule** (`--for`), a **moment to begin** (`--at`), and **hours for automatic steps** (`--steps`). The same flags work with `drip channel` and `drip release --send`.
+
+| Command | Does |
+|---|---|
+| `drip channel app.drip main --share 10 --for "android 12.., language hi en, maker acme"` | Sends the release on its way to 10% of phones that fit all three |
+| `.. main 42.7 --for "cpu arm64" --at "2026-12-28 09:00"` | Begins release `42.7` at that moment for arm64 phones |
+| `.. main --share "10, 50 after 6h, 100 after 1d" --steps "mon-fri 9-17"` | Steps only on Monday to Friday, from 09:00 up to 17:00 |
+| `.. main --for all` / `.. main --steps any` | Removes the rule or the hour window from the release on its way |
+| `.. main --cancel` | Takes back a release or plan that is waiting for `--at`, before it begins |
+| `.. beta --new --share "10, 100 after 1d" --for "android 12.." --steps "mon-fri 9-17"` | Sets what new releases get at first (channel, share, rule and step hours) |
+| `.. --remind 30d` (or `off`) | Sets when `drip channel` and the dashboard warn that phones outside a rule have had nothing new |
+| `drip release app.drip AndroidManifest.xml --send --share 10 --for ".." --at ".." --steps ".."` | Sends a new release with those in one step, instead of the app's defaults |
+
+**The rule.** Clauses are separated by commas, and **all** of them have to fit. Several values after one word mean **one of** them. No `or`, `not`, parentheses or free expressions. Values with a space or comma use single quotes, such as `model 'pixel 8'`.
+
+| Word | Fits | Example |
+|---|---|---|
+| `android` | Major Android version: one number or an inclusive range (`a..`, `..b`, `a..b`, 1 to 99) | `android 12..`, `android 12..14`, `android ..10 14..` |
+| `language` | The language of the app, case-insensitive; a tag fits itself and its regions (`en` fits `en-US`) | `language hi en`, `language pt-br` |
+| `cpu` | Processor kind: `arm64`, `arm32`, `x86` | `cpu arm64`, `cpu arm32 x86` |
+| `maker` | Phone manufacturer, case-insensitive exact match | `maker acme`, `maker 'hmd global'` |
+| `model` | Phone model, case-insensitive exact match | `model 'pixel 8' 'pixel 8 pro'` |
+
+A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,024 bytes in total. A word may not appear twice, and unknown words are refused by the server and `drip`. Adding a new fact later is one entry in the shared fact table: older phones read an unknown word in `.next` as "not me" ([release.md](release.md#channels-and-shares)).
+
+**What follows from a rule at 100%.** A release with a rule at 100% is **not** for all phones of the channel, so it stays in `.next` (with share 100 and its rule), and `.list` keeps the previous unrestricted release:
+
+- **A newer release for all phones (100%, no rule)** moves into `.list`, ends the ruled release in `.next`, and clears the reminder timer.
+- **A newer release with a rule or a share below 100%** replaces `.next`. A channel has one `.next` at a time: phones that already took the previous release keep it, and phones of the old rule that haven't looked yet no longer get it and stay on `.list`. Both `drip channel` and the dashboard say this before "Do it?", naming the release they stay on.
+- **Widening a ruled release to all phones** (`--for all` at 100%, or "Give it to all phones" in the dashboard) moves it into `.list` and removes `.next`. Changing only `--share` on an active release keeps its rule and hours so a safety filter isn't dropped by accident.
+- **`beta@` and `beta@-1`**: `beta@` is the newest live release of `beta` (including one in `.next` with a rule at 100%, never one waiting for `--at`). `beta@-1` is the good unrestricted release before it.
+- **`--stop`**: removes `.next` (so phones fall back to `.list`), ends any active plan, and marks the release stopped; phones that already took it keep it until `drip rollback --send`. It works at any hour. **A stop has to hold**: if a waiting `--at` change or plan is for the same (or an older) release, `--stop` clears it too so nothing brings a stopped release back at 9:00 by itself. If a different, newer release is waiting for `--at`, it stays, and both `drip channel` and the dashboard say so before "Do it?" ("Release 11 still begins on ..") and name `--cancel`. If nothing is in `.next` and a release is waiting for `--at`, `--stop` refuses and points to `--cancel`, so nobody pops `.list` by mistake.
+- **A repair (`drip rollback`)** always goes to 100% of all phones of every affected channel at once, with no rule, no `--at` and no `--steps`, and clears any active `.next` or waiting release there. `drip rollback` refuses `--share`, `--for`, `--at` and `--steps`.
+- **`drip sync`** fetches every release of the server as before, whether it is for all phones, behind a rule or waiting for `--at`, because rules and times belong to channels and not to releases.
+- **Words on both pages**: `drip channel` and the dashboard use the same functions, such as ``all phones of `main` with Android 12 or later`` and ``10% of the phones of `main` with Android 12 or later, language hi or en, maker acme``.
+- **Nobody forgotten**: each channel tracks when a ruled release first left phones outside the rule behind on `.list`. Replacing one ruled release with another doesn't reset that timer; only an unrestricted release or stopping the ruled release does. Once that passes the reminder threshold (`30d` at first, configurable from `1d` to `365d` or `off`), both `drip channel` and the dashboard warn with the channel, the days and the release those phones are still on.
+
+**When: `--at` and `--steps`.**
+
+- **`--at "2026-12-28 09:00"`** schedules a release (`drip release --send`, `drip channel <ch> <rel>`) or a plan/share change on the active release (`drip channel <ch> --share .. --at ..`). `drip` parses it in the developer computer's local time zone (or an explicit `UTC` / `+HH:MM` / `-HH:MM`), stores it as a UTC moment in the log, and shows both local time and UTC before asking "Do it?". It must be in the future and at most 90 days ahead.
+- **While waiting**, the scheduled release sits apart from `.list` and `.next`, so phones keep seeing whatever is live now (including an active ruled release). `--cancel` (or "Take back" in the dashboard) removes it before it begins without marking it stopped, because no phone ever saw it. A repair (`drip rollback`) or an immediate newer release clears any waiting release.
+- **When the server's clock reaches `--at`**, `tick` writes a `begin` entry by `"the plan"`, and the release starts with its first step waiting from that actual start moment. `--at` begins at the chosen moment even outside `--steps` hours.
+- **`--steps "mon-fri 9-17"`** restricts automatic plan steps to those days (`mon`..`sun`, ranges such as `mon-fri`, comma lists such as `mon,wed,fri`, or `all`) and whole hours (`start-end`, `0 <= start < end <= 24`, start inclusive, end exclusive), with a fixed UTC offset (`UTC` or `+HH:MM` / `-HH:MM`). On the developer's computer, leaving out the offset uses the computer's current local offset and shows it before asking; in the dashboard (no script), leaving it out means `UTC`. Because it is a fixed offset and not a named time zone, it is an hour off after a change to or from summer time; the offset is always shown wherever the hours stand (`mon-fri 9-17 +05:30`), also for defaults set long ago.
+- **After the server was away**, `tick` only fires a plan step when both its wait has passed **and** the current server time is inside `--steps` hours. So a server that returns at 18:00 waits until 09:00 the next allowed day, and each further step waits from when the step before actually ran. Manual actions (`--stop`, `--cancel`, `--share`, "Go on to X% now") work at any hour.
+
+| Decision | Reason |
+|---|---|
+| A rule at 100% stays in `.next`, and `.list` keeps the last unrestricted release | Phones outside the rule still need `.list` to fall back to, and a channel can always widen or stop the ruled release without breaking them |
+| One `.next` per channel | Keeps the phone to one extra request per channel, and keeps channel state simple to read and confirm |
+| Waiting releases (`--at`) stay separate from `.next` until they begin | Scheduling Monday's release doesn't interrupt an active rollout or ruled release over the weekend, and taking it back leaves nothing in `stopped` |
+| `--cancel` is separate from `--stop` | Stopping a live release in an emergency and taking back an unstarted schedule must never be confused, and `--stop` never pops `.list` when a release is only waiting |
+| Changing `--share` on an active release keeps its rule and hours | Prevents accidentally dropping a safety filter like `maker acme` when raising a share from 10% to 50%; `--for all` or "Give it to all phones" widens it explicitly |
+| `--steps` stores a fixed UTC offset in the log, not an IANA zone name | `Book` is replayed deterministically on the developer's computer and in minimal server containers (`tools/server/Dockerfile`) that have no `tzdata`. It is an hour off after a summer-time switch, so the offset is always shown beside the hours |
+| `tick` checks both `due <= now` and `hours.allows(now)` | After a server outage that ends outside working hours, a missed step waits for the next allowed window instead of firing at night |
+| `drip release --send` with `--share`, `--for`, `--at` or `--steps` needs a login and lands in one log entry | A signing key alone still can't bypass the owner's rollout defaults, and one atomic entry guarantees phones never see the release with the wrong rule or share for even a moment |
+| The 30-day reminder counts from when a ruled release first left other phones behind, not from the age of `.list` | An app with no release for 40 days shouldn't warn one minute after starting a one-day test behind a rule |
+| Single-line log encoding for channel changes (`\|` separator, forbidden in rule values) | Dashboard confirmation forms carry the encoded change in `<input type="hidden">`, where browsers rewrite newlines to `\r\n` |
+| "Only with Wi-Fi" is not a rule fact | Over-the-air updates carry only bytecode modules: 27 to 124 kB across the eight apps in `samples/*` ([release.md](release.md#channels-and-shares)), smaller than one photo |
+
+**What can go wrong, and how it's tested:**
+
+- **Server and phone disagree on a rule**: both sides are tested against one shared table of cases covering all five facts, ranges, quotes, case, language prefixes, invalid rules and unknown facts.
+- **Wrong clock, outage, or timezone bug**: server tests drive `Keeper` with a controlled clock across `--at`, `--cancel`, `--stop` (including clearing a waiting change for the same release and preserving a different waiting release), `--steps` boundaries (weekends, after-hours recovery, multi-step waits after downtime) and the 30-day reminder.
+- **Two programs on one bucket, or two people at once**: tested with two `Keeper`s seeing the same `begin` and `step` moment simultaneously and with stops in between (each happens once, because only one creates the log file and the other sees it already applied), `seen` conflict checks (409 "Somebody was faster"), and against a bucket store.
+- **Dashboard injection or CSRF**: tested with `<script>` in rule values, missing/wrong tokens, foreign `Sec-Fetch-Site`, and every new button/form over HTTP without script.
 
 ## The dashboard
 
@@ -281,13 +348,15 @@ functions. `dashboard off` in [`settings`](#settings) takes them away, and then 
 
 | Button | Does | As `drip channel app.drip` |
 |---|---|---|
-| Go on to 40% now | The next step of the plan, without its wait. The steps after it stay | `main --share "40, 100 after 1d"` |
-| Give it to all phones | Ends the plan | `main --share 100` |
+| Go on to 40% now | The next step of the plan, without its wait. The rule, hours and later steps stay | `main --share "40, 100 after 1d"` |
+| Give it to all phones | Ends the plan and removes any rule, so all phones get it | `main --share 100 --for all` |
 | Stop release 9 | The one on its way stops, or else the channel has what it had before | `main --stop` |
-| Go on with release 9 | After a stop: the same release goes out again, to the share that is typed | `main 42.7 --share 10` |
-| Change the share or the plan | `10`, or `10, 50 after 6h, 100 after 1d` | `main --share ".."` |
-| Give it another release | One that is newer than what all phones of the channel have | `main 42.7 --share ".."` |
-| Let them go somewhere else | The channel and the share of new releases | `beta --new --share ".."` |
+| Take back release 10 | Cancels a release or plan that is waiting for `--at` | `main --cancel` |
+| Go on with release 9 | After a stop: the same release goes out again, with the share, rule, time and hours typed | `main 42.7 --share 10 --for ".."` |
+| Change the share, rule or hours | `10`, or `10, 50 after 6h, 100 after 1d`, plus optional rule, start time and step hours | `main --share ".." --for ".." --steps ".."` |
+| Give it another release | One that is newer than what all phones of the channel have, with optional share, rule, time and hours | `main 42.7 --share ".." --for ".." --at ".."` |
+| Let them go somewhere else | The channel, share, rule and step hours of new releases | `beta --new --share ".." --for ".." --steps ".."` |
+| Remind about phones outside a rule | After how many days to warn (`30d` or `off`) | `--remind 30d` |
 | Make a new channel | It begins with what `main` has | `beta --add` |
 
 Each one leads to a page that says what will happen, and to how many of 100 phones. Only its "Yes, do it" changes something. When somebody else changed the app meanwhile,
@@ -329,7 +398,7 @@ request. Where the file is made at each start, it's when the last program with t
 | A browser that is logged in | Yes | All apps | No | No | What its login may, but adding an app | No | Its own end |
 | The files of the server | Yes | Yes | Yes | No | Yes, also without a trace | No phone takes another one | Yes |
 
-- Somebody with the key signs a permission for five minutes to read and to send parts. It's for one app, and changes nothing that phones get.
+- Somebody with the key signs a permission for five minutes to read and to send parts. It's for one app, and changes nothing that phones get. Sending a release with `--share`, `--for`, `--at` or `--steps` also needs a login, because it overrides the channel's defaults.
 - **A login is a secret of 256 random bits that the program makes**, and it's kept as its SHA-256. A password would need a hash that is slow to try, such as Argon2, and that needs
   [a crate](#crates-that-would-help). With so many random bits a quick hash is as good, because nobody can try them. A wrong name and a wrong secret get the same answer.
 - Each person can have a login of their own, so the log says who did what. The name in a slip is only what somebody calls themselves: whoever has the key can write any.
@@ -380,7 +449,10 @@ For an app, with `drip channel`:
 | Setting | At first |
 |---|---|
 | Its channels | Only `main` |
-| Where new releases go, and to which share | All phones of `main` |
+| Where new releases go, and to which share | All phones of `main`, at once |
+| Default rule (`--for`) for new releases | None (all phones) |
+| Default step hours (`--steps`) for new releases | None (any hour) |
+| Reminder for phones outside a rule (`--remind`) | `30d` (`1d` to `365d`, or `off`) |
 
 For a developer:
 
