@@ -260,3 +260,32 @@ fn switches_show_incompatible_releases_and_conflicting_builds() {
     assert!(s.apply("new_list", &action, NOW).is_err());
     s.apply("new_list", &Action::Stop, NOW).unwrap();
 }
+
+#[test]
+fn switches_say_equal_releases_in_one_line() {
+    use crate::switches::{Action, Switches, defaults};
+    let mut s = Switches::default();
+    let on = |b| defaults(vec![vec![flag("new_list", Constant::Bool(b))]]);
+    let int = defaults(vec![vec![flag("new_list", Constant::Int(1))]]);
+    for n in 1..=9 {
+        let sets = match n {
+            1 | 2 => int.clone(),
+            5 => vec![],
+            9 => on(true),
+            _ => on(false),
+        };
+        s.record(n, &sets, 1).unwrap();
+    }
+    assert_eq!(
+        s.details("new_list"),
+        "  release 9: bool, default on, next start\n  releases 6 to 8: bool, default off, next start\n\
+         \x20 releases 3 to 4: bool, default off, next start\n  releases 1 to 2: int, default 1, next start\n"
+    );
+    let action = Action::Set(Constant::Bool(true), Rollout::decode("100").unwrap());
+    s.apply("new_list", &action, NOW).unwrap();
+    let status = s.status("new_list", None);
+    assert!(
+        status.contains("the default in releases 1 to 2)"),
+        "{status}"
+    );
+}

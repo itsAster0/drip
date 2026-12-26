@@ -173,26 +173,50 @@ impl Switches {
         ))
     }
 
+    /// The releases for which `what` says the same, newest first. One that says nothing ends a group.
+    fn groups<T: PartialEq>(
+        &self,
+        name: &str,
+        what: impl Fn(&[Export]) -> Option<T>,
+    ) -> Vec<(String, T)> {
+        let mut groups: Vec<(u64, u64, T)> = vec![];
+        let mut open = false;
+        for (&n, fields) in self.declarations.iter().rev() {
+            let said = fields.get(name).and_then(|all| what(all));
+            let before = open;
+            open = said.is_some();
+            match (said, groups.last_mut()) {
+                (Some(said), Some((first, _, last))) if before && *last == said => *first = n,
+                (Some(said), _) => groups.push((n, n, said)),
+                (None, _) => {}
+            }
+        }
+        let span = |first, last| match last - first {
+            0 => format!("release {last}"),
+            _ => format!("releases {first} to {last}"),
+        };
+        let groups = groups.into_iter();
+        groups.map(|(a, b, it)| (span(a, b), it)).collect()
+    }
+
     pub fn details(&self, name: &str) -> String {
         let mut out = String::new();
-        for (n, fields) in self.declarations.iter().rev() {
-            if let Some(items) = fields.get(name) {
-                for it in items {
-                    let cases = match &it.value {
-                        Constant::Choice { cases, .. } => format!(" ({})", cases.join(", ")),
-                        _ => String::new(),
-                    };
-                    let timing = if it.maker == "of" {
-                        "next start"
-                    } else {
-                        &it.maker
-                    };
-                    out += &format!(
-                        "  release {n}: {}{cases}, default {}, {timing}\n",
-                        kind(&it.value),
-                        shown(&it.value)
-                    );
-                }
+        for (releases, items) in self.groups(name, |all| Some(all.to_vec())) {
+            for it in items {
+                let cases = match &it.value {
+                    Constant::Choice { cases, .. } => format!(" ({})", cases.join(", ")),
+                    _ => String::new(),
+                };
+                let timing = if it.maker == "of" {
+                    "next start"
+                } else {
+                    &it.maker
+                };
+                out += &format!(
+                    "  {releases}: {}{cases}, default {}, {timing}\n",
+                    kind(&it.value),
+                    shown(&it.value)
+                );
             }
         }
         if let Err(why) = self.latest(name) {
@@ -216,21 +240,17 @@ impl Switches {
             } else {
                 String::new()
             };
-            let fallback = self
-                .declarations
-                .iter()
-                .filter(|(_, fields)| {
-                    fields
-                        .get(name)
-                        .is_some_and(|all| all.iter().any(|it| !fits(&it.value, &v.value)))
-                })
-                .map(|(n, _)| n.to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
+            let differs = |all: &[Export]| all.iter().any(|it| !fits(&it.value, &v.value));
+            let fallback: Vec<String> = self
+                .groups(name, |all| differs(all).then_some(()))
+                .into_iter()
+                .map(|(releases, ())| releases)
+                .collect();
+            let fallback = fallback.join(", ");
             let fallback = if fallback.is_empty() {
                 String::new()
             } else {
-                format!(" (falls back to the default in release {fallback})")
+                format!(" (falls back to the default in {fallback})")
             };
             let share = plan.shares.now;
             let rest = plan.encode();
