@@ -8,7 +8,6 @@ later breaks no code.
 |---|---|---|
 | Tools: "may pause" next to each call | Shown in the editor, as a hint. [`drip lsp`](editor.md) says it for the name under the cursor | Someone who misses it |
 | Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
-| Compiled modules | [Updates replace single ones](#compiled-modules) | Its trial, see [next](#next) |
 | iPhone | A renderer for UIKit, with the same three calls | The owner, see the [backlog](#backlog) |
 | The web, desktop | [Other screens](#other-screens) | The same |
 | Build targets | [`--target`](#targets) | See [next](#next) |
@@ -36,11 +35,11 @@ each begins with a design.
 | | What | Begins with |
 |---|---|---|
 | 1 | Updates from a script, with a weight and a note for each release | [It's there](release.md#updates-from-a-script) |
-| 2 | [Compiled modules](#compiled-modules) | The trial, which decides whether the rest is built |
+| 2 | [Compiled modules](#compiled-modules) | Left out on 26 December 2026: the interpreter is fast enough |
 | 3 | [Build targets](#targets) | [arm64, arm32 and x86 are there](spec.md#targets). The name of iOS is kept free |
 | 4 | Short forms: `?.`, short names for inputs, taking a record apart | [They're there](spec.md#nothing-and-errors), and become what the longer form makes |
 | 5 | Looking into the network, screens and themes, in the developer's tools | [It's there](look.md) |
-| 6 | [Shaders](#shaders) | The device check and the `else` that are written down there. An app without one pays nothing |
+| 6 | [Shaders](#shaders) | **The last one**, after all the others. The device check and the `else` that are written down there. An app without one pays nothing |
 | 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. [Its server](server.md) takes releases, has channels and shares, and [a dashboard](server.md#the-dashboard) |
 | 8 | `undo` for single changes: `+=` and `-=` note what they added, not only the old value | [It's there](live.md#what-a-note-holds). Two quick likes from 10, of which one fails, make 11 in any order of the answers |
 | 9 | Records that are values | [They're there](spec.md#records-that-are-values). A list doesn't hold them directly, because [reading would get slower](speed.md#lists-that-hold-values-directly) |
@@ -49,7 +48,7 @@ each begins with a design.
 
 ### Compiled modules
 
-The [spec](spec.md#two-ways-to-run) says that scripts inside the app are compiled to Rust. Until then the interpreter runs everything.
+**Not planned any more**, since 26 December 2026. The interpreter [runs everything](spec.md#how-it-runs). What was thought through stays here, for an app that needs more.
 
 **The idea:** the app from the store holds every module as compiled Rust. Calls between modules go through a table. An update over the air replaces
 only the modules that changed with instructions, and all others stay compiled:
@@ -345,7 +344,7 @@ Decided on 23 December 2026, from the same list as [what screens needed](screen.
 
 ### Shaders
 
-The owner wants them. **After version 1, as the first addition to looks.** A shimmer, the usual case, doesn't need one: it's a box with a
+The owner wants them, as the last of [these](#next). A shimmer, the usual case, doesn't need one: it's a box with a
 gradient that a track moves. A plugin can bring a view with a shader from step 10 on.
 
 `fn shimmer(x: num, y: num, t: num) -> color` is an ordinary pure function, and `fill: shader(shimmer, t: over(1.2s, repeat: true), else: .card)`

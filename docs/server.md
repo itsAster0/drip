@@ -333,6 +333,7 @@ request. Where the file is made at each start, it's when the last program with t
 - **A login is a secret of 256 random bits that the program makes**, and it's kept as its SHA-256. A password would need a hash that is slow to try, such as Argon2, and that needs
   [a crate](#crates-that-would-help). With so many random bits a quick hash is as good, because nobody can try them. A wrong name and a wrong secret get the same answer.
 - Each person can have a login of their own, so the log says who did what. The name in a slip is only what somebody calls themselves: whoever has the key can write any.
+- **Every login may do the same.** Logins with fewer rights were left out on 26 December 2026: nobody needs them, and a login can't make a release anyway.
 - Whoever takes over the server can leave out the newest releases when a developer asks. A developer who has them hears that they aren't there. They can't invent one.
 - `log changes` writes down each change with its name. No setting writes a secret, a header, an address of a phone, or what a request held.
 

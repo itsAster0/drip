@@ -1343,16 +1343,10 @@ Simple means that it reads fields, constants and names from outside, and uses nu
   An overflow is still a bug at that line. `num` values are added in order, on every phone.
 - The editor marks a loop over a list that can't work this way and says why.
 
-### Two ways to run
+### How it runs
 
-| Way | When |
-|---|---|
-| Interpreter | Everything that comes over the air, and everything while developing |
-| Compiled to Rust | Scripts that ship inside the app, on Android and iPhone. An update of a module replaces it with the interpreted one until the next app release. [Planned](later.md#next) |
-
-Both give the same answers, stop at the same bugs and have the same limits. Tests run in the
-interpreter and compiled, and both have to agree. Steps that often come together are joined into one
-instruction at build time, which changes speed only.
+An interpreter runs everything: what ships inside the app, what comes over the air, and what somebody develops. So all of it gives the same answers, stops at the same bugs
+and has the same limits. Steps that often come together are joined into one instruction at build time, which changes speed only.
 
 ## Words
 

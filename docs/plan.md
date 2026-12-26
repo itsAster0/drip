@@ -300,7 +300,7 @@ size and lines of code. **That table decides which of the two goes on.**
 What is decided in [open.md](open.md) for after version 1, in this order:
 
 - [x] [Layouts](open.md#layouts), with `column`, `row`, `stack` and `grid` written as plugins in a test
-- [ ] [Shaders](later.md#shaders), and the rest of the [kernels](open.md#kernels) when a screen needs it
+- [ ] [Shaders](later.md#shaders), after all else in [later](later.md#next), and the rest of the [kernels](open.md#kernels) when a screen needs it
 - [x] Other stores behind `saved`, with [tests that every store has to pass](saved.md#another-store)
 - [x] [`Table` as a plugin](tables.md)
 - [x] `derive`, for [names that a plugin adds](open.md#names-that-a-plugin-adds) to a file: links, forms and sample data
