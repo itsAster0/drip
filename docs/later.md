@@ -52,8 +52,10 @@ each begins with a design.
 | 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
 | 17 | Values from the environment while building, with a type | What happens when one is missing: the build stops, or warns when the script says that it may be. It's no place for a secret, because whoever has the app can read it |
 | 18 | More limits as settings, built with 12: saved values, workers, how long a script may run, how many answers a source keeps | One form for all of them in `app.drip`, and a list of them with `drip settings`. **What belongs to a plugin is set at that plugin**, which declares its settings itself: the times and sizes of `http` and of pictures. What keeps users safe is never a setting |
+| 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, springs, and numbers that count. Tried on one app with all five, with frame times |
 
-The owner added 12 to 18 on 26 December 2026. The order from here on: 7 with 12 and 18, 17, the first app on the server, 6 with 13, 15, 14, 16.
+The owner added 12 to 19 on 26 December 2026. The order from here on: 7 with 12 and 18, 17, the first app on the server, 6 with 13, 19, 15, 14, 16.
+All of these come before the backlog.
 
 ### Compiled modules
 
@@ -315,7 +317,7 @@ always has a target, so no frame waits for the engine. Given up on purpose: any 
 | 2 | Several steps, and rows one after another | A badge that grows from 0 to 1.2, then back to 1 | Version 1, as a track |
 | 3 | What follows a finger or scrolling | A header fades while the list scrolls from 0 to 120 | Version 1, as a track. Sheets, pull to refresh and headers that shrink need it |
 | 4 | A function of your own | `fn wobble(t: num) -> num { sin(t * 12) * (1 - t) * 8 }` | Version 1, as a track |
-| 5 | A part that two screens share, found by its key | The picture in a row grows into the one on the next screen | Later. `go` and the [back gesture](screen.md#the-back-gesture) are there |
+| 5 | A part that two screens share, found by its key | The picture in a row grows into the one on the next screen | Number 19 of [these](#next). `go` and the [back gesture](screen.md#the-back-gesture) are there |
 | 6 | Shapes in a `canvas` that change | A ring that fills, a line that is drawn | Later, the length of a line first. It's a track too |
 | 7 | Views of plugins with their own motion | Lottie, Rive, shaders, video | Step 10, as any native view |
 
