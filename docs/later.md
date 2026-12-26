@@ -55,8 +55,9 @@ each begins with a design.
 | 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, springs, and numbers that count. Tried on one app with all five, with frame times |
 | 20 | [A warning when a script holds up the screen](#a-script-that-holds-up-the-screen), while developing | How an app in development measures it, and a release has nothing of it. Small |
 | 21 | [Cheaper copies for workers](#cheaper-copies-for-workers) | Measure what the copies take. Then one packed block instead of a tree, for every type. Nothing changes in the language |
+| 22 | [A queue](#a-queue) with a few lanes, for a slow server | `queue vtop(lanes: 3)`. What the user waits for goes first, by itself. Before the port of VIT-AP Mate |
 
-The owner added 12 to 21 on 26 December 2026. The order from here on: the rest of 7, the first app on the server, 20, 21, 6 with 13, 19, 15, 16.
+The owner added 12 to 22 on 26 December 2026. The order from here on: the rest of 7, the first app on the server, 20, 21, 22, 6 with 13, 19, 15, 16.
 All of these come before the backlog.
 
 ### Compiled modules
@@ -363,6 +364,48 @@ other heap. Then the tree is freed, piece by piece. Reading the code says so, an
 - give the same as today: a changed copy changes nothing on the other side, and `private`, replays and `drip sim` stay as they are.
 
 **Look again at sharing lists** when steps 2 and 3 are there and a real app still misses a frame because of a copy.
+
+## A queue
+
+**The gap:** VTOP takes about three requests at a time, and one on a slow link. In Drip each `source` starts its fetch at once, whatever else runs. No app can say
+"three of these together, whichever they are", or that what the user waits for goes before the rest. A plugin could count, but it can't know who waits.
+
+```
+scope Account(key number: text) {
+  queue vtop(lanes: if slow { 1 } else { 3 })
+
+  saved source timetable: [Class] = vtop { fetch_timetable() }
+  saved source grades: [Grade] = vtop { fetch_grades() }
+  source marks(term: TermId): [Mark] = vtop { fetch_marks(term) }
+
+  single fn sign_in() -> nil! { vtop { login() } }
+}
+```
+
+`vtop { .. }` waits for a lane, runs the block and gives what it gives, a `T!`, as `timeout` does. It may pause, so it can't stand where nothing may.
+
+- **What the user waits for goes first**, then what is on the screen, then the rest. Nobody writes that down. A tap and `refresh()` are the user's. A fetch of a source
+  that is shown is the screen's. Jobs, `every` and other events are the rest. Among equals, the one that waited longest goes first.
+- **Who joins lifts it.** A run or a fetch that waits counts as the most urgent of all that wait for it. What already runs is never stopped for another.
+- **A block that needs its own queue again takes no second lane.** It lends its own, also to a `single fn` that it waits for. So three fetches can find
+  that the session is over and all wait for `sign_in()`, which runs in the lane of one of them. Two parts of a `together` in one lane take turns.
+- **Two queues that wait for each other don't build:** `a` inside of `b` and `b` inside of `a`, also through other functions.
+- **A lane is free again however the block ends:** a return, a failure, a bug, `else undo`, a `timeout` or a closed scope. Closing the account ends all
+  that waits and runs in its queue.
+- `lanes` is worked out again when what it reads changes, as for `fresh for`. Fewer lanes stop nothing that runs. Less than 1 counts as 1.
+
+| Question | Decision | Why |
+|---|---|---|
+| Does `single fn` let calls with other inputs run at the same time? | No, it stays [as it is](spec.md#one-run-at-a-time) | "Never twice at once" is a promise that sign-in and sending rely on. One run for each input, joined by all who ask, is a `source` with inputs: `marks(term).get()` |
+| A declaration, or a block with a name like `exclusive("code")`? | A declaration | The number of lanes has one place, the compiler knows the name, and the queue ends with its scope |
+| A plugin? | No, the engine | Only the engine knows who waits, and a lane has to be free after a bug too |
+| `priority:` on a call? | Not now | Two numbers in two files say nothing about each other. It comes when an app shows an order that is wrong and can't be put right otherwise |
+| `drop_after:`? | No | A fetch that no screen shows any more is cancelled already, also while it waits. `timeout(15s) { vtop { .. } }` does the rest, and counts the waiting too |
+| An error when a queue is used inside itself? | No, it lends its lane | A session that ends in the middle of a fetch is the most usual case. VIT-AP Mate runs it in the lane that is held too |
+
+**Before it's built:** write the ten hardest cases of VIT-AP Mate's queue as tests in Drip and see whether they read well. Then the rules in [the model](../model/README.md):
+never more runs than lanes, no lane is lost, and whoever waits gets one as long as the others end. `drip sim` tries other orders, and `drip look network` shows how long each
+one waited and for what. An app without a queue pays nothing.
 
 ## Motion
 
