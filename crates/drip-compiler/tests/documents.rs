@@ -20,7 +20,7 @@ mod live;
 #[path = "../../drip/src/maker.rs"]
 mod maker;
 
-const DOCUMENTS: [(&str, &str); 24] = [
+const DOCUMENTS: [(&str, &str); 25] = [
     ("README.md", include_str!("../../../README.md")),
     ("spec.md", include_str!("../../../docs/spec.md")),
     ("guide.md", include_str!("../../../docs/guide/guide.md")),
