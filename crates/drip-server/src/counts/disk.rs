@@ -256,7 +256,9 @@ pub(super) fn compact(store: &dyn Store, path: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// What goes wrong with one file or day doesn't keep the others back. The first trouble is told at the end.
 pub(super) fn maintain(store: &dyn Store, oldest: u64) -> io::Result<()> {
+    let mut trouble = Ok(());
     let mut folders = BTreeSet::new();
     for path in store.list_deep("counts", 2)? {
         let Some((folder, name)) = path.rsplit_once('/') else {
@@ -273,15 +275,15 @@ pub(super) fn maintain(store: &dyn Store, oldest: u64) -> io::Result<()> {
         }
         let Some(day) = date(day) else { continue };
         if day < oldest {
-            store.remove(&path)?
+            trouble = trouble.and(store.remove(&path));
         } else if part(name) {
             folders.insert(folder.to_string());
         }
     }
     for path in folders {
-        compact(store, &path)?
+        trouble = trouble.and(compact(store, &path));
     }
-    Ok(())
+    trouble
 }
 
 pub(super) fn listed(store: &dyn Store, path: &str, names: &[String]) -> io::Result<Day> {

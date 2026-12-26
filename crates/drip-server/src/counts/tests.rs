@@ -240,6 +240,67 @@ fn keep_only_retained_days() {
 }
 
 #[test]
+fn a_damaged_day_keeps_nothing_else_back() {
+    use crate::store::{Folder, Store, tests::Temp};
+    let temp = Temp::new("damaged-counts");
+    let store = Folder::new(&temp.0).unwrap();
+    let good = disk::encode(&sample(), &BTreeSet::new());
+    let put = |app: &str, day: &str, bytes: &[u8]| {
+        let path = format!("counts/{app}/{day}/part-0000000000000001-1");
+        assert!(store.create(&path, bytes).unwrap());
+    };
+    put("in.a", "2026-12-24", b"DC1 damaged");
+    put("in.a", "2026-12-25", &good);
+    put("in.b", "2026-12-25", &good);
+    assert!(disk::maintain(&store, date("2026-12-24").unwrap()).is_err());
+    for app in ["in.a", "in.b"] {
+        let folder = format!("counts/{app}/2026-12-25");
+        assert_eq!(store.list(&folder).unwrap(), ["snap-1"]);
+    }
+    let now = date("2026-12-26").unwrap() * DAY;
+    let keeper = Keeper {
+        store: Box::new(store),
+        now: Box::new(move || now),
+        verify: std::sync::Arc::new(|_, _, _| false),
+        tell: Box::new(|_| {}),
+        seen: Default::default(),
+    };
+    let counts = Counts::default();
+    let look = || {
+        let report = counts.report(&keeper, "in.a", now / DAY - 7).unwrap();
+        assert!(report.text().contains("left out: 2026-12-24."));
+        assert_eq!(report.days.len(), 1);
+        report.days["2026-12-25"].starts
+    };
+    assert_eq!(look(), 4);
+    // The same names need no second read. A new part does.
+    let snap = temp.0.join("counts/in.a/2026-12-25/snap-1");
+    let kept = std::fs::read(&snap).unwrap();
+    std::fs::write(&snap, b"not read").unwrap();
+    assert_eq!(look(), 4);
+    std::fs::write(&snap, kept).unwrap();
+    let part = "counts/in.a/2026-12-25/part-0000000000000001-2";
+    assert!(keeper.store.create(part, &good).unwrap());
+    assert_eq!(look(), 8);
+}
+
+#[test]
+fn days_in_memory_have_a_limit() {
+    let seen = SeenDays::default();
+    let mut data = Day::default();
+    for r in 0..256 {
+        let sketch = data.people.entry(r).or_default();
+        (0..300).for_each(|i| sketch.insert(hash(&format!("{r} {i}"))));
+    }
+    for day in 0..40 {
+        seen.day("in.a", day, &[], || Ok(data.clone())).unwrap();
+        let kept = seen.0.lock().unwrap();
+        assert!(kept.0 <= SEEN && !kept.1.is_empty());
+        assert_eq!(kept.0, kept.1.values().map(|it| it.size).sum::<usize>());
+    }
+}
+
+#[test]
 fn report_bounds_release_details_and_keeps_period_totals() {
     let mut report = Report::default();
     for batch in (0..5).rev() {

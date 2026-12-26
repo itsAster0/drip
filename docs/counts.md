@@ -116,6 +116,8 @@ minutes, longer during a store outage. A retry on another machine or after a res
 
 `drip counts app.drip` uses the key or login for `GET /api/<app>/counts`. The same report at
 `/dashboard/<app>/counts` needs a browser login. It includes unsaved counts from this server.
+Files never change, so up to 16 MB of joined days stay in memory and the next look fetches only what is new.
+A day with a damaged file is left out, and the report names it. Other days and apps go on.
 To bound the size of bug lists, only the newest 1,024 release rows fit. Day and month totals include all releases.
 The warning compares consecutive reported releases with at least 200 starts each and at least five
 affected starts now. A rise above three pooled standard errors in the rate of memory warnings, hard

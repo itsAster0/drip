@@ -9,6 +9,8 @@ pub(crate) struct Report {
     releases: BTreeMap<u64, Totals>,
     undone: BTreeMap<u64, u64>,
     truncated: bool,
+    /// Days with a file that can't be read.
+    pub(super) damaged: Vec<String>,
 }
 
 #[derive(Default)]
@@ -100,6 +102,10 @@ impl Report {
         let mut warnings = vec![];
         if self.truncated {
             warnings.push("Only the newest 1,024 releases are shown. Day and month totals include all releases.".into());
+        }
+        if !self.damaged.is_empty() {
+            let days = self.damaged.join(", ");
+            warnings.push(format!("Days with a damaged file are left out: {days}."));
         }
         for (&r, now) in self.releases.iter().rev() {
             let Some((&prev, before)) = self.releases.range(..r).next_back() else {
@@ -222,9 +228,18 @@ impl Counts {
                 listed.entry(day).or_default().push(name.into());
             }
         }
-        for (day, names) in listed {
+        for (day, mut names) in listed {
             let d = stamp(day);
-            let mut data = disk::listed(store, &format!("{root}/{d}"), &names)?;
+            names.sort();
+            let read = || disk::listed(store, &format!("{root}/{d}"), &names);
+            let mut data = match self.seen.day(app, day, &names, read) {
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                    local.remove(&day);
+                    report.damaged.push(d);
+                    continue;
+                }
+                read => read?,
+            };
             if let Some(delta) = local.remove(&day) {
                 data.join(&delta)
             }

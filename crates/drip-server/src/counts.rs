@@ -322,9 +322,59 @@ impl Live {
     }
 }
 
+/// How many bytes of joined days stay in memory for the next look at a report.
+const SEEN: usize = 16 << 20;
+
+/// Days as they were read. No file of counts ever changes, so the same names hold the same counts, and a page doesn't fetch 90 days again.
+#[derive(Default)]
+struct SeenDays(Mutex<(usize, SeenByDay)>);
+type SeenByDay = HashMap<(String, u64), SeenDay>;
+
+struct SeenDay {
+    names: Vec<String>,
+    size: usize,
+    data: Day,
+}
+
+impl SeenDays {
+    fn day(
+        &self,
+        app: &str,
+        day: u64,
+        names: &[String],
+        read: impl FnOnce() -> std::io::Result<Day>,
+    ) -> std::io::Result<Day> {
+        let key = (app.to_string(), day);
+        let lock = || self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(it) = lock().1.get(&key)
+            && it.names == names
+        {
+            return Ok(it.data.clone());
+        }
+        let data = read()?;
+        let size = disk::encode(&data, &BTreeSet::new()).len()
+            + names.iter().map(String::len).sum::<usize>();
+        let mut seen = lock();
+        if let Some(old) = seen.1.remove(&key) {
+            seen.0 -= old.size;
+        }
+        if seen.0 + size > SEEN {
+            *seen = Default::default();
+        }
+        if size <= SEEN {
+            seen.0 += size;
+            let names = names.to_vec();
+            let data = data.clone();
+            seen.1.insert(key, SeenDay { names, size, data });
+        }
+        Ok(data)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Counts {
     live: Mutex<Live>,
+    seen: SeenDays,
     writes: Mutex<Flush>,
 }
 
