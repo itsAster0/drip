@@ -49,6 +49,9 @@ macro_rules! put {
     ($page:expr; ($text:expr) $($rest:tt)*) => {{ $page.text($text); put!($page; $($rest)*); }};
 }
 
+#[path = "switch_page.rs"]
+mod switch_page;
+
 /// HTML. What isn't written here in the code is text.
 struct Page(String);
 
@@ -284,6 +287,10 @@ impl Server {
             [app] => self.app(here, app)?,
             [app, "releases"] => self.releases(here, app, u64::MAX)?,
             [app, "releases", last] => self.releases(here, app, up_to(last)?)?,
+            [app, "switches"] => self.switches_page(here, app, 0)?,
+            [app, "switches", skip] => {
+                self.switches_page(here, app, skip.parse().map_err(|_| 404)?)?
+            }
             [app, "changes"] => self.changes(here, app, u64::MAX)?,
             [app, "changes", last] => self.changes(here, app, up_to(last)?)?,
             _ => return Err(404.into()),
@@ -412,6 +419,7 @@ impl Server {
         };
         Ok(whole(app, Some(here), |out| {
             put!(out; "<h1>" (app) "</h1>\n");
+            put!(out;"<p><a href=\"/dashboard/" (app) "/switches\">Switches</a></p>\n");
             let count = state.slips.len();
             let end = if count == 1 { "" } else { "s" };
             put!(out; "<p class=\"soft\">" (count) " release" (end) ", " (room(state.room)) " of modules</p>\n<h2>Channels</h2>\n");
@@ -527,13 +535,22 @@ impl Server {
             out.html("</p>\n<p><strong>");
             out.said(&phones(state, &then, &name, &change));
             out.html("</strong></p>\n");
-            if let Some(going) = then.channels.get(&name).and_then(|it| it.going.as_ref()) {
+            if let Change::Switch(_, crate::switches::Action::Set(_, p)) = &change {
+                bar(out, p.shares.now);
+            } else if !matches!(change, Change::Switch(..))
+                && let Some(going) = then.channels.get(&name).and_then(|it| it.going.as_ref())
+            {
                 bar(out, going.share);
             }
+            let back = if matches!(change, Change::Switch(..)) {
+                "/switches"
+            } else {
+                ""
+            };
             put!(out; "<form class=\"ask\" method=\"post\" action=\"/dashboard/" (app) "/do\">\n\
                 <input type=\"hidden\" name=\"token\" value=\"" (here.token()) "\"><input type=\"hidden\" name=\"seen\" value=\"" (seen) "\">\
                 <input type=\"hidden\" name=\"change\" value=\"" (change.encode().trim_end()) "\">\n\
-                <button class=\"main\">Yes, do it</button> <a href=\"/dashboard/" (app) "\">No, go back</a>\n</form>\n</div>\n");
+                <button class=\"main\">Yes, do it</button> <a href=\"/dashboard/" (app) (back) "\">No, go back</a>\n</form>\n</div>\n");
         });
         Ok(page(200, text))
     }
@@ -569,6 +586,9 @@ impl Server {
                 out.html("<p class=\"bad lines\">It's written down, and phones get it as soon as the server can: ");
                 out.said(&String::from_utf8_lossy(&late));
                 out.html("</p>\n");
+            }
+            if matches!(change, Change::Switch(..)) {
+                put!(out;"<p><a href=\"/dashboard/" (app) "/switches\">Back to switches</a></p>");
             }
             put!(out; "<p><a href=\"/dashboard/" (app) "\">Back to " (app) "</a></p>\n</div>\n");
         });
@@ -635,6 +655,9 @@ fn wanted(state: &State, form: &Form) -> Result<(String, Change), Stop> {
         }
     };
     let what = field("what")?;
+    if let Some(action) = what.strip_prefix("switch-") {
+        return switch_page::wanted(&state.switches, action, form);
+    }
     if what == "remind" {
         let limit = read_remind(field("remind")?).map_err(|why| Stop(422, why))?;
         return Ok((String::new(), Change::Remind(limit)));
