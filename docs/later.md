@@ -54,8 +54,9 @@ each begins with a design.
 | 18 | More limits as settings, and settings of a plugin | [They're there](settings.md), with `drip settings` for the list. What keeps users safe is never a setting |
 | 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, springs, and numbers that count. Tried on one app with all five, with frame times |
 | 20 | [A warning when a script holds up the screen](#a-script-that-holds-up-the-screen), while developing | How an app in development measures it, and a release has nothing of it. Small |
+| 21 | [Cheaper copies for workers](#cheaper-copies-for-workers) | Measure what the copies take. Then one packed block instead of a tree, for every type. Nothing changes in the language |
 
-The owner added 12 to 20 on 26 December 2026. The order from here on: the rest of 7, the first app on the server, 20, 6 with 13, 19, 15, 16.
+The owner added 12 to 21 on 26 December 2026. The order from here on: the rest of 7, the first app on the server, 20, 21, 6 with 13, 19, 15, 16.
 All of these come before the backlog.
 
 ### Compiled modules
@@ -322,6 +323,46 @@ Ideas, not decided:
 - Only while developing. A release has nothing of it, unless a measurement shows that it costs nothing.
 - Name the ways out: a [`worker fn`](workers.md), a `wait(1ms)` now and then, or loading less at once.
 - **Never pause a long loop by itself:** another event could then see a change that is only half done.
+
+## Cheaper copies for workers
+
+**The gap:** what goes to a [`worker fn`](workers.md) and what comes back is copied, on the thread of the screen. The owner measured
+[workers.drip](../trials/speed/workers.drip) with 10,000 records, in ms:
+
+| | Without | Press | Answer | Until it shows |
+|---|---:|---:|---:|---:|
+| Sort | 1.07 | 0.91 | | 4.12 |
+| Search | 0.23 | 0.67 | | 2.69 |
+| Read json | 30.80 | 0.03 | 1.72 | 34.15 |
+
+The owner's idea was to copy nothing when a value can't change: large texts, `bytes`, and lists of a `value type`.
+
+**Where the time likely goes:** each value is copied twice on each way. The heap becomes a tree, with a block of its own for each text and each record, and the tree becomes the
+other heap. Then the tree is freed, piece by piece. Reading the code says so, and no measurement yet.
+
+**The plan, each step only when the one before is measured:**
+
+1. **Measure** the parts of a press and an answer: making the tree, filling the heap, freeing the tree, and drawing. Also on the emulator.
+2. **One packed block instead of the tree.** The numbers go into one block, column by column, and all texts into a second one. The other side adds whole columns at once. It
+   still copies, but with a few large blocks. It works for every type, also for a `type` that changes, so nobody has to rewrite a record for it.
+3. **An answer that is still long is unpacked in pieces between frames.** The event begins when all of it is there, so nobody sees half of a list.
+4. **`bytes` can go there and back without a copy**, when [they're built](#bytes). They're a new type that never changes, so a large one can be shared between threads from
+   its first day, and no other value gets slower.
+
+| Question | Decision | Why |
+|---|---|---|
+| Share a list of a `value type` without a copy? | Not now | Such a list holds the numbers of rows, and they mean nothing in another heap. Each read would have to ask which heap it is, or lists would need a second kind, which was [slower to read](speed.md#lists-that-hold-values-directly) |
+| Share large texts? | Not now | The text of 10,000 records takes 0.03 ms to send, so nothing can be felt. Each read of any text would have to ask which kind it is |
+| Wait for `bytes`? | No | Steps 1 to 3 don't need them, and `bytes` wait until an app does |
+
+**It has to:**
+- make press and answer at least twice as fast with 10,000 records, or it's left out
+- cost nothing in an app without a worker: the same taps, sorts and reads as before
+- add no `unsafe` code, and nothing that threads share while a script reads or writes values
+- count the block in the 64 MB of the workers until the app has it, and then in the memory of the app
+- give the same as today: a changed copy changes nothing on the other side, and `private`, replays and `drip sim` stay as they are.
+
+**Look again at sharing lists** when steps 2 and 3 are there and a real app still misses a frame because of a copy.
 
 ## Motion
 
