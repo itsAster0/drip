@@ -36,6 +36,7 @@ class CountsCore internal constructor(
     private val clock: () -> Long = System::currentTimeMillis,
     private val pidOf: () -> Int = Process::myPid,
     private val exitOf: (Int) -> ExitKind = { pid -> context?.let { exitKind(it, pid) } ?: ExitKind.CUT },
+    internal val phoneId: PhoneId = PhoneId(folder),
 ) : AppObserver {
     private val lock = ReentrantLock()
     private val sendLock = ReentrantLock()
@@ -133,35 +134,43 @@ class CountsCore internal constructor(
 
     fun allowedAsync(call: Call<Boolean>) = enqueue { call.done(isAllowed()) }
 
-    fun setup(to: Setup) = lock.withLock {
-        ensureLoadedLocked()
-        phones = to.phones
-        ask = to.ask
-        initialized = true
-        if (!isAllowedLocked()) {
-            current = null
-            finalizedCurrent = false
-        } else if (!settledCold && current != null) {
-            settledCold = true
-            finishLeftoverLocked()
-            persistOpenLocked(current!!)
-            processUndoneLocked(lastInfo)
+    fun setup(to: Setup) {
+        var deleteId = false
+        lock.withLock {
+            ensureLoadedLocked()
+            phones = to.phones
+            ask = to.ask
+            initialized = true
+            if (phones == Phones.Off) deleteId = true
+            if (!isAllowedLocked()) {
+                current = null
+                finalizedCurrent = false
+            } else if (!settledCold && current != null) {
+                settledCold = true
+                finishLeftoverLocked()
+                persistOpenLocked(current!!)
+                processUndoneLocked(lastInfo)
+            }
+            saveMetaLocked()
         }
-        saveMetaLocked()
+        if (deleteId) phoneId.delete()
     }
 
-    fun allow(yes: Boolean) = lock.withLock {
-        ensureLoadedLocked()
-        consent = yes
-        initialized = true
-        if (!yes) {
-            current = null
-            finalizedCurrent = false
-            queue.clear()
-            openFile.delete()
-            queueFile.delete()
+    fun allow(yes: Boolean) {
+        lock.withLock {
+            ensureLoadedLocked()
+            consent = yes
+            initialized = true
+            if (!yes) {
+                current = null
+                finalizedCurrent = false
+                queue.clear()
+                openFile.delete()
+                queueFile.delete()
+            }
+            saveMetaLocked()
         }
-        saveMetaLocked()
+        if (!yes) phoneId.delete()
     }
 
     fun isAllowed(): Boolean = lock.withLock {
@@ -375,9 +384,15 @@ class CountsCore internal constructor(
                         next.msg = randomHex(8)
                         trimAndSaveQueueLocked()
                     }
-                    next to formatBatch(next)
+                    next to phones
                 } ?: break
-                val (bucket, body) = batch
+                val (bucket, mode) = batch
+                val idVal = phoneId.idFor(mode, bucket.app, bucket.day)
+                if (!isAllowed()) {
+                    phoneId.delete()
+                    break
+                }
+                val body = formatBatch(bucket, idVal)
                 val ok = post("$base/${bucket.app}/counts", body)
                 val keepGoing = lock.withLock {
                     val now = clock()
@@ -402,7 +417,7 @@ class CountsCore internal constructor(
         }
     }
 
-    private fun formatBatch(bucket: Bucket): ByteArray {
+    private fun formatBatch(bucket: Bucket, idVal: IdValue?): ByteArray {
         val bugs = bucket.bugs.entries.toList()
         var take = bugs.size
         while (true) {
@@ -414,6 +429,10 @@ class CountsCore internal constructor(
             sb.append("release ").append(bucket.release).append('\n')
             if (bucket.channel.isNotEmpty()) sb.append("channel ").append(bucket.channel).append('\n')
             sb.append("day ").append(bucket.day).append('\n')
+            if (idVal != null) {
+                sb.append("id ").append(idVal.hex).append('\n')
+                sb.append("id_source ").append(idVal.source).append('\n')
+            }
             sb.append("starts ").append(bucket.starts).append('\n')
             sb.append("bad ").append(bucket.bad).append('\n')
             sb.append("bug_starts ").append(bucket.bugStarts).append('\n')

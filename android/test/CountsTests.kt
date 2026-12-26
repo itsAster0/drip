@@ -1,5 +1,6 @@
 package drip.test
 
+import android.util.Log
 import drip.engine.Updates
 import drip.plugin.AppInfo
 import java.io.BufferedInputStream
@@ -8,12 +9,18 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.ProviderException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import plugin.counts.Phones
 import plugin.counts.Setup
 import plugin.counts_android.CountsCore
 import plugin.counts_android.ExitKind
+import plugin.counts_android.PhoneId
 
 /** Minimal local HTTP server on 127.0.0.1 for testing real wire bytes of `counts`. */
 private class CountsServerStub : AutoCloseable {
@@ -143,6 +150,10 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(listOf("9"), lines["release"], "release")
             same(listOf("main"), lines["channel"], "channel")
             same(listOf("2025-12-26"), lines["day"], "day")
+            val id = lines["id"]?.single()
+            check(id != null && Regex("[0-9a-f]{32}").matches(id)) { "bad default id: $id" }
+            same(listOf("keystore"), lines["id_source"], "default id_source is keystore")
+            same(parseLines(server.received[0].body)["id"], lines["id"], "same id on retry")
             same(listOf("1"), lines["starts"], "starts")
             same(listOf("0"), lines["bad"], "bad")
             same(listOf("0"), lines["bug_starts"], "bug_starts")
@@ -207,6 +218,9 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(1, core.sendDue(info), "failure before first screen still sends")
             val failBody = server.received.single().body
             val failLines = parseLines(failBody)
+            same(null, failLines["id"], "phones.Off omits id")
+            same(null, failLines["id_source"], "phones.Off omits id_source")
+            same(false, File(dir, "salt").exists(), "phones.Off creates no salt")
             same(listOf("1"), failLines["starts"], "starts on pre-screen failure")
             same(listOf("1"), failLines["bad"], "bad on pre-screen failure")
             same(listOf("1"), failLines["crashes"], "crashes on pre-screen failure")
@@ -237,6 +251,28 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             runner.targetContext.assets.open("updates/second.der").use { it.readBytes() },
         )
         same(emptyList<Long>(), updates.undone(), "fresh releases has no undone")
+
+        // Verify real DRST state decoding with failed releases [3, 7] and SHA-256 verification.
+        val body = ByteBuffer.allocate(4 + 4 + 4 + 1 + 32 + 17 + 4 * 41 + 2 * 40).order(ByteOrder.LITTLE_ENDIAN)
+        body.put('D'.code.toByte()).put('R'.code.toByte()).put('S'.code.toByte()).put('T'.code.toByte())
+        body.putInt(1)
+        body.putInt(0)
+        body.put(32.toByte())
+        body.put(ByteArray(32) { 1 })
+        body.put(ByteArray(17))
+        body.put(ByteArray(4 * 41))
+        body.putLong(3L).put(ByteArray(32))
+        body.putLong(7L).put(ByteArray(32))
+        val raw = body.array()
+        val sha = MessageDigest.getInstance("SHA-256").digest(raw)
+        val stateFile = File(relDir, "state")
+        relDir.mkdirs()
+        stateFile.writeBytes(raw + sha)
+        same(listOf(3L, 7L), updates.undone(), "decoded failed releases from DRST")
+        // Corrupted checksum returns empty list safely.
+        val damaged = raw + sha.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
+        stateFile.writeBytes(damaged)
+        same(emptyList<Long>(), updates.undone(), "damaged DRST returns empty")
 
         CountsServerStub().use { server ->
             val info = AppInfo(id = "drip.demo", release = 2, build = "1f0c2a9b4e8d7c6a", server = server.baseUrl, undone = listOf(3L))
@@ -278,8 +314,284 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(listOf("1"), lines["starts"], "starts")
         same(listOf("1"), lines["bad"], "bad")
         same(listOf("1"), lines["bug_starts"], "bug_starts")
+        val firstId = lines["id"]?.single()
+        check(firstId != null && Regex("[0-9a-f]{32}").matches(firstId)) { "missing id in:\n$body" }
+        same(listOf("keystore"), lines["id_source"], "keystore id_source")
         check(lines["bug"]?.any { it.startsWith("1 Range ") } == true) { "expected Range bug in:\n$body" }
         check("TOP_SECRET_TOKEN_98765" !in body) { "private value leaked into counts wire bytes!\n$body" }
         check(android.os.Build.MODEL !in body) { "phone model leaked into counts wire bytes!\n$body" }
+    },
+
+    "counts: phones Off, Month (month boundary, offline days, wrong clock) and Always" to {
+        val dir = File(runner.targetContext.noBackupFilesDir, "counts-id-modes").apply { deleteRecursively() }
+        val alias = "drip-counts-test-modes"
+        val phoneId = PhoneId(dir, alias)
+        phoneId.delete()
+        val dec15 = 1_765_756_800_000L // 2025-12-15 00:00:00 UTC
+        val dec31 = 1_767_222_000_000L // 2025-12-31 23:00:00 UTC
+        val jan03 = 1_767_441_600_000L // 2026-01-03 12:00:00 UTC
+        val y1970 = 86_400_000L        // 1970-01-02 00:00:00 UTC (wrong clock in past)
+        val y2099 = 4_085_164_800_000L // 2099-06-15 00:00:00 UTC (wrong clock in future)
+        var now = dec31
+        CountsServerStub().use { server ->
+            val info = AppInfo(id = "in.example", release = 1, server = server.baseUrl)
+            val core = CountsCore(dir, runner.targetContext, clock = { now }, phoneId = phoneId)
+
+            // 1. Phones.Off: no id, no id_source, no salt, no Keystore key.
+            core.setup(Setup(Phones.Off, false))
+            core.handleStart(info)
+            core.handleShown(info)
+            core.handleBug("Range 1:1")
+            core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "Off sends")
+            val offLines = parseLines(server.received.last().body)
+            same(null, offLines["id"], "Off omits id")
+            same(null, offLines["id_source"], "Off omits id_source")
+            same(false, phoneId.hasSalt(), "Off creates no salt")
+            same(false, phoneId.hasKeystoreKey(), "Off creates no Keystore key")
+
+            // 2. Phones.Month: Dec 31 collected offline + Jan 3 collected, BOTH sent on Jan 3.
+            core.setup(Setup(Phones.Month, false))
+            now = dec31
+            core.handleStart(info)
+            core.handleShown(info)
+            core.handleBug("Range 2:1")
+            core.handleWell(info)
+            now = jan03
+            core.handleStart(info)
+            core.handleShown(info)
+            core.handleBug("Range 3:1")
+            core.handleWell(info)
+            now = dec15
+            core.handleStart(info)
+            core.handleShown(info)
+            core.handleBug("Range 4:1")
+            core.handleWell(info)
+            // Send all three while current clock is Jan 3!
+            now = jan03
+            same(3, core.sendDue(info, force = true), "all three month buckets sent on Jan 3")
+            val bDec31 = parseLines(server.received[1].body)
+            val bJan03 = parseLines(server.received[2].body)
+            val bDec15 = parseLines(server.received[3].body)
+            same(listOf("2025-12-31"), bDec31["day"], "dec31 day")
+            same(listOf("2026-01-03"), bJan03["day"], "jan03 day")
+            same(listOf("2025-12-15"), bDec15["day"], "dec15 day")
+            val idDec31 = bDec31["id"]?.single()!!
+            val idJan03 = bJan03["id"]?.single()!!
+            val idDec15 = bDec15["id"]?.single()!!
+            same(listOf("keystore"), bDec31["id_source"], "dec31 keystore")
+            same(listOf("keystore"), bJan03["id_source"], "jan03 keystore")
+            same(idDec31, idDec15, "Dec 31 and Dec 15 share December's id even when sent on Jan 3")
+            check(idDec31 != idJan03) { "Dec 31 ($idDec31) must differ from Jan 3 ($idJan03)" }
+            same(true, phoneId.hasSalt(), "salt exists")
+            same(true, phoneId.hasKeystoreKey(), "Keystore key exists")
+
+            // 3. Wrong clock (1970 and 2099): uses bucket's day period cleanly.
+            now = y1970
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 5:1"); core.handleWell(info)
+            now = y2099
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 6:1"); core.handleWell(info)
+            now = jan03
+            same(2, core.sendDue(info, force = true), "wrong-clock buckets sent")
+            val id1970 = parseLines(server.received[4].body)["id"]?.single()!!
+            val id2099 = parseLines(server.received[5].body)["id"]?.single()!!
+            check(Regex("[0-9a-f]{32}").matches(id1970)) { "bad 1970 id: $id1970" }
+            check(Regex("[0-9a-f]{32}").matches(id2099)) { "bad 2099 id: $id2099" }
+            check(id1970 != idDec31 && id1970 != idJan03 && id1970 != id2099) { "wrong-clock periods must differ" }
+
+            // 4. Phones.Always: Dec 31 and Jan 3 share the exact same id.
+            core.setup(Setup(Phones.Always, false))
+            now = dec31
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 7:1"); core.handleWell(info)
+            now = jan03
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 8:1"); core.handleWell(info)
+            same(2, core.sendDue(info, force = true), "Always buckets sent")
+            val always1 = parseLines(server.received[6].body)["id"]?.single()!!
+            val always2 = parseLines(server.received[7].body)["id"]?.single()!!
+            same(always1, always2, "Always keeps same id across months")
+            check(always1 != idDec31 && always1 != idJan03) { "Always period differs from Month" }
+
+            // 5. Switching to Phones.Off deletes salt and Keystore key immediately.
+            core.setup(Setup(Phones.Off, false))
+            same(false, phoneId.hasSalt(), "Phones.Off deletes salt")
+            same(false, phoneId.hasKeystoreKey(), "Phones.Off deletes Keystore key")
+        }
+        phoneId.delete()
+        dir.deleteRecursively()
+    },
+
+    "counts: falls back to random hmac when Android Keystore fails" to {
+        val dir = File(runner.targetContext.noBackupFilesDir, "counts-id-fallback").apply { deleteRecursively() }
+        val phoneId = PhoneId(dir, "drip-counts-test-fb", keystoreMac = { throw ProviderException("keystore unavailable") })
+        val dec31 = 1_767_222_000_000L
+        val jan03 = 1_767_441_600_000L
+        var now = dec31
+        CountsServerStub().use { server ->
+            val info = AppInfo(id = "in.example", release = 2, server = server.baseUrl)
+            val core = CountsCore(dir, runner.targetContext, clock = { now }, phoneId = phoneId)
+            core.setup(Setup(Phones.Month, false))
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
+            now = jan03
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 2:1"); core.handleWell(info)
+            same(2, core.sendDue(info, force = true), "fallback sends both months")
+            val r1 = parseLines(server.received[0].body)
+            val r2 = parseLines(server.received[1].body)
+            same(listOf("random"), r1["id_source"], "fallback id_source is random")
+            same(listOf("random"), r2["id_source"], "fallback id_source is random for jan")
+            val id1 = r1["id"]?.single()!!
+            val id2 = r2["id"]?.single()!!
+            check(Regex("[0-9a-f]{32}").matches(id1)) { "bad fallback id1: $id1" }
+            check(Regex("[0-9a-f]{32}").matches(id2)) { "bad fallback id2: $id2" }
+            check(id1 != id2) { "fallback monthly id must rotate across months" }
+
+            // Same month before opt-out reproduces exact same fallback id.
+            now = dec31
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 3:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "repeat month sent")
+            same(id1, parseLines(server.received[2].body)["id"]?.single(), "same fallback id within month")
+
+            // Opt-out deletes salt so re-enabling generates a fresh fallback id.
+            core.allow(false)
+            same(false, phoneId.hasSalt(), "allow(false) deletes fallback salt")
+            core.allow(true)
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 4:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "post opt-in sent")
+            val idAfter = parseLines(server.received[3].body)["id"]?.single()!!
+            check(idAfter != id1) { "re-enabling after allow(false) must generate a new id" }
+        }
+        phoneId.delete()
+        dir.deleteRecursively()
+    },
+
+    "counts: ask true records, creates and sends nothing until allow(true), and allow(false) wipes everything" to {
+        val dir = File(runner.targetContext.noBackupFilesDir, "counts-ask-gate").apply { deleteRecursively() }
+        val alias = "drip-counts-test-ask"
+        val phoneId = PhoneId(dir, alias)
+        phoneId.delete()
+        val now = 1_767_222_000_000L
+        CountsServerStub().use { server ->
+            val info = AppInfo(id = "in.example", release = 3, server = server.baseUrl)
+            // 1. Cold install crash before setup/onShown: nothing written or sent.
+            val cold = CountsCore(dir, runner.targetContext, clock = { now }, phoneId = phoneId)
+            cold.handleStart(info)
+            cold.handleFailed()
+            same(0, cold.sendDue(info, force = true), "cold crash before setup sends nothing")
+            same(false, File(dir, "open").exists(), "no open file on cold crash")
+            same(false, File(dir, "queue").exists(), "no queue file on cold crash")
+            same(false, phoneId.hasSalt(), "no salt on cold crash")
+            same(false, phoneId.hasKeystoreKey(), "no Keystore key on cold crash")
+
+            // 2. ask = true: starts, bugs, failures all ignored until allow(true).
+            val core = CountsCore(dir, runner.targetContext, clock = { now }, phoneId = phoneId)
+            core.setup(Setup(Phones.Month, ask = true))
+            same(false, core.isAllowed(), "allowed is false before consent")
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
+            core.handleStart(info); core.handleFailed()
+            same(0, core.sendDue(info, force = true), "nothing sent before allow(true)")
+            same(0, server.received.size, "server received nothing before allow(true)")
+            same(false, File(dir, "open").exists(), "no open file before allow(true)")
+            same(false, File(dir, "queue").exists(), "no queue file before allow(true)")
+            same(false, phoneId.hasSalt(), "no salt before allow(true)")
+            same(false, phoneId.hasKeystoreKey(), "no Keystore key before allow(true)")
+
+            // 3. allow(true): now records, creates id, and sends.
+            core.allow(true)
+            same(true, core.isAllowed(), "allowed is true after allow(true)")
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 2:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "sends after allow(true)")
+            val id1 = parseLines(server.received.single().body)["id"]?.single()!!
+            same(true, phoneId.hasSalt(), "salt exists after send")
+            same(true, phoneId.hasKeystoreKey(), "Keystore key exists after send")
+
+            // Queue another batch without sending yet, then opt out with allow(false).
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 3:1"); core.handleWell(info)
+            same(1, core.queueCount(), "queued before allow(false)")
+            core.allow(false)
+            same(false, core.isAllowed(), "allowed is false after allow(false)")
+            same(0, core.queueCount(), "queue cleared on allow(false)")
+            same(false, File(dir, "open").exists(), "open deleted on allow(false)")
+            same(false, File(dir, "queue").exists(), "queue file deleted on allow(false)")
+            same(false, phoneId.hasSalt(), "salt deleted on allow(false)")
+            same(false, phoneId.hasKeystoreKey(), "Keystore key deleted on allow(false)")
+            same(0, core.sendDue(info, force = true), "nothing sent after allow(false)")
+
+            // 4. Re-enabling generates a brand-new id.
+            core.allow(true)
+            core.handleStart(info); core.handleShown(info); core.handleBug("Range 4:1"); core.handleWell(info)
+            same(1, core.sendDue(info, force = true), "sends after re-enabling")
+            val id2 = parseLines(server.received[1].body)["id"]?.single()!!
+            check(id1 != id2) { "expected fresh id after wipe, got $id1 again" }
+        }
+        phoneId.delete()
+        dir.deleteRecursively()
+    },
+
+    "counts: measures real Android Keystore keygen and HMAC timing" to {
+        val dir = File(runner.targetContext.noBackupFilesDir, "counts-ks-bench").apply { deleteRecursively() }
+        val phoneId = PhoneId(dir, "drip-counts-bench-key")
+        val coldMs = LongArray(5)
+        val warmUs = LongArray(25)
+        var w = 0
+        for (round in 0 until 5) {
+            phoneId.delete()
+            val t0 = System.nanoTime()
+            val v0 = phoneId.idFor(Phones.Month, "in.example", "2026-12-26")
+            coldMs[round] = (System.nanoTime() - t0) / 1_000_000L
+            check(v0 != null && v0.source == "keystore") { "expected keystore in bench, got ${v0?.source}" }
+            for (i in 0 until 5) {
+                val tw = System.nanoTime()
+                val vw = phoneId.idFor(Phones.Month, "in.example", "2026-12-26")
+                warmUs[w++] = (System.nanoTime() - tw) / 1_000L
+                same(v0!!.hex, vw?.hex, "warm id matches cold")
+            }
+        }
+        coldMs.sort()
+        warmUs.sort()
+        val msg = "keystore cold_ms(min=${coldMs.first()}, med=${coldMs[2]}, max=${coldMs.last()}) " +
+            "warm_us(min=${warmUs.first()}, med=${warmUs[12]}, max=${warmUs.last()})"
+        Log.i("drip-counts-bench", msg)
+        phoneId.delete()
+        dir.deleteRecursively()
+    },
+
+    "counts_app: allow(false) wipes keystore key and salt, allow(true) rotates id" to {
+        val bodies = CopyOnWriteArrayList<String>()
+        Web.answer = { asked ->
+            if (asked.method == "POST" && asked.path.endsWith("/counts")) {
+                bodies += asked.body
+                Reply(204)
+            } else {
+                Reply(404)
+            }
+        }
+        shows("Counts ready")
+        press("Trigger bug")
+        main { activity.engine.background() }
+        until("first counts POST received") { bodies.size >= 1 }
+        val id1 = parseLines(bodies[0])["id"]?.single()
+        check(id1 != null && Regex("[0-9a-f]{32}").matches(id1)) { "missing id1 in:\n${bodies[0]}" }
+
+        // Opt out from Drip script: Keystore alias and salt are removed immediately.
+        press("Allow off")
+        shows("Counts denied")
+        val saltFile = File(runner.targetContext.noBackupFilesDir, "counts/salt")
+        same(false, saltFile.exists(), "salt removed after Allow off")
+        val hasKey = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(PhoneId.ALIAS)
+        same(false, hasKey, "Keystore key removed after Allow off")
+
+        // Opt back in from Drip script and force-send next bug batch -> fresh id != id1.
+        press("Allow on")
+        shows("Counts allowed")
+        val core = CountsCore.of(activity.engine.plugins!!.app)
+        core.drain()
+        core.handleStart(activity.engine.plugins!!.app.info)
+        core.handleShown(activity.engine.plugins!!.app.info)
+        core.handleBug("Range 9:1")
+        core.handleWell(activity.engine.plugins!!.app.info)
+        same(1, core.sendDue(activity.engine.plugins!!.app.info, force = true), "second POST sent")
+        until("second counts POST received") { bodies.size >= 2 }
+        val id2 = parseLines(bodies[1])["id"]?.single()
+        check(id2 != null && Regex("[0-9a-f]{32}").matches(id2)) { "missing id2 in:\n${bodies[1]}" }
+        check(id1 != id2) { "expected rotated id after Allow off/on, got $id1 twice" }
     },
 )

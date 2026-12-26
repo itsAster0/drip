@@ -638,6 +638,10 @@ fn counts_plugin_checks_tests_and_generates_only_when_used() {
                 &fs::read_to_string(root.join("plugins/counts_android/native/CountsCore.kt"))
                     .unwrap(),
             ),
+            (
+                "plugins/counts_android/native/PhoneId.kt",
+                &fs::read_to_string(root.join("plugins/counts_android/native/PhoneId.kt")).unwrap(),
+            ),
         ],
     );
     // Without `use counts`: zero effects, zero classes, zero permissions.
