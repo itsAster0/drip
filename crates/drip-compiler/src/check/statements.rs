@@ -897,7 +897,13 @@ impl<'a> Checker<'a> {
             return;
         };
         if let Err(why) = drip_code::needs::is_host(host) {
-            let message = format!("`{host}` can't be an address here: {why}");
+            let raw_name = self.source(value.span).trim();
+            let env_name = raw_name.rsplit('.').next().unwrap_or(raw_name);
+            let message = if self.env_names.contains_key(env_name) {
+                "This environment name must contain a host without a path or scheme".to_string()
+            } else {
+                format!("`{host}` can't be an address here: {why}")
+            };
             self.error(
                 "E084",
                 value.span,

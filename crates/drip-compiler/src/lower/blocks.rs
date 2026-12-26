@@ -360,6 +360,7 @@ impl<'t> Lower<'t> {
     /// Whether this condition's truth is already known at build time (from `has`), without running anything.
     fn known_has(&self, value: &Expr) -> Option<bool> {
         match &value.kind {
+            ExprKind::Bool(b) => Some(*b),
             ExprKind::Has(effect, part) => Some(self.has(*effect, *part)),
             ExprKind::Unary(Unary::Not, of) => self.known_has(of).map(|b| !b),
             ExprKind::Binary(Binary::And, left, right) => match self.known_has(left)? {

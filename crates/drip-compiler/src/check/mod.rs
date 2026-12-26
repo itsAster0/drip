@@ -210,6 +210,7 @@ pub(crate) struct Ctx {
 
 pub(crate) struct Checker<'a> {
     pub settings: drip_code::settings::Settings,
+    pub env_names: HashMap<String, usize>,
     pub plugin_settings: Vec<crate::settings::PluginSetting>,
     pub set_at: HashMap<String, (usize, Span)>,
     pub trees: &'a [Rc<Read>],
@@ -312,7 +313,11 @@ pub fn check(sources: &[Source]) -> Checked {
 /// The same, with what the compiler wrote.
 pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
     let (trees, mut errors) = read_with(sources, written);
-    let broken: HashSet<usize> = errors.iter().map(|error| error.file).collect();
+    let broken: HashSet<usize> = errors
+        .iter()
+        .filter(|error| !error.warning && error.code == "E001")
+        .map(|error| error.file)
+        .collect();
     let mut checker = Checker::new(sources, written, &trees);
     checker.run();
     // What uses a file with a mistake in how it's written can look wrong only because of that.
@@ -534,6 +539,7 @@ pub(crate) fn read_with(sources: &[Source], written: &[Written]) -> (Vec<Rc<Read
         }));
         trees.push(read);
     }
+    crate::environment::bind(sources, &mut trees, &mut errors);
     trees.push(read_once(LANGUAGE));
     (trees, errors)
 }
@@ -582,7 +588,23 @@ impl<'a> Checker<'a> {
         );
         let plugin_settings =
             crate::settings::plugins(sources, trees, settings, &mut limits_errors);
+        let env_names = trees
+            .iter()
+            .enumerate()
+            .flat_map(|(file, t)| {
+                t.file
+                    .items
+                    .iter()
+                    .filter_map(move |item| match &item.kind {
+                        tree::ItemKind::Env { binding, .. } => {
+                            Some((binding.names[0].text.clone(), file))
+                        }
+                        _ => None,
+                    })
+            })
+            .collect();
         Checker {
+            env_names,
             plugin_settings,
             settings,
             set_at,

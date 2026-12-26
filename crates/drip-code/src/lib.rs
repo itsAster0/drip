@@ -158,8 +158,8 @@ mod check;
 mod ghost;
 mod more;
 pub mod needs;
-mod states;
 pub mod settings;
+mod states;
 pub mod views;
 
 pub use bytes::{OPS, VERSION, decode, encode};

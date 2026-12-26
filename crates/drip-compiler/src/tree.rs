@@ -43,6 +43,11 @@ pub enum ItemKind {
     Targets(Vec<Name>),
     Limit(String, String, String),
     Settings(Option<Name>, Vec<Setting>),
+    Env {
+        binding: Let,
+        has_default: bool,
+    },
+    TestEnv(Name, Expr),
     /// `needs Http("example.com")`
     Needs(Expr),
     /// `answer Http with http_android` in the app, or `answer Http` in the plugin that does it.

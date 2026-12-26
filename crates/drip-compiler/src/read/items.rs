@@ -43,6 +43,8 @@ impl Reader<'_> {
                     | ItemKind::Ignore(_)
                     | ItemKind::Targets(_)
                     | ItemKind::Limit(..)
+                    | ItemKind::Env { .. }
+                    | ItemKind::TestEnv(..)
                     | ItemKind::Needs(_)
                     | ItemKind::Answer { .. }
                     | ItemKind::On(_)
@@ -77,6 +79,52 @@ impl Reader<'_> {
         } else {
             ""
         };
+        if word == "private" && self.text(self.at + 1) == "env" {
+            return Err(self.error(
+                "An environment value in an app is public",
+                "keep secrets on a server",
+            ));
+        }
+        if word == "test" && self.text(self.at + 1) == "env" && self.ahead(2) == Kind::Name {
+            self.bump();
+            self.bump();
+            let name = self.name("an environment name")?;
+            self.expect(Kind::Set, "`=` and a test value")?;
+            return Ok(ItemKind::TestEnv(name, self.first()?));
+        }
+        if word == "env" && next == Kind::Name && self.ahead(2) == Kind::Set {
+            return Err(self.error(
+                "An environment name needs a type",
+                "write `env NAME: text = ...`",
+            ));
+        }
+        if word == "env" && next == Kind::Name && self.ahead(2) == Kind::Colon {
+            self.bump();
+            let name = self.name("an environment name")?;
+            self.bump();
+            let ty = self.ty()?;
+            let has_default = self.eat(Kind::Set);
+            let value = if has_default {
+                self.first()?
+            } else {
+                Expr {
+                    kind: ExprKind::Nil,
+                    span: name.span,
+                }
+            };
+            let binding = Let {
+                var: false,
+                apart: false,
+                names: vec![name],
+                ty: Some(ty),
+                value,
+                handler: None,
+            };
+            return Ok(ItemKind::Env {
+                binding,
+                has_default,
+            });
+        }
         if word == "settings"
             && (next == Kind::BraceOpen || next == Kind::Name && self.ahead(2) == Kind::BraceOpen)
         {
@@ -113,7 +161,9 @@ impl Reader<'_> {
                     r.bump();
                     r.bump();
                     let mut bound = r.name("a limit")?.text;
-                    if r.eat(Kind::Dot) {
+                    if r.kind() == Kind::Dot {
+                        r.tighten();
+                        r.bump();
                         r.tighten();
                         bound.push('.');
                         bound.push_str(&r.name("an app setting")?.text);
@@ -134,7 +184,10 @@ impl Reader<'_> {
             return Ok(ItemKind::Settings(owner, fields));
         }
         // A declaration such as `saved each = 3` or `source kept: int` still names a value.
-        if self.kind() == Kind::Name && !self.fragment {
+        if self.kind() == Kind::Name
+            && (!self.fragment
+                || matches!(word, "memory" | "saved" | "workers" | "script" | "source"))
+        {
             let mut n = 1;
             while n < 4 && self.ahead(n) == Kind::Name {
                 n += 1;

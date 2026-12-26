@@ -2,3 +2,5 @@
 /out
 /.keys
 .DS_Store
+
+.env

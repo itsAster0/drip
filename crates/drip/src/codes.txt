@@ -1021,3 +1021,27 @@ Write each limit once in app.drip. Sizes use KB or MB. Check the ranges and defa
 memory warn at 100%
 --- right
 memory warn at 75%
+=== E098 A build-time environment name is missing or invalid
+Declare environment names in app.drip with text, int, num, bool, a plain enum, or `?` after one. Set them in the environment or `.env`, and give test values with `test env`.
+--- wrong
+env API_URL: text
+fn f() -> text { API_URL }
+--- right
+env API_URL: text = "in.example"
+fn f() -> text { API_URL }
+=== W09 An optional environment name is not set
+An `env` name with `?` and no default becomes `nil` when absent. Set it in the environment or `.env`, or add a default.
+--- wrong
+env MAPS_ID: text?
+fn f() -> text? { MAPS_ID }
+--- right
+env MAPS_ID: text? = "maps"
+fn f() -> text? { MAPS_ID }
+=== W10 An environment name looks like a secret
+Everything built into an app can be read from the APK. Keep secrets on a server instead of in build-time environment values.
+--- wrong
+env API_SECRET: text = "public"
+fn f() -> text { API_SECRET }
+--- right
+env API_HOST: text = "in.example"
+fn f() -> text { API_HOST }
