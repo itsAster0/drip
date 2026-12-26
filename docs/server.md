@@ -92,6 +92,7 @@ none", and the program doesn't start. Several programs may use one bucket at onc
 | MinIO, its last public source (`7aac2a2c5b7c`) | Works |
 | SeaweedFS 4.59 | Works |
 | Garage 2.1.0 | **Refused.** It ignores the condition and writes over the file, so of two changes at once one would be lost |
+| The buckets of Railway | Works, also in use: three releases, channels, a stop and a restart, over HTTPS |
 | Amazon S3, Cloudflare R2, Backblaze B2 and all others | Not tried. Amazon documents the condition. The start says whether it works |
 
 | Decision | Reason |
@@ -114,6 +115,30 @@ program that starts meanwhile says why and ends, so let whatever starts it try a
 | A look each minute (`look`) | 0.9 s | 0.9 s |
 
 A look at one app asks about eight times, and twice more for each list that phones can ask for. With many apps in a bucket that costs money for each request, a longer `look` helps.
+
+### In a container
+
+`tools/server/Dockerfile` makes an image for a host that does HTTPS in front. With a bucket, nothing in the container has to be kept, so it can be thrown away and started
+again, and two can run at once. Variables take the place of the files:
+
+| Variable | Holds |
+|---|---|
+| `DRIP_BUCKET` `DRIP_REGION` | The address of the bucket, and its region |
+| `DRIP_BUCKET_KEY` | `<id of the key>:<its secret>` |
+| `DRIP_LOGINS` | A line for each login: a name, and the SHA-256 of its secret. The secret itself stays with the person |
+| `DRIP_SETTINGS` | More lines for [`settings`](#settings), if there are any |
+| `PORT` | Where it answers. 8087 without it |
+
+A login for it is made on any computer, and is then `ann:<secret>`:
+
+```text
+$ secret=$(openssl rand -hex 32)
+$ printf %s "$secret" | sha256sum     what DRIP_LOGINS gets after the name
+```
+
+**On Railway** that is a project with a bucket and an empty service. `RAILWAY_DOCKERFILE_PATH` is `tools/server/Dockerfile`, and the others refer to the bucket, so no key is copied:
+`DRIP_BUCKET` is `https://${{releases.BUCKET}}.t3.storageapi.dev` and `DRIP_BUCKET_KEY` is `${{releases.ACCESS_KEY_ID}}:${{releases.SECRET_ACCESS_KEY}}`. Its buckets can't be opened for
+everybody, so phones always read through the program. A small release took 3 to 4 seconds to send there.
 
 ### Phones without the program
 

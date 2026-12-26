@@ -1,0 +1,23 @@
+#!/bin/sh
+# Makes the folder of the server from variables, and runs it. Nothing in it has to be kept: releases are in the bucket.
+#   DRIP_BUCKET      https://releases.example.com, the address of the bucket
+#   DRIP_REGION      What the bucket calls its place. `auto` without it
+#   DRIP_BUCKET_KEY  <id of the key>:<its secret>
+#   DRIP_LOGINS      The lines of the file `logins`: a name, and the SHA-256 of the secret. Never the secret
+#   DRIP_SETTINGS    More lines for `settings`
+#   PORT             Where it answers. 8087 without it
+set -eu
+umask 077
+home=$HOME/server
+mkdir -p "$home"
+{
+  echo "listen 0.0.0.0:${PORT:-8087}"
+  echo "bucket $DRIP_BUCKET"
+  echo "region ${DRIP_REGION:-auto}"
+  printf '%s\n' "${DRIP_SETTINGS:-}"
+} > "$home/settings"
+printf '%s\n' "$DRIP_BUCKET_KEY" > "$home/bucket.key"
+printf '%s\n' "${DRIP_LOGINS:-}" | sed '/^$/d' > "$home/logins"
+# What it starts, such as `curl`, needs none of them.
+unset DRIP_BUCKET DRIP_REGION DRIP_BUCKET_KEY DRIP_LOGINS DRIP_SETTINGS
+exec drip-server run "$home"
