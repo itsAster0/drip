@@ -47,7 +47,13 @@ impl Hours {
             let tok = parts.pop().unwrap();
             parse_offset(tok).ok_or_else(wrong)?
         } else {
-            default_offset.clamp(MIN_OFFSET, MAX_OFFSET)
+            if !(MIN_OFFSET..=MAX_OFFSET).contains(&default_offset) {
+                return Err(
+                    "Your time zone offset is outside -12:00 to +14:00. Write an explicit offset such as `+08:00`"
+                        .into(),
+                );
+            }
+            default_offset
         };
         let (days, hours) = match parts.as_slice() {
             [hours] => (0x7f, *hours),
@@ -332,7 +338,16 @@ pub fn parse_moment(text: &str, zone: &LocalZone) -> Result<u64, String> {
     let naive = civil_to_unix(year, month, day, hour, minute).ok_or_else(wrong)?;
     let offset = match explicit_offset {
         Some(off) => off,
-        None => zone.offset_for_local(naive)?,
+        None => {
+            let off = zone.offset_for_local(naive)?;
+            if !(MIN_OFFSET..=MAX_OFFSET).contains(&off) {
+                return Err(
+                    "Your time zone offset is outside -12:00 to +14:00. Write an explicit offset such as `+08:00`"
+                        .into(),
+                );
+            }
+            off
+        }
     };
     let utc = naive as i64 - i64::from(offset) * 60;
     u64::try_from(utc).map_err(|_| wrong())
@@ -393,7 +408,7 @@ impl PosixRule {
         }
         let rest = take_tz_name(s)?;
         let (std_secs, rest) = take_posix_offset(rest, false)?;
-        let std_offset = secs_to_offset_min(-std_secs)?;
+        let std_offset = secs_in_day_min(-std_secs)?;
         if rest.is_empty() {
             return Some(PosixRule {
                 std_offset,
@@ -403,13 +418,13 @@ impl PosixRule {
         let rest = take_tz_name(rest)?;
         let (dst_offset, rest) = if rest.starts_with(',') {
             let off = std_offset.checked_add(60)?;
-            if !(MIN_OFFSET..=MAX_OFFSET).contains(&off) {
+            if !(-1_440..=1_440).contains(&off) {
                 return None;
             }
             (off, rest)
         } else {
             let (dst_secs, rest) = take_posix_offset(rest, false)?;
-            (secs_to_offset_min(-dst_secs)?, rest)
+            (secs_in_day_min(-dst_secs)?, rest)
         };
         let rest = rest.strip_prefix(',')?;
         let (start_part, end_part) = rest.split_once(',')?;
@@ -524,11 +539,12 @@ fn take_u32(s: &str, max_digits: usize) -> Option<(u32, &str)> {
     Some((val, &s[len..]))
 }
 
-fn secs_to_offset_min(secs: i32) -> Option<i16> {
-    let mins = secs / 60;
-    (i32::from(MIN_OFFSET)..=i32::from(MAX_OFFSET))
-        .contains(&mins)
-        .then_some(mins as i16)
+/// Keeps any offset within +/- 24 hours as it stands in a TZif file (historical LMT offsets like Manila's -15:56).
+/// Range `-12:00..=+14:00` is enforced when `--at` or `--steps` actually uses an offset.
+fn secs_in_day_min(secs: i32) -> Option<i16> {
+    (-86_400..=86_400)
+        .contains(&secs)
+        .then_some((secs / 60) as i16)
 }
 
 fn parse_rule_date_time(part: &str) -> Option<(RuleDate, i32)> {
@@ -857,7 +873,7 @@ impl LocalZone {
         for i in 0..type_cnt {
             let base = idx_end + i * 6;
             let secs = i32::from_be_bytes(buf.get(base..base + 4)?.try_into().ok()?);
-            let mins = secs_to_offset_min(secs)?;
+            let mins = secs_in_day_min(secs)?;
             offsets.push(mins);
         }
         let mut transitions = Vec::with_capacity(time_cnt);
@@ -1158,6 +1174,136 @@ mod tests {
             when(parse_moment("2027-07-01 09:00", &syd).unwrap()),
             "2027-06-30 23:00 UTC"
         );
+
+        // Real historical LMT shape: Asia/Manila starts at -15:56 (-57360s) and ends at +08:00 (+28800s), footer PST-8.
+        let manila_1978 = civil_to_unix(1978, 9, 21, 15, 0).unwrap() as i64;
+        let manila_bytes = make_slim_tzif(
+            b'2',
+            -(15 * 3600 + 56 * 60),
+            &[(manila_1978, 8 * 3600)],
+            "PST-8",
+        );
+        let manila = LocalZone::parse_tzif(&manila_bytes).unwrap();
+        assert_eq!(
+            when(parse_moment("2027-07-01 09:00", &manila).unwrap()),
+            "2027-07-01 01:00 UTC"
+        );
+        // Real historical Alaska shape: starts at +14:52 (+53520s), ends at -09:00, footer AKST9AKDT,M3.2.0,M11.1.0.
+        let ak_2007 = civil_to_unix(2007, 11, 4, 10, 0).unwrap() as i64;
+        let ak_bytes = make_slim_tzif(
+            b'2',
+            14 * 3600 + 52 * 60,
+            &[(ak_2007, -9 * 3600)],
+            "AKST9AKDT,M3.2.0,M11.1.0",
+        );
+        let ak = LocalZone::parse_tzif(&ak_bytes).unwrap();
+        assert_eq!(
+            when(parse_moment("2027-01-15 09:00", &ak).unwrap()),
+            "2027-01-15 18:00 UTC"
+        );
+        assert_eq!(
+            when(parse_moment("2027-07-01 09:00", &ak).unwrap()),
+            "2027-07-01 17:00 UTC"
+        );
+        // An out-of-range offset that IS used at the requested moment is refused by `--at` and `--steps`.
+        let wide_only =
+            LocalZone::parse_tzif(&make_slim_tzif(b'2', -15 * 3600, &[], "OLD15")).unwrap();
+        assert!(parse_moment("2027-07-01 09:00", &wide_only).is_err());
+        assert!(Hours::read("mon-fri 9-17", -15 * 60).is_err());
+    }
+
+    #[test]
+    fn real_zoneinfo_files_parse_and_match_date() {
+        let root = Path::new("/usr/share/zoneinfo");
+        if !root.is_dir() {
+            return;
+        }
+        let mut stack = vec![root.to_path_buf()];
+        let mut parsed = 0usize;
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.is_dir() {
+                    stack.push(path);
+                } else if meta.is_file() || meta.file_type().is_symlink() {
+                    let Ok(bytes) = fs::read(&path) else {
+                        continue;
+                    };
+                    if bytes.starts_with(b"TZif") {
+                        assert!(
+                            LocalZone::parse_tzif(&bytes).is_some(),
+                            "failed to parse {}",
+                            path.display()
+                        );
+                        parsed += 1;
+                    }
+                }
+            }
+        }
+        assert!(parsed > 100, "expected real tzdata files, got {parsed}");
+
+        // Compare real moments against `date` (GNU `-d @ts` or BSD `-r ts`).
+        let date_offset = |tz: &str, ts: u64| -> Option<i16> {
+            let out = std::process::Command::new("date")
+                .env("TZ", tz)
+                .args(["-d", &format!("@{ts}"), "+%z"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .or_else(|| {
+                    std::process::Command::new("date")
+                        .env("TZ", tz)
+                        .args(["-r", &ts.to_string(), "+%z"])
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                })?;
+            let raw = String::from_utf8(out.stdout).ok()?;
+            let s = raw.trim();
+            if s.len() != 5 {
+                return None;
+            }
+            let sign: i16 = if s.starts_with('-') { -1 } else { 1 };
+            let h: i16 = s[1..3].parse().ok()?;
+            let m: i16 = s[3..5].parse().ok()?;
+            Some(sign * (h * 60 + m))
+        };
+        let moments = [
+            civil_to_unix(2027, 1, 15, 12, 0).unwrap(),
+            civil_to_unix(2027, 3, 20, 12, 0).unwrap(),
+            civil_to_unix(2027, 7, 1, 12, 0).unwrap(),
+            civil_to_unix(2027, 11, 2, 12, 0).unwrap(),
+        ];
+        for tz in [
+            "America/New_York",
+            "Europe/Berlin",
+            "Asia/Manila",
+            "America/Anchorage",
+            "America/Juneau",
+            "America/Sitka",
+            "America/Nome",
+            "Asia/Kolkata",
+            "Australia/Sydney",
+            "Europe/Dublin",
+            "Pacific/Kiritimati",
+            "Pacific/Chatham",
+        ] {
+            if !root.join(tz).exists() {
+                continue;
+            }
+            let zone = LocalZone::from_tz(tz).unwrap_or_else(|| panic!("from_tz({tz})"));
+            for ts in moments {
+                if let Some(want) = date_offset(tz, ts) {
+                    assert_eq!(zone.offset_at(ts), want, "{tz} at {ts}");
+                }
+            }
+        }
     }
 
     #[test]
