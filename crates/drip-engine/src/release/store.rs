@@ -307,6 +307,11 @@ impl Releases {
         self.is_new
     }
 
+    /// Release numbers that were tried and undone on this phone.
+    pub fn undone(&self) -> Vec<u64> {
+        self.state.failed.iter().map(|id| id.number).collect()
+    }
+
     /// The first screen is there, so what runs now is good. Also fine to call when there is nothing new. After an error,
     /// call it again.
     pub fn shown(&mut self) -> Result<(), Error> {

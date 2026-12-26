@@ -4,15 +4,94 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write};
 
-use drip_engine::release::{Key, Name, list_path, sha256};
-use drip_release::{Air, Known, Sent, Slip};
+use drip_engine::release::{Key, Name, Rule, list_path, sha256};
+use drip_release::{Air, Known, Sent, Slip, when};
+
+use crate::time::Hours;
 
 /// The most steps of a plan.
 const MAX_STEPS: usize = 10;
-/// The longest that one step may wait.
+/// The longest that one step or `--at` may wait.
 const MAX_WAIT: u64 = 90 * 86_400;
+/// When `drip channel` and the dashboard warn that phones outside a rule have had nothing new.
+pub const DEFAULT_REMIND: u64 = 30 * 86_400;
+pub const MAX_REMIND: u64 = 365 * 86_400;
 /// The channel that every app has.
 pub const MAIN: &str = "main";
+
+/// A share (or plan) together with an optional rule, step hours, and start moment (`--at`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Rollout {
+    pub shares: Shares,
+    pub rule: Rule,
+    pub hours: Option<Hours>,
+    pub at: Option<u64>,
+}
+
+impl Rollout {
+    pub fn encode(&self) -> String {
+        let mut out = self.shares.to_string();
+        if !self.rule.is_empty() {
+            let _ = write!(out, " | for {}", self.rule);
+        }
+        if let Some(hours) = self.hours {
+            let _ = write!(out, " | steps {hours}");
+        }
+        if let Some(at) = self.at {
+            let _ = write!(out, " | at {at}");
+        }
+        out
+    }
+
+    pub fn decode(text: &str) -> Option<Self> {
+        let mut parts = text.split(" | ");
+        let shares = Shares::read(parts.next()?).ok()?;
+        let mut rule = Rule::all();
+        let mut hours = None;
+        let mut at = None;
+        for part in parts {
+            if let Some(raw) = part.strip_prefix("for ") {
+                if !rule.is_empty() || hours.is_some() || at.is_some() {
+                    return None;
+                }
+                rule = Rule::parse(raw).ok()?;
+                if rule.is_empty() {
+                    return None;
+                }
+            } else if let Some(raw) = part.strip_prefix("steps ") {
+                if hours.is_some() || at.is_some() {
+                    return None;
+                }
+                hours = Some(Hours::decode(raw)?);
+            } else {
+                let raw = part.strip_prefix("at ")?;
+                if at.is_some() {
+                    return None;
+                }
+                at = Some(raw.parse().ok()?);
+            }
+        }
+        let out = Rollout {
+            shares,
+            rule,
+            hours,
+            at,
+        };
+        (out.encode() == text).then_some(out)
+    }
+}
+
+/// Parses `--remind`: `off` or a duration from `1d` to `365d`.
+pub fn read_remind(text: &str) -> Result<Option<u64>, String> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("off") {
+        return Ok(None);
+    }
+    let secs = span(text).filter(|it| (86_400..=MAX_REMIND).contains(it));
+    secs.map(Some).ok_or_else(|| {
+        format!("`{text}` isn't a reminder time. Write `off` or a time from `1d` to `365d`, such as `30d`")
+    })
+}
 
 /// To which part of the phones something goes, and what follows by itself: `10, 50 after 6h, 100 after 1d`. Each wait begins when the step
 /// before it was done, so a server that was away for a week doesn't do all of them at once.
@@ -143,21 +222,35 @@ pub enum Change {
         channel: String,
         release: u64,
         shares: Shares,
+        rule: Rule,
+        hours: Option<Hours>,
+        at: Option<u64>,
     },
-    /// The release that a channel is getting goes to more phones, or to fewer that don't have it yet.
+    /// The release that a channel is getting goes to more phones, fewer that don't have it yet, another rule or hours, or waits for `at`.
     Share {
         channel: String,
         shares: Shares,
+        rule: Rule,
+        hours: Option<Hours>,
+        at: Option<u64>,
     },
-    /// The channel has what it had before its newest release.
+    /// The channel has what it had before its newest live release.
     Stop(String),
+    /// Takes back a release or plan that is waiting for `--at`, before it begins.
+    Cancel(String),
+    /// A waiting release or plan begins at its `--at` moment. The program does this itself.
+    Begin(String),
     /// The next step of a plan. The program does this itself.
     Step(String),
     /// Where new releases go, and how.
     New {
         channel: String,
         shares: Shares,
+        rule: Rule,
+        hours: Option<Hours>,
     },
+    /// After how long to warn that phones outside a rule have had nothing new (`None` is `off`).
+    Remind(Option<u64>),
 }
 
 /// A release that was taken.
@@ -169,6 +262,8 @@ pub struct Landed {
     pub air: Vec<Air>,
     /// The bytes that only this release brought.
     pub room: u64,
+    /// When `drip release --send` overrides the app's defaults in the same step.
+    pub rollout: Option<Rollout>,
 }
 
 impl Change {
@@ -189,6 +284,9 @@ impl Change {
                     shown_key(&it.key),
                     it.room
                 );
+                if let Some(rollout) = &it.rollout {
+                    let _ = writeln!(out, "rollout {}", rollout.encode());
+                }
                 for air in &it.air {
                     let _ = writeln!(
                         out,
@@ -203,11 +301,53 @@ impl Change {
                 channel,
                 release,
                 shares,
-            } => format!("give {channel} {release} {shares}\n"),
-            Change::Share { channel, shares } => format!("share {channel} {shares}\n"),
+                rule,
+                hours,
+                at,
+            } => {
+                let rollout = Rollout {
+                    shares: shares.clone(),
+                    rule: rule.clone(),
+                    hours: *hours,
+                    at: *at,
+                };
+                format!("give {channel} {release} {}\n", rollout.encode())
+            }
+            Change::Share {
+                channel,
+                shares,
+                rule,
+                hours,
+                at,
+            } => {
+                let rollout = Rollout {
+                    shares: shares.clone(),
+                    rule: rule.clone(),
+                    hours: *hours,
+                    at: *at,
+                };
+                format!("share {channel} {}\n", rollout.encode())
+            }
             Change::Stop(channel) => format!("stop {channel}\n"),
+            Change::Cancel(channel) => format!("cancel {channel}\n"),
+            Change::Begin(channel) => format!("begin {channel}\n"),
             Change::Step(channel) => format!("step {channel}\n"),
-            Change::New { channel, shares } => format!("new {channel} {shares}\n"),
+            Change::New {
+                channel,
+                shares,
+                rule,
+                hours,
+            } => {
+                let rollout = Rollout {
+                    shares: shares.clone(),
+                    rule: rule.clone(),
+                    hours: *hours,
+                    at: None,
+                };
+                format!("new {channel} {}\n", rollout.encode())
+            }
+            Change::Remind(None) => "remind off\n".into(),
+            Change::Remind(Some(secs)) => format!("remind {}\n", shown_span(*secs)),
         }
     }
 
@@ -218,17 +358,20 @@ impl Change {
             let (a, b) = text.split_once(' ')?;
             Some((a.to_string(), b.to_string()))
         };
-        let mut more = more.lines();
-        let mut line = |name: &str| more.next()?.strip_prefix(name)?.strip_prefix(' ');
+        let mut more = more.lines().peekable();
         let change = match what {
             "app" => Change::App {
                 app: rest.into(),
-                key: read_key(line("key")?)?,
-                second: unhex(line("second")?)?,
+                key: read_key(more.next()?.strip_prefix("key ")?)?,
+                second: unhex(more.next()?.strip_prefix("second ")?)?,
             },
             "release" => {
-                let key = read_key(line("key")?)?;
-                let room = line("room")?.parse().ok()?;
+                let key = read_key(more.next()?.strip_prefix("key ")?)?;
+                let room = more.next()?.strip_prefix("room ")?.parse().ok()?;
+                let rollout = match more.next_if(|it| it.starts_with("rollout ")) {
+                    Some(line) => Some(Rollout::decode(line.strip_prefix("rollout ")?)?),
+                    None => None,
+                };
                 let air = more.map(|line| {
                     let words: Vec<&str> = line.strip_prefix("air ")?.split(' ').collect();
                     let [short_name, from, to, signed] = words[..] else {
@@ -246,28 +389,52 @@ impl Change {
                     key,
                     air: air.collect::<Option<_>>()?,
                     room,
+                    rollout,
                 }))
             }
             "channel" => Change::Channel(rest.into()),
             "give" => {
                 let (channel, rest) = two(rest)?;
-                let (release, shares) = two(&rest)?;
+                let (release, rollout) = two(&rest)?;
+                let rollout = Rollout::decode(&rollout)?;
                 Change::Give {
                     channel,
                     release: release.parse().ok()?,
-                    shares: Shares::read(&shares).ok()?,
+                    shares: rollout.shares,
+                    rule: rollout.rule,
+                    hours: rollout.hours,
+                    at: rollout.at,
                 }
             }
-            "share" | "new" => {
-                let (channel, shares) = two(rest)?;
-                let shares = Shares::read(&shares).ok()?;
-                match what {
-                    "new" => Change::New { channel, shares },
-                    _ => Change::Share { channel, shares },
+            "share" => {
+                let (channel, rollout) = two(rest)?;
+                let rollout = Rollout::decode(&rollout)?;
+                Change::Share {
+                    channel,
+                    shares: rollout.shares,
+                    rule: rollout.rule,
+                    hours: rollout.hours,
+                    at: rollout.at,
+                }
+            }
+            "new" => {
+                let (channel, rollout) = two(rest)?;
+                let rollout = Rollout::decode(&rollout)?;
+                if rollout.at.is_some() {
+                    return None;
+                }
+                Change::New {
+                    channel,
+                    shares: rollout.shares,
+                    rule: rollout.rule,
+                    hours: rollout.hours,
                 }
             }
             "stop" => Change::Stop(rest.into()),
+            "cancel" => Change::Cancel(rest.into()),
+            "begin" => Change::Begin(rest.into()),
             "step" => Change::Step(rest.into()),
+            "remind" => Change::Remind(read_remind(rest).ok()?),
             _ => return None,
         };
         // There is one way to write each, so nothing in a file can mean less than it says.
@@ -328,20 +495,36 @@ impl Entry {
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Channel {
-    /// The releases that went to all phones and weren't stopped, the newest last.
+    /// The releases that went to all phones (with no rule) and weren't stopped, the newest last.
     pub had: Vec<u64>,
-    /// One that goes to a share of them.
+    /// One that goes to a share of them or behind a rule (even at 100%).
     pub going: Option<Going>,
+    /// One that is scheduled for a future moment (`--at`) and hasn't begun yet.
+    pub waiting: Option<Waiting>,
     pub stopped: Vec<u64>,
+    /// When a ruled release first left phones outside the rule on `had`.
+    pub behind_since: Option<u64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Going {
     pub release: u64,
     pub share: u8,
+    pub rule: Rule,
+    pub hours: Option<Hours>,
     /// When it got this share.
     pub since: u64,
     pub then: Vec<Step>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Waiting {
+    pub release: u64,
+    /// UTC moment when it begins.
+    pub at: u64,
+    pub shares: Shares,
+    pub rule: Rule,
+    pub hours: Option<Hours>,
 }
 
 impl Channel {
@@ -350,28 +533,92 @@ impl Channel {
         self.had.last().copied().unwrap_or(0)
     }
 
+    /// The newest live release (never an unstarted waiting release).
     pub fn newest(&self) -> u64 {
         self.going.as_ref().map_or(self.at(), |it| it.release)
     }
 
-    fn give(&mut self, release: u64, shares: &Shares, now: u64) {
+    fn give(&mut self, release: u64, shares: &Shares, rule: &Rule, hours: Option<Hours>, now: u64) {
         self.going = None;
-        if shares.now == 100 {
+        if self.waiting.as_ref().is_some_and(|w| w.release <= release) {
+            self.waiting = None;
+        }
+        if shares.now == 100 && rule.is_empty() {
             self.had.push(release);
+            self.behind_since = None;
         } else {
             self.going = Some(Going {
                 release,
                 share: shares.now,
+                rule: rule.clone(),
+                hours,
                 since: now,
                 then: shares.then.clone(),
             });
+            if !rule.is_empty() {
+                self.behind_since.get_or_insert(now);
+            }
         }
     }
 
-    /// When the next step of its plan is due.
+    fn schedule(
+        &mut self,
+        release: u64,
+        at: u64,
+        shares: &Shares,
+        rule: &Rule,
+        hours: Option<Hours>,
+        now: u64,
+    ) -> Result<(), String> {
+        if at <= now {
+            return Err("That time has passed already. Leave out `--at` to begin now".into());
+        }
+        if at > now.saturating_add(MAX_WAIT) {
+            return Err("`--at` can be at most 90 days ahead".into());
+        }
+        self.waiting = Some(Waiting {
+            release,
+            at,
+            shares: shares.clone(),
+            rule: rule.clone(),
+            hours,
+        });
+        Ok(())
+    }
+
+    /// When the next step of its plan is due (shifted into `hours` when set).
     pub fn due(&self) -> Option<u64> {
         let going = self.going.as_ref()?;
-        Some(going.since.saturating_add(going.then.first()?.wait))
+        let base = going.since.saturating_add(going.then.first()?.wait);
+        Some(match going.hours {
+            Some(hours) => hours.next_at_or_after(base),
+            None => base,
+        })
+    }
+
+    /// Whether a plan step may run at `now`: both its wait has passed and `now` is inside `hours`.
+    pub fn step_ready(&self, now: u64) -> bool {
+        let Some(due) = self.due() else {
+            return false;
+        };
+        let Some(going) = &self.going else {
+            return false;
+        };
+        due <= now && going.hours.is_none_or(|h| h.allows(now))
+    }
+
+    /// Whether a waiting release/plan is due to begin at `now`.
+    pub fn begin_ready(&self, now: u64) -> bool {
+        self.waiting.as_ref().is_some_and(|w| w.at <= now)
+    }
+
+    /// How many whole days phones outside a rule have been behind, once `limit` is reached.
+    pub fn behind_days(&self, now: u64, limit: Option<u64>) -> Option<u64> {
+        let limit = limit?;
+        self.going.as_ref()?;
+        let since = self.behind_since?;
+        let elapsed = now.saturating_sub(since);
+        (elapsed >= limit).then_some(elapsed / 86_400)
     }
 }
 
@@ -388,15 +635,19 @@ pub struct State {
     /// Where new releases go, and how.
     pub new_to: String,
     pub new_shares: Shares,
+    pub new_rule: Rule,
+    pub new_hours: Option<Hours>,
+    /// When to warn about phones outside a rule (`None` is off).
+    pub remind: Option<u64>,
     /// The bytes of all modules.
     pub room: u64,
 }
 
-/// A file that phones ask for: which signed list is in it, and for how many of them it is. Without a share it's for all.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// A file that phones ask for: which signed list is in it, and if `.next`, its share and rule.
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Shown {
     pub signed: Name,
-    pub share: Option<u8>,
+    pub next: Option<(u8, Rule)>,
 }
 
 impl State {
@@ -410,6 +661,9 @@ impl State {
             channels: BTreeMap::from([(MAIN.into(), Channel::default())]),
             new_to: MAIN.into(),
             new_shares: Shares::all(),
+            new_rule: Rule::all(),
+            new_hours: None,
+            remind: Some(DEFAULT_REMIND),
             room: 0,
         }
     }
@@ -459,6 +713,9 @@ impl State {
                 channel: name,
                 release,
                 shares,
+                rule,
+                hours,
+                at,
             } => {
                 let there = self.slips.contains_key(release);
                 let channel = self.channel(name)?;
@@ -471,11 +728,17 @@ impl State {
                         channel.at()
                     ));
                 }
-                channel.give(*release, shares, now);
+                match at {
+                    Some(at) => channel.schedule(*release, *at, shares, rule, *hours, now)?,
+                    None => channel.give(*release, shares, rule, *hours, now),
+                }
             }
             Change::Share {
                 channel: name,
                 shares,
+                rule,
+                hours,
+                at,
             } => {
                 let channel = self.channel(name)?;
                 let Some(going) = &channel.going else {
@@ -484,21 +747,74 @@ impl State {
                         channel.at()
                     ));
                 };
-                channel.give(going.release, shares, now);
+                let release = going.release;
+                match at {
+                    Some(at) => channel.schedule(release, *at, shares, rule, *hours, now)?,
+                    None => channel.give(release, shares, rule, *hours, now),
+                }
             }
             Change::Stop(name) => {
                 let channel = self.channel(name)?;
+                if channel.going.is_none()
+                    && let Some(waiting) = &channel.waiting
+                {
+                    if channel.at() > 0 {
+                        return Err(format!(
+                            "Release {} is waiting to begin on {} and hasn't gone to any phone yet.\n  Fix: first take it back (`--cancel`), and if you want to stop release {} too, run `--stop` after that",
+                            waiting.release,
+                            when(waiting.at),
+                            channel.at()
+                        ));
+                    }
+                    return Err(format!(
+                        "Release {} is waiting to begin on {} and hasn't gone to any phone yet. Use `--cancel` to take it back",
+                        waiting.release,
+                        when(waiting.at)
+                    ));
+                }
                 let stopped = match channel.going.take() {
                     Some(going) => Some(going.release),
                     None => channel.had.pop(),
                 };
                 let stopped = stopped.ok_or_else(|| format!("`{name}` has no release to stop"))?;
+                // A stop has to hold: clear any scheduled change/plan for the stopped (or older) release.
+                if channel
+                    .waiting
+                    .as_ref()
+                    .is_some_and(|w| w.release <= stopped)
+                {
+                    channel.waiting = None;
+                }
+                channel.behind_since = None;
                 channel.stopped.push(stopped);
+            }
+            Change::Cancel(name) => {
+                let channel = self.channel(name)?;
+                if channel.waiting.take().is_none() {
+                    return Err(format!(
+                        "`{name}` has no waiting release or plan to take back"
+                    ));
+                }
+            }
+            Change::Begin(name) => {
+                let channel = self.channel(name)?;
+                let Some(waiting) = channel.waiting.take() else {
+                    return Err(format!("`{name}` has nothing waiting to begin"));
+                };
+                channel.give(
+                    waiting.release,
+                    &waiting.shares,
+                    &waiting.rule,
+                    waiting.hours,
+                    now,
+                );
             }
             Change::Step(name) => {
                 let channel = self.channel(name)?;
-                let going = channel.going.clone();
-                let (release, mut then) = going.map(|it| (it.release, it.then)).unwrap_or_default();
+                let Some(going) = channel.going.clone() else {
+                    return Err(format!("`{name}` has no plan"));
+                };
+                let mut then = going.then;
                 if then.is_empty() {
                     return Err(format!("`{name}` has no plan"));
                 }
@@ -506,12 +822,27 @@ impl State {
                     now: then.remove(0).share,
                     then,
                 };
-                channel.give(release, &next, now);
+                channel.give(going.release, &next, &going.rule, going.hours, now);
             }
-            Change::New { channel, shares } => {
+            Change::New {
+                channel,
+                shares,
+                rule,
+                hours,
+            } => {
                 self.channel(channel)?;
                 self.new_to.clone_from(channel);
                 self.new_shares.clone_from(shares);
+                self.new_rule.clone_from(rule);
+                self.new_hours = *hours;
+            }
+            Change::Remind(limit) => {
+                if let Some(secs) = limit
+                    && !(86_400..=MAX_REMIND).contains(secs)
+                {
+                    return Err("The reminder time has to be from 1d to 365d, or off".into());
+                }
+                self.remind = *limit;
             }
         }
         Ok(())
@@ -526,9 +857,28 @@ impl State {
         if slip.after != newest || self.slips.contains_key(&number) {
             return Err(format!("Release {number} doesn't follow the one before"));
         }
+        if slip.back_to.is_some() && it.rollout.is_some() {
+            return Err("Going back is a repair and always goes to all phones at once".into());
+        }
         for name in self.lands_in(&slip) {
-            let shares = self.shares_of(&slip);
-            self.channel(&name)?.give(number, &shares, now);
+            let rollout = self.rollout_of(&slip, it.rollout.as_ref());
+            let channel = self.channel(&name)?;
+            if slip.back_to.is_some() {
+                channel.waiting = None;
+            }
+            match rollout.at {
+                Some(at) => {
+                    channel.schedule(
+                        number,
+                        at,
+                        &rollout.shares,
+                        &rollout.rule,
+                        rollout.hours,
+                        now,
+                    )?;
+                }
+                None => channel.give(number, &rollout.shares, &rollout.rule, rollout.hours, now),
+            }
         }
         self.slips.insert(number, (sha256(&it.signed), slip));
         self.air.insert(number, it.air.clone());
@@ -553,11 +903,22 @@ impl State {
         all.map(|(name, _)| name.clone()).collect()
     }
 
-    /// Going back is a repair, so it doesn't wait for a plan.
-    pub fn shares_of(&self, slip: &Slip) -> Shares {
-        match slip.back_to {
-            Some(_) => Shares::all(),
-            None => self.new_shares.clone(),
+    /// Going back is a repair, so it doesn't wait for a plan, a rule, hours or a moment.
+    pub fn rollout_of(&self, slip: &Slip, custom: Option<&Rollout>) -> Rollout {
+        match (slip.back_to, custom) {
+            (Some(_), _) => Rollout {
+                shares: Shares::all(),
+                rule: Rule::all(),
+                hours: None,
+                at: None,
+            },
+            (None, Some(it)) => it.clone(),
+            (None, None) => Rollout {
+                shares: self.new_shares.clone(),
+                rule: self.new_rule.clone(),
+                hours: self.new_hours,
+                at: None,
+            },
         }
     }
 
@@ -570,17 +931,14 @@ impl State {
                 for (path, signed) in self.lists_up_to(going.release) {
                     if lists.get(&path) != Some(&signed) {
                         let path = path.strip_suffix(".list").expect("list_path ends so");
-                        let share = Some(going.share);
+                        let next = Some((going.share, going.rule.clone()));
                         let path = format!("{}/{name}/{path}.next", self.app);
-                        all.insert(path, Shown { signed, share });
+                        all.insert(path, Shown { signed, next });
                     }
                 }
             }
             for (path, signed) in lists {
-                let shown = Shown {
-                    signed,
-                    share: None,
-                };
+                let shown = Shown { signed, next: None };
                 all.insert(format!("{}/{name}/{path}", self.app), shown);
             }
         }

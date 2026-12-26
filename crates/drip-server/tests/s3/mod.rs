@@ -180,12 +180,13 @@ fn list(files: &BTreeMap<String, Vec<u8>>, bucket: &str, query: &str) -> Vec<u8>
             .map(|it| it.1.replace("%2F", "/").replace("%2B", "+"))
     };
     let prefix = value("prefix").unwrap();
+    let delimiter = value("delimiter");
     let names: BTreeSet<String> = files
         .keys()
         .filter_map(|it| it.strip_prefix(&format!("{bucket}/{prefix}")))
-        .map(|it| match it.split_once('/') {
-            Some((folder, _)) => format!("{folder}/"),
-            None => it.into(),
+        .map(|it| match (delimiter.as_deref(), it.split_once('/')) {
+            (Some("/"), Some((folder, _))) => format!("{folder}/"),
+            _ => it.into(),
         })
         .collect();
     let after = value("continuation-token").map(|it| it[1..].to_string());

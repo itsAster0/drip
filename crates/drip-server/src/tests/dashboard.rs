@@ -29,7 +29,12 @@ impl Got {
         let start = format!("name=\"{name}\" value=\"");
         let at = self.body.find(&start).expect(name) + start.len();
         let value = self.body[at..].split('"').next().unwrap();
-        value.replace("&lt;", "<").replace("&amp;", "&")
+        value
+            .replace("&#39;", "'")
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
     }
 
     #[track_caller]
@@ -870,6 +875,321 @@ fn without_the_bucket_it_says_so() {
     *fake.plan.lock().unwrap() = Box::new(|_, _| Act::Good);
     assert_eq!(owner.yes(&ask).status, 200);
     assert_eq!(real.book().count(), count + 1);
+}
+
+#[test]
+fn rules_moments_hours_cancel_and_remind_in_dashboard() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let real = real("dash-which", |_| {});
+    real.add();
+    (1..=2).for_each(|it| real.release(it));
+    let owner = Person {
+        real: &real,
+        cookie: real.inside(),
+    };
+
+    // Create channel `beta` and route new releases there with a rule and step hours (with offset).
+    owner.does(
+        &[("what", "channel"), ("channel", "beta")],
+        &["new channel"],
+    );
+    owner.does(
+        &[
+            ("what", "new"),
+            ("channel", "beta"),
+            ("share", "10, 50 after 6h, 100 after 1d"),
+            ("rule", "android 12.., language hi en"),
+            ("steps", "mon-fri 9-17 +05:30"),
+        ],
+        &[
+            "10% of the phones of <code>beta</code> with Android 12 or later, language en or hi, 50% after 6h, 100% after 1d (steps mon-fri 9-17 +05:30)",
+        ],
+    );
+    // The page holds the rule and step hours (including offset) in the "New releases" form!
+    let page = owner.page();
+    page.has("value=\"android 12.., language en hi\"");
+    page.has("value=\"mon-fri 9-17 +05:30\"");
+    page.has("(steps mon-fri 9-17 +05:30)");
+
+    // Changing only the share (omitting rule/steps) keeps the rule and step hours intact.
+    owner.does(
+        &[("what", "new"), ("channel", "beta"), ("share", "20")],
+        &[
+            "20% of the phones of <code>beta</code> with Android 12 or later, language en or hi (steps mon-fri 9-17 +05:30)",
+        ],
+    );
+    let st = real.state();
+    assert_eq!(st.new_rule.to_string(), "android 12.., language en hi");
+    assert_eq!(st.new_hours.unwrap().to_string(), "mon-fri 9-17 +05:30");
+
+    // Clearing the rule and step hours explicitly names both on "Do it?".
+    owner.does(
+        &[
+            ("what", "new"),
+            ("channel", "beta"),
+            ("share", "100"),
+            ("rule", ""),
+            ("steps", ""),
+        ],
+        &[
+            "This removes the rule (<code>android 12.., language en hi</code>) from new releases",
+            "This removes the step hours (<code>mon-fri 9-17 +05:30</code>) from new releases",
+        ],
+    );
+    assert!(real.state().new_rule.is_empty());
+    assert_eq!(real.state().new_hours, None);
+
+    // Releases 3 and 4 land on `beta` (100% all), while `main` stays on release 2.
+    real.release(3);
+    real.release(4);
+
+    // Give release 3 to `main` with a rule, plan and step hours.
+    owner.does(
+        &[
+            ("what", "give"),
+            ("channel", "main"),
+            ("release", "3"),
+            ("share", "10, 50 after 6h, 100 after 1d"),
+            ("rule", "android 12.., maker 'acme corp'"),
+            ("steps", "mon-fri 9-17"),
+        ],
+        &[
+            "Android 12 or later, maker acme corp",
+            "(steps mon-fri 9-17 UTC)",
+        ],
+    );
+    let page = owner.page();
+    page.has(
+        "Now for 10% of the phones of <code>main</code> with Android 12 or later, maker acme corp",
+    );
+    page.has("Change the share, rule or hours");
+    page.has("value=\"android 12.., maker &#39;acme corp&#39;\"");
+    page.has("value=\"mon-fri 9-17 UTC\"");
+
+    // "Go on to 50% now" preserves both the rule and step hours.
+    owner.does(
+        &[("what", "next"), ("channel", "main")],
+        &["50% of phones with Android 12 or later, maker acme corp"],
+    );
+    let going = real.state().channels["main"].going.clone().unwrap();
+    assert_eq!(going.share, 50);
+    assert_eq!(going.rule.to_string(), "android 12.., maker 'acme corp'");
+    assert_eq!(going.hours.unwrap().to_string(), "mon-fri 9-17 UTC");
+
+    // Replacing `.next` (release 3) with release 4 (another rule) warns on "Do it?" about phones staying on release 2!
+    let ask_replace = owner.asks(
+        &owner.page(),
+        &[
+            ("what", "give"),
+            ("channel", "main"),
+            ("release", "4"),
+            ("share", "100"),
+            ("rule", "cpu arm64"),
+        ],
+    );
+    assert_eq!(ask_replace.status, 200, "{}", ask_replace.body);
+    ask_replace.has("Phones with Android 12 or later, maker acme corp that haven&#39;t looked yet won&#39;t get release 3, version 1.2 any more and stay on release 2, version 1.1");
+
+    // Schedule release 4 for 2 days from now on `main` (while release 3 stays live in `.next`).
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let future_at = when(now_secs + 2 * 86_400);
+    owner.does(
+        &[
+            ("what", "give"),
+            ("channel", "main"),
+            ("release", "4"),
+            ("share", "100"),
+            ("rule", "cpu arm64"),
+            ("at", &future_at),
+        ],
+        &[
+            "Nothing changes now.",
+            "waiting: release 4, version 1.3 begins on",
+        ],
+    );
+    let page = owner.page();
+    page.has("Release 4 begins in");
+    page.has("Take back release 4");
+    page.has("Waiting for <code>main</code> on");
+
+    // Asking to stop release 3 warns that waiting release 4 still begins and names `--cancel`!
+    let ask_stop = owner.asks(&page, &[("what", "stop"), ("channel", "main")]);
+    assert_eq!(ask_stop.status, 200, "{}", ask_stop.body);
+    ask_stop.has("Release 4 still begins on");
+    ask_stop.has("Use <code>--cancel</code> to take it back");
+
+    // Take back release 4 with the "Take back" (`cancel`) button.
+    owner.does(
+        &[("what", "cancel"), ("channel", "main")],
+        &[
+            "Release 4 hadn&#39;t begun yet, so no phone has it",
+            "No phone gets anything else because of this",
+        ],
+    );
+    assert!(real.state().channels["main"].waiting.is_none());
+
+    // "Give it to all phones" clears rule and step hours and promotes release 3 to `.list`.
+    owner.does(
+        &[
+            ("what", "share"),
+            ("channel", "main"),
+            ("share", "100"),
+            ("rule", ""),
+            ("steps", ""),
+        ],
+        &[
+            "This removes the rule (<code>android 12.., maker &#39;acme corp&#39;</code>)",
+            "This removes the step hours (<code>mon-fri 9-17 UTC</code>)",
+            "all 100 get release 3",
+        ],
+    );
+    assert_eq!(real.state().channels["main"].at(), 3);
+    assert!(real.state().channels["main"].going.is_none());
+
+    // Remind setting: change to 14d, then off.
+    owner.does(
+        &[("what", "remind"), ("remind", "14d")],
+        &[
+            "Now phones outside a rule warn after 30d",
+            "After this they warn after 14d",
+            "No phone gets anything else",
+        ],
+    );
+    assert_eq!(real.state().remind, Some(14 * 86_400));
+    owner.page().has("Phones outside a rule warn after 14d");
+    owner.does(
+        &[("what", "remind"), ("remind", "off")],
+        &["After this they warn never"],
+    );
+    assert_eq!(real.state().remind, None);
+    owner.page().has("Phones outside a rule warn never");
+
+    // Validation & XSS escaping: invalid rule, `<script>` in rule, bad steps/at/remind -> 422, no unescaped `<script>`.
+    let (page, before) = (owner.page(), real.book().count());
+    let past_at = when(now_secs - 3600);
+    for (fields, why) in [
+        (
+            &[
+                ("what", "give"),
+                ("channel", "main"),
+                ("release", "4"),
+                ("share", "100"),
+                ("rule", "<script>alert(1)</script>"),
+            ][..],
+            "&lt;script&gt;",
+        ),
+        (
+            &[
+                ("what", "give"),
+                ("channel", "main"),
+                ("release", "4"),
+                ("share", "100"),
+                ("steps", "not-hours"),
+            ],
+            "isn&#39;t a step window",
+        ),
+        (
+            &[
+                ("what", "give"),
+                ("channel", "main"),
+                ("release", "4"),
+                ("share", "100"),
+                ("at", &past_at),
+            ],
+            "passed already",
+        ),
+        (
+            &[("what", "remind"), ("remind", "5m")],
+            "<code>1d</code> to <code>365d</code>",
+        ),
+        (&[("what", "cancel"), ("channel", "main")], "no waiting"),
+    ] {
+        let got = owner.asks(&page, fields);
+        assert_eq!(got.status, 422, "{}", got.body);
+        got.has(why);
+        got.lacks("<script>");
+    }
+    // `begin` cannot be triggered directly via `/do`.
+    let (token, seen) = (page.field("token"), page.field("seen"));
+    let bad_begin = owner.post(
+        "/do",
+        &[("token", &token), ("seen", &seen), ("change", "begin main")],
+    );
+    assert_eq!(bad_begin.status, 422);
+    assert_eq!(real.book().count(), before);
+}
+
+#[test]
+fn behind_warning_shows_in_dashboard_after_limit() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let past = now_secs - 35 * 86_400;
+    let temp = Temp::new("dash-behind");
+    let home = temp.0.join("home");
+    new(&home).unwrap();
+    let logins = Logins::new(&home);
+    let login = logins.add("owner").unwrap();
+    let store_path = home.join("store");
+    let dev = quick_dev("Ann");
+    {
+        let k = Keeper {
+            store: Box::new(Folder::new(&store_path).unwrap()),
+            now: Box::new(move || past),
+            seen: Mutex::default(),
+            verify: quick(),
+            tell: Box::new(|_| {}),
+        };
+        k.add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
+            .unwrap();
+        let p1 = dev.release(&state(&k), 1, 1);
+        dev.send(&k, &p1).unwrap();
+        let p2 = dev.release(&state(&k), 2, 2);
+        for (part, bytes) in &p2.parts {
+            k.put(APP, *part, bytes).unwrap();
+        }
+        k.take_with(
+            APP,
+            &p2.signed,
+            Some(Rollout {
+                shares: Shares::all(),
+                rule: Rule::parse("android 12..").unwrap(),
+                hours: None,
+                at: None,
+            }),
+        )
+        .unwrap();
+    }
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = SocketAddr::from(([127, 0, 0, 1], 0));
+    settings.log = Log::Off;
+    let running = start(open(&settings).unwrap(), logins, settings).unwrap();
+    let logged = web(
+        running.address,
+        "POST /dashboard/login",
+        OWN,
+        &form(&[("to", ""), ("login", &login)]),
+    );
+    assert_eq!(logged.status, 303);
+    let cookie = logged.cookie();
+    let expected = "Warning: phones of <code>main</code> outside of the rule have had nothing new for 35 days (still on release 1, version 1.0)";
+    let overview = web(running.address, "GET /dashboard", &cookie, "");
+    assert_eq!(overview.status, 200);
+    overview.has(expected);
+    let app_page = web(
+        running.address,
+        &format!("GET /dashboard/{APP}"),
+        &cookie,
+        "",
+    );
+    assert_eq!(app_page.status, 200);
+    app_page.has(expected);
+    running.stop();
 }
 
 #[test]

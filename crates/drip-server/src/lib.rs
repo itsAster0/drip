@@ -16,6 +16,7 @@ extern crate self as drip_server;
 mod s3;
 #[cfg(test)]
 mod tests;
+pub mod time;
 pub mod words;
 
 use std::collections::BTreeSet;
@@ -35,10 +36,11 @@ pub use bucket::Bucket;
 pub use keeper::{Check, Keeper, OPEN, PLAN, Part, Trouble};
 pub use settings::{Log, Logins, Settings, new, random};
 pub use state::{
-    Book, Change, Channel, Entry, Going, Landed, MAIN, Shares, State, Step, hex, is_app,
-    is_channel, shown_span, span, unhex,
+    Book, Change, Channel, DEFAULT_REMIND, Entry, Going, Landed, MAIN, MAX_REMIND, Rollout, Shares,
+    State, Step, Waiting, hex, is_app, is_channel, read_remind, shown_span, span, unhex,
 };
 pub use store::{Folder, Store, try_out};
+pub use time::{Hours, LocalZone, format_offset, parse_moment};
 
 /// How long somebody with the key may do what a [permission] says.
 pub const PERMITTED: u64 = 5 * 60;
@@ -345,6 +347,16 @@ impl Server {
                 let done = self.keeper.take(app, &signed)?;
                 self.changed(before, done)
             }
+            (["api", app, "releases", "with"], "POST") => {
+                // Overriding the channel's defaults needs a login as well as the signed slip.
+                let _by = self.login(head)?;
+                let raw = body(connection, MAX_SLIP + 2048)?;
+                let (rollout, signed) = read_release_with(&raw).ok_or(400)?;
+                let _inside = self.checks.enter().ok_or(503)?;
+                let before = self.keeper.book(app)?.count();
+                let done = self.keeper.take_with(app, signed, Some(rollout))?;
+                self.changed(before, done)
+            }
             (["api", app, "changes"], "POST") => {
                 let by = self.login(head)?;
                 let asked = body(connection, MAX_QUESTION)?;
@@ -485,6 +497,22 @@ pub fn read_parts(bytes: &[u8]) -> Option<BTreeSet<Part>> {
         }
     };
     str::from_utf8(bytes).ok()?.lines().map(line).collect()
+}
+
+/// Encodes a release with a rollout override: one rollout line, `\n`, then the raw signed slip bytes.
+pub fn encode_release_with(rollout: &Rollout, signed: &[u8]) -> Vec<u8> {
+    let head = format!("{}\n", rollout.encode());
+    let mut out = Vec::with_capacity(head.len() + signed.len());
+    out.extend_from_slice(head.as_bytes());
+    out.extend_from_slice(signed);
+    out
+}
+
+fn read_release_with(bytes: &[u8]) -> Option<(Rollout, &[u8])> {
+    let nl = bytes.iter().position(|it| *it == b'\n')?;
+    let head = str::from_utf8(&bytes[..nl]).ok()?;
+    let rollout = Rollout::decode(head)?;
+    Some((rollout, &bytes[nl + 1..]))
 }
 
 /// A change that somebody with a login asks for, with the number of the last change that they have seen.

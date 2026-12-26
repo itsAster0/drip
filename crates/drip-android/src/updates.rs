@@ -4,7 +4,7 @@
 use crate::engine::lock;
 use crate::values::{Say, Wants};
 use drip_engine::release::{
-    Channels, Download, Error, List, Next, Release, Releases, Verify, sha256,
+    Channels, Download, Error, Facts, List, Next, Release, Releases, Verify, sha256,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
@@ -56,6 +56,7 @@ pub struct Running {
     number: u64,
     made_for: String,
     is_new: bool,
+    undone: Vec<u64>,
     step: Step,
     /// When the user opened the app. `None` while it only works for a job.
     opened: Option<Duration>,
@@ -133,6 +134,7 @@ impl Running {
             (number, made_for, modules) = (list.number, list.made_for, files);
         }
         let is_new = releases.is_new();
+        let undone = releases.undone();
         *held = Some(Updates {
             releases,
             look: None,
@@ -143,6 +145,7 @@ impl Running {
             number,
             made_for,
             is_new,
+            undone,
             step: Step::Nothing,
             opened: screen.then_some(Duration::ZERO),
             well: false,
@@ -166,6 +169,7 @@ impl Running {
             number: self.number,
             made_for: &self.made_for,
             is_new: self.is_new,
+            undone: &self.undone,
         });
     }
 
@@ -232,6 +236,7 @@ impl Running {
             done = releases.shown();
             if done.is_ok() {
                 gone = Some(releases.gone());
+                self.undone = releases.undone();
                 self.step = Step::Good;
             }
         }
@@ -295,21 +300,54 @@ impl Running {
     }
 }
 
-/// What `Channels.kt` gives: the channel of the app build, the one that the user joined and the phone's number, each in a line and maybe empty.
-/// No bytes are an app without channels.
+/// The processor kind that this library was compiled for.
+fn current_cpu() -> &'static str {
+    #[cfg(target_arch = "aarch64")]
+    {
+        "arm64"
+    }
+    #[cfg(target_arch = "arm")]
+    {
+        "arm32"
+    }
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    {
+        "x86"
+    }
+    #[cfg(not(any(
+        target_arch = "aarch64",
+        target_arch = "arm",
+        target_arch = "x86_64",
+        target_arch = "x86"
+    )))]
+    {
+        ""
+    }
+}
+
+/// What `Channels.kt` gives: own channel, joined channel, chance number, and the phone's five local facts
+/// (android major version, app language, cpu, maker, model), each on a line. No bytes are an app without channels.
 pub fn channels(bytes: &[u8]) -> Result<Option<Channels>, String> {
     if bytes.is_empty() {
         return Ok(None);
     }
     let text = str::from_utf8(bytes).map_err(|_| "channels that aren't text")?;
     let lines: Vec<&str> = text.split('\n').collect();
-    let [own, joined, chance] = lines[..] else {
-        return Err("channels without three lines".into());
+    let [own, joined, chance, android, language, cpu, maker, model] = lines[..] else {
+        return Err("channels without eight lines".into());
     };
+    let cpu = if cpu.is_empty() { current_cpu() } else { cpu };
     Ok(Some(Channels {
         own: own.into(),
         joined: Some(joined.into()).filter(|it: &String| !it.is_empty()),
         chance: chance.into(),
+        facts: Facts {
+            android: android.parse().unwrap_or(0),
+            language: language.into(),
+            cpu: cpu.into(),
+            maker: maker.into(),
+            model: model.into(),
+        },
     }))
 }
 
@@ -629,15 +667,26 @@ mod tests {
     }
 
     #[test]
-    fn channels_come_as_three_lines() {
+    fn channels_come_as_eight_lines() {
         assert_eq!(channels(b""), Ok(None));
         let read = |text: &str| channels(text.as_bytes()).map(Option::unwrap);
-        let all = read("main\nbeta\n0f3c").unwrap();
+        let all = read("main\nbeta\n0f3c\n14\nhi\narm64\nAcme\nPixel 8").unwrap();
         assert_eq!(all.joined.as_deref(), Some("beta"));
         assert_eq!((&*all.own, &*all.chance), ("main", &b"0f3c"[..]));
-        let bare = read("main\n\n").unwrap();
+        assert_eq!(all.facts.android, 14);
+        assert_eq!(all.facts.language, "hi");
+        assert_eq!(all.facts.cpu, "arm64");
+        assert_eq!(all.facts.maker, "Acme");
+        assert_eq!(all.facts.model, "Pixel 8");
+        let bare = read("main\n\n\n\n\n\n\n").unwrap();
         assert_eq!((bare.joined, bare.chance), (None, vec![]));
-        for bad in ["main", "main\nbeta", "a\nb\nc\nd"] {
+        assert_eq!(bare.facts.cpu, current_cpu());
+        for bad in [
+            "main",
+            "main\nbeta",
+            "main\nbeta\n0f3c",
+            "a\nb\nc\nd\ne\nf\ng\nh\ni",
+        ] {
             assert!(read(bad).is_err(), "{bad}");
         }
 
@@ -754,6 +803,7 @@ mod tests {
             name: sha256(&refused.1),
             size: 7,
         };
+        let mut seen_undone = Vec::new();
         for (bad, why) in [
             (release(2, bug), "no screen after a bug"),
             (release(3, ends), ""),
@@ -772,7 +822,10 @@ mod tests {
                 assert!(ended.contains(why), "{number}: {ended}");
                 assert_eq!(test.releases, [(number, true)]);
             }
-            place.shows(&app, "one 0");
+            seen_undone.push(number);
+            let (ended, test) = place.runs(&app, true, |_, screens| sees(screens, "one 0"));
+            assert_eq!(ended, Ok(()));
+            assert_eq!(test.undone.first(), Some(&seen_undone));
             let again = place.brings(&bad).unwrap_err();
             assert!(again.contains("didn't work"), "{again}");
         }

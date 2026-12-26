@@ -985,6 +985,38 @@ impl<'t> Lower<'t> {
         self.body(&body.block);
     }
 
+    /// Only for `drip sim`: lowers leading pure `let`s and `answer(..)` calls so a restarted VM keeps the test's effect answers.
+    pub(super) fn sim_setup_body(&mut self, _decl: Id, body: &'t Body) {
+        self.gives(&Type::Nil);
+        for stmt in &body.block.statements {
+            match &stmt.kind {
+                StmtKind::Let {
+                    local,
+                    value,
+                    handler: None,
+                } if is_pure_setup(value) => {
+                    let ty = self.ty(&value.ty);
+                    let slots = self.expr_as(value, &ty);
+                    self.bind(*local, slots);
+                }
+                StmtKind::Expr {
+                    value,
+                    handler: None,
+                } => match &value.kind {
+                    ExprKind::Call(call) if matches!(call.to, Target::Answer) => {
+                        self.answer_with(call, value.span);
+                    }
+                    ExprKind::Call(call) if matches!(call.to, Target::Decl(id) if self.is_language(id, "earlier")) =>
+                        {}
+                    _ => break,
+                },
+                _ => break,
+            }
+        }
+        self.ask(crate::GAVE.into(), vec![], &Type::Nil);
+        self.give(vec![]);
+    }
+
     fn zeros_of_test(&mut self) -> Slot {
         let ty = self.f.func.results[0];
         self.fresh(What::Do(Op::Nil), ty, vec![])
@@ -1048,4 +1080,16 @@ impl<'t> Lower<'t> {
 
 pub(super) fn is_nil(value: &Expr) -> bool {
     matches!(value.kind, ExprKind::Nil)
+}
+
+fn is_pure_setup(value: &Expr) -> bool {
+    let mut pure = true;
+    each_expr(Part::Expr(value), &mut |expr| {
+        if let ExprKind::Call(call) = &expr.kind
+            && (call.does.pauses || call.does.changes)
+        {
+            pure = false;
+        }
+    });
+    pure
 }

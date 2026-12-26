@@ -379,12 +379,24 @@ The language has two effects that no script calls. An app says who answers them,
 - **After a bug that leaves no screen the engine ends**, and with it an answer in Drip that waits. So it should put the report in a `saved` first,
   and send it at the next start. A native answer goes on in threads of its own.
 - **A native answer to one of the two is made before the first event**, and not when it's first needed. So it can send what the last start
-  left behind, although no script runs.
+  left behind, although no script runs. Any other plugin can ask for the same in `plugin.drip` with `early: true` inside `android { }`, and still
+  stays out of apps that don't `use` it.
 - Without an answer `log` and `span` go to Android's log with the tag `drip`, and bugs only to `Phone.trouble`.
 - More than 1,000 lines of `log` and `span` in one go are left out, and `trouble` says how many.
 - An exception in a plugin and an engine that fails are no bugs of a script. They go to `Phone.trouble` and `Phone.failed`, because the answer might be
   what failed.
 - `drip run` and `drip test` don't call the answers. A test calls the function that the answer uses.
+
+### Observing an app
+
+Any plugin in Kotlin can watch how an app starts, runs and ends through `App.observe(AppObserver)` and read `app.info` (`AppInfo`: `id`, `release`,
+`build`, `channel`, `server`, `undone` and `hasScreen`):
+
+- `onStart`, `onShown`, `onWell`, `onBug` (once per distinct bug per start; `bug` holds only the bug kind and source location numbers, never any script
+  or `private` value) and `onFailed` (stable kind only: `Engine`, `OutOfMemory`, `StackOverflow`, `UnsatisfiedLink`, `Security`, `Error` or `Runtime`,
+  never an obfuscated class name or message) run **off the engine and main threads** in serial order on the plugin thread pool, guarded against exceptions.
+- `onSync` runs on the background thread of `Server` right after an update look finishes.
+- When no plugin registers an observer, nothing is allocated or dispatched.
 
 ## An engine without a screen
 

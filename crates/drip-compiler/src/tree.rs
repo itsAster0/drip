@@ -74,6 +74,7 @@ pub enum ItemKind {
     Behavior(Behavior),
     On(On),
     Test(Test),
+    Always(Test),
     Word(Word),
     /// Only from `read_fragment`.
     Statement(Stmt),

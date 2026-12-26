@@ -383,7 +383,7 @@ impl Reader<'_> {
         });
         match self.text(self.at) {
             "fn" => true,
-            "test" => next == Kind::Quote,
+            "test" | "always" => next == Kind::Quote,
             "pub" => matches!(next, Kind::Name | Kind::Fn | Kind::Let),
             "single" | "word" | "worker" => next == Kind::Fn,
             "value" => next == Kind::Name && self.text(self.at + 1) == "type",

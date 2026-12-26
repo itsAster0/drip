@@ -987,6 +987,8 @@ pub mod tests {
         pub swaps: usize,
         /// The number of each release that was told, and whether it was new.
         pub releases: Vec<(u64, bool)>,
+        /// The undone release numbers sent with each `Say::Release`.
+        pub undone: Vec<Vec<u64>>,
         pub firsts: usize,
         /// How often the engine went on without a screen.
         pub lefts: usize,
@@ -1022,7 +1024,15 @@ pub mod tests {
                 Say::Tell { effect, inputs } => self.told.push((effect.into(), inputs.to_vec())),
                 Say::Cancel { call } => self.cancelled.push(call),
                 Say::Trouble(why) => self.troubles.push(why.into()),
-                Say::Release { number, is_new, .. } => self.releases.push((number, is_new)),
+                Say::Release {
+                    number,
+                    is_new,
+                    undone,
+                    ..
+                } => {
+                    self.releases.push((number, is_new));
+                    self.undone.push(undone.to_vec());
+                }
                 Say::First => self.firsts += 1,
                 Say::Left => self.lefts += 1,
                 Say::Restart => self.restarts += 1,

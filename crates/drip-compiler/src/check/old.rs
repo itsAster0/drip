@@ -594,7 +594,7 @@ impl<'t> Follow<'_, '_, 't> {
                 vec![]
             }
             Target::Answer | Target::Calls => vec![],
-            Target::Back | Target::Happen(..) => {
+            Target::Back | Target::Happen(..) | Target::SimErrors(..) | Target::SimEvent(..) => {
                 let args: Vec<&Expr> = call.inputs.iter().flatten().collect();
                 self.values(&args);
                 vec![]
@@ -931,7 +931,7 @@ impl Checker<'_> {
                         self.follow(id, body, function.inputs.len(), &mut shared);
                     }
                 }
-                DeclKind::On(On { body, .. }) | DeclKind::Test(body) => {
+                DeclKind::On(On { body, .. }) | DeclKind::Test(body) | DeclKind::Always(body) => {
                     self.follow(id, body, 0, &mut shared);
                 }
                 DeclKind::Word(value) => {

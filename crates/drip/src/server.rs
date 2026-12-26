@@ -5,7 +5,10 @@ use crate::release::{Result, one};
 use drip_engine::release::{Key, Name, Verify, sha256};
 use drip_release::{Keys, permission, signed_by, verify};
 use drip_server::curl::{Aside, basics, curl, is_address};
-use drip_server::{Book, Change, Part, hex, new_app, read_parts, shown_ask, shown_parts, span};
+use drip_server::{
+    Book, Change, Part, Rollout, encode_release_with, hex, new_app, read_parts, shown_ask,
+    shown_parts, span,
+};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -315,13 +318,25 @@ impl Server {
     }
 
     /// Sends one release: first the parts that the server hasn't, then the slip, which is the one step that counts. Gives what is late.
-    pub fn send(&self, parts: &BTreeMap<Part, Vec<u8>>, signed: &[u8]) -> Result<String, No> {
+    pub fn send(
+        &self,
+        parts: &BTreeMap<Part, Vec<u8>>,
+        signed: &[u8],
+        rollout: Option<&Rollout>,
+    ) -> Result<String, No> {
         for part in self.lacks(&parts.keys().copied().collect())? {
             self.put(part, &parts[&part])?;
         }
-        let path = format!("api/{}/releases", self.app);
-        self.ask("POST", &path, None, Some(signed))
-            .map(|it| late(&it))
+        if let Some(rollout) = rollout {
+            let path = format!("api/{}/releases/with", self.app);
+            let body = encode_release_with(rollout, signed);
+            self.ask("POST", &path, Some(&self.as_owner()?), Some(&body))
+                .map(|it| late(&it))
+        } else {
+            let path = format!("api/{}/releases", self.app);
+            self.ask("POST", &path, None, Some(signed))
+                .map(|it| late(&it))
+        }
     }
 }
 

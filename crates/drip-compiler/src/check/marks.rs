@@ -224,7 +224,10 @@ impl<'a> Checker<'a> {
             let node = self.nodes[id];
             let declared = !self.decls[id].name.is_empty()
                 // The place of a test is all of it.
-                && !matches!(node, Node::Built(..) | Node::Turn(..) | Node::Test(..));
+                && !matches!(
+                    node,
+                    Node::Built(..) | Node::Turn(..) | Node::Test(..) | Node::Always(..)
+                );
             if let Some(&(effect, at)) = answers.get(&id) {
                 add(self.decls[id].span, Means::Part(effect, at));
             } else if declared {

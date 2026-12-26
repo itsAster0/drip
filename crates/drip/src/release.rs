@@ -53,6 +53,11 @@ pub struct Asked {
     pub yes: bool,
     /// Promote `W09` (missing optional environment name) to an error.
     pub deny_missing: bool,
+    /// Optional rollout overrides for `drip release --send`.
+    pub share: Option<String>,
+    pub rule: Option<String>,
+    pub steps: Option<String>,
+    pub at: Option<String>,
     /// Only for `drip rollback`: the name of a release.
     pub to: Option<String>,
 }
@@ -84,6 +89,42 @@ pub fn asked(args: &[String], back: bool) -> Option<Result<Asked>> {
             }
             "--error=W09" if !back => {
                 asked.deny_missing = true;
+                continue;
+            }
+            "--share" if asked.share.is_none() => {
+                if back {
+                    return Some(Err(one(
+                        "Going back is a repair and always goes to all phones at once".into(),
+                    )));
+                }
+                asked.share = Some(args.next()?.clone());
+                continue;
+            }
+            "--for" if asked.rule.is_none() => {
+                if back {
+                    return Some(Err(one(
+                        "Going back is a repair and always goes to all phones at once".into(),
+                    )));
+                }
+                asked.rule = Some(args.next()?.clone());
+                continue;
+            }
+            "--steps" if asked.steps.is_none() => {
+                if back {
+                    return Some(Err(one(
+                        "Going back is a repair and always goes to all phones at once".into(),
+                    )));
+                }
+                asked.steps = Some(args.next()?.clone());
+                continue;
+            }
+            "--at" if asked.at.is_none() => {
+                if back {
+                    return Some(Err(one(
+                        "Going back is a repair and always goes to all phones at once".into(),
+                    )));
+                }
+                asked.at = Some(args.next()?.clone());
                 continue;
             }
             "--to" if back => {
@@ -170,6 +211,15 @@ pub fn folder_of(file: &str) -> &Path {
 
 fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) -> Result<String> {
     let (tries, about) = (asked.tries, &asked.about);
+    let has_rollout = asked.share.is_some()
+        || asked.rule.is_some()
+        || asked.steps.is_some()
+        || asked.at.is_some();
+    if !asked.send && has_rollout {
+        return Err(one(
+            "`--share`, `--for`, `--at` and `--steps` only work with `--send`".into(),
+        ));
+    }
     let (apps, problems) = load(&[&file.to_string()]);
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Err(problems);
@@ -272,8 +322,29 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     });
     let air: Vec<&Release> = air.collect();
     let is_new = !air.is_empty() || plan.store.is_some();
+    let rollout = match send {
+        Some(online) if has_rollout => {
+            if air.is_empty() {
+                return Err(one(
+                    "`--share`, `--for`, `--at` and `--steps` only count for releases over the air"
+                        .into(),
+                ));
+            }
+            Some(online.resolve_rollout(
+                asked.share.as_deref(),
+                asked.rule.as_deref(),
+                asked.steps.as_deref(),
+                asked.at.as_deref(),
+                self::now(),
+            )?)
+        }
+        _ => None,
+    };
     if let Some(online) = send {
-        said += &online.will(is_new.then_some((plan.number, None, !air.is_empty())))?;
+        said += &online.will(
+            is_new.then_some((plan.number, None, !air.is_empty())),
+            rollout.as_ref(),
+        )?;
     }
     if tries {
         said += "This was only a try: nothing is signed or written\n";
@@ -364,7 +435,9 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         write(&builds.join(format!("{}.list", store.build)), &build_list)?;
     }
     match send {
-        Some(online) => said += &online.send(project, &kept, &now.list.key, second)?,
+        Some(online) => {
+            said += &online.send(project, &kept, &now.list.key, second, rollout.as_ref())?
+        }
         None if online.is_some() && is_new => {
             said += "It isn't on the server. `drip release .. --send` sends it\n";
         }

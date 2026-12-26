@@ -43,17 +43,20 @@ each begins with a design.
 | 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. [Its server](server.md) takes releases, has channels and shares, and [a dashboard](server.md#the-dashboard) |
 | 8 | `undo` for single changes: `+=` and `-=` note what they added, not only the old value | [It's there](live.md#what-a-note-holds). Two quick likes from 10, of which one fails, make 11 in any order of the answers |
 | 9 | Records that are values | [They're there](spec.md#records-that-are-values). A list doesn't hold them directly, because [reading would get slower](speed.md#lists-that-hold-values-directly) |
-| 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | What always has to be true in an app, as a test says it. Settings: how many runs, what may go wrong, the number that brings a run back |
+| 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | [It's there](sim.md) |
 | 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | [They're there](checks.md), without "what moved since the last time" |
 | 12 | The memory limit as a setting in `app.drip`, and a soft one before it | What an app can let go of by itself at the soft limit, before it warns, in the app and in the dashboard. A phone with little memory lowers both, unless the app turns that off. The hard one stays, or Android ends the whole app |
 | 13 | More for the `canvas`, together with 6 | Labels that follow the drawing, still grow with the user's letters and are found by a screen reader. Then gradients and dashes. Tried on a chart with an axis, a gauge and a timeline |
-| 14 | `bytes`, for pictures, files and protocols | A type that never changes, as `text` does. Reading and cutting it, working on single bits, hex and base64. Hashes and unpacking are effects of a plugin on Android's own code, and **nobody writes cryptography in Drip** |
+| 14 | `bytes`, for pictures, files and protocols | In the [backlog](#bytes) since 26 December 2026, until an app or a plugin needs it |
 | 15 | One place for the plugins that come with Drip | How an app names one without copying it, and how it takes a copy to change it. Three samples have the same `http_android` today |
 | 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
 | 17 | Values from the environment while building, with a type | What happens when one is missing: the build stops, or warns when the script says that it may be. It's no place for a secret, because whoever has the app can read it |
 | 18 | More limits as settings, built with 12: saved values, workers, how long a script may run, how many answers a source keeps | One form for all of them in `app.drip`, and a list of them with `drip settings`. **What belongs to a plugin is set at that plugin**, which declares its settings itself: the times and sizes of `http` and of pictures. What keeps users safe is never a setting |
+| 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, springs, and numbers that count. Tried on one app with all five, with frame times |
+| 20 | [A warning when a script holds up the screen](#a-script-that-holds-up-the-screen), while developing | How an app in development measures it, and a release has nothing of it. Small |
 
-The owner added 12 to 18 on 26 December 2026. The order from here on: 7 with 12 and 18, 17, the first app on the server, 6 with 13, 15, 14, 16.
+The owner added 12 to 20 on 26 December 2026. The order from here on: 7 with 12 and 18, 17, the first app on the server, 20, 6 with 13, 19, 15, 16.
+All of these come before the backlog.
 
 ### Compiled modules
 
@@ -96,6 +99,7 @@ them stays as it is, and nothing before them waits for them or gets another shap
 - **[Changing a list in place](#changing-a-list-in-place)** when it's in a state or a record.
 - **[A memory limit for each scope](#a-memory-limit-for-each-scope)**, and memory of its own for each. Tried and left out on 25 December 2026.
 - **[More proofs](#more-proofs).** The owner put them here on 26 December 2026.
+- **[`bytes`](#bytes)**, a type for pictures, files and protocols. The owner put it here on 26 December 2026.
 
 ### Changing a list in place
 
@@ -125,6 +129,14 @@ needs the bit, and a proof that nobody sees the change: no register, note, view,
 joined step. Until that is proved, the step stays switched off.
 
 **Taken up again when** an app really changes thousands of items in one event, and a `var` doesn't help it.
+
+### Bytes
+
+A type that never changes, as `text` does. Reading and cutting it, working on single bits, hex and base64. Hashes and unpacking are effects of a plugin on Android's own code, and **nobody writes cryptography in Drip**.
+
+It changes the language, the engine and the model together, so it's built alone. **What there is instead:** a plugin works on bytes in its native code.
+
+**Taken up again when** an app or a plugin has to read a binary format in Drip.
 
 ### A memory limit for each scope
 
@@ -297,6 +309,20 @@ saved source courses: [Course] = patient(() => fetch_courses()) fresh for 6h
 **What a backend can't do:** see a private value that the effect doesn't ask for, hold up a tap, or half of an event. The engine sees to that and not the plugin. A plugin for bugs has
 one more duty: its native half sends them even when no script runs any more.
 
+## A script that holds up the screen
+
+**The gap:** a long loop in an event runs on the engine's thread, so taps and new screens wait for it. Only the limit of 100,000,000 steps ends it, after about
+a second on a phone. Nobody tells the developer about shorter waits: `drip profile` measures each step, but only for who thinks of it, and on a computer.
+
+**What it could say:** `this tap held up the screen for 40 ms, at main.drip:12: use a worker fn`
+
+Ideas, not decided:
+- Measure each run of an event from its start to its next pause or its end, against the length of a frame. Name the event, and the line that took most of the
+  time if that costs little.
+- Only while developing. A release has nothing of it, unless a measurement shows that it costs nothing.
+- Name the ways out: a [`worker fn`](workers.md), a `wait(1ms)` now and then, or loading less at once.
+- **Never pause a long loop by itself:** another event could then see a change that is only half done.
+
 ## Motion
 
 The owner's proposal of 23 December 2026 for an open question of the [spec](spec.md#still-open), with changes. It's decided when the
@@ -315,7 +341,7 @@ always has a target, so no frame waits for the engine. Given up on purpose: any 
 | 2 | Several steps, and rows one after another | A badge that grows from 0 to 1.2, then back to 1 | Version 1, as a track |
 | 3 | What follows a finger or scrolling | A header fades while the list scrolls from 0 to 120 | Version 1, as a track. Sheets, pull to refresh and headers that shrink need it |
 | 4 | A function of your own | `fn wobble(t: num) -> num { sin(t * 12) * (1 - t) * 8 }` | Version 1, as a track |
-| 5 | A part that two screens share, found by its key | The picture in a row grows into the one on the next screen | Later. `go` and the [back gesture](screen.md#the-back-gesture) are there |
+| 5 | A part that two screens share, found by its key | The picture in a row grows into the one on the next screen | Number 19 of [these](#next). `go` and the [back gesture](screen.md#the-back-gesture) are there |
 | 6 | Shapes in a `canvas` that change | A ring that fills, a line that is drawn | Later, the length of a line first. It's a track too |
 | 7 | Views of plugins with their own motion | Lottie, Rive, shaders, video | Step 10, as any native view |
 

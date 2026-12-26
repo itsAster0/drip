@@ -72,7 +72,9 @@ impl Checker<'_> {
         let mut all = vec![];
         for decl in &self.decls {
             // In a test nobody waits.
-            if self.files[decl.file].from != From::App || matches!(decl.kind, DeclKind::Test(_)) {
+            if self.files[decl.file].from != From::App
+                || matches!(decl.kind, DeclKind::Test(_) | DeclKind::Always(_))
+            {
                 continue;
             }
             let body = match &decl.kind {

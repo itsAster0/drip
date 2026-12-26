@@ -40,6 +40,9 @@ internal class Languages(private val context: Context, private val keeps: Boolea
     @Volatile
     private var spoken = "en" to "en"
 
+    /** The active language of the app, for local update rules. */
+    val current: String get() = spoken.first
+
     /** The note of a release in the user's language, or else in the app's main one. */
     fun note(notes: Map<String, String>): String {
         val (now, main) = spoken
@@ -67,6 +70,7 @@ internal class Languages(private val context: Context, private val keeps: Boolea
         val phone = if (Build.VERSION.SDK_INT >= 33) From33.phone(context) else Resources.getSystem().configuration.locales
         val best = best(LocaleList.forLanguageTags(pick).all() + picked().all() + phone.all(), of)
         spoken = best to of.first()
+        if (kept.getString(SPOKEN, null) != best) kept.edit().putString(SPOKEN, best).apply()
         turn(TextUtils.getLayoutDirectionFromLocale(Locale.forLanguageTag(best)) == View.LAYOUT_DIRECTION_RTL)
         return table(best, phone[0], DateFormat.is24HourFormat(context))
     }
@@ -102,7 +106,20 @@ internal class Languages(private val context: Context, private val keeps: Boolea
 
     companion object {
         private const val PICK = "language"
+        private const val SPOKEN = "spoken"
         private const val MIRRORED = "mirrored"
+
+        /** The last active app language, or else what was picked or the phone's own language. */
+        fun current(context: Context): String {
+            val prefs = context.getSharedPreferences("drip", Context.MODE_PRIVATE)
+            prefs.getString(SPOKEN, null)?.takeIf { it.isNotEmpty() }?.let { return it }
+            val picked = if (Build.VERSION.SDK_INT >= 33) {
+                From33.picked(context).takeIf { !it.isEmpty }?.get(0)?.toLanguageTag()
+            } else {
+                prefs.getString(PICK, null)?.takeIf { it.isNotEmpty() }
+            }
+            return picked ?: Locale.getDefault().toLanguageTag()
+        }
 
         private fun LocaleList.all() = List(size()) { get(it) }
 

@@ -82,23 +82,31 @@ changes main --stop; again Seven "$none"
 echo "Another one stops before this phone looks"
 sends Eight; changes main --share 99; changes main --stop; again Seven "$none"
 
+echo "A rule that doesn't fit, and then one that does (at 100% in .next)"
+sed "s/\"Two /\"Rule /" android/demo/updates/2.drip > "$app"
+drip release "$app" "$manifest" --send --yes --share 100 --for "android 99.." --note "Only 99+"
+again Seven "$none"
+changes main --for "android 8.., cpu x86"
+again Seven "$newer"; shows Rule
+changes main --for all
+
 echo "A plan: nobody, and all after a minute"
 changes main --new --share "0, 100 after 1m"
-sends Nine; again Seven "$none"
+sends Nine; again Rule "$none"
 next=$(grep -o "/drip.demo/main/.*next" "$log" | tail -1)
 for _ in $(seq 90); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$address$next")" = 404 ] && break; sleep 1; done
-again Seven "$newer"; shows Nine
+again Rule "$newer"; shows Nine
 
 echo "Going back goes to all at once. The two that were stopped were never good"
 drip rollback "$app" "$manifest" --send --yes --to main@-1
 echo "  sent: $(tail -1 "$work/said")"
-again Nine "$newer"; shows Six
+again Nine "$newer"; shows Rule
 
 echo "A channel that isn't there"
 changes main --new --share 100
 taps "Join beta"; sees "Session 0 on beta"; hears "$none"
 [ "$(asked beta)" -gt 0 ] || wrong "nobody asked for beta"
-sends Ten; again Six "$newer"; shows Ten
+sends Ten; again Rule "$newer"; shows Ten
 
 echo "Beta has a newer one, and main doesn't"
 changes beta --add; changes beta --new

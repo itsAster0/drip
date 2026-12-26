@@ -766,7 +766,7 @@ fn symbols(all: &[Outline], places: &Places) -> String {
             "scope" => 3,
             "screen" | "view" => 5,
             "let" | "env" => 14,
-            "test" => 6,
+            "test" | "always" => 6,
             _ => 13,
         };
         let name = if it.name.is_empty() { it.kind } else { &it.name };

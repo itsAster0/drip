@@ -6,7 +6,7 @@ const GUIDE: &str = include_str!("../../../docs/guide/guide.md");
 const HABITS: &str = "habits";
 
 /// Name, what it is about, and the page.
-const TOPICS: [(&str, &str, &str); 15] = [
+const TOPICS: [(&str, &str, &str); 17] = [
     (
         HABITS,
         "What people write from other languages, and what to write here",
@@ -73,6 +73,11 @@ const TOPICS: [(&str, &str, &str); 15] = [
         include_str!("../../../docs/guide/tests.md"),
     ),
     (
+        "sim",
+        "Searching for bad timing and order bugs",
+        include_str!("../../../docs/guide/sim.md"),
+    ),
+    (
         "release",
         "New releases, and what people have saved",
         include_str!("../../../docs/guide/release.md"),
@@ -81,6 +86,11 @@ const TOPICS: [(&str, &str, &str); 15] = [
         "channels",
         "Letting people try new versions",
         include_str!("../../../docs/guide/channels.md"),
+    ),
+    (
+        "counts",
+        "Counting phones, starts, bugs and crashes",
+        include_str!("../../../docs/guide/counts.md"),
     ),
 ];
 
@@ -160,6 +170,7 @@ pub fn topic_of(name: &str, view: bool) -> Option<&'static str> {
         "Error" => "errors",
         "App" | "Event" | "change" | "every" => "state",
         "earlier" | "older" | "Updates" | "Update" | "UpdateWeight" | "UpdateSetup" => "release",
+        "Sim" => "sim",
         _ if view => "screens",
         _ => {
             let all = TOPICS.iter().filter(|(topic, _, _)| *topic != HABITS);

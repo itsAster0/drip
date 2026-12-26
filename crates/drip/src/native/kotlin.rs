@@ -391,7 +391,7 @@ pub fn plugins(typed: &App, native: &Native, code: &Code, mark: &str) -> String 
         );
     }
     let early = native.effects.iter().enumerate();
-    let early = early.filter(|(_, effect)| is_early(typed, effect));
+    let early = early.filter(|(_, effect)| is_early(typed, effect, code));
     let early: String = early
         .map(|(at, effect)| {
             let name = &typed.decls[effect.id].name;
