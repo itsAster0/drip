@@ -81,6 +81,8 @@ pub enum Say<'a> {
         made_for: &'a str,
         /// It has never shown a screen, so it can still be undone.
         is_new: bool,
+        /// Release numbers that were tried and undone on this phone.
+        undone: &'a [u64],
     },
     /// The renderer has the first screen. The answer is [`News::Drawn`], once the user can see it.
     First,
@@ -143,11 +145,16 @@ pub fn write(say: &Say) -> Vec<u8> {
             number,
             made_for,
             is_new,
+            undone,
         } => {
             out.push(6);
             out.extend(number.to_le_bytes());
             put_text(&mut out, made_for);
             out.push(u8::from(*is_new));
+            put_count(&mut out, undone.len());
+            for &n in *undone {
+                out.extend(n.to_le_bytes());
+            }
         }
         Say::First => out.push(7),
         Say::Worked { number, why } => {
@@ -390,5 +397,23 @@ pub mod tests {
             read_parts::<1>(&[max[0], max[1], max[2], max[3], b'a']),
             None
         );
+    }
+
+    #[test]
+    fn release_say_carries_undone_numbers() {
+        let bytes = write(&Say::Release {
+            number: 4,
+            made_for: "1f0c",
+            is_new: false,
+            undone: &[2, 3],
+        });
+        let mut expected = vec![6];
+        expected.extend(4u64.to_le_bytes());
+        put_text(&mut expected, "1f0c");
+        expected.push(0);
+        put_count(&mut expected, 2);
+        expected.extend(2u64.to_le_bytes());
+        expected.extend(3u64.to_le_bytes());
+        assert_eq!(bytes, expected);
     }
 }

@@ -5,7 +5,6 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.KeyFactory
-import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 
@@ -16,6 +15,8 @@ class Release(
     val madeFor: String,
     /** Nobody has seen its first screen yet. One that fails before that is tried once more, and then undone. */
     val isNew: Boolean,
+    /** Release numbers that were tried and undone on this phone, sent by Rust with the release. */
+    val undone: List<Long> = emptyList(),
 )
 
 /**
@@ -43,7 +44,7 @@ internal sealed class UpdateState {
  * for the developer.
  */
 class Updates(
-    internal val folder: File,
+    folder: File,
     internal val module: ByteArray,
     private val list: ByteArray,
     private val second: ByteArray,
@@ -69,33 +70,6 @@ class Updates(
     internal val serverUrl: String? = server
     internal val channels = channel?.let { Channels(it, folder) }
     internal val server = server?.let { Server(this, it, folder, told) }
-
-    /** Release numbers that were tried and undone on this phone, from `state`. Empty when missing or damaged. */
-    internal fun undone(): List<Long> {
-        return try {
-            val bytes = File(folder, "state").readBytes()
-            val bodyLen = bytes.size - 32
-            if (bodyLen < 4 + 4 + 4 + 1 + 17 + 4 * 41) return emptyList()
-            val sum = MessageDigest.getInstance("SHA-256").apply { update(bytes, 0, bodyLen) }.digest()
-            for (i in 0 until 32) if (sum[i] != bytes[bodyLen + i]) return emptyList()
-            val buf = ByteBuffer.wrap(bytes, 0, bodyLen).order(ByteOrder.LITTLE_ENDIAN)
-            if (buf.get().toInt() != 'D'.code || buf.get().toInt() != 'R'.code || buf.get().toInt() != 'S'.code || buf.get().toInt() != 'T'.code) return emptyList()
-            if (buf.getInt() != 1) return emptyList()
-            buf.getInt()
-            val keyLen = buf.get().toInt() and 0xFF
-            if (keyLen == 0 || buf.remaining() < keyLen + 17 + 4 * 41) return emptyList()
-            buf.position(buf.position() + keyLen + 17 + 4 * 41)
-            if (buf.remaining() % 40 != 0) return emptyList()
-            val out = ArrayList<Long>(buf.remaining() / 40)
-            while (buf.remaining() >= 40) {
-                out += buf.getLong()
-                buf.position(buf.position() + 32)
-            }
-            out
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
 
     /** What `run` gets besides the folders for `saved`. */
     internal fun parts() = listOf(path, list, second)

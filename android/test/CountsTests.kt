@@ -1,20 +1,19 @@
 package drip.test
 
+import android.os.Looper
 import android.util.Log
-import drip.engine.Updates
 import drip.plugin.AppInfo
+import drip.plugin.AppObserver
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.KeyStore
-import java.security.MessageDigest
 import java.security.ProviderException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import plugin.counts.Phones
 import plugin.counts.Setup
@@ -242,38 +241,6 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
     "counts: undone release from releases/state is reported once after rollback" to {
         val dir = File(runner.targetContext.noBackupFilesDir, "counts-unit-4").apply { deleteRecursively() }
         val now = 1_766_707_200_000L
-        // Run Updates rollback scenario on `updates` assets to create a real `releases/state` with failed release 3.
-        val relDir = File(runner.targetContext.noBackupFilesDir, "counts-rel-test").apply { deleteRecursively() }
-        val updates = Updates(
-            relDir,
-            runner.targetContext.assets.open("updates/files/${runner.targetContext.assets.list("updates/files")!!.single()}").use { it.readBytes() },
-            runner.targetContext.assets.open("updates/release.list").use { it.readBytes() },
-            runner.targetContext.assets.open("updates/second.der").use { it.readBytes() },
-        )
-        same(emptyList<Long>(), updates.undone(), "fresh releases has no undone")
-
-        // Verify real DRST state decoding with failed releases [3, 7] and SHA-256 verification.
-        val body = ByteBuffer.allocate(4 + 4 + 4 + 1 + 32 + 17 + 4 * 41 + 2 * 40).order(ByteOrder.LITTLE_ENDIAN)
-        body.put('D'.code.toByte()).put('R'.code.toByte()).put('S'.code.toByte()).put('T'.code.toByte())
-        body.putInt(1)
-        body.putInt(0)
-        body.put(32.toByte())
-        body.put(ByteArray(32) { 1 })
-        body.put(ByteArray(17))
-        body.put(ByteArray(4 * 41))
-        body.putLong(3L).put(ByteArray(32))
-        body.putLong(7L).put(ByteArray(32))
-        val raw = body.array()
-        val sha = MessageDigest.getInstance("SHA-256").digest(raw)
-        val stateFile = File(relDir, "state")
-        relDir.mkdirs()
-        stateFile.writeBytes(raw + sha)
-        same(listOf(3L, 7L), updates.undone(), "decoded failed releases from DRST")
-        // Corrupted checksum returns empty list safely.
-        val damaged = raw + sha.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
-        stateFile.writeBytes(damaged)
-        same(emptyList<Long>(), updates.undone(), "damaged DRST returns empty")
-
         CountsServerStub().use { server ->
             val info = AppInfo(id = "drip.demo", release = 2, build = "1f0c2a9b4e8d7c6a", server = server.baseUrl, undone = listOf(3L))
             val core = CountsCore(dir, runner.targetContext, clock = { now })
@@ -288,7 +255,6 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(0, core.sendDue(info), "undone 3 not reported twice")
         }
         dir.deleteRecursively()
-        relDir.deleteRecursively()
     },
 
     "counts_app: real bug with private value sends only bug place and never private text" to {
@@ -593,5 +559,33 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         val id2 = parseLines(bodies[1])["id"]?.single()
         check(id2 != null && Regex("[0-9a-f]{32}").matches(id2)) { "missing id2 in:\n${bodies[1]}" }
         check(id1 != id2) { "expected rotated id after Allow off/on, got $id1 twice" }
+    },
+
+    "counts_app: AppObserver onBug runs off main thread, carries no private or text values and guards exceptions" to {
+        val bugs = CopyOnWriteArrayList<String>()
+        val offMain = AtomicBoolean(false)
+        val app = activity.engine.plugins!!.app
+        same("drip.demo", app.info.id, "app.info.id built lazily")
+        same(true, app.info.hasScreen, "app.info.hasScreen is true")
+        // First observer throws to prove exceptions are guarded and never block other observers or the app.
+        app.observe(object : AppObserver {
+            override fun onBug(bug: String, release: String) {
+                throw IllegalStateException("observer boom")
+            }
+        })
+        app.observe(object : AppObserver {
+            override fun onBug(bug: String, release: String) {
+                offMain.set(Looper.myLooper() != Looper.getMainLooper())
+                bugs += bug
+            }
+        })
+        shows("Counts ready")
+        press("Trigger bug")
+        until("observer heard bug") { bugs.isNotEmpty() }
+        val seen = bugs.single()
+        same(true, offMain.get(), "onBug must run off the main thread")
+        check(Regex("[A-Za-z][A-Za-z0-9]*( [0-9]+:[0-9]+){0,32}").matches(seen)) { "unexpected bug text: $seen" }
+        check("TOP_SECRET_TOKEN_98765" !in seen) { "private value reached AppObserver.onBug: $seen" }
+        check("ready" !in seen) { "script text reached AppObserver.onBug: $seen" }
     },
 )

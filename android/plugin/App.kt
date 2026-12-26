@@ -86,9 +86,15 @@ interface AppObserver {
     fun onStart(info: AppInfo) {}
     fun onShown(info: AppInfo) {}
     fun onWell(info: AppInfo) {}
+    /** [bug] holds only the bug kind and source location numbers (e.g. `Range 3:7 0:2`), never any script or private value. */
     fun onBug(bug: String, release: String) {}
     fun onFailed(kind: String) {}
     fun onSync(info: AppInfo) {}
+}
+
+/** Built lazily by the engine whenever [App.info] is read. */
+internal interface InfoSource {
+    fun appInfo(): AppInfo
 }
 
 /** The app that a plugin is in. There is one for each engine. */
@@ -97,18 +103,18 @@ class App(val context: Context) {
     @Volatile
     var activity: Activity? = null
 
-    /** What is known of the running app and release. Updated before observer callbacks. */
-    @Volatile
-    var info: AppInfo = AppInfo(context.packageName)
-        internal set
+    /** What is known of the running app and release. Built on demand when read. */
+    val info: AppInfo
+        get() = (if (::outlet.isInitialized) outlet as? InfoSource else null)?.appInfo() ?: AppInfo(context.packageName)
 
     /** The engine puts itself here before it starts. */
     lateinit var outlet: Outlet
 
-    private val handler = Handler(Looper.getMainLooper())
+    internal val handler = Handler(Looper.getMainLooper())
     private val calls = HashMap<Long, Waiting>()
-    private val observers = ArrayList<AppObserver>()
-    private val events = ArrayDeque<() -> Unit>()
+    @Volatile
+    private var observers: ArrayList<AppObserver>? = null
+    private var events: ArrayDeque<() -> Unit>? = null
     private var draining = false
 
     private class Waiting {
@@ -119,21 +125,25 @@ class App(val context: Context) {
 
     /** Registers an observer for the life of this engine. */
     fun observe(observer: AppObserver) {
-        synchronized(observers) { if (observer !in observers) observers += observer }
+        synchronized(this) {
+            val list = observers ?: ArrayList<AppObserver>().also { observers = it }
+            if (observer !in list) list += observer
+        }
     }
 
-    internal val hasObservers get() = synchronized(observers) { observers.isNotEmpty() }
+    internal val hasObservers get() = observers != null
 
     /** Runs [work] for each observer off the engine and main threads, keeping order. Allocates nothing without observers. */
     internal fun dispatch(work: (AppObserver) -> Unit) {
-        val list = synchronized(observers) { if (observers.isEmpty()) return else observers.toList() }
-        val start = synchronized(events) {
-            events.addLast { for (o in list) guard("an observer") { work(o) } }
+        val list = synchronized(this) { observers?.toList() } ?: return
+        val start = synchronized(this) {
+            val q = events ?: ArrayDeque<() -> Unit>().also { events = it }
+            q.addLast { for (o in list) guard("an observer") { work(o) } }
             if (draining) false else { draining = true; true }
         }
         if (start) threads.execute {
             while (true) {
-                val next = synchronized(events) { events.removeFirstOrNull() ?: run { draining = false; return@execute } }
+                val next = synchronized(this) { events?.removeFirstOrNull() ?: run { draining = false; return@execute } }
                 next()
             }
         }
@@ -141,8 +151,7 @@ class App(val context: Context) {
 
     /** Called on the update look's background thread after it finishes. */
     internal fun syncNow(info: AppInfo) {
-        this.info = info
-        val list = synchronized(observers) { if (observers.isEmpty()) return else observers.toList() }
+        val list = synchronized(this) { observers?.toList() } ?: return
         for (o in list) guard("an observer") { o.onSync(info) }
     }
 

@@ -7,6 +7,7 @@ import android.os.Process
 import android.util.Log
 import android.view.Choreographer
 import drip.plugin.AppInfo
+import drip.plugin.InfoSource
 import drip.plugin.Outlet
 import drip.plugin.Plugins
 import drip.plugin.Record
@@ -53,7 +54,7 @@ interface Phone {
  * the app runs. Only one engine at a time has them open. The next one waits for that. [plugins] is what `drip native` wrote for the
  * app, and does its effects. Of those that the language has, `Permission` is done here.
  */
-class Engine(files: File, device: File, cache: File, val plugins: Plugins? = null) : Outlet {
+class Engine(files: File, device: File, cache: File, val plugins: Plugins? = null) : Outlet, InfoSource {
     /** The folders that Android has for this. */
     constructor(context: Context, plugins: Plugins? = null) : this(context.filesDir, context.noBackupFilesDir, context.cacheDir, plugins)
 
@@ -124,7 +125,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private var server: Server? = null
     @Volatile
     private var updatesRef: Updates? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private var watchFirst = false
     private var started = false
     private var shown = false
     private var well = false
@@ -147,7 +148,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         updatesRef = updates
         server = updates?.server?.also {
             it.hears = ::tellUpdate
-            it.onLooked = { plugins?.app?.let { a -> if (a.hasObservers) a.syncNow(infoNow(synchronized(this) { newest !== nobody })) } }
+            it.onLooked = { plugins?.app?.let { a -> if (a.hasObservers) a.syncNow(appInfo()) } }
         }
         synchronized(this) { newest = phone }
         // Laying out calls itself for each node inside another, up to 200 times.
@@ -161,20 +162,19 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private fun run(module: ByteArray, updates: Updates?, phone: Phone) {
         val why = try {
             work(module, phone, updates)
-            markWell()
+            if (plugins?.app?.hasObservers == true) markWell()
             null
         } catch (error: Throwable) {
-            val notify = synchronized(this) {
-                wellTask?.let(mainHandler::removeCallbacks)
-                wellTask = null
-                !well
-            }
-            if (notify) {
-                plugins?.app?.let { a ->
-                    if (a.hasObservers) {
-                        val kind = error.javaClass.simpleName
-                        a.dispatch { it.onFailed(kind) }
-                    }
+            val app = plugins?.app
+            if (app != null && app.hasObservers) {
+                val notify = synchronized(this) {
+                    wellTask?.let(app.handler::removeCallbacks)
+                    wellTask = null
+                    !well
+                }
+                if (notify) {
+                    val kind = error.javaClass.simpleName
+                    app.dispatch { it.onFailed(kind) }
                 }
             }
             server?.failed()
@@ -272,8 +272,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         plugins?.app?.outlet = this
         try {
             plugins?.begins()
-            plugins?.app?.info = infoNow(phone !== nobody)
-            if (updates == null && phone !== nobody) notifyStart()
+            if (plugins?.app?.hasObservers == true && updates == null && phone !== nobody) {
+                watchFirst = true
+                notifyStart()
+            }
             run(number, direct(module), parts.take().slice(), updates)
         } finally {
             plugins?.ended()
@@ -310,7 +312,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun background() {
         seen = false
         wasAway = true
-        markWell()
+        if (plugins?.app?.hasObservers == true) markWell()
         tell(Bytes().byte(3))
         server?.background()
     }
@@ -350,7 +352,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     @Suppress("unused")
     private fun present(block: ByteBuffer) {
         phone.present(block.asReadOnlyBuffer())
-        if (updatesRef == null && !shown && phone !== nobody) drawn(::markShown)
+        if (watchFirst) {
+            watchFirst = false
+            drawn(::markShown)
+        }
     }
 
     @Suppress("unused")
@@ -384,20 +389,26 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 val before = phone
                 phone = synchronized(this) { newest!! }
                 if (before === nobody && release != null) server?.begins()
-                if (before === nobody) notifyStart()
+                if (before === nobody && plugins?.app?.hasObservers == true) {
+                    if (updatesRef == null && !shown) watchFirst = true
+                    notifyStart()
+                }
             }
             // Before this, nobody has a folder for what comes.
             6 -> {
                 // A look for updates belongs to the user's time in the app. A job has little of its own.
                 if (release == null && phone !== nobody) server?.begins()
-                release = Release(bytes.getLong(), bytes.text(), bytes.get().toInt() == 1).also { if (!it.isNew) server?.settles() }
-                plugins?.app?.info = infoNow(phone !== nobody)
-                if (phone !== nobody) notifyStart()
+                val number = bytes.getLong()
+                val madeFor = bytes.text()
+                val isNew = bytes.get().toInt() == 1
+                val undone = List(bytes.getInt()) { bytes.getLong() }
+                release = Release(number, madeFor, isNew, undone).also { if (!it.isNew) server?.settles() }
+                if (phone !== nobody && plugins?.app?.hasObservers == true) notifyStart()
             }
             7 -> drawn {
                 tell(Bytes().byte(8))
                 server?.drawn()
-                markShown()
+                if (plugins?.app?.hasObservers == true) markShown()
             }
             8 -> {
                 val work = synchronized(jobs) { jobs.remove(bytes.getLong()) }
@@ -416,7 +427,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             11 -> synchronized(jobs) { jobs[bytes.getLong()] }?.begun = true
             12 -> {
                 restarts = true
-                markWell()
+                if (plugins?.app?.hasObservers == true) markWell()
                 // This start was no crash, so the next one has no reason to look at once.
                 server?.background()
             }
@@ -424,6 +435,9 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             else -> throw IllegalStateException("the engine said $kind")
         }
     }
+
+    override fun appInfo(): AppInfo =
+        infoNow(synchronized(this) { val p = newest; if (p != null) p !== nobody else ::phone.isInitialized && phone !== nobody })
 
     private fun infoNow(hasScreen: Boolean): AppInfo {
         val r = release
@@ -434,7 +448,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             build = r?.madeFor ?: "",
             channel = u?.channels?.asks ?: "",
             server = u?.serverUrl,
-            undone = u?.undone() ?: emptyList(),
+            undone = r?.undone ?: emptyList(),
             hasScreen = hasScreen,
         )
     }
@@ -447,40 +461,38 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         }
         if (!first) return
         val info = infoNow(true)
-        app.info = info
         app.dispatch { it.onStart(info) }
     }
 
     private fun markShown() {
-        val app = plugins?.app
+        val app = plugins?.app ?: return
+        if (!app.hasObservers) return
         val first = synchronized(this) {
             if (shown) false else { shown = true; true }
         }
-        if (!first || app == null || !app.hasObservers) return
+        if (!first) return
         notifyStart()
         val info = infoNow(true)
-        app.info = info
         app.dispatch { it.onShown(info) }
         val task = Runnable { markWell() }
         synchronized(this) {
             if (!well) {
                 wellTask = task
-                mainHandler.postDelayed(task, 10_000L)
+                app.handler.postDelayed(task, 10_000L)
             }
         }
     }
 
     private fun markWell() {
+        val app = plugins?.app ?: return
+        if (!app.hasObservers) return
         val fire = synchronized(this) {
-            wellTask?.let(mainHandler::removeCallbacks)
+            wellTask?.let(app.handler::removeCallbacks)
             wellTask = null
             if (well || !shown) false else { well = true; true }
         }
         if (!fire) return
-        val app = plugins?.app ?: return
-        if (!app.hasObservers) return
         val info = infoNow(true)
-        app.info = info
         app.dispatch { it.onWell(info) }
     }
 
