@@ -83,6 +83,7 @@ impl Pressure {
             Value::Int(high),
             Value::Int(ceiling),
             Value::Text(site),
+            rest @ ..,
         ] = inputs
         else {
             return Value::Nil;
@@ -97,13 +98,13 @@ impl Pressure {
             ("Bounds.number", Value::Int(n)) => Value::Int((*n).clamp(*low, high)),
             ("Bounds.string", Value::Text(text)) => {
                 let n = text.chars().count() as i64;
-                let take = n.clamp(*low, high).clamp(0, 65536) as usize;
-                Value::Text(
-                    text.chars()
-                        .chain(std::iter::repeat(' '))
-                        .take(take)
-                        .collect(),
-                )
+                if (*low..=high).contains(&n) {
+                    Value::Text(text.clone())
+                } else if let Some(Value::Text(fallback)) = rest.first() {
+                    Value::Text(fallback.clone())
+                } else {
+                    return Value::Nil;
+                }
             }
             _ => return Value::Nil,
         };
@@ -216,5 +217,57 @@ impl Pressure {
             );
         }
         (false, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn computed_text_out_of_range_uses_setting_fallback_and_reports_once() {
+        let settings = Settings::default();
+        let mut pressure = Pressure::new(settings);
+        let mut said = vec![];
+        let mut check = |val: &str| {
+            pressure.bound(
+                "Bounds.string",
+                &[
+                    Value::Text(val.into()),
+                    Value::Int(4),
+                    Value::Int(12),
+                    Value::Int(0),
+                    Value::Text("net.host at app:10".into()),
+                    Value::Text("in.example".into()),
+                ],
+                settings,
+                |msg| said.push(msg.to_string()),
+            )
+        };
+        // Too short: falls back to setting's value, never pads with spaces.
+        assert_eq!(check("a"), Value::Text("in.example".into()));
+        // Too long: falls back to setting's value, reported only once for this site.
+        assert_eq!(
+            check("way.too.long.in.example"),
+            Value::Text("in.example".into())
+        );
+        // In range: kept unchanged.
+        assert_eq!(check("ok.in"), Value::Text("ok.in".into()));
+        assert_eq!(said.len(), 1);
+        // Numbers still clamp to the nearest bound.
+        let clamped = pressure.bound(
+            "Bounds.number",
+            &[
+                Value::Int(0),
+                Value::Int(10),
+                Value::Int(100),
+                Value::Int(0),
+                Value::Text("net.wait at app:20".into()),
+            ],
+            settings,
+            |msg| said.push(msg.to_string()),
+        );
+        assert_eq!(clamped, Value::Int(10));
+        assert_eq!(said.len(), 2);
     }
 }

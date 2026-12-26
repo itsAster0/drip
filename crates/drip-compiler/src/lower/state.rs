@@ -1049,7 +1049,7 @@ impl<'t> Lower<'t> {
                 self.app.files[self.f.code.file].name,
                 span.start
             );
-            let from = vec![
+            let mut from = vec![
                 *slot,
                 self.int(low),
                 self.int(high),
@@ -1057,6 +1057,11 @@ impl<'t> Lower<'t> {
                 self.text_of(&site),
             ];
             let (name, ty) = if s.ty == "text" {
+                let fallback = match &s.value {
+                    crate::settings::Literal::Text(text) => text.as_str(),
+                    _ => "",
+                };
+                from.push(self.text_of(fallback));
                 ("Bounds.string", Type::Text)
             } else {
                 ("Bounds.number", Type::Int)

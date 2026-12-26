@@ -1209,7 +1209,7 @@ pub effect Saved { on high: SpaceUsed }
 // An operation on a computed input. No setting or default is stored in the effect table.
 effect Bounds {
   number(value: int, low: int, high: int, ceiling: int, site: text) -> int
-  string(value: text, low: int, high: int, ceiling: int, site: text) -> text
+  string(value: text, low: int, high: int, ceiling: int, site: text, fallback: text) -> text
 }
 pub effect Clock {
   now() -> time

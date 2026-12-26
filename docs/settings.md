@@ -80,7 +80,7 @@ can only change in `app.drip`. Changes to native input types go through the usua
 |---|---|
 | Unknown name (suggest the closest), duplicate, wrong unit or type, setting outside `app.drip`, plugin outside the used files | Android's memory and core count |
 | Bounds and rules after defaults, including saved vs memory, each vs total, warning below hard, answer vs memory | Reapply dependent ceilings after lowering. Keep existing saved data |
-| Any provably bad call, including `wait: 0s` or `Memory.limit(300 MB)` with the example above | Clamp computed inputs to the nearest allowed value. Report once per setting and call site per start |
+| Any provably bad call, including `wait: 0s` or `Memory.limit(300 MB)` with the example above | Clamp computed numbers; use the setting's value for out-of-range text. Report once per setting and call site |
 | Missing or ill-typed environment names, host changes at release | No environment lookup on the phone |
 
 Mark the offending line, show the other line for a conflict and suggest a fix. A phone adjustment never ends an event.

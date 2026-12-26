@@ -331,3 +331,19 @@ fn lsp_hover_on_env_never_shows_value() {
     assert!(text.contains("env API_URL: text"), "{text}");
     assert!(!text.contains(secret), "LSP leaked env value: {text}");
 }
+
+#[test]
+fn computed_text_setting_out_of_range_uses_setting_value_end_to_end() {
+    let dir = Dir::new("text-bounds");
+    dir.write(
+        "plugins/wire.drip",
+        "pub settings {\n  /// Tag name.\n  tag: text = \"default-tag\" from 4 to 12\n  /// Plugin default label.\n  label: text = \"plugin-def\" from 4 to 12\n}\npub effect Wire {\n  send(tag: text = settings.tag, label: text = settings.label) -> text\n}\ntest answer Wire {\n  send(tag: text, label: text) -> text { \"{tag}|{label}\" }\n}\n",
+    );
+    dir.write(
+        "app.drip",
+        "use wire\nsettings wire { tag: \"app-tag\" }\nfn pick(n: int) -> text { if n == 0 { \"x\" } else if n == 1 { \"too-long-tag-value\" } else { \"valid\" } }\ntest \"out of range text uses setting fallback\" {\n  check(Wire.send(tag: pick(0), label: pick(0)) == \"app-tag|plugin-def\")\n  check(Wire.send(tag: pick(1), label: pick(1)) == \"app-tag|plugin-def\")\n  check(Wire.send(tag: pick(2), label: pick(2)) == \"valid|valid\")\n}\n",
+    );
+    let (ok, out, err) = dir.drip(&["test", "app.drip"], &[]);
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("1 passed"), "{out}");
+}
