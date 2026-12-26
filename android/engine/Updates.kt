@@ -43,7 +43,7 @@ internal sealed class UpdateState {
  * for the developer.
  */
 class Updates(
-    folder: File,
+    internal val folder: File,
     internal val module: ByteArray,
     private val list: ByteArray,
     private val second: ByteArray,
