@@ -139,8 +139,26 @@ With `phones: .Off`, a stranger needs no distinct ids to spoof bad starts, so au
 
 ## Measurements
 
-Release build of `demo` (`a30f6524` before, now without `use counts`, now with `use counts`) on an idle Android 14 emulator:
+The same release demo on an idle Android 14 x86_64 emulator, speed-compiled. Each of 30 rounds force-stopped
+and opened all five packages in this order. Times are medians in ms with the middle half in parentheses.
+Wall time runs from the window event until the first screen reaches the main thread (`Bench`). Process CPU is
+user plus system time in `/proc/<pid>/stat` at that log line, in 10 ms ticks. Sizes are bytes.
 
-- **Size:** without `use counts`, zero `counts` traces: `classes.dex` 228,924 → 229,176 B (+252 B), `arm64 libdrip.so` 1,938,104 → 1,938,680 B (+576 B), `phone.apk` 2,077,472 → 2,077,472 B (0 B). With `use counts`: `classes.dex` 260,756 B (+31,580 B), `phone.apk` 2,110,240 B (+32,768 B).
-- **Cold start (30 interleaved starts each, `-m speed`):** `am start -W` median (middle half): before 1162.0 ms (1003–1336), without 1182.5 ms (1010–1368, +20.5 ms), with 1259.5 ms (1102–1366, +97.5 ms). `Bench` first screen: before 555.6 ms (446.5–654.7), without 606.7 ms (489.2–723.1, +51.1 ms), with 634.2 ms (474.1–711.1, +78.5 ms); `events+layout`: 98.8 / 101.3 (+2.4) / 99.3 (+0.5) ms. **With a 208–358 ms middle half, this emulator cannot tell 30 ms apart.**
-- **Android Keystore HMAC-SHA256 (`Phones.Month`, background thread):** cold keygen + HMAC median 14 ms (13–19 ms, n=5); warm median 1.63 ms (0.78–2.72 ms, n=25).
+| Source and plugins | First screen | Process CPU | libdrip.so | classes.dex | APK |
+|---|---:|---:|---:|---:|---:|
+| Before counts, `650caadb` | 516.7 (445.4–581.0) | 215 (180–247.5) | 2,232,216 | 230,508 | 2,372,381 |
+| `1732296b`, neither | 504.2 (375.5–697.8) | 240 (202.5–265) | 2,232,952 | 230,764 | 2,372,381 |
+| Same, counts | 571.7 (423.3–638.7) | 215 (192.5–290) | 2,232,952 | 261,912 | 2,405,149 |
+| `85c5d41e`, neither | 513.0 (355.3–582.2) | 255 (192.5–280) | 2,237,184 | 230,808 | 2,376,477 |
+| Same, 128 switches | 504.2 (397.9–617.0) | 215 (182.5–250) | 2,237,184 | 245,332 | 2,392,861 |
+
+Counts used `.Month` with `ask: false`. The switches demo read all 128 boolean defaults before opening its screen.
+Neither had an update server. The ranges overlap too much to claim a speed difference or prove a zero time cost.
+An unused plugin adds no plugin classes or requests. Shared release support still costs space without either plugin.
+Between the two builds with neither, the library grew 4,232 bytes and DEX grew 44. Selecting switches added
+14,524 DEX bytes and 16,384 APK bytes, with no further library growth.
+
+In a separate optimized headless run, reading a default integer through a getter took 28.05 ns, plain state
+8.51 ns and the constant loop 0.69 ns per iteration (medians of 33 runs of 200,000 iterations, with other build work).
+For the earlier Android Keystore measurement (`.Month`, background thread), cold key generation and HMAC took
+14 ms (13–19 ms, n=5) and warm HMAC took 1.63 ms (0.78–2.72 ms, n=25).

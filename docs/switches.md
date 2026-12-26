@@ -29,7 +29,7 @@ screen Home() {
 | The field name alone is the public name, across the app and its channels | Moving a declaration or joining `beta` keeps the same value and share. Use a fresh name for a different meaning |
 | The [release list](release.md#the-list) carries the defaults of that module | The slip already names each list, including one only in a store build. A repair brings the old declarations back with its code |
 | One public file per app, replaced whole | A phone asks once, even outside every share. Taking a name out returns it to the default of each release |
-| Select by `use` like other plugins | No switch code, class, permission, saved value, list bytes, timer or request in an app without it |
+| Select by `use` ([size and timing](counts.md#measurements)) | No switch code, class, permission, saved value, list bytes, timer or request in an app without it |
 
 ### What the build checks
 
