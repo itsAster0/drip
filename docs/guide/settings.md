@@ -52,5 +52,5 @@ pub effect Wire {
 - Process environment variables win over `.env` beside `app.drip`, even when empty. Empty counts as missing. `.env` is plain UTF-8 (`NAME=value`, `\\`, `\n`, `#` comments, max 64 KB) and never runs or expands anything.
 - **No secrets in apps:** everything built in can be read from the APK. `private env` is refused, and names with `SECRET`, `TOKEN`, `PASSWORD` or `PRIVATE` warn (`W10`). Keep secrets on a server.
 - Values never appear in diagnostics, logs, JSON or reports. `drip env app.drip` shows names, types and origins; `--example` writes `.env.example`.
-- `drip test` ignores the process environment and `.env`, reading only `test env NAME = value` and declared defaults.
+- `drip test` and `drip sim` ignore the process environment and `.env`, reading only `test env NAME = value` and declared defaults.
 - `drip release` asks on missing optional names, stops when a name from the previous release is missing, and lists changed names using salted hashes outside the reproducible build.

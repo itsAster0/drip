@@ -849,23 +849,9 @@ fn once(
     live.deliver(&mut said, &phone)
         .expect("a window has a size");
     loop {
-        pressure.sample(&live.vm);
-        if pressure.due(&mut live) {
-            loop {
-                let (more, high) =
-                    pressure.clean(&mut live, &mut said, 1000, |why| eprintln!("{why}"));
-                if let Some(high) = high {
-                    eprintln!("{}", high.message());
-                    let names = hears.iter().filter(|it| heard(it) == Some(high.event));
-                    let starts: Vec<_> = names.map(|it| live.vm.name(it)).collect();
-                    live.happened(&mut said, high.event, &starts, high.inputs());
-                    break;
-                }
-                if !more {
-                    break;
-                }
-            }
-        }
+        settle_pressure(&mut pressure, &mut live, &mut said, &hears, |why| {
+            eprintln!("{why}")
+        });
         let out = std::mem::take(&mut said.outs);
         // Also one in something else that ran because of it, such as an `on change`.
         let bug = |out: &Out| is_bad_start(out) || matches!(out, Out::Ended { end: End::Bug, .. });
@@ -1265,5 +1251,31 @@ fn once(
                 .map_or(vec![], |at| vec![Value::Int(at as i64)]),
         };
         live.answer(&mut said, call, results);
+    }
+}
+
+/// Finish one cleanup pass before delivering a warning as a separate event.
+pub fn settle_pressure(
+    pressure: &mut pressure::Pressure,
+    live: &mut Live<Vm>,
+    said: &mut impl Outside,
+    hears: &[String],
+    mut say: impl FnMut(&str),
+) {
+    pressure.sample(&live.vm);
+    if pressure.due(live) {
+        loop {
+            let (more, high) = pressure.clean(live, said, 1000, &mut say);
+            if let Some(high) = high {
+                say(&high.message());
+                let names = hears.iter().filter(|it| heard(it) == Some(high.event));
+                let starts: Vec<_> = names.map(|it| live.vm.name(it)).collect();
+                live.happened(said, high.event, &starts, high.inputs());
+                break;
+            }
+            if !more {
+                break;
+            }
+        }
     }
 }

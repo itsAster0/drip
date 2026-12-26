@@ -1196,3 +1196,97 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
         }
     }
 }
+
+#[test]
+fn sim_uses_only_test_environment_values() {
+    let path = temp_app(
+        "environment",
+        r#"
+env SIM_HOST: text
+test env SIM_HOST = "test.in.example"
+state wrong = false
+always "uses test host" { check(!wrong) }
+test "host" { wrong = SIM_HOST != "test.in.example" }
+"#,
+    );
+    let output = || {
+        Command::new(env!("CARGO_BIN_EXE_drip"))
+            .arg("sim")
+            .arg(&path)
+            .args(["--runs", "1"])
+            .env("SIM_HOST", "process.in.example")
+            .output()
+            .unwrap()
+    };
+    fs::write(path.with_file_name(".env"), "SIM_HOST=file.in.example\n").unwrap();
+    let out = output();
+    assert!(out.status.success(), "{out:?}");
+    fs::write(
+        &path,
+        "env SIM_HOST: text\ntest \"missing\" { check(true) }\n",
+    )
+    .unwrap();
+    let out = output();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("test env SIM_HOST"),
+        "{out:?}"
+    );
+    assert!(!err.contains("in.example"), "{err}");
+}
+
+#[test]
+fn sim_runs_memory_warnings_and_computed_plugin_bounds_across_starts() {
+    let path = temp_app(
+        "limits",
+        r#"
+use wire
+memory 64 MB
+settings wire { tag: "chosen" }
+saved ready = false
+state rows: [int] = []
+state warned = false
+state finished = false
+on Memory.high { m => warned = m.limit == 33554432 && m.used > 0 }
+fn probe(n: int, tag: text) -> bool {
+  Wire.send(n: n, tag: tag) == "10 chosen"
+}
+always "reached the end" { check(!finished) }
+test "limits" {
+  earlier {
+    ready = Memory.used() >= 0 && probe(20, "x")
+  }
+  Memory.limit(32 MB)
+  Memory.warn_at(1%)
+  var all: [int] = []
+  for i in 0..50000 { all.push(i) }
+  rows = all
+  wait(1ms)
+  finished = ready && warned && Memory.used() > 0 && probe(20, "x")
+}
+"#,
+    );
+    let plugins = path.parent().unwrap().join("plugins");
+    fs::create_dir(&plugins).unwrap();
+    fs::write(
+        plugins.join("wire.drip"),
+        r#"
+pub settings {
+  /// Tries.
+  n: int = 3 from 1 to 10
+  /// Tag.
+  tag: text = "default" from 3 to 12
+}
+pub effect Wire { send(n: int = settings.n, tag: text = settings.tag) -> text }
+test answer Wire { send(n: int, tag: text) -> text { "{n} {tag}" } }
+"#,
+    )
+    .unwrap();
+    // A deliberate fault proves that neither start silently stopped at an unanswered call.
+    let out = run_sim(&path, &["--runs", "1", "--seed", "1"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !out.status.success() && text.contains("fault always:") && text.contains("reached the end"),
+        "{out:?}"
+    );
+}

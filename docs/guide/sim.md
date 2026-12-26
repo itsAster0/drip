@@ -28,6 +28,8 @@ test "sends a note" {
 }
 ```
 
+Use `test env` for build values. Simulation uses the app's limits and plugin settings, including computed overrides. It delivers memory warnings after cleanup, as on a phone.
+
 ## What it disturbs and what it finds
 
 | Perturbation | What it does |
@@ -56,5 +58,5 @@ test "sends a note" {
 ## What it doesn't find
 
 - **Across a restart:** after `kill`, the restarted app begins in a fresh VM, so `calls` and non-`saved` fake server state in tests start from nothing; a second send after a restart is not caught by `always`.
-- **Outside the engine:** iPhone, real threads, native plugin code, and phone memory limits.
+- **Outside the engine:** iPhone, real threads, native plugin code, and automatic lowering on small phones.
 - **Untested flows:** screens and branches that no test reaches are not searched.
