@@ -9,6 +9,7 @@ use crate::needs;
 use crate::rollback::lines_of;
 use crate::seen;
 use drip_code::Bug;
+use drip_compiler::environment::Mode;
 use drip_compiler::typed::{self, DeclKind, Id};
 use drip_compiler::{Built, Error, Lines, Looked, Spot, Why, build_for, build_to_run, show_place};
 use drip_engine::window::{Seen, Want};
@@ -27,9 +28,21 @@ const LIMITS: Limits = Limits {
 
 /// The app with its types, after its mistakes were shown when it has any.
 pub fn checked(app: &App) -> Option<typed::App> {
-    let (typed, errors) = app.check();
-    for error in errors.iter().filter(|error| !error.warning) {
-        eprintln!("{}", error.show_in(&app.shown_for(error)));
+    checked_with(app, Mode::Build, false)
+}
+
+/// The same in test mode, ignoring process environment and `.env`.
+pub fn checked_test(app: &App) -> Option<typed::App> {
+    checked_with(app, Mode::Test, false)
+}
+
+/// Checks with explicit environment mode and optional `W09` promotion.
+pub fn checked_with(app: &App, mode: Mode, deny_missing: bool) -> Option<typed::App> {
+    let (typed, errors) = app.check_with(mode, deny_missing);
+    for error in &errors {
+        if !error.warning || matches!(&*error.code, "W09" | "W10") {
+            eprintln!("{}", error.show_in(&app.shown_for(error)));
+        }
     }
     typed
 }
@@ -145,7 +158,12 @@ pub fn main_of(app: &App, typed: &typed::App) -> Result<Id, String> {
 
 /// The app with its types, and where it starts, as a phone gets it.
 pub fn typed_for_phone(app: &App) -> Option<(typed::App, Id)> {
-    let mut typed = checked(app)?;
+    typed_for_phone_with(app, false)
+}
+
+/// The same, optionally promoting `W09` to an error.
+pub fn typed_for_phone_with(app: &App, deny_missing: bool) -> Option<(typed::App, Id)> {
+    let mut typed = checked_with(app, Mode::Build, deny_missing)?;
     typed.asks_user = match needs::asked(app, &typed) {
         Ok(asked) => asked,
         Err(wrong) => {
@@ -302,7 +320,11 @@ pub fn one_of(
     looked_into: bool,
     then: impl FnOnce(&App, &mut Built, (Id, &str), Want) -> bool,
 ) -> bool {
-    let Some(mut typed) = checked(app) else {
+    let Some(mut typed) = (if test.is_some() {
+        checked_test(app)
+    } else {
+        checked(app)
+    }) else {
         return false;
     };
     typed.looked_into = looked_into;
@@ -478,7 +500,7 @@ pub fn test(files: &[&String]) -> bool {
     let mut good = problems.is_empty();
     let (mut passed, mut failed, mut not_yet) = (0, 0, 0);
     for app in &apps {
-        let Some(typed) = checked(app) else {
+        let Some(typed) = checked_test(app) else {
             good = false;
             continue;
         };

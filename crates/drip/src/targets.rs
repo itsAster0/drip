@@ -5,7 +5,7 @@ use crate::count;
 use crate::lists::phone_name;
 use crate::native::{self, shown_part};
 use crate::needs;
-use crate::run::{built_for_phone, only, typed_for_phone};
+use crate::run::{built_for_phone, only, typed_for_phone_with};
 use drip_compiler::native::phones;
 use drip_compiler::typed::{self, DeclKind, From, Id};
 use drip_compiler::{KNOWN_TARGETS, Spot, show_place};
@@ -177,8 +177,8 @@ fn build_one(
 
 /// `drip build app.drip out/app [--target <name>]`: the modules that phones run, for trying the app. Targets that can do the same get one
 /// together. Next to each is a file for `drip bug`, which stays on this computer because the sources are in it.
-pub fn build(file: &String, to: &str, only: Option<&str>) -> bool {
-    let done = build_all(file, to, only);
+pub fn build(file: &String, to: &str, only: Option<&str>, deny_missing: bool) -> bool {
+    let done = build_all(file, to, only, deny_missing);
     if let Err(errors) = &done {
         errors.iter().for_each(|it| eprintln!("{it}"));
     }
@@ -186,11 +186,16 @@ pub fn build(file: &String, to: &str, only: Option<&str>) -> bool {
 }
 
 /// Mistakes in the app are shown already, and then the list is empty.
-fn build_all(file: &String, to: &str, chosen: Option<&str>) -> Result<(), Vec<String>> {
+fn build_all(
+    file: &String,
+    to: &str,
+    chosen: Option<&str>,
+    deny_missing: bool,
+) -> Result<(), Vec<String>> {
     let one = |why| vec![why];
     let chosen = chosen.map(target).transpose().map_err(one)?;
     let app = &only(file).ok_or(vec![])?;
-    let (typed, main) = typed_for_phone(app).ok_or(vec![])?;
+    let (typed, main) = typed_for_phone_with(app, deny_missing).ok_or(vec![])?;
     let all = chosen.map_or_else(|| wanted(app), |target| Ok(vec![target]))?;
     let plugins = plugins_of(app)?;
     let build =

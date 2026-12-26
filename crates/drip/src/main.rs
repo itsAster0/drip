@@ -28,14 +28,17 @@ mod texts;
 mod ui;
 
 use app::{App, load};
+use drip_compiler::environment::{self, Mode};
 use drip_compiler::{Error, NOT_YET, format};
 use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
 drip settings <app.drip>                   Lists limits, ranges and where each is set
+drip env <app.drip> [--example]            Lists build-time environment names, types and origins without values. With --example writes .env.example
 drip fmt <files> [--check]                 Formats files. With --check it only says which ones it would change
-drip check <files> [--json] [--texts]      Finds mistakes in files and in those they use. With --texts also what has no `tr`.
+drip check <files> [--json] [--texts] [--error W09]
+                                           Finds mistakes in files and in those they use. With --texts also what has no `tr`.
                                            Ends with 0 when there are only warnings
 drip check <files> --ui [--json]           Draws each screen that the tests open on other phones, with large letters, in the dark and in each language,
                                            and finds what nobody can read, tap or hear there. `ui.txt` next to the app has its settings
@@ -48,7 +51,8 @@ drip look network|screen|theme <file> [test] [--from <recording> [--step <n>]] [
                                            Looks into a running app: what it asked for and what came back, why a part of the screen can't be seen
                                            and what was drawn again, or who says what a colour is. With --from it's a recording of `Replay`
 drip profile <file> [test]                 Says what each step of a test takes, what it draws and fetches and why, and what each line takes
-drip build <file> <module> [--target <t>]  Makes the module of an app, to try it on a phone. With --target only for one target
+drip build <file> <module> [--target <t>] [--error W09]
+                                           Makes the module of an app, to try it on a phone. With --target only for one target
 drip native <file> <folder> [manifest]     Writes the types and interfaces for the native code of an app's plugins, and its manifest with theirs
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
 drip replay <file> <app.drip> [step]       Goes through what a user did, from the text that `Replay` wrote down on a phone, and says from where this app
@@ -105,6 +109,7 @@ fn main() -> ExitCode {
         };
     }
     let known: &[&str] = match command {
+        "env" => &["--example"],
         "fmt" => &["--check"],
         "check" => &["--json", "--texts", "--ui"],
         "at" | "docs" => &["--json"],
@@ -113,6 +118,17 @@ fn main() -> ExitCode {
     };
     let (flags, rest): (Vec<&String>, Vec<&String>) =
         rest.iter().partition(|arg| known.contains(&arg.as_str()));
+    let (deny_missing, rest) = if matches!(command, "check" | "build") {
+        match split_error(&rest) {
+            Some(parsed) => parsed,
+            None => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    } else {
+        (false, rest)
+    };
     let (target, rest) = if command == "build" {
         match split_target(&rest) {
             Some(parsed) => parsed,
@@ -130,6 +146,7 @@ fn main() -> ExitCode {
     let good = match (command, rest.as_slice()) {
         _ if unknown => None,
         ("settings", [file]) => Some(settings(file)),
+        ("env", [file]) => Some(env_command(file, has("--example"))),
         ("guide", []) => print(guide::page(None)),
         ("guide", [topic]) => print(guide::page(Some(topic))),
         ("explain", [code]) => print(explain::explain(code)),
@@ -139,7 +156,7 @@ fn main() -> ExitCode {
         ("expand", [file, function]) => Some(expand(file, function)),
         ("fmt", [_, ..]) => Some(fmt_all(&rest, flag)),
         ("check", [_, ..]) if has("--ui") => Some(ui::check(&rest, flag)),
-        ("check", [_, ..]) => Some(check(&rest, flag, has("--texts"))),
+        ("check", [_, ..]) => Some(check(&rest, flag, has("--texts"), deny_missing)),
         ("fix", [_, ..]) => Some(fix(&rest)),
         ("built", [file, manifest, files @ ..]) => Some(built::built(file, manifest, files)),
         ("lsp", []) => Some(lsp::serve()),
@@ -150,7 +167,7 @@ fn main() -> ExitCode {
         ("show", [file, test]) => Some(run::show(file, Some(test))),
         ("profile", [file]) => Some(run::profile(file, None)),
         ("profile", [file, test]) => Some(run::profile(file, Some(test))),
-        ("build", [file, to]) => Some(targets::build(file, to, target)),
+        ("build", [file, to]) => Some(targets::build(file, to, target, deny_missing)),
         ("native", [file, to, own @ ..]) if own.len() < 2 => {
             Some(native::write(file, to, own.first().copied()))
         }
@@ -175,6 +192,34 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Extracts `--error W09` or `--error=W09` from command arguments. `None` when malformed.
+fn split_error<'a>(args: &[&'a String]) -> Option<(bool, Vec<&'a String>)> {
+    let mut deny_missing = false;
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--error" {
+            let code = args.get(i + 1)?.as_str();
+            if code != "W09" {
+                return None;
+            }
+            deny_missing = true;
+            i += 2;
+        } else if let Some(code) = arg.strip_prefix("--error=") {
+            if code != "W09" {
+                return None;
+            }
+            deny_missing = true;
+            i += 1;
+        } else {
+            rest.push(args[i]);
+            i += 1;
+        }
+    }
+    Some((deny_missing, rest))
 }
 
 /// Extracts `--target <name>` or `--target=<name>` from `build` arguments. `None` when malformed or repeated.
@@ -276,12 +321,12 @@ fn read_apps(files: &[&String]) -> (Vec<App>, bool) {
     (apps, problems.is_empty())
 }
 
-fn check(files: &[&String], as_json: bool, texts: bool) -> bool {
+fn check(files: &[&String], as_json: bool, texts: bool, deny_missing: bool) -> bool {
     let (apps, mut good) = read_apps(files);
     let mut messages = vec![];
     let (mut warnings, mut not_yet) = (0, 0);
     for app in &apps {
-        let (typed, mut errors) = app.check();
+        let (typed, mut errors) = app.check_with(Mode::Build, deny_missing);
         if let Some(typed) = typed {
             if texts {
                 errors.extend(drip_compiler::untranslated(&typed));
@@ -342,7 +387,9 @@ fn fix(files: &[&String]) -> bool {
     let (apps, mut good) = read_apps(files);
     let mut left = 0;
     for mut app in apps {
-        let texts = drip_compiler::fix(&app.sources(), &app.ignored, &maker::run);
+        let texts = environment::with_inputs(app.env_inputs(Mode::Build, false), || {
+            drip_compiler::fix(&app.sources(), &app.ignored, &maker::run)
+        });
         for (file, text) in app.files.iter_mut().zip(texts) {
             if file.text == text {
                 continue;
@@ -414,7 +461,9 @@ fn docs(name: &str, as_json: bool) -> bool {
     let Some(app) = apps.first().filter(|_| good) else {
         return false;
     };
-    let docs = match drip_compiler::docs(&app.sources(), 0) {
+    let docs = match environment::with_inputs(app.env_inputs(Mode::Build, false), || {
+        drip_compiler::docs(&app.sources(), 0)
+    }) {
         Ok(docs) => docs,
         Err(errors) => {
             show(&file, &app.files[0].text, &errors);
@@ -484,7 +533,9 @@ fn question(place: &str, as_json: bool) -> Option<bool> {
         eprintln!("{file} has no line {line} with a column {column}");
         return Some(false);
     };
-    let Some(place) = drip_compiler::at(&app.sources(), 0, byte, &maker::run) else {
+    let Some(place) = environment::with_inputs(app.env_inputs(Mode::Build, false), || {
+        drip_compiler::at(&app.sources(), 0, byte, &maker::run)
+    }) else {
         eprintln!("No value can stand there");
         return Some(false);
     };
@@ -557,6 +608,52 @@ fn settings(file: &String) -> bool {
             "{}.{} {}  ({source}, {range})  {}",
             app.files[setting.file].name, setting.name, setting.shown, setting.doc
         );
+    }
+    true
+}
+
+fn env_command(file: &String, example: bool) -> bool {
+    let Some(app) = run::only(file) else {
+        return false;
+    };
+    let (entries, dotenv_errors, _) = app.env_entries(Mode::Build, false);
+    if !dotenv_errors.is_empty() {
+        for err in dotenv_errors {
+            eprintln!("{err}");
+        }
+        return false;
+    }
+    if example {
+        let mut out = String::new();
+        for entry in &entries {
+            if let Some(doc) = &entry.doc {
+                for line in doc.lines() {
+                    out += &format!("# {}\n", line.trim());
+                }
+            }
+            let note = if entry.has_default {
+                format!("{}, has default", entry.ty)
+            } else if entry.optional {
+                format!("{}, optional", entry.ty)
+            } else {
+                entry.ty.clone()
+            };
+            out += &format!("# {note}\n{}=\n", entry.name);
+        }
+        let path = app.folder.join(".env.example");
+        if let Err(error) = std::fs::write(&path, out) {
+            eprintln!("{}: {error}", path.display());
+            return false;
+        }
+        println!("Wrote {}", path.display());
+        return true;
+    }
+    if entries.is_empty() {
+        println!("No environment names");
+        return true;
+    }
+    for entry in &entries {
+        println!("{}: {}  ({})", entry.name, entry.ty, entry.origin);
     }
     true
 }

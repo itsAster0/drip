@@ -6,6 +6,7 @@ use crate::app::{App, Open, home_of, load_open};
 use crate::json::{self, list, text};
 use crate::maker;
 use crate::release::Kept;
+use drip_compiler::environment::{self, Mode};
 use drip_compiler::{
     Choice, Edit, Error, Home, IN_TEXTS, NOT_YET, Outline, Renames, Span, check_types, choices,
     fix, format, meaning, outline, rest, uses,
@@ -277,7 +278,9 @@ impl Server {
             return self.publish(home, Messages::new());
         };
         let sources = app.sources();
-        let begun = check_types(&sources, &maker::run);
+        let env_inputs = app.env_inputs(Mode::Build, false);
+        let begun =
+            environment::with_inputs(env_inputs.clone(), || check_types(&sources, &maker::run));
         let good = begun.is_good();
         let mut first = Messages::new();
         if good {
@@ -296,7 +299,9 @@ impl Server {
                 return Ok(());
             }
         }
-        let (typed, mut errors) = app.translated(begun.finish(&maker::run));
+        let (typed, mut errors) = app.translated(environment::with_inputs(env_inputs, || {
+            begun.finish(&maker::run)
+        }));
         if let Some(typed) = typed {
             errors.extend(app.more(&typed));
         }
@@ -388,76 +393,79 @@ impl Server {
         let (sources, files) = (app.sources(), self.files(&app));
         let at = files.all[file].1.byte_of(params.get("position"))?;
         let run = &maker::run;
-        Some(Ok(match method {
-            "textDocument/hover" => {
-                let it = meaning(&sources, file, at, run)?;
-                let range = files.all[file].1.range(it.span);
-                let shown = it.text.map(|it| format!("```drip\n{it}\n```\n"));
-                let may = it.may.map_or(String::new(), |it| format!(". It {it}"));
-                let doc = it.doc.map_or(String::new(), |it| format!("\n\n{it}"));
-                let shown = format!("{}{}{may}{doc}", shown.unwrap_or_default(), it.what);
-                format!(
-                    "{{\"contents\":{{\"kind\":\"markdown\",\"value\":{}}},\"range\":{range}}}",
-                    text(&shown)
-                )
-            }
-            "textDocument/definition" => match meaning(&sources, file, at, run)?.made? {
-                Home::Given(file, span) => files.location(file, span)?,
-                Home::Other(name, code, span) => {
-                    let uri = text(&uri_of(&self.write(&name, &code)?));
-                    let range = Places::new(&code).range(span);
-                    format!("{{\"uri\":{uri},\"range\":{range}}}")
+        let env_inputs = app.env_inputs(Mode::Build, false);
+        environment::with_inputs(env_inputs, || {
+            Some(Ok(match method {
+                "textDocument/hover" => {
+                    let it = meaning(&sources, file, at, run)?;
+                    let range = files.all[file].1.range(it.span);
+                    let shown = it.text.map(|it| format!("```drip\n{it}\n```\n"));
+                    let may = it.may.map_or(String::new(), |it| format!(". It {it}"));
+                    let doc = it.doc.map_or(String::new(), |it| format!("\n\n{it}"));
+                    let shown = format!("{}{}{may}{doc}", shown.unwrap_or_default(), it.what);
+                    format!(
+                        "{{\"contents\":{{\"kind\":\"markdown\",\"value\":{}}},\"range\":{range}}}",
+                        text(&shown)
+                    )
                 }
-            },
-            "textDocument/references" => {
-                let with = params.get("context").get("includeDeclaration").is_true();
-                let all = uses(&sources, file, at, run).into_iter();
-                let all = all.filter(|it| with || !it.made);
-                list(all.filter_map(|it| files.location(it.file, it.span)))
-            }
-            "textDocument/completion" => {
-                let own = &app.files[file].text;
-                let names = used_names(&path, own, at);
-                let all = names.unwrap_or_else(|| choices(&sources, file, at, run));
-                self.items(&all, own, at)
-            }
-            _ => {
-                let released = match released(&home(&path)) {
-                    Ok(released) => released,
-                    Err(why) => return Some(Err(why)),
-                };
-                let texts = app.languages();
-                let renames = Renames {
-                    sources: &sources,
-                    texts: &texts,
-                    released: &released,
-                    run,
-                };
-                if method == "textDocument/prepareRename" {
-                    match renames.at(file, at) {
-                        Ok(span) => files.all[file].1.range(span),
-                        Err(why) => return Some(Err(why)),
+                "textDocument/definition" => match meaning(&sources, file, at, run)?.made? {
+                    Home::Given(file, span) => files.location(file, span)?,
+                    Home::Other(name, code, span) => {
+                        let uri = text(&uri_of(&self.write(&name, &code)?));
+                        let range = Places::new(&code).range(span);
+                        format!("{{\"uri\":{uri},\"range\":{range}}}")
                     }
-                } else {
-                    let renamed = match renames.to(file, at, params.get("newName").text()?) {
-                        Ok(renamed) => renamed,
+                },
+                "textDocument/references" => {
+                    let with = params.get("context").get("includeDeclaration").is_true();
+                    let all = uses(&sources, file, at, run).into_iter();
+                    let all = all.filter(|it| with || !it.made);
+                    list(all.filter_map(|it| files.location(it.file, it.span)))
+                }
+                "textDocument/completion" => {
+                    let own = &app.files[file].text;
+                    let names = used_names(&path, own, at);
+                    let all = names.unwrap_or_else(|| choices(&sources, file, at, run));
+                    self.items(&all, own, at)
+                }
+                _ => {
+                    let released = match released(&home(&path)) {
+                        Ok(released) => released,
                         Err(why) => return Some(Err(why)),
                     };
-                    if !renamed.also.is_empty() {
-                        let all = renamed.also.join("`, `");
-                        let why = format!(
-                            "`{all}` writes this name into a text, so that text is another one now"
-                        );
-                        tell(
-                            "window/showMessage",
-                            &format!("{{\"type\":3,\"message\":{}}}", text(&why)),
-                        )
-                        .ok()?;
+                    let texts = app.languages();
+                    let renames = Renames {
+                        sources: &sources,
+                        texts: &texts,
+                        released: &released,
+                        run,
+                    };
+                    if method == "textDocument/prepareRename" {
+                        match renames.at(file, at) {
+                            Ok(span) => files.all[file].1.range(span),
+                            Err(why) => return Some(Err(why)),
+                        }
+                    } else {
+                        let renamed = match renames.to(file, at, params.get("newName").text()?) {
+                            Ok(renamed) => renamed,
+                            Err(why) => return Some(Err(why)),
+                        };
+                        if !renamed.also.is_empty() {
+                            let all = renamed.also.join("`, `");
+                            let why = format!(
+                                "`{all}` writes this name into a text, so that text is another one now"
+                            );
+                            tell(
+                                "window/showMessage",
+                                &format!("{{\"type\":3,\"message\":{}}}", text(&why)),
+                            )
+                            .ok()?;
+                        }
+                        files.changes(&renamed.edits)
                     }
-                    files.changes(&renamed.edits)
                 }
-            }
-        }))
+            }))
+        })
     }
 
     /// Writes a file that is only there to be looked at.
@@ -519,7 +527,9 @@ impl Server {
         // An editor also asks by itself, for the lamp beside a line. This is too much work for that.
         let by_itself = context.get("triggerKind").number() == Some(2);
         if wants("source.fixAll") && !by_itself && errors.iter().any(|it| !it.edits.is_empty()) {
-            let fixed = fix(&app.sources(), &app.ignored, &maker::run);
+            let fixed = environment::with_inputs(app.env_inputs(Mode::Build, false), || {
+                fix(&app.sources(), &app.ignored, &maker::run)
+            });
             let edits = fixed.into_iter().enumerate().zip(&app.files);
             let edits = edits.filter(|((_, new), old)| *new != old.text);
             let edits = edits.map(|((file, text), old)| {
@@ -633,7 +643,7 @@ impl Files<'_> {
 const CAN: &str = r#"{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":2,"save":true},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{"triggerCharacters":["."]},"documentFormattingProvider":true,"documentSymbolProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix","source.fixAll"]}},"serverInfo":{"name":"drip"}}"#;
 
 /// Asks to be told when something else changes a file.
-const WATCH: &str = r#"{"jsonrpc":"2.0","id":"watch","method":"client/registerCapability","params":{"registrations":[{"id":"files","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":[{"globPattern":"**/*.drip"},{"globPattern":"**/texts/*.txt"}]}}]}}"#;
+const WATCH: &str = r#"{"jsonrpc":"2.0","id":"watch","method":"client/registerCapability","params":{"registrations":[{"id":"files","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":[{"globPattern":"**/*.drip"},{"globPattern":"**/texts/*.txt"},{"globPattern":"**/.env"}]}}]}}"#;
 
 fn answer(id: &Json, result: &str) -> String {
     format!(
@@ -755,7 +765,7 @@ fn symbols(all: &[Outline], places: &Places) -> String {
             "event" | "on" => 24,
             "scope" => 3,
             "screen" | "view" => 5,
-            "let" => 14,
+            "let" | "env" => 14,
             "test" => 6,
             _ => 13,
         };
@@ -782,7 +792,7 @@ fn kind_of_item(kind: &str) -> u8 {
         "enum" => 13,
         "word" => 14,
         "case" => 20,
-        "let" => 21,
+        "let" | "env" => 21,
         "type" | "record" | "handle" => 22,
         "generic" => 25,
         _ => 6,

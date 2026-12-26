@@ -2,6 +2,7 @@
 
 use drip_compiler::{
     Checked, Error, IN_TEXTS, Source, Texts, Written, brings_effect, cannot_run, check_and_make,
+    environment::{self, DotEnv, DotEnvError, Entry, Inputs, Mode},
     ignored, read_once, targets, translate,
     tree::{self, ItemKind},
     typed,
@@ -36,6 +37,7 @@ fn is_there(path: &Path, open: &Open) -> bool {
 /// Files of one folder belong to one app, and the plugins are in its folder `plugins`.
 #[derive(Default)]
 pub struct App {
+    pub folder: PathBuf,
     pub files: Vec<File>,
     /// So many of them, at the start, were asked for. The others are only used by those.
     pub given: usize,
@@ -85,16 +87,62 @@ impl App {
         all.collect()
     }
 
+    /// Environment inputs for this app: process env + `.env` in Build mode, isolated in Test mode.
+    pub fn env_inputs(&self, mode: Mode, deny_missing: bool) -> Inputs {
+        if mode == Mode::Test {
+            return Inputs {
+                mode,
+                deny_missing,
+                ..Inputs::default()
+            };
+        }
+        let process = std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok())))
+            .collect();
+        let dotenv = match std::fs::read(self.folder.join(".env")) {
+            Ok(bytes) => match String::from_utf8(bytes) {
+                Ok(text) => Some(DotEnv::Text(text)),
+                Err(_) => Some(DotEnv::InvalidUtf8),
+            },
+            Err(_) => None,
+        };
+        Inputs {
+            mode,
+            process,
+            dotenv,
+            deny_missing,
+        }
+    }
+
+    /// Declared environment entries and any `.env` parse errors, without printing values.
+    pub fn env_entries(
+        &self,
+        mode: Mode,
+        deny_missing: bool,
+    ) -> (Vec<Entry>, Vec<DotEnvError>, Vec<Error>) {
+        environment::inspect(&self.sources(), &self.env_inputs(mode, deny_missing))
+    }
+
     /// The app with its types when nothing is wrong, and what is.
     pub fn typed(&self) -> (Option<typed::App>, Vec<Error>) {
-        let checked = check_and_make(&self.sources(), &crate::maker::run);
+        let checked = environment::with_inputs(self.env_inputs(Mode::Build, false), || {
+            check_and_make(&self.sources(), &crate::maker::run)
+        });
         let _ = self.made.set(checked.made);
         (checked.app, checked.errors)
     }
 
     /// The same with its translations.
     pub fn check(&self) -> (Option<typed::App>, Vec<Error>) {
-        self.translated(check_and_make(&self.sources(), &crate::maker::run))
+        self.check_with(Mode::Build, false)
+    }
+
+    /// Checks with explicit environment mode and optional `W09` promotion.
+    pub fn check_with(&self, mode: Mode, deny_missing: bool) -> (Option<typed::App>, Vec<Error>) {
+        let checked = environment::with_inputs(self.env_inputs(mode, deny_missing), || {
+            check_and_make(&self.sources(), &crate::maker::run)
+        });
+        self.translated(checked)
     }
 
     pub fn translated(&self, checked: Checked) -> (Option<typed::App>, Vec<Error>) {
@@ -166,11 +214,15 @@ impl App {
         let app = folder.join("app.drip");
         if !self.files.iter().all(|file| file.plugin)
             && let Ok(text) = text_of(&app, open)
-            && read_once(&text)
-                .file
-                .items
-                .iter()
-                .any(|i| matches!(i.kind, ItemKind::Limit(..) | ItemKind::Settings(..)))
+            && read_once(&text).file.items.iter().any(|i| {
+                matches!(
+                    i.kind,
+                    ItemKind::Limit(..)
+                        | ItemKind::Settings(..)
+                        | ItemKind::Env { .. }
+                        | ItemKind::TestEnv(..)
+                )
+            })
         {
             self.add(&app, false, open)?;
         }
@@ -342,6 +394,7 @@ pub fn load_open(paths: &[PathBuf], open: &Open) -> (Vec<App>, Vec<String>) {
         problems.extend(app.add(path, plugin, open).err());
     }
     for (folder, app) in &mut apps {
+        app.folder = folder.clone();
         app.given = app.files.len();
         problems.extend(app.add_reached(folder, open).err());
         problems.extend(app.add_texts(folder, open).err());
