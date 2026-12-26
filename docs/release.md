@@ -456,7 +456,7 @@ With a channel, `https://..` is the address of [the server](server.md), and the 
 2. When the user has joined another channel, that one comes first, and then the app's own in the same way.
 3. **The newest of all lists that it may take counts.** From there on it's a release as any other, with every check.
 
-**Whether it fits a rule and is in a share, the phone decides itself.** No fact about the phone is ever sent. For the share, it makes a random number once, for its first look, and keeps it next to the releases. The first 8 bytes of SHA-256 of that number and
+**Whether it fits a rule and is in a share, the phone decides itself.** No fact about the phone is ever sent. A phone that downloads a module file which only a ruled release (such as `language hi`) gives out still shows by asking for that file that it fits the rule; the rule is still the better way, because the server learns nothing from phones that don't fit and the phone names nothing. For the share, it makes a random number once, for its first look, and keeps it next to the releases. The first 8 bytes of SHA-256 of that number and
 the number of the release, divided by 100, leave a rest from 0 to 99. When the share is higher, the phone is in. So who is in at 10 is in at 50, another release goes to
 other phones, and 10 of 100 are in within what chance allows.
 
@@ -474,9 +474,9 @@ All clauses in a rule must fit; several values after one word mean one of them. 
 
 | Decision | Reason |
 |---|---|
-| The random number and all phone facts stay on the phone and are never sent, shown or backed up | Nobody can follow a phone or fingerprint it from update requests. The server still sees only `drip` as the client name |
+| The random number and all phone facts stay on the phone and are never sent, shown or backed up | Nobody can follow a phone or fingerprint it from update requests. The server still sees only `drip` as the client name (though downloading a file that only a ruled release uses still shows the phone fit that rule) |
 | `.next` carries the rule as canonical UTF-8 text after a `u16` length | Small (2 extra bytes with no rule, ~20–60 bytes with one), and a new fact needs no new format: older phones parse unknown words as "not me" |
-| Rule matching runs before signature verification on `.next` | A phone excluded by a rule skips an ECDSA check; a release that fits still goes through every signature, SHA-256, build and saved-type check |
+| Rule matching runs before signature verification on `.next` | A phone excluded by a rule skips an ECDSA check; because the parser sees untrusted bytes from anybody, it never panics, bounds time and memory by the 1,024-byte limit, and is tested with random and cut bytes. Whatever it can't read means `.list`, and every check after it (signature, SHA-256, build, saved types) stays unchanged |
 | `android` reads the major version from `Build.VERSION.RELEASE` with an `SDK_INT` fallback | Developers think in Android 12, not API 31/32, and future releases still parse without updating the app |
 | `cpu` comes from the running library's target architecture (`cfg!(target_arch)`) | An arm64 phone running an arm32 APK runs the arm32 library, so `cpu arm32` hits the exact binary that needs a fix |
 | `language` uses the app's own language and remembers it across restarts | Works when the user picked an in-app language, and still works if a broken release crashes before `Phone.language` runs; switching language waits for the next look instead of hammering the server |
