@@ -4,6 +4,7 @@
 mod replay;
 mod rng;
 mod run;
+mod settings;
 mod shrink;
 mod trace;
 
@@ -13,25 +14,30 @@ use crate::json;
 use crate::live::fetches;
 use crate::native::{can, unanswered};
 use crate::run::{checked, main_of, tests_of};
+use drip_code::border::Value;
 use drip_compiler::typed::{self, DeclKind, EffectKind, Id, Type};
 use drip_compiler::{Built, Looked, Why, build_for, build_to_run, place, quoted, show_place};
 use rng::Rng;
-use run::{EffectMeta, InvariantMeta, Plan, TestMeta, record_replay, run_one};
+use run::{EffectMeta, InvariantMeta, Plan, TestMeta, record_replay, run_one, run_sim_hook};
+use settings::{Settings, parse_duration};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use trace::{ALL_CHECKS, ALL_FAULTS, Fault, Stats};
+use trace::{Fault, Stats};
 
-/// Default number of runs per test, wall-clock cap, and max injected actions per run.
-const DEFAULT_RUNS: usize = 200;
-const DEFAULT_TIME: Duration = Duration::from_secs(10);
-const DEFAULT_STEPS: usize = 40;
-const DEFAULT_SEED: u64 = 1;
+struct CliOptions {
+    file: String,
+    test: Option<String>,
+    seed: Option<u64>,
+    runs: Option<usize>,
+    time: Option<Option<Duration>>,
+    replay_dir: PathBuf,
+    as_json: bool,
+}
 
 struct Options {
     file: String,
-    test: Option<String>,
     seed: u64,
     runs: usize,
     time: Option<Duration>,
@@ -41,23 +47,28 @@ struct Options {
 
 /// `drip sim app.drip [test] [--seed <n>] [--runs <n>] [--time <dur>] [--replay <dir>] [--json]`.
 pub fn command(args: &[String]) -> Option<bool> {
-    let options = parse_args(args)?;
-    let (apps, problems) = load(&[&options.file]);
+    let cli = parse_args(args)?;
+    let (apps, problems) = load(&[&cli.file]);
     for problem in &problems {
         eprintln!("{problem}");
     }
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Some(false);
     };
-    Some(simulate(app, &options))
+    let settings = match settings::read(app) {
+        Ok(s) => s,
+        Err(why) => {
+            eprintln!("{why}");
+            return Some(false);
+        }
+    };
+    Some(simulate(app, &cli, settings))
 }
 
-fn parse_args(args: &[String]) -> Option<Options> {
-    let mut seed = DEFAULT_SEED;
-    let mut runs = DEFAULT_RUNS;
-    let mut time = Some(DEFAULT_TIME);
-    let mut time_set = false;
-    let mut runs_set = false;
+fn parse_args(args: &[String]) -> Option<CliOptions> {
+    let mut seed = None;
+    let mut runs = None;
+    let mut time = None;
     let mut replay_dir = std::env::temp_dir();
     let mut as_json = false;
     let mut positional: Vec<&String> = vec![];
@@ -70,20 +81,19 @@ fn parse_args(args: &[String]) -> Option<Options> {
                 i += 1;
             }
             "--seed" => {
-                seed = args.get(i + 1)?.parse().ok()?;
+                seed = Some(args.get(i + 1)?.parse().ok()?);
                 i += 2;
             }
             "--runs" => {
-                runs = args.get(i + 1)?.parse().ok()?;
-                if runs == 0 {
+                let n: usize = args.get(i + 1)?.parse().ok()?;
+                if n == 0 {
                     return None;
                 }
-                runs_set = true;
+                runs = Some(n);
                 i += 2;
             }
             "--time" => {
-                time = parse_duration(args.get(i + 1)?)?;
-                time_set = true;
+                time = Some(parse_duration(args.get(i + 1)?)?);
                 i += 2;
             }
             "--replay" => {
@@ -91,20 +101,19 @@ fn parse_args(args: &[String]) -> Option<Options> {
                 i += 2;
             }
             _ if arg.starts_with("--seed=") => {
-                seed = arg["--seed=".len()..].parse().ok()?;
+                seed = Some(arg["--seed=".len()..].parse().ok()?);
                 i += 1;
             }
             _ if arg.starts_with("--runs=") => {
-                runs = arg["--runs=".len()..].parse().ok()?;
-                if runs == 0 {
+                let n: usize = arg["--runs=".len()..].parse().ok()?;
+                if n == 0 {
                     return None;
                 }
-                runs_set = true;
+                runs = Some(n);
                 i += 1;
             }
             _ if arg.starts_with("--time=") => {
-                time = parse_duration(&arg["--time=".len()..])?;
-                time_set = true;
+                time = Some(parse_duration(&arg["--time=".len()..])?);
                 i += 1;
             }
             _ if arg.starts_with("--replay=") => {
@@ -118,16 +127,12 @@ fn parse_args(args: &[String]) -> Option<Options> {
             }
         }
     }
-    // `--runs N` without `--time` runs all N deterministically (for CI).
-    if runs_set && !time_set {
-        time = None;
-    }
     let (file, test) = match positional.as_slice() {
         [file] => ((*file).clone(), None),
         [file, test] => ((*file).clone(), Some((*test).clone())),
         _ => return None,
     };
-    Some(Options {
+    Some(CliOptions {
         file,
         test,
         seed,
@@ -138,28 +143,24 @@ fn parse_args(args: &[String]) -> Option<Options> {
     })
 }
 
-fn parse_duration(raw: &str) -> Option<Option<Duration>> {
-    let raw = raw.trim();
-    if raw == "0" || raw == "0s" || raw == "0ms" {
-        return Some(None);
-    }
-    if let Some(ms) = raw.strip_suffix("ms") {
-        let n: u64 = ms.parse().ok()?;
-        return Some((n > 0).then(|| Duration::from_millis(n)));
-    }
-    if let Some(s) = raw.strip_suffix('s') {
-        let n: u64 = s.parse().ok()?;
-        return Some((n > 0).then(|| Duration::from_secs(n)));
-    }
-    if let Some(m) = raw.strip_suffix('m') {
-        let n: u64 = m.parse().ok()?;
-        return Some((n > 0).then(|| Duration::from_secs(n * 60)));
-    }
-    let n: u64 = raw.parse().ok()?;
-    Some((n > 0).then(|| Duration::from_secs(n)))
-}
+fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
+    let seed = cli.seed.unwrap_or(settings.seed);
+    let runs = cli.runs.unwrap_or(settings.runs);
+    // `--runs N` without `--time` runs all N deterministically (for CI).
+    let time = match cli.time {
+        Some(t) => t,
+        None if cli.runs.is_some() => None,
+        None => settings.time,
+    };
+    let options = Options {
+        file: cli.file.clone(),
+        seed,
+        runs,
+        time,
+        replay_dir: cli.replay_dir.clone(),
+        as_json: cli.as_json,
+    };
 
-fn simulate(app: &App, options: &Options) -> bool {
     let Some(mut typed) = checked(app) else {
         return false;
     };
@@ -167,17 +168,21 @@ fn simulate(app: &App, options: &Options) -> bool {
     typed.sim = true;
 
     let mut tests = tests_of(app, &typed);
-    if let Some(filter) = &options.test {
-        let exact: Vec<Id> = tests
+    let filters: Vec<&str> = if let Some(filter) = &cli.test {
+        vec![filter.as_str()]
+    } else {
+        settings.tests.iter().map(String::as_str).collect()
+    };
+    if !filters.is_empty() {
+        let matched: Vec<Id> = tests
             .iter()
             .copied()
-            .filter(|&id| typed.decls[id].name == *filter)
+            .filter(|&id| {
+                let name = typed.decls[id].name.as_str();
+                filters.iter().any(|f| name == *f || name.contains(f))
+            })
             .collect();
-        if !exact.is_empty() {
-            tests = exact;
-        } else {
-            tests.retain(|&id| typed.decls[id].name.contains(filter.as_str()));
-        }
+        tests = matched;
     }
     if tests.is_empty() {
         eprintln!("{} has no matching tests to simulate", app.files[0].path);
@@ -190,10 +195,12 @@ fn simulate(app: &App, options: &Options) -> bool {
             d.file < app.given && matches!(d.kind, DeclKind::Always(_))
         })
         .collect();
+    let hooks = sim_hooks(&typed);
 
     let main_id = main_of(app, &typed).ok();
     let mut wanted = tests.clone();
     wanted.extend(&invariants);
+    wanted.extend(&hooks);
     if let Some(main_id) = main_id {
         wanted.push(main_id);
     }
@@ -209,7 +216,16 @@ fn simulate(app: &App, options: &Options) -> bool {
         }
     };
 
-    let plan = build_plan(app, &typed, &built, &tests, &invariants, main_id);
+    let plan = build_plan(
+        app,
+        &typed,
+        &built,
+        &tests,
+        &invariants,
+        &hooks,
+        main_id,
+        &settings,
+    );
     if plan.tests.is_empty() {
         eprintln!("No tests in {} can run yet", app.files[0].path);
         return false;
@@ -289,6 +305,9 @@ fn simulate(app: &App, options: &Options) -> bool {
         }
     }
 
+    // Drop findings explicitly accepted in code with `// sim: <kind> ok, <reason>`.
+    unique.retain(|fault| !is_accepted(app, fault));
+
     // Export a `drip replay 1` file for each minimized fault when the app can build for a phone.
     if !unique.is_empty()
         && let Some(phone_module) = silent_phone_module(app)
@@ -311,7 +330,7 @@ fn simulate(app: &App, options: &Options) -> bool {
                 &plan,
                 &unique,
                 &total_stats,
-                options,
+                &options,
                 total_jobs,
                 stopped_early
             )
@@ -321,7 +340,7 @@ fn simulate(app: &App, options: &Options) -> bool {
             &plan,
             &unique,
             &total_stats,
-            options,
+            &options,
             total_jobs,
             stopped_early,
         );
@@ -329,13 +348,46 @@ fn simulate(app: &App, options: &Options) -> bool {
     unique.is_empty()
 }
 
+/// Discovers `pub fn ...(s: Sim)` hooks in plugins and app files.
+fn sim_hooks(typed: &typed::App) -> Vec<Id> {
+    let sim_id = typed
+        .decls
+        .iter()
+        .position(|d| d.name == "Sim" && typed.files[d.file].from == typed::From::Language);
+    let Some(sim_id) = sim_id else {
+        return vec![];
+    };
+    typed
+        .decls
+        .iter()
+        .enumerate()
+        .filter(|(_, decl)| {
+            let DeclKind::Fn(func) = &decl.kind else {
+                return false;
+            };
+            decl.public
+                && decl.scope.is_none()
+                && func.generics.is_empty()
+                && func.result == Type::Nil
+                && matches!(
+                    &*func.inputs,
+                    [one] if matches!(&one.ty, Type::Named(id, _) if *id == sim_id)
+                )
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_plan(
     app: &App,
     typed: &typed::App,
     built: &Built,
     tests: &[Id],
     invariants: &[Id],
+    hooks: &[Id],
     main_id: Option<Id>,
+    settings: &Settings,
 ) -> Plan {
     let mut test_metas = vec![];
     for (at, &id) in tests.iter().enumerate() {
@@ -373,7 +425,23 @@ fn build_plan(
         run.func.is_ok().then(|| run.start.clone())
     });
 
-    let (effects, real_effects) = collect_effects(typed);
+    let (mut effects, real_effects) = collect_effects(typed);
+    let mut plugin_events: Vec<(String, Vec<Value>)> = vec![];
+    let hooks_base = tests.len() + invariants.len();
+    for offset in 0..hooks.len() {
+        let run = &built.runs[hooks_base + offset];
+        if run.func.is_err() {
+            continue;
+        }
+        let hook = run_sim_hook(&built.module, &run.start);
+        for (effect_name, allowed_cases) in hook.errors {
+            if let Some(meta) = effects.get_mut(&effect_name) {
+                meta.cases.retain(|(idx, _, _)| allowed_cases.contains(idx));
+            }
+        }
+        plugin_events.extend(hook.events);
+    }
+
     let languages: Vec<String> = app.texts.iter().map(|t| t.name.clone()).collect();
     let plugin_files: Vec<bool> = app.files.iter().map(|f| f.plugin).collect();
     let drawn = built.drawn_all().collect();
@@ -395,13 +463,45 @@ fn build_plan(
         drawn,
         test_funcs,
         invariants: inv_metas,
+        plugin_events,
         languages,
         plugin_files,
         tests: test_metas,
-        faults: ALL_FAULTS.to_vec(),
-        checks: ALL_CHECKS.to_vec(),
-        max_steps: DEFAULT_STEPS,
+        faults: settings.faults.clone(),
+        checks: settings.checks.clone(),
+        max_steps: settings.steps,
     }
+}
+
+/// Whether the code explicitly accepts this finding on its line or the line directly above:
+/// `// sim: <kind> ok, <reason>`. Without a non-empty reason it is ignored.
+fn is_accepted(app: &App, fault: &Fault) -> bool {
+    let Some(spot) = fault.spot else {
+        return false;
+    };
+    let Some(file) = app.files.get(spot.file) else {
+        return false;
+    };
+    let line = place(&file.text, spot.span.start).0;
+    let lines = file
+        .text
+        .lines()
+        .skip(line.saturating_sub(2))
+        .take(if line > 1 { 2 } else { 1 });
+    lines.enumerate().any(|(at, code)| {
+        let Some((before, comment)) = code.split_once("// sim: ") else {
+            return false;
+        };
+        let is_above = at == 0 && line > 1;
+        if is_above && !before.trim().is_empty() {
+            return false;
+        }
+        let Some(rest) = comment.strip_prefix(fault.kind.name()) else {
+            return false;
+        };
+        rest.strip_prefix(" ok, ")
+            .is_some_and(|why| !why.trim().is_empty())
+    })
 }
 
 /// Collects every effect call and fallible function's error enum cases from `typed::App`, plus the set of genuine effect call names.

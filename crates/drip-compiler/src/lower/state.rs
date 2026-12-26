@@ -67,7 +67,9 @@ impl<'t> Lower<'t> {
                 let prefix = if is_always { "always" } else { "run" };
                 format!("{prefix} {file} {:?} {before}", decl.name)
             }
-            DeclKind::Fn(function) if function.inputs.is_empty() => {
+            DeclKind::Fn(function)
+                if function.inputs.is_empty() || (self.app.sim && function.inputs.len() == 1) =>
+            {
                 format!("run {}", self.types.path(id))
             }
             DeclKind::Let(_) => format!("run {}", self.types.path(id)),
@@ -168,15 +170,18 @@ impl<'t> Lower<'t> {
         let given = match &self.app.decls[decl].kind {
             DeclKind::Fn(function) => {
                 let result = self.ty(&function.result);
-                let scope = self.scope_of(decl, None).into_iter().collect();
+                let mut from: Vec<Slot> = self.scope_of(decl, None).into_iter().collect();
+                if self.app.sim && function.inputs.len() == 1 {
+                    from.push(self.int(0));
+                }
                 let slots = if self.is_single(decl) {
-                    self.single(decl, &[].into(), scope, &result)
+                    self.single(decl, &[].into(), from, &result)
                 } else if self.is_worker(decl) {
                     let stored = self.types.stored(&function.result);
-                    self.worker_call(decl, &[].into(), scope, &stored, &function.result)
+                    self.worker_call(decl, &[].into(), from, &stored, &function.result)
                 } else {
                     let func = self.function(Key::Decl(decl, [].into()));
-                    self.call_function(func, scope, &result)
+                    self.call_function(func, from, &result)
                 };
                 self.packed(slots, &result)
             }
@@ -1565,6 +1570,36 @@ impl<'t> Lower<'t> {
         let given = given.flat_map(|value| self.expr(value)).collect();
         let name = crate::HAPPEN.to_string() + &self.effect_name(id, at);
         self.ask(name, given, &Type::Nil);
+    }
+
+    pub(super) fn sim_errors(&mut self, id: Id, at: usize, call: &'t Call) {
+        if !self.app.sim {
+            return;
+        }
+        let given: Vec<Slot> = call
+            .inputs
+            .iter()
+            .flatten()
+            .flat_map(|value| self.expr(value))
+            .collect();
+        let name =
+            drip_code::needs::TELL.to_string() + crate::SIM_ERROR + &self.effect_name(id, at);
+        self.tell(name, given, vec![]);
+    }
+
+    pub(super) fn sim_event(&mut self, id: Id, at: usize, call: &'t Call) {
+        if !self.app.sim {
+            return;
+        }
+        let given: Vec<Slot> = call
+            .inputs
+            .iter()
+            .flatten()
+            .flat_map(|value| self.expr(value))
+            .collect();
+        let name =
+            drip_code::needs::TELL.to_string() + crate::SIM_EVENT + &self.effect_name(id, at);
+        self.tell(name, given, vec![]);
     }
 
     pub(super) fn start_own(&mut self, id: FuncId) {

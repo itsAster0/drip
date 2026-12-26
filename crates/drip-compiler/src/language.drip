@@ -151,6 +151,9 @@ pub type ScreenWarning {
   fix: text? = nil
 }
 
+/// Passed to a plugin's `pub fn ...(s: Sim)` in `drip sim` to narrow allowed errors (`s.errors`) or add events (`s.event`).
+pub type Sim { }
+
 // Members.
 
 type Text { len: int }

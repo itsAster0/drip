@@ -174,6 +174,7 @@ pub(crate) struct Known {
     pub shape: Id,
     pub use_: Id,
     pub use_warning: Id,
+    pub sim: Id,
     pub fill_language: Id,
 }
 

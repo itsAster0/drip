@@ -80,6 +80,14 @@ impl<'t> Lower<'t> {
                 self.happen(*id, *at, call, span);
                 return (vec![], Type::Nil);
             }
+            Target::SimErrors(id, at) => {
+                self.sim_errors(*id, *at, call);
+                return (vec![], Type::Nil);
+            }
+            Target::SimEvent(id, at) => {
+                self.sim_event(*id, *at, call);
+                return (vec![], Type::Nil);
+            }
             Target::Back => {
                 self.back(call);
                 return (vec![], Type::Nil);

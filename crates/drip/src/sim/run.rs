@@ -10,7 +10,8 @@ use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
 use drip_code::needs::{TELL, WORKER, heard, without_hosts};
 use drip_compiler::{
-    ANSWERED, CAME, EVENT, GAVE, HAPPEN, Lines, OLDER, ORIGINAL, SIM_MISSING, Spot,
+    ANSWERED, CAME, EVENT, GAVE, HAPPEN, Lines, OLDER, ORIGINAL, SIM_ERROR, SIM_EVENT, SIM_MISSING,
+    Spot,
 };
 use drip_engine::layout::{Id, hears};
 use drip_engine::live::{End, Live, Out, Outside, Word, take_older};
@@ -85,6 +86,8 @@ pub struct Plan {
     /// Module function indices that belong directly to `test` bodies (not app code).
     pub test_funcs: HashSet<usize>,
     pub invariants: Vec<InvariantMeta>,
+    /// Typed events registered by plugin `pub fn ...(s: Sim)` hooks (`(event_name, payload_values)`).
+    pub plugin_events: Vec<(String, Vec<Value>)>,
     pub languages: Vec<String>,
     pub plugin_files: Vec<bool>,
     pub tests: Vec<TestMeta>,
@@ -370,6 +373,64 @@ enum Driver<'a> {
         action_at: usize,
         probe_overlay: bool,
     },
+}
+
+/// Collected registrations from one plugin `pub fn ...(s: Sim)` hook.
+pub struct SimHookResult {
+    pub errors: HashMap<String, Vec<usize>>,
+    pub events: Vec<(String, Vec<Value>)>,
+}
+
+/// Executes one plugin `pub fn ...(s: Sim)` hook on a fresh VM and collects its `s.errors` and `s.event` registrations.
+pub fn run_sim_hook(module: &Checked, start_name: &str) -> SimHookResult {
+    let mut said = Said::default();
+    let mut live = Live::new(Vm::empty(LIMITS), module.clone(), None, &mut said);
+    let start = live.vm.name(start_name);
+    begin_event(&mut live, &mut said, APP, start);
+    let mut errors: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut events: Vec<(String, Vec<Value>)> = vec![];
+    for _ in 0..32 {
+        let outs = std::mem::take(&mut said.outs);
+        if outs.is_empty() {
+            break;
+        }
+        for out in outs {
+            match out {
+                Out::Tell { effect, inputs } => {
+                    let name = live.vm.text(effect);
+                    if let Some(rest) = name.strip_prefix(TELL) {
+                        if let Some(effect_name) = rest.strip_prefix(SIM_ERROR) {
+                            if let [Value::List(items)] = inputs.as_slice() {
+                                let entry = errors.entry(effect_name.to_string()).or_default();
+                                for item in items {
+                                    let case = match item {
+                                        Value::Int(c) => usize::try_from(*c).ok(),
+                                        Value::Record(fields) => match fields.first() {
+                                            Some(Value::Int(c)) => usize::try_from(*c).ok(),
+                                            _ => None,
+                                        },
+                                        _ => None,
+                                    };
+                                    if let Some(c) = case
+                                        && !entry.contains(&c)
+                                    {
+                                        entry.push(c);
+                                    }
+                                }
+                            }
+                        } else if let Some(event_name) = rest.strip_prefix(SIM_EVENT) {
+                            events.push((event_name.to_string(), inputs));
+                        }
+                    }
+                }
+                Out::Start { call, effect, .. } if live.vm.text(effect) == GAVE => {
+                    live.answer(&mut said, call, vec![]);
+                }
+                _ => {}
+            }
+        }
+    }
+    SimHookResult { errors, events }
 }
 
 /// Runs one deterministic simulation of `plan.tests[test_index]`.
@@ -1688,6 +1749,10 @@ fn next_injection(
                     language,
                 });
             }
+            if !plan.plugin_events.is_empty() {
+                let index = rng.below(plan.plugin_events.len());
+                choices.push(Injected::PluginEvent { index });
+            }
             if choices.is_empty() {
                 return None;
             }
@@ -1988,6 +2053,34 @@ fn apply_injection(
                     if *dark { ", dark" } else { "" },
                     if *rtl { ", rtl" } else { "" }
                 ),
+                spot: None,
+            });
+            Ok(true)
+        }
+        Injected::PluginEvent { index } => {
+            if plan.plugin_events.is_empty() {
+                return Ok(false);
+            }
+            let (event, inputs) = &plan.plugin_events[*index % plan.plugin_events.len()];
+            consecutive.clear();
+            stats.events += 1;
+            if let Some(log) = rlog {
+                log.events.push(ReplayEvent::Happened {
+                    ms: sim.now.as_millis() as u64,
+                    event: event.clone(),
+                    inputs: inputs.clone(),
+                });
+            }
+            let starts: Vec<u32> = sim
+                .hears
+                .iter()
+                .filter(|it| heard(it) == Some(event.as_str()))
+                .map(|it| sim.live.vm.name(it))
+                .collect();
+            sim.live
+                .happened(&mut sim.said, event, &starts, inputs.clone());
+            steps.push(Step {
+                text: format!("event {}", in_file(event)),
                 spot: None,
             });
             Ok(true)

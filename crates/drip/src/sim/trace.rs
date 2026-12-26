@@ -50,6 +50,22 @@ pub enum Perturb {
     Phone,
 }
 
+impl Perturb {
+    pub fn name(self) -> &'static str {
+        match self {
+            Perturb::Slow => "slow",
+            Perturb::Order => "order",
+            Perturb::Fail => "fail",
+            Perturb::Tap => "tap",
+            Perturb::Back => "back",
+            Perturb::Away => "away",
+            Perturb::Kill => "kill",
+            Perturb::Clock => "clock",
+            Perturb::Phone => "phone",
+        }
+    }
+}
+
 pub const ALL_FAULTS: [Perturb; 9] = [
     Perturb::Slow,
     Perturb::Order,
@@ -108,6 +124,8 @@ pub enum Injected {
         rtl: bool,
         language: usize,
     },
+    /// Fire a typed event registered by a plugin's `pub fn ...(s: Sim)` hook.
+    PluginEvent { index: usize },
 }
 
 /// Concrete sequence of choices recorded during a run, so the exact run can be replayed or shrunk.
@@ -142,6 +160,7 @@ pub struct Stats {
     pub kills: usize,
     pub clock: usize,
     pub phone: usize,
+    pub events: usize,
 }
 
 impl Stats {
@@ -159,6 +178,7 @@ impl Stats {
         self.kills += other.kills;
         self.clock += other.clock;
         self.phone += other.phone;
+        self.events += other.events;
     }
 
     pub fn summary(&self) -> String {
@@ -177,6 +197,7 @@ impl Stats {
             (self.kills, "kills"),
             (self.clock, "clock"),
             (self.phone, "phone"),
+            (self.events, "events"),
         ];
         for (n, label) in items {
             if n > 0 {

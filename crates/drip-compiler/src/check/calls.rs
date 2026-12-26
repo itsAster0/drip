@@ -855,6 +855,25 @@ impl<'a> Checker<'a> {
             self.look_at(args, block);
             return wrong(span);
         }
+        if matches!(inner, Type::Named(id, _) if *id == self.known.sim) {
+            if let Some(block) = block {
+                self.look_at(&[], Some(block));
+            }
+            return match name.text.as_str() {
+                "errors" => self.sim_errors(args, span),
+                "event" => self.sim_event(args, span),
+                other => {
+                    self.error(
+                        "E007",
+                        name.span,
+                        format!("`Sim` has no `{other}`"),
+                        "write `s.errors(Effect.call, [..])` or `s.event(Effect.event, value)`",
+                    );
+                    self.look_at(args, None);
+                    wrong(span)
+                }
+            };
+        }
         // One text of all of them, which is private when they are.
         let join = name.text == "join";
         let joined = match inner {
@@ -2221,6 +2240,110 @@ impl<'a> Checker<'a> {
         };
         call(
             Target::Happen(id, at),
+            simple(Type::Nil, inputs),
+            None,
+            span,
+        )
+    }
+
+    fn sim_errors(&mut self, args: &'a [tree::Arg], span: Span) -> Expr {
+        let [what, list] = args else {
+            self.error(
+                "E020",
+                span,
+                "`s.errors` takes an effect call and a list of errors",
+                "write `s.errors(Http.get, [.Offline, .TimedOut])`",
+            );
+            self.look_at(args, None);
+            return wrong(span);
+        };
+        let Some(subject) = self.subject(&what.value) else {
+            self.look_at(&args[1..], None);
+            return wrong(span);
+        };
+        let ExprKind::Fn(Target::Effect(id, at)) = subject.kind else {
+            let source = self.source(what.value.span);
+            self.error(
+                "E081",
+                what.value.span,
+                format!("`{source}` isn't an effect call"),
+                "name an effect call without `( )`, such as `Http.get`",
+            );
+            self.look_at(&args[1..], None);
+            return wrong(span);
+        };
+        let kind = match &subject.ty {
+            Type::Fn(_, result) => match result.as_ref() {
+                Type::OrError(_, kind) => *kind,
+                _ => {
+                    let source = self.source(what.value.span);
+                    self.error(
+                        "E081",
+                        what.value.span,
+                        format!("`{source}` doesn't fail with an error"),
+                        "only a call whose result ends with `!` can have simulated errors",
+                    );
+                    self.look_at(&args[1..], None);
+                    return wrong(span);
+                }
+            },
+            _ => return wrong(span),
+        };
+        let want = Type::list(Type::named(kind, &[]));
+        let cases = self.value(&list.value, &want, Role::Other("errors for `s.errors`"));
+        call(
+            Target::SimErrors(id, at),
+            simple(Type::Nil, vec![Some(cases)]),
+            None,
+            span,
+        )
+    }
+
+    fn sim_event(&mut self, args: &'a [tree::Arg], span: Span) -> Expr {
+        let [what, with @ ..] = args else {
+            self.error(
+                "E020",
+                span,
+                "`s.event` takes an event of an effect, and what comes with it",
+                "write `s.event(Links.opened, \"/broken\")`",
+            );
+            return wrong(span);
+        };
+        let (event, gives) = self.event(&what.value);
+        let source = self.source(what.value.span).to_string();
+        let Event::Effect(id, at) = event else {
+            if !gives.is_wrong() {
+                self.error(
+                    "E081",
+                    what.value.span,
+                    format!("`{source}` isn't the event of an effect"),
+                    "name an effect's `on` event, such as `Links.opened`",
+                );
+            }
+            return wrong(span);
+        };
+        let inputs = match (with, &gives) {
+            ([], Type::Nil) => vec![],
+            ([with], gives) if *gives != Type::Nil => {
+                let role = format!("`{source}` gives");
+                vec![Some(self.value(&with.value, gives, Role::Other(&role)))]
+            }
+            _ => {
+                let (what, write) = match gives {
+                    Type::Nil => ("nothing", format!("s.event({source})")),
+                    _ => ("one value", format!("s.event({source}, value)")),
+                };
+                self.error(
+                    "E020",
+                    span,
+                    format!("`{source}` comes with {what}"),
+                    format!("write `{write}`"),
+                );
+                return wrong(span);
+            }
+        };
+        call(
+            Target::SimEvent(id, at),
             simple(Type::Nil, inputs),
             None,
             span,

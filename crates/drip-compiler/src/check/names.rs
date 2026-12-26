@@ -790,6 +790,7 @@ impl<'a> Checker<'a> {
             shape: id("Shape"),
             use_: id("Use"),
             use_warning: id("UseWarning"),
+            sim: id("Sim"),
             fill_language: id("language_fill"),
         }
     }

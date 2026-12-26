@@ -43,7 +43,7 @@ each begins with a design.
 | 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. [Its server](server.md) takes releases, has channels and shares, and [a dashboard](server.md#the-dashboard) |
 | 8 | `undo` for single changes: `+=` and `-=` note what they added, not only the old value | [It's there](live.md#what-a-note-holds). Two quick likes from 10, of which one fails, make 11 in any order of the answers |
 | 9 | Records that are values | [They're there](spec.md#records-that-are-values). A list doesn't hold them directly, because [reading would get slower](speed.md#lists-that-hold-values-directly) |
-| 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | What always has to be true in an app, as a test says it. Settings: how many runs, what may go wrong, the number that brings a run back |
+| 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | [It's there](sim.md) |
 | 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | [They're there](checks.md), without "what moved since the last time" |
 
 ### Compiled modules

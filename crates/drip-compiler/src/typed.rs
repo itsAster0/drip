@@ -866,6 +866,10 @@ pub enum Target {
     Calls,
     /// `happen(Push.opened, note)`: an effect, one of its events, and what comes with it.
     Happen(Id, usize),
+    /// `s.errors(Http.get, [.Offline, ..])` in a plugin `Sim` hook.
+    SimErrors(Id, usize),
+    /// `s.event(Links.opened, "/broken")` in a plugin `Sim` hook.
+    SimEvent(Id, usize),
     /// `back()` or `back(answer)`
     Back,
 }

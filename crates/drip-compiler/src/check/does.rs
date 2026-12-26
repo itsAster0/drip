@@ -722,6 +722,9 @@ impl<'t> Scan<'_, '_, 't> {
                 self.values(call, place);
                 self.step(Some(Act::Pause), None, span, place);
             }
+            Target::SimErrors(..) | Target::SimEvent(..) => {
+                self.values(call, place);
+            }
             Target::Back => {
                 self.values(call, place);
                 self.step(Some(Act::Change), None, span, place);

@@ -597,3 +597,279 @@ test "loads page" {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sim_txt_settings_and_cli_override() {
+    let path = temp_app(
+        "sim_txt",
+        r#"
+effect Net { fetch() -> [text]! }
+state first = ""
+
+fn load() {
+  let got = Net.fetch() else {
+    let empty: [text] = []
+    first = empty[0]
+    return
+  }
+  if got.len > 0 { first = got[0] }
+}
+
+screen Home() {
+  column {
+    text(first)
+    button("Load") { load() }
+  }
+}
+
+fn main() { open(Home()) }
+
+test "alpha" {
+  answer(Net.fetch, ["ok"])
+  open(Home())
+  press("Load")
+}
+
+test "beta" {
+  answer(Net.fetch, ["ok"])
+  open(Home())
+  press("Load")
+}
+"#,
+    );
+    let sim_txt = path.parent().unwrap().join("sim.txt");
+    // Disable `fail` and select only "alpha" with 12 runs and no time cap.
+    fs::write(
+        &sim_txt,
+        "runs 12\ntime 0\nfaults slow, order\ntests \"alpha\"\nseed 7\n",
+    )
+    .unwrap();
+    let out = run_sim(&path, &[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "with `fail` disabled in sim.txt, expected 0 faults:\n{text}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("12 runs of 1 test"), "got:\n{text}");
+    assert!(text.contains("seed 7"), "got:\n{text}");
+
+    // CLI `--runs` and `--seed` override `sim.txt`.
+    let out2 = run_sim(&path, &["--runs", "5", "--seed", "99"]);
+    let text2 = String::from_utf8_lossy(&out2.stdout);
+    assert!(out2.status.success(), "got:\n{text2}");
+    assert!(text2.contains("5 runs of 1 test"), "got:\n{text2}");
+    assert!(text2.contains("seed 99"), "got:\n{text2}");
+}
+
+#[test]
+fn acceptance_comment_requires_reason() {
+    let accepted = temp_app(
+        "accept_ok",
+        r#"
+effect Net { get(id: text) -> text! }
+state count = 0
+
+fn hammer() {
+  var tries = 0
+  while tries < 10 {
+    tries += 1
+    // sim: loop ok, intentional tight poll in this test
+    let ok = Net.get("same") else { continue }
+    count += 1
+    return
+  }
+}
+
+screen Home() { button("Go") { hammer() } }
+fn main() { open(Home()) }
+
+test "polls" {
+  answer(Net.get, "ok")
+  open(Home())
+  press("Go")
+}
+"#,
+    );
+    let out = run_sim(&accepted, &["--seed", "1", "--runs", "40"]);
+    assert!(
+        out.status.success(),
+        "accepted loop should pass:\n{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    let no_reason = temp_app(
+        "accept_no_reason",
+        r#"
+effect Net { get(id: text) -> text! }
+state count = 0
+
+fn hammer() {
+  var tries = 0
+  while tries < 10 {
+    tries += 1
+    // sim: loop ok,
+    let ok = Net.get("same") else { continue }
+    count += 1
+    return
+  }
+}
+
+screen Home() { button("Go") { hammer() } }
+fn main() { open(Home()) }
+
+test "polls" {
+  answer(Net.get, "ok")
+  open(Home())
+  press("Go")
+}
+"#,
+    );
+    let out2 = run_sim(&no_reason, &["--seed", "1", "--runs", "40"]);
+    assert!(
+        !out2.status.success(),
+        "comment without reason must NOT silence fault:\n{}",
+        String::from_utf8_lossy(&out2.stdout)
+    );
+}
+
+#[test]
+fn plugin_sim_hook_narrows_errors_and_fires_events() {
+    // 1. Plugin `s.errors` restricts `Net.fetch` to `.Offline` only, so a crash on `.TimedOut` never fires.
+    let narrowed = temp_app(
+        "plugin_errors",
+        r#"
+use net
+state label = ""
+
+fn load() {
+  let got = Net.fetch() else err {
+    if err == .TimedOut {
+      let empty: [text] = []
+      label = empty[0]
+    }
+    return
+  }
+  label = got
+}
+
+screen Home() {
+  column {
+    text(label)
+    button("Load") { load() }
+  }
+}
+
+fn main() { open(Home()) }
+
+test "loads" {
+  answer(Net.fetch, "ok")
+  open(Home())
+  press("Load")
+}
+"#,
+    );
+    let plugins = narrowed.parent().unwrap().join("plugins");
+    fs::create_dir_all(&plugins).unwrap();
+    fs::write(
+        plugins.join("net.drip"),
+        r#"
+pub effect Net {
+  fetch() -> text!
+  on push: text
+}
+answer Net
+pub fn sim_net(s: Sim) {
+  s.errors(Net.fetch, [.Offline])
+}
+"#,
+    )
+    .unwrap();
+    let out = run_sim(&narrowed, &["--seed", "1", "--runs", "40"]);
+    assert!(
+        out.status.success(),
+        "plugin s.errors([.Offline]) should prevent .TimedOut bug:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 2. Plugin `s.event` injects a typed `Net.push` event that exposes a bug in `on Net.push`.
+    let with_event = temp_app(
+        "plugin_event",
+        r#"
+use net
+state last = ""
+
+on Net.push { payload =>
+  if payload == "/broken" {
+    let xs: [text] = []
+    last = xs[0]
+  }
+}
+
+screen Home() {
+  column {
+    text(last)
+    button("Ping") {
+      let got = Net.fetch() else { return }
+      last = got
+    }
+  }
+}
+
+fn main() { open(Home()) }
+
+test "pings" {
+  answer(Net.fetch, "ok")
+  open(Home())
+  press("Ping")
+}
+"#,
+    );
+    let plugins2 = with_event.parent().unwrap().join("plugins");
+    fs::create_dir_all(&plugins2).unwrap();
+    fs::write(
+        plugins2.join("net.drip"),
+        r#"
+pub effect Net {
+  fetch() -> text!
+  on push: text
+}
+answer Net
+pub fn sim_net(s: Sim) {
+  s.event(Net.push, "/broken")
+}
+"#,
+    )
+    .unwrap();
+    let out2 = run_sim(&with_event, &["--seed", "1", "--runs", "40"]);
+    let text2 = String::from_utf8_lossy(&out2.stdout);
+    let err2 = String::from_utf8_lossy(&out2.stderr);
+    assert!(
+        !out2.status.success(),
+        "plugin s.event should expose bug in on Net.push:\n{text2}\nstderr:\n{err2}"
+    );
+    assert!(text2.contains("fault bug:"), "got:\n{text2}");
+    assert!(text2.contains("event Net.push"), "got:\n{text2}");
+}
+
+#[test]
+fn help_and_guide_cover_sim() {
+    let help = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .output()
+        .expect("runs drip");
+    let help_text = String::from_utf8_lossy(&help.stderr);
+    assert!(
+        help_text.contains("drip sim"),
+        "USAGE missing drip sim:\n{help_text}"
+    );
+
+    let guide = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .args(["guide", "sim"])
+        .output()
+        .expect("runs drip guide sim");
+    assert!(guide.status.success());
+    let guide_text = String::from_utf8_lossy(&guide.stdout);
+    assert!(guide_text.contains("always"), "got:\n{guide_text}");
+    assert!(guide_text.contains("sim.txt"), "got:\n{guide_text}");
+}
