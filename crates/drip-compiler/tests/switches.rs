@@ -202,7 +202,7 @@ test "one start" {
         .iter()
         .position(|d| matches!(d.kind, drip_compiler::typed::DeclKind::Test(_)))
         .unwrap();
-    let built = drip_compiler::build_to_run(&app, &[test]).unwrap();
+    let mut built = drip_compiler::build_to_run(&app, &[test]).unwrap();
     let result = live::run_test(
         &built.module,
         &built.runs[0].earlier,
@@ -219,7 +219,7 @@ test "one start" {
         live::Eyes::default(),
     );
     match result {
-        live::Outcome::Gave(_) => (),
+        live::Outcome::Gave(values) => assert!(built.failed(test, &values).is_none(), "{values:?}"),
         live::Outcome::Bug(bug) => panic!("{bug}"),
         _ => panic!("test did not finish"),
     }
