@@ -1,7 +1,7 @@
 //! `drip release --send`, `drip rollback --send`, `drip sync` and `drip channel` with a server that listens on this machine. The keys and
 //! the login are made here.
 
-use drip_engine::release::List;
+use drip_engine::release::{List, decode_next};
 use drip_server::{Folder, Logins, Settings, Store, new, open, start};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -91,7 +91,11 @@ impl Place {
         let bytes = store
             .read(&format!("{APP}/{channel}/{short}/0.{ending}"))
             .unwrap()?;
-        let signed = &bytes[usize::from(ending == "next")..];
+        let signed = if ending == "next" {
+            decode_next(&bytes)?.2
+        } else {
+            &bytes[..]
+        };
         let length = u32::from_le_bytes(signed[..4].try_into().unwrap()) as usize;
         Some(List::decode(&signed[4 + length..]).unwrap().number)
     }
@@ -652,4 +656,221 @@ fn what_the_server_says_is_checked_and_what_it_lost_comes_back() {
         ann.write("release/settings", line);
         assert!(ann.bad(SEND).contains(why));
     }
+}
+
+#[test]
+fn rules_on_channel_and_release_send() {
+    let place = Place::new("rules");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    ann.write("app.drip", &script(2));
+    ann.good(SEND);
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
+    assert_eq!(place.phones(&ann, "main", "next"), None);
+
+    // Send release 3 with `--for` and `--share`: lands in `.next` atomically, `.list` stays at 2.
+    ann.write("app.drip", &script(3));
+    let (ok, text) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--share",
+        "10",
+        "--for",
+        "android 12.., language hi en, maker acme",
+    ]);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains(
+            "10% of the phones of `main` with Android 12 or later, language en or hi, maker acme"
+        ),
+        "{text}"
+    );
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
+    assert_eq!(place.phones(&ann, "main", "next"), Some(3));
+
+    // Raising share without `--for` keeps the existing rule, even at 100%.
+    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--share", "100", "--yes"]);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("all phones with Android 12 or later, language en or hi, maker acme"),
+        "{text}"
+    );
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
+    assert_eq!(place.phones(&ann, "main", "next"), Some(3));
+
+    // Replacing a ruled release with another ruled release warns about phones of the old rule staying on 2.
+    ann.write("app.drip", &script(4));
+    let (ok, text) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--for",
+        "cpu arm64",
+    ]);
+    assert!(ok, "{text}");
+    assert!(text.contains("won't get release 3"), "{text}");
+    assert!(text.contains("stay on release 2"), "{text}");
+    assert_eq!(place.phones(&ann, "main", "list"), Some(2));
+    assert_eq!(place.phones(&ann, "main", "next"), Some(4));
+
+    // `--for all` widens release 4 to all phones (`.list` = 4, `.next` gone).
+    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--for", "all", "--yes"]);
+    assert!(ok, "{text}");
+    assert_eq!(place.phones(&ann, "main", "list"), Some(4));
+    assert_eq!(place.phones(&ann, "main", "next"), None);
+
+    // `--remind` changes the app reminder threshold, and `drip rollback` refuses `--for`.
+    let (ok, text) = ann.drip(&["channel", "app.drip", "--remind", "14d", "--yes"]);
+    assert!(ok, "{text}");
+    assert!(ann.good("channel app.drip").contains("warn after 14d"));
+    let (ok, text) = ann.drip(&[
+        "rollback",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--for",
+        "android 12..",
+    ]);
+    assert!(!ok && text.contains("always goes to all phones"), "{text}");
+    let (ok, text) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--for",
+        "android 12..",
+    ]);
+    assert!(!ok && text.contains("only work with `--send`"), "{text}");
+
+    // `--at` (parsed in local TZ, shown in both local and UTC), `--steps`, and `--cancel`.
+    ann.write("app.drip", &script(5));
+    let future = drip_server::format_offset(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 7200,
+        330,
+    );
+    let local_input = future.strip_suffix(" +05:30").unwrap();
+    let out = ann
+        .command(&[
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--send",
+            "--yes",
+            "--share",
+            "10, 100 after 6h",
+            "--at",
+            local_input,
+            "--steps",
+            "mon-fri 9-17",
+        ])
+        .env("TZ", "IST-5:30")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{text}");
+    assert!(
+        text.contains("+05:30 (")
+            && text.contains("UTC)")
+            && text.contains("steps mon-fri 9-17 +05:30"),
+        "{text}"
+    );
+    assert_eq!(place.phones(&ann, "main", "list"), Some(4));
+    assert_eq!(place.phones(&ann, "main", "next"), None);
+    // Cancel takes it back before it begins.
+    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--cancel", "--yes"]);
+    assert!(ok && text.contains("hadn't begun yet"), "{text}");
+    // `--new --for` and `--steps`: omitting them on a later `--new` preserves them; `--for all` / `--steps any` removes them.
+    let (ok, text) = ann.drip(&[
+        "channel",
+        "app.drip",
+        "main",
+        "--new",
+        "--for",
+        "android 12..",
+        "--steps",
+        "mon-fri 9-17 UTC",
+        "--yes",
+    ]);
+    assert!(
+        ok && text.contains("Android 12 or later") && text.contains("steps mon-fri 9-17 UTC"),
+        "{text}"
+    );
+    let (ok, text) = ann.drip(&[
+        "channel", "app.drip", "main", "--new", "--share", "25", "--yes",
+    ]);
+    assert!(
+        ok && text.contains("Android 12 or later") && text.contains("steps mon-fri 9-17 UTC"),
+        "{text}"
+    );
+    let (ok, text) = ann.drip(&[
+        "channel", "app.drip", "main", "--new", "--share", "100", "--for", "all", "--steps", "any",
+        "--yes",
+    ]);
+    assert!(
+        ok && text.contains("removes the rule") && text.contains("removes the step hours"),
+        "{text}"
+    );
+
+    // Unreadable TZ prints explicit notice instead of silently using UTC, AND a second `--at` / rollback warns about replaced waiting release.
+    let future2 = drip_server::format_offset(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 10_800,
+        0,
+    );
+    let future2_no_utc = future2.strip_suffix(" UTC").unwrap();
+    ann.write("app.drip", &script(6));
+    let out = ann
+        .command(&[
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--send",
+            "--yes",
+            "--at",
+            future2_no_utc,
+        ])
+        .env("TZ", "Not/AZone")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{text}");
+    assert!(
+        text.contains("Your time zone can't be read, so this is UTC"),
+        "{text}"
+    );
+    // Second `--at` release names the waiting release it replaces!
+    ann.write("app.drip", &script(7));
+    let (ok, text) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--at",
+        &future2,
+    ]);
+    assert!(ok && text.contains("replaces waiting release 6"), "{text}");
+    // Rollback names the waiting release it clears!
+    let (ok, text) = ann.drip(&[
+        "rollback",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--to",
+        "1.0",
+    ]);
+    assert!(ok && text.contains("also takes back release 7"), "{text}");
 }

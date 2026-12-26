@@ -59,7 +59,7 @@ drip lsp                                   Answers an editor over standard input
 drip docs <file, plugin or name> [--json]  What a file offers to others, such as `drip docs http`, or the language under a name such as `Error`
 drip expand <file> [function]              What was made for the types of an app, such as `'json.decode<Mark>'`
                                            or the `outing` of `use form.of(Outing) as outing`
-drip release <app.drip> <manifest> [--send] [--try] [--weight usual|important|urgent] [--note <text>] [--note-in <lang> <text>]
+drip release <app.drip> <manifest> [--send [--share ..] [--for ..] [--at ..] [--steps ..]] [--try] [--weight usual|important|urgent] [--note <text>] [--note-in <lang> <text>]
                                            Makes an update for each app build in use, or says why the store is needed.
                                            Stops when git or the server has a release of somebody else that isn't here yet.
                                            With --send it says where it goes, asks, and brings it to the server in `release/settings`.
@@ -69,9 +69,9 @@ drip rollback <app.drip> <manifest> [--to <release>] [--send] [--yes] [--try] [-
                                            Makes a new release with the code of an older one: `@-1`, or what --to names. It says what that
                                            changes for people and asks first. With --yes it doesn't ask, and with --try it writes nothing
 drip sync <app.drip> <manifest>            Gets the releases that are on the server and not here, and checks them. Gives the server what it has lost
-drip channel <app.drip> [<channel> [<release>] [--share '10, 50 after 6h'] [--stop] [--new] [--add]] [--yes]
+drip channel <app.drip> [<channel> [<release>] [--share '10, 50 after 6h'] [--for 'android 12..'] [--at '2026-12-28 09:00'] [--steps 'mon-fri 9-17'] [--stop] [--cancel] [--new] [--add] | --remind 30d] [--yes]
                                            Shows what each channel gives to phones, or changes one: gives it a release such as `beta@`, sends
-                                           that to more phones, stops it, or lets new releases go there. It says what will happen and asks first
+                                           that to more phones or to those fitting a rule, schedules it, stops or cancels it, or sets defaults. It says what will happen and asks first
 drip built <app.drip> <manifest> <files>   Says whether the finished app is the one that its list promises. The files are each `libdrip.so`
                                            and `classes.dex` that goes into it
 drip keys <app.drip>                       Makes the keys that sign releases

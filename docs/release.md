@@ -443,22 +443,47 @@ stops.drip:12:9: There is no item at this place of a list
 
 ### Channels and shares
 
-With a channel, `https://..` is the address of [the server](server.md), and the lists are in `<app id>/<channel>/` there. Beside `<turn>.list` there can be `<turn>.next`: a byte
-with a share from 0 to 100, and then a signed list for so many of 100 phones.
+With a channel, `https://..` is the address of [the server](server.md), and the lists are in `<app id>/<channel>/` there. Beside `<turn>.list` there can be `<turn>.next`:
 
-1. The phone asks for `.next`. If it's in that share, this is the list of the channel. If not, or when there is none, `.list` is.
+| Part | Bytes |
+|---|---|
+| Share | One byte, 0 to 100 |
+| Rule length | `u16` little-endian, 0 to 1,024 (`0` means all phones) |
+| Rule | UTF-8 text in canonical form, such as `android 12.., language en hi, maker acme` |
+| Signed list | The length of the signature as `u32`, the signature, and the list, as in `.list` |
+
+1. The phone asks for `.next`. If its header and rule parse, this phone fits the rule, the signature and list pass all checks, and it's in the share, this is the list of the channel. If not, or when there is none, `.list` is.
 2. When the user has joined another channel, that one comes first, and then the app's own in the same way.
 3. **The newest of all lists that it may take counts.** From there on it's a release as any other, with every check.
 
-**Whether it's in a share, the phone decides itself.** It makes a random number once, for its first look, and keeps it next to the releases. The first 8 bytes of SHA-256 of that number and
+**Whether it fits a rule and is in a share, the phone decides itself.** No fact about the phone is ever sent. A phone that downloads a module file which only a ruled release (such as `language hi`) gives out still shows by asking for that file that it fits the rule; the rule is still the better way, because the server learns nothing from phones that don't fit and the phone names nothing. For the share, it makes a random number once, for its first look, and keeps it next to the releases. The first 8 bytes of SHA-256 of that number and
 the number of the release, divided by 100, leave a rest from 0 to 99. When the share is higher, the phone is in. So who is in at 10 is in at 50, another release goes to
 other phones, and 10 of 100 are in within what chance allows.
 
+**Facts the phone knows locally:**
+
+| Word | On Android | How it matches |
+|---|---|---|
+| `android` | Leading major number of `Build.VERSION.RELEASE`, or fallback from `Build.VERSION.SDK_INT` on previews (`26..27`→8, `28`→9, `29`→10, `30`→11, `31..32`→12, `n`→`n - 20`) | Exact integer or inclusive range (`12..`, `..13`, `12..14`) |
+| `language` | The app's active language from `Languages` (kept across restarts), or else the app's picked locale or `Locale.getDefault()` | Case-insensitive tag or prefix before `-` (`en` fits `en` and `en-US`; `pt-br` fits `pt-BR`) |
+| `cpu` | The architecture `libdrip.so` was compiled for (`arm64`, `arm32`, `x86`) | Exact match |
+| `maker` | `Build.MANUFACTURER`, trimmed | Case-insensitive exact match |
+| `model` | `Build.MODEL`, trimmed | Case-insensitive exact match |
+
+All clauses in a rule must fit; several values after one word mean one of them. **A word that a phone doesn't know means "not me"**, and a value it doesn't recognize for a known word doesn't match either. **Whatever is wrong with `.next`** (share above 100, rule longer than 1,024 bytes, bad UTF-8 or syntax, bad signature, wrong app or build), `.list` counts.
+
 | Decision | Reason |
 |---|---|
-| The number is never sent, shown or in a backup | Nobody can follow a phone with it. The server only sees that somebody took a file |
-| A phone that can't write it down is in no share | It would make another one at each start, and be in every share sooner or later |
-| **Whatever is wrong with a `.next`, `.list` counts.** Any error of the server counts as "there is none" too | Nobody signs a share, so a wrong one must not keep a phone from what all get |
+| The random number and all phone facts stay on the phone and are never sent, shown or backed up | Nobody can follow a phone or fingerprint it from update requests. The server still sees only `drip` as the client name (though downloading a file that only a ruled release uses still shows the phone fit that rule) |
+| `.next` carries the rule as canonical UTF-8 text after a `u16` length | Small (2 extra bytes with no rule, ~20–60 bytes with one), and a new fact needs no new format: older phones parse unknown words as "not me" |
+| Rule matching runs before signature verification on `.next` | A phone excluded by a rule skips an ECDSA check; because the parser sees untrusted bytes from anybody, it never panics, bounds time and memory by the 1,024-byte limit, and is tested with random and cut bytes. Whatever it can't read means `.list`, and every check after it (signature, SHA-256, build, saved types) stays unchanged |
+| `android` reads the major version from `Build.VERSION.RELEASE` with an `SDK_INT` fallback | Developers think in Android 12, not API 31/32, and future releases still parse without updating the app |
+| `cpu` comes from the running library's target architecture (`cfg!(target_arch)`) | An arm64 phone running an arm32 APK runs the arm32 library, so `cpu arm32` hits the exact binary that needs a fix |
+| `language` uses the app's own language and remembers it across restarts | Works when the user picked an in-app language, and still works if a broken release crashes before `Phone.language` runs; switching language waits for the next look instead of hammering the server |
+| A phone that can't write `.chance` skips `.next`, even for a rule at 100% | If `noBackupFilesDir` can't be written for `.chance`, it can't store downloaded release files either, so skipping `.next` avoids a wasted request |
+| **Whatever is wrong with a `.next`, `.list` counts.** Any error of the server counts as "there is none" too | Nobody signs a share or a rule, so a wrong one must not keep a phone from what all get |
+| "Only with Wi-Fi" is left out | Over-the-air updates ship only bytecode modules, not native libraries or media. Measured across all eight apps in `samples/*`, a whole release module is 27 to 124 kB (timer 27 kB, trial 31 kB, habits 45 kB, phone 57 kB, expenses 61 kB, news 61 kB, shop 65 kB, weather 124 kB) — smaller than one photo |
+| One shared table of cases tests both the server and the phone | Guarantees that parsing, ranges, quotes, language prefixes, invalid syntax and unknown words mean the exact same thing on both sides |
 | **A phone that joined `beta` also takes what `main` has**, when that is newer | A script can't lock a phone into a channel, also not one that is gone. And when a developer forgets `beta`, its users still get every repair |
 | Native code keeps the channel, in a file of its own | It's there before any script runs, and when none can |
 | What a new release joins is only kept once its first screen was seen | As all that it saves. A release that undoes itself leaves no channel behind |
@@ -471,7 +496,7 @@ to the server and 186 back, measured on the emulator with `drip-server` and with
 server leaves it open, as nginx does. `drip-server` itself closes each. Whoever joined another channel asks up to four times.
 
 [tools/android-channels](../tools/android-channels) does all this on the emulator with `drip-server` on the same computer: a share of nobody, the last one without this phone and the
-first one with it, a plan, a stop, going back, a channel that isn't there, joining and leaving one, and the server away.
+first one with it, a rule that fits and one that doesn't, a plan, a stop, going back, a channel that isn't there, joining and leaving one, and the server away.
 
 ## Updates from a script
 

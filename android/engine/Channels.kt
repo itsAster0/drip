@@ -1,5 +1,6 @@
 package drip.engine
 
+import android.os.Build
 import android.util.AtomicFile
 import java.io.File
 import java.io.IOException
@@ -51,8 +52,17 @@ internal class Channels(val own: String, folder: File) {
         }
     }
 
-    /** For `updates.rs`. */
-    fun lines() = "$own\n${joined ?: ""}\n$chance"
+    /** For `updates.rs`: channels, chance, and the five local facts (cpu comes from the library itself). */
+    fun lines(language: String = ""): String = listOf(
+        own,
+        joined ?: "",
+        chance,
+        androidMajor().toString(),
+        clean(language),
+        "",
+        clean(Build.MANUFACTURER ?: ""),
+        clean(Build.MODEL ?: ""),
+    ).joinToString("\n")
 
     private fun AtomicFile.text() = try {
         readFully().decodeToString()
@@ -76,5 +86,21 @@ internal class Channels(val own: String, folder: File) {
         /** As `is_channel` on the server. */
         fun isName(name: String) = NAME.matches(name)
         private val NAME = Regex("[a-z0-9][a-z0-9-]{0,29}")
+
+        /** Major Android version from `RELEASE`, falling back to `SDK_INT` on preview codenames. */
+        internal fun androidMajor(release: String = Build.VERSION.RELEASE ?: "", sdk: Int = Build.VERSION.SDK_INT): Int {
+            val lead = release.trim().takeWhile { it in '0'..'9' }
+            lead.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+            return when (sdk) {
+                26, 27 -> 8
+                28 -> 9
+                29 -> 10
+                30 -> 11
+                31, 32 -> 12
+                else -> (sdk - 20).coerceAtLeast(1)
+            }
+        }
+
+        private fun clean(text: String) = text.map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
     }
 }

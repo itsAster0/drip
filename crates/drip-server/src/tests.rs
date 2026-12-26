@@ -9,7 +9,8 @@ use crate::state::{Change, Shares};
 use crate::store::{Folder, Store, tests::Temp};
 use drip_code::{Module, encode};
 use drip_engine::release::{
-    Channels, Download, Feature, File, Kind, List, Look, Next, Releases, Type, is_in, join, sha256,
+    Channels, Download, Facts, Feature, File, Kind, List, Look, Next, Releases, Rule, Type,
+    decode_next, is_in, join, sha256,
 };
 use drip_release::{Keys, Listed, Slip, Went};
 use std::collections::BTreeMap;
@@ -198,7 +199,10 @@ fn shown(keeper: &Keeper, channel: &str, ending: &str) -> Option<(u64, Option<u8
     let path = format!("{APP}/{channel}/{short}/0.{ending}");
     let bytes = keeper.store.read(&path).unwrap()?;
     let (share, signed) = match ending {
-        "next" => (Some(bytes[0]), &bytes[1..]),
+        "next" => {
+            let (share, _, signed) = decode_next(&bytes)?;
+            (Some(share), signed)
+        }
         _ => (None, &bytes[..]),
     };
     let list = List::decode(&signed[4 + 3..]).unwrap();
@@ -763,7 +767,7 @@ fn channels_shares_and_stops_do_what_they_say() {
         keeper.store.read(&path.replace('S', &short)).unwrap()
     };
     assert_eq!(
-        read("main/S/0.next").unwrap()[1..],
+        decode_next(&read("main/S/0.next").unwrap()).unwrap().2,
         read("beta/S/0.list").unwrap()
     );
 
@@ -1108,6 +1112,7 @@ impl Phone {
                 own: "main".into(),
                 joined: None,
                 chance: name.into(),
+                facts: Facts::default(),
             },
         }
     }
@@ -1174,6 +1179,8 @@ fn a_phone_takes_what_the_server_has() {
     ask(Change::New {
         channel: "main".into(),
         shares: Shares::read("0, 100 after 7d").unwrap(),
+        rule: Rule::all(),
+        hours: None,
     });
     release(4);
     all(&|_| 3);
@@ -1181,6 +1188,9 @@ fn a_phone_takes_what_the_server_has() {
         ask(Change::Share {
             channel: "main".into(),
             shares: Shares::read(share).unwrap(),
+            rule: Rule::all(),
+            hours: None,
+            at: None,
         });
     };
     let to = |most: u8| move |it: &[u8]| if is_in(it, 4, most) { 4 } else { 3 };
@@ -1202,6 +1212,8 @@ fn a_phone_takes_what_the_server_has() {
     ask(Change::New {
         channel: "beta".into(),
         shares: Shares::read("100").unwrap(),
+        rule: Rule::all(),
+        hours: None,
     });
     release(6);
     all(&|_| 5);
@@ -1493,4 +1505,691 @@ fn settings_are_read_or_say_what_is_wrong() {
         let why = Settings::read(&home).unwrap_err();
         assert!(why.contains("settings:2: "), "{bad}: {why}");
     }
+}
+
+/// Server and phone agree on every single rule in the shared table.
+#[test]
+fn shared_table_of_rules_on_server_and_phone() {
+    let real = real("rules-table", |_| {});
+    real.add();
+    let release = |number| {
+        let parcel = real.dev.release(&real.state(), number, number as i64);
+        assert_eq!(real.send(&parcel), (200, String::new()));
+    };
+    (1..=3).for_each(release);
+    let table = include_str!("../../drip-engine/src/release/rule_cases.txt");
+    let mut current: Option<Rule> = None;
+    let mut next_release = 4u64;
+    let mut checked = 0usize;
+    for (line_no, raw) in table.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("rule ") {
+            let (input, canonical) = rest.split_once('|').unwrap();
+            let (input, canonical) = (input.trim(), canonical.trim());
+            let parsed = Rule::parse(input)
+                .unwrap_or_else(|e| panic!("line {}: `{input}` failed: {e}", line_no + 1));
+            assert_eq!(parsed.to_string(), canonical, "line {}", line_no + 1);
+            if !parsed.is_empty() {
+                // Server accepts the rule in a Change, round-trips through log encoding, and writes `.next`.
+                let change = Change::Give {
+                    channel: "main".into(),
+                    release: 3,
+                    shares: Shares::all(),
+                    rule: parsed.clone(),
+                    hours: None,
+                    at: None,
+                };
+                assert_eq!(Change::decode(&change.encode()), Some(change.clone()));
+                if next_release == 4 {
+                    release(next_release);
+                    next_release += 1;
+                }
+                let give = Change::Give {
+                    channel: "main".into(),
+                    release: 4,
+                    shares: Shares::all(),
+                    rule: parsed.clone(),
+                    hours: None,
+                    at: None,
+                };
+                // Put release 3 in `had` and release 4 in `.next` with this rule at 100%.
+                let book = real.book();
+                if book.state.channels["main"].at() == 4 {
+                    let stop = Change::Stop("main".into());
+                    let asked = shown_ask(book.count(), &stop);
+                    assert_eq!(
+                        real.text(
+                            &format!("POST /api/{APP}/changes"),
+                            &real.owner(),
+                            asked.as_bytes()
+                        )
+                        .0,
+                        200
+                    );
+                }
+                let asked = shown_ask(real.book().count(), &give);
+                assert_eq!(
+                    real.text(
+                        &format!("POST /api/{APP}/changes"),
+                        &real.owner(),
+                        asked.as_bytes()
+                    )
+                    .0,
+                    200
+                );
+            }
+            current = Some(parsed);
+        } else if let Some(rest) = line
+            .strip_prefix("bad ")
+            .or_else(|| line.strip_prefix("unknown "))
+        {
+            assert!(
+                Rule::parse(rest).is_err(),
+                "line {}: server must refuse `{rest}`",
+                line_no + 1
+            );
+            checked += 1;
+        } else {
+            let (want, rest) = line.split_once(' ').unwrap();
+            let parts: Vec<&str> = rest.split(';').collect();
+            let facts = Facts {
+                android: parts[0].parse().unwrap(),
+                language: parts[1].into(),
+                cpu: parts[2].into(),
+                maker: parts[3].into(),
+                model: parts[4].into(),
+            };
+            let rule = current.as_ref().unwrap();
+            if !rule.is_empty() {
+                let mut phone = Phone::new(&real, &format!("p-{checked}"));
+                phone.channels.facts = facts;
+                let expected = if want == "yes" { 4 } else { 3 };
+                assert_eq!(
+                    phone.looks(&real),
+                    Some(expected),
+                    "line {}: rule `{rule}` on server",
+                    line_no + 1
+                );
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 50);
+}
+
+#[test]
+fn rule_at_100_stays_in_next_warns_on_replace_reminds_and_rollback_clears() {
+    let temp = Temp::new("rule-100");
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let keeper = Keeper {
+        store: Box::new(Folder::new(&temp.0).unwrap()),
+        now: Box::new(move || clock.load(Ordering::SeqCst)),
+        seen: Mutex::default(),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    };
+    let dev = quick_dev("Ann");
+    keeper
+        .add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
+        .unwrap();
+    for number in 1..=3 {
+        let parcel = dev.release(&state(&keeper), number, number as i64);
+        dev.send(&keeper, &parcel).unwrap();
+    }
+    // Release 4 goes to 100% with `android 12..` via `take_with`: stays in `.next`, `.list` stays at 3!
+    let r12 = Rule::parse("android 12..").unwrap();
+    let p4 = dev.release(&state(&keeper), 4, 4);
+    for (part, bytes) in &p4.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    keeper
+        .take_with(
+            APP,
+            &p4.signed,
+            Some(Rollout {
+                shares: Shares::all(),
+                rule: r12.clone(),
+                hours: None,
+                at: None,
+            }),
+        )
+        .unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((3, None)));
+    assert_eq!(shown(&keeper, "main", "next"), Some((4, Some(100))));
+    let st = state(&keeper);
+    assert_eq!(st.channels["main"].at(), 3);
+    assert_eq!(st.channels["main"].newest(), 4);
+    assert!(words::has(&st, &st.channels["main"]).contains("all phones with Android 12 or later"));
+    assert!(words::behind_warning(&st, "main", &st.channels["main"], NOW + 29 * 86_400).is_none());
+
+    // Replacing release 4 with release 5 for `maker acme` warns about phones of the old rule staying on release 3.
+    let p5 = dev.release(&state(&keeper), 5, 5);
+    for (part, bytes) in &p5.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    let acme = Rule::parse("maker acme").unwrap();
+    let warn = words::replaced_warning(&st, "main", 5, false).unwrap();
+    assert!(warn.contains("Android 12 or later"), "{warn}");
+    assert!(warn.contains("release 4"), "{warn}");
+    assert!(warn.contains("release 3"), "{warn}");
+
+    // 15 days later, send release 5 with `maker acme`: behind_since must NOT reset!
+    now.store(NOW + 15 * 86_400, Ordering::SeqCst);
+    keeper
+        .take_with(
+            APP,
+            &p5.signed,
+            Some(Rollout {
+                shares: Shares::all(),
+                rule: acme.clone(),
+                hours: None,
+                at: None,
+            }),
+        )
+        .unwrap();
+    let st = state(&keeper);
+    assert_eq!(shown(&keeper, "main", "list"), Some((3, None)));
+    assert_eq!(shown(&keeper, "main", "next"), Some((5, Some(100))));
+    // At day 30 from the FIRST ruled release (4), the reminder fires!
+    let warn = words::behind_warning(&st, "main", &st.channels["main"], NOW + 30 * 86_400).unwrap();
+    assert!(
+        warn.contains("30 days") && warn.contains("release 3"),
+        "{warn}"
+    );
+
+    // Replacing a ruled release with an unruled release at 10% must NOT clear the reminder:
+    // phones outside the old rule still haven't gotten a full release on `.list`!
+    let p5b = dev.release(&state(&keeper), 6, 6);
+    for (part, bytes) in &p5b.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    now.store(NOW + 20 * 86_400, Ordering::SeqCst);
+    keeper
+        .take_with(
+            APP,
+            &p5b.signed,
+            Some(Rollout {
+                shares: Shares::read("10").unwrap(),
+                rule: Rule::all(),
+                hours: None,
+                at: None,
+            }),
+        )
+        .unwrap();
+    let st = state(&keeper);
+    assert_eq!(shown(&keeper, "main", "list"), Some((3, None)));
+    assert_eq!(shown(&keeper, "main", "next"), Some((6, Some(10))));
+    let warn = words::behind_warning(&st, "main", &st.channels["main"], NOW + 30 * 86_400).unwrap();
+    assert!(
+        warn.contains("30 days") && warn.contains("release 3"),
+        "{warn}"
+    );
+
+    // Widening release 6 to all phones (100% without a rule) promotes it to `.list` and clears `.next` and reminder.
+    let widen = Change::Share {
+        channel: "main".into(),
+        shares: Shares::all(),
+        rule: Rule::all(),
+        hours: None,
+        at: None,
+    };
+    keeper
+        .ask(APP, keeper.book(APP).unwrap().count(), &widen, "owner")
+        .unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((6, None)));
+    assert_eq!(shown(&keeper, "main", "next"), None);
+    let st = state(&keeper);
+    assert!(words::behind_warning(&st, "main", &st.channels["main"], NOW + 60 * 86_400).is_none());
+
+    // Set default rule on `main`, then send a rollback: rollback ignores default rule and refuses custom rollout!
+    let set_new = Change::New {
+        channel: "main".into(),
+        shares: Shares::read("10").unwrap(),
+        rule: r12.clone(),
+        hours: None,
+    };
+    keeper
+        .ask(APP, keeper.book(APP).unwrap().count(), &set_new, "owner")
+        .unwrap();
+    let p7 = dev.changed(&state(&keeper), 7, 3, |_| {}, |slip| slip.back_to = Some(3));
+    for (part, bytes) in &p7.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    let refused = keeper.take_with(
+        APP,
+        &p7.signed,
+        Some(Rollout {
+            shares: Shares::all(),
+            rule: r12,
+            hours: None,
+            at: None,
+        }),
+    );
+    assert!(refused.is_err());
+    keeper.take(APP, &p7.signed).unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((7, None)));
+    assert_eq!(shown(&keeper, "main", "next"), None);
+}
+
+#[test]
+fn sending_with_rollout_over_http_needs_login_and_is_atomic() {
+    let real = real("send-with", |_| {});
+    real.add();
+    for number in 1..=2 {
+        let parcel = real.dev.release(&real.state(), number, number as i64);
+        assert_eq!(real.send(&parcel), (200, String::new()));
+    }
+    let p3 = real.dev.release(&real.state(), 3, 3);
+    for (part, bytes) in &p3.parts {
+        let path = match part {
+            Part::File(n) => format!("PUT /api/{APP}/files/{n}"),
+            Part::Paper(n) => format!("PUT /api/{APP}/papers/{n}"),
+        };
+        assert_eq!(real.text(&path, &real.owner(), bytes).0, 200);
+    }
+    let rollout = Rollout {
+        shares: Shares::read("100").unwrap(),
+        rule: Rule::parse("android 12.., maker acme").unwrap(),
+        hours: None,
+        at: None,
+    };
+    let body = encode_release_with(&rollout, &p3.signed);
+    // Without login it is refused.
+    assert_eq!(
+        real.text(&format!("POST /api/{APP}/releases/with"), "", &body)
+            .0,
+        401
+    );
+    // With login it lands in one change.
+    let before = real.book().count();
+    assert_eq!(
+        real.text(
+            &format!("POST /api/{APP}/releases/with"),
+            &real.owner(),
+            &body
+        ),
+        (200, String::new())
+    );
+    assert_eq!(real.book().count(), before + 1);
+    let mut matching = Phone::new(&real, "fit");
+    matching.channels.facts = Facts {
+        android: 13,
+        maker: "Acme".into(),
+        ..Facts::default()
+    };
+    let mut other = Phone::new(&real, "nope");
+    other.channels.facts = Facts {
+        android: 11,
+        maker: "Acme".into(),
+        ..Facts::default()
+    };
+    assert_eq!(matching.looks(&real), Some(3));
+    assert_eq!(other.looks(&real), Some(2));
+}
+
+#[test]
+fn start_moment_cancel_and_stop_holds_with_controlled_clock() {
+    let temp = Temp::new("at-stop");
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let keeper = Keeper {
+        store: Box::new(Folder::new(&temp.0).unwrap()),
+        now: Box::new(move || clock.load(Ordering::SeqCst)),
+        seen: Mutex::default(),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    };
+    let dev = quick_dev("Ann");
+    keeper
+        .add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
+        .unwrap();
+    for number in 1..=2 {
+        let parcel = dev.release(&state(&keeper), number, number as i64);
+        dev.send(&keeper, &parcel).unwrap();
+    }
+
+    // Schedule release 3 for +2h: phones still see only release 2, no `.next`, and `newest()` stays 2.
+    let p3 = dev.release(&state(&keeper), 3, 3);
+    for (part, bytes) in &p3.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    let start_at = NOW + 7200;
+    keeper
+        .take_with(
+            APP,
+            &p3.signed,
+            Some(Rollout {
+                shares: Shares::read("10, 100 after 6h").unwrap(),
+                rule: Rule::all(),
+                hours: None,
+                at: Some(start_at),
+            }),
+        )
+        .unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((2, None)));
+    assert_eq!(shown(&keeper, "main", "next"), None);
+    assert_eq!(state(&keeper).channels["main"].newest(), 2);
+
+    // Nobody may ask for `Begin` directly.
+    assert!(
+        keeper
+            .ask(
+                APP,
+                keeper.book(APP).unwrap().count(),
+                &Change::Begin("main".into()),
+                "owner"
+            )
+            .is_err()
+    );
+    // Stopping when only a waiting release exists refuses and points to `--cancel`.
+    let err = keeper
+        .ask(
+            APP,
+            keeper.book(APP).unwrap().count(),
+            &Change::Stop("main".into()),
+            "owner",
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("--cancel"), "{err}");
+
+    // Taking it back leaves nothing in `stopped` and does not begin at `start_at`.
+    keeper
+        .ask(
+            APP,
+            keeper.book(APP).unwrap().count(),
+            &Change::Cancel("main".into()),
+            "owner",
+        )
+        .unwrap();
+    assert!(state(&keeper).channels["main"].stopped.is_empty());
+    now.store(start_at + 60, Ordering::SeqCst);
+    keeper.tick().unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((2, None)));
+    assert_eq!(shown(&keeper, "main", "next"), None);
+
+    // Give release 3 at 10% now, and schedule a share increase to 50% for release 3 at +2h.
+    let give3 = Change::Give {
+        channel: "main".into(),
+        release: 3,
+        shares: Shares::read("10").unwrap(),
+        rule: Rule::all(),
+        hours: None,
+        at: None,
+    };
+    keeper
+        .ask(APP, keeper.book(APP).unwrap().count(), &give3, "owner")
+        .unwrap();
+    let sched_at = now.load(Ordering::SeqCst) + 7200;
+    let sched3 = Change::Share {
+        channel: "main".into(),
+        shares: Shares::read("50, 100 after 6h").unwrap(),
+        rule: Rule::all(),
+        hours: None,
+        at: Some(sched_at),
+    };
+    keeper
+        .ask(APP, keeper.book(APP).unwrap().count(), &sched3, "owner")
+        .unwrap();
+    assert!(state(&keeper).channels["main"].waiting.is_some());
+
+    // Review point 2 & 3 (second review):
+    // - `--cancel` on a waiting share change for an already-going release must NOT claim "no phone has it".
+    // - A second `--at` (via Give or Share) names the waiting release and moment it replaces.
+    // - `--stop` when nothing is in `.next` and a release is waiting names both `--cancel` and stopping the live release.
+    let mut after_cancel = state(&keeper);
+    let before_cancel = after_cancel.clone();
+    after_cancel
+        .apply(&Change::Cancel("main".into()), now.load(Ordering::SeqCst))
+        .unwrap();
+    let cancel_will = words::will(
+        &before_cancel,
+        &after_cancel,
+        "main",
+        &Change::Cancel("main".into()),
+    );
+    let cancel_phones = words::phones(
+        &before_cancel,
+        &after_cancel,
+        "main",
+        &Change::Cancel("main".into()),
+    );
+    assert!(
+        cancel_will.contains("takes back the scheduled change for release 3")
+            && cancel_will.contains("phones that already have it keep it")
+            && !cancel_will.contains("no phone has it"),
+        "{cancel_will}"
+    );
+    assert!(
+        cancel_phones.contains("scheduled change for release 3 hasn't begun yet"),
+        "{cancel_phones}"
+    );
+    let replace_at = Change::Share {
+        channel: "main".into(),
+        shares: Shares::read("80").unwrap(),
+        rule: Rule::all(),
+        hours: None,
+        at: Some(sched_at + 1800),
+    };
+    let mut after_replace = before_cancel.clone();
+    after_replace
+        .apply(&replace_at, now.load(Ordering::SeqCst))
+        .unwrap();
+    let replace_will = words::will(&before_cancel, &after_replace, "main", &replace_at);
+    assert!(
+        replace_will.contains("replaces waiting release 3")
+            && replace_will.contains("was going to begin on"),
+        "{replace_will}"
+    );
+
+    // Review point 1: stopping release 3 MUST also clear the waiting share/plan for release 3!
+    let before_stop = state(&keeper);
+    let mut after_stop = before_stop.clone();
+    after_stop
+        .apply(&Change::Stop("main".into()), now.load(Ordering::SeqCst))
+        .unwrap();
+    let said = words::will(
+        &before_stop,
+        &after_stop,
+        "main",
+        &Change::Stop("main".into()),
+    );
+    assert!(
+        said.contains("takes back the scheduled change for release 3"),
+        "{said}"
+    );
+    keeper
+        .ask(
+            APP,
+            keeper.book(APP).unwrap().count(),
+            &Change::Stop("main".into()),
+            "owner",
+        )
+        .unwrap();
+    assert!(state(&keeper).channels["main"].waiting.is_none());
+    // Clock passes 9:00 (`sched_at`): stopped release 3 does NOT come back!
+    now.store(sched_at + 3600, Ordering::SeqCst);
+    keeper.tick().unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((2, None)));
+    assert_eq!(shown(&keeper, "main", "next"), None);
+
+    // Review point 1b: release 3 is live at 10% and a DIFFERENT newer release 4 is waiting for `--at`.
+    // Stopping release 3 keeps release 4 waiting, warns before "Do it?" naming `--cancel`, and release 4 begins at its moment.
+    keeper
+        .ask(APP, keeper.book(APP).unwrap().count(), &give3, "owner")
+        .unwrap();
+    let p4 = dev.release(&state(&keeper), 4, 4);
+    for (part, bytes) in &p4.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    let at4 = now.load(Ordering::SeqCst) + 7200;
+    keeper
+        .take_with(
+            APP,
+            &p4.signed,
+            Some(Rollout {
+                shares: Shares::all(),
+                rule: Rule::all(),
+                hours: None,
+                at: Some(at4),
+            }),
+        )
+        .unwrap();
+    let before_stop = state(&keeper);
+    let mut after_stop = before_stop.clone();
+    after_stop
+        .apply(&Change::Stop("main".into()), now.load(Ordering::SeqCst))
+        .unwrap();
+    let said = words::will(
+        &before_stop,
+        &after_stop,
+        "main",
+        &Change::Stop("main".into()),
+    );
+    assert!(
+        said.contains("Release 4 still begins on") && said.contains("--cancel"),
+        "{said}"
+    );
+    keeper
+        .ask(
+            APP,
+            keeper.book(APP).unwrap().count(),
+            &Change::Stop("main".into()),
+            "owner",
+        )
+        .unwrap();
+    assert_eq!(shown(&keeper, "main", "next"), None);
+    assert_eq!(
+        state(&keeper).channels["main"]
+            .waiting
+            .as_ref()
+            .map(|w| w.release),
+        Some(4)
+    );
+    // Stopping in a hurry: when 2 is live for all, 4 is waiting, and nothing is in `.next`,
+    // `--stop` refuses and gives BOTH steps: first `--cancel` 4, then `--stop` stops 2.
+    let err = keeper
+        .ask(
+            APP,
+            keeper.book(APP).unwrap().count(),
+            &Change::Stop("main".into()),
+            "owner",
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("--cancel") && err.contains("stop release 2") && err.contains("--stop"),
+        "{err}"
+    );
+    now.store(at4, Ordering::SeqCst);
+    keeper.tick().unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((4, None)));
+    assert_eq!(shown(&keeper, "main", "next"), None);
+}
+
+#[test]
+fn steps_hours_respect_weekends_after_hours_recovery_and_always_allow_stop_and_at() {
+    use crate::time::civil_to_unix;
+    let temp = Temp::new("steps-hours");
+    // Friday 2026-12-25 14:00 +05:30 = 08:30 UTC.
+    let fri_14_ist = civil_to_unix(2026, 12, 25, 8, 30).unwrap();
+    let now = Arc::new(AtomicU64::new(fri_14_ist));
+    let clock = now.clone();
+    let keeper = Keeper {
+        store: Box::new(Folder::new(&temp.0).unwrap()),
+        now: Box::new(move || clock.load(Ordering::SeqCst)),
+        seen: Mutex::default(),
+        verify: quick(),
+        tell: Box::new(|_| {}),
+    };
+    let dev = quick_dev("Ann");
+    keeper
+        .add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
+        .unwrap();
+    for number in 1..=2 {
+        let parcel = dev.release(&state(&keeper), number, number as i64);
+        dev.send(&keeper, &parcel).unwrap();
+    }
+    let hours = Hours::read("mon-fri 9-17 +05:30", 0).unwrap();
+    let set_new = Change::New {
+        channel: "main".into(),
+        shares: Shares::read("10, 50 after 6h, 100 after 1d").unwrap(),
+        rule: Rule::all(),
+        hours,
+    };
+    keeper
+        .ask(APP, keeper.book(APP).unwrap().count(), &set_new, "owner")
+        .unwrap();
+    // Always shows the offset in defaults too (Review point 4).
+    assert!(
+        words::new_ones(&state(&keeper)).contains("steps mon-fri 9-17 +05:30"),
+        "{}",
+        words::new_ones(&state(&keeper))
+    );
+    let p3 = dev.release(&state(&keeper), 3, 3);
+    dev.send(&keeper, &p3).unwrap();
+    assert_eq!(shown(&keeper, "main", "next"), Some((3, Some(10))));
+
+    // Friday 20:00 +05:30 (6h later) is outside 9-17 -> does NOT step.
+    now.store(fri_14_ist + 6 * 3600, Ordering::SeqCst);
+    keeper.tick().unwrap();
+    assert_eq!(shown(&keeper, "main", "next"), Some((3, Some(10))));
+
+    // Server was down across Monday morning and returns Monday 18:00 +05:30 (12:30 UTC, outside 9-17).
+    // Must NOT step outside working hours!
+    let mon_18_ist = civil_to_unix(2026, 12, 28, 12, 30).unwrap();
+    now.store(mon_18_ist, Ordering::SeqCst);
+    keeper.tick().unwrap();
+    assert_eq!(shown(&keeper, "main", "next"), Some((3, Some(10))));
+
+    // Tuesday 09:00 +05:30 (03:30 UTC): now inside hours -> steps to 50%!
+    let tue_09_ist = civil_to_unix(2026, 12, 29, 3, 30).unwrap();
+    now.store(tue_09_ist, Ordering::SeqCst);
+    keeper.tick().unwrap();
+    assert_eq!(shown(&keeper, "main", "next"), Some((3, Some(50))));
+
+    // Next step waits 1d FROM Tuesday 09:00 -> Tuesday 16:00 is still 50%, Wednesday 09:00 steps to 100%!
+    now.store(tue_09_ist + 7 * 3600, Ordering::SeqCst);
+    keeper.tick().unwrap();
+    assert_eq!(shown(&keeper, "main", "next"), Some((3, Some(50))));
+    let wed_09_ist = civil_to_unix(2026, 12, 30, 3, 30).unwrap();
+    now.store(wed_09_ist, Ordering::SeqCst);
+    keeper.tick().unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((3, None)));
+    assert_eq!(shown(&keeper, "main", "next"), None);
+
+    // `--at` begins on Sunday even with `mon-fri 9-17`, and `--stop` works at any hour (Sunday 03:00).
+    let sun_02_ist = civil_to_unix(2027, 1, 2, 20, 30).unwrap(); // Sun 2027-01-03 02:00 +05:30
+    let p4 = dev.release(&state(&keeper), 4, 4);
+    for (part, bytes) in &p4.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    keeper
+        .take_with(
+            APP,
+            &p4.signed,
+            Some(Rollout {
+                shares: Shares::read("10, 100 after 6h").unwrap(),
+                rule: Rule::all(),
+                hours,
+                at: Some(sun_02_ist),
+            }),
+        )
+        .unwrap();
+    now.store(sun_02_ist, Ordering::SeqCst);
+    keeper.tick().unwrap();
+    assert_eq!(shown(&keeper, "main", "next"), Some((4, Some(10))));
+    // Stop works immediately on Sunday night!
+    keeper
+        .ask(
+            APP,
+            keeper.book(APP).unwrap().count(),
+            &Change::Stop("main".into()),
+            "owner",
+        )
+        .unwrap();
+    assert_eq!(shown(&keeper, "main", "next"), None);
 }

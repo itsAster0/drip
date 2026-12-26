@@ -1,8 +1,10 @@
 //! What a person reads about an app: `drip channel` and the dashboard say the same, because both ask this. Names are between backticks.
 
+use drip_engine::release::Rule;
 use drip_release::when;
 
 use crate::state::{Book, Change, Channel, Shares, State, shown_span};
+use crate::time::{Hours, LocalZone};
 
 /// `release 4, version 1.3`
 pub fn named(state: &State, number: u64) -> String {
@@ -13,55 +15,164 @@ pub fn named(state: &State, number: u64) -> String {
     )
 }
 
-/// ``10% of the phones of `main`, 50% after 6h, 100% after 1d``
-pub fn shown_shares(shares: &Shares, channels: &[String]) -> String {
+/// ``10% of the phones of `main` with Android 12 or later, 50% after 6h, 100% after 1d (steps mon-fri 9-17 +05:30)``
+pub fn shown_shares(
+    shares: &Shares,
+    rule: &Rule,
+    hours: Option<Hours>,
+    channels: &[String],
+) -> String {
     let channels: Vec<String> = channels.iter().map(|it| format!("`{it}`")).collect();
     let channels = channels.join(" and ");
+    let with = if rule.is_empty() {
+        String::new()
+    } else {
+        format!(" with {}", rule.words())
+    };
     let now = match shares.now {
-        100 => format!("all phones of {channels}"),
-        share => format!("{share}% of the phones of {channels}"),
+        100 => format!("all phones of {channels}{with}"),
+        share => format!("{share}% of the phones of {channels}{with}"),
     };
     let then = shares.then.iter();
     let then = then.map(|it| format!(", {}% after {}", it.share, shown_span(it.wait)));
-    now + &then.collect::<String>()
+    let hours = hours.map(|h| format!(" (steps {h})")).unwrap_or_default();
+    now + &then.collect::<String>() + &hours
 }
 
-fn to_one(shares: &Shares, channel: &str) -> String {
-    shown_shares(shares, &[channel.to_string()])
+fn to_one(shares: &Shares, rule: &Rule, hours: Option<Hours>, channel: &str) -> String {
+    shown_shares(shares, rule, hours, &[channel.to_string()])
 }
 
 /// Where new releases go.
 pub fn new_ones(state: &State) -> String {
     format!(
         "New releases go to {}",
-        to_one(&state.new_shares, &state.new_to)
+        to_one(
+            &state.new_shares,
+            &state.new_rule,
+            state.new_hours,
+            &state.new_to
+        )
     )
 }
 
-/// `has release 8, version 42.6 for all phones, and release 9, version 42.7 for 10% of them`, and a line for each step that follows.
+/// Formats a moment in UTC (for the dashboard) or in both local and UTC (for `drip`).
+pub fn moment(at: u64, zone: Option<&LocalZone>) -> String {
+    match zone {
+        Some(zone) => zone.show_both(at),
+        None => when(at),
+    }
+}
+
+/// `has release 8, version 42.6 for all phones, and release 9, version 42.7 for all phones with Android 12 or later`
 pub fn has(state: &State, channel: &Channel) -> String {
+    has_in(state, channel, None)
+}
+
+/// Describes who gets a release: `all phones`, `10% of them`, `all phones with Android 12 or later`,
+/// or (with `channel` and `about_of_100`) ``about 10 of 100 phones of `main` with Android 12 or later``.
+fn audience(share: u8, rule: &Rule, channel: Option<&str>, about_of_100: bool) -> String {
+    let of = channel
+        .map(|name| format!(" of `{name}`"))
+        .unwrap_or_default();
+    let with = if rule.is_empty() {
+        String::new()
+    } else {
+        format!(" with {}", rule.words())
+    };
+    match (share, rule.is_empty(), about_of_100) {
+        (100, true, true) => format!("all 100 phones{of}"),
+        (100, _, _) => format!("all phones{of}{with}"),
+        (s, _, true) => format!("about {s} of 100 phones{of}{with}"),
+        (s, true, false) => format!("{s}% of them"),
+        (s, false, false) => format!("{s}% of phones{with}"),
+    }
+}
+
+/// As [`has`], showing waiting moments in `zone` as well as UTC when given.
+pub fn has_in(state: &State, channel: &Channel, zone: Option<&LocalZone>) -> String {
     let mut out = match channel.at() {
         0 => "has nothing for all phones".to_string(),
         at => format!("has {} for all phones", named(state, at)),
     };
     if let Some(going) = &channel.going {
-        out += &format!(
-            ", and {} for {}% of them",
-            named(state, going.release),
-            going.share
-        );
+        let who = audience(going.share, &going.rule, None, false);
+        out += &format!(", and {} for {who}", named(state, going.release));
+        if let Some(hours) = going.hours {
+            out += &format!(" (steps {hours})");
+        }
         let mut since = going.since;
         for step in &going.then {
             since = since.saturating_add(step.wait);
+            if let Some(hours) = going.hours {
+                since = hours.next_at_or_after(since);
+            }
             out += &format!(
                 "\n    {}% {} later, on {}",
                 step.share,
                 shown_span(step.wait),
-                when(since)
+                moment(since, zone)
             );
         }
     }
+    if let Some(w) = &channel.waiting {
+        let who = audience(w.shares.now, &w.rule, None, false);
+        let then: String = w
+            .shares
+            .then
+            .iter()
+            .map(|it| format!(", {}% after {}", it.share, shown_span(it.wait)))
+            .collect();
+        let hours = w.hours.map(|h| format!(" (steps {h})")).unwrap_or_default();
+        out += &format!(
+            "\n    waiting: {} begins on {} for {who}{then}{hours}",
+            named(state, w.release),
+            moment(w.at, zone)
+        );
+    }
     out
+}
+
+/// Warning when phones outside a rule have had nothing new for at least `state.remind`.
+pub fn behind_warning(state: &State, name: &str, channel: &Channel, now: u64) -> Option<String> {
+    let days = channel.behind_days(now, state.remind)?;
+    let end = if days == 1 { "" } else { "s" };
+    let on = match channel.at() {
+        0 => "no release".into(),
+        at => named(state, at),
+    };
+    Some(format!(
+        "Warning: phones of `{name}` outside of the rule have had nothing new for {days} day{end} (still on {on})"
+    ))
+}
+
+/// Warning when replacing an active `.next` takes it away from phones that haven't looked yet.
+pub fn replaced_warning(
+    state: &State,
+    name: &str,
+    new_release: u64,
+    new_is_all: bool,
+) -> Option<String> {
+    if new_is_all {
+        return None;
+    }
+    let was = state.channels.get(name)?.going.as_ref()?;
+    if was.release == new_release {
+        return None;
+    }
+    let stay = match state.channels[name].at() {
+        0 => "no release".into(),
+        at => named(state, at),
+    };
+    let who = if was.rule.is_empty() {
+        "Phones that haven't looked yet".to_string()
+    } else {
+        format!("Phones with {} that haven't looked yet", was.rule.words())
+    };
+    Some(format!(
+        "{who} won't get {} any more and stay on {stay}",
+        named(state, was.release)
+    ))
 }
 
 /// The releases that were stopped in a channel, and that it could still get.
@@ -75,58 +186,251 @@ pub fn stopped(channel: &Channel) -> Vec<u64> {
 
 /// What a change does to a channel, before it's done. `then` is the state after it.
 pub fn will(state: &State, then: &State, name: &str, change: &Change) -> String {
-    let (was, is) = (state.channels.get(name), &then.channels[name]);
-    let mut out = String::new();
-    if let Some(was) = was {
-        out += &format!("Now `{name}` {}\n", has(state, was));
-    }
+    will_in(state, then, name, change, None)
+}
+
+/// As [`will`], showing moments in `zone` as well as UTC when given.
+pub fn will_in(
+    state: &State,
+    then: &State,
+    name: &str,
+    change: &Change,
+    zone: Option<&LocalZone>,
+) -> String {
     match change {
-        Change::New { shares, .. } => {
-            return format!(
+        Change::New {
+            shares,
+            rule,
+            hours,
+            ..
+        } => {
+            let mut out = format!(
                 "{} now\nAfter this they go to {}. Going back always goes to all phones\n",
                 new_ones(state),
-                to_one(shares, name)
+                to_one(shares, rule, *hours, name)
             );
+            if !state.new_rule.is_empty() && rule.is_empty() {
+                out += &format!(
+                    "  This removes the rule (`{}`) from new releases\n",
+                    state.new_rule
+                );
+            }
+            if let Some(was) = state.new_hours
+                && hours.is_none()
+            {
+                out += &format!("  This removes the step hours (`{was}`) from new releases\n");
+            }
+            return out;
+        }
+        Change::Remind(limit) => {
+            let was = match state.remind {
+                Some(secs) => format!("after {}", shown_span(secs)),
+                None => "never".into(),
+            };
+            let is = match limit {
+                Some(secs) => format!("after {}", shown_span(*secs)),
+                None => "never".into(),
+            };
+            return format!("Now phones outside a rule warn {was}\nAfter this they warn {is}\n");
         }
         Change::Channel(_) => {
+            let is = &then.channels[name];
             return format!(
                 "`{name}` is a new channel, and begins with what `main` has. It {}\nIt can't be taken away again, because an app build may ask for it\n",
-                has(then, is)
+                has_in(then, is, zone)
             );
         }
         _ => {}
     }
-    out += &format!("After this `{name}` {}\n", has(then, is));
+    let (was, is) = (state.channels.get(name), &then.channels[name]);
+    let mut out = String::new();
+    if let Some(was) = was {
+        out += &format!("Now `{name}` {}\n", has_in(state, was, zone));
+    }
+    out += &format!("After this `{name}` {}\n", has_in(then, is, zone));
     let stopped = is.stopped.last().copied().unwrap_or(0);
     if matches!(change, Change::Stop(_)) {
         out += &format!(
             "  Phones that have release {stopped} already keep it, because they never take an older one. `drip rollback .. --send` repairs those\n"
         );
+        if let Some(w) = was.and_then(|it| it.waiting.as_ref()) {
+            if is.waiting.is_none() {
+                out += &format!(
+                    "  This also takes back the scheduled change for release {}\n",
+                    w.release
+                );
+            } else {
+                out += &format!(
+                    "  Release {} still begins on {}. Use `--cancel` to take it back\n",
+                    w.release,
+                    moment(w.at, zone)
+                );
+            }
+        }
     }
-    if let Change::Give { release, .. } = change
-        && was.is_some_and(|it| it.stopped.contains(release))
+    if matches!(change, Change::Cancel(_))
+        && let Some(w) = was.and_then(|it| it.waiting.as_ref())
     {
-        out += &format!("  Release {release} was stopped here before\n");
+        let already_going = was
+            .and_then(|it| it.going.as_ref())
+            .is_some_and(|g| g.release == w.release);
+        if already_going {
+            out += &format!(
+                "  This takes back the scheduled change for release {}; phones that already have it keep it, and the current rollout goes on\n",
+                w.release
+            );
+        } else {
+            out += &format!(
+                "  Release {} hadn't begun yet, so no phone has it\n",
+                w.release
+            );
+        }
+    }
+    if let Change::Share {
+        rule, hours, at, ..
+    } = change
+    {
+        if at.is_none()
+            && let Some(had) = was.and_then(|it| it.going.as_ref())
+        {
+            if !had.rule.is_empty() && rule.is_empty() {
+                out += &format!("  This removes the rule (`{}`)\n", had.rule);
+            }
+            if let Some(was_hours) = had.hours
+                && hours.is_none()
+            {
+                out += &format!("  This removes the step hours (`{was_hours}`)\n");
+            }
+        }
+        if let Some(w) = was.and_then(|it| it.waiting.as_ref()) {
+            if at.is_some() {
+                out += &format!(
+                    "  This replaces waiting {}, which was going to begin on {}\n",
+                    named(state, w.release),
+                    moment(w.at, zone)
+                );
+            } else if is.waiting.is_none() {
+                out += &format!(
+                    "  This also takes back the scheduled change for {}, which was waiting to begin on {}\n",
+                    named(state, w.release),
+                    moment(w.at, zone)
+                );
+            }
+        }
+    }
+    if let Change::Give {
+        release,
+        shares,
+        rule,
+        at,
+        ..
+    } = change
+    {
+        if was.is_some_and(|it| it.stopped.contains(release)) {
+            out += &format!("  Release {release} was stopped here before\n");
+        }
+        if at.is_none()
+            && let Some(warn) =
+                replaced_warning(state, name, *release, shares.now == 100 && rule.is_empty())
+        {
+            out += &format!("  {warn}\n");
+        }
+        if let Some(w) = was.and_then(|it| it.waiting.as_ref()) {
+            if at.is_some() {
+                out += &format!(
+                    "  This replaces waiting {}, which was going to begin on {}\n",
+                    named(state, w.release),
+                    moment(w.at, zone)
+                );
+            } else if is.waiting.is_none() {
+                out += &format!(
+                    "  This also takes back {}, which was waiting to begin on {}\n",
+                    named(state, w.release),
+                    moment(w.at, zone)
+                );
+            }
+        }
     }
     out
 }
 
 /// To how many of 100 phones of the channel, before a change is done. `then` is the state after it.
 pub fn phones(state: &State, then: &State, name: &str, change: &Change) -> String {
-    let (was, is) = (state.channels.get(name), &then.channels[name]);
     match change {
-        Change::New { shares, .. } => {
+        Change::New { shares, rule, .. } => {
+            let who = if rule.is_empty() {
+                format!("`{name}`")
+            } else {
+                format!("`{name}` with {}", rule.words())
+            };
             return format!(
-                "Nothing changes for what is there already. Of 100 phones of `{name}`, {} get each new release at first",
+                "Nothing changes for what is there already. Of 100 phones of {who}, {} get each new release at first",
                 shares.now
             );
         }
-        Change::Channel(_) => return "No phone gets anything else because of this".into(),
+        Change::Remind(_) | Change::Channel(_) => {
+            return "No phone gets anything else because of this".into();
+        }
+        Change::Cancel(_) => {
+            let ch = state.channels.get(name);
+            let rel = ch
+                .and_then(|it| it.waiting.as_ref())
+                .map_or(0, |it| it.release);
+            let already_going = ch
+                .and_then(|it| it.going.as_ref())
+                .is_some_and(|g| g.release == rel);
+            return if already_going {
+                format!(
+                    "No phone gets anything else because of this, because the scheduled change for release {rel} hasn't begun yet"
+                )
+            } else {
+                format!(
+                    "No phone gets anything else because of this, because release {rel} hasn't begun yet"
+                )
+            };
+        }
+        Change::Give {
+            shares,
+            rule,
+            at: Some(at),
+            ..
+        }
+        | Change::Share {
+            shares,
+            rule,
+            at: Some(at),
+            ..
+        } => {
+            let release = then.channels[name]
+                .waiting
+                .as_ref()
+                .map_or(0, |w| w.release);
+            let who = audience(shares.now, rule, Some(name), true);
+            return format!(
+                "Nothing changes now. On {}, {who} get {}",
+                when(*at),
+                named(then, release)
+            );
+        }
         _ => {}
     }
+    let (was, is) = (state.channels.get(name), &then.channels[name]);
     let mut out = match &is.going {
-        Some(going) => format!(
+        Some(going) if going.rule.is_empty() => format!(
             "Of 100 phones of `{name}`, about {} get {}, and the others get {}",
+            going.share,
+            named(then, going.release),
+            named(then, is.at())
+        ),
+        Some(going) if going.share == 100 => format!(
+            "All phones of `{name}` with {} get {}, and the others get {}",
+            going.rule.words(),
+            named(then, going.release),
+            named(then, is.at())
+        ),
+        Some(going) => format!(
+            "Of 100 phones of `{name}` with {}, about {} get {}, and the others get {}",
+            going.rule.words(),
             going.share,
             named(then, going.release),
             named(then, is.at())
@@ -139,12 +443,23 @@ pub fn phones(state: &State, then: &State, name: &str, change: &Change) -> Strin
     // Whoever has the one on its way isn't among the others any more.
     let had = was.and_then(|it| it.going.as_ref());
     if let Some(had) = had
-        && (is.newest() < had.release || is.going.as_ref().is_some_and(|it| it.share < had.share))
+        && (is.newest() < had.release
+            || is.going.as_ref().is_some_and(|it| {
+                it.release != had.release || it.share < had.share || it.rule != had.rule
+            }))
     {
-        out += &format!(
-            ". About {} of 100 may have release {} already, and keep it",
-            had.share, had.release
-        );
+        if had.rule.is_empty() {
+            out += &format!(
+                ". About {} of 100 may have release {} already, and keep it",
+                had.share, had.release
+            );
+        } else {
+            out += &format!(
+                ". Phones with {} that took release {} already keep it",
+                had.rule.words(),
+                had.release
+            );
+        }
     }
     out
 }
@@ -172,38 +487,96 @@ pub fn told(book: &Book) -> Vec<Told> {
                     let channel = state.channels.get(name);
                     named(state, channel.map_or(0, Channel::newest))
                 };
+                let waiting_rel = |name: &str| {
+                    let w = state.channels.get(name).and_then(|it| it.waiting.as_ref());
+                    w.map_or(0, |it| it.release)
+                };
                 let said = match change {
                     Change::Stop(name) => format!("stopped {} in `{name}`", before(name)),
-                    Change::Share { channel, shares } => {
-                        format!("let {} go to {}", before(channel), to_one(shares, channel))
+                    Change::Cancel(name) => {
+                        format!("took back {} in `{name}`", named(state, waiting_rel(name)))
+                    }
+                    Change::Share {
+                        channel,
+                        shares,
+                        rule,
+                        hours,
+                        at,
+                    } => {
+                        let when_at = at.map(|t| format!(" on {}", when(t))).unwrap_or_default();
+                        format!(
+                            "let {} go to {}{when_at}",
+                            before(channel),
+                            to_one(shares, rule, *hours, channel)
+                        )
                     }
                     Change::Channel(name) => format!("made the channel `{name}`"),
                     Change::Give {
                         channel,
                         release,
                         shares,
-                    } => format!(
-                        "gave {} to {}",
-                        named(state, *release),
-                        to_one(shares, channel)
-                    ),
-                    Change::New { channel, shares } => {
-                        format!("let new releases go to {}", to_one(shares, channel))
+                        rule,
+                        hours,
+                        at,
+                    } => {
+                        let when_at = at.map(|t| format!(" on {}", when(t))).unwrap_or_default();
+                        format!(
+                            "gave {} to {}{when_at}",
+                            named(state, *release),
+                            to_one(shares, rule, *hours, channel)
+                        )
                     }
-                    Change::App { .. } | Change::Release(_) | Change::Step(_) => String::new(),
+                    Change::New {
+                        channel,
+                        shares,
+                        rule,
+                        hours,
+                    } => {
+                        format!(
+                            "let new releases go to {}",
+                            to_one(shares, rule, *hours, channel)
+                        )
+                    }
+                    Change::Remind(None) => "turned off reminders for phones outside a rule".into(),
+                    Change::Remind(Some(secs)) => format!(
+                        "set the reminder for phones outside a rule to {}",
+                        shown_span(*secs)
+                    ),
+                    Change::App { .. }
+                    | Change::Release(_)
+                    | Change::Step(_)
+                    | Change::Begin(_) => String::new(),
                 };
                 let done = state.apply(change, entry.at);
                 debug_assert!(done.is_ok());
                 match change {
                     Change::Release(_) => made(state),
+                    Change::Begin(name) => {
+                        let ch = state.channels.get(name);
+                        let going = ch.and_then(|it| it.going.as_ref());
+                        let shares = match going {
+                            Some(g) => Shares {
+                                now: g.share,
+                                then: g.then.clone(),
+                            },
+                            None => Shares::all(),
+                        };
+                        let rule = going.map_or_else(Rule::all, |it| it.rule.clone());
+                        let hours = going.and_then(|it| it.hours);
+                        let newest = ch.map_or(0, Channel::newest);
+                        let to = to_one(&shares, &rule, hours, name);
+                        format!("began {} for {to}", named(state, newest))
+                    }
                     Change::Step(name) => {
                         let going = state.channels.get(name).and_then(|it| it.going.as_ref());
                         let shares = Shares {
                             now: going.map_or(100, |it| it.share),
                             then: vec![],
                         };
+                        let rule = going.map_or_else(Rule::all, |it| it.rule.clone());
+                        let hours = going.and_then(|it| it.hours);
                         let newest = state.channels.get(name).map_or(0, Channel::newest);
-                        let to = to_one(&shares, name);
+                        let to = to_one(&shares, &rule, hours, name);
                         format!("let {} go to {to}", named(state, newest))
                     }
                     _ => said,

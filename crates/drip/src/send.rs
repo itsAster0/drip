@@ -5,10 +5,10 @@ use crate::native::files_in;
 use crate::others;
 use crate::release::{Kept, Result, at, one, read, write};
 use crate::server::Server;
-use drip_engine::release::{Key, List, Name, sha256};
+use drip_engine::release::{Key, List, Name, Rule, sha256};
 use drip_release::{Keys, Listed, Slip, Went, called, went_by_air, when};
-use drip_server::words::shown_shares;
-use drip_server::{Book, Part, State};
+use drip_server::words::{moment, named, replaced_warning, shown_shares};
+use drip_server::{Book, Hours, LocalZone, Part, Rollout, Shares, State, parse_moment};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -174,8 +174,71 @@ fn compare(server: &Server, book: Option<&Book>, kept: &Kept, command: &str) -> 
 }
 
 impl Online {
+    /// Resolves `--share`, `--for`, `--steps` and `--at` on `drip release --send`, inheriting omitted fields from app defaults.
+    pub fn resolve_rollout(
+        &self,
+        share: Option<&str>,
+        rule: Option<&str>,
+        steps: Option<&str>,
+        at: Option<&str>,
+        now_s: u64,
+    ) -> Result<Rollout> {
+        let (zone, zone_note) = LocalZone::system_or_utc();
+        if let Some(msg) = zone_note
+            && (steps.is_some() || at.is_some())
+        {
+            eprintln!("{msg}");
+        }
+        let default_shares = self
+            .book
+            .as_ref()
+            .map_or_else(Shares::all, |it| it.state.new_shares.clone());
+        let default_rule = self
+            .book
+            .as_ref()
+            .map_or_else(Rule::all, |it| it.state.new_rule.clone());
+        let default_hours = self.book.as_ref().and_then(|it| it.state.new_hours);
+        let shares = match share {
+            Some(text) => Shares::read(text).map_err(one)?,
+            None => default_shares,
+        };
+        let rule = match rule {
+            Some(text) => Rule::read(text).map_err(one)?,
+            None => default_rule,
+        };
+        let hours = match steps {
+            Some(text) => Hours::read(text, zone.offset_at(now_s)).map_err(one)?,
+            None => default_hours,
+        };
+        let at = match at {
+            Some(text) => {
+                let ts = parse_moment(text, &zone).map_err(one)?;
+                if ts <= now_s {
+                    return Err(one(
+                        "That time has passed already. Leave out `--at` to begin now".into(),
+                    ));
+                }
+                if ts > now_s.saturating_add(90 * 86_400) {
+                    return Err(one("`--at` can be at most 90 days ahead".into()));
+                }
+                Some(ts)
+            }
+            None => None,
+        };
+        Ok(Rollout {
+            shares,
+            rule,
+            hours,
+            at,
+        })
+    }
+
     /// Says where a new release goes and to whom, before anybody is asked. Without a number nothing is new here.
-    pub fn will(&self, new: Option<(u64, Option<u64>, bool)>) -> Result<String> {
+    pub fn will(
+        &self,
+        new: Option<(u64, Option<u64>, bool)>,
+        rollout: Option<&Rollout>,
+    ) -> Result<String> {
         let mut out = String::new();
         let address = &self.server.address;
         if self.book.is_none() {
@@ -186,6 +249,12 @@ impl Online {
                 )));
             }
             out += &format!("The app is new on {address}. It's added with its two public keys\n");
+        }
+        if rollout.is_some() && !self.server.has_login() {
+            return Err(one(format!(
+                "Sending with `--share`, `--for`, `--at` or `--steps` needs a login of {address}\n  \
+                 Fix: put what `drip-server login` shows into the file `.keys/login`, or into `DRIP_LOGIN`"
+            )));
         }
         if !self.unsent.is_empty() {
             let all: Vec<String> = self.unsent.iter().map(u64::to_string).collect();
@@ -212,17 +281,60 @@ impl Online {
             back_to,
             ..Slip::default()
         };
-        let (channels, shares) = match &self.book {
-            Some(book) => (book.state.lands_in(&slip), book.state.shares_of(&slip)),
+        let (channels, resolved) = match &self.book {
+            Some(book) => (
+                book.state.lands_in(&slip),
+                book.state.rollout_of(&slip, rollout),
+            ),
             None => (
                 vec![drip_server::MAIN.to_string()],
-                drip_server::Shares::all(),
+                rollout.cloned().unwrap_or(Rollout {
+                    shares: Shares::all(),
+                    rule: Rule::all(),
+                    hours: None,
+                    at: None,
+                }),
             ),
         };
+        let (zone, _) = LocalZone::system_or_utc();
+        let when_at = resolved
+            .at
+            .map(|t| format!(", beginning on {}", moment(t, Some(&zone))))
+            .unwrap_or_default();
         out += &format!(
-            "Release {number} goes to {address}, to {}\n",
-            shown_shares(&shares, &channels)
+            "Release {number} goes to {address}, to {}{when_at}\n",
+            shown_shares(&resolved.shares, &resolved.rule, resolved.hours, &channels)
         );
+        if let Some(book) = &self.book {
+            let is_all = resolved.shares.now == 100 && resolved.rule.is_empty();
+            for channel in &channels {
+                if resolved.at.is_none()
+                    && let Some(warn) = replaced_warning(&book.state, channel, number, is_all)
+                {
+                    out += &format!("  {warn}\n");
+                }
+                if let Some(w) = book
+                    .state
+                    .channels
+                    .get(channel)
+                    .and_then(|it| it.waiting.as_ref())
+                {
+                    if back_to.is_some() || (resolved.at.is_none() && w.release <= number) {
+                        out += &format!(
+                            "  This also takes back {} in `{channel}`, which was waiting to begin on {}\n",
+                            named(&book.state, w.release),
+                            moment(w.at, Some(&zone))
+                        );
+                    } else if resolved.at.is_some() {
+                        out += &format!(
+                            "  This replaces waiting {} in `{channel}`, which was going to begin on {}\n",
+                            named(&book.state, w.release),
+                            moment(w.at, Some(&zone))
+                        );
+                    }
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -238,6 +350,7 @@ impl Online {
         kept: &Kept,
         key: &Key,
         second: Option<&Path>,
+        rollout: Option<&Rollout>,
     ) -> Result<String> {
         let keys = Keys::new(project);
         let by = name_of(project);
@@ -257,7 +370,7 @@ impl Online {
         let mut said = String::new();
         for &number in &self.unsent {
             let (slip, parts, signed) = parcel(kept, number, after, None)?;
-            said += &self.server.send(&parts, &signed)?;
+            said += &self.server.send(&parts, &signed, None)?;
             said += &format!("Sent release {number}, version {}\n", slip.version);
             after = Some(sha256(&signed));
         }
@@ -274,7 +387,7 @@ impl Online {
         });
         let (slip, parts, signed) = parcel(&new, number, after, second)?;
         write(&waiting.join("slip"), &signed)?;
-        match self.server.send(&parts, &signed) {
+        match self.server.send(&parts, &signed, rollout) {
             Ok(late) => said += &late,
             // The server has refused it, so nobody has it.
             Err(no) if no.status.is_some_and(|it| (400..500).contains(&it)) => {

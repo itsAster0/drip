@@ -1,0 +1,112 @@
+# Shared table of rule cases tested by both the server (drip-server) and the phone (drip-engine).
+# Sections:
+#   rule <input> | <canonical>
+#     yes|no <android> <language> <cpu> <maker> <model>   (fields separated by ';')
+#   bad <input>           (refused by server and invalid on phone wire)
+#   unknown <input>       (refused by server; valid unknown fact on phone wire -> always "no")
+
+rule  | 
+  yes 14;en;arm64;Google;Pixel 8
+  yes 8;hi;arm32;samsung;SM-A105F
+
+rule android 12.. | android 12..
+  yes 12;en;arm64;Google;Pixel 6
+  yes 15;hi;x86;Acme;One
+  no 11;en;arm64;Google;Pixel 5
+  no 0;en;arm64;Google;Pixel 5
+
+rule android ..13 | android ..13
+  yes 8;en;arm32;Acme;Old
+  yes 13;en;arm64;Acme;Mid
+  no 14;en;arm64;Acme;New
+  no 0;en;arm64;Acme;Unknown
+
+rule android 12..14 | android 12..14
+  no 11;en;arm64;Acme;A
+  yes 12;en;arm64;Acme;B
+  yes 13;en;arm64;Acme;C
+  yes 14;en;arm64;Acme;D
+  no 15;en;arm64;Acme;E
+
+rule android 14 12 | android 12 14
+  yes 12;en;arm64;Acme;A
+  no 13;en;arm64;Acme;B
+  yes 14;en;arm64;Acme;C
+
+rule android ..9 14.. | android ..9 14..
+  yes 8;en;arm32;Acme;A
+  yes 9;en;arm32;Acme;B
+  no 10;en;arm64;Acme;C
+  no 13;en;arm64;Acme;D
+  yes 14;en;arm64;Acme;E
+
+rule language HI en | language en hi
+  yes 14;hi;arm64;Acme;A
+  yes 14;hi-IN;arm64;Acme;A
+  yes 14;en-US;arm64;Acme;A
+  yes 14;EN;arm64;Acme;A
+  no 14;de;arm64;Acme;A
+  no 14;enx;arm64;Acme;A
+  no 14;;arm64;Acme;A
+
+rule language pt-BR zh-Hant | language pt-br zh-hant
+  yes 14;pt-BR;arm64;Acme;A
+  yes 14;pt-br-x-local;arm64;Acme;A
+  yes 14;zh-Hant-TW;arm64;Acme;A
+  no 14;pt;arm64;Acme;A
+  no 14;pt-PT;arm64;Acme;A
+  no 14;zh-Hans;arm64;Acme;A
+
+rule cpu ARM64 x86 | cpu arm64 x86
+  yes 14;en;arm64;Google;Pixel 8
+  yes 14;en;x86;Google;sdk
+  no 14;en;arm32;Google;Old
+
+rule maker Samsung 'HMD Global' | maker 'hmd global' samsung
+  yes 14;en;arm64;samsung;SM-S918B
+  yes 14;en;arm64;SAMSUNG;SM-S918B
+  yes 14;en;arm64;HMD Global;Nokia G42
+  yes 14;en;arm64;  hmd global  ;Nokia G42
+  no 14;en;arm64;Google;Pixel 8
+
+rule model 'Pixel 8' 'Pixel 8 Pro' | model 'pixel 8' 'pixel 8 pro'
+  yes 14;en;arm64;Google;Pixel 8
+  yes 14;en;arm64;Google;pixel 8 pro
+  no 14;en;arm64;Google;Pixel 8a
+  no 14;en;arm64;Google;Pixel 7
+
+rule maker acme, language hi en, android 12.. | android 12.., language en hi, maker acme
+  yes 12;hi;arm64;Acme;Phone
+  yes 14;en-IN;arm32;acme;Phone
+  no 11;hi;arm64;Acme;Phone
+  no 14;de;arm64;Acme;Phone
+  no 14;hi;arm64;Other;Phone
+
+rule model 'A, B' | model 'a, b'
+  yes 14;en;arm64;Acme;A, B
+  no 14;en;arm64;Acme;A
+
+bad android
+bad android 12.., android 14..
+bad maker acme,
+bad ,maker acme
+bad model 'pixel 8
+bad model ''
+bad model "pixel 8"
+bad maker a|b
+bad model 'pixel 8'pro
+bad model pixel'8'
+
+unknown android ..
+unknown android 0
+unknown android 100
+unknown android 14..12
+unknown android 09
+unknown android abc
+unknown cpu mips
+unknown language 123
+unknown language e
+unknown language en-
+unknown ram 8..
+unknown android 12.., ram 8..
+unknown screen_size large

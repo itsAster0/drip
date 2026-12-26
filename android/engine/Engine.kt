@@ -121,6 +121,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     /** Looks for updates. Null without them, and before the start. */
     @Volatile
     private var server: Server? = null
+    @Volatile
+    private var updates: Updates? = null
 
     /** The engine ends for an update. Only its thread uses this. */
     private var restarts = false
@@ -135,6 +137,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun start(updates: Updates, phone: Phone) = start(updates.module, updates, phone)
 
     private fun start(module: ByteArray, updates: Updates?, phone: Phone) {
+        this.updates = updates
         server = updates?.server?.also { it.hears = ::tellUpdate }
         synchronized(this) { newest = phone }
         // Laying out calls itself for each node inside another, up to 200 times.
@@ -388,8 +391,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         languages?.asked(effect, inputs)?.let {
             phone.mirrored(languages.mirrored)
             answer(call, listOf(it))
-            // The note may be there in this one too.
-            if (effect == "Phone.language") server?.waits?.let(::tellUpdate)
+            // The note may be there in this one too, and update rules read the app's language locally.
+            if (effect == "Phone.language") {
+                updates?.language = languages.current
+                server?.waits?.let(::tellUpdate)
+            }
             return
         }
         if (plugins?.asked(call, effect, Slots(inputs.toMutableList())) == true) return
