@@ -964,3 +964,85 @@ fn switches_from_the_command_line() {
     ann.good("switch app.drip order .Nearest --yes");
     ann.good("switch app.drip new_list --stop --yes");
 }
+
+#[test]
+fn a_release_to_the_public_switch_file() {
+    use drip_engine::release::Facts;
+
+    let place = Place::new("switch-wire");
+    let ann = with_switches(&place);
+    let get = || {
+        let out = Command::new("curl")
+            .args([
+                "--silent",
+                "--show-error",
+                "--fail",
+                "-H",
+                "Accept-Encoding: identity",
+                "-A",
+                "drip",
+            ])
+            .arg(format!("{}/{APP}/switches", place.address()))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    assert_eq!(get(), b"DSW1\0\0");
+    ann.good("switch app.drip scale 1.25 --yes");
+    ann.good("switch app.drip rows -7 --yes");
+    ann.good("switch app.drip heading 港 --yes");
+    ann.good("switch app.drip order Nearest --yes");
+    let (ok, msg) = ann.drip(&[
+        "switch",
+        "app.drip",
+        "new_list",
+        "on",
+        "--share",
+        "10",
+        "--for",
+        "android 12..",
+        "--yes",
+    ]);
+    assert!(ok, "{msg}");
+
+    // Read independently of the server encoder. Snapshot.kt reads a short name,
+    // share and rule, then a kind and a little-endian length for exactly one value.
+    let file = get();
+    assert!(file.len() <= 65536);
+    let mut rest = file.strip_prefix(b"DSW1\x05\0").unwrap();
+    for (field, kind, expected) in [
+        ("heading", 4, "港".as_bytes()),
+        ("new_list", 1, &[1][..]),
+        ("order", 5, &b"\x0aapp.SortBy\x07Nearest"[..]),
+        ("rows", 2, &(-7i64).to_le_bytes()[..]),
+        ("scale", 3, &1.25f64.to_le_bytes()[..]),
+    ] {
+        let (len, body) = rest.split_first().unwrap();
+        let (name, body) = body.split_at(usize::from(*len));
+        assert_eq!(name, field.as_bytes());
+        let (share, rule, body) = decode_next(body).unwrap();
+        if field == "new_list" {
+            assert_eq!(share, 10);
+            let fits = |android| {
+                rule.fits(&Facts {
+                    android,
+                    ..Facts::default()
+                })
+            };
+            assert!(fits(12) && !fits(11));
+        } else {
+            assert!(share == 100 && rule.is_empty());
+        }
+        assert_eq!(body[0], kind);
+        let n = u16::from_le_bytes([body[1], body[2]]);
+        let (value, tail) = body[3..].split_at(usize::from(n));
+        assert_eq!(value, expected);
+        rest = tail;
+    }
+    assert!(rest.is_empty());
+}
