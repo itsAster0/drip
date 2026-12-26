@@ -155,6 +155,15 @@ impl Keeper {
         self.go_on(book)?.ok_or_else(gone)
     }
 
+    // Public posts must never turn into bucket lookups. Each tick also sees other servers’ releases.
+    pub(crate) fn knows(&self, app: &str, release: u64, undone: &BTreeSet<u64>) -> bool {
+        self.seen().get(app).is_some_and(|seen| {
+            let slips = &seen.book.state.slips;
+            (release == 0 || slips.contains_key(&release))
+                && undone.iter().all(|n| slips.contains_key(n))
+        })
+    }
+
     fn seen(&self) -> MutexGuard<'_, BTreeMap<String, Seen>> {
         self.seen.lock().unwrap_or_else(|it| it.into_inner())
     }

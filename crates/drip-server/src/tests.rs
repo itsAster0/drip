@@ -1,6 +1,7 @@
 //! Releases with signatures by `openssl`, two servers on one store, stops at every step, and requests over a real connection.
 
 mod bucket;
+mod counts;
 mod dashboard;
 
 use super::*;

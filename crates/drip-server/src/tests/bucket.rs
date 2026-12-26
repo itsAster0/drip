@@ -695,3 +695,31 @@ fn two_programs_on_one_bucket_begin_and_step_once() {
         .count();
     assert_eq!(steps, 2);
 }
+
+#[test]
+fn counts_flush_from_two_servers_on_one_bucket() {
+    let (temp, fake) = (Temp::new("counts-bucket"), Fake::new());
+    let config = settings(&fake, &temp, "reports");
+    let a = on(Box::new(store(&config)));
+    let b = on(Box::new(store(&config)));
+    let dev = quick_dev("Ann");
+    a.add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
+        .unwrap();
+    dev.send(&a, &dev.release(&state(&a), 1, 1)).unwrap();
+    b.begin().unwrap();
+    let body=b"drip counts 1\nmsg 0000000000000000\napp in.example\nrelease 1\nday 2020-01-01\nstarts 1\nbad 0\nbug_starts 0\ncrashes 0\n";
+    thread::scope(|s| {
+        for k in [&a, &b] {
+            s.spawn(move || {
+                let c = crate::counts::Counts::default();
+                c.take(k, APP, body).unwrap();
+                c.flush(k).unwrap();
+            });
+        }
+    });
+    let paths = a.store.list_deep("counts", 2).unwrap();
+    assert_eq!(paths.len(), 2);
+    let all = crate::counts::Counts::default();
+    let report = all.report(&a, APP, NOW / 86400).unwrap();
+    assert!(report.text().contains("2 starts"));
+}

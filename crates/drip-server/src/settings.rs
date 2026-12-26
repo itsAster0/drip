@@ -34,6 +34,7 @@ const FIRST: &str = "\
 # body 60s
 # look 60s
 # log changes
+# counts_days 90
 # dashboard on
 # session 7d
 # https on
@@ -76,6 +77,7 @@ pub struct Settings {
     pub log: Log,
     /// Whether it has pages for a browser. Without them, no byte of them is given out.
     pub dashboard: bool,
+    pub counts_days: usize,
     /// How long a login in a browser lasts.
     pub session: Duration,
     /// Whether browsers get here over HTTPS, which something in front does. Nothing that a request says can turn it off.
@@ -99,6 +101,7 @@ impl Settings {
             look: Duration::from_secs(60),
             log: Log::Changes,
             dashboard: true,
+            counts_days: 90,
             session: Duration::from_secs(7 * 86_400),
             https: true,
         }
@@ -184,6 +187,7 @@ impl Settings {
                     _ => return Err(format!("`log` is `off`, `changes` or `all`, not `{value}`")),
                 }
             }
+            "counts_days" => self.counts_days = count(365)?,
             "dashboard" => self.dashboard = on()?,
             "https" => self.https = on()?,
             "session" => self.session = time(90 * 86_400)?,

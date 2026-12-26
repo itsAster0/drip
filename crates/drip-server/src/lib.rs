@@ -2,6 +2,7 @@
 //! and who can do what. The signing keys never come here.
 
 mod bucket;
+mod counts;
 pub mod curl;
 mod dashboard;
 mod http;
@@ -82,6 +83,7 @@ impl Drop for Running {
 }
 
 struct Server {
+    counts: counts::Counts,
     keeper: Keeper,
     logins: Logins,
     settings: Settings,
@@ -142,6 +144,7 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
     let ends = Arc::new(AtomicBool::new(false));
     let checks = Gate::new(settings.checks, QUEUE);
     let server = Arc::new(Server {
+        counts: counts::Counts::default(),
         keeper,
         logins,
         settings,
@@ -159,6 +162,23 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
                 }
                 if let Err(why) = server.keeper.tick() {
                     server.say(&why.to_string());
+                }
+            }
+        })
+    };
+    let flush = {
+        let (server, ends) = (server.clone(), ends.clone());
+        thread::spawn(move || {
+            let mut next = Instant::now();
+            loop {
+                thread::park_timeout(Duration::from_secs(300));
+                if ends.load(Ordering::SeqCst) {
+                    return;
+                }
+                let maintenance = Instant::now() >= next;
+                server.keep_counts(maintenance);
+                if maintenance {
+                    next = Instant::now() + Duration::from_secs(3600);
                 }
             }
         })
@@ -181,7 +201,7 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
     Ok(Running {
         address,
         ends,
-        threads: vec![clock, door],
+        threads: vec![clock, door, flush],
     })
 }
 
@@ -221,11 +241,18 @@ impl From<u16> for Stop {
             405 => "This can't be done here",
             408 => "It took too long",
             413 => "It's too large",
+            429 => "Too many counts. Try later",
             431 => "Its headers are too long",
             503 => "Too many are here. Try again in a minute",
             _ => "There is nothing here",
         };
         Stop(status, why.into())
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.keep_counts(false);
     }
 }
 
@@ -311,7 +338,16 @@ impl Server {
             ([app, channel, short_name, list], _) if gets && path[0] != "api" => {
                 self.list(app, channel, short_name, list)
             }
+            ([app, "counts"], "POST") if is_app(app) => {
+                self.counts
+                    .take(&self.keeper, app, &body(connection, 4096)?)?;
+                Ok(Answer::new(200, ""))
+            }
             // What developers ask for.
+            (["api", app, "counts"], "GET") => {
+                self.permitted(head, app)?;
+                Ok(Answer::new(200, self.count_report(app)?.text()))
+            }
             (["api", app], "GET") => {
                 self.permitted(head, app)?;
                 Ok(Answer::new(200, self.keeper.book(app)?.bytes()))
