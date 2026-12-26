@@ -873,7 +873,39 @@ impl<'a> Checker<'a> {
     fn name(&mut self, name: &str, span: Span, hint: Option<&Type>) -> Expr {
         match self.find(name, span) {
             Some(Found::Local(id)) => self.local(id, span),
-            Some(Found::Decl(id)) => self.decl(id, None, span, hint),
+            Some(Found::Decl(id)) => {
+                let result = self.decl(id, None, span, hint);
+                if self.env_names.get(name) == Some(&self.decls[id].file)
+                    && let Node::Let(binding) = self.nodes[id]
+                {
+                    match (&binding.value.kind, &result.ty) {
+                        (Tree::Bool(b), Type::Bool) => {
+                            return expr(ExprKind::Bool(*b), Type::Bool, span);
+                        }
+                        (Tree::Int(n), Type::Int) => {
+                            return expr(ExprKind::Int(*n), Type::Int, span);
+                        }
+                        (Tree::Num(f), Type::Num) => {
+                            return expr(ExprKind::Num(*f), Type::Num, span);
+                        }
+                        (Tree::Nil, ty @ Type::Maybe(_)) => {
+                            return expr(ExprKind::Nil, ty.clone(), span);
+                        }
+                        (Tree::Text(parts), Type::Text) => {
+                            let mut text = String::new();
+                            for piece in parts {
+                                let tree::Piece::Text(s) = piece else {
+                                    return result;
+                                };
+                                text.push_str(s);
+                            }
+                            return expr(ExprKind::Text(vec![Piece::Text(text)]), Type::Text, span);
+                        }
+                        _ => {}
+                    }
+                }
+                result
+            }
             Some(Found::ScopeInput(scope, at)) => self.scope_input(scope, at, None, span),
             Some(Found::File(_)) => {
                 self.error(
@@ -1258,6 +1290,41 @@ impl<'a> Checker<'a> {
         span: Span,
         hint: Option<&Type>,
     ) -> Expr {
+        if matches!(&of.kind, Tree::Name(n) if n == "settings")
+            && !self.visible_names().iter().any(|(n, _)| n == "settings")
+            && let Some(idx) = self
+                .plugin_settings
+                .iter()
+                .position(|s| s.file == self.ctx.file && s.name == name.text)
+        {
+            use crate::settings::Literal;
+            self.mark(of.span, || Means::Word("the settings of this plugin"));
+            self.mark(name.span, || Means::Setting(idx));
+            let setting = &self.plugin_settings[idx];
+            let (kind, ty) = match &setting.value {
+                Literal::Number(n) if setting.ty == "duration" => {
+                    (ExprKind::Duration(*n), Type::Duration)
+                }
+                Literal::Number(n) => (ExprKind::Int(*n), Type::Int),
+                Literal::Text(text) => {
+                    (ExprKind::Text(vec![Piece::Text(text.clone())]), Type::Text)
+                }
+                Literal::Bool(b) => (ExprKind::Bool(*b), Type::Bool),
+                Literal::Case(case) => {
+                    let Some(&id) = self.own[self.ctx.file].get(&*setting.ty) else {
+                        return wrong(span);
+                    };
+                    (
+                        ExprKind::Case {
+                            case: *case,
+                            values: vec![],
+                        },
+                        Type::named(id, &[]),
+                    )
+                }
+            };
+            return expr(kind, ty, span);
+        }
         match self.head(of) {
             Some(Head::File(file)) => match self.find_in(file, &name.text, name.span) {
                 Some(id) => self.decl(id, None, span, hint),

@@ -1,6 +1,13 @@
 // Pictures from the web. `http_android` fetches them.
 
+pub settings {
+  /// Space on disk for pictures.
+  room: size = 64 MB from 1 MB to 512 MB
+  /// Largest single download.
+  each: size = 20 MB from 1 KB to 128 MB at most room
+}
+
 pub effect Pictures(host: text) {
   /// Keeps the picture on the phone, so it's there again without a network. Asks for a newer one after a day.
-  load(url: text) -> Image!
+  load(url: text, each: int = settings.each, room: int = settings.room) -> Image!
 }

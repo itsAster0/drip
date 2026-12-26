@@ -23,6 +23,8 @@ pub mod app;
 pub mod engine;
 mod jni;
 #[forbid(unsafe_code)]
+pub mod pressure;
+#[forbid(unsafe_code)]
 pub mod replay;
 #[forbid(unsafe_code)]
 mod updates;
@@ -128,6 +130,7 @@ extern "system" fn Java_drip_engine_Engine_run(
     module: Object,
     parts: Object,
     updates: Object,
+    cap: i32,
 ) {
     guard(env, || {
         let Some(inbox) = find(number) else {
@@ -169,7 +172,7 @@ extern "system" fn Java_drip_engine_Engine_run(
             &folders,
             vault,
             Plugins::new,
-            &mut env.phone(this)?,
+            &mut env.phone(this, cap as u32)?,
         )
     });
 }

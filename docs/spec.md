@@ -928,13 +928,13 @@ account.balance = left                   // warning: worked out before the pause
   The message shows the read, the pause and the write, also when the pause is inside another function. Read the value again
   after the pause, or use `account.balance -= 100`.
 - A function that may pause can't be called while drawing. The compiler follows this through every call.
-- `needs Http("example.com")` at the top of a file says what the file may use. Anything else is refused. It's always a plain text, and
+- `needs Http("example.com")` at the top of a file says what the file may use. An address can also come from a text environment name, as in `needs Http(API_URL)`.
   `"*.example.com"` stands for everything that ends with `.example.com`. `Http.get("/marks")` goes to the only address of the file.
 - `screen Scanner() needs Camera.scan { }` exists only where that feature does.
 - `if has Camera.scan { } else { }` checks for it. Without one of these two, the build fails when a
   supported engine lacks the feature. `if has maps.map { }` does the same for a view of a plugin that shows a
   [native one](native.md#native-views).
-- The language brings only `App`, `Clock` and `Random`, `Permission` and `Reason` for [what the user has to allow](design.md#asking-the-user),
+- The language brings `App`, `Clock`, `Random`, [`Memory` and `Saved`](settings.md), `Permission` and `Reason` for [what the user has to allow](design.md#asking-the-user),
   `Log`, `Bugs` and [`Replay`](replay.md) for [what the developer wants to hear](native.md#the-log-and-bugs), and [`Updates`](release.md#updates-from-a-script). `Http`, `Camera` and
   the rest come from [plugins](#plugins).
 
@@ -1355,7 +1355,7 @@ and has the same limits. Steps that often come together are joined into one inst
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-39 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+41 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
@@ -1364,7 +1364,7 @@ they are ordinary names, so `let key = 1` is fine. Any word can name an input, a
 | Types | `type` `value` `enum` `key` `rule` `private` `new` |
 | State and events | `state` `saved` `source` `fresh` `keep` `was` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `from` `behavior` |
-| The phone | `effect` `answer` `with` `needs` `has` `targets` |
+| The phone | `effect` `answer` `with` `needs` `has` `targets` `settings` `env` |
 | Plugins | `word` `made` `by` `checked` `ignore` |
 | Tests | `test` `always` |
 

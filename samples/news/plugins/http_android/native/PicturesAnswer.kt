@@ -9,14 +9,12 @@ import java.security.MessageDigest
 import plugin.pictures.Pictures
 
 private const val DAY = 86_400_000L
-private const val MOST = 20_000_000
-private const val ROOM = 64_000_000L
 
 /**
  * Keeps each picture in a file, in the folder that Android may clear. The start of its name is made from the address, and its time says when
  * the server was asked last. A new picture gets a new name, because the screen may still show the old one.
  */
-class PicturesAnswer(app: App, private val room: Long = ROOM) : Pictures {
+class PicturesAnswer(app: App) : Pictures {
     private val folder = File(app.context.cacheDir, "pictures")
     private val lock = Any()
     private val writing = HashSet<File>()
@@ -25,10 +23,13 @@ class PicturesAnswer(app: App, private val room: Long = ROOM) : Pictures {
     private val given = HashSet<File>()
 
     /** Cleans leftovers from earlier runs before the first picture. */
-    private val tidied by lazy { makeRoom(cleanHalf = true) }
+    private var tidied = false
 
-    override fun load(call: Tries<Image>, url: String) = call.work {
-        tidied
+    override fun load(call: Tries<Image>, url: String, each: Long, room: Long) = call.work {
+        synchronized(lock) {
+            if (!tidied) makeRoom(room, cleanHalf = true)
+            tidied = true
+        }
         val name = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
         val old = synchronized(lock) {
             folder.listFiles { file -> file.name.startsWith(name) }?.maxByOrNull { it.lastModified() }?.also { given += it }
@@ -43,7 +44,7 @@ class PicturesAnswer(app: App, private val room: Long = ROOM) : Pictures {
         var kept = false
         try {
             val status = try {
-                askInto(call, url, MOST, half)
+                askInto(call, url, each.toInt(), half)
             } catch (error: Broken) {
                 // Yesterday's picture is better than none.
                 return@work if (old != null) call.done(Image(old)) else call.fail(error.why)
@@ -58,7 +59,7 @@ class PicturesAnswer(app: App, private val room: Long = ROOM) : Pictures {
             synchronized(lock) { given += new }
             if (!half.renameTo(new)) return@work call.fail(Error.Full)
             kept = true
-            makeRoom()
+            makeRoom(room)
             call.done(Image(new))
         } finally {
             synchronized(lock) { writing -= half }
@@ -88,7 +89,7 @@ class PicturesAnswer(app: App, private val room: Long = ROOM) : Pictures {
     }
 
     /** Those asked for longest ago go first, but none that the app has got. When these alone are too many, the next run clears them. */
-    private fun makeRoom(cleanHalf: Boolean = false) = synchronized(lock) {
+    private fun makeRoom(room: Long, cleanHalf: Boolean = false) = synchronized(lock) {
         var left = room - given.sumOf { it.length() }
         for (file in folder.listFiles().orEmpty().sortedByDescending { it.lastModified() }) {
             if (file in given || file in writing) continue

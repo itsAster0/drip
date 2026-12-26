@@ -841,15 +841,30 @@ view Row(item: Item)
     assert_eq!(drip("docs", &files, &["docs", "shop"]).2, want);
 
     let want = r#"`http` is a plugin. Write `use http` at the top of a file.
-A stand-in for the plugin: only what it looks like.
+What asking a web server looks like. `http_android` does it, and an app can bring another one.
 Its names have the file before them, such as `http.Page`, but not `Http`.
 
 /// `cookies` has what the server wants to hear again, and all that was given with the question. It's for the next question, and for nobody else.
 type Page { body: text, status: int, cookies: private text = "" }
 
 effect Http(host: text) {
-  get(url: text, cookies: private text = "") -> Page!
-  post(url: text, form: private [text: text] = [:], cookies: private text = "") -> Page!
+  get(
+    url: text,
+    cookies: private text = "",
+    connect: duration = settings.connect,
+    wait: duration = settings.wait,
+    redirects: int = settings.redirects,
+    answer: int = settings.answer
+  ) -> Page!
+  post(
+    url: text,
+    form: private [text: text] = [:],
+    cookies: private text = "",
+    connect: duration = settings.connect,
+    wait: duration = settings.wait,
+    redirects: int = settings.redirects,
+    answer: int = settings.answer
+  ) -> Page!
 }  // each call may pause
 "#;
     assert_eq!(drip("docs", &files, &["docs", "http"]).2, want);
@@ -2013,6 +2028,44 @@ failed: many
     0s  Http.get("/search/app 8", private)  answered at once
 "#;
     assert!(shown.contains(many), "{shown}");
+}
+
+#[test]
+fn a_failed_test_names_only_changed_settings() {
+    let app = r#"
+use http
+needs Http("shop.example.com")
+settings http { wait: 12s }
+env PATH_PART: text
+env LIVE: bool = false
+test env PATH_PART = "in-tests"
+
+test "overrides" {
+  answer(Http.get, http.Page { status: 200, body: "x" })
+  Http.get("/same", wait: 12s) else { return }
+  Http.get("/search/app", wait: 5s) else { return }
+  Http.get("/search/{PATH_PART}") else { return }
+  Http.get("/live/{LIVE}") else { return }
+  check(LIVE)
+}
+"#;
+    let files = [("app.drip", app), ("plugins/http.drip", HTTP_PLUGIN)];
+    let (_, code, shown) = drip("asks-settings", &files, &["test", "app.drip"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains(r#"Http.get("/same", private)"#), "{shown}");
+    assert!(
+        shown.contains(r#"Http.get("/search/app", private, wait: 5s)"#),
+        "{shown}"
+    );
+    // A test never reads the environment, so what it shows is in the source and no secret.
+    assert!(
+        shown.contains(r#"Http.get("/search/in-tests", private)"#),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(r#"Http.get("/live/false", private)"#),
+        "{shown}"
+    );
 }
 
 const LONG_LIST: &str = r#"

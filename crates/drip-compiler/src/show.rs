@@ -221,14 +221,32 @@ impl Built<'_> {
         let answer = self.made.answers.get(name)?.clone();
         let mut left = inputs;
         let mut shown = vec![];
-        for ty in answer.inputs {
-            shown.push(match ty {
+        for (at, ty) in answer.inputs.into_iter().enumerate() {
+            let setting = answer.settings.iter().find(|s| s.0 == at);
+            let value = match ty {
                 Err(instead) => instead.into(),
                 Ok(ty) => {
                     let (own, rest) = left.split_at_checked(self.count(&ty))?;
                     left = rest;
+                    if let Some((_, _, index)) = setting {
+                        use crate::settings::Literal;
+                        let same = match (&self.app.plugin_settings[*index].value, own) {
+                            (Literal::Number(n), [Value::Int(i)]) => n == i,
+                            (Literal::Bool(b), [Value::Bool(v)]) => b == v,
+                            (Literal::Text(s), [Value::Text(t)]) => s == t,
+                            (Literal::Case(c), [Value::Int(i)]) => *c as i64 == *i,
+                            _ => false,
+                        };
+                        if same {
+                            continue;
+                        }
+                    }
                     self.value(own, &ty, Shown)
                 }
+            };
+            shown.push(match setting {
+                Some((_, name, _)) => format!("{name}: {value}"),
+                None => value,
             });
         }
         Some(format!("{}({})", answer.name, shown.join(", ")))

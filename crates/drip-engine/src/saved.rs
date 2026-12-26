@@ -44,9 +44,9 @@ const PIECE: usize = 64 << 10;
 pub enum Error {
     /// The files are from a release with this version of the format. They stay as they are.
     Newer(u32),
-    /// A value would take this many bytes, more than [`MAX_VALUE`].
-    ValueTooLarge(usize),
-    /// All values would take this many bytes, more than the other number, which is [`MAX_STORE`] outside of tests.
+    /// A value would take this many bytes, more than the second number.
+    ValueTooLarge(usize, usize),
+    /// All values would take this many bytes, more than the other number, the configured total.
     StoreTooLarge(usize, usize),
     /// A value has more lists, maps and enums inside each other than `Value::DEEPEST`.
     TooDeep,
@@ -71,9 +71,9 @@ impl fmt::Display for Error {
                 f,
                 "a newer release of the app wrote the saved values, in version {version} of the format"
             ),
-            Error::ValueTooLarge(size) => write!(
+            Error::ValueTooLarge(size, most) => write!(
                 f,
-                "a saved value takes {size} bytes with its key, and {MAX_VALUE} is the most"
+                "a saved value takes {size} bytes with its key, and {most} is the most"
             ),
             Error::StoreTooLarge(size, most) => write!(
                 f,
@@ -159,6 +159,8 @@ pub struct Saved {
     pub reads: Option<Reads>,
     values: Values,
     most: usize,
+    each: usize,
+    trim: usize,
     unread: usize,
     /// What waits for the first screen of a new release.
     held: Option<Batch>,
@@ -233,6 +235,8 @@ impl Saved {
             reads: None,
             values,
             most: MAX_STORE,
+            each: MAX_VALUE,
+            trim: MAX_STORE / 8 * 7,
             unread,
             held: None,
             shared,
@@ -301,7 +305,7 @@ impl Saved {
     }
 
     /// How many bytes all values take with their keys.
-    pub(crate) fn size(&self) -> usize {
+    pub fn size(&self) -> usize {
         self.values.size()
     }
 
@@ -309,13 +313,20 @@ impl Saved {
         self.values.side(Place::Cache).size
     }
 
-    pub(crate) fn most(&self) -> usize {
-        self.most
+    pub fn configure(&mut self, s: drip_code::settings::Settings) {
+        self.most = s.saved as usize;
+        self.each = s.each as usize;
+        self.trim = s.trim as usize;
+    }
+
+    pub(crate) fn trim_at(&self) -> usize {
+        self.trim
     }
 
     /// Another limit than [`MAX_STORE`], so that a test can reach it.
     pub fn set_most(&mut self, bytes: usize) {
         self.most = bytes;
+        self.trim = bytes / 8 * 7;
     }
 
     /// How many bytes have to go before these changes fit. What makes it smaller is always fine. For a while an eighth more than the limit
@@ -370,8 +381,8 @@ impl Saved {
     pub fn write(&mut self, changes: Changes, forget: bool) -> Result<(), Error> {
         for (key, change) in &changes {
             let size = change.as_ref().map_or(0, |v| size_of(key, &v.bytes));
-            if size > MAX_VALUE {
-                return Err(Error::ValueTooLarge(size));
+            if size > self.each && !self.get(key).is_some_and(|old| size <= size_of(key, old)) {
+                return Err(Error::ValueTooLarge(size, self.each));
             }
         }
         let over = self.over(&changes);

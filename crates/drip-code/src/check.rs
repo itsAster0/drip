@@ -23,6 +23,19 @@ impl std::ops::Deref for Checked {
 
 /// Both of these go through the whole function again, so whoever asks keeps the answer.
 impl Checked {
+    /// Apply a phone's ceiling to a valid release, keeping its dependent bounds valid.
+    pub fn for_phone(mut self, cap: u32) -> Self {
+        let s = &mut self.0.settings;
+        if s.lower {
+            s.memory = s.memory.min(cap.max(32 * crate::settings::MB));
+            s.pool = s.pool.min(s.memory);
+            s.saved = s.saved.min(s.memory);
+            s.trim = s.trim.min(s.saved - crate::settings::KB);
+        }
+        debug_assert!(s.valid());
+        self
+    }
+
     /// The state of each register before the instruction `at` of function `func`. `Unset` for all when no way leads there.
     pub fn states(&self, func: usize, at: usize) -> Vec<State> {
         let flow = Flow::new(&self.0, &self.0.funcs[func]);
@@ -60,6 +73,7 @@ pub(crate) type Rule<T = ()> = Result<T, &'static str>;
 /// the first and a list of the second are not.
 pub fn check(module: Module) -> Result<Checked, Refused> {
     let refused = |func, at| move |why| Refused { func, at, why };
+    need(module.settings.valid(), "invalid app limits").map_err(refused(0, 0))?;
     let most = usize::from(u16::MAX);
     need(module.types.len() <= most, "too many types").map_err(refused(0, module.types.len()))?;
     need(module.records.len() <= most, "too many records")
@@ -1088,6 +1102,7 @@ mod tests {
         let mut code = setup();
         code.extend([one, ins(Op::Stop, 0, 0, 0, 0)]);
         Module {
+            settings: Default::default(),
             types: vec![
                 Type::Int,
                 Type::Num,

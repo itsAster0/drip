@@ -1,5 +1,6 @@
 package drip.engine
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -56,7 +57,15 @@ interface Phone {
  */
 class Engine(files: File, device: File, cache: File, val plugins: Plugins? = null) : Outlet, InfoSource {
     /** The folders that Android has for this. */
-    constructor(context: Context, plugins: Plugins? = null) : this(context.filesDir, context.noBackupFilesDir, context.cacheDir, plugins)
+    constructor(context: Context, plugins: Plugins? = null) : this(context.filesDir, context.noBackupFilesDir, context.cacheDir, plugins) {
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        manager.getMemoryInfo(info)
+        val most = if (manager.isLowRamDevice) 64 else 512
+        memoryCap = (info.totalMem / 16).coerceIn(32L shl 20, most.toLong() shl 20).toInt()
+    }
+
+    private var memoryCap = 512 shl 20
 
     /** One folder for all, for tests. */
     constructor(folder: File) : this(folder, folder, folder)
@@ -276,7 +285,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 watchFirst = true
                 notifyStart()
             }
-            run(number, direct(module), parts.take().slice(), updates)
+            run(number, direct(module), parts.take().slice(), updates, memoryCap)
         } finally {
             plugins?.ended()
             permissions?.ended()
@@ -565,7 +574,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private fun unseal(sealed: ByteBuffer): ByteBuffer? = vault.open(sealed.asReadOnlyBuffer())
 
     private external fun open(): Long
-    private external fun run(engine: Long, module: ByteBuffer, parts: ByteBuffer, updates: Updates?)
+    private external fun run(engine: Long, module: ByteBuffer, parts: ByteBuffer, updates: Updates?, cap: Int)
     private external fun send(engine: Long, event: ByteBuffer, size: Int)
     private external fun tell(engine: Long, news: ByteBuffer, size: Int): Boolean
     private external fun close(engine: Long)

@@ -247,7 +247,8 @@ fn build_all<'t>(
         sites.push(code.sites);
         owners.push(chosen[&id].owner());
     }
-    let module = emit::module(funcs, &numbers, &made.types, &made.tables, &lent, consts);
+    let mut module = emit::module(funcs, &numbers, &made.types, &made.tables, &lent, consts);
+    module.settings = app.settings;
     let module = drip_code::check(module).map_err(|refused| {
         let place = places
             .get(refused.func)

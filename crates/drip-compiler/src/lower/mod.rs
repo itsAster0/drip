@@ -376,6 +376,8 @@ pub struct Answer {
     pub name: String,
     /// The type of each input that is told, or what to show in its place.
     pub inputs: Vec<Result<Type, &'static str>>,
+    /// Input position, its name and the plugin setting supplying its default.
+    pub settings: Vec<(usize, String, usize)>,
     /// The type of what it gives, when that can be told too.
     pub gives: Option<Type>,
 }

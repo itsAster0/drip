@@ -1,6 +1,6 @@
 # Drip on one page
 
-This describes version 1 of the language. `drip run` calls `main`, `drip test` runs tests, `drip sim` searches for bad timing, `drip show stops.drip` shows the screen, `drip profile` measures steps, `drip look` inspects network, screens and themes, and `drip build` makes what a phone runs. `drip check`, `explain`, `fix`, `at` and `docs` check and describe code (`--json` for tools).
+This describes version 1 of the language. `drip run` calls `main`, `drip test` runs tests, `drip sim` searches for bad timing, `drip show stops.drip` shows the screen, `drip profile` measures steps, `drip look` inspects network, screens and themes, `drip settings` lists limits, `drip env` lists build names and origins, and `drip build` makes what a phone runs. `drip check`, `explain`, `fix`, `at` and `docs` check and describe code (`--json` for tools).
 
 ## What people get wrong
 
@@ -8,16 +8,14 @@ This describes version 1 of the language. `drip run` calls `main`, `drip test` r
    `draft[0].name = "New"` renames that record in both. To change one only in the copy, put a changed copy of the record there:
    `if i < draft.len { draft[i] = Item { ..draft[i], name: "New" } }`.
 2. **An error keeps its kind with `fail(err)`.** `fail(err.message)` makes a plain text of it, and the caller can no longer tell `.Offline` from `.Denied`. `fail(err, "Couldn't load the stops")` keeps the kind and changes the words.
-3. **Drawing can't wait and can't change state.** That goes for the body of a `screen` or `view` and all that it calls. Fetched
-   data comes from a `source`. All else that waits, also a fetch that only a tap needs, belongs in an event, such as a button's block.
-4. **There is no `async` or `await`.** `let page = Http.get(url) else fail` waits by itself. Other events run meanwhile, so read
-   state again after it.
+3. **Drawing can't wait and can't change state.** That goes for the body of a `screen` or `view` and all that it calls. Fetched data comes from a `source`. All else that waits, also a fetch that only a tap needs, belongs in an event, such as a button's block.
+4. **There is no `async` or `await`.** `let page = Http.get(url) else fail` waits by itself. Other events run meanwhile, so read state again after it.
 5. **There are no exceptions.** A `T!` has to be handled with `else` where it is called. A `T?` has to be looked into.
 6. **Only the file that declares a type can set its fields.** Others read them and call that file's `pub fn`.
 7. `if` needs a `bool`: write `if items.len > 0`. A value that can be missing needs `if let`.
 8. `/` always gives a `num`. Whole numbers use `div(a, b)`. `+` doesn't join text, `"{a}{b}"` does.
 9. A record is made with braces, `Item { id: 1 }`. Views and functions take round brackets.
-10. No `;`, `null`, `a ? b : c`, `++`, `class` or single quotes. An operator goes at the end of a line, not at the start.
+10. No `;`, `null`, `a ? b : c`, `++`, `class` or single quotes. Put operators at line ends, not starts.
 
 ## A whole screen
 

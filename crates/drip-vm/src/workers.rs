@@ -93,6 +93,16 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn for_app(limits: Limits, settings: drip_code::settings::Settings) -> Self {
+        let mut config = Self::new(limits.for_app(settings));
+        config.limits.bytes = settings.pool as usize;
+        config.waiting = settings.waiting as usize;
+        if settings.workers != 0 {
+            config.threads = settings.workers as usize;
+        }
+        config
+    }
+
     /// What an app has whose own limits these are.
     pub fn new(limits: Limits) -> Self {
         let cores = thread::available_parallelism().map_or(1, usize::from);

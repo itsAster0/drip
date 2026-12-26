@@ -1018,6 +1018,79 @@ impl<'t> Lower<'t> {
         matches!(calls[at].kind, EffectKind::Call { told: true, .. })
     }
 
+    /// Most inputs are constants checked at build time. Only ask for an adjustment when the phone could choose differently.
+    fn bound_inputs(
+        &mut self,
+        id: Id,
+        inputs: &[Input],
+        call: &Call,
+        span: Span,
+        given: &mut [Vec<Slot>],
+    ) {
+        let file = self.app.decls[id].file;
+        for ((input, value), slots) in inputs.iter().zip(&call.inputs).zip(given) {
+            let Some(s) = self
+                .app
+                .plugin_settings
+                .iter()
+                .find(|s| s.file == file && s.inputs.contains(&input.span))
+            else {
+                continue;
+            };
+            let Some((low, high)) = s.bounds else {
+                continue;
+            };
+            let [slot] = slots.as_mut_slice() else {
+                continue;
+            };
+            let ceiling = match s.ceiling.as_deref() {
+                Some("app.memory") => 1,
+                Some("app.saved") => 2,
+                _ => 0,
+            };
+            let constant = match value {
+                None => s.value.number(),
+                Some(expr) => match expr.kind {
+                    ExprKind::Int(n) | ExprKind::Duration(n) => Some(n),
+                    _ => written(expr).map(|text| text.chars().count() as i64),
+                },
+            };
+            let floor = match ceiling {
+                1 => 32 << 20,
+                2 => 1 << 20,
+                _ => i64::MAX,
+            };
+            if constant.is_some_and(|n| n <= floor) {
+                continue;
+            }
+            let site = format!(
+                "{}.{} at {}:{}",
+                self.app.files[file].name,
+                s.name,
+                self.app.files[self.f.code.file].name,
+                span.start
+            );
+            let mut from = vec![
+                *slot,
+                self.int(low),
+                self.int(high),
+                self.int(ceiling),
+                self.text_of(&site),
+            ];
+            let (name, ty) = if s.ty == "text" {
+                let fallback = match &s.value {
+                    crate::settings::Literal::Text(text) => text.as_str(),
+                    _ => "",
+                };
+                from.push(self.text_of(fallback));
+                ("Bounds.string", Type::Text)
+            } else {
+                ("Bounds.number", Type::Int)
+            };
+            *slot = self.ask(name.into(), from, &ty)[0];
+        }
+    }
+
     pub(super) fn effect_call(
         &mut self,
         id: Id,
@@ -1030,7 +1103,8 @@ impl<'t> Lower<'t> {
             return self.open_call(id, at, call, span);
         }
         let types = self.input_types(id, inputs, &[].into());
-        let given = self.given(id, inputs, &call.inputs, &types, &[].into());
+        let mut given = self.given(id, inputs, &call.inputs, &types, &[].into());
+        self.bound_inputs(id, inputs, call, span, &mut given);
         let result = self.ty(result);
         if self.test && self.is_language(id, "Phone") {
             let name = self.effect_name(id, at);
@@ -1039,9 +1113,14 @@ impl<'t> Lower<'t> {
             }
             return (self.zeros(&result), result);
         }
-        if self.test && self.effect_name(id, at) == "Clock.wake" {
+        if self.test
+            && matches!(
+                &*self.effect_name(id, at),
+                "Clock.wake" | "Memory.limit" | "Memory.warn_at"
+            )
+        {
             // Only whoever runs the test does it.
-            let name = drip_code::needs::TELL.to_string() + "Clock.wake";
+            let name = drip_code::needs::TELL.to_string() + &self.effect_name(id, at);
             self.tell(name, given.concat(), vec![]);
             return (vec![], result);
         }
@@ -1128,6 +1207,7 @@ impl<'t> Lower<'t> {
         let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
         let types = self.input_types(id, inputs, &of);
         let mut given = self.given(id, inputs, &call.inputs, &types, &of);
+        self.bound_inputs(id, inputs, call, span, &mut given);
         let result = self.types.stored(&result.fill(id, &of));
         let (Some(block), Some(takes)) = (given.pop(), types.last()) else {
             unreachable!("the block is its last input");
@@ -1707,8 +1787,8 @@ impl<'t> Lower<'t> {
             }
             Asked::Effect(..) => match &*self.asked_name(asked) {
                 // The time belongs to whoever runs the test. So does the app itself, which has no update there and never starts anew.
-                name @ ("Clock.now" | "Clock.move" | "Updates.check" | "Updates.restart"
-                | "Updates.channel" | "Updates.join") => {
+                name @ ("Memory.used" | "Clock.now" | "Clock.move" | "Updates.check"
+                | "Updates.restart" | "Updates.channel" | "Updates.join") => {
                     let given = self.ask(name.into(), inputs, result);
                     self.give(given);
                 }
@@ -1886,6 +1966,17 @@ impl<'t> Lower<'t> {
                 _ => (*id, &**of, &[][..]),
             },
         };
+        let settings = types
+            .iter()
+            .enumerate()
+            .filter_map(|(at, input)| {
+                let index = app
+                    .plugin_settings
+                    .iter()
+                    .position(|s| s.file == app.decls[id].file && s.inputs.contains(&input.span))?;
+                Some((at, input.name.clone(), index))
+            })
+            .collect();
         let types: Vec<Type> = types.iter().map(|it| it.ty.fill(id, of)).collect();
         // An effect gets copies on a phone too. A function may get records that hold half of the app.
         let records = matches!(asked, Asked::Effect(..));
@@ -1911,6 +2002,7 @@ impl<'t> Lower<'t> {
         let answer = Answer {
             name: shown,
             inputs: told,
+            settings,
             gives: None,
         };
         self.answers.insert(name.clone(), answer);

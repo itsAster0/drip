@@ -5,7 +5,7 @@ use super::rng::Rng;
 use super::trace::{
     CallChoice, CallOutcome, Fault, FaultKind, Injected, Perturb, Schedule, Stats, Step,
 };
-use crate::live::{Asker, in_file};
+use crate::live::{Asker, in_file, pressure::Pressure, settle_pressure};
 use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
 use drip_code::needs::{TELL, WORKER, heard, without_hosts};
@@ -312,8 +312,8 @@ impl Beside {
         let (tells, hears) = mpsc::channel();
         let sink = Arc::new(move |done| _ = tells.send(done));
         Self {
+            workers: Workers::new(Config::for_app(LIMITS, module.settings), sink),
             module,
-            workers: Workers::new(Config::new(LIMITS), sink),
             waits: BTreeSet::new(),
             came: HashMap::new(),
             hears,
@@ -391,7 +391,13 @@ pub struct SimHookResult {
 /// Executes one plugin `pub fn ...(s: Sim)` hook on a fresh VM and collects its `s.errors` and `s.event` registrations.
 pub fn run_sim_hook(module: &Checked, start_name: &str) -> SimHookResult {
     let mut said = Said::default();
-    let mut live = Live::new(Vm::empty(LIMITS), module.clone(), None, &mut said);
+    let mut live = Live::new(
+        Vm::empty(LIMITS.for_app(module.settings)),
+        module.clone(),
+        None,
+        &mut said,
+    );
+    let mut pressure = Pressure::new(module.settings);
     let start = live.vm.name(start_name);
     begin_event(&mut live, &mut said, APP, start);
     let mut errors: HashMap<String, Vec<usize>> = HashMap::new();
@@ -402,6 +408,9 @@ pub fn run_sim_hook(module: &Checked, start_name: &str) -> SimHookResult {
             break;
         }
         for out in outs {
+            if setting(&out, &mut pressure, &mut live, &mut said) {
+                continue;
+            }
             match out {
                 Out::Tell { effect, inputs } => {
                     let name = live.vm.text(effect);
@@ -482,14 +491,7 @@ fn run_with_probe(
         let Ok(saved) = Saved::in_memory(&files, ToyVault::new(1)) else {
             return RunResult { fault: None, stats };
         };
-        if !run_clean_prefix(
-            &plan.module,
-            earlier,
-            saved,
-            &mut now,
-            clock_offset,
-            &mut channel,
-        ) {
+        if !run_clean_prefix(plan, earlier, saved, &mut now, clock_offset, &mut channel) {
             return RunResult { fault: None, stats };
         }
         if let Ok(mut reopen) = Saved::in_memory(&files, ToyVault::new(1)) {
@@ -578,6 +580,13 @@ fn run_with_probe(
     let mut after_kill = false;
 
     loop {
+        settle_pressure(
+            &mut sim.pressure,
+            &mut sim.live,
+            &mut sim.said,
+            &sim.hears,
+            |_| {},
+        );
         // 1. Drain engine outputs.
         let out = std::mem::take(&mut sim.said.outs);
         if !out.is_empty() {
@@ -625,6 +634,9 @@ fn run_with_probe(
         }
 
         for out in out {
+            if setting(&out, &mut sim.pressure, &mut sim.live, &mut sim.said) {
+                continue;
+            }
             match &out {
                 Out::Leave => left_root = true,
                 Out::Cancel { call } => {
@@ -976,7 +988,7 @@ fn run_with_probe(
                 _ => {}
             }
         }
-        if !sim.said.outs.is_empty() {
+        if !sim.said.outs.is_empty() || sim.pressure.due(&mut sim.live) {
             continue;
         }
 
@@ -1393,6 +1405,7 @@ fn run_with_probe(
 }
 
 struct SimState {
+    pressure: Pressure,
     live: Live<Vm>,
     said: Said,
     timers: Timers,
@@ -1430,7 +1443,7 @@ impl SimState {
         let hears = plan.hears.clone();
         let beside = plan.worker_module.clone().map(Beside::new);
         let mut live = Live::new(
-            Vm::empty(LIMITS),
+            Vm::empty(LIMITS.for_app(plan.module.settings)),
             plan.module.clone(),
             Some(saved),
             &mut said,
@@ -1459,6 +1472,7 @@ impl SimState {
             None
         };
         SimState {
+            pressure: Pressure::new(plan.module.settings),
             live,
             said,
             timers: Timers::default(),
@@ -2190,9 +2204,39 @@ fn settle_setup(sim: &mut SimState) {
     }
 }
 
+/// These are local operations. They cannot be delayed or failed by a simulated network.
+fn setting(out: &Out, pressure: &mut Pressure, live: &mut Live<Vm>, said: &mut Said) -> bool {
+    match out {
+        Out::Tell { effect, inputs } => {
+            let name = match live.vm.text(*effect).strip_prefix(TELL) {
+                Some("Memory.limit") => "Memory.limit",
+                Some("Memory.warn_at") => "Memory.warn_at",
+                _ => return false,
+            };
+            pressure.change(live, name, inputs, |_| {})
+        }
+        Out::Start {
+            call,
+            effect,
+            inputs,
+        } => {
+            let value = match live.vm.text(*effect) {
+                "Memory.used" => Value::Int(live.vm.used() as i64),
+                name @ ("Bounds.number" | "Bounds.string") => {
+                    pressure.bound(name, inputs, live.settings, |_| {})
+                }
+                _ => return false,
+            };
+            live.answer(said, *call, vec![value]);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Runs an `earlier { }` prefix cleanly on `Pretend` disk before the main simulation starts.
 fn run_clean_prefix(
-    module: &Checked,
+    plan: &Plan,
     start_name: &str,
     saved: Saved,
     now: &mut Duration,
@@ -2200,7 +2244,14 @@ fn run_clean_prefix(
     channel: &mut Option<String>,
 ) -> bool {
     let mut said = Said::default();
-    let mut live = Live::new(Vm::empty(LIMITS), module.clone(), Some(saved), &mut said);
+    let module = &plan.module;
+    let mut pressure = Pressure::new(module.settings);
+    let mut live = Live::new(
+        Vm::empty(LIMITS.for_app(module.settings)),
+        module.clone(),
+        Some(saved),
+        &mut said,
+    );
     let mut timers = Timers::default();
     let mut window = Window::default();
     let mut asked: HashMap<u64, Asked> = HashMap::new();
@@ -2211,6 +2262,7 @@ fn run_clean_prefix(
     let _ = live.deliver(&mut said, &Window::begins());
     let _ = begin_event(&mut live, &mut said, APP, start);
     for _ in 0..MAX_PAUSES {
+        settle_pressure(&mut pressure, &mut live, &mut said, &plan.hears, |_| {});
         let outs = std::mem::take(&mut said.outs);
         for out in outs {
             if matches!(
@@ -2219,7 +2271,9 @@ fn run_clean_prefix(
             ) {
                 return false;
             }
-            if timers.hear(&live.vm, &out, *now) {
+            if setting(&out, &mut pressure, &mut live, &mut said)
+                || timers.hear(&live.vm, &out, *now)
+            {
                 continue;
             }
             match out {
@@ -2305,7 +2359,7 @@ fn run_clean_prefix(
                 _ => {}
             }
         }
-        if !said.outs.is_empty() {
+        if !said.outs.is_empty() || pressure.due(&mut live) {
             continue;
         }
         let Some(next) = timers.next() else {

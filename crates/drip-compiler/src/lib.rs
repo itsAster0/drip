@@ -5,6 +5,7 @@ mod build;
 mod check;
 mod docs;
 mod emit;
+pub mod environment;
 mod error;
 mod explains;
 mod fix;
@@ -23,6 +24,7 @@ mod outline;
 mod read;
 mod rename;
 mod screens_asked;
+pub mod settings;
 mod show;
 #[cfg(test)]
 mod tests;
@@ -90,6 +92,7 @@ pub const HAPPEN: &str = "happen ";
 pub const OLDER: &str = "older ";
 
 /// What was read. The tree is whole only when there are no errors.
+#[derive(Clone)]
 pub struct Read {
     pub file: tree::File,
     /// In the order of the source, and one for each line at most.

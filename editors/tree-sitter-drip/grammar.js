@@ -6,7 +6,7 @@ const RESERVED = ['let', 'var', 'return', 'if', 'else', 'match', 'for', 'in', 'w
 const DECLARES = ['type', 'enum', 'state', 'saved', 'source', 'scope', 'screen', 'view', 'theme', 'behavior', 'effect'];
 const BEFORE = [
   'use', 'as', 'pub', 'single', 'key', 'private', 'new', 'was', 'on', 'undo', 'look', 'from', 'answer', 'with', 'needs', 'has',
-  'made', 'checked', 'by', 'ignore', 'targets', 'test', 'always', 'word', 'worker', 'fresh', 'keep', 'rule',
+  'made', 'checked', 'by', 'ignore', 'targets', 'settings', 'env', 'test', 'always', 'word', 'worker', 'fresh', 'keep', 'rule',
 ];
 
 module.exports = grammar({

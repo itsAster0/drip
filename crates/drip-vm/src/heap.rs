@@ -909,6 +909,14 @@ impl Heap {
         self.budget.held
     }
 
+    pub fn used(&self) -> usize {
+        self.budget.held.saturating_sub(self.budget.modules)
+    }
+
+    pub fn set_limit(&mut self, bytes: usize) {
+        self.budget.limit = bytes.saturating_add(self.budget.modules);
+    }
+
     // From outside. All of these last
 
     pub fn text_from(&mut self, from: &str) -> Result<u64, Bug> {

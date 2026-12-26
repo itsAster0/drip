@@ -28,6 +28,7 @@ pub fn outline(text: &str) -> Vec<Outline> {
 
 fn of(item: &Item, text: &str) -> Option<Outline> {
     let kind = match &item.kind {
+        ItemKind::Env { .. } => "env",
         ItemKind::Let(_) => "let",
         ItemKind::State(it) if it.saved.is_some() => "saved",
         ItemKind::State(_) => "state",

@@ -8,10 +8,11 @@ use crate::lists::{
 use crate::native;
 use crate::needs::{self, Needs, parts_of};
 use crate::rollback::ask;
-use crate::run::{checked, main_of};
+use crate::run::main_of;
 use crate::send::{self, make_waiting};
 use crate::targets;
 use drip_code::{Checked, Of, Type, check, decode, encode};
+use drip_compiler::environment::{Entry as EnvEntry, Mode};
 use drip_compiler::native::phones;
 use drip_compiler::typed::{App, From, Id};
 use drip_compiler::{ORIGINAL, Spot, build_for, saved, show_place};
@@ -50,6 +51,8 @@ pub struct Asked {
     /// Whether it goes to the server, and whether nobody has to be asked before.
     pub send: bool,
     pub yes: bool,
+    /// Promote `W09` (missing optional environment name) to an error.
+    pub deny_missing: bool,
     /// Optional rollout overrides for `drip release --send`.
     pub share: Option<String>,
     pub rule: Option<String>,
@@ -75,6 +78,17 @@ pub fn asked(args: &[String], back: bool) -> Option<Result<Asked>> {
             }
             "--yes" => {
                 asked.yes = true;
+                continue;
+            }
+            "--error" if !back => {
+                if args.next()?.as_str() != "W09" {
+                    return None;
+                }
+                asked.deny_missing = true;
+                continue;
+            }
+            "--error=W09" if !back => {
+                asked.deny_missing = true;
                 continue;
             }
             "--share" if asked.share.is_none() => {
@@ -211,8 +225,27 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         return Err(problems);
     };
     has_languages(about, app.texts.iter().map(|it| it.name.as_str()))?;
-    // It has shown the mistakes.
-    let mut typed = checked(app).ok_or(vec![])?;
+    // Check with environment inputs; promote W09 when asked, and track optional omissions.
+    let (typed, check_errors) = app.check_with(Mode::Build, asked.deny_missing);
+    let mut missing_optional = vec![];
+    for error in &check_errors {
+        if !error.warning || error.code == "W10" {
+            eprintln!("{}", error.show_in(&app.shown_for(error)));
+        }
+        if error.warning && error.code == "W09" {
+            let shown = app.shown_for(error);
+            let name = shown
+                .get(error.file)
+                .and_then(|(_, text)| text.get(error.span.start..error.span.end))
+                .unwrap_or("")
+                .to_string();
+            if !name.is_empty() {
+                missing_optional.push(name);
+            }
+        }
+    }
+    let mut typed = typed.ok_or(vec![])?;
+    let (env_entries, _, _) = app.env_entries(Mode::Build, asked.deny_missing);
     typed.asks_user = needs::asked(app, &typed)?;
     targets::one_release(app)?;
     let manifest = Manifest::read(&read(manifest_path)?);
@@ -222,6 +255,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     let command = format!("{file} {}", manifest_path.display());
     let (kept, online) = send::begin(project, &manifest.app, &command, asked.send, second)?;
     let send = online.as_ref().filter(|_| asked.send);
+    let env_report = check_env_changes(&kept, &env_entries)?;
 
     let keys = Keys::new(project);
     let no_key = no_key(file);
@@ -269,6 +303,18 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         return Err(lost);
     }
     let mut said = plan.to_string() + &warnings;
+    said += &env_report;
+    if !missing_optional.is_empty() {
+        let label = if missing_optional.len() == 1 {
+            "name is"
+        } else {
+            "names are"
+        };
+        said += &format!(
+            "Warning: optional environment {label} not set (will be `nil`): {}\n",
+            missing_optional.join(", ")
+        );
+    }
     said += &stays(names.iter(), old(), &moved, plan.number);
     let air = plan.groups.iter().filter_map(|group| match &group.way {
         Way::Air(release) => Some(&**release),
@@ -320,6 +366,10 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         if is_new {
             to = make_waiting(project)?;
         }
+    } else if !missing_optional.is_empty() && is_new && !asked.yes {
+        println!("{}", said.trim_end());
+        said.clear();
+        ask("Continue with missing optional environment names?")?;
     }
     let signed = match second {
         Some(second) => plan.sign_new_key(&keys, second, &kept.builds),
@@ -370,6 +420,9 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         };
         let lines = scripts.lines.borrow();
         note(&to, &sent, &releases, |module| lines.get(module).cloned())?;
+        if !env_entries.is_empty() {
+            write_env_hashes(&to, plan.number, &env_entries)?;
+        }
     }
     if let Some(store) = &plan.store {
         let native = now.native.iter();
@@ -1105,4 +1158,140 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let folder = path.parent().unwrap_or(Path::new(""));
     let written = fs::create_dir_all(folder).and_then(|()| fs::write(path, bytes));
     written.map_err(|error| at(path, error))
+}
+
+/// Previous release's salted environment hashes, stored outside the reproducible build.
+struct EnvSnapshot {
+    number: u64,
+    salt: Name,
+    entries: BTreeMap<String, Option<Name>>,
+}
+
+fn read_prev_env(kept: &Kept) -> Result<Option<EnvSnapshot>> {
+    let mut prev: Option<u64> = None;
+    for list in &kept.sent {
+        if kept.history.went_back(list.number) {
+            continue;
+        }
+        let path = kept.folder.join(format!("sent/{}.env", list.number));
+        if path.exists() && prev.is_none_or(|n| list.number > n) {
+            prev = Some(list.number);
+        }
+    }
+    let Some(number) = prev else {
+        return Ok(None);
+    };
+    let path = kept.folder.join(format!("sent/{number}.env"));
+    let text = String::from_utf8_lossy(&read(&path)?).into_owned();
+    let mut lines = text.lines();
+    let salt = lines
+        .next()
+        .and_then(|line| line.strip_prefix("salt "))
+        .and_then(Name::read)
+        .ok_or_else(|| {
+            one(format!(
+                "{} isn't what `drip release` wrote",
+                path.display()
+            ))
+        })?;
+    let mut entries = BTreeMap::new();
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split(' ').collect();
+        match parts.as_slice() {
+            [name, "missing"] => {
+                entries.insert((*name).to_string(), None);
+            }
+            [name, "present", hex] => {
+                let hash = Name::read(hex).ok_or_else(|| {
+                    one(format!(
+                        "{} isn't what `drip release` wrote",
+                        path.display()
+                    ))
+                })?;
+                entries.insert((*name).to_string(), Some(hash));
+            }
+            _ => {
+                return Err(one(format!(
+                    "{} isn't what `drip release` wrote",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(Some(EnvSnapshot {
+        number,
+        salt,
+        entries,
+    }))
+}
+
+fn check_env_changes(kept: &Kept, current: &[EnvEntry]) -> Result<String> {
+    if current.is_empty() {
+        return Ok(String::new());
+    }
+    let Some(prev) = read_prev_env(kept)? else {
+        return Ok(String::new());
+    };
+    let mut newly_missing = vec![];
+    let mut changed = vec![];
+    for entry in current {
+        let prev_state = prev.entries.get(&entry.name);
+        if matches!(prev_state, Some(Some(_))) && !entry.is_present() {
+            newly_missing.push(format!(
+                "Environment name `{}` was set in release {} and is missing now\n  Fix: set `{}` in the environment or `.env`",
+                entry.name, prev.number, entry.name
+            ));
+            continue;
+        }
+        let now_hash = entry
+            .fingerprint(&prev.salt.0, |bytes| sha256(bytes).0)
+            .map(Name);
+        let differs = match (prev_state, now_hash) {
+            (Some(Some(old)), Some(now)) => *old != now,
+            (Some(None) | None, Some(_)) => true,
+            _ => false,
+        };
+        if differs {
+            changed.push(entry.name.clone());
+        }
+    }
+    if !newly_missing.is_empty() {
+        return Err(newly_missing);
+    }
+    if changed.is_empty() {
+        return Ok(String::new());
+    }
+    let mut out = format!("Changed environment names since release {}:\n", prev.number);
+    for name in changed {
+        out += &format!("  {name}\n");
+    }
+    Ok(out)
+}
+
+fn random_salt() -> Result<Name> {
+    use std::io::Read;
+    let mut bytes = [0u8; 32];
+    let mut file = fs::File::open("/dev/urandom").map_err(|e| one(format!("/dev/urandom: {e}")))?;
+    file.read_exact(&mut bytes)
+        .map_err(|e| one(format!("/dev/urandom: {e}")))?;
+    Ok(Name(bytes))
+}
+
+fn write_env_hashes(folder: &Path, number: u64, entries: &[EnvEntry]) -> Result<()> {
+    let salt = random_salt()?;
+    let mut out = format!("salt {salt}\n");
+    for entry in entries {
+        if let Some(hash) = entry
+            .fingerprint(&salt.0, |bytes| sha256(bytes).0)
+            .map(Name)
+        {
+            out += &format!("{} present {hash}\n", entry.name);
+        } else {
+            out += &format!("{} missing\n", entry.name);
+        }
+    }
+    write(&folder.join(format!("sent/{number}.env")), out.as_bytes())
 }

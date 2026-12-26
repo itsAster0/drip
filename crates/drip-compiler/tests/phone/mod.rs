@@ -159,9 +159,18 @@ impl App {
                     ("net.Wires.next", [Value::Int(wire)]) => {
                         self.asked.push((call, format!("next {wire}")));
                     }
-                    (name, [Value::Text(path), Value::Map(form), _])
-                        if name.starts_with("http.Http.post") =>
-                    {
+                    (
+                        name,
+                        [
+                            Value::Text(path),
+                            Value::Map(form),
+                            _,
+                            Value::Int(15_000),
+                            Value::Int(30_000),
+                            Value::Int(5),
+                            Value::Int(8_388_608),
+                        ],
+                    ) if name.starts_with("http.Http.post") => {
                         let named = |name: &str| {
                             let name = Value::Text(name.into());
                             match form.iter().find(|it| it.0 == name) {

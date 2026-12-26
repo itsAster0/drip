@@ -9,7 +9,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 
 | Part | Bytes |
 |---|---|
-| Start | `DRIP`, then the version as `u32`, now 10 |
+| Start | `DRIP`, then the version as `u32`, now 11 |
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8, `Func` 9), then two `u16`. What a case doesn't use is 0 |
 | `records` | A list. Each is its `name`, and `fields` as a list of `u16`. One that the compiler made has no name. No script changes those, so two are the same when their fields are |
 | `values` | A list of the types of functions that are values. Each is its `name`, `inputs` as a list of `u16`, `lent` as a list of `u8`, `results` as a list of `u16`, and `cases` as a list. Each of those is its `func` as `u32`, and `takes` as 0 or as 1 and the record as `u16` |
@@ -25,6 +25,11 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `nums` | A list of the 64 bits of each |
 | `texts` | A list of texts |
 | `funcs` | A list. Each has the parts below |
+| `settings` | One byte, 0 for defaults or 1 followed by eleven `u32` values |
+
+[Limits](settings.md) in order are heap bytes, warning percent, lower (0 or 1), saved bytes, bytes each, trim bytes,
+threads (0 for automatic), worker bytes, waiting calls, steps and idle inputs. The reader checks bounds and relationships.
+Values belong to the release and never enter the short name of a build.
 
 | Case of a shape | Bytes |
 |---|---|

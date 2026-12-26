@@ -57,7 +57,7 @@ def Drip.Of.bytes : Of → ByteArray
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
-  "DRIP".toUTF8 ++ number 4 10 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+  "DRIP".toUTF8 ++ number 4 11 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
     ++ many m.values (fun of => text of.name ++ ids of.inputs ++ many of.lent flag ++ ids of.results
       ++ many of.cases fun c => number 4 c.func.toNat ++ given c.takes (number 2 ·.toNat))
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
@@ -74,7 +74,7 @@ def Drip.Module.bytes (m : Module) : ByteArray :=
     ++ many m.groups (many · (number 4 ·.toNat))
     ++ many m.was (fun w => w.of.bytes ++ text w.name ++ given w.turn fun t => number 2 t.shape.toNat ++ number 4 t.func.toNat)
     ++ many m.ints (number 8 ·.toUInt64.toNat) ++ many m.nums (number 8 ·.toBits.toNat)
-    ++ many m.texts text ++ many m.funcs Func.bytes
+    ++ many m.texts text ++ many m.funcs Func.bytes ++ flag false
 
 /-! ## The modules -/
 

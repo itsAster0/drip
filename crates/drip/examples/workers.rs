@@ -97,7 +97,7 @@ impl Runs {
             answer = self.round(|app, screen| app.worked(done, screen));
         }
         let shown = began.elapsed();
-        while self.app.clean() {}
+        while self.app.clean(&mut self.screen) {}
         [press, answer, shown]
     }
 }

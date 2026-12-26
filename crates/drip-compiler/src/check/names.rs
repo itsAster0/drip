@@ -206,7 +206,9 @@ impl<'a> Checker<'a> {
     fn declare_item(&mut self, file: usize, item: &'a Item, scope: Option<Id>) {
         let nowhere = Span::default();
         let (name, span, node) = match &item.kind {
-            ItemKind::Let(it) => (&*it.names[0].text, it.names[0].span, Node::Let(it)),
+            ItemKind::Env { binding: it, .. } | ItemKind::Let(it) => {
+                (&*it.names[0].text, it.names[0].span, Node::Let(it))
+            }
             ItemKind::State(it) => (&*it.name.text, it.name.span, Node::State(it)),
             ItemKind::Source(it) => (&*it.name.text, it.name.span, Node::Source(it)),
             ItemKind::Scope(it) => (&*it.name.text, it.name.span, Node::Scope(it)),
@@ -255,6 +257,18 @@ impl<'a> Checker<'a> {
                         part.name.text
                     );
                     self.add_decl(file, &name, part.name.span, scope, Node::Fn(part));
+                }
+                return;
+            }
+            ItemKind::Limit(..) | ItemKind::Settings(..) | ItemKind::TestEnv(..) => {
+                if scope.is_some() {
+                    self.error_in(
+                        file,
+                        "E097",
+                        item.span,
+                        "A limit belongs to the whole app",
+                        "write it outside the scope in app.drip",
+                    );
                 }
                 return;
             }
@@ -959,6 +973,12 @@ impl<'a> Checker<'a> {
         if let Some(&id) = found.first() {
             return Some(Found::Decl(id));
         }
+        if self.files[self.home()].from == From::App
+            && let Some(&file) = self.env_names.get(name)
+            && let Some(id) = self.own[file].get(name)
+        {
+            return Some(Found::Decl(*id));
+        }
         self.own[self.language]
             .get(name)
             .copied()
@@ -1083,6 +1103,15 @@ impl<'a> Checker<'a> {
             .own_files()
             .flat_map(|it| self.own[it].values().copied());
         let mut ids: Vec<Id> = own.collect();
+        if self.files[self.home()].from == From::App {
+            for (name, &file) in &self.env_names {
+                if file != self.ctx.file
+                    && let Some(&id) = self.own[file].get(name.as_str())
+                {
+                    ids.push(id);
+                }
+            }
+        }
         ids.sort_unstable();
         names.extend(
             ids.iter()
@@ -1436,6 +1465,11 @@ impl<'a> Checker<'a> {
     /// `a function`, `a screen` and so on.
     pub fn what(&self, id: Id) -> &'static str {
         match self.nodes[id] {
+            Node::Let(_)
+                if self.env_names.get(&self.decls[id].name) == Some(&self.decls[id].file) =>
+            {
+                "an environment name"
+            }
             Node::Let(_) => "a `let`",
             Node::State(_) => "a state",
             Node::Source(_) => "a source",

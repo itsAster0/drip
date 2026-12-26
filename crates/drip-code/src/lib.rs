@@ -158,6 +158,7 @@ mod check;
 mod ghost;
 mod more;
 pub mod needs;
+pub mod settings;
 mod states;
 pub mod views;
 
@@ -721,6 +722,7 @@ pub struct Source {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Module {
+    pub settings: settings::Settings,
     /// A type only names ones before it, except through a record.
     pub types: Vec<Type>,
     pub records: Vec<Record>,

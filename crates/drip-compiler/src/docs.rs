@@ -186,6 +186,7 @@ pub(crate) fn about(text: &str) -> Option<String> {
 
 pub(crate) fn name_of(kind: &ItemKind) -> Option<&tree::Name> {
     Some(match kind {
+        ItemKind::Env { binding, .. } => &binding.names[0],
         ItemKind::Let(it) => &it.names[0],
         ItemKind::State(it) => &it.name,
         ItemKind::Source(it) => &it.name,
@@ -210,6 +211,7 @@ impl Checker<'_> {
             text.strip_prefix("pub ").unwrap_or(text).to_string()
         };
         let (kind, text) = match &item.kind {
+            ItemKind::Env { .. } => ("env", format!("env {}", self.typed(id?))),
             ItemKind::Let(it) => {
                 let value = self.source(it.value.span);
                 let short = value.len() <= LONGEST_VALUE && !value.contains('\n');

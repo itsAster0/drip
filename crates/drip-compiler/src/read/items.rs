@@ -42,6 +42,8 @@ impl Reader<'_> {
                     | ItemKind::UseMade(_)
                     | ItemKind::Ignore(_)
                     | ItemKind::Targets(_)
+                    | ItemKind::Limit(..)
+                    | ItemKind::TestEnv(..)
                     | ItemKind::Needs(_)
                     | ItemKind::Answer { .. }
                     | ItemKind::On(_)
@@ -77,6 +79,163 @@ impl Reader<'_> {
         } else {
             ""
         };
+        if word == "private" && self.text(self.at + 1) == "env" {
+            return Err(self.error(
+                "An environment value in an app is public",
+                "keep secrets on a server",
+            ));
+        }
+        if word == "test" && self.text(self.at + 1) == "env" && self.ahead(2) == Kind::Name {
+            self.bump();
+            self.bump();
+            let name = self.name("an environment name")?;
+            self.expect(Kind::Set, "`=` and a test value")?;
+            return Ok(ItemKind::TestEnv(name, self.first()?));
+        }
+        if word == "env" && next == Kind::Name && self.ahead(2) == Kind::Set {
+            return Err(self.error(
+                "An environment name needs a type",
+                "write `env NAME: text = ...`",
+            ));
+        }
+        if word == "env" && next == Kind::Name && self.ahead(2) == Kind::Colon {
+            self.bump();
+            let name = self.name("an environment name")?;
+            self.bump();
+            let ty = self.ty()?;
+            let has_default = self.eat(Kind::Set);
+            let value = if has_default {
+                self.first()?
+            } else {
+                Expr {
+                    kind: ExprKind::Nil,
+                    span: name.span,
+                }
+            };
+            let binding = Let {
+                var: false,
+                apart: false,
+                names: vec![name],
+                ty: Some(ty),
+                value,
+                handler: None,
+            };
+            return Ok(ItemKind::Env {
+                binding,
+                has_default,
+            });
+        }
+        if word == "settings"
+            && (next == Kind::BraceOpen || next == Kind::Name && self.ahead(2) == Kind::BraceOpen)
+        {
+            self.bump();
+            let owner = if next == Kind::Name {
+                Some(self.name("a plugin")?)
+            } else {
+                None
+            };
+            let fields = self.braces(|r| {
+                let doc = r.doc();
+                let name = r.lower("a setting")?;
+                r.expect(Kind::Colon, "`:` after the setting")?;
+                let ty = if owner.is_none() {
+                    let ty = r.name("a setting type")?;
+                    r.expect(Kind::Set, "`=` and a default")?;
+                    Some(ty)
+                } else {
+                    None
+                };
+                let value = r.setting_value()?;
+                let range = if r.is("from") {
+                    r.bump();
+                    let low = r.setting_value()?;
+                    if !r.is("to") {
+                        return Err(r.expected("`to` and the largest value"));
+                    }
+                    r.bump();
+                    Some((low, r.setting_value()?))
+                } else {
+                    None
+                };
+                let mut ceiling_names = vec![];
+                let ceiling = if r.is("at") && r.text(r.at + 1) == "most" {
+                    r.bump();
+                    r.bump();
+                    let first = r.name("a limit")?;
+                    let mut bound = first.text.clone();
+                    ceiling_names.push(first);
+                    if r.kind() == Kind::Dot {
+                        r.tighten();
+                        r.bump();
+                        r.tighten();
+                        let second = r.name("an app setting")?;
+                        bound.push('.');
+                        bound.push_str(&second.text);
+                        ceiling_names.push(second);
+                    }
+                    Some(bound)
+                } else {
+                    None
+                };
+                Ok(Setting {
+                    name,
+                    doc,
+                    ty,
+                    value,
+                    range,
+                    ceiling,
+                    ceiling_names,
+                })
+            })?;
+            return Ok(ItemKind::Settings(owner, fields));
+        }
+        // A declaration such as `saved each = 3` or `source kept: int` still names a value.
+        let limit = matches!(word, "memory" | "saved" | "workers" | "script" | "source");
+        if self.kind() == Kind::Name && (limit || !self.fragment) {
+            let mut n = 1;
+            while n < 4 && self.ahead(n) == Kind::Name {
+                n += 1;
+            }
+            if matches!(
+                self.ahead(n),
+                Kind::Int | Kind::Num | Kind::Duration | Kind::True | Kind::False
+            ) || (word == "memory"
+                && self.text(self.at + 1) == "lower"
+                && n == 3
+                && matches!(self.ahead(n), Kind::Line | Kind::End))
+            {
+                if self.ahead(n) == Kind::Line || self.ahead(n) == Kind::End {
+                    n -= 1;
+                }
+                let key = (self.at..self.at + n)
+                    .map(|at| self.text(at))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                // Retain misspellings for suggestions, but report malformed declarations
+                // such as `use 5` here, while we can still recover on the next line.
+                if !limit {
+                    let fields = drip_code::settings::Settings::default().fields();
+                    if crate::check::closest(&key, fields.iter().map(|f| f.0)).is_none() {
+                        return Err(self.expected("a declaration, such as `fn` or `screen`"));
+                    }
+                }
+                self.at += n;
+                let value = self.text(self.at).to_string();
+                self.bump();
+                let unit = if self.kind() == Kind::Percent
+                    || self.kind() == Kind::Name && self.gap() < 2
+                {
+                    if self.kind() == Kind::Percent {
+                        self.tighten();
+                    }
+                    let at = self.bump();
+                    self.text(at).to_string()
+                } else {
+                    String::new()
+                };
+                return Ok(ItemKind::Limit(key, value, unit));
+            }
+        }
         match word {
             "use" if named => {
                 self.bump();
@@ -177,6 +336,22 @@ impl Reader<'_> {
     }
 
     /// `answer Http with http_android`, `answer Http { .. }`, or the second one after `test`.
+    fn setting_value(&mut self) -> Res<Expr> {
+        let from = self.at;
+        let mut value = self.first()?;
+        if let ExprKind::Int(n) = value.kind
+            && (self.is("MB") || self.is("KB"))
+        {
+            let size = if self.is("MB") { 1 << 20 } else { 1 << 10 };
+            self.bump();
+            value.span = self.span(from);
+            value.kind = ExprKind::Int(n.checked_mul(size).ok_or_else(|| {
+                self.error_at(value.span, "This size is too large", "use fewer MB")
+            })?);
+        }
+        Ok(value)
+    }
+
     fn answer(&mut self, test: bool) -> Res<ItemKind> {
         self.bump();
         let effect = self.path("an effect")?;

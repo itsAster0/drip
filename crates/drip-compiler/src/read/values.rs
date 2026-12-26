@@ -947,6 +947,38 @@ impl Reader<'_> {
                 r.says_twice(&own, at + 2, at + 2);
                 name = Some(own);
             }
+            if r.kind() == Kind::Int
+                && matches!(r.text(r.at + 1), "MB" | "KB" | "%")
+                && matches!(r.ahead(2), Kind::Comma | Kind::ParenClose | Kind::Line)
+            {
+                let from = r.bump();
+                let scale = match r.text(r.at) {
+                    "MB" => 1 << 20,
+                    "KB" => 1 << 10,
+                    _ => {
+                        r.tighten();
+                        1
+                    }
+                };
+                r.bump();
+                let span = r.span(from);
+                let n = r
+                    .text(from)
+                    .replace('_', "")
+                    .parse::<i64>()
+                    .ok()
+                    .and_then(|n| n.checked_mul(scale))
+                    .ok_or_else(|| {
+                        r.error_at(span, "This setting is too large", "use a smaller number")
+                    })?;
+                return Ok(Arg {
+                    name,
+                    value: Expr {
+                        kind: ExprKind::Int(n),
+                        span,
+                    },
+                });
+            }
             Ok(Arg {
                 name,
                 value: r.value()?,
@@ -1088,7 +1120,7 @@ impl Reader<'_> {
         })
     }
 
-    fn first(&mut self) -> Res<Expr> {
+    pub(super) fn first(&mut self) -> Res<Expr> {
         let start = self.at;
         let text = self.text(start);
         // The words were checked before, and a wrong number has its own error.

@@ -15,12 +15,6 @@ import plugin.lines.Lines
 
 private const val CONNECT = 15_000
 
-/** A server that says nothing for so long is gone, although nobody has told this phone. */
-private const val QUIET = 60_000
-
-/** As many letters can wait for the script. More stay with the server, and one message can't be longer. */
-private const val MOST = 1_000_000
-
 /** What each message counts next to its letters. Without that, a server could send empty ones until the memory is full. */
 private const val EACH = 32
 
@@ -28,9 +22,9 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
     /** Those that are open, by their numbers. */
     private val all = ConcurrentHashMap<Long, Messages>()
 
-    override fun open(call: Tries<Unit>, url: String, cookies: String) {
+    override fun open(call: Tries<Unit>, url: String, cookies: String, quiet: Long, event: Long) {
         val connection = URL(url).openConnection() as HttpURLConnection
-        val messages = Messages()
+        val messages = Messages(event.toInt())
         all[call.number] = messages
         call.onCancel {
             all.remove(call.number)
@@ -39,7 +33,7 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
         }
         call.work {
             try {
-                connection.begin(URL(url), cookies)
+                connection.begin(URL(url), cookies, quiet.toInt())
                 // It was closed before there was anything to close.
                 if (messages.isOver) return@work
                 call.done(Unit)
@@ -64,9 +58,9 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
     }
 
     /** Waits for the server to say that it will send, or throws [Broken]. */
-    private fun HttpURLConnection.begin(url: URL, cookies: String) {
+    private fun HttpURLConnection.begin(url: URL, cookies: String, quiet: Int) {
         connectTimeout = CONNECT
-        readTimeout = QUIET
+        readTimeout = quiet
         useCaches = false
         instanceFollowRedirects = false
         setRequestProperty("Accept", "text/event-stream")
@@ -93,7 +87,7 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
 }
 
 /** What has come and isn't with the script yet. The thread of the connection writes it, and the engine's asks. */
-private class Messages {
+private class Messages(private val most: Int) {
     private val lock = Object()
     private var waiting = ArrayList<String>()
     private var size = 0
@@ -133,7 +127,7 @@ private class Messages {
 
     /** When too much waits, nothing is read, and then the server can't send any more either. */
     private fun add(message: String) = synchronized(lock) {
-        while (size + message.length + EACH > MOST && waiting.isNotEmpty() && over == null) lock.wait()
+        while (size + message.length + EACH > most && waiting.isNotEmpty() && over == null) lock.wait()
         waiting += message
         size += message.length + EACH
         asks?.let {
@@ -162,7 +156,7 @@ private class Messages {
                 last = letter
                 if (letter != '\n' && letter != '\r') {
                     line.append(letter)
-                    if (line.length + message.length > MOST) return end(Error.Failed("A message is too long"))
+                    if (line.length + message.length > most) return end(Error.Failed("A message is too long"))
                     continue
                 }
                 if (first) line.removePrefix("\uFEFF").let { if (it.length < line.length) line.deleteCharAt(0) }

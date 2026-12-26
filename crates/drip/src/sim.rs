@@ -13,7 +13,7 @@ use crate::count;
 use crate::json;
 use crate::live::fetches;
 use crate::native::{can, unanswered};
-use crate::run::{checked, main_of, tests_of};
+use crate::run::{checked_test, main_of, tests_of};
 use drip_code::border::Value;
 use drip_code::needs::heard;
 use drip_compiler::typed::{self, DeclKind, EffectKind, Id, Type};
@@ -173,7 +173,7 @@ fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
         as_json: cli.as_json,
     };
 
-    let Some(mut typed) = checked(app) else {
+    let Some(mut typed) = checked_test(app) else {
         return false;
     };
     typed.looked_into = true;
@@ -686,7 +686,8 @@ fn collect_effects(typed: &typed::App) -> (HashMap<String, EffectMeta>, HashSet<
 }
 
 fn silent_phone_module(app: &App) -> Option<drip_code::Checked> {
-    let (Some(mut typed), errors) = app.check() else {
+    let (Some(mut typed), errors) = app.check_with(drip_compiler::environment::Mode::Test, false)
+    else {
         return None;
     };
     if errors.iter().any(|e| !e.warning) {
