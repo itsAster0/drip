@@ -66,6 +66,8 @@ pub(crate) enum Key {
     Let(Id),
     /// A test, or one of its `earlier { }`, counted from 1.
     Test(Id, usize),
+    /// Only for `drip sim`: registers a test's leading `answer(..)` handlers on a restarted VM.
+    SimSetup(Id),
     /// `==` for this type.
     Same(Type),
     /// The message of this kind of error.
@@ -390,6 +392,8 @@ pub struct Made<'t> {
     pub answers: HashMap<String, Answer>,
     /// The starts of each `earlier { }` of a test.
     pub earlier: HashMap<Id, Vec<String>>,
+    /// Only for `drip sim`: the setup start for each test.
+    pub setups: HashMap<Id, String>,
     pub stops: Vec<Stop>,
     pub(crate) tables: Tables,
     /// By their sites, for what a test shows of a screen.
@@ -441,6 +445,7 @@ pub(crate) struct Lower<'t> {
     answers: HashMap<String, Answer>,
     reports: HashMap<Id, Report>,
     earlier: HashMap<Id, Vec<String>>,
+    setups: HashMap<Id, String>,
     stops: Vec<Stop>,
     tables: Tables,
     state_at: HashMap<Hidden, usize>,
@@ -538,6 +543,11 @@ fn lower_with<'t>(
             }
             let earlier = lower.earlier_starts(id);
             lower.earlier.insert(id, earlier);
+            if app.sim
+                && let Some(setup) = lower.sim_setup_start(id)
+            {
+                lower.setups.insert(id, setup);
+            }
         }
     }
     if matches!(tells, Tells::All | Tells::Changes) {
@@ -566,6 +576,7 @@ fn lower_with<'t>(
         reports: lower.reports,
         answers: lower.answers,
         earlier: lower.earlier,
+        setups: lower.setups,
         stops: lower.stops,
         tables: lower.tables,
         drawn: lower.drawn,
@@ -672,6 +683,7 @@ impl<'t> Lower<'t> {
             reports: HashMap::new(),
             answers: HashMap::new(),
             earlier: HashMap::new(),
+            setups: HashMap::new(),
             stops: vec![],
             tables: Tables::default(),
             state_at: HashMap::new(),
@@ -813,6 +825,17 @@ impl<'t> Lower<'t> {
                     app.decls[decl].span,
                 );
                 self.test(decl, body, part);
+            }
+            Job::Key(Key::SimSetup(decl)) => {
+                let DeclKind::Test(body) = &app.decls[decl].kind else {
+                    unreachable!("only a test has sim setup");
+                };
+                self.start(
+                    id,
+                    code(decl, [].into(), &body.locals),
+                    app.decls[decl].span,
+                );
+                self.sim_setup_body(decl, body);
             }
             Job::Small {
                 inputs,

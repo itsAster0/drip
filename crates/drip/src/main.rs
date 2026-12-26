@@ -22,6 +22,7 @@ mod run;
 mod seen;
 mod send;
 mod server;
+mod sim;
 mod sync;
 mod targets;
 mod texts;
@@ -91,6 +92,7 @@ fn main() -> ExitCode {
         "rollback" => Some(rollback::command(rest)),
         "channel" => Some(channel::command(rest)),
         "look" => Some(look::command(rest)),
+        "sim" => Some(sim::command(rest)),
         _ => None,
     };
     if let Some(done) = own {

@@ -108,7 +108,11 @@ impl<'t> Lower<'t> {
         }
         if self.is_language(id, "check") {
             if let Some(Some(good)) = call.inputs.first() {
-                self.check(good, span);
+                if self.app.sim && self.f.test.is_some() {
+                    self.expr(good);
+                } else {
+                    self.check(good, span);
+                }
             }
             return (vec![], Type::Nil);
         }

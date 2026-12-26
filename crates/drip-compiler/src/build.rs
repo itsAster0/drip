@@ -37,6 +37,8 @@ pub struct Run {
     pub start: String,
     /// Of a test: the starts of each `earlier { }` in it, which run before, each with a new app and the values that the one before saved.
     pub earlier: Vec<String>,
+    /// Only for `drip sim`: registers the test's leading `answer(..)` handlers on a restarted VM without touching app state.
+    pub setup: Option<String>,
 }
 
 /// Makes a module from these tests and functions, and from all that they use. One that can't run yet is left out of it. A function
@@ -276,6 +278,7 @@ fn build_all<'t>(
             func: numbers.get(&id).copied().ok_or_else(|| made.why_not(&[id])),
             start,
             earlier: made.earlier.get(&decl).cloned().unwrap_or_default(),
+            setup: made.setups.get(&decl).cloned(),
         })
         .collect();
     Ok(Built {
@@ -620,6 +623,19 @@ impl<'t> Built<'t> {
     pub fn drawn(&self, site: i64) -> Option<(Place, bool)> {
         let drawn = self.made.drawn.get(&site)?;
         Some((drawn.place, drawn.private))
+    }
+
+    /// All drawn part sites with their source places and privacy flags.
+    pub fn drawn_all(&self) -> impl Iterator<Item = (i64, (Place, bool))> + '_ {
+        self.made
+            .drawn
+            .iter()
+            .map(|(&site, it)| (site, (it.place, it.private)))
+    }
+
+    /// The declaration that a function in the module comes from, when it has one.
+    pub fn owner(&self, func: usize) -> Option<Id> {
+        self.owners.get(func).copied().flatten()
     }
 
     /// The app that it was built from.
