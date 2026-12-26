@@ -9,6 +9,11 @@ fn check(text: &str) -> Result<App, String> {
     let plugin = include_str!("../../../plugins/switches.drip");
     let sources = [
         Source {
+            name: "background",
+            text: include_str!("../../../samples/phone/plugins/background.drip"),
+            plugin: true,
+        },
+        Source {
             name: "main",
             text,
             plugin: false,
@@ -24,7 +29,7 @@ fn check(text: &str) -> Result<App, String> {
         result
             .errors
             .iter()
-            .map(|e| e.show_in(&[("main", text), ("switches", plugin)]))
+            .map(|e| e.show_in(&sources.iter().map(|s| (s.name, s.text)).collect::<Vec<_>>()))
             .collect()
     })
 }
@@ -150,4 +155,72 @@ fn another_plugin_can_publish_without_a_switch() {
     assert_eq!(item.plugin, "other");
     assert_eq!(item.maker, "make");
     assert_eq!(item.value, drip_code::exports::Constant::Int(42));
+}
+
+#[test]
+fn changes_are_events_and_a_new_start_uses_the_last_good_values() {
+    let app = check(r#"
+use switches
+use switches.of(Flags) as flags
+use switches.live(Alerts) as alerts
+use background
+enum SortBy { Recent, Nearest }
+type Flags { rows: int = 12, fresh: bool = false, replaced: text = "new" }
+type Alerts { stop: bool = false, order: SortBy = .Recent }
+worker fn copied(x: int) -> int { x }
+state before = false
+state after = false
+state in_job = 0
+job Read() { in_job = flags.rows() }
+test "one start" {
+  earlier { happen(Switches.changed, ["rows": .Whole(9), "old": .Flag(true), "replaced": .Whole(3)]) }
+  check(flags.rows() == 9)
+  check(!flags.fresh() && flags.replaced() == "new")
+  check(!event {
+    before = alerts.stop()
+    check(before == alerts.stop())
+    wait(1s)
+    after = alerts.stop()
+  })
+  happen(Switches.changed, ["rows": .Whole(42), "stop": .Flag(true), "order": .Choice("main.SortBy", "Nearest")])
+  Clock.move(1s)
+  check(!before && after)
+  check(alerts.order() == .Nearest)
+  check(copied(flags.rows()) == 9)
+  Read.run() else fail
+  check(in_job == 9)
+  happen(Switches.changed, ["stop": .Whole(1), "order": .Choice("main.SortBy", "Gone")])
+  check(!alerts.stop() && alerts.order() == .Recent)
+  happen(Switches.changed, ["order": .Choice("other.SortBy", "Nearest")])
+  check(alerts.order() == .Recent)
+  happen(Switches.changed, [:])
+  check(flags.rows() == 9 && !alerts.stop())
+}
+"#).unwrap_or_else(|e| panic!("{e}"));
+    let test = app
+        .decls
+        .iter()
+        .position(|d| matches!(d.kind, drip_compiler::typed::DeclKind::Test(_)))
+        .unwrap();
+    let built = drip_compiler::build_to_run(&app, &[test]).unwrap();
+    let result = live::run_test(
+        &built.module,
+        &built.runs[0].earlier,
+        &built.runs[0].start,
+        drip_vm::Limits {
+            steps: 10_000_000,
+            depth: 1000,
+            copies: 10_000_000,
+            bytes: 64 << 20,
+            event: 1 << 20,
+        },
+        &mut live::MadeUp { left: 100_000 },
+        &mut drip_engine::window::Seen::default(),
+        live::Eyes::default(),
+    );
+    match result {
+        live::Outcome::Gave(_) => (),
+        live::Outcome::Bug(bug) => panic!("{bug}"),
+        _ => panic!("test did not finish"),
+    }
 }
