@@ -3,6 +3,7 @@
 
 mod bucket;
 pub mod curl;
+mod dashboard;
 mod http;
 mod keeper;
 mod settings;
@@ -15,6 +16,7 @@ extern crate self as drip_server;
 mod s3;
 #[cfg(test)]
 mod tests;
+pub mod words;
 
 use std::collections::BTreeSet;
 use std::io::{self, Write};
@@ -31,6 +33,7 @@ use keeper::Done;
 
 pub use bucket::Bucket;
 pub use keeper::{Check, Keeper, OPEN, PLAN, Part, Trouble};
+use settings::Sessions;
 pub use settings::{Log, Logins, Settings, new, random};
 pub use state::{
     Book, Change, Channel, Entry, Going, Landed, MAIN, Shares, State, Step, hex, is_app,
@@ -80,10 +83,14 @@ impl Drop for Running {
 struct Server {
     keeper: Keeper,
     logins: Logins,
+    /// The browsers that are logged in.
+    sessions: Sessions,
     settings: Settings,
     /// How many requests are here.
     busy: AtomicUsize,
     checks: Gate,
+    /// Logins that are typed into the dashboard. A wrong one keeps its place for a while.
+    tries: Gate,
 }
 
 /// Lets only so many in at once: anybody can send a wrong signature, and each check takes a process of `openssl`.
@@ -135,12 +142,15 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
     let address = listener.local_addr().map_err(|error| error.to_string())?;
     let ends = Arc::new(AtomicBool::new(false));
     let checks = Gate::new(settings.checks, QUEUE);
+    let sessions = Sessions::new(&settings.home);
     let server = Arc::new(Server {
         keeper,
         logins,
+        sessions,
         settings,
         busy: AtomicUsize::new(0),
         checks,
+        tries: Gate::new(dashboard::TRIES, QUEUE),
     });
     let clock = {
         let (server, ends) = (server.clone(), ends.clone());
@@ -260,7 +270,12 @@ impl Server {
                 return;
             }
         };
-        let answer = self.route(&head, &mut connection);
+        let answer = match &head.path[..] {
+            [first, rest @ ..] if first == dashboard::PATH && self.settings.dashboard => {
+                self.dashboard(&head, rest, &mut connection)
+            }
+            _ => self.route(&head, &mut connection),
+        };
         let answer = match answer {
             Ok(answer) => answer,
             Err(Stop(0, _)) => return,
@@ -376,6 +391,7 @@ impl Server {
             body,
             forever: true,
             from: head.from,
+            headers: None,
         })
     }
 

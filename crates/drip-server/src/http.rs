@@ -23,6 +23,11 @@ pub struct Head {
     /// The first byte that is wanted.
     pub from: usize,
     pub length: usize,
+    pub cookie: Option<String>,
+    /// The address of the page that sent a form.
+    pub origin: Option<String>,
+    /// `same-origin` when a page of this server asks. Every newer browser says it, and no page can change it.
+    pub site: Option<String>,
     /// It waits for a word before it sends the rest.
     waits: bool,
 }
@@ -33,6 +38,8 @@ pub struct Answer {
     /// For a file whose name says what is in it, so that every copy stays right.
     pub forever: bool,
     pub from: usize,
+    /// For what a browser shows: its headers, with what kind of file it is and how long it may be kept.
+    pub headers: Option<String>,
 }
 
 impl Answer {
@@ -42,6 +49,7 @@ impl Answer {
             body: body.into(),
             forever: false,
             from: 0,
+            headers: None,
         }
     }
 }
@@ -71,6 +79,9 @@ fn parse(head: &[u8]) -> Option<Head> {
         permission: None,
         from: 0,
         length: 0,
+        cookie: None,
+        origin: None,
+        site: None,
         waits: false,
     };
     let (mut length, mut range) = (None, None);
@@ -88,6 +99,9 @@ fn parse(head: &[u8]) -> Option<Head> {
             "content-length" => &mut length,
             "range" => &mut range,
             "authorization" => &mut head.permission,
+            "cookie" => &mut head.cookie,
+            "origin" => &mut head.origin,
+            "sec-fetch-site" => &mut head.site,
             "expect" if value.eq_ignore_ascii_case("100-continue") => {
                 head.waits = true;
                 continue;
@@ -223,16 +237,21 @@ impl Connection {
             416 => format!("Content-Range: bytes */{all}\r\n"),
             _ => String::new(),
         };
-        head += match (status, answer.forever) {
-            (200 | 206, true) => {
-                "Cache-Control: public, max-age=31536000, immutable\r\nAccept-Ranges: bytes\r\n"
-            }
-            _ => "Cache-Control: no-cache\r\n",
-        };
-        head += match status {
-            200 | 206 => "Content-Type: application/octet-stream\r\n\r\n",
-            _ => "Content-Type: text/plain; charset=utf-8\r\n\r\n",
-        };
+        if let Some(headers) = &answer.headers {
+            head += headers;
+        } else {
+            head += match (status, answer.forever) {
+                (200 | 206, true) => {
+                    "Cache-Control: public, max-age=31536000, immutable\r\nAccept-Ranges: bytes\r\n"
+                }
+                _ => "Cache-Control: no-cache\r\n",
+            };
+            head += match status {
+                200 | 206 => "Content-Type: application/octet-stream\r\n",
+                _ => "Content-Type: text/plain; charset=utf-8\r\n",
+            };
+        }
+        head += "\r\n";
         let end = Instant::now() + patience;
         self.write(head.as_bytes(), end)?;
         if !only_head {
@@ -284,8 +303,10 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         206 => "Partial Content",
+        303 => "See Other",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         408 => "Request Timeout",
@@ -354,6 +375,9 @@ mod tests {
             "Transfer-Encoding: identity",
             "Content-Length : 5",
             "Authorization: a\r\nAuthorization: b",
+            "Cookie: a=b\r\nCookie: a=c",
+            "Origin: https://a\r\nOrigin: https://b",
+            "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Site: cross-site",
             "A: b\nContent-Length: 5",
             "A: b\rC: d",
             " folded: x",

@@ -375,7 +375,7 @@ impl Keeper {
     }
 
     /// Several at once, each with what is wrong with it. Only when the store itself can't there are none.
-    fn parts(&self, app: &str, parts: &[Part]) -> Result<Vec<Result<Vec<u8>>>> {
+    pub(crate) fn parts(&self, app: &str, parts: &[Part]) -> Result<Vec<Result<Vec<u8>>>> {
         let paths: Vec<String> = parts.iter().map(|it| it.path(app)).collect();
         let all = self.store.read_all(&paths)?;
         let all = parts

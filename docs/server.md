@@ -4,7 +4,7 @@ It keeps every release of all your apps, sends one to a few phones first, and st
 server, and that stays one way to do it.
 
 Built so far: the program `drip-server` with a folder or a bucket as its store, `drip release --send`, `drip rollback --send`, `drip sync` and `drip channel`, and what a
-[phone](release.md#channels-and-shares) needs for channels and shares. Not yet: the dashboard.
+[phone](release.md#channels-and-shares) needs for channels and shares, and [the dashboard](#the-dashboard).
 
 ## Begin
 
@@ -38,7 +38,7 @@ The app gets the address and its channel: [`Updates(context, "https://releases.e
 |---|---|---|
 | The store | Keeps every file, list and change. Phones read from it, through the program or a cache in front | No updates. The apps go on with what they have |
 | The program | Takes releases, changes channels and shares, stops releases | Nobody can change what goes out until it's back. With a cache or a web server on the store, updates go on |
-| The dashboard, later | Shows it and has buttons. It's a part of the program that can be left out | `drip` does the same from the command line |
+| [The dashboard](#the-dashboard) | Shows it and has buttons. It's a part of the program that can be turned off | `drip` does the same from the command line |
 | The developer's computer | Plans and signs, as without a server | Nobody can make a release |
 
 **The signing keys never go to the server.** So whoever takes it over can hold a release back, but not make or change one. For the same reason the dashboard can't go
@@ -138,6 +138,7 @@ server {
   proxy_cache_use_stale error timeout updating http_500 http_502 http_503;
   # `^~`, or a module that a developer sends would go to the rule after it.
   location ^~ /api/ { proxy_pass http://127.0.0.1:8087; proxy_cache off; client_max_body_size 5m; }
+  location ^~ /dashboard { proxy_pass http://127.0.0.1:8087; proxy_cache off; }
   location ~ ^/files/[0-9a-f]+$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
   location ~ ^/[^/]+\.[^/]+/[^/]+/[0-9a-f]+/[0-9]+\.(list|next)$ {
     proxy_pass https://our-releases.s3.amazonaws.com$uri;
@@ -237,6 +238,35 @@ Do it? Type `yes`:
 [A phone decides itself](release.md#channels-and-shares) whether it's among them: it makes a random number once, mixes it with the number of the release, and never tells it. So it
 isn't always the same phones that try things first. Phones that leave `beta` keep the higher number until `main` has passed it.
 
+## The dashboard
+
+`drip-server` has pages for a browser at `/dashboard` of its own address, such as `https://releases.example.com/dashboard`. They say what `drip channel` says, from the same
+functions. `dashboard off` in [`settings`](#settings) takes them away, and then no byte of them is given out.
+
+| Page | Shows |
+|---|---|
+| `/dashboard` | All apps, what each of their channels has, and the last change. Without an app it says how to send the first release |
+| `/dashboard/in.example` | The channels with their shares, and when the next step of a plan comes. The newest 10 releases and changes |
+| `/dashboard/in.example/releases` | 50 releases, and a link to older ones: who made each and when, its weight, its notes, how much it brought, which channels have it, and what it went back to |
+| `/dashboard/in.example/changes` | 50 changes in words, and a link to older ones: "Ann stopped release 9, version 42.7 in `main`, 3 hours ago" |
+
+It can't make a release or go back to old code, because that needs a signature. A release has the command for that, to copy.
+
+**Logging in.** One types the login that `drip-server login` made. The browser gets a cookie with another secret, and the server keeps only its SHA-256, in the folder
+`sessions`. It ends after 7 days (`session`), with the button "Log out", or when `drip-server logout` takes the login away. A new start of the program doesn't end it.
+
+| Decision | Reason |
+|---|---|
+| Plain HTML, and no script at all | What isn't there can't be turned against somebody. The page forbids every script, picture and foreign file (`Content-Security-Policy`), so text that slipped through could do nothing |
+| HTML is only written down in the code. Everything else goes in as text | Whoever has the key of one app writes notes and versions, and must not get the login for all apps with them. The compiler refuses HTML that was put together while the program runs |
+| The command to go back is only shown for a plain version | A version such as `$(..)` would do something in the shell of whoever copies it |
+| The cookie has a secret of its own | Who finds one gets a browser for some days, and not the login |
+| It's a file for each browser, not something in memory | A new version of the server would log everybody out, and people would keep the login somewhere to have it at hand |
+| The cookie is `HttpOnly`, `SameSite=Strict` and `Secure`, and its name begins with `__Host-` | No script reads it, no other site sends it along, and no other name under the same domain can set it. On the machine itself, without HTTPS, `Secure` and that name are left out. What the browser says about its own page (`Origin`) decides that, because a proxy may change the name of the host |
+| Somebody who follows a link from another site has to click "go on" | That is what `SameSite=Strict` costs |
+| Each form brings a token that follows from the cookie, and the browser says that it's a page of this server (`Sec-Fetch-Site`) | Either one is enough against a foreign page. A browser from before 2023 doesn't say it, so then only the token counts. A foreign page could log such a browser in, but only with a login that it has |
+| A wrong login waits a second, and only 4 are tried at once. Nobody is shut out for longer | The secret has 256 random bits, so what keeps others out is its length. If wrong ones closed the door, anybody could keep the owner out while a release goes wrong. `drip channel` and browsers that are logged in don't wait there |
+
 ## Who can do what
 
 | | Read modules and what phones ask for | See releases and who made them | Send parts | Send a release | Channels, shares, stopping, adding an app | Change a key | Logins and settings |
@@ -245,6 +275,7 @@ isn't always the same phones that try things first. Phones that leave `beta` kee
 | The first key of an app | Yes | Its app | Its app | Its app, to the channel that is set | No | No | No |
 | The second key | Yes | Its app | Its app | One that brings the next first key | No | The first one | No |
 | A login | Yes | All apps | All apps | No | All apps | No | No |
+| A browser that is logged in | Yes | All apps | No | No | What its login may, but adding an app | No | Its own end |
 | The files of the server | Yes | Yes | Yes | No | Yes, also without a trace | No phone takes another one | Yes |
 
 - Somebody with the key signs a permission for five minutes to read and to send parts. It's for one app, and changes nothing that phones get.
@@ -262,6 +293,8 @@ together from names that were checked, never taken from the request. Who asks is
 | The head of a request | 8 KB, 64 headers, 10 seconds |
 | A module or a paper | 4 MB, 60 seconds |
 | A slip | 64 KB |
+| A form of the dashboard | 8 KB |
+| Logins typed into the dashboard | 4 at once. A wrong one keeps its place for a second |
 | A change, or the names of parts | 256 KB |
 | An answer | 60 seconds |
 | At once | 64 requests, 4 checks of a signature. More get 503 and come again |
@@ -286,6 +319,8 @@ For the server, in the file `settings` of its folder. It's read when the program
 | `body` | `60s` | How long the rest may take, and the answer, up to 600s |
 | `look` | `60s` | How often it does the steps of plans, and mends what phones ask for, up to 3600s |
 | `log` | `changes` | `all` is each request too, and `off` nothing |
+| `dashboard` | `on` | `off` takes away [the pages for a browser](#the-dashboard), and no byte of them is given out |
+| `session` | `7d` | How long a login in a browser lasts, up to 90d |
 
 For an app, with `drip channel`:
 

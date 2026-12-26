@@ -3,18 +3,20 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::net::SocketAddr;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use drip_engine::release::{Name, sha256};
 
 use crate::curl::is_address;
-use crate::state::span;
+use crate::state::{shown_span, span};
 use crate::store::is_plain;
 
 const SETTINGS: &str = "settings";
 const LOGINS: &str = "logins";
+/// A folder with a file for each browser that is logged in.
+const SESSIONS: &str = "sessions";
 
 /// The file that a new server begins with. All of it is what counts without the file too.
 const FIRST: &str = "\
@@ -31,6 +33,8 @@ const FIRST: &str = "\
 # body 60s
 # look 60s
 # log changes
+# dashboard on
+# session 7d
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,6 +72,10 @@ pub struct Settings {
     /// How often it looks for steps of plans, and mends what phones ask for.
     pub look: Duration,
     pub log: Log,
+    /// Whether it has pages for a browser. Without them, no byte of them is given out.
+    pub dashboard: bool,
+    /// How long a login in a browser lasts.
+    pub session: Duration,
 }
 
 impl Settings {
@@ -86,6 +94,8 @@ impl Settings {
             body: Duration::from_secs(60),
             look: Duration::from_secs(60),
             log: Log::Changes,
+            dashboard: true,
+            session: Duration::from_secs(7 * 86_400),
         }
     }
 
@@ -122,7 +132,10 @@ impl Settings {
         let time = |most: u64| {
             let time = span(value).filter(|it| (1..=most).contains(it));
             let time = time.map(Duration::from_secs);
-            time.ok_or_else(|| format!("`{name}` is a time from 1s to {most}s, not `{value}`"))
+            time.ok_or_else(|| {
+                let most = shown_span(most);
+                format!("`{name}` is a time from 1s to {most}, not `{value}`")
+            })
         };
         match name {
             "listen" => {
@@ -154,6 +167,14 @@ impl Settings {
                     _ => return Err(format!("`log` is `off`, `changes` or `all`, not `{value}`")),
                 }
             }
+            "dashboard" => {
+                self.dashboard = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(format!("`dashboard` is `on` or `off`, not `{value}`")),
+                }
+            }
+            "session" => self.session = time(90 * 86_400)?,
             _ => return Err(format!("There is no setting `{line}`")),
         }
         Ok(())
@@ -256,16 +277,108 @@ impl Logins {
         let hash = sha256(secret.as_bytes());
         let mut found = None;
         for (known, right) in self.read()? {
-            let differs = right
-                .0
-                .iter()
-                .zip(hash.0)
-                .fold(0, |all, (a, b)| all | (a ^ b));
-            if differs == 0 && known == name {
+            if same(right, hash) && known == name {
                 found = Some(known);
             }
         }
         Ok(found)
+    }
+}
+
+/// Takes as long wherever the two differ.
+pub fn same(a: Name, b: Name) -> bool {
+    a.0.iter().zip(b.0).fold(0, |all, (a, b)| all | (a ^ b)) == 0
+}
+
+/// The browsers that are logged in to the dashboard. Each has a secret of its own in a cookie, and here is a file with its SHA-256 as the
+/// name. It holds whose login it was and until when it counts, so it goes on after a new start, and ends with the login.
+pub struct Sessions {
+    folder: PathBuf,
+    logins: Logins,
+}
+
+impl Sessions {
+    pub fn new(home: &Path) -> Self {
+        Sessions {
+            folder: home.join(SESSIONS),
+            logins: Logins::new(home),
+        }
+    }
+
+    fn path(&self, secret: &str) -> PathBuf {
+        self.folder.join(sha256(secret.as_bytes()).to_string())
+    }
+
+    fn at(path: &Path, error: &io::Error) -> String {
+        format!("{}: {error}", path.display())
+    }
+
+    /// Gives the secret for the cookie.
+    pub fn begin(&self, name: &str, now: u64, lasts: Duration) -> Result<String, String> {
+        let made = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.folder);
+        made.map_err(|error| Self::at(&self.folder, &error))?;
+        self.forget_old(now);
+        let all = self.logins.read()?;
+        let login = all.iter().find(|it| it.0 == name);
+        let (_, hash) = login.ok_or_else(|| format!("`{name}` has no login"))?;
+        let secret = random().map_err(|error| format!("/dev/urandom: {error}"))?;
+        let path = self.path(&secret);
+        let mut options = OpenOptions::new();
+        let file = options.write(true).create_new(true).mode(0o600).open(&path);
+        let until = now + lasts.as_secs();
+        file.and_then(|mut file| file.write_all(format!("{name} {hash} {until}\n").as_bytes()))
+            .map_err(|error| Self::at(&path, &error))?;
+        Ok(secret)
+    }
+
+    fn read(path: &Path) -> io::Result<Option<(String, Name, u64)>> {
+        let text = match fs::read_to_string(path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            text => text?,
+        };
+        let one = || {
+            let mut words = text.strip_suffix('\n')?.split(' ');
+            let all = (words.next()?, words.next()?, words.next()?);
+            Some((all.0.to_string(), Name::read(all.1)?, all.2.parse().ok()?))
+        };
+        // Half of a file isn't a session.
+        Ok(one())
+    }
+
+    /// Who has this secret in a cookie. Nobody when it ended, or when the login isn't the same any more.
+    pub fn whose(&self, secret: &str, now: u64) -> Result<Option<String>, String> {
+        let path = self.path(secret);
+        let kept = Self::read(&path).map_err(|error| Self::at(&path, &error))?;
+        let Some((name, hash, _)) = kept.filter(|it| now < it.2) else {
+            return Ok(None);
+        };
+        let all = self.logins.read()?;
+        let counts = all.iter().any(|it| it.0 == name && same(it.1, hash));
+        Ok(counts.then_some(name))
+    }
+
+    pub fn end(&self, secret: &str) -> Result<(), String> {
+        let path = self.path(secret);
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(Self::at(&path, &error)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Those that ended, so that they don't get more and more.
+    fn forget_old(&self, now: u64) {
+        for entry in fs::read_dir(&self.folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            // One that is written just now has no end yet, and stays.
+            if let Ok(Some((_, _, until))) = Self::read(&path)
+                && until <= now
+            {
+                let _ = fs::remove_file(&path);
+            }
+        }
     }
 }
 

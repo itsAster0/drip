@@ -1,6 +1,7 @@
 //! Releases with signatures by `openssl`, two servers on one store, stops at every step, and requests over a real connection.
 
 mod bucket;
+mod dashboard;
 
 use super::*;
 use crate::keeper::Keeper;
@@ -1477,6 +1478,8 @@ fn settings_are_read_or_say_what_is_wrong() {
         "head 5",
         "log yes",
         "color red",
+        "dashboard yes",
+        "session 91d",
         "store",
     ] {
         std::fs::write(home.join("settings"), format!("\n{bad}\n")).unwrap();

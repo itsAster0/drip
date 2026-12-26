@@ -400,7 +400,7 @@ pub struct Shown {
 }
 
 impl State {
-    fn new(app: &str, key: &Key, second: &[u8]) -> Self {
+    pub(crate) fn new(app: &str, key: &Key, second: &[u8]) -> Self {
         State {
             app: app.into(),
             key: key.clone(),

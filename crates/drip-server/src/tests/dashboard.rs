@@ -1,0 +1,464 @@
+//! The dashboard as a browser sees it: over a real connection, with cookies and forms.
+
+use super::*;
+use crate::settings::Sessions;
+
+/// What a browser says when a page of this server asks.
+const OWN: &str = "Origin: https://releases.example.com\r\nSec-Fetch-Site: same-origin\r\n";
+
+struct Got {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+impl Got {
+    fn header(&self, name: &str) -> Option<&str> {
+        let mut lines = self.head.lines();
+        lines.find_map(|it| it.strip_prefix(name)?.strip_prefix(": "))
+    }
+
+    /// The cookie as a browser sends it back.
+    fn cookie(&self) -> String {
+        let set = self.header("Set-Cookie").unwrap();
+        format!("Cookie: {}\r\n", set.split(';').next().unwrap())
+    }
+
+    /// The value of a hidden field, as text.
+    fn field(&self, name: &str) -> String {
+        let start = format!("name=\"{name}\" value=\"");
+        let at = self.body.find(&start).expect(name) + start.len();
+        let value = self.body[at..].split('"').next().unwrap();
+        value.replace("&lt;", "<").replace("&amp;", "&")
+    }
+
+    #[track_caller]
+    fn has(&self, text: &str) {
+        assert!(self.body.contains(text), "{text} isn't in {}", self.body);
+    }
+
+    #[track_caller]
+    fn lacks(&self, text: &str) {
+        assert!(!self.body.contains(text), "{text} is in {}", self.body);
+    }
+}
+
+fn form(fields: &[(&str, &str)]) -> String {
+    let safe = |text: &str| -> String {
+        let bytes = text.bytes();
+        let one = bytes.map(|it| match it {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(it).to_string(),
+            b' ' => "+".into(),
+            other => format!("%{other:02X}"),
+        });
+        one.collect()
+    };
+    let all = fields.iter().map(|it| format!("{}={}", it.0, safe(it.1)));
+    all.collect::<Vec<_>>().join("&")
+}
+
+fn web(address: SocketAddr, what: &str, headers: &str, body: &str) -> Got {
+    let mut stream = TcpStream::connect(address).unwrap();
+    let wait = Some(Duration::from_secs(20));
+    stream.set_read_timeout(wait).unwrap();
+    let length = body.len();
+    let head = format!("{what} HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n{headers}\r\n");
+    stream.write_all((head + body).as_bytes()).unwrap();
+    let mut all = String::new();
+    stream.read_to_string(&mut all).unwrap();
+    let (head, body) = all.split_once("\r\n\r\n").unwrap();
+    Got {
+        status: head[9..12].parse().unwrap(),
+        head: head.into(),
+        body: body.into(),
+    }
+}
+
+impl Real {
+    fn web(&self, what: &str, headers: &str, body: &str) -> Got {
+        web(self.running.address, what, headers, body)
+    }
+
+    fn log_in(&self, login: &str, headers: &str) -> Got {
+        let form = form(&[("to", ""), ("login", login)]);
+        self.web("POST /dashboard/login", headers, &form)
+    }
+
+    /// The cookie of the owner.
+    fn inside(&self) -> String {
+        let got = self.log_in(&self.login, OWN);
+        assert_eq!(
+            (got.status, got.header("Location")),
+            (303, Some("/dashboard"))
+        );
+        got.cookie()
+    }
+
+    fn look(&self, path: &str, cookie: &str) -> Got {
+        self.web(&format!("GET /dashboard{path}"), cookie, "")
+    }
+
+    fn logins(&self) -> Logins {
+        Logins::new(&self._temp.0.join("home"))
+    }
+
+    fn release(&self, number: u64) {
+        let parcel = self.dev.release(&self.state(), number, number as i64);
+        assert_eq!(self.send(&parcel), (200, String::new()));
+    }
+}
+
+fn is_login(got: &Got) -> bool {
+    got.status == 403 && got.body.contains("<h1>Log in</h1>")
+}
+
+#[test]
+fn turned_off_it_gives_no_byte() {
+    let real = real("dash-off", |it| it.dashboard = false);
+    let nothing = real.web("GET /nothing", "", "");
+    for path in [
+        "",
+        "/style",
+        "/login",
+        "/in.example",
+        "/in.example/releases",
+    ] {
+        let got = real.look(path, "");
+        assert_eq!(
+            (got.head, got.body),
+            (nothing.head.clone(), nothing.body.clone())
+        );
+    }
+    let (got, nothing) = (
+        real.log_in(&real.login, OWN),
+        real.web("POST /nothing", OWN, ""),
+    );
+    assert_eq!((got.head, got.body), (nothing.head, nothing.body));
+    assert!(!real._temp.0.join("home/sessions").exists());
+}
+
+#[test]
+fn nobody_sees_anything_without_a_login() {
+    let real = real("dash-login", |_| {});
+    real.add();
+    let all = ["", "/in.example", "/in.other", "/in.example/changes", "/x"];
+    for cookie in ["", "Cookie: drip=x\r\n", "Cookie: a=b; __Host-drip=\r\n"] {
+        for path in all {
+            let got = real.look(path, cookie);
+            assert!(is_login(&got), "{path}: {}", got.body);
+            got.lacks("There is");
+        }
+    }
+    // Every wrong login hears the same, and none gets a cookie.
+    let secret = real.login.split_once(':').unwrap().1;
+    let wrong = real.log_in("owner:0", OWN);
+    assert!(is_login(&wrong) && wrong.header("Set-Cookie").is_none());
+    wrong.has("This login isn&#39;t right");
+    for login in [format!("nobody:{secret}"), secret.into(), String::new()] {
+        let got = real.log_in(&login, OWN);
+        assert_eq!(
+            (got.head, got.body),
+            (wrong.head.clone(), wrong.body.clone())
+        );
+    }
+
+    // The right one, also with the line break of a copy.
+    let got = real.log_in(&format!("{}\n", real.login), OWN);
+    assert_eq!(got.status, 303);
+    let set = got.header("Set-Cookie").unwrap();
+    let (first, rest) = set.split_once("; ").unwrap();
+    assert_eq!(
+        rest,
+        "Path=/; HttpOnly; SameSite=Strict; Max-Age=604800; Secure"
+    );
+    let value = first.strip_prefix("__Host-drip=").unwrap();
+    assert_eq!(value.len(), 64);
+    assert_ne!(value, secret);
+    assert_eq!(real.look("", &got.cookie()).status, 200);
+    // Only a page on this machine gets one without `Secure`.
+    for (origin, local) in [
+        ("http://127.0.0.1:8087", true),
+        ("http://localhost:8087", true),
+        ("http://[::1]:8087", true),
+        ("http://localhost.example.com", false),
+        ("http://127.0.0.1.example.com:80", false),
+        ("http://releases.example.com", false),
+        ("null", false),
+    ] {
+        let got = real.log_in(&real.login, &format!("Origin: {origin}\r\n"));
+        let set = got.header("Set-Cookie").unwrap();
+        assert_eq!(!set.contains("; Secure"), local, "{origin}");
+        assert_eq!(set.starts_with("drip="), local, "{origin}");
+        assert_eq!(real.look("", &got.cookie()).status, 200);
+    }
+    // It goes to the app that somebody wanted to see, and never to another site.
+    for (to, place) in [
+        ("in.example", "/dashboard/in.example"),
+        ("//evil.example", "/dashboard"),
+        ("https://evil.example", "/dashboard"),
+    ] {
+        let form = form(&[("to", to), ("login", &real.login)]);
+        let got = real.web("POST /dashboard/login", OWN, &form);
+        assert_eq!(got.header("Location"), Some(place));
+    }
+    // Nothing secret was written down.
+    let said = real.said.lock().unwrap().join("\n");
+    assert!(said.contains("owner logged in to the dashboard"), "{said}");
+    assert!(!said.contains(secret) && !said.contains(value), "{said}");
+    use std::os::unix::fs::PermissionsExt;
+    for entry in std::fs::read_dir(real._temp.0.join("home/sessions")).unwrap() {
+        let entry = entry.unwrap();
+        assert_eq!(
+            entry.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let text = std::fs::read_to_string(entry.path()).unwrap();
+        assert!(!text.contains(secret) && !text.contains(value));
+        assert_ne!(entry.file_name().to_str().unwrap(), value);
+    }
+}
+
+#[test]
+fn a_session_ends() {
+    let real = real("dash-ends", |_| {});
+    let (first, second) = (real.inside(), real.inside());
+    // The button ends this one, and no other.
+    let token = real.look("", &first).field("token");
+    let got = real.web(
+        "POST /dashboard/logout",
+        &format!("{OWN}{first}"),
+        &form(&[("token", &token)]),
+    );
+    assert_eq!(got.status, 303);
+    assert!(got.header("Set-Cookie").unwrap().contains("Max-Age=0"));
+    assert!(is_login(&real.look("", &first)));
+    assert_eq!(real.look("", &second).status, 200);
+    // `drip-server logout` ends all of them, also when the same name gets another login.
+    real.logins().remove("owner").unwrap();
+    assert!(is_login(&real.look("", &second)));
+    real.logins().add("owner").unwrap();
+    assert!(is_login(&real.look("", &second)));
+
+    // It outlives a new start, and ends when its time is over. Then its file goes with the next login.
+    let home = real._temp.0.join("home");
+    let lasts = Duration::from_secs(100);
+    let secret = Sessions::new(&home).begin("owner", NOW, lasts).unwrap();
+    let again = Sessions::new(&home);
+    assert_eq!(
+        again.whose(&secret, NOW + 99).unwrap(),
+        Some("owner".into())
+    );
+    assert_eq!(again.whose(&secret, NOW + 100).unwrap(), None);
+    let count = || std::fs::read_dir(home.join("sessions")).unwrap().count();
+    let before = count();
+    again.begin("owner", NOW + 100, lasts).unwrap();
+    assert!(count() <= before);
+    // Half of a file, or a changed one, is no session.
+    let path = home.join("sessions").join(sha256(b"x").to_string());
+    for text in ["", "owner", "owner x 9\n", "owner 0 99999999999"] {
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(again.whose("x", NOW).unwrap(), None);
+    }
+}
+
+#[test]
+fn a_foreign_page_can_do_nothing() {
+    let real = real("dash-foreign", |_| {});
+    let (cookie, other) = (real.inside(), real.inside());
+    let token = real.look("", &cookie).field("token");
+    let good = form(&[("token", &token)]);
+    let post = |headers: &str, body: &str| {
+        let what = "POST /dashboard/logout";
+        real.web(what, &format!("{headers}{cookie}"), body).status
+    };
+    for site in ["cross-site", "same-site", "none", ""] {
+        assert_eq!(
+            post(&format!("Sec-Fetch-Site: {site}\r\n"), &good),
+            403,
+            "{site}"
+        );
+    }
+    let foreign = real.look("", &other).field("token");
+    let zeros = "0".repeat(64);
+    for bad in ["", &token[..63], &foreign, &zeros] {
+        assert_eq!(post(OWN, &form(&[("token", bad)])), 403);
+    }
+    for bad in ["", "a=b&a=b", "token", "token=%", "token=%zz", "token=%ff"] {
+        assert_eq!(post(OWN, bad), 400, "{bad}");
+    }
+    assert_eq!(post(OWN, &form(&[("a", "b")])), 403);
+    assert_eq!(post(OWN, &"a".repeat(9000)), 413);
+    let put = format!("PUT /dashboard/logout HTTP/1.1\r\n{OWN}{cookie}\r\n");
+    assert_eq!(real.raw(put.as_bytes()).0, 403);
+    // Nobody can log others in from there either.
+    let foreign = "Sec-Fetch-Site: cross-site\r\n";
+    assert_eq!(real.log_in(&real.login, foreign).status, 403);
+    assert!(
+        real.log_in(&real.login, foreign)
+            .header("Set-Cookie")
+            .is_none()
+    );
+    // After all of that the session is still there. An older browser says nothing about the page, and the token is enough.
+    assert_eq!(real.look("", &cookie).status, 200);
+    assert_eq!(post("", &good), 303);
+}
+
+#[test]
+fn wrong_logins_wait_for_each_other() {
+    let real = real("dash-tries", |_| {});
+    let address = real.running.address;
+    let begin = Instant::now();
+    thread::scope(|scope| {
+        for _ in 0..3 * crate::dashboard::TRIES {
+            scope.spawn(|| {
+                let form = form(&[("login", "owner:0")]);
+                assert!(is_login(&web(address, "POST /dashboard/login", OWN, &form)));
+            });
+        }
+    });
+    assert!(
+        begin.elapsed() >= Duration::from_secs(3),
+        "{:?}",
+        begin.elapsed()
+    );
+    // Nobody is kept out by them afterwards.
+    real.inside();
+}
+
+/// What somebody wrote who has the key of an app, but shouldn't get more than that.
+#[test]
+fn the_text_of_a_release_stays_text() {
+    let real = real("dash-text", |_| {});
+    real.add();
+    real.release(1);
+    let bad = "<script>alert(1)</script>\"'&";
+    let shown = "&lt;script&gt;alert(1)&lt;/script&gt;&quot;&#39;&amp;";
+    let notes = |it: &mut List| {
+        (it.important_at, it.urgent_at) = (2, 2);
+        it.notes.insert("en".into(), format!("note {bad}"));
+    };
+    let slip = |it: &mut Slip| {
+        it.by = format!("by {bad}");
+        it.version = format!("$(x)`{bad}");
+    };
+    let parcel = real.dev.changed(&real.state(), 2, 2, notes, slip);
+    assert_eq!(real.send(&parcel).0, 200);
+    real.release(3);
+    let cookie = real.inside();
+    for path in [
+        "",
+        "/in.example",
+        "/in.example/releases",
+        "/in.example/changes",
+    ] {
+        let got = real.look(path, &cookie);
+        assert_eq!(got.status, 200);
+        got.lacks("<script");
+        got.lacks("alert(1)</");
+        got.lacks("--to $(x)");
+    }
+    let got = real.look("/in.example", &cookie);
+    got.has(&format!("<bdi>note {shown}</bdi>"));
+    got.has(&format!("<bdi>by {shown}</bdi> made it"));
+    got.has(&format!("version <bdi>$(x)`{shown}</bdi>"));
+    got.has("<strong>Urgent</strong>");
+    // A plain version has its command.
+    got.has("--to 1.0 --send");
+
+    // Every page keeps the same rules, also one that says no.
+    let text = |path: &str| real.look(path, &cookie);
+    for got in [
+        text(""),
+        text("/in.example"),
+        text("/in.other"),
+        text("/x"),
+        real.look("", ""),
+    ] {
+        let rules = got.header("Content-Security-Policy").unwrap();
+        assert_eq!(
+            rules,
+            "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        );
+        assert_eq!(got.header("Cache-Control"), Some("no-store"));
+        assert_eq!(got.header("X-Frame-Options"), Some("DENY"));
+        assert_eq!(got.header("Content-Type"), Some("text/html; charset=utf-8"));
+        for no in [" style=", " src=", "href=\"http", "url("] {
+            got.lacks(no);
+        }
+    }
+    let style = real.look("/style", "");
+    assert_eq!(
+        style.header("Content-Type"),
+        Some("text/css; charset=utf-8")
+    );
+    assert!(!style.body.contains("url(") && !style.body.contains("@import"));
+}
+
+#[test]
+fn the_pages_say_what_drip_channel_says() {
+    let real = real("dash-pages", |_| {});
+    let cookie = real.inside();
+    real.look("", &cookie).has("No app is here yet");
+    real.add();
+    real.look("/in.example", &cookie)
+        .has("This sends the first one");
+    (1..=3).for_each(|it| real.release(it));
+    let ask = |change: &str| {
+        let change = Change::decode(&format!("{change}\n")).unwrap();
+        let asked = shown_ask(real.book().count(), &change);
+        let what = format!("POST /api/{APP}/changes");
+        assert_eq!(real.text(&what, &real.owner(), asked.as_bytes()).0, 200);
+    };
+    ask("channel beta");
+    ask("new main 10, 50 after 6h");
+    real.release(4);
+    let got = real.look("/in.example", &cookie);
+    got.has("It has release 3, version 1.2 for all phones, and release 4, version 1.3 for 10% of them\n    50% 6h later, on ");
+    got.has("The next step comes in 6 hours");
+    got.has("New releases go to 10% of the phones of <code>main</code>, 50% after 6h");
+    got.has("<p>Now for all phones of <code>beta</code>, and all phones of <code>main</code></p>");
+    got.has("<p>Now for 10% of the phones of <code>main</code></p>");
+    got.has("<bdi>owner</bdi> made the channel <code>beta</code>");
+    got.has("<bdi>Ann</bdi> made release 4, version 1.3<br><span class=\"soft small\">just now");
+    ask("stop main");
+    let got = real.look("/in.example", &cookie);
+    got.has("Stopped: release 4");
+    got.has("<bdi>owner</bdi> stopped release 4, version 1.3 in <code>main</code>");
+    real.look("", &cookie)
+        .has("Last change: owner stopped release 4");
+
+    // Older ones have pages of their own.
+    (5..=60).for_each(|it| real.release(it));
+    let got = real.look("/in.example", &cookie);
+    got.has("All 60 releases");
+    got.lacks("<h3>Release 50,");
+    let got = real.look("/in.example/releases", &cookie);
+    got.has("<h3>Release 11,");
+    got.lacks("<h3>Release 10,");
+    got.has("href=\"/dashboard/in.example/releases/10\"");
+    let got = real.look("/in.example/releases/10", &cookie);
+    got.has("<h3>Release 1,");
+    got.lacks("Older ones");
+    let got = real.look("/in.example/changes", &cookie);
+    got.has("/changes/14\"");
+    let got = real.look("/in.example/changes/14", &cookie);
+    got.has("<bdi>owner</bdi> added the app");
+    got.lacks("Older ones");
+    for path in ["/in.other", "/x", "/in.example/x", "/in.example/releases/x"] {
+        assert_eq!(real.look(path, &cookie).status, 404, "{path}");
+    }
+
+    // A list that is gone, and then an app that is damaged. The others are still shown.
+    let slip = real.state().slips[&60].1.clone();
+    let paper = Part::Paper(*slip.papers().first().unwrap());
+    let store = real._temp.0.join("home/store");
+    std::fs::write(store.join(paper.path(APP)), "x").unwrap();
+    real.look("/in.example", &cookie)
+        .has("Its list is missing or damaged here");
+    std::fs::create_dir_all(store.join("apps/in.broken/log")).unwrap();
+    std::fs::write(store.join("apps/in.broken/log/1"), "x").unwrap();
+    let got = real.look("", &cookie);
+    assert_eq!(got.status, 200);
+    got.has("apps/in.broken/log/1 on the server is damaged");
+    got.has("<code>beta</code> has release 3");
+}
