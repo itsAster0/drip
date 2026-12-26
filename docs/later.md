@@ -53,8 +53,9 @@ each begins with a design.
 | 17 | Values from the environment while building, with a type | What happens when one is missing: the build stops, or warns when the script says that it may be. It's no place for a secret, because whoever has the app can read it |
 | 18 | More limits as settings, built with 12: saved values, workers, how long a script may run, how many answers a source keeps | One form for all of them in `app.drip`, and a list of them with `drip settings`. **What belongs to a plugin is set at that plugin**, which declares its settings itself: the times and sizes of `http` and of pictures. What keeps users safe is never a setting |
 | 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, springs, and numbers that count. Tried on one app with all five, with frame times |
+| 20 | [A warning when a script holds up the screen](#a-script-that-holds-up-the-screen), while developing | How an app in development measures it, and a release has nothing of it. Small |
 
-The owner added 12 to 19 on 26 December 2026. The order from here on: 7 with 12 and 18, 17, the first app on the server, 6 with 13, 19, 15, 16.
+The owner added 12 to 20 on 26 December 2026. The order from here on: 7 with 12 and 18, 17, the first app on the server, 20, 6 with 13, 19, 15, 16.
 All of these come before the backlog.
 
 ### Compiled modules
@@ -307,6 +308,20 @@ saved source courses: [Course] = patient(() => fetch_courses()) fresh for 6h
 
 **What a backend can't do:** see a private value that the effect doesn't ask for, hold up a tap, or half of an event. The engine sees to that and not the plugin. A plugin for bugs has
 one more duty: its native half sends them even when no script runs any more.
+
+## A script that holds up the screen
+
+**The gap:** a long loop in an event runs on the engine's thread, so taps and new screens wait for it. Only the limit of 100,000,000 steps ends it, after about
+a second on a phone. Nobody tells the developer about shorter waits: `drip profile` measures each step, but only for who thinks of it, and on a computer.
+
+**What it could say:** `this tap held up the screen for 40 ms, at main.drip:12: use a worker fn`
+
+Ideas, not decided:
+- Measure each run of an event from its start to its next pause or its end, against the length of a frame. Name the event, and the line that took most of the
+  time if that costs little.
+- Only while developing. A release has nothing of it, unless a measurement shows that it costs nothing.
+- Name the ways out: a [`worker fn`](workers.md), a `wait(1ms)` now and then, or loading less at once.
+- **Never pause a long loop by itself:** another event could then see a change that is only half done.
 
 ## Motion
 
