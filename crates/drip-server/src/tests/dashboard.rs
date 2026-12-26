@@ -134,7 +134,7 @@ fn turned_off_it_gives_no_byte() {
         real.web("POST /nothing", OWN, ""),
     );
     assert_eq!((got.head, got.body), (nothing.head, nothing.body));
-    assert!(!real._temp.0.join("home/sessions").exists());
+    assert!(!real._temp.0.join("home/store/sessions").exists());
 }
 
 #[test]
@@ -185,22 +185,28 @@ fn nobody_sees_anything_without_a_login() {
     assert_eq!(value.len(), 64);
     assert_ne!(value, secret);
     assert_eq!(real.look("", &got.cookie()).status, 200);
-    // Only a page on this machine gets one without `Secure`.
-    for (origin, local) in [
-        ("http://127.0.0.1:8087", true),
-        ("http://localhost:8087", true),
-        ("http://[::1]:8087", true),
-        ("http://localhost.example.com", false),
-        ("http://127.0.0.1.example.com:80", false),
-        ("http://releases.example.com", false),
-        ("null", false),
+    // Nothing that a request says takes `Secure` away. A page without HTTPS is told so, and gets nothing.
+    for more in [
+        "",
+        "Origin: null\r\n",
+        "X-Forwarded-Proto: http\r\n",
+        "Origin: https://127.0.0.1\r\n",
     ] {
-        let got = real.log_in(&real.login, &format!("Origin: {origin}\r\n"));
-        let set = got.header("Set-Cookie").unwrap();
-        assert_eq!(!set.contains("; Secure"), local, "{origin}");
-        assert_eq!(set.starts_with("drip="), local, "{origin}");
-        assert_eq!(real.look("", &got.cookie()).status, 200);
+        let got = real.log_in(&real.login, more);
+        assert!(
+            got.header("Set-Cookie").unwrap().ends_with("; Secure"),
+            "{more}"
+        );
     }
+    for origin in ["http://127.0.0.1:8087", "http://releases.example.com"] {
+        let got = real.log_in(&real.login, &format!("Origin: {origin}\r\n"));
+        assert_eq!((got.status, got.header("Set-Cookie")), (403, None));
+        got.has("This page came without HTTPS");
+    }
+    // The cookie of a server without HTTPS isn't one here.
+    assert!(is_login(
+        &real.look("", &format!("Cookie: drip={value}\r\n"))
+    ));
     // It goes to the app that somebody wanted to see, and never to another site.
     for (to, place) in [
         ("in.example", "/dashboard/in.example"),
@@ -215,16 +221,15 @@ fn nobody_sees_anything_without_a_login() {
     let said = real.said.lock().unwrap().join("\n");
     assert!(said.contains("owner logged in to the dashboard"), "{said}");
     assert!(!said.contains(secret) && !said.contains(value), "{said}");
-    use std::os::unix::fs::PermissionsExt;
-    for entry in std::fs::read_dir(real._temp.0.join("home/sessions")).unwrap() {
+    let folder = real._temp.0.join("home/store/sessions");
+    for entry in std::fs::read_dir(folder).unwrap() {
         let entry = entry.unwrap();
-        assert_eq!(
-            entry.metadata().unwrap().permissions().mode() & 0o777,
-            0o600
-        );
         let text = std::fs::read_to_string(entry.path()).unwrap();
         assert!(!text.contains(secret) && !text.contains(value));
         assert_ne!(entry.file_name().to_str().unwrap(), value);
+        // Nobody gets one of these files from outside.
+        let what = format!("GET /sessions/{}", entry.file_name().to_str().unwrap());
+        assert_eq!(real.web(&what, "", "").status, 404);
     }
 }
 
@@ -249,26 +254,87 @@ fn a_session_ends() {
     real.logins().add("owner").unwrap();
     assert!(is_login(&real.look("", &second)));
 
-    // It outlives a new start, and ends when its time is over. Then its file goes with the next login.
-    let home = real._temp.0.join("home");
+    // It ends when its time is over, and its file goes with the next login.
+    let store = Folder::new(&real._temp.0.join("home/store")).unwrap();
+    let logins = real.logins();
+    let all = Sessions {
+        store: &store,
+        logins: &logins,
+    };
     let lasts = Duration::from_secs(100);
-    let secret = Sessions::new(&home).begin("owner", NOW, lasts).unwrap();
-    let again = Sessions::new(&home);
-    assert_eq!(
-        again.whose(&secret, NOW + 99).unwrap(),
-        Some("owner".into())
-    );
-    assert_eq!(again.whose(&secret, NOW + 100).unwrap(), None);
-    let count = || std::fs::read_dir(home.join("sessions")).unwrap().count();
-    let before = count();
-    again.begin("owner", NOW + 100, lasts).unwrap();
-    assert!(count() <= before);
-    // Half of a file, or a changed one, is no session.
-    let path = home.join("sessions").join(sha256(b"x").to_string());
+    let secret = all.begin("owner", NOW, lasts).unwrap().unwrap();
+    assert_eq!(all.whose(&secret, NOW + 99).unwrap(), Some("owner".into()));
+    assert_eq!(all.whose(&secret, NOW + 100).unwrap(), None);
+    // Half of a file, or a changed one, is no session, and goes too.
+    let own = "0".repeat(64);
+    let path = format!("sessions/{}", sha256(own.as_bytes()));
     for text in ["", "owner", "owner x 9\n", "owner 0 99999999999"] {
-        std::fs::write(&path, text).unwrap();
-        assert_eq!(again.whose("x", NOW).unwrap(), None);
+        store.replace(&path, text.as_bytes()).unwrap();
+        assert_eq!(all.whose(&own, NOW).unwrap(), None);
     }
+    let last = all.begin("owner", NOW + 100, lasts).unwrap().unwrap();
+    let left = store.list("sessions").unwrap();
+    assert!(left.contains(&sha256(last.as_bytes()).to_string()));
+    assert!(!left.contains(&sha256(secret.as_bytes()).to_string()));
+    assert!(!left.contains(&sha256(own.as_bytes()).to_string()));
+    assert_eq!(all.begin("nobody", NOW, lasts).unwrap(), None);
+}
+
+/// As in a container: only the store is kept, the folder is made again at each start, and two programs run behind one address.
+#[test]
+fn a_session_needs_only_the_store() {
+    let real = real("dash-container", |_| {});
+    let line = std::fs::read_to_string(real._temp.0.join("home/logins")).unwrap();
+    let program = |name: &str, logins: &str| {
+        let home = real._temp.0.join(name);
+        new(&home).unwrap();
+        std::fs::write(home.join("logins"), logins).unwrap();
+        let mut settings = Settings::read(&home).unwrap();
+        settings.listen = SocketAddr::from(([127, 0, 0, 1], 0));
+        settings.store = real._temp.0.join("home/store");
+        settings.log = Log::Off;
+        start(open(&settings).unwrap(), Logins::new(&home), settings).unwrap()
+    };
+    let (cookie, other) = (real.inside(), real.inside());
+    let look = |at: &Running, cookie: &str| web(at.address, "GET /dashboard", cookie, "");
+    let second = program("second", &line);
+    assert_eq!(look(&second, &cookie).status, 200);
+    // Logging out at one of them counts at the other.
+    let token = look(&second, &cookie).field("token");
+    let headers = format!("{OWN}{cookie}");
+    let out = web(
+        second.address,
+        "POST /dashboard/logout",
+        &headers,
+        &form(&[("token", &token)]),
+    );
+    assert_eq!(out.status, 303);
+    assert!(is_login(&real.look("", &cookie)));
+    second.stop();
+    // Without the login, or with another one of the same name, the next start knows the session no more.
+    assert_eq!(look(&program("again", &line), &other).status, 200);
+    assert!(is_login(&look(&program("without", ""), &other)));
+    let changed = format!("owner {}\n", sha256(b"another"));
+    assert!(is_login(&look(&program("changed", &changed), &other)));
+}
+
+#[test]
+fn the_address_alone_leads_to_the_pages() {
+    let on = real("dash-above", |it| it.https = false);
+    let got = on.web("GET /", "", "");
+    assert_eq!(
+        (got.status, got.header("Location")),
+        (303, Some("/dashboard"))
+    );
+    assert!(got.body.is_empty() && got.header("Set-Cookie").is_none());
+    // Without HTTPS, on the machine itself.
+    let got = on.log_in(&on.login, "Origin: http://127.0.0.1:8087\r\n");
+    let set = got.header("Set-Cookie").unwrap();
+    assert!(
+        set.starts_with("drip=") && set.ends_with("; Max-Age=604800"),
+        "{set}"
+    );
+    assert_eq!(on.look("", &got.cookie()).status, 200);
 }
 
 #[test]
@@ -313,26 +379,44 @@ fn a_foreign_page_can_do_nothing() {
     assert_eq!(post("", &good), 303);
 }
 
+/// All come from the one address of what is in front. So nobody may be able to use up what the owner needs.
 #[test]
-fn wrong_logins_wait_for_each_other() {
+fn wrong_logins_never_keep_the_owner_out() {
     let real = real("dash-tries", |_| {});
     let address = real.running.address;
-    let begin = Instant::now();
+    let ends = AtomicBool::new(false);
+    let (waited, refused) = (AtomicUsize::new(0), AtomicUsize::new(0));
     thread::scope(|scope| {
         for _ in 0..3 * crate::dashboard::TRIES {
             scope.spawn(|| {
-                let form = form(&[("login", "owner:0")]);
-                assert!(is_login(&web(address, "POST /dashboard/login", OWN, &form)));
+                while !ends.load(Ordering::SeqCst) {
+                    let begin = Instant::now();
+                    let form = form(&[("login", "owner:0")]);
+                    let got = web(address, "POST /dashboard/login", OWN, &form);
+                    if got.status == 503 {
+                        got.has("Too many wrong logins");
+                        refused.fetch_add(1, Ordering::SeqCst);
+                        thread::sleep(Duration::from_millis(50));
+                    } else {
+                        assert!(is_login(&got) && begin.elapsed() >= Duration::from_secs(1));
+                        waited.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
             });
         }
+        // From here on all places are taken.
+        while refused.load(Ordering::SeqCst) == 0 {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let begin = Instant::now();
+        let rounds = 10;
+        (0..rounds).for_each(|_| drop(real.inside()));
+        let took = begin.elapsed();
+        ends.store(true, Ordering::SeqCst);
+        // One that waited for its place would take a second each.
+        assert!(took < Duration::from_secs(rounds / 2), "{took:?}");
     });
-    assert!(
-        begin.elapsed() >= Duration::from_secs(3),
-        "{:?}",
-        begin.elapsed()
-    );
-    // Nobody is kept out by them afterwards.
-    real.inside();
+    assert!(waited.into_inner() >= crate::dashboard::TRIES);
 }
 
 /// What somebody wrote who has the key of an app, but shouldn't get more than that.
@@ -781,8 +865,8 @@ fn without_the_bucket_it_says_so() {
         got.has("The server can&#39;t reach its bucket, so nothing can be changed now");
         got.lacks(SECRET);
     }
-    // One still can log in, because that needs no bucket. When it's back, the same page still counts.
-    real.inside();
+    // Sessions are there too, so nobody can log in either. When it's back, the same page still counts.
+    assert_eq!(real.log_in(&real.login, OWN).status, 503);
     *fake.plan.lock().unwrap() = Box::new(|_, _| Act::Good);
     assert_eq!(owner.yes(&ask).status, 200);
     assert_eq!(real.book().count(), count + 1);

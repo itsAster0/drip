@@ -11,7 +11,7 @@ use drip_release::{Slip, Went, when};
 
 use crate::http::{Answer, Connection, Head};
 use crate::keeper::{Part, Trouble, is_seen};
-use crate::settings::same;
+use crate::settings::{Sessions, same};
 use crate::state::{Book, Change, Channel, MAIN, Shares, State, is_app};
 use crate::store::is_plain;
 use crate::words::{ago, has, named, new_ones, phones, room, stopped, told, will};
@@ -19,7 +19,7 @@ use crate::{Server, Stop};
 
 /// The first name in the path of each page. No app can have it, because the id of an app has a point.
 pub const PATH: &str = "dashboard";
-/// How many logins are tried at once, and how long a wrong one keeps its place.
+/// How many wrong logins wait for their answer at once, and for how long.
 pub const TRIES: usize = 4;
 const WRONG: Duration = Duration::from_secs(1);
 /// The most bytes of a form.
@@ -36,9 +36,9 @@ const RULES: &str = "Content-Security-Policy: default-src 'none'; style-src 'sel
     Cross-Origin-Opener-Policy: same-origin\r\n\
     Cross-Origin-Resource-Policy: same-origin\r\n";
 
-/// Only a browser that sends it over HTTPS takes this name, and no other site beside this one can set it.
+/// A browser takes this name only over HTTPS, and no other site beside this one can set it.
 const COOKIE: &str = "__Host-drip";
-/// On the machine itself, without HTTPS.
+/// With `https off`, to try a server on its own machine.
 const LOCAL_COOKIE: &str = "drip";
 
 /// HTML as it stands here, and between it what is in brackets as text.
@@ -111,10 +111,11 @@ fn page(status: u16, body: String) -> Answer {
     }
 }
 
-/// To another page, with a cookie.
-fn go(to: &str, cookie: &str) -> Answer {
+/// To another page, maybe with a cookie.
+fn go(to: &str, cookie: Option<&str>) -> Answer {
     let mut answer = page(303, String::new());
-    let more = format!("Location: {to}\r\nSet-Cookie: {cookie}\r\n");
+    let cookie = cookie.map(|it| format!("Set-Cookie: {it}\r\n"));
+    let more = format!("Location: {to}\r\n{}", cookie.unwrap_or_default());
     answer.headers.get_or_insert_default().push_str(&more);
     answer
 }
@@ -164,37 +165,24 @@ pub fn fields(body: &[u8]) -> Option<Form> {
 }
 
 /// The secret in the cookie, if there is one.
-fn cookie(head: &Head) -> Option<&str> {
-    let all = || {
-        head.cookie
-            .as_deref()
-            .unwrap_or("")
-            .split(';')
-            .map(str::trim)
-    };
-    let one = |name: &str| all().find_map(|it| it.strip_prefix(name)?.strip_prefix('='));
-    one(COOKIE).or_else(|| one(LOCAL_COOKIE))
+fn cookie(head: &Head, https: bool) -> Option<&str> {
+    let mut all = head.cookie.as_deref()?.split(';').map(str::trim);
+    let name = if https { COOKIE } else { LOCAL_COOKIE };
+    all.find_map(|it| it.strip_prefix(name)?.strip_prefix('='))
 }
 
-/// The cookie to set. Whether the browser got here over HTTPS says the address of its own page, because something in front may change all
-/// else. When nobody knows, it's as if it had.
-fn cookie_for(head: &Head, secret: &str, lasts: u64) -> String {
-    let host = head
-        .origin
-        .as_deref()
-        .and_then(|it| it.strip_prefix("http://"));
-    let port = |it: &str| it.is_empty() || it.starts_with(':');
-    let local = host.is_some_and(|it| {
-        let names = ["127.0.0.1", "localhost", "[::1]"];
-        names
-            .iter()
-            .any(|name| it.strip_prefix(name).is_some_and(port))
-    });
-    let (name, secure) = match local {
-        true => (LOCAL_COOKIE, ""),
-        false => (COOKIE, "; Secure"),
+/// The cookie to set. A setting says whether HTTPS is in front, because a header could come from anybody.
+fn cookie_for(https: bool, secret: &str, lasts: u64) -> String {
+    let (name, secure) = match https {
+        true => (COOKIE, "; Secure"),
+        false => (LOCAL_COOKIE, ""),
     };
     format!("{name}={secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age={lasts}{secure}")
+}
+
+/// From `/` to the pages.
+pub fn from_above() -> Answer {
+    go("/dashboard", None)
 }
 
 impl Server {
@@ -280,9 +268,9 @@ impl Server {
             }
             return match path[..] {
                 ["logout"] => {
-                    let ended = self.sessions.end(&here.secret);
-                    ended.map_err(|why| self.no_logins(&why))?;
-                    Ok(go("/dashboard", &cookie_for(head, "", 0)))
+                    self.sessions().end(&here.secret)?;
+                    let gone = cookie_for(self.settings.https, "", 0);
+                    Ok(go("/dashboard", Some(&gone)))
                 }
                 [app, "ask"] => self.before(here, app, &form),
                 [app, "do"] => self.change(here, app, &form),
@@ -307,12 +295,18 @@ impl Server {
         Stop(500, "The server can't read its logins".into())
     }
 
+    fn sessions(&self) -> Sessions<'_> {
+        Sessions {
+            store: &*self.keeper.store,
+            logins: &self.logins,
+        }
+    }
+
     fn here(&self, head: &Head) -> Result<Option<Here>, Stop> {
-        let Some(secret) = cookie(head) else {
+        let Some(secret) = cookie(head, self.settings.https) else {
             return Ok(None);
         };
-        let name = self.sessions.whose(secret, (self.keeper.now)());
-        let name = name.map_err(|why| self.no_logins(&why))?;
+        let name = self.sessions().whose(secret, (self.keeper.now)())?;
         Ok(name.map(|name| Here {
             name,
             secret: secret.into(),
@@ -323,27 +317,38 @@ impl Server {
         let login = form.get("login").ok_or(400)?;
         let app = form.get("to").filter(|it| is_app(it));
         let app = app.map_or("", String::as_str);
-        let name = {
-            let _inside = self.tries.enter().ok_or(503)?;
-            let name = self.logins.whose(login.trim());
-            let name = name.map_err(|why| self.no_logins(&why))?;
-            if name.is_none() {
-                thread::sleep(WRONG);
-            }
-            name
+        // The browser would drop the cookie, and nobody would know why. A header only makes this stricter.
+        let plain = head
+            .origin
+            .as_deref()
+            .is_some_and(|it| it.starts_with("http://"));
+        if self.settings.https && plain {
+            let why = "This page came without HTTPS, so a login could be read on its way\n  Fix: open it with `https://`. To try a server on its own machine, `https off` in `settings`";
+            return Err(Stop(403, why.into()));
+        }
+        let name = self.logins.whose(login.trim());
+        let name = name.map_err(|why| self.no_logins(&why))?;
+        let lasts = self.settings.session;
+        let begun = match &name {
+            Some(name) => self.sessions().begin(name, (self.keeper.now)(), lasts)?,
+            None => None,
         };
-        let Some(name) = name else {
+        // A right one never waits for the wrong ones, or a stranger could keep the owner out with them.
+        let Some((name, secret)) = name.zip(begun) else {
+            let Some(_inside) = self.tries.enter() else {
+                let why = "Too many wrong logins are here. A right one doesn't have to wait";
+                return Err(Stop(503, why.into()));
+            };
+            thread::sleep(WRONG);
             return Ok(login_page(app, false, Some("This login isn't right")));
         };
-        let lasts = self.settings.session;
-        let secret = self.sessions.begin(&name, (self.keeper.now)(), lasts);
-        let secret = secret.map_err(|why| self.no_logins(&why))?;
         self.say(&format!("{name} logged in to the dashboard"));
         let to = match app {
             "" => "/dashboard".into(),
             app => format!("/dashboard/{app}"),
         };
-        Ok(go(&to, &cookie_for(head, &secret, lasts.as_secs())))
+        let cookie = cookie_for(self.settings.https, &secret, lasts.as_secs());
+        Ok(go(&to, Some(&cookie)))
     }
 
     fn apps(&self, here: &Here) -> Result<String, Stop> {

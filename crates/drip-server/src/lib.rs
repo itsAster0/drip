@@ -33,7 +33,6 @@ use keeper::Done;
 
 pub use bucket::Bucket;
 pub use keeper::{Check, Keeper, OPEN, PLAN, Part, Trouble};
-use settings::Sessions;
 pub use settings::{Log, Logins, Settings, new, random};
 pub use state::{
     Book, Change, Channel, Entry, Going, Landed, MAIN, Shares, State, Step, hex, is_app,
@@ -83,13 +82,11 @@ impl Drop for Running {
 struct Server {
     keeper: Keeper,
     logins: Logins,
-    /// The browsers that are logged in.
-    sessions: Sessions,
     settings: Settings,
     /// How many requests are here.
     busy: AtomicUsize,
     checks: Gate,
-    /// Logins that are typed into the dashboard. A wrong one keeps its place for a while.
+    /// Wrong logins that wait for their answer.
     tries: Gate,
 }
 
@@ -142,15 +139,13 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
     let address = listener.local_addr().map_err(|error| error.to_string())?;
     let ends = Arc::new(AtomicBool::new(false));
     let checks = Gate::new(settings.checks, QUEUE);
-    let sessions = Sessions::new(&settings.home);
     let server = Arc::new(Server {
         keeper,
         logins,
-        sessions,
         settings,
         busy: AtomicUsize::new(0),
         checks,
-        tries: Gate::new(dashboard::TRIES, QUEUE),
+        tries: Gate::new(dashboard::TRIES, Duration::ZERO),
     });
     let clock = {
         let (server, ends) = (server.clone(), ends.clone());
@@ -274,6 +269,8 @@ impl Server {
             [first, rest @ ..] if first == dashboard::PATH && self.settings.dashboard => {
                 self.dashboard(&head, rest, &mut connection)
             }
+            // Who types only the address of the server means the pages.
+            [] if self.settings.dashboard => Ok(dashboard::from_above()),
             _ => self.route(&head, &mut connection),
         };
         let answer = match answer {
@@ -371,7 +368,7 @@ impl Server {
                 }
                 self.changed(0, self.keeper.add_app(app, key, second, &by)?)
             }
-            _ if gets || path[0] != "api" => Err(404.into()),
+            _ if gets || path.first() != Some(&"api") => Err(404.into()),
             _ => Err(405.into()),
         }
     }

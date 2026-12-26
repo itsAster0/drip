@@ -16,7 +16,7 @@ const MAX_PATH: usize = 700;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Head {
     pub method: String,
-    /// The names between the `/`, each of them [plain](is_plain).
+    /// The names between the `/`, each of them [plain](is_plain). None for `/` alone.
     pub path: Vec<String>,
     /// What follows `Authorization: `.
     pub permission: Option<String>,
@@ -65,11 +65,10 @@ fn parse(head: &[u8]) -> Option<Head> {
         return None;
     }
     // No `%`, no `?` and no `..`: nothing here needs them.
-    let path: Vec<String> = target
-        .strip_prefix('/')?
-        .split('/')
-        .map(Into::into)
-        .collect();
+    let path: Vec<String> = match target.strip_prefix('/')? {
+        "" => vec![],
+        names => names.split('/').map(Into::into).collect(),
+    };
     if target.len() > MAX_PATH || !path.iter().all(|it| is_plain(it)) {
         return None;
     }
@@ -331,8 +330,8 @@ mod tests {
     #[test]
     fn only_plain_paths_are_read() {
         assert_eq!(path("/files/ab").unwrap(), ["files", "ab"]);
+        assert_eq!(path("/").unwrap(), [""; 0]);
         for bad in [
-            "/",
             "",
             "files",
             "//",

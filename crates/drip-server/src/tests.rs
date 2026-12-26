@@ -1470,6 +1470,12 @@ fn settings_are_read_or_say_what_is_wrong() {
             "{line}"
         );
     }
+    // Without HTTPS only where nobody else gets.
+    for (listen, good) in [("127.0.0.1:80", true), ("0.0.0.0:80", false)] {
+        let text = format!("https off\nlisten {listen}\n");
+        std::fs::write(home.join("settings"), text).unwrap();
+        assert_eq!(Settings::read(&home).is_ok(), good, "{listen}");
+    }
     for bad in [
         "listen",
         "listen 80",
@@ -1479,6 +1485,7 @@ fn settings_are_read_or_say_what_is_wrong() {
         "log yes",
         "color red",
         "dashboard yes",
+        "https no",
         "session 91d",
         "store",
     ] {

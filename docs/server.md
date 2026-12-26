@@ -14,6 +14,8 @@ drip-server login /srv/drip ann        shows a login once. It goes into the file
 drip-server run /srv/drip              runs on 127.0.0.1:8087, with the dashboard at /dashboard
 ```
 
+To look at the dashboard on that machine itself, without HTTPS, write `https off` into `/srv/drip/settings`.
+
 It speaks HTTP and only to its own machine. Put something that does HTTPS in front, such as Caddy or nginx. Then write one line into `release/settings` of the app, and
 send the first release. That one also adds the app.
 
@@ -54,6 +56,7 @@ back by itself. It shows the line `drip rollback .. --to 42.7` to run.
 | `apps/<app id>/papers/<SHA-256>` | Lists with and without a signature, and what a build is made of | Never |
 | `<app id>/<channel>/<short name>/<turn>.list` | What a phone asks for: a copy of a signed list | Follows from the log |
 | `<app id>/<channel>/<short name>/<turn>.next` | One byte with a share from 0 to 100, then the signed list that goes to so many phones | The same |
+| `sessions/<SHA-256>` | A browser that is logged in to [the dashboard](#the-dashboard): whose login, its SHA-256 and the end | Never. It goes when it ended |
 | `damaged/..` | What a file held before it was mended | Never |
 
 **One file in the log is the one step that counts.** It's written only if there is none with this number, and all else follows from it. So nothing has to be kept in memory, the
@@ -139,6 +142,7 @@ server {
   # `^~`, or a module that a developer sends would go to the rule after it.
   location ^~ /api/ { proxy_pass http://127.0.0.1:8087; proxy_cache off; client_max_body_size 5m; }
   location ^~ /dashboard { proxy_pass http://127.0.0.1:8087; proxy_cache off; }
+  location = / { proxy_pass http://127.0.0.1:8087; proxy_cache off; }
   location ~ ^/files/[0-9a-f]+$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
   location ~ ^/[^/]+\.[^/]+/[^/]+/[0-9a-f]+/[0-9]+\.(list|next)$ {
     proxy_pass https://our-releases.s3.amazonaws.com$uri;
@@ -240,7 +244,7 @@ isn't always the same phones that try things first. Phones that leave `beta` kee
 
 ## The dashboard
 
-`drip-server` has pages for a browser at `/dashboard` of its own address, such as `https://releases.example.com/dashboard`. They say what `drip channel` says, from the same
+`drip-server` has pages for a browser at `/dashboard` of its own address, such as `https://releases.example.com/dashboard`, and `/` leads there. They say what `drip channel` says, from the same
 functions. `dashboard off` in [`settings`](#settings) takes them away, and then no byte of them is given out.
 
 | Page | Shows |
@@ -266,8 +270,11 @@ nothing is done and the page says who it was, because the yes was for something 
 
 It can't make a release or go back to old code, because that needs a signature. A release has the command for that, to copy.
 
-**Logging in.** One types the login that `drip-server login` made. The browser gets a cookie with another secret, and the server keeps only its SHA-256, in the folder
-`sessions`. It ends after 7 days (`session`), with the button "Log out", or when `drip-server logout` takes the login away. A new start of the program doesn't end it.
+**Logging in.** One types the login that `drip-server login` made. The browser gets a cookie with another secret, and the store keeps its SHA-256, in `sessions`. It ends after
+7 days (`session`), with the button "Log out", or when the login is taken away. A new start doesn't end it, and with two programs on one store it counts at both.
+
+A login that is taken away counts until no program has the old `logins` any more. `drip-server logout` changes the file of a program that runs, so there it's the next
+request. Where the file is made at each start, it's when the last program with the old one ends.
 
 | Decision | Reason |
 |---|---|
@@ -275,12 +282,16 @@ It can't make a release or go back to old code, because that needs a signature. 
 | HTML is only written down in the code. Everything else goes in as text | Whoever has the key of one app writes notes and versions, and must not get the login for all apps with them. The compiler refuses HTML that was put together while the program runs |
 | The command to go back is only shown for a plain version | A version such as `$(..)` would do something in the shell of whoever copies it |
 | The cookie has a secret of its own | Who finds one gets a browser for some days, and not the login |
-| It's a file for each browser, not something in memory | A new version of the server would log everybody out, and people would keep the login somewhere to have it at hand |
-| The cookie is `HttpOnly`, `SameSite=Strict` and `Secure`, and its name begins with `__Host-` | No script reads it, no other site sends it along, and no other name under the same domain can set it. On the machine itself, without HTTPS, `Secure` and that name are left out. What the browser says about its own page (`Origin`) decides that, because a proxy may change the name of the host |
+| A session is a small file in the store, not in memory or in the folder of the program | In a container nothing else is kept, and two programs may run behind one address. Otherwise each new version would log everybody out, and people would keep the login somewhere to have it at hand. Each page reads one more file for it, and without the bucket nobody can log in, but then the pages have nothing to show either |
+| The session also holds the SHA-256 of the login that began it | So it ends with that login, also when the same name gets another one, and no program has to tell the others |
+| Not a cookie that the program signs itself | "Log out" couldn't end one, and its key would have to be the same in every program |
+| The cookie is `HttpOnly`, `SameSite=Strict` and `Secure`, and its name begins with `__Host-` | No script reads it, no other site sends it along, and no other name under the same domain can set it |
+| The setting `https` says whether HTTPS is in front, and it's `on` at first | The program only sees HTTP from the host in front. A header such as `X-Forwarded-Proto` could come from anybody, and who connects says nothing. Only `https off` leaves out `Secure` and that name, to try a server on its own machine, and with it the program refuses to listen on any other address |
+| With `https on`, a login from a page without HTTPS is refused, and the page says why | The browser would drop the cookie without a word |
 | Somebody who follows a link from another site has to click "go on" | That is what `SameSite=Strict` costs |
 | Each form brings a token that follows from the cookie, and the browser says that it's a page of this server (`Sec-Fetch-Site`) | Either one is enough against a foreign page. A browser from before 2023 doesn't say it, so then only the token counts. A foreign page could log such a browser in, but only with a login that it has |
 | Pressing "Yes, do it" twice counts once | The second time finds the same change by the same person right after what they had seen. The same helps when the first answer was lost |
-| A wrong login waits a second, and only 4 are tried at once. Nobody is shut out for longer | The secret has 256 random bits, so what keeps others out is its length. If wrong ones closed the door, anybody could keep the owner out while a release goes wrong. `drip channel` and browsers that are logged in don't wait there |
+| A right login never waits. A wrong one hears so after a second, only 4 wait at once, and the others are turned away | All connections come from the host in front, so a limit by address would shut out everybody at once, and one for all would let a stranger keep the owner out while a release goes wrong. This only keeps wrong ones from taking all places. What makes a login safe is that nobody can try 256 random bits, also not over `/api/`, where there is no such wait |
 
 ## Who can do what
 
@@ -309,7 +320,7 @@ together from names that were checked, never taken from the request. Who asks is
 | A module or a paper | 4 MB, 60 seconds |
 | A slip | 64 KB |
 | A form of the dashboard | 8 KB |
-| Logins typed into the dashboard | 4 at once. A wrong one keeps its place for a second |
+| Wrong logins at the dashboard | 4 at once, a second each. A right one doesn't wait |
 | A change, or the names of parts | 256 KB |
 | An answer | 60 seconds |
 | At once | 64 requests, 4 checks of a signature. More get 503 and come again |
@@ -336,6 +347,7 @@ For the server, in the file `settings` of its folder. It's read when the program
 | `log` | `changes` | `all` is each request too, and `off` nothing |
 | `dashboard` | `on` | `off` takes away [the pages for a browser](#the-dashboard), and no byte of them is given out |
 | `session` | `7d` | How long a login in a browser lasts, up to 90d |
+| `https` | `on` | Whether something in front does HTTPS for browsers. `off` is to try [the dashboard](#the-dashboard) on the machine itself, and then `listen` has to be an address of it |
 
 For an app, with `drip channel`:
 
