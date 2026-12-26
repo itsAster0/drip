@@ -39,12 +39,19 @@ each begins with a design.
 | 3 | [Build targets](#targets) | [arm64, arm32 and x86 are there](spec.md#targets). The name of iOS is kept free |
 | 4 | Short forms: `?.`, short names for inputs, taking a record apart | [They're there](spec.md#nothing-and-errors), and become what the longer form makes |
 | 5 | Looking into the network, screens and themes, in the developer's tools | [It's there](look.md) |
-| 6 | [Shaders](#shaders) | **The last one**, after all the others. The device check and the `else` that are written down there. An app without one pays nothing |
+| 6 | [Shaders](#shaders) | After 7, 10 and 12. The device check and the `else` that are written down there. An app without one pays nothing |
 | 7 | [A release manager](#a-release-manager) | Weights and notes from 1, because it shows them. [Its server](server.md) takes releases, has channels and shares, and [a dashboard](server.md#the-dashboard) |
 | 8 | `undo` for single changes: `+=` and `-=` note what they added, not only the old value | [It's there](live.md#what-a-note-holds). Two quick likes from 10, of which one fails, make 11 in any order of the answers |
 | 9 | Records that are values | [They're there](spec.md#records-that-are-values). A list doesn't hold them directly, because [reading would get slower](speed.md#lists-that-hold-values-directly) |
 | 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | What always has to be true in an app, as a test says it. Settings: how many runs, what may go wrong, the number that brings a run back |
 | 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | [They're there](checks.md), without "what moved since the last time" |
+| 12 | The memory limit as a setting, and a soft one before it | What an app can let go of by itself at the soft limit, before it warns. The hard one stays, or Android ends the whole app |
+| 13 | More for the `canvas`, together with 6 | Labels that follow the drawing, still grow with the user's letters and are found by a screen reader. Then gradients and dashes. Tried on a chart with an axis, a gauge and a timeline |
+| 14 | `bytes`, for pictures, files and protocols | A type that never changes, as `text` does. Reading and cutting it, working on single bits, hex and base64. Hashes and unpacking are effects of a plugin on Android's own code, and **nobody writes cryptography in Drip** |
+| 15 | One place for the plugins that come with Drip | How an app names one without copying it, and how it takes a copy to change it. Three samples have the same `http_android` today |
+| 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
+
+The owner added 12 to 16 on 26 December 2026. The order from here on: 7 with 12, the first app on the server, 6 with 13, 15, 14, 16.
 
 ### Compiled modules
 
@@ -86,6 +93,7 @@ them stays as it is, and nothing before them waits for them or gets another shap
 - **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
 - **[Changing a list in place](#changing-a-list-in-place)** when it's in a state or a record.
 - **[A memory limit for each scope](#a-memory-limit-for-each-scope)**, and memory of its own for each. Tried and left out on 25 December 2026.
+- **[More proofs](#more-proofs).** The owner put them here on 26 December 2026.
 
 ### Changing a list in place
 
@@ -139,6 +147,20 @@ The times are from a cloud machine.
 longest piece of cleanup took 0.8 ms with 100,000 records in the account.
 
 **It then has to** cost an app nothing that can be measured in a tap, a sort and a call. So count at cleanup, which visits everything anyway, and not at each new value.
+
+### More proofs
+
+What [the model](../model/README.md#not-proved) could say next, the one with the largest return first. A proof is about the model and not about the Rust code, so random tests of the
+same sentence come before each:
+
+| | What it would say | Why |
+|---|---|---|
+| 1 | What is `private` changes nothing that gets out: no log, replay, plain file or key of a kept answer | A leak can't be taken back after a release. Time and sizes aren't in it |
+| 2 | After any order of offers, starts and crashes, a phone runs a release that worked, or the one inside the app. It never takes back one that was undone | A mistake here can't be repaired over the air |
+| 3 | Two programs that write the log of the server at once lose nothing | "Only if there is none" is all that a bucket promises |
+| 4 | A view that was kept is what working it out again gives, also with `-0.0` | A wrong picture without an error |
+| 5 | A saved value is the same after reading it, and a file that was cut anywhere gives the old values or the new ones | What a user wrote |
+| 6 | A change that [has to arrive](arrive.md) is sent, refused or not known, and never sent twice by itself | Payments |
 
 ### Ideas to pick from
 
