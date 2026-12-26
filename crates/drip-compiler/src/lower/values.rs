@@ -368,7 +368,11 @@ impl<'t> Lower<'t> {
                     | ExprKind::Color(_)
             ),
         } {
-            return self.expr_as(literal, ty);
+            // The literal's span belongs to its declaration, even in a generated caller.
+            let caller = std::mem::replace(&mut self.f.place.file, decl.file);
+            let slots = self.expr_as(literal, ty);
+            self.f.place.file = caller;
+            return slots;
         }
         self.lets.insert(id);
         if let Some(plain) = self.app.lets.get(&id).and_then(|it| it.plain.as_ref()) {

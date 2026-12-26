@@ -1577,6 +1577,22 @@ fn a_bug_on_a_phone_leads_to_its_line() {
     assert!(!holds(&project.0.join("release/app"), "lines"));
 }
 
+#[test]
+fn a_generated_json_reader_keeps_the_lines_of_the_release_readable() {
+    let project = Project::new("json-lines");
+    project.write(
+        "plugins/json.drip",
+        include_str!("../../../plugins/json.drip"),
+    );
+    project.write(
+        "app.drip",
+        "use json\nsaved at = 3\nfn main() {\n  let stops: [int] = json.decode(\"[1, 2]\") else { return }\n  at = stops[at]\n}\n",
+    );
+    project.release();
+    let (ok, said) = project.drip(&["bug", "1.0", "Range 0:0"]);
+    assert!(ok && said.contains("app.drip:"), "{said}");
+}
+
 /// Whether a file with this ending is somewhere below the folder.
 fn holds(folder: &Path, ending: &str) -> bool {
     std::fs::read_dir(folder).unwrap().any(|entry| {
