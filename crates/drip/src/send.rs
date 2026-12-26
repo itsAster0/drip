@@ -4,9 +4,10 @@
 use crate::native::files_in;
 use crate::others;
 use crate::release::{Kept, Result, at, one, read, write};
-use crate::server::{Server, shown_shares};
+use crate::server::Server;
 use drip_engine::release::{Key, List, Name, sha256};
 use drip_release::{Keys, Listed, Slip, Went, called, went_by_air, when};
+use drip_server::words::shown_shares;
 use drip_server::{Book, Part, State};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

@@ -5,9 +5,7 @@ use crate::release::{Result, one};
 use drip_engine::release::{Key, Name, Verify, sha256};
 use drip_release::{Keys, permission, signed_by, verify};
 use drip_server::curl::{Aside, basics, curl, is_address};
-use drip_server::{
-    Book, Change, Part, hex, new_app, read_parts, shown_ask, shown_parts, shown_span, span,
-};
+use drip_server::{Book, Change, Part, hex, new_app, read_parts, shown_ask, shown_parts, span};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -332,17 +330,4 @@ fn late(said: &[u8]) -> String {
         "" => String::new(),
         why => format!("The server has it, and phones get it as soon as it can: {why}\n"),
     }
-}
-
-/// ``10% of the phones of `main`, 50% after 6h, 100% after 1d``
-pub fn shown_shares(shares: &drip_server::Shares, channels: &[String]) -> String {
-    let channels: Vec<String> = channels.iter().map(|it| format!("`{it}`")).collect();
-    let channels = channels.join(" and ");
-    let now = match shares.now {
-        100 => format!("all phones of {channels}"),
-        share => format!("{share}% of the phones of {channels}"),
-    };
-    let then = shares.then.iter();
-    let then = then.map(|it| format!(", {}% after {}", it.share, shown_span(it.wait)));
-    now + &then.collect::<String>()
 }

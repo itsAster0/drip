@@ -447,7 +447,7 @@ fn channels_from_the_command_line() {
                  New releases go to all phones of `beta`\n4 releases, ";
     assert!(text.starts_with(shown), "{text}");
     assert!(
-        text.contains("\n  DATE, owner: `main` was stopped\n  DATE, owner: what is on its way goes to all phones of `main`\n  DATE, owner: release 4 goes to 10% of the phones of `main`, 50% after 6h\n"),
+        text.contains("\n  DATE: owner stopped release 4, version 1.3 in `main`\n  DATE: owner let release 4, version 1.3 go to all phones of `main`\n  DATE: owner gave release 4, version 1.3 to 10% of the phones of `main`, 50% after 6h\n"),
         "{text}"
     );
 

@@ -3,6 +3,7 @@
 
 mod bucket;
 pub mod curl;
+mod dashboard;
 mod http;
 mod keeper;
 mod settings;
@@ -15,6 +16,7 @@ extern crate self as drip_server;
 mod s3;
 #[cfg(test)]
 mod tests;
+pub mod words;
 
 use std::collections::BTreeSet;
 use std::io::{self, Write};
@@ -84,6 +86,8 @@ struct Server {
     /// How many requests are here.
     busy: AtomicUsize,
     checks: Gate,
+    /// Wrong logins that wait for their answer.
+    tries: Gate,
 }
 
 /// Lets only so many in at once: anybody can send a wrong signature, and each check takes a process of `openssl`.
@@ -141,6 +145,7 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
         settings,
         busy: AtomicUsize::new(0),
         checks,
+        tries: Gate::new(dashboard::TRIES, Duration::ZERO),
     });
     let clock = {
         let (server, ends) = (server.clone(), ends.clone());
@@ -260,7 +265,14 @@ impl Server {
                 return;
             }
         };
-        let answer = self.route(&head, &mut connection);
+        let answer = match &head.path[..] {
+            [first, rest @ ..] if first == dashboard::PATH && self.settings.dashboard => {
+                self.dashboard(&head, rest, &mut connection)
+            }
+            // Who types only the address of the server means the pages.
+            [] if self.settings.dashboard => Ok(dashboard::from_above()),
+            _ => self.route(&head, &mut connection),
+        };
         let answer = match answer {
             Ok(answer) => answer,
             Err(Stop(0, _)) => return,
@@ -356,7 +368,7 @@ impl Server {
                 }
                 self.changed(0, self.keeper.add_app(app, key, second, &by)?)
             }
-            _ if gets || path[0] != "api" => Err(404.into()),
+            _ if gets || path.first() != Some(&"api") => Err(404.into()),
             _ => Err(405.into()),
         }
     }
@@ -376,6 +388,7 @@ impl Server {
             body,
             forever: true,
             from: head.from,
+            headers: None,
         })
     }
 

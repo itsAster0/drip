@@ -3,10 +3,10 @@
 
 use crate::release::{Kept, Result, folder_of, one, say};
 use crate::rollback::ask;
-use crate::send::described;
-use crate::server::{Server, shown_shares};
+use crate::server::Server;
 use drip_release::{History, when};
-use drip_server::{Book, Change, Channel, Shares, State, shown_span};
+use drip_server::words::{has, new_ones, room, stopped, told, will};
+use drip_server::{Book, Change, Shares, State};
 use std::path::Path;
 
 /// The last changes that are shown.
@@ -145,136 +145,26 @@ pub fn find(name: &str, history: &History, state: Option<&State>) -> Result<u64>
     history.find(name).map_err(one)
 }
 
-fn named(state: &State, number: u64) -> String {
-    let slip = state.slips.get(&number);
-    slip.map_or_else(
-        || "nothing".into(),
-        |it| format!("release {number}, version {}", it.1.version),
-    )
-}
-
-/// `has release 8, version 42.6, for all phones, and release 9, version 42.7, for 10% of them. 50% after 6h`
-fn has(state: &State, channel: &Channel) -> String {
-    let mut out = match channel.at() {
-        0 => "has nothing for all phones".to_string(),
-        at => format!("has {} for all phones", named(state, at)),
-    };
-    if let Some(going) = &channel.going {
-        out += &format!(
-            ", and {} for {}% of them",
-            named(state, going.release),
-            going.share
-        );
-        let mut since = going.since;
-        for step in &going.then {
-            since += step.wait;
-            out += &format!(
-                "\n    {}% {} later, on {}",
-                step.share,
-                shown_span(step.wait),
-                when(since)
-            );
-        }
-    }
-    out
-}
-
-/// What a change does, before it's done.
-fn will(state: &State, then: &State, name: &str, change: &Change) -> String {
-    let (was, is) = (state.channels.get(name), &then.channels[name]);
-    let mut out = String::new();
-    if let Some(was) = was {
-        out += &format!("Now `{name}` {}\n", has(state, was));
-    }
-    match change {
-        Change::New { shares, .. } => {
-            let before = shown_shares(&state.new_shares, std::slice::from_ref(&state.new_to));
-            let after = shown_shares(shares, &[name.to_string()]);
-            return format!(
-                "New releases go to {before} now\nAfter this they go to {after}. Going back always goes to all phones\n",
-            );
-        }
-        Change::Channel(_) => {
-            return format!(
-                "`{name}` is a new channel, and begins with what `main` has. It {}\nIt can't be taken away again, because an app build may ask for it\n",
-                has(then, is)
-            );
-        }
-        _ => {}
-    }
-    out += &format!("After this `{name}` {}\n", has(then, is));
-    let stopped = is.stopped.last().copied().unwrap_or(0);
-    if matches!(change, Change::Stop(_)) {
-        out += &format!(
-            "  Phones that have release {stopped} already keep it, because they never take an older one. `drip rollback .. --send` repairs those\n"
-        );
-    }
-    if let Change::Give { release, .. } = change
-        && was.is_some_and(|it| it.stopped.contains(release))
-    {
-        out += &format!("  Release {release} was stopped here before\n");
-    }
-    out
-}
-
 /// Everything about an app.
 fn shown(book: &Book) -> String {
     let state = &book.state;
     let mut out = String::new();
     for (name, channel) in &state.channels {
         out += &format!("{name} {}\n", has(state, channel));
-        let stopped = channel.stopped.iter().filter(|it| **it > channel.at());
-        let stopped: Vec<String> = stopped.map(u64::to_string).collect();
+        let stopped: Vec<String> = stopped(channel).iter().map(u64::to_string).collect();
         if !stopped.is_empty() {
             out += &format!("    stopped: release {}\n", stopped.join(", "));
         }
     }
-    out += &format!(
-        "New releases go to {}\n",
-        shown_shares(&state.new_shares, std::slice::from_ref(&state.new_to))
-    );
     let releases = state.slips.len();
     let end = if releases == 1 { "" } else { "s" };
     out += &format!(
-        "{releases} release{end}, {} kB of modules\nThe last changes:\n",
-        state.room.div_ceil(1000)
+        "{}\n{releases} release{end}, {} of modules\nThe last changes:\n",
+        new_ones(state),
+        room(state.room)
     );
-    for entry in book.entries().rev().take(SHOWN) {
-        let what = match &entry.change {
-            Change::App { .. } => "the app is new here".to_string(),
-            Change::Release(it) => {
-                let mut slips = state.slips.values();
-                let name = drip_engine::release::sha256(&it.signed);
-                let slip = slips.find(|slip| slip.0 == name);
-                slip.map_or(String::new(), |slip| described(&slip.1))
-            }
-            Change::Channel(name) => format!("`{name}` is new"),
-            Change::Give {
-                channel,
-                release,
-                shares,
-            } => {
-                format!(
-                    "release {release} goes to {}",
-                    shown_shares(shares, std::slice::from_ref(channel))
-                )
-            }
-            Change::Share { channel, shares } => {
-                format!(
-                    "what is on its way goes to {}",
-                    shown_shares(shares, std::slice::from_ref(channel))
-                )
-            }
-            Change::Stop(name) => format!("`{name}` was stopped"),
-            Change::Step(name) => format!("the next step of `{name}`"),
-            Change::New { channel, shares } => {
-                format!(
-                    "new releases go to {}",
-                    shown_shares(shares, std::slice::from_ref(channel))
-                )
-            }
-        };
-        out += &format!("  {}, {}: {what}\n", when(entry.at), entry.by);
+    for it in told(book).iter().rev().take(SHOWN) {
+        out += &format!("  {}: {} {}\n", when(it.at), it.by, it.what);
     }
     out
 }

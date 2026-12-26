@@ -8,7 +8,7 @@ use drip_server::{Book, Logins, OPEN, Settings, Store, is_app, new, open, start}
 const USAGE: &str = "\
 drip-server new <folder>             Makes the folder of a server, with a file for its settings
 drip-server login <folder> <name>    Makes a login and shows it once. Whoever has it can change channels, shares and stops
-drip-server logout <folder> <name>   Takes a login away. It counts from the next request on
+drip-server logout <folder> <name>   Takes a login away, also in every browser. It counts from the next request on
 drip-server check <folder>           Reads everything, says what is damaged and how much room it takes, and changes nothing
 drip-server run <folder>             Runs until it's stopped. It speaks HTTP, so something that does HTTPS belongs in front";
 
@@ -48,7 +48,7 @@ fn login(home: &Path, name: &str) -> Result<(), String> {
     // On its own line, so that it can go straight into a file.
     println!("{login}");
     eprintln!(
-        "Nobody can see it again. It belongs in `.keys/login` of each app, or in `DRIP_LOGIN`"
+        "Nobody can see it again. It belongs in `.keys/login` of each app, or in `DRIP_LOGIN`. It also opens the dashboard in a browser"
     );
     Ok(())
 }
@@ -62,8 +62,15 @@ fn run(home: &Path) -> Result<(), String> {
             settings.listen.port()
         );
     }
+    let dashboard = settings.dashboard;
     let running = start(open(&settings)?, Logins::new(home), settings)?;
-    println!("Runs on http://{}", running.address);
+    let address = running.address;
+    let pages = match dashboard {
+        true => format!("\nThe dashboard is at http://{address}/dashboard"),
+        false => String::new(),
+    };
+    // At once, because whoever reads the first line may go away after it.
+    println!("Runs on http://{address}{pages}");
     running.wait();
     Ok(())
 }
