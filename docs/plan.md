@@ -149,8 +149,9 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [x] Effects, `else`, `else undo`, `together`, `single fn`
 - [x] [`source`](sources.md) with merging, `fresh for`, `keep for` and trying again after a failure
 - [x] `scope`
-- [ ] Memory of its own for each scope, so that closing an account frees all of it at once. It needs a rule for a record that is
-      kept outside its scope. Only if cleanup in pieces isn't enough
+- [x] Closing a scope starts cleanup at once. The most memory at a time over 20 changes of the account went from 30.5 MB to 3.1 MB
+- [ ] Memory of its own, or a limit, for each scope: built, measured and left out, because it made every tap slower for a rare fault.
+      [The numbers, and what would bring it back](later.md#a-memory-limit-for-each-scope)
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
 - [x] `saved` itself
 - [x] Which fetched answers go first when the limit is near

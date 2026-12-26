@@ -85,6 +85,7 @@ them stays as it is, and nothing before them waits for them or gets another shap
 - **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
 - **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
 - **[Changing a list in place](#changing-a-list-in-place)** when it's in a state or a record.
+- **[A memory limit for each scope](#a-memory-limit-for-each-scope)**, and memory of its own for each. Tried and left out on 25 December 2026.
 
 ### Changing a list in place
 
@@ -114,6 +115,30 @@ needs the bit, and a proof that nobody sees the change: no register, note, view,
 joined step. Until that is proved, the step stays switched off.
 
 **Taken up again when** an app really changes thousands of items in one event, and a `var` doesn't help it.
+
+### A memory limit for each scope
+
+Then one account that takes too much would meet its own limit, and the rest of the app would always have room. Three ways, the first of which is there:
+
+| | What it does | Result |
+|---|---|---|
+| **Cleanup when a scope closes** | What an account had is freed in small pieces, right after it's closed | [It's there](design.md#memory). The most memory at a time over 20 changes of the account went from 30.5 MB to 3.1 MB |
+| A count and a limit for each scope | One heap as today. The app keeps a reserve that no account can take | Built and tested, **left out**. A tap took 9% longer, sorting 10%, and a call into another scope 53%, with about 1,500 more lines in the part where a mistake is worst |
+| Memory of its own for each scope | Closing an account frees all of it at once | Only designed. What two scopes share has to be copied, or may be gone when it's read. It would touch nearly all `unsafe` code, and could keep an app from saving |
+
+The times are from a cloud machine.
+
+**What there is instead:**
+
+- The app has one limit, 128 MB for all that lasts. The event that goes over it ends with a bug that names its line, and the app goes on.
+- **What stays open:** while one account fills nearly all of it, events elsewhere in the app can fail too, until that account is closed or lets go of something.
+- `drip profile` shows how much memory each step of a test makes, so one finds it before the users do.
+- An app keeps less by fetching pages of a long list, and by closing the scope of an account that isn't used.
+
+**Taken up again when** one of these is seen in a real app: it reaches the limit because of one scope while others need room, or closing a large scope makes a frame late. The
+longest piece of cleanup took 0.8 ms with 100,000 records in the account.
+
+**It then has to** cost an app nothing that can be measured in a tap, a sort and a call. So count at cleanup, which visits everything anyway, and not at each new value.
 
 ### Ideas to pick from
 

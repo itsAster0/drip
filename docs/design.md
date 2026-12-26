@@ -138,7 +138,8 @@ What lasts longer than an event:
 - **Pieces get larger when a script makes things faster than they clean up.** When there is no memory for something, cleanup
   ends in one go and the instruction runs again. Only then it's a bug.
 - **No counting of references.** Counting would add work to nearly every instruction, and records can point to each other.
-- Each screen, scope and app has a limit. Reaching it is a bug at that line, not a crash of the app.
+- The app has a limit, 128 MB for all that lasts. Reaching it is a bug at that line, not a crash of the app. A screen or a scope has
+  [none of its own](later.md#a-memory-limit-for-each-scope).
 
 How long cleanup stops the script, median and longest in µs, on a cloud machine. A phone takes several times as long. Records
 have 8 fields, three of them texts, and are in a list in a mixed order. A piece is 40,000 units of work here, and a unit is
