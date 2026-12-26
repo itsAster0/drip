@@ -1355,7 +1355,7 @@ and has the same limits. Steps that often come together are joined into one inst
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-38 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+40 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
@@ -1364,7 +1364,7 @@ they are ordinary names, so `let key = 1` is fine. Any word can name an input, a
 | Types | `type` `value` `enum` `key` `rule` `private` `new` |
 | State and events | `state` `saved` `source` `fresh` `keep` `was` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `from` `behavior` |
-| The phone | `effect` `answer` `with` `needs` `has` `targets` |
+| The phone | `effect` `answer` `with` `needs` `has` `targets` `settings` `env` |
 | Plugins | `word` `made` `by` `checked` `ignore` |
 | Tests | `test` |
 

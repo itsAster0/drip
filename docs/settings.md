@@ -134,7 +134,7 @@ Reject wrong types and `private env`. Warn on SECRET, TOKEN, PASSWORD or PRIVATE
 Keep secrets on a server. Never print values in diagnostics, logs, JSON or crash reports.
 `drip env` shows names, types, origins and missing names. `--example` writes names to `.env.example`.
 Tests read only `test env API_URL = "in.example"` and declared defaults. Name any missing test input.
-`needs Http(API_URL)` checks the built host exactly like a literal. A release cannot add a host.
+`needs Http(API_URL)` checks the built host exactly like a literal and feeds the release's host list (`release.md` allows new hosts over the air and reports them).
 Release asks on optional omissions, stops on a newly missing name and lists changed names using the previous
 release's salt to compare hashes. Keep fresh salt and hashes outside the reproducible build. Teach the editor and formatter.
 

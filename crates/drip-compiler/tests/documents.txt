@@ -489,3 +489,9 @@ needs Http("school.example.com")
 type Outing { place: text, day: text }
 saved outing = Outing { place: "", day: "" }
 HERE
+=== settings.md: use http
+>>> app
+HERE
+=== settings.md: pub settings {
+>>> wire plugin
+HERE
