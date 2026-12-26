@@ -962,6 +962,24 @@ fn switches_from_the_command_line() {
     }
     ann.good("switch app.drip rows -1 --yes");
     ann.good("switch app.drip order .Nearest --yes");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let at = drip_release::when(now + 3600);
+    let (ok, json) = ann.drip(&[
+        "switch", "app.drip", "new_list", "off", "--at", &at, "--yes", "--json",
+    ]);
+    assert!(
+        ok && json.contains(r#""waiting":{"kind":"bool","value":false"#),
+        "{json}"
+    );
+    let refused = ann.bad("switch app.drip new_list --cancel --json");
+    assert!(refused.contains("--yes") && refused.contains(r#""good":false"#));
+    let cancelled = ann.good("switch app.drip new_list --cancel --yes --json");
+    assert!(cancelled.contains(r#""waiting":null"#));
+    let wrong = ann.bad("switch app.drip new_lsit --stop --yes --json");
+    assert!(wrong.contains(r#""good":false"#) && wrong.contains("new_list"));
     ann.good("switch app.drip new_list --stop --yes");
 }
 

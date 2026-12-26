@@ -1254,6 +1254,15 @@ fn switches_confirm_escape_and_clear_old_names() {
     ask.has("Yes, do it");
     ask.lacks("<script>");
     ask.has("  &lt;script&gt;hello&lt;/script&gt;  ");
+    let mut quoted = fields;
+    quoted[2] = ("value", "keep `this` verbatim");
+    owner.asks(&start, &quoted).has("keep `this` verbatim");
+    quoted[2] = ("value", "bad");
+    quoted[1] = ("switch", "<script>bad</script>");
+    let bad = owner.asks(&start, &quoted);
+    assert_eq!(bad.status, 422);
+    bad.lacks("<script>");
+    assert_eq!(owner.post("/ask", &fields).status, 403);
     assert!(real.state().switches.values.is_empty());
     assert_eq!(owner.yes(&ask).status, 200);
     let active = page();
@@ -1264,6 +1273,13 @@ fn switches_confirm_escape_and_clear_old_names() {
         &["about 50 of 100"],
     );
     assert_eq!(owner.asks(&active, &fields).status, 409);
+    owner.does(
+        &[("what", "switch-all"), ("switch", "heading")],
+        &["all 100 phones"],
+    );
+    let state = real.state();
+    let plan = &state.switches.live("heading").unwrap().plan;
+    assert!(plan.rule.is_empty() && plan.hours.is_none() && plan.shares == Shares::all());
     let at = drip_release::when(clock() + 3600);
     owner.does(
         &[

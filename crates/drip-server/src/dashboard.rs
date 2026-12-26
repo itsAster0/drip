@@ -521,18 +521,25 @@ impl Server {
         done.map_err(|why| Stop(422, why))?;
         let text = whole("Do it?", Some(here), |out| {
             put!(out; "<h1>" (app) ": do it?</h1>\n<div class=\"card\">\n");
-            // What belongs to the line before begins with a space.
-            let mut open = false;
-            for line in will(state, &then, &name, &change).lines() {
-                match (line.starts_with(' '), open) {
-                    (true, _) => out.html("\n"),
-                    (false, true) => out.html("</p>\n<p class=\"lines\">"),
-                    (false, false) => out.html("<p class=\"lines\">"),
+            let preview = will(state, &then, &name, &change);
+            if matches!(change, Change::Switch(..)) {
+                // Backticks and repeated spaces can be part of the value itself.
+                put!(out; "<pre>" (preview) "</pre>\n");
+            } else {
+                // What belongs to the line before begins with a space.
+                let mut open = false;
+                for line in preview.lines() {
+                    match (line.starts_with(' '), open) {
+                        (true, _) => out.html("\n"),
+                        (false, true) => out.html("</p>\n<p class=\"lines\">"),
+                        (false, false) => out.html("<p class=\"lines\">"),
+                    }
+                    open = true;
+                    out.said(line);
                 }
-                open = true;
-                out.said(line);
+                out.html("</p>\n");
             }
-            out.html("</p>\n<p><strong>");
+            out.html("<p><strong>");
             out.said(&phones(state, &then, &name, &change));
             out.html("</strong></p>\n");
             if let Change::Switch(_, crate::switches::Action::Set(_, p)) = &change {

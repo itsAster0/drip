@@ -81,7 +81,10 @@ fn card(out: &mut Page, asks: &Asks, s: &Switches, name: &str) {
     }
     put!(out;"<p class=\"lines soft\">" (s.details(name)) "</p>\n");
     match s.latest(name) {
-        Err(why) => put!(out;"<p class=\"bad\">" (why) ". You can still clear an old value.</p>"),
+        Err(_) if live.is_some() => {
+            out.html("<p class=\"bad\">You can still clear the old value.</p>")
+        }
+        Err(_) => {}
         Ok(export) => {
             let current = live.filter(|v| fits(&export.value, &v.value));
             asks.form(out, "switch-set", |out| {
