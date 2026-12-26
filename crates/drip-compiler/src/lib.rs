@@ -66,6 +66,15 @@ pub const EVENT: &str = "event";
 /// One that nobody waits for has no time and is told.
 pub const ANSWERED: &str = "answered ";
 
+/// Before the name of an effect that a test gave no `answer(..)` for, only in `drip sim`.
+pub const SIM_MISSING: &str = "sim.missing ";
+
+/// Told by a plugin's `pub fn ...(s: Sim)` hook for `s.errors(effect, [..])`, only in `drip sim`.
+pub const SIM_ERROR: &str = "sim.error ";
+
+/// Told by a plugin's `pub fn ...(s: Sim)` hook for `s.event(event, value)`, only in `drip sim`.
+pub const SIM_EVENT: &str = "sim.event ";
+
 /// Before the name of what a test answered, in an app that is looked into. It's told, with the number that the question got as its
 /// answer, and then what [`Built::came`] shows.
 pub const CAME: &str = "came ";

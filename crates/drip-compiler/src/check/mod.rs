@@ -131,6 +131,7 @@ pub(crate) enum Node<'a> {
     Theme(&'a tree::Theme),
     On(&'a tree::On),
     Test(&'a tree::Test),
+    Always(&'a tree::Test),
     Word(&'a tree::Word),
     Needs(&'a tree::Expr),
     Answer(&'a tree::Path, Option<&'a tree::Path>, &'a [tree::Fn]),
@@ -173,6 +174,7 @@ pub(crate) struct Known {
     pub shape: Id,
     pub use_: Id,
     pub use_warning: Id,
+    pub sim: Id,
     pub fill_language: Id,
 }
 
@@ -195,6 +197,7 @@ pub(crate) struct Ctx {
     pub drawing: bool,
     pub scope: Option<Id>,
     pub test: bool,
+    pub always: bool,
     /// Inside a block that runs later, when something happens.
     pub event: bool,
     pub on_change: bool,
@@ -705,6 +708,7 @@ impl<'a> Checker<'a> {
             plain: self.plain,
             asks_user: Default::default(),
             looked_into: false,
+            sim: false,
             languages: vec![],
             made: HashMap::new(),
             exact: HashSet::new(),

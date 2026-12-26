@@ -22,6 +22,7 @@ mod run;
 mod seen;
 mod send;
 mod server;
+mod sim;
 mod sync;
 mod targets;
 mod texts;
@@ -41,6 +42,9 @@ drip check <files> --ui [--json]           Draws each screen that the tests open
 drip fix <files>                           Makes the changes that have only one right answer
 drip run <file>                            Calls the `main` of a file and prints what it gives
 drip test <files>                          Runs the tests of files
+drip sim <file> [test] [--seed <n>] [--runs <n>] [--time <dur>] [--replay <dir>] [--json]
+                                           Runs an app's tests in many other orders to find timing, order and restart bugs.
+                                           `sim.txt` next to the app holds optional settings
 drip show <file> [test]                    Shows the screen of an app as text: what its `main` opens, or what a test has open at its end.
                                            A part of the test's name is enough
 drip look network|screen|theme <file> [test] [--from <recording> [--step <n>]] [--set <name>=<value>] [--long <n>] [--json]
@@ -91,6 +95,7 @@ fn main() -> ExitCode {
         "rollback" => Some(rollback::command(rest)),
         "channel" => Some(channel::command(rest)),
         "look" => Some(look::command(rest)),
+        "sim" => Some(sim::command(rest)),
         _ => None,
     };
     if let Some(done) = own {

@@ -9,7 +9,7 @@ impl<'t> Lower<'t> {
     /// Something that was asked for by its declaration, and what its start is called.
     pub(super) fn root(&mut self, id: Id) -> (FuncId, String) {
         let func = match &self.app.decls[id].kind {
-            DeclKind::Test(_) => self.function(Key::Test(id, 0)),
+            DeclKind::Test(_) | DeclKind::Always(_) => self.function(Key::Test(id, 0)),
             DeclKind::On(On { event, .. }) => match event {
                 Event::Effect(effect, at) => {
                     let effect_name = self.effect_name(*effect, *at);
@@ -54,17 +54,22 @@ impl<'t> Lower<'t> {
     pub(super) fn run_start(&mut self, id: Id) -> Option<(FuncId, String)> {
         let decl = &self.app.decls[id];
         let name = match &decl.kind {
-            DeclKind::Test(_) => {
+            DeclKind::Test(_) | DeclKind::Always(_) => {
+                let is_always = matches!(decl.kind, DeclKind::Always(_));
                 let same = |it: &&Decl| {
                     it.file == decl.file
                         && it.name == decl.name
-                        && matches!(it.kind, DeclKind::Test(_))
+                        && matches!(it.kind, DeclKind::Always(_)) == is_always
+                        && matches!(it.kind, DeclKind::Test(_) | DeclKind::Always(_))
                 };
                 let before = self.app.decls[..id].iter().filter(same).count();
                 let file = &self.app.files[decl.file].name;
-                format!("run {file} {:?} {before}", decl.name)
+                let prefix = if is_always { "always" } else { "run" };
+                format!("{prefix} {file} {:?} {before}", decl.name)
             }
-            DeclKind::Fn(function) if function.inputs.is_empty() => {
+            DeclKind::Fn(function)
+                if function.inputs.is_empty() || (self.app.sim && function.inputs.len() == 1) =>
+            {
                 format!("run {}", self.types.path(id))
             }
             DeclKind::Let(_) => format!("run {}", self.types.path(id)),
@@ -91,6 +96,19 @@ impl<'t> Lower<'t> {
             name
         };
         (1..=all).map(start).collect()
+    }
+
+    /// Only for `drip sim`: registers the test's leading `answer(..)` handlers on a restarted VM.
+    pub(super) fn sim_setup_start(&mut self, id: Id) -> Option<String> {
+        let DeclKind::Test(_) = &self.app.decls[id].kind else {
+            return None;
+        };
+        let run = self.function(Key::Run(id, 0));
+        let name = format!("{} sim_setup", self.tables.starts[self.start_at[&run]].name);
+        let func = self.function(Key::SimSetup(id));
+        self.others.push(func);
+        self.start_of(func, name.clone());
+        Some(name)
     }
 
     /// Every `on change`, `on every` and word of the app, which nothing in it starts. In a test also each `on` for an effect.
@@ -152,15 +170,18 @@ impl<'t> Lower<'t> {
         let given = match &self.app.decls[decl].kind {
             DeclKind::Fn(function) => {
                 let result = self.ty(&function.result);
-                let scope = self.scope_of(decl, None).into_iter().collect();
+                let mut from: Vec<Slot> = self.scope_of(decl, None).into_iter().collect();
+                if self.app.sim && function.inputs.len() == 1 {
+                    from.push(self.int(0));
+                }
                 let slots = if self.is_single(decl) {
-                    self.single(decl, &[].into(), scope, &result)
+                    self.single(decl, &[].into(), from, &result)
                 } else if self.is_worker(decl) {
                     let stored = self.types.stored(&function.result);
-                    self.worker_call(decl, &[].into(), scope, &stored, &function.result)
+                    self.worker_call(decl, &[].into(), from, &stored, &function.result)
                 } else {
                     let func = self.function(Key::Decl(decl, [].into()));
-                    self.call_function(func, scope, &result)
+                    self.call_function(func, from, &result)
                 };
                 self.packed(slots, &result)
             }
@@ -1401,7 +1422,7 @@ impl<'t> Lower<'t> {
     pub(super) fn find_answered(&mut self, roots: &[Id]) {
         let mut found = HashSet::new();
         for &id in roots {
-            let DeclKind::Test(body) = &self.app.decls[id].kind else {
+            let (DeclKind::Test(body) | DeclKind::Always(body)) = &self.app.decls[id].kind else {
                 continue;
             };
             each_expr(Part::Block(&body.block), &mut |value| {
@@ -1551,6 +1572,36 @@ impl<'t> Lower<'t> {
         self.ask(name, given, &Type::Nil);
     }
 
+    pub(super) fn sim_errors(&mut self, id: Id, at: usize, call: &'t Call) {
+        if !self.app.sim {
+            return;
+        }
+        let given: Vec<Slot> = call
+            .inputs
+            .iter()
+            .flatten()
+            .flat_map(|value| self.expr(value))
+            .collect();
+        let name =
+            drip_code::needs::TELL.to_string() + crate::SIM_ERROR + &self.effect_name(id, at);
+        self.tell(name, given, vec![]);
+    }
+
+    pub(super) fn sim_event(&mut self, id: Id, at: usize, call: &'t Call) {
+        if !self.app.sim {
+            return;
+        }
+        let given: Vec<Slot> = call
+            .inputs
+            .iter()
+            .flatten()
+            .flat_map(|value| self.expr(value))
+            .collect();
+        let name =
+            drip_code::needs::TELL.to_string() + crate::SIM_EVENT + &self.effect_name(id, at);
+        self.tell(name, given, vec![]);
+    }
+
     pub(super) fn start_own(&mut self, id: FuncId) {
         let code = Code {
             file: self.language,
@@ -1577,8 +1628,10 @@ impl<'t> Lower<'t> {
         };
         self.gives(result);
         let inputs: Vec<Slot> = types.iter().flat_map(|ty| self.input(ty)).collect();
-        let one = self.int(1);
-        self.add_to(&Hidden::Count(asked.clone()), one);
+        if !self.app.sim {
+            let one = self.int(1);
+            self.add_to(&Hidden::Count(asked.clone()), one);
+        }
 
         let (name, shown) = self.told_of(asked, &inputs);
         let told = matches!(asked, Asked::Effect(id, at) if self.is_told(*id, *at));
@@ -1598,8 +1651,26 @@ impl<'t> Lower<'t> {
             // An answer is always a pause here too, so that a test finds what goes wrong when something else runs meanwhile.
             number = self.ask_test(asked, &name, &shown);
         }
+        if self.app.sim
+            && !told
+            && let Type::OrError(of, kind) = result.as_ref()
+            && let Some(&cmd) = number.first()
+        {
+            self.sim_fail_before(cmd, *kind, of, Some((asked, &name, &number)));
+        }
+        if self.app.sim {
+            let one = self.int(1);
+            self.add_to(&Hidden::Count(asked.clone()), one);
+        }
         let at = self.types.function(&ty);
         let slots = self.call_value_of(at, from, result);
+        if self.app.sim
+            && !told
+            && let Type::OrError(of, kind) = result.as_ref()
+            && let Some(&cmd) = number.first()
+        {
+            self.sim_fail_after(cmd, *kind, of, Some((asked, &name, &number)));
+        }
         self.tell_came(asked, &name, number, &slots);
         self.give(slots);
 
@@ -1611,8 +1682,26 @@ impl<'t> Lower<'t> {
                 if !told {
                     number = self.ask_test(asked, &name, &shown);
                 }
+                if self.app.sim
+                    && !told
+                    && let Type::OrError(of, kind) = result.as_ref()
+                    && let Some(&cmd) = number.first()
+                {
+                    self.sim_fail_before(cmd, *kind, of, Some((asked, &name, &number)));
+                }
+                if self.app.sim {
+                    let one = self.int(1);
+                    self.add_to(&Hidden::Count(asked.clone()), one);
+                }
                 let function = self.function(Key::Decl(part, [].into()));
                 let slots = self.call_function(function, inputs, result);
+                if self.app.sim
+                    && !told
+                    && let Type::OrError(of, kind) = result.as_ref()
+                    && let Some(&cmd) = number.first()
+                {
+                    self.sim_fail_after(cmd, *kind, of, Some((asked, &name, &number)));
+                }
                 self.tell_came(asked, &name, number, &slots);
                 self.give(slots);
             }
@@ -1625,6 +1714,14 @@ impl<'t> Lower<'t> {
                 }
                 // Nobody waits for it, so a test only has to answer it to see what it was told.
                 _ if told => self.give(vec![]),
+                _ if self.app.sim => {
+                    let missing_name = crate::SIM_MISSING.to_string() + &self.asked_name(asked);
+                    let cmd = self.ask(missing_name, vec![], &Type::Int);
+                    if let Type::OrError(of, kind) = result.as_ref() {
+                        self.sim_fail_before(cmd[0], *kind, of, None);
+                    }
+                    self.stop("This effect has no answer. Give it one with `answer(..)`");
+                }
                 _ => self.stop("This effect has no answer. Give it one with `answer(..)`"),
             },
             Asked::Decl(decl, _) if self.is_language(*decl, "wait") => {
@@ -1652,17 +1749,103 @@ impl<'t> Lower<'t> {
     }
 
     /// Waits for the time of an answer. In an app that is looked into, whoever runs the test gives a number for [`tell_came`](Self::tell_came).
+    /// In `drip sim`, it returns a command: `0` = normal, `> 0` = fail before with case `cmd - 1`, `< 0` = fail after with case `-cmd - 1`.
     fn ask_test(&mut self, asked: &Asked, name: &str, shown: &[Slot]) -> Vec<Slot> {
         let mut with = self.read_state(&Hidden::Late(asked.clone()), None);
         with.extend(shown);
-        let gives = match self.app.looked_into {
+        let gives = match self.app.looked_into || self.app.sim {
             true => Type::Int,
             false => Type::Nil,
         };
         self.ask(name.into(), with, &gives)
     }
 
-    /// Tells what an answer gave, for `drip look`.
+    /// If `cmd > 0`, fails before the test's answer runs with error case `cmd - 1`.
+    fn sim_fail_before(
+        &mut self,
+        cmd: Slot,
+        kind: Id,
+        of: &Type,
+        came: Option<(&Asked, &str, &[Slot])>,
+    ) {
+        let zero = self.int(0);
+        let bool_ty = self.raw(Raw::Bool);
+        let test = self.fresh(What::Do(Op::LtI), bool_ty, vec![zero, cmd]);
+        let (yes, no) = (self.block(), self.block());
+        self.end(End::If { test, yes, no });
+        self.begin(yes);
+        let one = self.int(1);
+        let int_ty = self.raw(Raw::Int);
+        let case = self.fresh(What::Do(Op::SubI), int_ty, vec![cmd, one]);
+        self.give_sim_error(case, kind, of, came);
+        self.begin(no);
+    }
+
+    /// If `cmd < 0`, discards the test's answer and fails after it ran with error case `-cmd - 1`.
+    fn sim_fail_after(
+        &mut self,
+        cmd: Slot,
+        kind: Id,
+        of: &Type,
+        came: Option<(&Asked, &str, &[Slot])>,
+    ) {
+        let zero = self.int(0);
+        let bool_ty = self.raw(Raw::Bool);
+        let test = self.fresh(What::Do(Op::LtI), bool_ty, vec![cmd, zero]);
+        let (yes, no) = (self.block(), self.block());
+        self.end(End::If { test, yes, no });
+        self.begin(yes);
+        let int_ty = self.raw(Raw::Int);
+        let neg = self.fresh(What::Do(Op::SubI), int_ty, vec![zero, cmd]);
+        let one = self.int(1);
+        let case = self.fresh(What::Do(Op::SubI), int_ty, vec![neg, one]);
+        self.give_sim_error(case, kind, of, came);
+        self.begin(no);
+    }
+
+    /// Builds and returns an `OrError` failure for error case `case` of enum `kind`.
+    fn give_sim_error(
+        &mut self,
+        case: Slot,
+        kind: Id,
+        of: &Type,
+        came: Option<(&Asked, &str, &[Slot])>,
+    ) {
+        let cases = self.types.cases(kind, &[].into());
+        let bool_ty = self.raw(Raw::Bool);
+        let count = cases.values.len();
+        for at in 0..count {
+            let last = at + 1 == count;
+            let next = if last { None } else { Some(self.block()) };
+            if let Some(no) = next {
+                let want = self.int(at as i64);
+                let test = self.fresh(What::Do(Op::EqI), bool_ty, vec![case, want]);
+                let yes = self.block();
+                self.end(End::If { test, yes, no });
+                self.begin(yes);
+            }
+            let values: Vec<Vec<Slot>> = cases.values[at]
+                .iter()
+                .map(|(ty, _)| match ty {
+                    Type::Text => vec![self.text_of("simulated failure")],
+                    _ => self.zeros(ty),
+                })
+                .collect();
+            let error = self.case(&cases, at, values);
+            let mut all = vec![self.bool(true)];
+            all.extend(error);
+            all.extend(self.zeros(of));
+            if let Some((asked, name, number)) = came {
+                self.tell_came(asked, name, number.to_vec(), &all);
+            }
+            self.give(all);
+            if let Some(no) = next {
+                self.begin(no);
+            }
+        }
+    }
+
+    /// Tells what an answer gave, for `drip look` and `drip sim` replay files.
     fn tell_came(&mut self, asked: &Asked, name: &str, number: Vec<Slot>, slots: &[Slot]) {
         if number.is_empty() || !self.app.looked_into {
             return;

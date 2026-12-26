@@ -306,7 +306,14 @@ impl<'t> Types<'t> {
                 // The name of its file.
                 _ if self.is_image(*id) => [self.number(Raw::Text)].into(),
                 // Something that a plugin holds. Its number says which.
-                DeclKind::Handle(_) if self.is_held(*id) => [self.number(Raw::Int)].into(),
+                DeclKind::Handle(_)
+                    if self.is_held(*id)
+                        || (self.app.sim
+                            && self.app.decls[*id].name == "Sim"
+                            && self.app.files[self.app.decls[*id].file].from == From::Language) =>
+                {
+                    [self.number(Raw::Int)].into()
+                }
                 _ => {
                     let name = &self.app.decls[*id].name;
                     self.cannot = Some(format!("A `{name}` comes from the engine"));

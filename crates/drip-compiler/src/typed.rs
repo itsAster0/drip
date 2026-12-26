@@ -87,6 +87,8 @@ pub struct App {
     /// For somebody who looks into the app, as `drip look` does: private texts are marked with [`crate::VEIL`] where they are drawn, and a
     /// test tells what each answer gave. The command says so before it builds.
     pub looked_into: bool,
+    /// Only for `drip sim`: answered effects can fail before or after the test's answer runs, and test-level `check`s don't stop a perturbed run.
+    pub sim: bool,
     /// Filled in by [`crate::translate`].
     pub(crate) languages: Vec<Language>,
     /// The function that was made for a function and its types. Filled in by [`crate::check_and_make`].
@@ -324,6 +326,8 @@ pub enum DeclKind {
     Look(Look),
     On(On),
     Test(Body),
+    /// `always "name" { check(..) }`: checked by `drip sim` after every drawn pause or event.
+    Always(Body),
     /// `job Name(..) { }`: one call, worked out by the build.
     Word(Value),
     /// `needs Http("example.com")`
@@ -862,6 +866,10 @@ pub enum Target {
     Calls,
     /// `happen(Push.opened, note)`: an effect, one of its events, and what comes with it.
     Happen(Id, usize),
+    /// `s.errors(Http.get, [.Offline, ..])` in a plugin `Sim` hook.
+    SimErrors(Id, usize),
+    /// `s.event(Links.opened, "/broken")` in a plugin `Sim` hook.
+    SimEvent(Id, usize),
     /// `back()` or `back(answer)`
     Back,
 }

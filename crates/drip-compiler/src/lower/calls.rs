@@ -80,6 +80,14 @@ impl<'t> Lower<'t> {
                 self.happen(*id, *at, call, span);
                 return (vec![], Type::Nil);
             }
+            Target::SimErrors(id, at) => {
+                self.sim_errors(*id, *at, call);
+                return (vec![], Type::Nil);
+            }
+            Target::SimEvent(id, at) => {
+                self.sim_event(*id, *at, call);
+                return (vec![], Type::Nil);
+            }
             Target::Back => {
                 self.back(call);
                 return (vec![], Type::Nil);
@@ -108,7 +116,15 @@ impl<'t> Lower<'t> {
         }
         if self.is_language(id, "check") {
             if let Some(Some(good)) = call.inputs.first() {
-                self.check(good, span);
+                let in_test = self
+                    .f
+                    .test
+                    .is_some_and(|decl| matches!(self.app.decls[decl].kind, DeclKind::Test(_)));
+                if self.app.sim && in_test {
+                    self.expr(good);
+                } else {
+                    self.check(good, span);
+                }
             }
             return (vec![], Type::Nil);
         }

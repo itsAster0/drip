@@ -44,6 +44,7 @@ fn of(item: &Item, text: &str) -> Option<Outline> {
         ItemKind::Look(_) => "look",
         ItemKind::On(_) => "on",
         ItemKind::Test(_) => "test",
+        ItemKind::Always(_) => "always",
         ItemKind::Word(_) => "word",
         _ => return None,
     };
@@ -98,7 +99,7 @@ fn of(item: &Item, text: &str) -> Option<Outline> {
     let (name, at) = match (&item.kind, name_of(&item.kind)) {
         (_, Some(name)) => (name.text.clone(), name.span),
         (ItemKind::Word(it), _) => (it.name.text.clone(), it.name.span),
-        (ItemKind::Test(it), _) => (it.name.clone(), item.span),
+        (ItemKind::Test(it), _) | (ItemKind::Always(it), _) => (it.name.clone(), item.span),
         (ItemKind::On(it), _) => (
             text[it.event.span.start..it.event.span.end].to_string(),
             it.event.span,
