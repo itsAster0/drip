@@ -41,11 +41,10 @@ fn parse(key: &str, value: &str, unit: &str) -> Option<u32> {
 pub(crate) fn limits(
     sources: &[Source],
     trees: &[Rc<Read>],
-    app: &mut crate::typed::App,
+    s: &mut Settings,
+    at: &mut std::collections::HashMap<String, (usize, crate::Span)>,
     errors: &mut Vec<Error>,
 ) {
-    let s = &mut app.settings;
-    let at = &mut app.set_at;
     let problem = |file, span, message: String, fix: String| Error {
         file,
         span,
@@ -185,6 +184,24 @@ mod tests {
             (7 * MB, 32 * MB, 0, 1, 50, false)
         );
         assert_eq!(format(text).unwrap(), text);
+    }
+
+    #[test]
+    fn memory_calls_check_constants_and_keep_remainders() {
+        let text = "memory 96 MB\nfn use_it(n: int) { Memory.limit(64 MB)  Memory.warn_at(35%)  Memory.warn_at(n % 50) }\n";
+        let checked = app(text);
+        assert!(checked.app.is_some(), "{:?}", checked.errors);
+        for arg in [
+            "limit(128 MB)",
+            "limit(1 KB)",
+            "limit(90%)",
+            "warn_at(100%)",
+            "warn_at(0)",
+            "warn_at(1 MB)",
+        ] {
+            let text = format!("memory 96 MB\nfn set_it() {{ Memory.{arg} }}");
+            assert!(app(&text).errors.iter().any(|e| e.code == "E097"), "{text}");
+        }
     }
 
     #[test]

@@ -1,0 +1,174 @@
+//! The phone and the command line use the same warning order. Between events only.
+use drip_code::border::Value;
+use drip_code::settings::{MB, Settings};
+use drip_engine::live::{Live, Outside};
+use drip_vm::Vm;
+
+pub struct Pressure {
+    pub band: u8,
+    pub high: bool,
+    pub hard: usize,
+    percent: usize,
+    cleaning: bool,
+    pending: Option<usize>,
+    warned: bool,
+    saved_warned: bool,
+    told: [bool; 2],
+}
+
+pub struct High {
+    pub event: &'static str,
+    pub used: usize,
+    pub limit: usize,
+}
+
+impl High {
+    pub fn inputs(&self) -> Vec<Value> {
+        vec![Value::Record(vec![
+            Value::Int(self.used as i64),
+            Value::Int(self.limit as i64),
+        ])]
+    }
+
+    pub fn message(&self) -> String {
+        format!(
+            "{}: {} KB of {} KB",
+            self.event,
+            self.used / 1024,
+            self.limit / 1024
+        )
+    }
+}
+
+impl Pressure {
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            band: 0,
+            high: false,
+            hard: settings.memory as usize,
+            percent: settings.warn as usize,
+            cleaning: false,
+            pending: None,
+            warned: false,
+            saved_warned: false,
+            told: [false; 2],
+        }
+    }
+
+    fn warning(&self) -> usize {
+        (self.hard as u64 * self.percent as u64 / 100) as usize
+    }
+
+    pub fn sample(&mut self, vm: &Vm) {
+        let used = vm.used();
+        self.band = self.band.max((used >> 25).min(4) as u8);
+        if used < self.warning() * 4 / 5 {
+            self.warned = false;
+        }
+    }
+
+    pub fn change(
+        &mut self,
+        live: &mut Live<Vm>,
+        name: &str,
+        inputs: &[Value],
+        mut say: impl FnMut(&str),
+    ) -> bool {
+        let [Value::Int(value)] = inputs else {
+            return false;
+        };
+        let (index, low, high) = match name {
+            "Memory.limit" => (0, 32 * MB, live.settings.memory),
+            "Memory.warn_at" => (1, 1, 99),
+            _ => return false,
+        };
+        let chosen = (*value).clamp(low.into(), high.into());
+        if chosen != *value && !std::mem::replace(&mut self.told[index], true) {
+            say(&format!("{name} adjusted to {chosen}"));
+        }
+        if index == 1 {
+            self.percent = chosen as usize;
+        } else if live.vm.used() > chosen as usize {
+            self.pending = Some(chosen as usize);
+            live.vm.start_clean();
+        } else {
+            self.pending = None;
+            self.hard = live.vm.set_limit(chosen as usize);
+        }
+        true
+    }
+
+    pub fn due(&mut self, live: &mut Live<Vm>) -> bool {
+        let trim = live.settings.trim as usize;
+        let used = live.saved().map_or(0, |s| s.size());
+        if used < trim * 4 / 5 {
+            self.saved_warned = false;
+        }
+        self.pending.is_some()
+            || self.cleaning
+            || (!self.warned && live.vm.used() >= self.warning())
+            || (used >= trim && !self.saved_warned)
+    }
+
+    /// One piece. A warning is a separate event, after cleanup has finished.
+    pub fn clean(
+        &mut self,
+        live: &mut Live<Vm>,
+        out: &mut impl Outside,
+        work: usize,
+        mut say: impl FnMut(&str),
+    ) -> (bool, Option<High>) {
+        self.sample(&live.vm);
+        if !self.cleaning && !self.warned && live.vm.used() >= self.warning() {
+            live.vm.start_clean();
+            self.cleaning = true;
+        }
+        if live.clean(work) {
+            return (true, None);
+        }
+        if let Some(bytes) = self.pending.take() {
+            self.hard = live.vm.set_limit(bytes);
+            if self.hard > bytes && !std::mem::replace(&mut self.told[0], true) {
+                say("Memory.limit adjusted to the bytes still in use");
+            }
+        }
+        self.sample(&live.vm);
+        let used = live.vm.used();
+        if !self.warned && used >= self.warning() {
+            if !self.cleaning || live.release_idle(out) {
+                self.cleaning = true;
+                live.vm.start_clean();
+                return (true, None);
+            }
+            self.cleaning = false;
+            self.high = true;
+            self.warned = true;
+            return (
+                true,
+                Some(High {
+                    event: "Memory.high",
+                    used,
+                    limit: self.hard,
+                }),
+            );
+        }
+        self.cleaning = false;
+        let used = live.saved().map_or(0, |s| s.size());
+        let trim = live.settings.trim as usize;
+        if used < trim * 4 / 5 {
+            self.saved_warned = false
+        }
+        if !self.saved_warned && used >= trim {
+            self.saved_warned = true;
+            return (
+                true,
+                Some(High {
+                    event: "Saved.high",
+                    used,
+                    limit: live.settings.saved as usize,
+                }),
+            );
+        }
+        (false, None)
+    }
+}

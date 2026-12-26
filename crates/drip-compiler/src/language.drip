@@ -1197,6 +1197,15 @@ effect Window { on wide: bool }
 on Window.wide { is =>
   if is != app_wide { app_wide = is }
 }
+/// Lasting bytes in use and the current hard limit.
+pub type SpaceUsed { used: int, limit: int }
+pub effect Memory {
+  used() -> int
+  limit(bytes: int)
+  warn_at(percent: int)
+  on high: SpaceUsed
+}
+pub effect Saved { on high: SpaceUsed }
 pub effect Clock {
   now() -> time
   /// Only for tests: moves the time on. Everything that is due until then happens.

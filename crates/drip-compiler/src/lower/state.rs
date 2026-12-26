@@ -1018,9 +1018,14 @@ impl<'t> Lower<'t> {
             }
             return (self.zeros(&result), result);
         }
-        if self.test && self.effect_name(id, at) == "Clock.wake" {
+        if self.test
+            && matches!(
+                &*self.effect_name(id, at),
+                "Clock.wake" | "Memory.limit" | "Memory.warn_at"
+            )
+        {
             // Only whoever runs the test does it.
-            let name = drip_code::needs::TELL.to_string() + "Clock.wake";
+            let name = drip_code::needs::TELL.to_string() + &self.effect_name(id, at);
             self.tell(name, given.concat(), vec![]);
             return (vec![], result);
         }
@@ -1618,8 +1623,8 @@ impl<'t> Lower<'t> {
             }
             Asked::Effect(..) => match &*self.asked_name(asked) {
                 // The time belongs to whoever runs the test. So does the app itself, which has no update there and never starts anew.
-                name @ ("Clock.now" | "Clock.move" | "Updates.check" | "Updates.restart"
-                | "Updates.channel" | "Updates.join") => {
+                name @ ("Memory.used" | "Clock.now" | "Clock.move" | "Updates.check"
+                | "Updates.restart" | "Updates.channel" | "Updates.join") => {
                     let given = self.ask(name.into(), inputs, result);
                     self.give(given);
                 }

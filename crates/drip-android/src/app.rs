@@ -107,8 +107,21 @@ impl Outside for Said {
     }
 }
 
+/// No app data. A start contributes one sample even if there were several warnings.
+#[derive(Default, Debug)]
+pub struct Usage {
+    pub lowered: bool,
+    pub warned: bool,
+    pub hard: Option<drip_vm::Place>,
+    /// 0 below 32 MB, then 1 below 64, 2 below 96, 3 below 128, 4 otherwise.
+    pub band: u8,
+}
+
 pub struct App {
+    lowered: bool,
+    hard: Option<drip_vm::Place>,
     live: Live<Vm>,
+    pressure: crate::pressure::Pressure,
     said: Said,
     timers: Timers,
     now: Now,
@@ -245,6 +258,16 @@ impl App {
         mut replays: Replays,
         phone: &mut dyn Phone,
     ) -> Self {
+        let asked = module.settings.memory;
+        let module = module.for_phone(phone.memory_cap());
+        let pressure = crate::pressure::Pressure::new(module.settings);
+        let lowered = asked != module.settings.memory;
+        if lowered {
+            phone.say(&Say::Trouble(&format!(
+                "Memory lowered to {} KB",
+                pressure.hard / 1024
+            )));
+        }
         let recorder = replays.recorder.as_mut();
         let random = recorder.as_ref().map(|it| it.random);
         let now = recorder.map_or(now, |it| it.moment(now));
@@ -265,6 +288,9 @@ impl App {
         let hears = hears.numbers(&mut live.vm);
         let main = main.map(|main| live.vm.name(&main));
         let mut app = App {
+            pressure,
+            lowered,
+            hard: None,
             plugins,
             hears,
             live,
@@ -421,7 +447,16 @@ impl App {
             News::Drawn | News::Returns => {}
             #[cfg(any(test, feature = "edits"))]
             News::Edit(module) => match load(&module) {
-                Ok(module) => self.edit(module),
+                Ok(module) => {
+                    let module = module.for_phone(phone.memory_cap());
+                    if module.settings == self.live.settings {
+                        self.edit(module)
+                    } else {
+                        phone.say(&Say::Trouble(
+                            "settings changed: restart the app to use them",
+                        ));
+                    }
+                }
                 Err(why) => phone.say(&Say::Trouble(&why)),
             },
             #[cfg(not(any(test, feature = "edits")))]
@@ -571,6 +606,9 @@ impl App {
                     Out::Opened { .. } | Out::Closed { .. } => self.jobs.same = false,
                     Out::Ended { end: End::Bug, .. } | Out::BadFirst | Out::BadTurn { .. } => {
                         for (_, failure) in self.live.vm.failures() {
+                            if failure.bug == drip_code::Bug::Memory {
+                                self.hard = failure.places.first().cloned();
+                            }
                             let bug = failure.to_string();
                             if let Some(recorder) = &mut self.replays.recorder {
                                 recorder.bug(&bug);
@@ -592,6 +630,7 @@ impl App {
                 }
             }
         }
+        self.pressure.sample(&self.live.vm);
         let left_out = std::mem::take(&mut self.said.left_out);
         if left_out > 0 {
             let why = format!("{left_out} more lines of `log` and `span` were left out");
@@ -633,6 +672,7 @@ impl App {
             return;
         }
         let own = match (&*name, &*inputs) {
+            ("Memory.used", _) => Value::Int(self.live.vm.used() as i64),
             ("Clock.now", _) => Value::Int(self.now.clock),
             ("Clock.zone", _) => Value::Record(Vec::new()),
             ("Random.int", &[Value::Int(from), Value::Int(to)]) => Value::Int(self.int(from, to)),
@@ -699,6 +739,11 @@ impl App {
 
     /// To a plugin in Rust, or else to Kotlin, which knows whether somebody there wants it.
     fn tell_native(&mut self, effect: &str, inputs: &[Value], phone: &mut dyn Phone) {
+        if self.pressure.change(&mut self.live, effect, inputs, |why| {
+            phone.say(&Say::Trouble(why))
+        }) {
+            return;
+        }
         if let (RECORD, &[Value::Bool(on)]) = (effect, inputs) {
             if let Err(why) = self.replays.record(on) {
                 phone.say(&Say::Trouble(&format!("`{RECORD}` can't do that: {why}")));
@@ -803,9 +848,38 @@ impl App {
     }
 
     /// Does some cleanup when there is time, and says whether there is more to do.
-    pub fn clean(&mut self) -> bool {
-        self.untidy = self.untidy && self.live.clean(CLEAN);
-        self.untidy
+    pub fn clean(&mut self, phone: &mut dyn Phone) -> bool {
+        if !self.untidy {
+            return false;
+        }
+        let (more, high) = self
+            .pressure
+            .clean(&mut self.live, &mut self.said, CLEAN, |why| {
+                phone.say(&Say::Trouble(why))
+            });
+        if let Some(high) = high {
+            phone.say(&Say::Trouble(&high.message()));
+            if self.hears.events.contains_key(high.event) {
+                self.happened(high.event, high.inputs());
+            }
+        }
+        if !self.said.all.is_empty() {
+            self.settle(phone);
+        }
+        self.untidy = more;
+        more
+    }
+
+    pub fn settings(&self) -> drip_code::settings::Settings {
+        self.live.settings
+    }
+    pub fn usage(&self) -> Usage {
+        Usage {
+            lowered: self.lowered,
+            hard: self.hard,
+            warned: self.pressure.high,
+            band: self.pressure.band,
+        }
     }
 
     /// Waits until everything `saved` is safe, and says whether it is. The phone may close the app after this without telling it.
@@ -1044,6 +1118,49 @@ pub mod tests {
             assert_eq!(name, effect);
             self.hear(read(&answer(call, results)).unwrap());
             inputs
+        }
+    }
+
+    #[test]
+    fn memory_warning_runs_once_after_cleanup_and_rearms() {
+        let mut runs = Runs::new(
+            r#"
+            state fired = 0
+            state all: [int] = []
+            on Memory.high { m =>
+              if m.used > 0 && m.limit == 33554432 { fired += 1 }
+            }
+            fn fill() { var rows: [int] = []  for i in 0..50000 { rows.push(i) }  all = rows }
+            screen Home() {
+              text("warnings {fired}")
+              button("Fill") { fill() }
+              button("Drop") { all = [] }
+            }
+            fn main() {
+              Memory.limit(32 MB)
+              Memory.warn_at(1%)
+              open(Home())
+            }
+        "#,
+        );
+        let clean = |runs: &mut Runs| {
+            while runs.app.clean(&mut runs.phone) {}
+            runs.app.present(&mut runs.phone).unwrap();
+        };
+        for count in 1..=2 {
+            runs.press("Fill");
+            clean(&mut runs);
+            clean(&mut runs);
+            assert!(
+                runs.shows(&format!("warnings {count}")),
+                "{:?} {}",
+                runs.phone.troubles,
+                runs.phone.window.screen
+            );
+            assert_eq!(runs.phone.troubles.len(), count);
+            runs.press("Drop");
+            runs.app.live.vm.start_clean();
+            clean(&mut runs);
         }
     }
 
@@ -1370,7 +1487,7 @@ pub mod tests {
             call: 99,
             results: vec![],
         });
-        while runs.app.clean() {}
+        while runs.app.clean(&mut runs.phone) {}
     }
 
     /// As when Android makes the activity anew: the engine and all it has stay.

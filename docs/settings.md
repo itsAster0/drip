@@ -85,7 +85,7 @@ before their first callback. Changes to native input types go through the usual 
 
 Mark the offending line, show the other line for a conflict and suggest a fix. A phone adjustment never ends an event.
 Settings have their own section in module version 11, outside the features and short name. Validate before opening state.
-A release can raise memory over the air. A live edit that changes settings restarts the engine.
+A release can raise memory over the air. A live edit that changes limits asks for a restart before applying them.
 
 ## Memory, in order
 

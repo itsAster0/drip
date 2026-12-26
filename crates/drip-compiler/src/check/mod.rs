@@ -209,6 +209,8 @@ pub(crate) struct Ctx {
 }
 
 pub(crate) struct Checker<'a> {
+    pub settings: drip_code::settings::Settings,
+    pub set_at: HashMap<String, (usize, Span)>,
     pub trees: &'a [Rc<Read>],
     /// The files right before the one of the language, which the compiler wrote.
     pub written: &'a [Written],
@@ -346,7 +348,6 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
     let view_exact = std::mem::take(&mut checker.view_exact);
     let views_asked = std::mem::take(&mut checker.views_asked);
     let mut app = checker.into_app();
-    crate::settings::limits(sources, &trees, &mut app, &mut errors);
     good &= errors.iter().all(|e| e.warning);
     if !asks.is_empty() {
         return Checked {
@@ -568,7 +569,19 @@ impl<'a> Checker<'a> {
         texts.push(LANGUAGE);
         // These are large, and to move them each time the list grows takes a while. Scopes hold more than one.
         let some = trees.iter().map(|it| it.file.items.len()).sum::<usize>() * 5 / 4;
+        let mut settings = Default::default();
+        let mut set_at = HashMap::new();
+        let mut limits_errors = vec![];
+        crate::settings::limits(
+            sources,
+            trees,
+            &mut settings,
+            &mut set_at,
+            &mut limits_errors,
+        );
         Checker {
+            settings,
+            set_at,
             trees,
             written,
             language: files.len() - 1,
@@ -596,7 +609,7 @@ impl<'a> Checker<'a> {
             known: Known::default(),
             opens: vec![],
             ctx: Ctx::default(),
-            errors: vec![],
+            errors: limits_errors,
             views_asked: vec![],
             built: vec![],
             missing: HashSet::new(),
@@ -698,8 +711,8 @@ impl<'a> Checker<'a> {
         // The translators get them in this order, with those of the language at the end.
         self.words.sort_by_key(|it| (it.file, it.span.start));
         App {
-            settings: Default::default(),
-            set_at: Default::default(),
+            settings: self.settings,
+            set_at: self.set_at,
             files: self.files,
             decls: self.decls,
             words: self.words,

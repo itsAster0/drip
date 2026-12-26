@@ -1,5 +1,9 @@
 //! Runs one function of a module on this computer, with the engine around it and only the clock from outside.
 
+// Compiler integration tests also run this file without linking the Android library.
+#[path = "../../drip-android/src/pressure.rs"]
+pub mod pressure;
+
 use drip_code::border::{self, APP, Cell, Interpreter, Value};
 use drip_code::needs::{TELL, WORKER, heard, without_hosts};
 use drip_code::{Bug, Checked};
@@ -787,6 +791,7 @@ fn once(
     if let Some(saved) = kept.saved.as_mut().filter(|_| seen.looks) {
         saved.reads = Some(Reads::default());
     }
+    let mut pressure = pressure::Pressure::new(module.settings);
     let fetches = fetches(&module);
     // An app that is looked into waits for the number of each answer.
     let numbers = |it: &drip_code::Effect| it.name.starts_with(ANSWERED) && !it.results.is_empty();
@@ -844,6 +849,23 @@ fn once(
     live.deliver(&mut said, &phone)
         .expect("a window has a size");
     loop {
+        pressure.sample(&live.vm);
+        if pressure.due(&mut live) {
+            loop {
+                let (more, high) =
+                    pressure.clean(&mut live, &mut said, 1000, |why| eprintln!("{why}"));
+                if let Some(high) = high {
+                    eprintln!("{}", high.message());
+                    let names = hears.iter().filter(|it| heard(it) == Some(high.event));
+                    let starts: Vec<_> = names.map(|it| live.vm.name(it)).collect();
+                    live.happened(&mut said, high.event, &starts, high.inputs());
+                    break;
+                }
+                if !more {
+                    break;
+                }
+            }
+        }
         let out = std::mem::take(&mut said.outs);
         // Also one in something else that ran because of it, such as an `on change`.
         let bug = |out: &Out| is_bad_start(out) || matches!(out, Out::Ended { end: End::Bug, .. });
@@ -917,7 +939,15 @@ fn once(
                     }
                 }
                 Out::Tell { effect, inputs } => {
-                    let name = live.vm.text(*effect).strip_prefix(TELL);
+                    let effect_name = live.vm.text(*effect);
+                    if let Some(name @ ("Memory.limit" | "Memory.warn_at")) =
+                        effect_name.strip_prefix(TELL)
+                    {
+                        let name = name.to_owned();
+                        pressure.change(&mut live, &name, inputs, |why| eprintln!("{why}"));
+                        continue;
+                    }
+                    let name = effect_name.strip_prefix(TELL);
                     if let Some(name) = name.filter(|it| it.starts_with(ANSWERED)) {
                         seen.asked.push(told(name, inputs, *now));
                     } else if let Some(name) = name
@@ -974,6 +1004,10 @@ fn once(
                             jobs.failed(*now);
                         }
                         live.answer(&mut said, call, vec![]);
+                    }
+                    ("Memory.used", _) => {
+                        let used = Value::Int(live.vm.used() as i64);
+                        live.answer(&mut said, call, vec![used]);
                     }
                     ("Clock.now", _) => {
                         let now = Value::Int(time.now(*now));
@@ -1116,7 +1150,7 @@ fn once(
                 _ => {}
             }
         }
-        if !said.outs.is_empty() {
+        if !said.outs.is_empty() || pressure.due(&mut live) {
             continue;
         }
         // Workers take no time of the clock.

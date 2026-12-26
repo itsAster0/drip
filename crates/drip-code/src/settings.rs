@@ -72,6 +72,22 @@ mod tests {
     use crate::{Module, check, decode, encode};
 
     #[test]
+    fn a_small_phone_can_lower_limits_together() {
+        let mut module = Module::default();
+        module.settings.saved = 96 * MB;
+        module.settings.trim = 84 * MB;
+        let checked = check(module.clone()).unwrap();
+        for cap in [0, 32 * MB, 64 * MB, 512 * MB] {
+            let s = checked.clone().for_phone(cap).settings;
+            assert_eq!(s.memory, cap.clamp(32 * MB, 128 * MB));
+            assert!(s.valid());
+        }
+        module.settings.lower = false;
+        let settings = module.settings;
+        assert_eq!(check(module).unwrap().for_phone(64 * MB).settings, settings);
+    }
+
+    #[test]
     fn settings_survive_a_release_and_bad_limits_are_refused() {
         let mut module = Module::default();
         let empty = encode(&module);
