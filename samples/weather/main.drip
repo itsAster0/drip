@@ -1,5 +1,6 @@
 // Weather: the day where you are, on one screen. Drag the sun and the day goes by, or let it run by itself.
 
+use counts
 use forecast
 use frames
 use http
@@ -8,6 +9,12 @@ use place
 needs Http("api.open-meteo.com")
 use sky
 use town
+use switches
+use switches.of(Options) as options
+use switches.live(News) as news
+
+type Options { fps_button: bool = true }
+type News { notice: text = "" }
 
 theme Base {
   colors { page: #7DB2EC  ink: #17213A  pill: #FFFFFF  night: #17213A  sun: #FFD166 }
@@ -223,7 +230,7 @@ view Play() {
     says(.Button, if playing { "Stop" } else { "Play the day" })
     tap { play() }
     space(2)
-    row(width: 36, justify: .center) { text(if playing { "Stop" } else { "Play" }, .action, lines: 1) }
+    row(width: 60, justify: .center) { text(if playing { "Stop" } else { "Play" }, .action, lines: 1) }
     canvas(width: 34, height: 34) { w, h =>
       let r = w / 2
       if playing {
@@ -469,7 +476,7 @@ view Header() {
   let there = forecast.weather.value != nil
   let name = forecast.report().place
   column(width: .fill, pad: .page, gap: 4, enter: .slide) {
-    row(height: 62, align: .center, gap: 8) {
+    row(align: .center, gap: 8) {
       if name.len > 13 {
         text(name, .long_place, lines: 1, width: .fill)
       } else {
@@ -477,6 +484,8 @@ view Header() {
       }
       text(if there { "{whole(forecast.warm(at))}°" } else { "–" }, .degrees, lines: 1)
     }
+    let notice = news.notice()
+    if notice != "" { text(notice, .small, width: .fill, lines: 1, opacity: 0.8) }
     text(words(at), lines: 1, opacity: 0.9)
     text(
       if there {
@@ -494,7 +503,7 @@ view Header() {
 }
 
 view Again(label: text, run: () -> nil) {
-  box {
+  box(height: 48, justify: .center) {
     says(.Button, label)
     tap { run() }
     text(label, .action, ink: sky.light.ink)
@@ -520,7 +529,7 @@ view Controls() {
           lines: 1
         )
       }
-      MeasureButton()
+      if options.fps_button() { MeasureButton() }
       Play()
     }
     Timeline()
@@ -654,4 +663,25 @@ test "the frames are shown when somebody asks" {
   check(shows("4.2 ms"))
   press("Show the frames")
   check(!shows("4.2 ms"))
+}
+
+test "the frame switch takes effect at the next start" {
+  earlier { happen(Switches.changed, ["fps_button": .Flag(false)]) }
+  answer(Http.get, sample(0))
+  open(Weather())
+  check(!shows("FPS"))
+  happen(Switches.changed, ["fps_button": .Flag(true)])
+  check(!shows("FPS"))
+}
+
+test "a notice appears and clears while the screen stays open" {
+  answer(Http.get, sample(0))
+  open(Weather())
+  check(shows("FPS"))
+  check(!shows("New forecast"))
+  happen(Switches.changed, ["notice": .Words("New forecast"), "fps_button": .Flag(false)])
+  check(shows("New forecast"))
+  check(shows("FPS"))
+  happen(Switches.changed, [:])
+  check(!shows("New forecast"))
 }

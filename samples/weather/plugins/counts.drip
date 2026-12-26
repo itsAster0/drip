@@ -1,0 +1,46 @@
+// Counts phones, starts, bugs, crashes, cuts and undone releases. `docs/counts.md` has the format and rules.
+
+/// Which phone id is sent, so daily and monthly users can be counted.
+pub enum Phones {
+  /// No id leaves the phone. Only starts, bugs, crashes and cuts are counted.
+  Off
+  /// A new id each UTC month, from Android Keystore. Default.
+  Month
+  /// One id until the app is removed or its data is cleared.
+  Always
+}
+
+pub settings {
+  /// Choose how long a phone id lasts, or send none.
+  phones: Phones = .Month
+  /// Wait for consent before recording or sending anything.
+  ask: bool = false
+}
+
+pub effect Counts {
+  begin(phones: Phones, ask: bool)
+  /// Persists whether counts may be recorded and sent. `false` removes the id and clears queued counts.
+  allow(yes: bool)
+  /// Whether counts are currently allowed.
+  allowed(ask: bool = settings.ask) -> bool
+}
+
+/// Sends counts to another server than the app's release server, checked against `needs CountsServer("..")`.
+pub effect CountsServer(host: text) {
+  to(url: text)
+}
+
+on App.active { Counts.begin(settings.phones, settings.ask) }
+
+state consent: bool? = nil
+state custom_server = ""
+
+test answer Counts {
+  begin(phones: Phones, ask: bool) { }
+  allow(yes: bool) { consent = yes }
+  allowed(ask: bool) -> bool { consent ?? !ask }
+}
+
+test answer CountsServer {
+  to(url: text) { custom_server = url }
+}

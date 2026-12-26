@@ -445,12 +445,7 @@ fn the_samples_have_these_and_no_others() {
         ("timer", "main.drip", &["contrast \"Pause\""]),
         ("phone", "main.drip", &[]),
         ("trial", "speed.drip", &[]),
-        // With letters of 200% in a width of 36 and a height of 62, and a tap on a line of 18.
-        (
-            "weather",
-            "main.drip",
-            &["cut \"Play\"", "covered \"0°\"", "tap \"Use my location\""],
-        ),
+        ("weather", "main.drip", &[]),
     ] {
         let (code, said) = run(&samples.join(app), &["check", "--ui", file]);
         assert_eq!(code, 0, "{app}: {said}");
