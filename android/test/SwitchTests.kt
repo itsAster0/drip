@@ -4,7 +4,6 @@ import drip.plugin.App
 import drip.plugin.AppInfo
 import drip.plugin.Outlet
 import plugin.counts.Phones
-import plugin.counts.Setup
 import plugin.counts_android.CountsCore
 import plugin.switches.Value
 import plugin.switches_android.SwitchesAnswer
@@ -98,7 +97,7 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("Stops", "Open")
         // A switch uses the release chance and sends no count, even before consent.
         val counts = CountsCore.of(activity.engine.plugins!!.app)
-        counts.setup(Setup(Phones.Month, ask = true))
+        counts.begin(Phones.Month, ask = true)
         same(false, counts.isAllowed())
         val requests = java.util.concurrent.CopyOnWriteArrayList<Asked>()
         Web.answer = { requests += it; Reply(200, good) }

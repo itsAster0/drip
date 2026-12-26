@@ -29,7 +29,6 @@ screen Home() {
 }
 
 fn main() {
-  Counts.setup(counts.Setup { phones: .Month, ask: false })
   CountsServer.to("https://counts.example")
   open(Home())
 }

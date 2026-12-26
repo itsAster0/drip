@@ -3,14 +3,20 @@ package plugin.counts_android
 import drip.plugin.App
 import drip.plugin.Call
 import plugin.counts.Counts
-import plugin.counts.Setup
+import plugin.counts.Phones
 
 class CountsAnswer(app: App) : Counts {
     private val core = CountsCore.of(app)
 
-    override fun setup(to: Setup) = core.setupAsync(to)
+    // Another engine may have used this folder with a different consent policy.
+    init {
+        core.setServer(null)
+        core.enqueue { core.awaitSettings() }
+    }
+
+    override fun begin(phones: Phones, ask: Boolean) = core.enqueue { core.begin(phones, ask) }
 
     override fun allow(yes: Boolean) = core.allowAsync(yes)
 
-    override fun allowed(call: Call<Boolean>) = core.allowedAsync(call)
+    override fun allowed(call: Call<Boolean>, ask: Boolean) = core.enqueue { call.done(core.isAllowed(ask)) }
 }

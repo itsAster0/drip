@@ -666,6 +666,7 @@ fn counts_plugin_checks_tests_and_generates_only_when_used() {
         "{err}"
     );
 
+    app.write("app.drip", "settings counts { phones: .Off  ask: true }\n");
     // With `use counts` and `needs CountsServer`: `drip test` and `drip native` both pass.
     app.write(
         "main.drip",
@@ -673,12 +674,10 @@ fn counts_plugin_checks_tests_and_generates_only_when_used() {
          needs CountsServer(\"counts.example\")\n\
          screen Home() { text(\"Hi\") }\n\
          fn main() {\n\
-           Counts.setup(counts.Setup { phones: .Month, ask: true })\n\
            CountsServer.to(\"https://counts.example\")\n\
            open(Home())\n\
          }\n\
          test \"counts test answer works\" {\n\
-           Counts.setup(counts.Setup { phones: .Off, ask: true })\n\
            check(!Counts.allowed())\n\
            Counts.allow(true)\n\
            check(Counts.allowed())\n\

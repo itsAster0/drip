@@ -10,20 +10,19 @@ pub enum Phones {
   Always
 }
 
-/// Settings for `Counts.setup`.
-pub type Setup {
+pub settings {
+  /// Choose how long a phone id lasts, or send none.
   phones: Phones = .Month
-  /// Nothing is recorded, no id is made and nothing leaves the phone until `Counts.allow(true)`.
+  /// Wait for consent before recording or sending anything.
   ask: bool = false
 }
 
 pub effect Counts {
-  /// Sets phone id mode and whether to wait for `Counts.allow(true)`.
-  setup(to: Setup)
+  begin(phones: Phones, ask: bool)
   /// Persists whether counts may be recorded and sent. `false` removes the id and clears queued counts.
   allow(yes: bool)
   /// Whether counts are currently allowed.
-  allowed() -> bool
+  allowed(ask: bool = settings.ask) -> bool
 }
 
 /// Sends counts to another server than the app's release server, checked against `needs CountsServer("..")`.
@@ -31,18 +30,15 @@ pub effect CountsServer(host: text) {
   to(url: text)
 }
 
-state phones_mode: Phones = .Month
-state ask_first = false
+on App.active { Counts.begin(settings.phones, settings.ask) }
+
 state consent: bool? = nil
 state custom_server = ""
 
 test answer Counts {
-  setup(to: Setup) {
-    phones_mode = to.phones
-    ask_first = to.ask
-  }
+  begin(phones: Phones, ask: bool) { }
   allow(yes: bool) { consent = yes }
-  allowed() -> bool { consent ?? !ask_first }
+  allowed(ask: bool) -> bool { consent ?? !ask }
 }
 
 test answer CountsServer {

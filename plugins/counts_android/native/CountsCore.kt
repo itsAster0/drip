@@ -8,7 +8,6 @@ import android.os.Process
 import drip.plugin.App
 import drip.plugin.AppInfo
 import drip.plugin.AppObserver
-import drip.plugin.Call
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -21,7 +20,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import plugin.counts.Phones
-import plugin.counts.Setup
 
 internal enum class ExitKind { CRASH, CUT }
 
@@ -64,7 +62,7 @@ class CountsCore internal constructor(
     @Volatile
     private var lastInfo: AppInfo = AppInfo(context?.packageName ?: "")
 
-    /** Current in-flight screen start, kept in memory until setup/onShown on a cold install or finalized once. */
+    /** Current in-flight screen start, kept in memory until the running module supplies its settings on a cold install or finalized once. */
     private var current: OpenStart? = null
     private var finalizedCurrent: Boolean = false
     private var settledCold: Boolean = false
@@ -142,18 +140,21 @@ class CountsCore internal constructor(
         readQueueLocked()
     }
 
-    fun setupAsync(to: Setup) = enqueue { setup(to) }
-
     fun allowAsync(yes: Boolean) = enqueue { allow(yes) }
 
-    fun allowedAsync(call: Call<Boolean>) = enqueue { call.done(isAllowed()) }
+    internal fun awaitSettings() = lock.withLock {
+        initialized = false
+        settledCold = false
+        current = null
+    }
 
-    fun setup(to: Setup) {
+    internal fun begin(phones: Phones, ask: Boolean) {
         var deleteId = false
         lock.withLock {
             ensureLoadedLocked()
-            phones = to.phones
-            ask = to.ask
+            if (initialized && this.phones == phones && this.ask == ask) return
+            this.phones = phones
+            this.ask = ask
             initialized = true
             if (phones == Phones.Off || !isAllowedLocked()) deleteId = true
             if (!isAllowedLocked()) {
@@ -179,7 +180,6 @@ class CountsCore internal constructor(
             ensureLoadedLocked()
             consent = yes
             metaBroken = false
-            initialized = true
             if (!yes) {
                 // Create the empty marker before removing files so opt-out survives even a full disk.
                 createDeniedMarkerLocked()
@@ -197,15 +197,15 @@ class CountsCore internal constructor(
         if (!yes) phoneId.delete()
     }
 
-    fun isAllowed(): Boolean = lock.withLock {
+    fun isAllowed(wait: Boolean = ask): Boolean = lock.withLock {
         ensureLoadedLocked()
-        isAllowedLocked()
+        !metaBroken && (consent ?: !wait)
     }
 
     private fun isAllowedLocked(): Boolean = !metaBroken && (consent ?: !ask)
 
-    fun setServer(url: String) {
-        customServer = url.trimEnd('/')
+    fun setServer(url: String?) {
+        customServer = url?.trimEnd('/')
     }
 
     override fun onStart(info: AppInfo) = enqueue { handleStart(info) }
@@ -255,10 +255,7 @@ class CountsCore internal constructor(
         lock.withLock {
             ensureLoadedLocked()
             lastInfo = info
-            if (!initialized) {
-                initialized = true
-                saveMetaLocked()
-            }
+            if (!initialized) return
             if (!isAllowedLocked()) return
             if (!settledCold) {
                 settledCold = true
@@ -288,7 +285,7 @@ class CountsCore internal constructor(
         lock.withLock {
             ensureLoadedLocked()
             lastInfo = info
-            if (!isAllowedLocked()) return
+            if (!initialized || !isAllowedLocked()) return
             finalizeCurrentLocked(crashed = false, cut = false)
             if (isDueLocked(clock())) shouldSend = true
         }
@@ -534,7 +531,6 @@ class CountsCore internal constructor(
         val denied = deniedFile.exists()
         if (denied) {
             consent = false
-            initialized = true
         }
         if (!metaFile.exists()) return
         val text = try {
@@ -550,18 +546,6 @@ class CountsCore internal constructor(
             val k = line.substringBefore('=', "")
             val v = line.substringAfter('=', "")
             when (k) {
-                "phones" -> {
-                    parsedAny = true
-                    phones = when (v) {
-                        "off" -> Phones.Off
-                        "always" -> Phones.Always
-                        else -> Phones.Month
-                    }
-                }
-                "ask" -> {
-                    parsedAny = true
-                    ask = v == "1"
-                }
                 "consent" -> {
                     parsedAny = true
                     if (!denied) {
@@ -571,10 +555,6 @@ class CountsCore internal constructor(
                             else -> null
                         }
                     }
-                }
-                "init" -> {
-                    parsedAny = true
-                    initialized = v == "1"
                 }
                 "last_sent" -> {
                     parsedAny = true
@@ -602,10 +582,7 @@ class CountsCore internal constructor(
 
     private fun saveMetaLocked(): Boolean {
         val sb = StringBuilder()
-        sb.append("phones=").append(when (phones) { Phones.Off -> "off"; Phones.Month -> "month"; Phones.Always -> "always" }).append('\n')
-        sb.append("ask=").append(if (ask) "1" else "0").append('\n')
         sb.append("consent=").append(when (consent) { true -> "1"; false -> "0"; null -> "none" }).append('\n')
-        sb.append("init=").append(if (initialized) "1" else "0").append('\n')
         sb.append("last_sent=").append(lastSent).append('\n')
         sb.append("last_try=").append(lastTry).append('\n')
         sb.append("fails=").append(fails).append('\n')

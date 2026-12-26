@@ -6,16 +6,16 @@ The plugin `counts` counts phones, starts, starts that end with a bug or a crash
 
 ```
 use counts
+settings counts { phones: .Month  ask: false }
 
 fn main() {
-  Counts.setup(counts.Setup { phones: .Month, ask: false }) // optional; these are the defaults
   open(Home())
 }
 ```
 
 | Call | Does |
 |---|---|
-| `Counts.setup(counts.Setup { phones:, ask: })` | Sets phone id mode (`.Off`, `.Month`, `.Always`) and whether to wait for `allow(true)` |
+| `settings counts` | Sets phone id mode (`.Off`, `.Month`, `.Always`) and whether to wait for `allow(true)` |
 | `Counts.allow(yes: bool)` | Persists user consent. `false` stops recording, deletes the id and clears queued counts |
 | `Counts.allowed() -> bool` | Whether sending is allowed (`true` when `ask` is `false` unless turned off; `false` until `allow(true)` when `ask` is `true`) |
 | `CountsServer.to(url: text)` | Optional host-checked effect (`pub effect CountsServer(host: text)`) to send to another `https://` server than the release server; checked against `needs CountsServer("..")` by the build and engine |
@@ -28,7 +28,7 @@ A `test answer Counts` and `test answer CountsServer` in `counts.drip` answer th
 2. `App.observe(AppObserver)`: `onStart`, `onShown`, `onWell`, `onBug`, `onFailed` (stable R8-safe kind only, no message) and `onSync`. All callbacks run off the engine and main threads on a serial background worker (`onSync` runs on `Server.kt`'s thread after an update look), guarded against exceptions, allocating nothing when unused.
 3. `early: true` in `plugin.drip`: instantiates the plugin in `Plugins.begins()`, before `main`, as `Bugs` and `Log` do.
 
-**Starts, bugs, crashes and `cut`.** Only starts with a screen count (headless jobs do not, until opened). `onStart` writes an `open` marker (`pid`, `build`, `release`, `channel`, `day`, `had_bug`) in `noBackupFilesDir/counts/open` on a background thread. Each start is finalized once: at `onWell` (10 s, background, normal exit or restart), at `onFailed`, or on the next start if an old `open` remained. Three outcomes stay separate: **script bugs** (`bug_starts`, in `bad`), **real crashes** (`crashes`, in `bad`: `onFailed`, or on Android 11+ / API 30+ `ActivityManager.getHistoricalProcessExitReasons` matching `pid` with `CRASH`, `CRASH_NATIVE` or `ANR`), and **`cut`** (ended early for another or unknown reason: user swipe, low memory, battery, or any leftover `open` on Android 8–10 / API 26–29 where exit reasons do not exist). **`cut` is reported and shown, never in `bad`.** So `bad <= starts` always holds. Before `allow(true)` (when `ask` is `true`) and after `allow(false)`, nothing is recorded, no id is made and nothing is sent; on a first install before `setup` or `onShown`, the first start stays in memory only so an `ask: true` app never records or sends even if `main` crashes.
+**Starts, bugs, crashes and `cut`.** Only starts with a screen count (headless jobs do not, until opened). `onStart` writes an `open` marker (`pid`, `build`, `release`, `channel`, `day`, `had_bug`) in `noBackupFilesDir/counts/open` on a background thread. Each start is finalized once: at `onWell` (10 s, background, normal exit or restart), at `onFailed`, or on the next start if an old `open` remained. Three outcomes stay separate: **script bugs** (`bug_starts`, in `bad`), **real crashes** (`crashes`, in `bad`: `onFailed`, or on Android 11+ / API 30+ `ActivityManager.getHistoricalProcessExitReasons` matching `pid` with `CRASH`, `CRASH_NATIVE` or `ANR`), and **`cut`** (ended early for another or unknown reason: user swipe, low memory, battery, or any leftover `open` on Android 8–10 / API 26–29 where exit reasons do not exist). **`cut` is reported and shown, never in `bad`.** So `bad <= starts` always holds. Before `allow(true)` (when `ask` is `true`) and after `allow(false)`, nothing is recorded, no id is made and nothing is sent; on a first install before the module supplies its settings, the first start stays in memory only so an `ask: true` app never records or sends even if `main` crashes.
 
 ## Every byte that leaves the phone, and when
 

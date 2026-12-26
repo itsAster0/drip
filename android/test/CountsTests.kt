@@ -16,7 +16,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import plugin.counts.Phones
-import plugin.counts.Setup
 import plugin.counts_android.CountsCore
 import plugin.counts_android.ExitKind
 import plugin.counts_android.PhoneId
@@ -116,6 +115,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
                 hasScreen = true,
             )
             val core = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { 101 }, exitOf = { ExitKind.CUT })
+            core.begin(Phones.Month, false)
             core.handleStart(info)
             core.handleShown(info)
             core.handleWell(info)
@@ -176,18 +176,21 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             val info = AppInfo(id = "in.example", release = 4, build = "aaaa1111bbbb2222", server = server.baseUrl)
             // Start 1: ends early (user swipe / low memory -> CUT, NOT in bad).
             val c1 = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = { reasons[it] ?: ExitKind.CUT })
+            c1.begin(Phones.Month, false)
             c1.handleStart(info)
             c1.handleShown(info)
             reasons[201] = ExitKind.CUT
 
             // Start 2: picks up Start 1 as `cut`, then crashes cleanly (CRASH -> in bad).
             val c2 = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = { reasons[it] ?: ExitKind.CUT })
+            c2.begin(Phones.Month, false)
             c2.handleStart(info)
             c2.handleShown(info)
             reasons[202] = ExitKind.CRASH
 
             // Start 3: picks up Start 2 as real crash, hits a bug AND fails -> counted once in `bad`.
             val c3 = CountsCore(dir, runner.targetContext, clock = { now }, pidOf = { pid.incrementAndGet() }, exitOf = { reasons[it] ?: ExitKind.CUT })
+            c3.begin(Phones.Month, false)
             c3.handleStart(info)
             c3.handleShown(info)
             c3.handleBug("Range 3:7 0:2")
@@ -213,7 +216,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         CountsServerStub().use { server ->
             val info = AppInfo(id = "in.example", release = 5, server = server.baseUrl)
             val core = CountsCore(dir, runner.targetContext, clock = { now })
-            core.setup(Setup(Phones.Off, false))
+            core.begin(Phones.Off, false)
             // Fail before first screen (no `handleShown`, nothing to go back to).
             core.handleStart(info)
             core.handleBug("Range 1:2")
@@ -248,6 +251,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         CountsServerStub().use { server ->
             val info = AppInfo(id = "drip.demo", release = 2, build = "1f0c2a9b4e8d7c6a", server = server.baseUrl, undone = listOf(3L))
             val core = CountsCore(dir, runner.targetContext, clock = { now })
+            core.begin(Phones.Month, false)
             core.handleStart(info)
             core.handleShown(info)
             same(1, core.sendDue(info), "undone sends immediately")
@@ -308,7 +312,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             val core = CountsCore(dir, runner.targetContext, clock = { now }, phoneId = phoneId)
 
             // 1. Phones.Off: no id, no id_source, no salt, no Keystore key.
-            core.setup(Setup(Phones.Off, false))
+            core.begin(Phones.Off, false)
             core.handleStart(info)
             core.handleShown(info)
             core.handleBug("Range 1:1")
@@ -321,7 +325,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(false, phoneId.hasKeystoreKey(), "Off creates no Keystore key")
 
             // 2. Phones.Month: Dec 31 collected offline + Jan 3 collected, BOTH sent on Jan 3.
-            core.setup(Setup(Phones.Month, false))
+            core.begin(Phones.Month, false)
             now = dec31
             core.handleStart(info)
             core.handleShown(info)
@@ -370,7 +374,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(id1970 != idDec31 && id1970 != idJan03 && id1970 != id2099) { "wrong-clock periods must differ" }
 
             // 4. Phones.Always: Dec 31 and Jan 3 share the exact same id.
-            core.setup(Setup(Phones.Always, false))
+            core.begin(Phones.Always, false)
             now = dec31
             core.handleStart(info); core.handleShown(info); core.handleBug("Range 7:1"); core.handleWell(info)
             now = jan03
@@ -382,7 +386,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             check(always1 != idDec31 && always1 != idJan03) { "Always period differs from Month" }
 
             // 5. Switching to Phones.Off deletes salt and Keystore key immediately.
-            core.setup(Setup(Phones.Off, false))
+            core.begin(Phones.Off, false)
             same(false, phoneId.hasSalt(), "Phones.Off deletes salt")
             same(false, phoneId.hasKeystoreKey(), "Phones.Off deletes Keystore key")
         }
@@ -399,7 +403,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         CountsServerStub().use { server ->
             val info = AppInfo(id = "in.example", release = 2, server = server.baseUrl)
             val core = CountsCore(dir, runner.targetContext, clock = { now }, phoneId = phoneId)
-            core.setup(Setup(Phones.Month, false))
+            core.begin(Phones.Month, false)
             core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
             now = jan03
             core.handleStart(info); core.handleShown(info); core.handleBug("Range 2:1"); core.handleWell(info)
@@ -441,11 +445,11 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         val now = 1_767_222_000_000L
         CountsServerStub().use { server ->
             val info = AppInfo(id = "in.example", release = 3, server = server.baseUrl)
-            // 1. Cold install crash before setup/onShown: nothing written or sent.
+            // 1. Cold install crash before settings/onShown: nothing written or sent.
             val cold = CountsCore(dir, runner.targetContext, clock = { now }, phoneId = phoneId)
             cold.handleStart(info)
             cold.handleFailed()
-            same(0, cold.sendDue(info, force = true), "cold crash before setup sends nothing")
+            same(0, cold.sendDue(info, force = true), "cold crash before settings sends nothing")
             same(false, File(dir, "open").exists(), "no open file on cold crash")
             same(false, File(dir, "queue").exists(), "no queue file on cold crash")
             same(false, phoneId.hasSalt(), "no salt on cold crash")
@@ -453,7 +457,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
 
             // 2. ask = true: starts, bugs, failures all ignored until allow(true).
             val core = CountsCore(dir, runner.targetContext, clock = { now }, phoneId = phoneId)
-            core.setup(Setup(Phones.Month, ask = true))
+            core.begin(Phones.Month, ask = true)
             same(false, core.isAllowed(), "allowed is false before consent")
             core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
             core.handleStart(info); core.handleFailed()
@@ -624,7 +628,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         CountsServerStub().use { server ->
             val info = AppInfo(id = "in.example", release = 1, server = server.baseUrl)
             val core = CountsCore(ksDir, runner.targetContext, clock = { now }, phoneId = stickyId)
-            core.setup(Setup(Phones.Month, false))
+            core.begin(Phones.Month, false)
             core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
             same(1, core.sendDue(info, force = true), "initial keystore batch sent")
             val r0 = parseLines(server.received[0].body)
@@ -656,7 +660,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
                 server.statusFor = { if (++attempt == 1) dropCode else 204 }
                 val info = AppInfo(id = "in.example", release = 1, server = server.baseUrl)
                 val core = CountsCore(dDir, runner.targetContext, clock = { now })
-                core.setup(Setup(Phones.Off, false))
+                core.begin(Phones.Off, false)
                 core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
                 now += 86_400_000L
                 core.handleStart(info); core.handleShown(info); core.handleBug("Range 2:1"); core.handleWell(info)
@@ -672,22 +676,26 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
                 server.status = keepCode
                 val info = AppInfo(id = "in.example", release = 1, server = server.baseUrl)
                 val core = CountsCore(kDir, runner.targetContext, clock = { now })
-                core.setup(Setup(Phones.Off, false))
+                core.begin(Phones.Off, false)
                 core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
                 same(0, core.sendDue(info, force = true), "$keepCode does not count as sent")
                 same(1, core.queueCount(), "$keepCode keeps batch queued")
             }
         }
 
-        // 4a. Late setup(ask = true) after first screen wipes previously recorded queue, open and id.
+        // 4a. Late settings(ask = true) after first screen wipes previously recorded queue, open and id.
         val lateDir = File(dir, "late-ask").apply { deleteRecursively() }
         val lateId = PhoneId(lateDir, "drip-counts-late-ask").apply { delete() }
         CountsServerStub().use { server ->
             val info = AppInfo(id = "in.example", release = 1, server = server.baseUrl)
             val core = CountsCore(lateDir, runner.targetContext, clock = { now }, phoneId = lateId)
+            core.begin(Phones.Month, false)
             core.handleStart(info); core.handleShown(info); core.handleBug("Range 1:1"); core.handleWell(info)
-            same(1, core.queueCount(), "recorded before late setup")
-            core.setup(Setup(Phones.Month, ask = true))
+            same(1, core.queueCount(), "recorded before late settings")
+            core.awaitSettings()
+            core.onSync(info)
+            same(0, server.received.size, "a new module never inherits permission to send")
+            core.begin(Phones.Month, ask = true)
             same(false, core.isAllowed(), "disallowed after late ask=true")
             same(0, core.queueCount(), "late ask=true cleared queue")
             same(false, File(lateDir, "open").exists(), "late ask=true deleted open")
@@ -709,7 +717,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
 
         val fullDiskDir = File(dir, "full-disk").apply { deleteRecursively(); mkdirs() }
         val fdCore = CountsCore(fullDiskDir, runner.targetContext, clock = { now })
-        fdCore.setup(Setup(Phones.Off, ask = false))
+        fdCore.begin(Phones.Off, ask = false)
         same(true, fdCore.isAllowed(), "allowed before full-disk opt-out")
         // Block meta.new write by placing a directory there so saveMetaLocked() fails as on a full disk.
         File(fullDiskDir, "meta.new").mkdirs()
