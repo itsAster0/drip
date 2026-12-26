@@ -247,6 +247,19 @@ impl Server {
         Ok(Some(book))
     }
 
+    pub fn counts(&self) -> Result<String> {
+        let bytes = self.ask(
+            "GET",
+            &format!("api/{}/counts", self.app),
+            Some(&self.as_developer()?),
+            None,
+        )?;
+        let text = String::from_utf8(bytes)
+            .ok()
+            .filter(|s| !s.chars().any(|c| c.is_control() && c != '\n'));
+        text.ok_or_else(|| one("The server sent an unreadable counts report".into()))
+    }
+
     /// Adds this app with its public keys.
     pub fn add(&self, key: &Key, second: Vec<u8>) -> Result<(), No> {
         let change = new_app(&self.app, key.clone(), second).encode();

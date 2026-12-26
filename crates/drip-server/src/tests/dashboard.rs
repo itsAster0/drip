@@ -1210,3 +1210,29 @@ fn any_bytes_are_a_form_or_none() {
         let _ = fields(&drip_fuzz::damage(begin.as_bytes(), seed));
     }
 }
+
+#[test]
+fn counts_need_a_cookie_and_show_places_bands_and_a_table() {
+    let r = real("counts-page", |_| {});
+    r.add();
+    r.release(1);
+    assert!(is_login(&r.look("/in.example/counts", "")));
+    let cookie = r.inside();
+    r.look("/in.example", &cookie)
+        .has("/dashboard/in.example/counts");
+    let post = |body: &str| r.ask("POST /in.example/counts", "", body.as_bytes()).0;
+    let body = "drip counts 1\nmsg 0000000000000001\napp in.example\nrelease 1\nday 2020-01-01\nstarts 3\nbad 1\nbug_starts 1\ncrashes 0\nmem_warn 2\nmem_over 1\nmem_peak 64 2\nbug 1 Memory 3:7\n";
+    assert_eq!(post(&body.replace("Memory", "<script>")), 400);
+    assert_eq!(post(body), 200);
+    let page = r.look("/in.example/counts", &cookie);
+    for fragment in [
+        "<table",
+        "<svg",
+        "2 of 3 starts over the warning, 1 stopped",
+        "drip bug",
+        "Memory 3:7",
+    ] {
+        page.has(fragment);
+    }
+    page.lacks("<script");
+}

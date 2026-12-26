@@ -874,3 +874,16 @@ fn rules_on_channel_and_release_send() {
     ]);
     assert!(ok && text.contains("also takes back release 7"), "{text}");
 }
+
+#[test]
+fn counts_uses_the_app_key_or_a_login() {
+    let place = Place::new("counts");
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let read = "counts app.drip";
+    assert!(ann.good(read).contains("No counts yet"));
+    std::fs::remove_file(ann.0.join(".keys/release.pem")).unwrap();
+    assert!(ann.good(read).contains("No counts yet"));
+    std::fs::remove_file(ann.0.join(".keys/login")).unwrap();
+    assert!(ann.bad(read).contains("nor a login"));
+}

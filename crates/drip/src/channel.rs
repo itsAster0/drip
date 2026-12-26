@@ -74,12 +74,21 @@ pub fn command(args: &[String]) -> Option<bool> {
     Some(say(channel(&asked)))
 }
 
-fn channel(asked: &Asked) -> Result<String> {
-    let project = folder_of(&asked.words[0]);
+pub fn counts(file: &str) -> Result<String> {
+    let (server, _) = connected(file)?;
+    server.counts()
+}
+
+fn connected(file: &str) -> Result<(Server, Book)> {
+    let project = folder_of(file);
     let kept = Kept::read(&project.join("release"))?;
-    let (server, book) = online(project, &kept)?.ok_or_else(|| {
+    online(project, &kept)?.ok_or_else(|| {
         one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
-    })?;
+    })
+}
+
+fn channel(asked: &Asked) -> Result<String> {
+    let (server, book) = connected(&asked.words[0])?;
     let state = &book.state;
     let (zone, zone_note) = LocalZone::system_or_utc();
     let needs_zone = asked.at.is_some()

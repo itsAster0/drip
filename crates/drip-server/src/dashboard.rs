@@ -52,6 +52,8 @@ macro_rules! put {
 /// HTML. What isn't written here in the code is text.
 struct Page(String);
 
+mod counts;
+
 impl Page {
     fn html(&mut self, html: &'static str) {
         self.0.push_str(html);
@@ -282,6 +284,7 @@ impl Server {
         let text = match path[..] {
             [] => self.apps(here)?,
             [app] => self.app(here, app)?,
+            [app, "counts"] => self.counts_page(here, app)?,
             [app, "releases"] => self.releases(here, app, u64::MAX)?,
             [app, "releases", last] => self.releases(here, app, up_to(last)?)?,
             [app, "changes"] => self.changes(here, app, u64::MAX)?,
@@ -412,6 +415,7 @@ impl Server {
         };
         Ok(whole(app, Some(here), |out| {
             put!(out; "<h1>" (app) "</h1>\n");
+            put!(out; "<p><a href=\"/dashboard/" (app) "/counts\">Counts and memory</a></p>");
             let count = state.slips.len();
             let end = if count == 1 { "" } else { "s" };
             put!(out; "<p class=\"soft\">" (count) " release" (end) ", " (room(state.room)) " of modules</p>\n<h2>Channels</h2>\n");

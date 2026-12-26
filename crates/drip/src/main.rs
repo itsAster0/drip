@@ -78,6 +78,7 @@ drip rollback <app.drip> <manifest> [--to <release>] [--send] [--yes] [--try] [-
                                            Makes a new release with the code of an older one: `@-1`, or what --to names. It says what that
                                            changes for people and asks first. With --yes it doesn't ask, and with --try it writes nothing
 drip sync <app.drip> <manifest>            Gets the releases that are on the server and not here, and checks them. Gives the server what it has lost
+drip counts <app.drip>                     Shows daily and monthly phones, starts, bugs and memory by release
 drip channel <app.drip> [<channel> [<release>] [--share '10, 50 after 6h'] [--for 'android 12..'] [--at '2026-12-28 09:00'] [--steps 'mon-fri 9-17'] [--stop] [--cancel] [--new] [--add] | --remind 30d] [--yes]
                                            Shows what each channel gives to phones, or changes one: gives it a release such as `beta@`, sends
                                            that to more phones or to those fitting a rule, schedules it, stops or cancels it, or sets defaults. It says what will happen and asks first
@@ -166,6 +167,7 @@ fn main() -> ExitCode {
         ("built", [file, manifest, files @ ..]) => Some(built::built(file, manifest, files)),
         ("lsp", []) => Some(lsp::serve()),
         ("keys", [file]) => Some(release::keys(file)),
+        ("counts", [file]) => Some(release::say(channel::counts(file))),
         ("sync", [file, manifest]) => Some(sync::command(file, manifest)),
         ("run", [file]) => Some(run::run(file)),
         ("show", [file]) => Some(run::show(file, None)),
