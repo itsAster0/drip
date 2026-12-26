@@ -228,6 +228,7 @@ impl<'a> Checker<'a> {
             ItemKind::Look(it) => ("", item.span, Node::Look(it)),
             ItemKind::On(it) => ("", it.event.span, Node::On(it)),
             ItemKind::Test(it) => ("", item.span, Node::Test(it)),
+            ItemKind::Always(it) => ("", item.span, Node::Always(it)),
             ItemKind::Needs(it) => ("", it.span, Node::Needs(it)),
             ItemKind::Answer {
                 effect,

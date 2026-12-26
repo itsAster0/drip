@@ -47,6 +47,7 @@ enum Place {
     Here,
     /// An event, a test or a fetch, where everything is allowed.
     Event,
+    Always,
     OnChange,
     Draw,
     Let,
@@ -85,6 +86,7 @@ impl Place {
             Place::Wait => "in what an `on` waits for",
             Place::Kept | Place::IfKept(..) => "in a function that is kept in a value",
             Place::OnChange => "in `on change`",
+            Place::Always => "in an `always` block",
             Place::Word => "in a `word fn`",
             Place::Worker => "in a `worker fn`, which runs on its own thread",
             Place::Here | Place::Event => "here",
@@ -131,6 +133,9 @@ impl Place {
             }
             (Place::OnChange, _) => {
                 "work the value out where it's shown, or set it in the event that changes the other one"
+            }
+            (Place::Always, _) => {
+                "an `always` block only checks state and the screen; it cannot pause or change state"
             }
             (Place::Wait, _) => "work it out before, and use the name of the value here",
             (Place::Word, _) => "do it in the block that the word gets",
@@ -795,7 +800,12 @@ impl<'t> Scan<'_, '_, 't> {
         if !call.of.is_empty() && self.c.is_kept_alone_for(id, &call.of) {
             self.step(Some(Act::Save), None, span, place);
         }
-        self.step(None, Some(id), span, place);
+        if !(place == Place::Always
+            && c.decls[id].file == c.language
+            && c.decls[id].name == "check")
+        {
+            self.step(None, Some(id), span, place);
+        }
         if call.scope.is_none() && !matches!(c.nodes[id], Node::Screen(_)) {
             self.need(Need::Of(id), span);
         }
@@ -900,6 +910,7 @@ impl<'t> Scan<'_, '_, 't> {
                 self.on(&on.event, &on.body.block);
             }
             DeclKind::Test(body) => self.body(body, Place::Event),
+            DeclKind::Always(body) => self.body(body, Place::Always),
             DeclKind::Word(value) => self.body(&value.body, Place::Build),
             DeclKind::Needs { inputs, .. } => {
                 for body in inputs {
@@ -1885,7 +1896,7 @@ pub(super) fn each_body(kind: &mut DeclKind, f: &mut dyn FnMut(&mut Block)) {
         }
         DeclKind::Source { fetch, .. } => f(&mut fetch.block),
         DeclKind::On(on) => f(&mut on.body.block),
-        DeclKind::Test(body) => f(&mut body.block),
+        DeclKind::Test(body) | DeclKind::Always(body) => f(&mut body.block),
         DeclKind::Word(value) => f(&mut value.body.block),
         _ => {}
     }

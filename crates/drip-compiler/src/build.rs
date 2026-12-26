@@ -81,14 +81,14 @@ pub fn cannot_run(app: &App, files: usize) -> Vec<Error> {
                 DeclKind::Fn(it) | DeclKind::Screen(it) | DeclKind::View(it) => {
                     it.generics.is_empty()
                 }
-                DeclKind::On(_) | DeclKind::Test(_) => true,
+                DeclKind::On(_) | DeclKind::Test(_) | DeclKind::Always(_) => true,
                 _ => false,
             }
     });
     // Together with a test, effects would be answered and never asked.
     let (tests, others): (Vec<Id>, Vec<Id>) = wanted
         .map(|(id, _)| id)
-        .partition(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
+        .partition(|&id| matches!(app.decls[id].kind, DeclKind::Test(_) | DeclKind::Always(_)));
     let mut all: Vec<Error> = vec![];
     let mut done = HashSet::new();
     if !others.is_empty() {

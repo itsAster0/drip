@@ -393,6 +393,14 @@ impl<'a> Checker<'a> {
                 self.decls[id].name.clone_from(&it.name);
                 self.decls[id].kind = DeclKind::Test(body);
             }
+            Node::Always(it) => {
+                let body = self.alone(id, |c| {
+                    c.ctx.always = true;
+                    c.block(&it.body)
+                });
+                self.decls[id].name.clone_from(&it.name);
+                self.decls[id].kind = DeclKind::Always(body);
+            }
             Node::Word(it) => self.word(id, it),
             Node::Needs(it) => self.needs(id, it),
             Node::Answer(effect, with, parts) => self.answer_with(id, effect, with, parts),

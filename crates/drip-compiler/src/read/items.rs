@@ -46,6 +46,7 @@ impl Reader<'_> {
                     | ItemKind::Answer { .. }
                     | ItemKind::On(_)
                     | ItemKind::Test(_)
+                    | ItemKind::Always(_)
                     | ItemKind::Word(_)
                     | ItemKind::Statement(_)
             );
@@ -126,6 +127,7 @@ impl Reader<'_> {
             "behavior" if named => self.behavior(),
             "on" if named => Ok(ItemKind::On(self.on()?)),
             "test" if next == Kind::Quote => self.test(),
+            "always" if next == Kind::Quote => self.always(),
             "type" | "enum" | "effect" | "screen" | "scope" | "theme" | "behavior"
                 if next == Kind::BraceOpen =>
             {
@@ -1243,6 +1245,14 @@ impl Reader<'_> {
     }
 
     fn test(&mut self) -> Res<ItemKind> {
+        Ok(ItemKind::Test(self.named_block("a test")?))
+    }
+
+    fn always(&mut self) -> Res<ItemKind> {
+        Ok(ItemKind::Always(self.named_block("an `always` block")?))
+    }
+
+    fn named_block(&mut self, what: &str) -> Res<Test> {
         self.bump();
         let at = self.at;
         let text = self.text_value()?;
@@ -1254,7 +1264,7 @@ impl Reader<'_> {
                     let span = self.span(at);
                     self.error_at(
                         span,
-                        "The name of a test has no values in it",
+                        format!("The name of {what} has no values in it"),
                         "write `\\{` for a brace",
                     );
                     String::new()
@@ -1262,10 +1272,10 @@ impl Reader<'_> {
             },
             _ => String::new(),
         };
-        Ok(ItemKind::Test(Test {
+        Ok(Test {
             name,
             body: self.block(Place::Function, false)?,
-        }))
+        })
     }
 }
 

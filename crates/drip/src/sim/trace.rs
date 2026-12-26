@@ -1,5 +1,6 @@
 //! Concrete choice traces, fault kinds, step logs, and disturbance counters for `drip sim`.
 
+use drip_code::border::Value;
 use drip_compiler::Spot;
 
 /// Built-in and app-defined fault kinds.
@@ -197,8 +198,14 @@ pub struct Fault {
     /// Source place for deduplication and `// sim:` acceptance.
     pub spot: Option<Spot>,
     pub test_name: String,
+    pub test_index: usize,
     pub seed: u64,
     pub steps: Vec<Step>,
+    pub schedule: Schedule,
+    /// Raw report values from a failing `always` block `(decl_id, results)`, decoded on the main thread.
+    pub report: Option<(usize, Vec<Value>)>,
+    /// Path of the generated `drip replay 1` file, when replayable.
+    pub replay_path: Option<String>,
     pub other_ways: usize,
 }
 
@@ -206,10 +213,10 @@ impl Fault {
     /// Key used to deduplicate identical faults across runs.
     pub fn dedup_key(&self) -> (FaultKind, Option<(usize, usize)>, String) {
         let place = self.spot.map(|s| (s.file, s.span.start));
-        let key_title = if place.is_some() {
-            String::new()
-        } else {
+        let key_title = if self.kind == FaultKind::Always || place.is_none() {
             self.title.clone()
+        } else {
+            String::new()
         };
         (self.kind, place, key_title)
     }

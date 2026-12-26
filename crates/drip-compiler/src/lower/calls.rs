@@ -108,7 +108,11 @@ impl<'t> Lower<'t> {
         }
         if self.is_language(id, "check") {
             if let Some(Some(good)) = call.inputs.first() {
-                if self.app.sim && self.f.test.is_some() {
+                let in_test = self
+                    .f
+                    .test
+                    .is_some_and(|decl| matches!(self.app.decls[decl].kind, DeclKind::Test(_)));
+                if self.app.sim && in_test {
                     self.expr(good);
                 } else {
                     self.check(good, span);

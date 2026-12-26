@@ -326,6 +326,8 @@ pub enum DeclKind {
     Look(Look),
     On(On),
     Test(Body),
+    /// `always "name" { check(..) }`: checked by `drip sim` after every drawn pause or event.
+    Always(Body),
     /// `job Name(..) { }`: one call, worked out by the build.
     Word(Value),
     /// `needs Http("example.com")`

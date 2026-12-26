@@ -308,3 +308,292 @@ test "signs in" {
         "private text leaked:\n{text}"
     );
 }
+
+#[test]
+fn always_catches_double_send_on_lost_reply() {
+    let path = temp_app(
+        "double_send",
+        r#"
+effect Pay { charge(amount: int) -> text! }
+state sent = false
+state msg = "ready"
+
+fn pay() {
+  if sent { return }
+  let receipt = Pay.charge(50) else {
+    msg = "retry"
+    return
+  }
+  sent = true
+  msg = receipt
+}
+
+screen Checkout() {
+  column {
+    text(msg)
+    button("Pay") { pay() }
+  }
+}
+
+fn main() { open(Checkout()) }
+
+always "never charges twice" {
+  check(calls(Pay.charge) <= 1)
+}
+
+test "user pays once" {
+  answer(Pay.charge, "ok-1")
+  open(Checkout())
+  press("Pay")
+  check(shows("ok-1"))
+}
+"#,
+    );
+    let out = run_sim(&path, &["--seed", "1", "--runs", "60"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "expected always fault for double charge, got:\n{text}\nstderr:\n{err}"
+    );
+    assert!(
+        text.contains("fault always:") && text.contains("never charges twice"),
+        "got:\n{text}\nstderr:\n{err}"
+    );
+    assert!(
+        text.contains("answer lost") || text.contains("fails with"),
+        "expected lost-reply or failure step, got:\n{text}"
+    );
+    // Same seed reproduces the exact minimized trace.
+    let again = run_sim(&path, &["--seed", "1", "--runs", "60"]);
+    assert_eq!(out.stdout, again.stdout);
+}
+
+#[test]
+fn always_catches_stale_search_answer_out_of_order() {
+    let path = temp_app(
+        "stale_search",
+        r#"
+effect Search { find(q: text) -> text! }
+state query = ""
+state shown_for = ""
+state result = ""
+
+fn run_search(q: text) {
+  query = q
+  let got = Search.find(q) else { return }
+  shown_for = q
+  result = got
+}
+
+screen Find() {
+  column {
+    text(result)
+    button("Search A") { run_search("a") }
+    button("Search B") { run_search("b") }
+  }
+}
+
+fn main() { open(Find()) }
+
+always "result matches latest query" {
+  check(shown_for == "" || shown_for == query)
+}
+
+test "searches twice" {
+  answer(Search.find, q => "hits:{q}")
+  open(Find())
+  press("Search A")
+  press("Search B")
+  check(shows("hits:b"))
+}
+"#,
+    );
+    let out = run_sim(&path, &["--seed", "1", "--runs", "80"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "expected stale search always fault, got:\n{text}\nstderr:\n{err}"
+    );
+    assert!(
+        text.contains("fault always:") && text.contains("result matches latest query"),
+        "got:\n{text}\nstderr:\n{err}"
+    );
+}
+
+#[test]
+fn always_rejects_pausing_or_mutating_body() {
+    let mutates = temp_app(
+        "always_mutates",
+        r#"
+state x = 0
+always "bad" {
+  x = 1
+  check(x == 1)
+}
+fn main() { }
+"#,
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .arg("check")
+        .arg(&mutates)
+        .output()
+        .expect("runs drip check");
+    assert!(
+        !out.status.success(),
+        "expected check error for mutating always:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let pauses = temp_app(
+        "always_pauses",
+        r#"
+effect Net { get() -> text! }
+always "bad" {
+  let _ = Net.get() else { return }
+  check(true)
+}
+fn main() { }
+"#,
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .arg("check")
+        .arg(&pauses)
+        .output()
+        .expect("runs drip check");
+    assert!(
+        !out.status.success(),
+        "expected check error for pausing always:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn fmt_preserves_always_block() {
+    let code = r#"state x = 0
+
+always "non negative" {
+  check(x >= 0)
+}
+
+fn main() { }
+"#;
+    let path = temp_app("fmt_always", code);
+    let out = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .arg("fmt")
+        .arg("--check")
+        .arg(&path)
+        .output()
+        .expect("runs drip fmt");
+    assert!(
+        out.status.success(),
+        "drip fmt --check failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn replay_file_replays_cleanly_and_hides_private() {
+    let dir = std::env::temp_dir().join(format!("drip-sim-replay-dir-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let path = temp_app(
+        "replay_http",
+        r#"
+use net
+
+state secret: private text = ""
+state items: [text] = []
+state first = ""
+
+fn load() {
+  let body = Net.get("https://example.com/items") else {
+    items = []
+    first = items[0]
+    return
+  }
+  first = body
+}
+
+screen Home() {
+  column {
+    input(secret, hint: "Token", secret: true) { v => secret = v }
+    text(first)
+    button("Load") { load() }
+  }
+}
+
+fn main() { open(Home()) }
+
+test "loads page" {
+  answer(Net.get, "ok")
+  open(Home())
+  write("top-secret-token-99", by: "Token")
+  press("Load")
+  check(shows("ok"))
+}
+"#,
+    );
+    let plugins = path.parent().unwrap().join("plugins");
+    fs::create_dir_all(&plugins).unwrap();
+    fs::write(
+        plugins.join("net.drip"),
+        "pub effect Net { get(url: text) -> text! }\nanswer Net\n",
+    )
+    .unwrap();
+    let dir_str = dir.to_string_lossy().to_string();
+    let out = run_sim(
+        &path,
+        &["--seed", "1", "--runs", "40", "--replay", &dir_str],
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "expected bug fault, got:\n{text}\nstderr:\n{err}"
+    );
+    assert!(
+        !text.contains("top-secret-token-99"),
+        "private value leaked to stdout:\n{text}"
+    );
+    let replay_line = text
+        .lines()
+        .find(|l| l.contains("Replay: drip replay "))
+        .unwrap_or_else(|| panic!("expected Replay line in output:\n{text}"));
+    let replay_file = replay_line
+        .trim()
+        .strip_prefix("Replay: drip replay ")
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let replay_contents = fs::read_to_string(replay_file).expect("replay file exists");
+    assert!(
+        replay_contents.starts_with("drip replay 1\n"),
+        "bad replay header:\n{replay_contents}"
+    );
+    assert!(
+        !replay_contents.contains("top-secret-token-99"),
+        "private value leaked into replay file:\n{replay_contents}"
+    );
+    let replayed = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .arg("replay")
+        .arg(replay_file)
+        .arg(&path)
+        .output()
+        .expect("runs drip replay");
+    let r_out = String::from_utf8_lossy(&replayed.stdout);
+    let r_err = String::from_utf8_lossy(&replayed.stderr);
+    assert!(
+        replayed.status.success(),
+        "drip replay failed:\n{r_out}\nstderr:\n{r_err}\nfile:\n{replay_contents}"
+    );
+    assert!(
+        !r_out.contains("it isn't the same") && !r_out.contains("can't be read"),
+        "drip replay diverged:\n{r_out}\nfile:\n{replay_contents}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -1,5 +1,6 @@
 //! Runs one deterministic simulation of a test with realistic phone perturbations and built-in fault detectors.
 
+use super::replay::{ReplayEvent, ReplayLog};
 use super::rng::Rng;
 use super::trace::{
     CallChoice, CallOutcome, Fault, FaultKind, Injected, Perturb, Schedule, Stats, Step,
@@ -7,16 +8,18 @@ use super::trace::{
 use crate::live::{Asker, in_file};
 use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
-use drip_code::needs::{WORKER, heard, without_hosts};
-use drip_compiler::{ANSWERED, EVENT, GAVE, HAPPEN, Lines, OLDER, ORIGINAL, SIM_MISSING, Spot};
+use drip_code::needs::{TELL, WORKER, heard, without_hosts};
+use drip_compiler::{
+    ANSWERED, CAME, EVENT, GAVE, HAPPEN, Lines, OLDER, ORIGINAL, SIM_MISSING, Spot,
+};
 use drip_engine::layout::{Id, hears};
 use drip_engine::live::{End, Live, Out, Outside, Word, take_older};
-use drip_engine::saved::{Pretend, Saved, ToyVault};
+use drip_engine::saved::{Pretend, Reads, Saved, ToyVault};
 use drip_engine::timers::Timers;
 use drip_engine::window::{Letters, VEIL, Window};
 use drip_vm::workers::{self, Call, Config, Done, Workers};
 use drip_vm::{Failure, Limits, Vm};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -60,16 +63,28 @@ pub struct TestMeta {
     pub setup: Option<String>,
 }
 
+/// One `always "name" { .. }` invariant to check after every drawn pause or event.
+#[derive(Clone, Debug)]
+pub struct InvariantMeta {
+    pub id: usize,
+    pub name: String,
+    pub start: String,
+    pub spot: Spot,
+}
+
 /// Read-only plan shared across worker threads (`Send + Sync`).
 pub struct Plan {
     pub module: Checked,
     pub main_start: Option<String>,
     pub fetches: HashMap<usize, String>,
     pub effects: HashMap<String, EffectMeta>,
+    /// Names of genuine `effect` calls (not answered internal Drip functions), for `drip replay` eligibility.
+    pub real_effects: HashSet<String>,
     pub lines: Lines,
     pub drawn: HashMap<i64, (Spot, bool)>,
     /// Module function indices that belong directly to `test` bodies (not app code).
     pub test_funcs: HashSet<usize>,
+    pub invariants: Vec<InvariantMeta>,
     pub languages: Vec<String>,
     pub plugin_files: Vec<bool>,
     pub tests: Vec<TestMeta>,
@@ -151,6 +166,7 @@ enum Asked {
 struct InFlight {
     call: u64,
     seq: usize,
+    effect_nth: usize,
     name: String,
     due: Duration,
     outcome: CallOutcome,
@@ -358,7 +374,14 @@ enum Driver<'a> {
 
 /// Runs one deterministic simulation of `plan.tests[test_index]`.
 pub fn run_one(plan: &Plan, test_index: usize, seed: u64, replay: Option<&Schedule>) -> RunResult {
-    run_with_probe(plan, test_index, seed, replay, None)
+    run_with_probe(plan, test_index, seed, replay, None, None)
+}
+
+/// Replays a minimized `schedule` once and collects a `ReplayLog` for `drip replay`.
+pub fn record_replay(plan: &Plan, test_index: usize, seed: u64, schedule: &Schedule) -> ReplayLog {
+    let mut log = ReplayLog::default();
+    run_with_probe(plan, test_index, seed, Some(schedule), None, Some(&mut log));
+    log
 }
 
 /// Optional extra action executed at the end of a replay to probe whether an `above` overlay is genuinely stuck.
@@ -374,6 +397,7 @@ fn run_with_probe(
     seed: u64,
     replay: Option<&Schedule>,
     probe: Option<OverlayProbe>,
+    mut rlog: Option<&mut ReplayLog>,
 ) -> RunResult {
     let test = &plan.tests[test_index];
     let files = Pretend::new(seed);
@@ -431,7 +455,7 @@ fn run_with_probe(
         }
     };
 
-    let saved = match Saved::in_memory(&files, ToyVault::new(1)) {
+    let mut saved = match Saved::in_memory(&files, ToyVault::new(1)) {
         Ok(saved) => saved,
         Err(err) => {
             let fault = make_fault(
@@ -451,6 +475,20 @@ fn run_with_probe(
             };
         }
     };
+    if rlog.is_some() {
+        saved.reads = Some(Reads::default());
+    }
+    if let Some(log) = rlog.as_deref_mut() {
+        log.clock = clock_offset;
+        log.events.push(ReplayEvent::Window {
+            ms: 0,
+            width: 400,
+            height: 800,
+            letters: 1.0,
+            dark: false,
+            rtl: false,
+        });
+    }
 
     let mut sim = SimState::new(plan, saved, now, clock_offset, channel, &test.start);
     let mut steps: Vec<Step> = vec![];
@@ -463,17 +501,43 @@ fn run_with_probe(
     let mut left_root = false;
     let mut own_done = false;
     let mut post_kill_steps = 0usize;
+    let mut post_done_steps = 0usize;
     let mut after_kill = false;
 
     loop {
         // 1. Drain engine outputs.
         let out = std::mem::take(&mut sim.said.outs);
+        if let Some(log) = rlog.as_deref_mut() {
+            drain_saved_reads(&mut sim.live, log);
+            for item in &out {
+                if let Out::Tell { effect, inputs } = item {
+                    let name = sim.live.vm.text(*effect);
+                    if let Some(rest) = name.strip_prefix(TELL)
+                        && let Some(rest) = rest.strip_prefix(CAME)
+                        && let Some(bare) = rest.strip_prefix(ANSWERED)
+                        && !inputs.is_empty()
+                    {
+                        let nth = sim
+                            .pending_nth
+                            .get_mut(bare)
+                            .and_then(VecDeque::pop_front)
+                            .unwrap_or(1);
+                        log.events.push(ReplayEvent::Answer {
+                            ms: sim.now.as_millis() as u64,
+                            effect: bare.to_string(),
+                            nth,
+                            results: inputs[1..].to_vec(),
+                        });
+                    }
+                }
+            }
+        }
         match check_engine_outs(
             plan, &mut sim, &out, test, test_index, seed, &steps, &driver, after_kill,
         ) {
             OutCheck::Fault(fault) => {
                 return RunResult {
-                    fault: Some(fault),
+                    fault: Some(*fault),
                     stats,
                 };
             }
@@ -614,6 +678,11 @@ fn run_with_probe(
                             if name.starts_with(ANSWERED) =>
                         {
                             let bare = &name[ANSWERED.len()..];
+                            if let Some(log) = rlog.as_deref_mut()
+                                && !plan.real_effects.contains(bare)
+                            {
+                                log.non_replayable = true;
+                            }
                             let asker_task = sim.live.asker(call).map(|it| it.0);
                             let asker =
                                 Asker::of(&mut sim.live, call, &plan.fetches, &mut sim.bugs);
@@ -659,9 +728,26 @@ fn run_with_probe(
                             }
                             let due = sim.now + Duration::from_millis(choice.delay_ms);
                             call_seq += 1;
+                            if let Some(last) = steps.last_mut()
+                                && !last.text.contains(" -> asks ")
+                                && (last.text.starts_with("tap ")
+                                    || last.text.starts_with("write "))
+                            {
+                                let at_spot = spot
+                                    .map(|s| format!(" ({})", plan.format_spot(s)))
+                                    .unwrap_or_default();
+                                last.text
+                                    .push_str(&format!(" -> asks {}{at_spot}", in_file(bare)));
+                            }
+                            let effect_nth = {
+                                let count = sim.effect_asked.entry(bare.to_string()).or_insert(0);
+                                *count += 1;
+                                *count
+                            };
                             sim.in_flight.push(InFlight {
                                 call,
                                 seq: call_seq,
+                                effect_nth,
                                 name: bare.to_string(),
                                 due,
                                 outcome: choice.outcome,
@@ -672,6 +758,9 @@ fn run_with_probe(
                             draw(&mut sim.live, &mut sim.said, &mut sim.window);
                             if sim.live.shows_something() {
                                 had_screen = true;
+                                if let Some(log) = rlog.as_deref_mut() {
+                                    log.had_screen = true;
+                                }
                             }
                             consecutive.clear();
                             steps.push(Step {
@@ -712,17 +801,41 @@ fn run_with_probe(
                                     let node = node_of_event(ev);
                                     let spot = node
                                         .and_then(|n| plan.spot_of_sites(&sim.live.views.sites(n)));
-                                    let label = safe_label(&sim.live, node, what);
+                                    let label = safe_label(plan, &sim.live, node, what);
+                                    if let Some(log) = rlog.as_deref_mut()
+                                        && let Some(n) = node
+                                    {
+                                        let way = sim.live.views.way_of(n);
+                                        log.events.push(ReplayEvent::Tap {
+                                            ms: sim.now.as_millis() as u64,
+                                            way: way.to_string(),
+                                        });
+                                    }
                                     last_tap = Some((ev.clone(), label.clone(), spot));
                                     steps.push(Step {
                                         text: format!("tap {label}"),
                                         spot,
                                     });
                                 } else if types {
-                                    let node = sim.window.field(by, parent);
+                                    let node = sim.window.field(by, parent).or_else(|| {
+                                        events.first().and_then(|ev| node_of_event(ev))
+                                    });
                                     let spot = node
                                         .and_then(|n| plan.spot_of_sites(&sim.live.views.sites(n)));
-                                    let shown = safe_label(&sim.live, node, what);
+                                    let shown = safe_label(plan, &sim.live, node, what);
+                                    if let Some(log) = rlog.as_deref_mut()
+                                        && let Some(n) = node
+                                    {
+                                        let way = sim.live.views.way_of(n);
+                                        let hidden = is_node_private(plan, &sim.live, n)
+                                            || shown == "private";
+                                        log.events.push(ReplayEvent::Typed {
+                                            ms: sim.now.as_millis() as u64,
+                                            way: way.to_string(),
+                                            text: what.clone(),
+                                            hidden,
+                                        });
+                                    }
                                     steps.push(Step {
                                         text: format!("write {shown}"),
                                         spot,
@@ -749,6 +862,13 @@ fn run_with_probe(
                         (name, _) if name.starts_with(HAPPEN) => {
                             consecutive.clear();
                             let event = name[HAPPEN.len()..].to_string();
+                            if let Some(log) = rlog.as_deref_mut() {
+                                log.events.push(ReplayEvent::Happened {
+                                    ms: sim.now.as_millis() as u64,
+                                    event: event.clone(),
+                                    inputs: inputs.clone(),
+                                });
+                            }
                             let starts: Vec<u32> = sim
                                 .hears
                                 .iter()
@@ -799,10 +919,24 @@ fn run_with_probe(
             draw(&mut sim.live, &mut sim.said, &mut sim.window);
             if sim.live.shows_something() {
                 had_screen = true;
+                if let Some(log) = rlog.as_deref_mut() {
+                    log.had_screen = true;
+                }
             }
             if !sim.said.outs.is_empty() {
                 continue;
             }
+        }
+
+        // Check `always` invariants at every drawn pause / settled event (never mid-event).
+        if (turn > 0 || own_done || !sim.in_flight.is_empty() || had_screen)
+            && let Some(fault) =
+                check_invariants(plan, &mut sim, test, test_index, seed, &steps, &driver)
+        {
+            return RunResult {
+                fault: Some(fault),
+                stats,
+            };
         }
 
         // Check blank screen (`stuck`) when not caused by root `back`.
@@ -826,8 +960,24 @@ fn run_with_probe(
 
         // 3. Maybe inject a perturbation at this turn boundary (while calls are in flight or between steps).
         turn += 1;
-        let can_inject =
-            !own_done || (after_kill && post_kill_steps < 4) || !sim.in_flight.is_empty();
+        let retry_after_error = own_done
+            && had_screen
+            && !sim.live.is_blank()
+            && (stats.failed_after > 0 || stats.failed_before > 0)
+            && post_done_steps < 3;
+        let replay_has_more = matches!(
+            &driver,
+            Driver::Replay {
+                schedule,
+                action_at,
+                ..
+            } if *action_at < schedule.actions.len()
+        );
+        let can_inject = !own_done
+            || (after_kill && post_kill_steps < 4)
+            || !sim.in_flight.is_empty()
+            || retry_after_error
+            || replay_has_more;
         if can_inject
             && let Some(action) = next_injection(
                 plan,
@@ -836,11 +986,15 @@ fn run_with_probe(
                 turn,
                 had_screen,
                 test.setup.is_some() && plan.main_start.is_some(),
+                retry_after_error,
                 &mut driver,
             )
         {
             if after_kill {
                 post_kill_steps += 1;
+            }
+            if own_done {
+                post_done_steps += 1;
             }
             match apply_injection(
                 plan,
@@ -858,6 +1012,7 @@ fn run_with_probe(
                 &mut after_kill,
                 &mut post_kill_steps,
                 &mut clock_offset,
+                rlog.as_deref_mut(),
             ) {
                 Ok(true) => continue,
                 Ok(false) => {}
@@ -882,6 +1037,8 @@ fn run_with_probe(
                     return RunResult { fault: None, stats };
                 }
             }
+        } else if retry_after_error {
+            post_done_steps += 1;
         }
 
         // 4. Advance time to next due in-flight call, timer, job, or source tick.
@@ -895,6 +1052,7 @@ fn run_with_probe(
             && sim.jobs.runs.is_none()
             && sim.beside.as_ref().is_none_or(Beside::is_empty)
             && (!after_kill || post_kill_steps >= 2)
+            && (!retry_after_error || post_done_steps >= 2)
         {
             // If probing an overlay in a replay probe, apply the probe now and report whether it escaped.
             if let Some(probe) = probe {
@@ -1084,6 +1242,12 @@ fn run_with_probe(
                     -(*case as i64 + 1)
                 }
             };
+            if rlog.is_some() {
+                sim.pending_nth
+                    .entry(ready.name.clone())
+                    .or_default()
+                    .push_back(ready.effect_nth);
+            }
             sim.live
                 .answer(&mut sim.said, ready.call, vec![Value::Int(cmd)]);
             continue;
@@ -1123,6 +1287,8 @@ struct SimState {
     events: HashMap<u64, (u64, bool)>,
     asked: HashMap<u64, Asked>,
     in_flight: Vec<InFlight>,
+    effect_asked: HashMap<String, usize>,
+    pending_nth: HashMap<String, VecDeque<usize>>,
     bugs: Vec<(u64, Failure)>,
     now: Duration,
     clock_offset: i64,
@@ -1203,6 +1369,8 @@ impl SimState {
             events: HashMap::new(),
             asked: HashMap::new(),
             in_flight: vec![],
+            effect_asked: HashMap::new(),
+            pending_nth: HashMap::new(),
             bugs: vec![],
             now,
             clock_offset,
@@ -1230,7 +1398,7 @@ fn is_bad_saved(out: &Out) -> bool {
 
 enum OutCheck {
     Ok,
-    Fault(Fault),
+    Fault(Box<Fault>),
     /// A bug directly in the test script's own happy-path code (such as `Notices.there()[0]` after an injected failure).
     TestScriptMismatch,
 }
@@ -1251,7 +1419,7 @@ fn check_engine_outs(
         match out {
             Out::NoFit { state, .. } if plan.has_check(FaultKind::Saved) => {
                 let name = in_file(sim.live.vm.text(*state)).to_string();
-                return OutCheck::Fault(make_fault(
+                return OutCheck::Fault(Box::new(make_fault(
                     FaultKind::Saved,
                     format!("saved `{name}` could not be read after restart"),
                     String::new(),
@@ -1261,10 +1429,10 @@ fn check_engine_outs(
                     seed,
                     steps.to_vec(),
                     schedule_of(driver),
-                ));
+                )));
             }
             Out::NotSaved(err) if after_kill && plan.has_check(FaultKind::Saved) => {
-                return OutCheck::Fault(make_fault(
+                return OutCheck::Fault(Box::new(make_fault(
                     FaultKind::Saved,
                     format!("saved values failed after restart: {err}"),
                     String::new(),
@@ -1274,7 +1442,7 @@ fn check_engine_outs(
                     seed,
                     steps.to_vec(),
                     schedule_of(driver),
-                ));
+                )));
             }
             Out::BadFirst | Out::BadTurn { .. } | Out::Ended { end: End::Bug, .. } => {
                 sim.bugs.extend(sim.live.vm.failures());
@@ -1306,7 +1474,7 @@ fn check_engine_outs(
                     }
                     None => ("a bug ended the event".into(), None),
                 };
-                return OutCheck::Fault(make_fault(
+                return OutCheck::Fault(Box::new(make_fault(
                     kind,
                     title,
                     String::new(),
@@ -1316,7 +1484,7 @@ fn check_engine_outs(
                     seed,
                     steps.to_vec(),
                     schedule_of(driver),
-                ));
+                )));
             }
             _ => {}
         }
@@ -1400,6 +1568,7 @@ fn choose_call(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn next_injection(
     plan: &Plan,
     sim: &SimState,
@@ -1407,6 +1576,7 @@ fn next_injection(
     turn: usize,
     had_screen: bool,
     can_kill: bool,
+    retry_after_error: bool,
     driver: &mut Driver,
 ) -> Option<Injected> {
     match driver {
@@ -1433,21 +1603,25 @@ fn next_injection(
             if *injected_count >= plan.max_steps {
                 return None;
             }
-            let chance = match profile {
-                Profile::Outage => 5,
-                Profile::Race => {
-                    if !sim.in_flight.is_empty() {
-                        40
-                    } else {
-                        15
+            let chance = if retry_after_error {
+                85
+            } else {
+                match profile {
+                    Profile::Outage => 5,
+                    Profile::Race => {
+                        if !sim.in_flight.is_empty() {
+                            40
+                        } else {
+                            15
+                        }
                     }
-                }
-                Profile::Lifecycle => 30,
-                Profile::Mixed => {
-                    if !sim.in_flight.is_empty() {
-                        25
-                    } else {
-                        18
+                    Profile::Lifecycle => 30,
+                    Profile::Mixed => {
+                        if !sim.in_flight.is_empty() {
+                            25
+                        } else {
+                            18
+                        }
                     }
                 }
             };
@@ -1463,6 +1637,10 @@ fn next_injection(
                 if had_screen && !tappable_controls(&sim.window).is_empty() {
                     let index = rng.below(64);
                     choices.push(Injected::TapVisible { index });
+                    if retry_after_error {
+                        choices.push(Injected::TapVisible { index });
+                        choices.push(Injected::TapVisible { index });
+                    }
                 }
             }
             if plan.has_fault(Perturb::Back) && had_screen {
@@ -1541,6 +1719,7 @@ fn apply_injection(
     after_kill: &mut bool,
     post_kill_steps: &mut usize,
     clock_offset: &mut i64,
+    mut rlog: Option<&mut ReplayLog>,
 ) -> Result<bool, String> {
     match action {
         Injected::DoubleTap => {
@@ -1556,6 +1735,13 @@ fn apply_injection(
             }
             consecutive.clear();
             stats.taps += 1;
+            if let Some(log) = rlog.as_deref_mut() {
+                let way = sim.live.views.way_of(node);
+                log.events.push(ReplayEvent::Tap {
+                    ms: sim.now.as_millis() as u64,
+                    way: way.to_string(),
+                });
+            }
             let open_note = sim
                 .in_flight
                 .last()
@@ -1579,8 +1765,15 @@ fn apply_injection(
             };
             consecutive.clear();
             stats.taps += 1;
+            if let Some(log) = rlog.as_deref_mut() {
+                let way = sim.live.views.way_of(node);
+                log.events.push(ReplayEvent::Tap {
+                    ms: sim.now.as_millis() as u64,
+                    way: way.to_string(),
+                });
+            }
             let spot = plan.spot_of_sites(&sim.live.views.sites(node));
-            let label = control_label(&sim.live, &sim.window, node);
+            let label = control_label(plan, &sim.live, &sim.window, node);
             steps.push(Step {
                 text: format!("tap {label}"),
                 spot,
@@ -1591,6 +1784,11 @@ fn apply_injection(
         Injected::Back => {
             consecutive.clear();
             stats.backs += 1;
+            if let Some(log) = rlog.as_deref_mut() {
+                log.events.push(ReplayEvent::Back {
+                    ms: sim.now.as_millis() as u64,
+                });
+            }
             steps.push(Step {
                 text: "press Back".into(),
                 spot: None,
@@ -1604,6 +1802,11 @@ fn apply_injection(
             renderer,
         } => {
             stats.away += 1;
+            if let Some(log) = rlog.as_deref_mut() {
+                log.events.push(ReplayEvent::Background {
+                    ms: sim.now.as_millis() as u64,
+                });
+            }
             sim.live.away(&mut sim.said, true);
             for &start in &sim.hears_background.clone() {
                 sim.live.on(&mut sim.said, APP, start, vec![]);
@@ -1614,15 +1817,30 @@ fn apply_injection(
                 sim.live.tick(&mut sim.said, clock);
             }
             if *online {
+                if let Some(log) = rlog.as_deref_mut() {
+                    log.events.push(ReplayEvent::Online {
+                        ms: sim.now.as_millis() as u64,
+                    });
+                }
                 sim.live.online(&mut sim.said);
             }
             if *renderer {
+                if let Some(log) = rlog.as_deref_mut() {
+                    log.events.push(ReplayEvent::Renderer {
+                        ms: sim.now.as_millis() as u64,
+                    });
+                }
                 sim.live.begin_again();
                 sim.window = Window::default();
             }
             sim.live.away(&mut sim.said, false);
             for &start in &sim.hears_active.clone() {
                 sim.live.on(&mut sim.said, APP, start, vec![]);
+            }
+            if let Some(log) = rlog.as_deref_mut() {
+                log.events.push(ReplayEvent::Active {
+                    ms: sim.now.as_millis() as u64,
+                });
             }
             if *renderer {
                 let _ = sim.live.deliver(&mut sim.said, &sim.phone);
@@ -1659,8 +1877,22 @@ fn apply_injection(
                 files.world().clear_cache();
             }
             files.world().restart();
-            let reopened = Saved::in_memory(files, ToyVault::new(1))
+            let mut reopened = Saved::in_memory(files, ToyVault::new(1))
                 .map_err(|err| format!("saved values could not be opened after restart: {err}"))?;
+            if rlog.is_some() {
+                reopened.reads = Some(Reads::default());
+            }
+            if let Some(log) = rlog.as_deref_mut() {
+                log.reset_after_kill(offset);
+                log.events.push(ReplayEvent::Window {
+                    ms: now.as_millis() as u64,
+                    width: 400,
+                    height: 800,
+                    letters: 1.0,
+                    dark: false,
+                    rtl: false,
+                });
+            }
             // Run `sim_setup` to re-register the test's `answer(..)` handlers, then start `main`.
             let mut next = SimState::new(plan, reopened, now, offset, channel, setup);
             // Settle `sim_setup` synchronously (it has no effects other than `GAVE`).
@@ -1688,6 +1920,11 @@ fn apply_injection(
             stats.clock += 1;
             *clock_offset += *delta_ms;
             sim.clock_offset = *clock_offset;
+            if let Some(log) = rlog.as_deref_mut() {
+                log.events.push(ReplayEvent::Clock {
+                    clock: *clock_offset,
+                });
+            }
             let clock = sim.clock();
             sim.live.tick(&mut sim.said, clock);
             let dir = if *delta_ms >= 0 { "+" } else { "-" };
@@ -1709,6 +1946,16 @@ fn apply_injection(
             language,
         } => {
             stats.phone += 1;
+            if let Some(log) = rlog {
+                log.events.push(ReplayEvent::Window {
+                    ms: sim.now.as_millis() as u64,
+                    width: *width,
+                    height: *height,
+                    letters: *letters,
+                    dark: *dark,
+                    rtl: *rtl,
+                });
+            }
             let mut bytes = Window::event(*dark, false);
             bytes[1..5].copy_from_slice(&width.to_le_bytes());
             bytes[5..9].copy_from_slice(&height.to_le_bytes());
@@ -1973,6 +2220,7 @@ fn verify_overlay_stuck(
         seed,
         Some(schedule),
         Some(OverlayProbe::Back),
+        None,
     );
     if back_res.fault.is_none() {
         return false;
@@ -1984,6 +2232,7 @@ fn verify_overlay_stuck(
             seed,
             Some(schedule),
             Some(OverlayProbe::Tap(i)),
+            None,
         );
         if tap_res.fault.is_none() {
             return false;
@@ -2036,15 +2285,34 @@ fn node_of_event(bytes: &[u8]) -> Option<Id> {
     Some(Id::from_le_bytes(bytes.get(1..5)?.try_into().ok()?))
 }
 
-fn safe_label(live: &Live<Vm>, node: Option<Id>, text: &str) -> String {
-    if text.starts_with(VEIL) || node.is_some_and(|n| live.views.way_of(n).is_private()) {
+fn is_node_private(plan: &Plan, live: &Live<Vm>, node: Id) -> bool {
+    if live.views.way_of(node).is_private() {
+        return true;
+    }
+    if live
+        .views
+        .sites(node)
+        .iter()
+        .any(|site| plan.drawn.get(site).is_some_and(|(_, p)| *p))
+    {
+        return true;
+    }
+    matches!(
+        live.views.size_and_content(node),
+        Some((_, Some(drip_engine::layout::Content::Input(it))))
+            if it.is_hidden() || it.value.starts_with(VEIL)
+    )
+}
+
+fn safe_label(plan: &Plan, live: &Live<Vm>, node: Option<Id>, text: &str) -> String {
+    if text.starts_with(VEIL) || node.is_some_and(|n| is_node_private(plan, live, n)) {
         return "private".into();
     }
     drip_compiler::quoted(text)
 }
 
-fn control_label(live: &Live<Vm>, window: &Window, node: Id) -> String {
-    if live.views.way_of(node).is_private() {
+fn control_label(plan: &Plan, live: &Live<Vm>, window: &Window, node: Id) -> String {
+    if is_node_private(plan, live, node) {
         return "private".into();
     }
     if let Some((_, text)) = window.texts_in(node).into_iter().next() {
@@ -2151,16 +2419,122 @@ fn schedule_of(driver: &Driver) -> Schedule {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn check_invariants(
+    plan: &Plan,
+    sim: &mut SimState,
+    test: &TestMeta,
+    test_index: usize,
+    seed: u64,
+    steps: &[Step],
+    driver: &Driver,
+) -> Option<Fault> {
+    if !plan.has_check(FaultKind::Always) || plan.invariants.is_empty() {
+        return None;
+    }
+    for inv in &plan.invariants {
+        let start = sim.live.vm.name(&inv.start);
+        let mut inv_said = Said::default();
+        begin_event(&mut sim.live, &mut inv_said, APP, start);
+        for _ in 0..64 {
+            let outs = std::mem::take(&mut inv_said.outs);
+            if outs.is_empty() {
+                break;
+            }
+            for out in outs {
+                match out {
+                    Out::Ended { end: End::Bug, .. } => {
+                        sim.bugs.extend(sim.live.vm.failures());
+                        let failure = sim.bugs.drain(..).next();
+                        let (title, spot) = match failure {
+                            Some((_, f)) => {
+                                let places: Vec<(usize, usize)> =
+                                    f.places.iter().map(|p| (p.func, p.at)).collect();
+                                let spot = plan.spot_of_places(&places);
+                                let shown = plan.lines.show(f.bug, &places);
+                                let headline =
+                                    shown.lines().next().unwrap_or("a bug").trim().to_string();
+                                (headline, spot)
+                            }
+                            None => ("a bug in an `always` block".into(), Some(inv.spot)),
+                        };
+                        return Some(make_fault(
+                            FaultKind::Bug,
+                            title,
+                            String::new(),
+                            spot,
+                            test,
+                            test_index,
+                            seed,
+                            steps.to_vec(),
+                            schedule_of(driver),
+                        ));
+                    }
+                    Out::Start {
+                        call,
+                        effect,
+                        inputs,
+                    } => match (sim.live.vm.text(effect), &*inputs) {
+                        ("screen.shows", [Value::Text(what)]) => {
+                            let found = sim.window.shows(what);
+                            sim.live
+                                .answer(&mut inv_said, call, vec![Value::Bool(found)]);
+                        }
+                        (GAVE, _) => {
+                            let failed = !matches!(inputs.as_slice(), [] | [Value::Nil]);
+                            sim.live.answer(&mut inv_said, call, vec![]);
+                            if failed {
+                                let mut fault = make_fault(
+                                    FaultKind::Always,
+                                    drip_compiler::quoted(&inv.name),
+                                    String::new(),
+                                    Some(inv.spot),
+                                    test,
+                                    test_index,
+                                    seed,
+                                    steps.to_vec(),
+                                    schedule_of(driver),
+                                );
+                                fault.report = Some((inv.id, inputs));
+                                return Some(fault);
+                            }
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+        }
+    }
+    None
+}
+
+fn drain_saved_reads(live: &mut Live<Vm>, log: &mut ReplayLog) {
+    let Some(reads) = live.saved().and_then(|s| s.reads.as_mut()) else {
+        return;
+    };
+    let items = std::mem::take(&mut reads.read);
+    for (first, kept) in items {
+        let Some((state, _)) = live.vm.state_of(first) else {
+            continue;
+        };
+        if state.name.contains(' ') {
+            continue;
+        }
+        log.saved.push((state.name.clone(), kept));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn make_fault(
     kind: FaultKind,
     title: String,
     detail: String,
     spot: Option<Spot>,
     test: &TestMeta,
-    _test_index: usize,
+    test_index: usize,
     seed: u64,
     steps: Vec<Step>,
-    _schedule: Schedule,
+    schedule: Schedule,
 ) -> Fault {
     Fault {
         kind,
@@ -2168,8 +2542,12 @@ fn make_fault(
         detail,
         spot,
         test_name: test.name.clone(),
+        test_index,
         seed,
         steps,
+        schedule,
+        report: None,
+        replay_path: None,
         other_ways: 0,
     }
 }

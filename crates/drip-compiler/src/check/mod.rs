@@ -131,6 +131,7 @@ pub(crate) enum Node<'a> {
     Theme(&'a tree::Theme),
     On(&'a tree::On),
     Test(&'a tree::Test),
+    Always(&'a tree::Test),
     Word(&'a tree::Word),
     Needs(&'a tree::Expr),
     Answer(&'a tree::Path, Option<&'a tree::Path>, &'a [tree::Fn]),
@@ -195,6 +196,7 @@ pub(crate) struct Ctx {
     pub drawing: bool,
     pub scope: Option<Id>,
     pub test: bool,
+    pub always: bool,
     /// Inside a block that runs later, when something happens.
     pub event: bool,
     pub on_change: bool,

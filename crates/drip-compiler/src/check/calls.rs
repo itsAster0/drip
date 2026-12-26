@@ -2168,6 +2168,15 @@ impl<'a> Checker<'a> {
     }
 
     fn happen(&mut self, args: &'a [tree::Arg], span: Span) -> Expr {
+        if self.ctx.always {
+            self.error(
+                "E081",
+                span,
+                "`happen` works only in a `test`",
+                "an `always` block only checks state and the screen",
+            );
+            return wrong(span);
+        }
         let [what, with @ ..] = args else {
             self.error(
                 "E020",

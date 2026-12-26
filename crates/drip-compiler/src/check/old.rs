@@ -931,7 +931,7 @@ impl Checker<'_> {
                         self.follow(id, body, function.inputs.len(), &mut shared);
                     }
                 }
-                DeclKind::On(On { body, .. }) | DeclKind::Test(body) => {
+                DeclKind::On(On { body, .. }) | DeclKind::Test(body) | DeclKind::Always(body) => {
                     self.follow(id, body, 0, &mut shared);
                 }
                 DeclKind::Word(value) => {

@@ -517,7 +517,7 @@ fn lower_with<'t>(
     let mut lower = Lower::of(app, has, skip);
     lower.test = roots
         .iter()
-        .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
+        .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_) | DeclKind::Always(_)));
     if lower.test {
         lower.find_answered(roots);
         // `calls.rs` reports `NOT_YET` when a test answers a `made by` function, and `test answer`
@@ -816,8 +816,8 @@ impl<'t> Lower<'t> {
                 self.body(&value.body.block);
             }
             Job::Key(Key::Test(decl, part)) => {
-                let DeclKind::Test(body) = &app.decls[decl].kind else {
-                    unreachable!("only a test is asked for like this");
+                let (DeclKind::Test(body) | DeclKind::Always(body)) = &app.decls[decl].kind else {
+                    unreachable!("only a test or always is asked for like this");
                 };
                 self.start(
                     id,
