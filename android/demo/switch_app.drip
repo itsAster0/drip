@@ -1,10 +1,15 @@
+use work
 use switches.of(Flags) as flags
 use switches.live(Alerts) as alerts
 
 type Flags { heading: text = "Stops" }
 type Alerts { paused: bool = false }
 
+saved recorded = ""
+job Read(every: 1h) { recorded = flags.heading() }
+
 screen Home() {
+  text("Job {recorded}")
   text(flags.heading())
   text(if alerts.paused() { "Orders paused" } else { "Open" })
 }

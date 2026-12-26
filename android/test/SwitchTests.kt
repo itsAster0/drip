@@ -6,9 +6,9 @@ import plugin.switches_android.readSwitches
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.math.BigInteger
-import java.security.MessageDigest
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import kotlin.random.Random
 
 private fun le(bits: Long) = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(bits).array()
@@ -41,6 +41,30 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
         check(paths.first().endsWith(".list")) { "look order: $paths" }
         same(1L, activity.engine.release?.number)
     },
+    "switch_app: a new release leaves a missing server and its values behind" to {
+        val info = AppInfo("in.example", server = "https://in.example")
+        Web.answer = { Reply(200, fileOf(
+            entry("heading", 4, "Harbour".encodeToByteArray()),
+            entry("paused", 1, byteArrayOf(1))
+        )) }
+        activity.engine.plugins!!.app.syncNow(info)
+        until("override") { "Orders paused" in activity.renderer.view.words() }
+        Web.answer = { Reply(404) }
+        activity.engine.plugins!!.app.syncNow(info)
+        val updates = drip.engine.Updates(runner.targetContext, assets = "switch_app")
+        val next = updates.look({ want, piece ->
+            val bytes = runner.context.assets.open("switch_server/${want.path}").use { it.readBytes() }
+            val rest = bytes.copyOfRange(want.from.toInt(), bytes.size)
+            piece(want.from, rest, rest.size)
+            true
+        })
+        check(next != null) { "no second release" }
+        restart()
+        until("a fresh name and a changed type") {
+            val words = activity.renderer.view.words()
+            activity.engine.release?.number == 2L && "Stops" in words && "Open" in words
+        }
+    },
     "switch_app: a look, rotation, resume, restart and an empty answer" to {
         fun shows(first: String, live: String) = until("$first and $live") {
             val words = activity.renderer.view.words()
@@ -52,11 +76,19 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
             entry("heading", 4, "Harbour".encodeToByteArray()),
             entry("paused", 1, byteArrayOf(1), rule = "android 8..")
         )
+        val app = drip.demo.DemoActivity.engine(runner.targetContext, "switch_app")
+        fun runJob() {
+            val end = java.util.concurrent.LinkedBlockingQueue<String>()
+            app.job("main.Read", 20_000) { end += it ?: "done" }
+            same("done", end.poll(20, java.util.concurrent.TimeUnit.SECONDS))
+        }
         shows("Stops", "Open")
         val requests = java.util.concurrent.CopyOnWriteArrayList<Asked>()
         Web.answer = { requests += it; Reply(200, good) }
         look()
         shows("Stops", "Orders paused")
+        runJob()
+        shows("Job Stops", "Orders paused")
         val only = requests.single()
         same("GET", only.method)
         same("/root/in.example/switches", only.path)
@@ -81,7 +113,8 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
         Web.online = false
         try {
             look()
-            restart()
+            restart { runJob() }
+            shows("Job Harbour", "Orders paused")
             shows("Harbour", "Orders paused")
         } finally {
             Web.online = true

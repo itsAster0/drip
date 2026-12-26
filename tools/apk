@@ -125,10 +125,14 @@ release_all() {
   # A signed list with plugin defaults, for an update look on the emulator.
   rm -rf out/switch_build && mkdir -p out/switch_build/plugins
   cp android/demo/switch_app.drip out/switch_build/main.drip
-  cp -r plugins/switches* out/switch_build/plugins
+  cp -r plugins/switches* android/demo/plugins/work.drip out/switch_build/plugins
   "$drip" keys out/switch_build/main.drip > /dev/null
   "$drip" release out/switch_build/main.drip $manifest > out/switch_build/said || { cat out/switch_build/said; exit 1; }
   cp -r out/switch_build/release/app "out/$kind-assets/switch_app"
+  sed -e 's/heading/title/g' -e 's/paused: bool = false/paused: int = 0/' -e 's/alerts.paused()/alerts.paused() > 0/' \
+    android/demo/switch_app.drip > out/switch_build/main.drip
+  "$drip" release out/switch_build/main.drip $manifest > out/switch_build/said || { cat out/switch_build/said; exit 1; }
+  cp -r out/switch_build/release/server out/test-assets/switch_server
 }
 [ "$kind" = release ] || release_all
 
