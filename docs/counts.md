@@ -8,14 +8,14 @@ The plugin `counts` counts phones, starts, starts that end with a bug or a crash
 use counts
 
 fn main() {
-  Counts.setup(CountsSetup { phones: .Month, ask: false }) // optional; these are the defaults
+  Counts.setup(counts.Setup { phones: .Month, ask: false }) // optional; these are the defaults
   open(Home())
 }
 ```
 
 | Call | Does |
 |---|---|
-| `Counts.setup(CountsSetup { phones:, ask: })` | Sets phone id mode (`.Off`, `.Month`, `.Always`) and whether to wait for `allow(true)` |
+| `Counts.setup(counts.Setup { phones:, ask: })` | Sets phone id mode (`.Off`, `.Month`, `.Always`) and whether to wait for `allow(true)` |
 | `Counts.allow(yes: bool)` | Persists user consent. `false` stops recording, deletes the id and clears queued counts |
 | `Counts.allowed() -> bool` | Whether sending is allowed (`true` when `ask` is `false` unless turned off; `false` until `allow(true)` when `ask` is `true`) |
 | `CountsServer.to(url: text)` | Optional host-checked effect (`pub effect CountsServer(host: text)`) to send to another `https://` server than the release server; checked against `needs CountsServer("..")` by the build and engine |

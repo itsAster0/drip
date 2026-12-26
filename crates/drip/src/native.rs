@@ -28,6 +28,8 @@ pub struct Code {
     pub views: BTreeMap<String, usize>,
     /// The folder `native` of each plugin that has one of these, by its file.
     pub folders: BTreeMap<usize, PathBuf>,
+    /// Plugin files whose `plugin.drip` asks for `early: true` (instantiated in `Plugins.begins()`).
+    pub early: BTreeSet<usize>,
 }
 
 /// `drip native main.drip out/native`, or with the app's own manifest after it
@@ -250,6 +252,7 @@ pub fn find(app: &app::App, typed: &App) -> (Code, Vec<String>) {
         rust: BTreeMap::new(),
         views: BTreeMap::new(),
         folders: BTreeMap::new(),
+        early: BTreeSet::new(),
     };
     let mut missing = vec![];
     let mut texts: BTreeMap<usize, Texts> = BTreeMap::new();
@@ -266,6 +269,9 @@ pub fn find(app: &app::App, typed: &App) -> (Code, Vec<String>) {
             } else if path == folder.join("lib.rs") {
                 found.rust = text;
             }
+        }
+        if crate::needs::read(&folder)?.1.early {
+            code.early.insert(file);
         }
         code.folders.insert(file, folder);
         texts.insert(file, found.clone());
@@ -451,11 +457,16 @@ fn groups<'n>(typed: &App, native: &'n Native) -> BTreeMap<usize, Group<'n>> {
     all
 }
 
-/// Whether its code is there before the first event. It may have to send what an earlier start of the app left behind, and that can't
-/// wait for the next bug.
-fn is_early(typed: &App, effect: &Effect) -> bool {
+/// Whether its code is there before the first event: `Bugs` and `Log`, or any plugin whose `plugin.drip` has `early: true`.
+fn is_early(typed: &App, effect: &Effect, code: &Code) -> bool {
     let decl = &typed.decls[effect.id];
-    typed.files[decl.file].from == From::Language && ["Bugs", "Log"].contains(&&*decl.name)
+    let language =
+        typed.files[decl.file].from == From::Language && ["Bugs", "Log"].contains(&&*decl.name);
+    let file = code
+        .kotlin
+        .get(&effect.id)
+        .or_else(|| code.rust.get(&effect.id));
+    language || file.is_some_and(|file| code.early.contains(file))
 }
 
 /// The names of the values of a case. One without a name gets one.

@@ -67,22 +67,83 @@ interface Home {
 fun <T> Wakes.happened(event: String, kind: Kind<T>, value: T, done: (why: String?) -> Unit) =
     happened(event, Slots().also { kind.write(value, it) }.toList(), done = done)
 
+/** Read-only facts about the running app, for plugins that observe its life. */
+class AppInfo(
+    val id: String,
+    val release: Long = 0,
+    val build: String = "",
+    val channel: String = "",
+    val server: String? = null,
+    val undone: List<Long> = emptyList(),
+    val hasScreen: Boolean = true,
+)
+
+/**
+ * Hears how an app starts, runs and ends, for any plugin. All callbacks run off the engine and main threads, in order, and are guarded
+ * against exceptions. `onSync` runs on the background thread of an update look right after it ends.
+ */
+interface AppObserver {
+    fun onStart(info: AppInfo) {}
+    fun onShown(info: AppInfo) {}
+    fun onWell(info: AppInfo) {}
+    fun onBug(bug: String, release: String) {}
+    fun onFailed(kind: String) {}
+    fun onSync(info: AppInfo) {}
+}
+
 /** The app that a plugin is in. There is one for each engine. */
 class App(val context: Context) {
     /** The screen of the app while there is one. An engine that works for a job has none. */
     @Volatile
     var activity: Activity? = null
 
+    /** What is known of the running app and release. Updated before observer callbacks. */
+    @Volatile
+    var info: AppInfo = AppInfo(context.packageName)
+        internal set
+
     /** The engine puts itself here before it starts. */
     lateinit var outlet: Outlet
 
     private val handler = Handler(Looper.getMainLooper())
     private val calls = HashMap<Long, Waiting>()
+    private val observers = ArrayList<AppObserver>()
+    private val events = ArrayDeque<() -> Unit>()
+    private var draining = false
 
     private class Waiting {
         /** What it opened may still be open. */
         var answered = false
         val onCancel = ArrayList<() -> Unit>()
+    }
+
+    /** Registers an observer for the life of this engine. */
+    fun observe(observer: AppObserver) {
+        synchronized(observers) { if (observer !in observers) observers += observer }
+    }
+
+    internal val hasObservers get() = synchronized(observers) { observers.isNotEmpty() }
+
+    /** Runs [work] for each observer off the engine and main threads, keeping order. Allocates nothing without observers. */
+    internal fun dispatch(work: (AppObserver) -> Unit) {
+        val list = synchronized(observers) { if (observers.isEmpty()) return else observers.toList() }
+        val start = synchronized(events) {
+            events.addLast { for (o in list) guard("an observer") { work(o) } }
+            if (draining) false else { draining = true; true }
+        }
+        if (start) threads.execute {
+            while (true) {
+                val next = synchronized(events) { events.removeFirstOrNull() ?: run { draining = false; return@execute } }
+                next()
+            }
+        }
+    }
+
+    /** Called on the update look's background thread after it finishes. */
+    internal fun syncNow(info: AppInfo) {
+        this.info = info
+        val list = synchronized(observers) { if (observers.isEmpty()) return else observers.toList() }
+        for (o in list) guard("an observer") { o.onSync(info) }
     }
 
     /** Runs the block on the main thread, where Android's views belong. */

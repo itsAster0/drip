@@ -1,0 +1,698 @@
+package plugin.counts_android
+
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.content.Context
+import android.os.Build
+import android.os.Process
+import drip.plugin.App
+import drip.plugin.AppInfo
+import drip.plugin.AppObserver
+import drip.plugin.Call
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.SecureRandom
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+import java.util.WeakHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+import plugin.counts.Phones
+import plugin.counts.Setup
+
+internal enum class ExitKind { CRASH, CUT }
+
+/**
+ * Collects, queues and sends counts for one engine. All disk and network work runs off the engine and main threads, in FIFO order.
+ * `docs/counts.md` has the wire format and bounds.
+ */
+class CountsCore internal constructor(
+    private val folder: File,
+    private val context: Context? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val pidOf: () -> Int = Process::myPid,
+    private val exitOf: (Int) -> ExitKind = { pid -> context?.let { exitKind(it, pid) } ?: ExitKind.CUT },
+) : AppObserver {
+    private val lock = ReentrantLock()
+    private val sendLock = ReentrantLock()
+    private val tasks = ArrayDeque<() -> Unit>()
+    private var running = false
+
+    private val openFile = File(folder, "open")
+    private val queueFile = File(folder, "queue")
+    private val metaFile = File(folder, "meta")
+
+    private var loaded: Boolean = false
+    private var phones: Phones = Phones.Month
+    private var ask: Boolean = false
+    private var consent: Boolean? = null
+    private var initialized: Boolean = false
+    private var lastSent: Long = 0L
+    private var lastTry: Long = 0L
+    private var fails: Int = 0
+    private val seenUndone = LinkedHashSet<Long>()
+    private val queue = ArrayList<Bucket>()
+
+    @Volatile
+    private var customServer: String? = null
+    @Volatile
+    private var lastInfo: AppInfo = AppInfo(context?.packageName ?: "")
+
+    /** Current in-flight screen start, kept in memory until setup/onShown on a cold install or finalized once. */
+    private var current: OpenStart? = null
+    private var finalizedCurrent: Boolean = false
+    private var settledCold: Boolean = false
+
+    private class OpenStart(
+        val pid: Int,
+        val app: String,
+        val build: String,
+        val release: Long,
+        val channel: String,
+        val day: String,
+        var hadBug: Boolean = false,
+        val bugs: LinkedHashSet<String> = LinkedHashSet(),
+    )
+
+    private class Bucket(
+        val app: String,
+        val build: String,
+        val release: Long,
+        val channel: String,
+        val day: String,
+        var msg: String = "",
+        var frozen: Boolean = false,
+        var starts: Int = 0,
+        var bad: Int = 0,
+        var bugStarts: Int = 0,
+        var crashes: Int = 0,
+        var cut: Int = 0,
+        val bugs: LinkedHashMap<String, Int> = LinkedHashMap(),
+        val undone: LinkedHashSet<Long> = LinkedHashSet(),
+    ) {
+        fun hasBad() = bad > 0 || undone.isNotEmpty()
+        fun isEmpty() = starts == 0 && undone.isEmpty()
+    }
+
+    /** Enqueues work off the engine and main threads in strict FIFO order. */
+    private fun enqueue(work: () -> Unit) {
+        val start = synchronized(tasks) {
+            tasks.addLast(work)
+            if (running) false else { running = true; true }
+        }
+        if (start) Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            while (true) {
+                val next = synchronized(tasks) { tasks.removeFirstOrNull() ?: run { running = false; return@Thread } }
+                next()
+            }
+        }, "counts-io").apply { isDaemon = true }.start()
+    }
+
+    /** Waits until all queued async work ahead of this call has completed. */
+    internal fun drain() {
+        val latch = CountDownLatch(1)
+        enqueue { latch.countDown() }
+        latch.await()
+    }
+
+    private fun ensureLoadedLocked() {
+        if (loaded) return
+        loaded = true
+        readMetaLocked()
+        readQueueLocked()
+    }
+
+    fun setupAsync(to: Setup) = enqueue { setup(to) }
+
+    fun allowAsync(yes: Boolean) = enqueue { allow(yes) }
+
+    fun allowedAsync(call: Call<Boolean>) = enqueue { call.done(isAllowed()) }
+
+    fun setup(to: Setup) = lock.withLock {
+        ensureLoadedLocked()
+        phones = to.phones
+        ask = to.ask
+        initialized = true
+        if (!isAllowedLocked()) {
+            current = null
+            finalizedCurrent = false
+        } else if (!settledCold && current != null) {
+            settledCold = true
+            finishLeftoverLocked()
+            persistOpenLocked(current!!)
+            processUndoneLocked(lastInfo)
+        }
+        saveMetaLocked()
+    }
+
+    fun allow(yes: Boolean) = lock.withLock {
+        ensureLoadedLocked()
+        consent = yes
+        initialized = true
+        if (!yes) {
+            current = null
+            finalizedCurrent = false
+            queue.clear()
+            openFile.delete()
+            queueFile.delete()
+        }
+        saveMetaLocked()
+    }
+
+    fun isAllowed(): Boolean = lock.withLock {
+        ensureLoadedLocked()
+        isAllowedLocked()
+    }
+
+    private fun isAllowedLocked(): Boolean = consent ?: !ask
+
+    fun setServer(url: String) {
+        customServer = url.trimEnd('/')
+    }
+
+    override fun onStart(info: AppInfo) = enqueue { handleStart(info) }
+
+    override fun onShown(info: AppInfo) = enqueue { handleShown(info) }
+
+    override fun onBug(bug: String, release: String) = enqueue { handleBug(bug) }
+
+    override fun onWell(info: AppInfo) = enqueue { handleWell(info) }
+
+    override fun onFailed(kind: String) = enqueue { handleFailed() }
+
+    override fun onSync(info: AppInfo) {
+        drain()
+        lock.withLock {
+            ensureLoadedLocked()
+            lastInfo = info
+            if (initialized && isAllowedLocked()) processUndoneLocked(info)
+        }
+        sendDue(info)
+    }
+
+    internal fun handleStart(info: AppInfo) = lock.withLock {
+        ensureLoadedLocked()
+        lastInfo = info
+        if (!info.hasScreen) return
+        if (initialized && isAllowedLocked()) finishLeftoverLocked()
+        val open = OpenStart(
+            pid = pidOf(),
+            app = info.id,
+            build = info.build,
+            release = info.release,
+            channel = info.channel,
+            day = utcDay(clock()),
+        )
+        current = open
+        finalizedCurrent = false
+        settledCold = initialized
+        if (initialized && isAllowedLocked()) {
+            persistOpenLocked(open)
+            processUndoneLocked(info)
+        }
+    }
+
+    internal fun handleShown(info: AppInfo) {
+        var shouldSend = false
+        lock.withLock {
+            ensureLoadedLocked()
+            lastInfo = info
+            if (!initialized) {
+                initialized = true
+                saveMetaLocked()
+            }
+            if (!isAllowedLocked()) return
+            if (!settledCold) {
+                settledCold = true
+                if (finishLeftoverLocked()) shouldSend = true
+                current?.let(::persistOpenLocked)
+                if (processUndoneLocked(info)) shouldSend = true
+            } else {
+                if (processUndoneLocked(info)) shouldSend = true
+            }
+            if (queue.any { it.hasBad() }) shouldSend = true
+        }
+        if (shouldSend && info.server == null && customServer != null) sendInBackground(info)
+    }
+
+    internal fun handleBug(bug: String) = lock.withLock {
+        ensureLoadedLocked()
+        if (!isAllowedLocked()) return
+        if (bug.length > MAX_BUG_LEN || !BUG_PLACE.matches(bug)) return
+        val open = current ?: return
+        open.hadBug = true
+        if (open.bugs.size < MAX_BUGS) open.bugs += bug
+        if (settledCold) persistOpenLocked(open)
+    }
+
+    internal fun handleWell(info: AppInfo) {
+        var shouldSend = false
+        lock.withLock {
+            ensureLoadedLocked()
+            lastInfo = info
+            if (!isAllowedLocked()) return
+            finalizeCurrentLocked(crashed = false, cut = false)
+            if (isDueLocked(clock())) shouldSend = true
+        }
+        if (shouldSend && info.server == null && customServer != null) sendInBackground(info)
+    }
+
+    internal fun handleFailed() {
+        var info: AppInfo
+        var shouldSend = false
+        lock.withLock {
+            ensureLoadedLocked()
+            info = lastInfo
+            if (!initialized || !isAllowedLocked()) return
+            finalizeCurrentLocked(crashed = true, cut = false)
+            shouldSend = isDueLocked(clock())
+        }
+        // When Updates has a server, Server.failed() triggers onSync on its background thread.
+        if (shouldSend && info.server == null && customServer != null) sendInBackground(info)
+    }
+
+    private fun finishLeftoverLocked(): Boolean {
+        val old = readOpenLocked() ?: return false
+        openFile.delete()
+        val kind = exitOf(old.pid)
+        val crashed = kind == ExitKind.CRASH
+        val cut = kind == ExitKind.CUT && !old.hadBug
+        recordFinalizedLocked(old, crashed = crashed, cut = cut)
+        return crashed || old.hadBug
+    }
+
+    private fun finalizeCurrentLocked(crashed: Boolean, cut: Boolean) {
+        if (finalizedCurrent) return
+        val open = current ?: return
+        finalizedCurrent = true
+        current = null
+        openFile.delete()
+        recordFinalizedLocked(open, crashed = crashed, cut = cut)
+    }
+
+    private fun recordFinalizedLocked(open: OpenStart, crashed: Boolean, cut: Boolean) {
+        val bucket = openBucketLocked(open.app, open.build, open.release, open.channel, open.day)
+        bucket.starts += 1
+        val isBad = open.hadBug || crashed
+        if (isBad) bucket.bad += 1
+        if (open.hadBug) bucket.bugStarts += 1
+        if (crashed) bucket.crashes += 1
+        if (cut && !isBad) bucket.cut += 1
+        for (bug in open.bugs) {
+            val prev = bucket.bugs[bug]
+            if (prev != null) bucket.bugs[bug] = prev + 1
+            else if (bucket.bugs.size < MAX_BUGS) bucket.bugs[bug] = 1
+        }
+        if (lastSent == 0L && !isBad) {
+            // Healthy first install waits a full day before its first daily report.
+            lastSent = clock()
+            saveMetaLocked()
+        }
+        trimAndSaveQueueLocked()
+    }
+
+    private fun processUndoneLocked(info: AppInfo): Boolean {
+        var added = false
+        for (num in info.undone) {
+            if (seenUndone.add(num)) {
+                val bucket = openBucketLocked(info.id, info.build, info.release, info.channel, utcDay(clock()))
+                if (bucket.undone.size < MAX_UNDONE) {
+                    bucket.undone += num
+                    added = true
+                }
+            }
+        }
+        if (added) {
+            saveMetaLocked()
+            trimAndSaveQueueLocked()
+        }
+        return added
+    }
+
+    private fun openBucketLocked(app: String, build: String, release: Long, channel: String, day: String): Bucket {
+        queue.lastOrNull {
+            !it.frozen && it.app == app && it.build == build && it.release == release && it.channel == channel && it.day == day
+        }?.let { return it }
+        return Bucket(app, build, release, channel, day).also { queue += it }
+    }
+
+    private fun isDueLocked(now: Long): Boolean {
+        if (!initialized || !isAllowedLocked()) return false
+        if (queue.none { !it.isEmpty() }) return false
+        val wait = if (fails > 0) minOf(MAX_BACKOFF_MS, MIN_WAIT_MS shl minOf(fails - 1, 6)) else MIN_WAIT_MS
+        if (lastTry > 0 && now - lastTry in 0 until wait) return false
+        if (queue.any { it.hasBad() }) return true
+        return lastSent == 0L || now - lastSent >= DAY_MS || now < lastSent
+    }
+
+    private fun sendInBackground(info: AppInfo) {
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            sendDue(info)
+        }, "counts").apply { isDaemon = true }.start()
+    }
+
+    /** Sends every queued batch when due. Safe to call from any background thread (and from tests). */
+    fun sendDue(info: AppInfo = lastInfo, force: Boolean = false): Int {
+        return sendLock.withLock {
+            val base = (customServer ?: info.server)?.trimEnd('/') ?: return@withLock 0
+            if (!isAllowedUrl(base)) return@withLock 0
+            var sent = 0
+            while (true) {
+                val batch = lock.withLock {
+                    ensureLoadedLocked()
+                    val now = clock()
+                    if (!force && sent == 0 && !isDueLocked(now)) return@withLock null
+                    if (!initialized || !isAllowedLocked()) return@withLock null
+                    val next = queue.firstOrNull { !it.isEmpty() } ?: return@withLock null
+                    if (!next.frozen) {
+                        next.frozen = true
+                        next.msg = randomHex(8)
+                        trimAndSaveQueueLocked()
+                    }
+                    next to formatBatch(next)
+                } ?: break
+                val (bucket, body) = batch
+                val ok = post("$base/${bucket.app}/counts", body)
+                val keepGoing = lock.withLock {
+                    val now = clock()
+                    lastTry = now
+                    if (ok) {
+                        queue.remove(bucket)
+                        fails = 0
+                        lastSent = now
+                        sent++
+                        trimAndSaveQueueLocked()
+                        saveMetaLocked()
+                        true
+                    } else {
+                        fails = minOf(fails + 1, 20)
+                        saveMetaLocked()
+                        false
+                    }
+                }
+                if (!keepGoing) break
+            }
+            sent
+        }
+    }
+
+    private fun formatBatch(bucket: Bucket): ByteArray {
+        val bugs = bucket.bugs.entries.toList()
+        var take = bugs.size
+        while (true) {
+            val sb = StringBuilder(256)
+            sb.append("drip counts 1\n")
+            sb.append("msg ").append(bucket.msg).append('\n')
+            sb.append("app ").append(bucket.app).append('\n')
+            if (bucket.build.isNotEmpty()) sb.append("build ").append(bucket.build).append('\n')
+            sb.append("release ").append(bucket.release).append('\n')
+            if (bucket.channel.isNotEmpty()) sb.append("channel ").append(bucket.channel).append('\n')
+            sb.append("day ").append(bucket.day).append('\n')
+            sb.append("starts ").append(bucket.starts).append('\n')
+            sb.append("bad ").append(bucket.bad).append('\n')
+            sb.append("bug_starts ").append(bucket.bugStarts).append('\n')
+            sb.append("crashes ").append(bucket.crashes).append('\n')
+            if (bucket.cut > 0) sb.append("cut ").append(bucket.cut).append('\n')
+            for (i in 0 until take) {
+                val (place, count) = bugs[i]
+                sb.append("bug ").append(count).append(' ').append(place).append('\n')
+            }
+            for (num in bucket.undone) sb.append("undone ").append(num).append('\n')
+            val bytes = sb.toString().toByteArray(Charsets.UTF_8)
+            if (bytes.size <= MAX_MSG_BYTES || take == 0) return bytes
+            take--
+        }
+    }
+
+    private fun post(url: String, body: ByteArray): Boolean {
+        val connection = try {
+            URL(url).openConnection() as HttpURLConnection
+        } catch (_: Exception) {
+            return false
+        }
+        return try {
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.connectTimeout = TIMEOUT_MS
+            connection.readTimeout = TIMEOUT_MS
+            connection.useCaches = false
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Content-Type", "text/plain; charset=utf-8")
+            connection.setRequestProperty("User-Agent", "drip")
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            connection.setFixedLengthStreamingMode(body.size)
+            connection.outputStream.use { it.write(body) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            stream?.use { it.readBytes() }
+            code in 200..299
+        } catch (_: Exception) {
+            false
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun readMetaLocked() {
+        val text = readText(metaFile) ?: return
+        for (line in text.lineSequence()) {
+            val k = line.substringBefore('=', "")
+            val v = line.substringAfter('=', "")
+            when (k) {
+                "phones" -> phones = when (v) {
+                    "off" -> Phones.Off
+                    "always" -> Phones.Always
+                    else -> Phones.Month
+                }
+                "ask" -> ask = v == "1"
+                "consent" -> consent = when (v) {
+                    "1" -> true
+                    "0" -> false
+                    else -> null
+                }
+                "init" -> initialized = v == "1"
+                "last_sent" -> lastSent = v.toLongOrNull() ?: 0L
+                "last_try" -> lastTry = v.toLongOrNull() ?: 0L
+                "fails" -> fails = v.toIntOrNull() ?: 0
+                "undone" -> v.split(',').mapNotNull { it.toLongOrNull() }.forEach(seenUndone::add)
+            }
+        }
+    }
+
+    private fun saveMetaLocked() {
+        val sb = StringBuilder()
+        sb.append("phones=").append(when (phones) { Phones.Off -> "off"; Phones.Month -> "month"; Phones.Always -> "always" }).append('\n')
+        sb.append("ask=").append(if (ask) "1" else "0").append('\n')
+        sb.append("consent=").append(when (consent) { true -> "1"; false -> "0"; null -> "none" }).append('\n')
+        sb.append("init=").append(if (initialized) "1" else "0").append('\n')
+        sb.append("last_sent=").append(lastSent).append('\n')
+        sb.append("last_try=").append(lastTry).append('\n')
+        sb.append("fails=").append(fails).append('\n')
+        if (seenUndone.isNotEmpty()) sb.append("undone=").append(seenUndone.joinToString(",")).append('\n')
+        writeAtomic(metaFile, sb.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    private fun persistOpenLocked(open: OpenStart) {
+        val sb = StringBuilder()
+        sb.append("pid=").append(open.pid).append('\n')
+        sb.append("app=").append(open.app).append('\n')
+        sb.append("build=").append(open.build).append('\n')
+        sb.append("release=").append(open.release).append('\n')
+        sb.append("channel=").append(open.channel).append('\n')
+        sb.append("day=").append(open.day).append('\n')
+        sb.append("had_bug=").append(if (open.hadBug) "1" else "0").append('\n')
+        for (bug in open.bugs) sb.append("bug=").append(bug).append('\n')
+        writeAtomic(openFile, sb.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    private fun readOpenLocked(): OpenStart? {
+        val text = readText(openFile) ?: return null
+        var pid = 0
+        var app = ""
+        var build = ""
+        var release = 0L
+        var channel = ""
+        var day = ""
+        var hadBug = false
+        val bugs = LinkedHashSet<String>()
+        for (line in text.lineSequence()) {
+            val k = line.substringBefore('=', "")
+            val v = line.substringAfter('=', "")
+            when (k) {
+                "pid" -> pid = v.toIntOrNull() ?: 0
+                "app" -> app = v
+                "build" -> build = v
+                "release" -> release = v.toLongOrNull() ?: 0L
+                "channel" -> channel = v
+                "day" -> day = v
+                "had_bug" -> hadBug = v == "1"
+                "bug" -> if (v.length <= MAX_BUG_LEN && BUG_PLACE.matches(v) && bugs.size < MAX_BUGS) bugs += v
+            }
+        }
+        if (app.isEmpty() || day.isEmpty()) return null
+        return OpenStart(pid, app, build, release, channel, day, hadBug, bugs)
+    }
+
+    private fun readQueueLocked() {
+        val text = readText(queueFile) ?: return
+        var cur: Bucket? = null
+        for (line in text.lineSequence()) {
+            if (line == "---") {
+                cur = null
+                continue
+            }
+            val k = line.substringBefore('=', "")
+            val v = line.substringAfter('=', "")
+            if (k == "header") {
+                val p = v.split('|')
+                if (p.size >= 5) {
+                    cur = Bucket(p[0], p[1], p[2].toLongOrNull() ?: 0L, p[3], p[4]).also { queue += it }
+                }
+                continue
+            }
+            val b = cur ?: continue
+            when (k) {
+                "msg" -> b.msg = v
+                "frozen" -> b.frozen = v == "1"
+                "starts" -> b.starts = v.toIntOrNull() ?: 0
+                "bad" -> b.bad = v.toIntOrNull() ?: 0
+                "bug_starts" -> b.bugStarts = v.toIntOrNull() ?: 0
+                "crashes" -> b.crashes = v.toIntOrNull() ?: 0
+                "cut" -> b.cut = v.toIntOrNull() ?: 0
+                "bug" -> {
+                    val count = v.substringBefore(' ', "").toIntOrNull() ?: continue
+                    val place = v.substringAfter(' ', "")
+                    if (place.length <= MAX_BUG_LEN && BUG_PLACE.matches(place) && b.bugs.size < MAX_BUGS) b.bugs[place] = count
+                }
+                "undone" -> v.toLongOrNull()?.let { if (b.undone.size < MAX_UNDONE) b.undone += it }
+            }
+        }
+    }
+
+    private fun trimAndSaveQueueLocked() {
+        if (queue.isEmpty()) {
+            queueFile.delete()
+            return
+        }
+        var bytes = encodeQueueLocked()
+        while (bytes.size > MAX_QUEUE_BYTES && queue.size > 1) {
+            queue.removeAt(0)
+            bytes = encodeQueueLocked()
+        }
+        writeAtomic(queueFile, bytes)
+    }
+
+    private fun encodeQueueLocked(): ByteArray {
+        val sb = StringBuilder()
+        for (b in queue) {
+            sb.append("header=").append(b.app).append('|').append(b.build).append('|').append(b.release).append('|').append(b.channel).append('|').append(b.day).append('\n')
+            if (b.msg.isNotEmpty()) sb.append("msg=").append(b.msg).append('\n')
+            if (b.frozen) sb.append("frozen=1\n")
+            sb.append("starts=").append(b.starts).append('\n')
+            sb.append("bad=").append(b.bad).append('\n')
+            sb.append("bug_starts=").append(b.bugStarts).append('\n')
+            sb.append("crashes=").append(b.crashes).append('\n')
+            if (b.cut > 0) sb.append("cut=").append(b.cut).append('\n')
+            for ((place, count) in b.bugs) sb.append("bug=").append(count).append(' ').append(place).append('\n')
+            for (num in b.undone) sb.append("undone=").append(num).append('\n')
+            sb.append("---\n")
+        }
+        return sb.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    private fun readText(file: File): String? = try {
+        if (file.isFile) file.readText(Charsets.UTF_8) else null
+    } catch (_: IOException) {
+        null
+    }
+
+    private fun writeAtomic(file: File, bytes: ByteArray) {
+        try {
+            folder.mkdirs()
+            val tmp = File(file.path + ".new")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(file)) tmp.delete()
+        } catch (_: IOException) {
+            // Never crash the app because counts couldn't be written.
+        }
+    }
+
+    internal fun queueCount(): Int = lock.withLock {
+        ensureLoadedLocked()
+        queue.size
+    }
+
+    companion object {
+        private const val MAX_QUEUE_BYTES = 16 * 1024
+        private const val MAX_MSG_BYTES = 4 * 1024
+        private const val MAX_BUGS = 16
+        private const val MAX_UNDONE = 16
+        private const val MAX_BUG_LEN = 256
+        private const val DAY_MS = 86_400_000L
+        private const val MIN_WAIT_MS = 60_000L
+        private const val MAX_BACKOFF_MS = 3_600_000L
+        private const val TIMEOUT_MS = 10_000
+
+        private val BUG_PLACE = Regex("[A-Za-z][A-Za-z0-9]*( [0-9]+:[0-9]+){0,32}")
+        private val random = SecureRandom()
+        private val HEX = "0123456789abcdef".toCharArray()
+        private val instances = WeakHashMap<App, CountsCore>()
+
+        fun of(app: App): CountsCore = synchronized(instances) {
+            instances.getOrPut(app) {
+                CountsCore(File(app.context.noBackupFilesDir, "counts"), app.context).also { app.observe(it) }
+            }
+        }
+
+        internal fun utcDay(ms: Long): String {
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+            cal.timeInMillis = ms
+            val y = cal.get(Calendar.YEAR)
+            val m = cal.get(Calendar.MONTH) + 1
+            val d = cal.get(Calendar.DAY_OF_MONTH)
+            return String.format(Locale.US, "%04d-%02d-%02d", y, m, d)
+        }
+
+        internal fun randomHex(bytes: Int): String {
+            val raw = ByteArray(bytes).also(random::nextBytes)
+            val out = CharArray(bytes * 2)
+            for (i in raw.indices) {
+                val b = raw[i].toInt() and 0xFF
+                out[i * 2] = HEX[b ushr 4]
+                out[i * 2 + 1] = HEX[b and 0x0F]
+            }
+            return String(out)
+        }
+
+        internal fun isAllowedUrl(url: String): Boolean = try {
+            val u = URL(url)
+            u.protocol == "https" || (u.protocol == "http" && u.host == "127.0.0.1")
+        } catch (_: Exception) {
+            false
+        }
+
+        internal fun exitKind(context: Context, pid: Int): ExitKind {
+            if (pid <= 0 || Build.VERSION.SDK_INT < 30) return ExitKind.CUT
+            return try {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return ExitKind.CUT
+                val list = am.getHistoricalProcessExitReasons(context.packageName, pid, 1)
+                val reason = list.firstOrNull()?.reason ?: return ExitKind.CUT
+                when (reason) {
+                    ApplicationExitInfo.REASON_CRASH,
+                    ApplicationExitInfo.REASON_CRASH_NATIVE,
+                    ApplicationExitInfo.REASON_ANR,
+                    -> ExitKind.CRASH
+                    else -> ExitKind.CUT
+                }
+            } catch (_: Exception) {
+                ExitKind.CUT
+            }
+        }
+    }
+}

@@ -115,7 +115,7 @@ pub fn plugins(typed: &App, native: &Native, code: &Code) -> Result<String, Stri
         out += &format!("    answer{at}: Option<{}>,\n", class(effect));
     }
     out += "}\n\nimpl Plugins {\n    pub fn new(app: ::drip_plugin::App) -> Self {\n        ";
-    let early = |it: &(usize, &_)| is_early(typed, it.1);
+    let early = |it: &(usize, &_)| is_early(typed, it.1, code);
     let early: Vec<_> = native.effects.iter().enumerate().filter(early).collect();
     out += if early.is_empty() {
         ""
