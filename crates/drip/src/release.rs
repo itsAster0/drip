@@ -416,7 +416,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         )?;
         write(&inside.join("version"), plan.version.as_bytes())?;
         said += &format!(
-            "{} goes into the app for the store, with `versionCode` {} and `versionName` {}\n",
+            "{} goes into the app for the store (Drip build {}, version {}). Android takes `versionCode` and `versionName` from the manifest\n",
             kept.folder.join("app").display(),
             store.build,
             plan.version

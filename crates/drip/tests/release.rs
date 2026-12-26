@@ -175,12 +175,18 @@ fn decided(text: &str) -> String {
 #[test]
 fn only_what_needs_the_store_goes_there() {
     let project = Project::new("ways");
+    // Android may already have shipped an APK before the first Drip release.
+    let android = manifest(&["INTERNET"]).replace(
+        "<manifest ",
+        "<manifest android:versionCode=\"2\" android:versionName=\"2.0\" ",
+    );
+    project.write("AndroidManifest.xml", &android);
     let first = project.release();
     assert_eq!(
         first,
         "Release 1, version 1.0\nThe store needs build 1:\n  no build is in the store yet\n\
          New web addresses that the app may ask:\n  a.com\n\
-         release/app goes into the app for the store, with `versionCode` 1 and `versionName` 1.0\n"
+         release/app goes into the app for the store (Drip build 1, version 1.0). Android takes `versionCode` and `versionName` from the manifest\n"
     );
     assert_eq!(project.read("release/app/version"), b"1.0");
     assert_eq!(
