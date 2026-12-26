@@ -122,7 +122,7 @@ fn f() -> int! {
   return page.status
 }
 --- module
-effect http.Http.get a.com ~ 2 -> 5
+effect http.Http.get a.com ~ 6 -> 5
 effect wait 1 -> 0
 effect Clock.now 0 -> 1
 start main.f() = 0
@@ -137,7 +137,7 @@ fn f() {
 }
 --- module
 state main.n: int in the app = 1
-effect http.Http.get a.com ~ 2 -> 5
+effect http.Http.get a.com ~ 6 -> 5
 start main.f() = 0
 0: pauses sets | AddS main.n Ask http.Http.get a.com ~ JumpNot Undo Quit Ret 0
 1: | Ret 1
@@ -158,7 +158,7 @@ fn f(a: A) -> int {
 --- module
 scope main.A in the app, key 1
 state main.x: int in main.A = 2
-effect http.Http.get a.com ~ 2 -> 5
+effect http.Http.get a.com ~ 6 -> 5
 start main.f(main.A) = 0
 start main.load(int) = 1
 0: pauses sets | Single main.load(int) JumpNot Ret 1 Ret 1
@@ -176,7 +176,7 @@ fn f(n: int) -> int {
   return a + b.status
 }
 --- module
-effect http.Http.get a.com ~ 2 -> 5
+effect http.Http.get a.com ~ 6 -> 5
 start main.f(int) = 0
 group [1, 2]
 0: pauses | IntT Join Together 0 JumpIf JumpNot Ret 1 GetF AddI Ret 1
@@ -228,7 +228,7 @@ on change(a) { Http.post("/log") else { return } }
 --- module
 state main.a: int? in the app = 1
 state main.on 0 last: int? in the app = 2
-effect http.Http.post a.com ~ 3 -> 5
+effect http.Http.post a.com ~ 7 -> 5
 after start main.on 0 change = 0
 0: pauses sets | GetS main.a GetS main.on 0 last JumpNot JumpNot EqI JumpIf Jump JumpNot SetS main.on 0 last NewM Ask http.Http.post a.com ~ JumpNot Ret 0 Ret 0 Ret 0
 1: | Ret 2
@@ -267,7 +267,7 @@ scope main.A in the app, key 1
 state main.a: int in main.A = 1
 state main.on 0 last: int in main.A = 2
 effect wait 1 -> 0
-effect http.Http.post a.com ~ 3 -> 5
+effect http.Http.post a.com ~ 7 -> 5
 after start main.on 0 change = 0
 0: inside pauses sets | GetS main.a GetS main.on 0 last EqI JumpNot Ret 0 GetS main.a SetS main.on 0 last Ask wait GetS main.a GetS main.on 0 last EqI JumpNot NewM Ask http.Http.post a.com ~ JumpNot Ret 0 Ret 0 Back
 1: inside | Ret 1
