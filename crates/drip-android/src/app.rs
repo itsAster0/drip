@@ -263,10 +263,11 @@ impl App {
         let pressure = crate::pressure::Pressure::new(module.settings);
         let lowered = asked != module.settings.memory;
         if lowered {
-            phone.say(&Say::Trouble(&format!(
-                "Memory lowered to {} KB",
-                pressure.hard / 1024
-            )));
+            let notice = format!("Memory lowered to {} KB", pressure.hard / 1024);
+            phone.say(&Say::Tell {
+                effect: SAID,
+                inputs: &[Value::Text(notice)],
+            });
         }
         let recorder = replays.recorder.as_mut();
         let random = recorder.as_ref().map(|it| it.random);
@@ -977,6 +978,7 @@ pub mod tests {
 
     #[derive(Default)]
     pub struct Test {
+        pub cap: Option<u32>,
         pub window: Window,
         pub blocks: usize,
         pub calls: Vec<(u64, String, Vec<Value>)>,
@@ -1007,6 +1009,10 @@ pub mod tests {
     }
 
     impl Phone for Test {
+        fn memory_cap(&self) -> u32 {
+            self.cap.unwrap_or(u32::MAX)
+        }
+
         fn present(&mut self, block: &[u8]) -> Result<(), String> {
             self.blocks += 1;
             self.window
@@ -1164,6 +1170,34 @@ pub mod tests {
         }
         assert_eq!(runs.phone.troubles.len(), 1);
         assert!(runs.phone.troubles[0].contains("http.redirects"));
+    }
+
+    #[test]
+    fn lowering_the_limit_on_a_small_phone_is_information() {
+        let mut phone = Test {
+            cap: Some(64 << 20),
+            ..Test::default()
+        };
+        let app = App::new(
+            load(&demo()).unwrap(),
+            None,
+            Now {
+                clock: 0,
+                run: Duration::ZERO,
+            },
+            None,
+            String::new(),
+            Replays::default(),
+            &mut phone,
+        );
+        assert!(app.usage().lowered);
+        assert_eq!(app.settings().memory, 64 << 20);
+        assert!(phone.troubles.is_empty(), "{:?}", phone.troubles);
+        assert!(
+            phone
+                .told
+                .contains(&(SAID.into(), vec![text("Memory lowered to 65536 KB")]))
+        );
     }
 
     #[test]
