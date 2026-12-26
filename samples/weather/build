@@ -12,12 +12,18 @@ min=26
 out=$PWD/out/weather
 keystore=${KEYSTORE:-.keys/trial.jks}
 apk=${OUT_APK:-samples/weather/weather.apk}
-rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" "$(dirname "$keystore")"
+rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" "$out/project" "$(dirname "$keystore")" "$(dirname "$apk")"
 
 cargo build --quiet -p drip
 drip="${CARGO_TARGET_DIR:-target}/debug/drip"
-"$drip" build samples/weather/main.drip "$out/assets/app"
-"$drip" native samples/weather/main.drip "$out/native"
+# Keep trial releases and keys separate from the developer's release history.
+cp -R samples/weather/*.drip samples/weather/plugins "$out/project"
+app=$out/project/main.drip
+manifest=samples/weather/AndroidManifest.xml
+"$drip" keys "$app" > /dev/null
+"$drip" release "$app" "$manifest"
+cp -R "$out/project/release/app" "$out/assets/release"
+"$drip" native "$app" "$out/native"
 DRIP_PLUGINS="$out/native/rust/plugins.rs" tools/android-library "$@" &
 library=$!
 kotlinc -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d "$out/app.jar" \
@@ -25,8 +31,9 @@ kotlinc -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d
   "$out"/native/kotlin/*.kt $(cat "$out/native/kotlin/files")
 "$tools/d8" --release --min-api $min --lib "$android" --output "$out/dex" "$out/app.jar" "$stdlib"
 wait $library
+"$drip" built "$app" "$manifest" out/lib/*/libdrip.so "$out"/dex/classes*.dex
 
-"$tools/aapt2" link -o "$out/app.base" --manifest samples/weather/AndroidManifest.xml -I "$android" --min-sdk-version $min \
+"$tools/aapt2" link -o "$out/app.base" --manifest "$manifest" -I "$android" --min-sdk-version $min \
   --target-sdk-version 36 -A "$out/assets"
 (cd "$out/dex" && zip -q -X ../app.base classes*.dex)
 (cd out && zip -q -X -0 -r weather/app.base lib)

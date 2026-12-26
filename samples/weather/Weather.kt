@@ -1,45 +1,82 @@
 package drip.weather
 
 import android.app.Activity
+import android.app.Application
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.util.Log
 import android.view.Window
 import drip.app.Plugins
+import drip.engine.AppEngine
 import drip.engine.Engine
 import drip.engine.Phone
+import drip.engine.Updates
 import drip.engine.phones
 import drip.plugin.App
+import drip.plugin.Home
 import drip.renderer.FailedPage
 import drip.renderer.Renderer
 import java.nio.ByteBuffer
 
-/** All there is in Kotlin of this app: it gives the engine a window. */
+/** The screen and any job that wakes the app share one engine. */
+class WeatherApp : Application(), Home {
+    override val wakes by lazy {
+        AppEngine({ Engine(this, Plugins(App(this))) }, { Log.w("drip", it) }) { engine, phone ->
+            val updates = Updates(this, "https://drip-server-production-1882b082.up.railway.app", channel = "main") {
+                Log.i("drip", it)
+            }
+            engine.start(updates, phone)
+        }
+    }
+}
+
 class Weather : Activity(), Phone {
+    private val app get() = (application as WeatherApp).wakes
     private lateinit var renderer: Renderer
     private lateinit var engine: Engine
-
-    /** The page for errors is shown, so nobody hears of Android's back. */
-    private var stopped = false
+    private var left = true
+    private var started = false
 
     override fun onCreate(state: Bundle?) {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(state)
-        // Until the first frame, the sky by day.
         window.setBackgroundDrawable(ColorDrawable(0xFF7DB2EC.toInt()))
-        val plugins = Plugins(App(applicationContext).also { it.activity = this })
-        engine = Engine(filesDir, noBackupFilesDir, cacheDir, plugins)
-        renderer = Renderer(this, plugins.phones()) { event -> engine.deliver(event) }
-        engine.start(assets.open("app").use { it.readBytes() }, this)
+        begin(lastNonConfigurationInstance as Engine?)
+    }
+
+    private fun begin(old: Engine? = null) {
+        left = false
+        val running = old ?: app.open(this, this)
+        engine = running
+        val plugins = running.plugins!!
+        plugins.app.activity = this
+        renderer = Renderer(this, plugins.phones()) { event -> running.deliver(event) }
+        renderer.mirrored = running.mirrored
+        if (old != null) running.attach(this)
         renderer.open()
+        if (started) running.active()
+    }
+
+    override fun onRetainNonConfigurationInstance(): Any? {
+        if (left) return null
+        renderer.close()
+        left = true
+        return engine
     }
 
     override fun present(changes: ByteBuffer) = renderer.present(changes)
 
     override fun measure(questions: ByteBuffer) = renderer.measure(questions)
 
+    override fun mirrored(mirrored: Boolean?) = runOnUiThread { renderer.mirrored = mirrored }
+
     override fun trouble(what: String) {
-        Log.w("drip", what)
+        val release = engine.release
+        if (release != null && what.startsWith("bug ")) {
+            Log.w("drip", "drip bug release/sent/${release.number}-${release.madeFor}.lines \"${what.removePrefix("bug ")}\"")
+        } else {
+            Log.w("drip", what)
+        }
     }
 
     override fun ended() = runOnUiThread(::finish)
@@ -47,28 +84,34 @@ class Weather : Activity(), Phone {
     override fun failed(why: Throwable) {
         Log.e("drip", "the engine can't go on", why)
         runOnUiThread {
-            if (isDestroyed) return@runOnUiThread
-            stopped = true
+            if (left) return@runOnUiThread
+            left = true
             renderer.close()
-            setContentView(FailedPage(this, "$why") { recreate() })
+            if (engine.goesBack) begin() else setContentView(FailedPage(this, "$why") { begin() })
         }
     }
 
     override fun onStart() {
         super.onStart()
-        engine.active()
+        started = true
+        if (!left) engine.active()
     }
 
     override fun onStop() {
-        engine.background()
+        started = false
+        if (!left && !isChangingConfigurations) engine.background()
         super.onStop()
     }
 
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION", "GestureBackNavigation")
-    override fun onBackPressed() = if (stopped) super.onBackPressed() else renderer.back()
+    override fun onBackPressed() = if (left) super.onBackPressed() else renderer.back()
 
     override fun onDestroy() {
-        engine.close()
+        if (!left) {
+            left = true
+            app.leave(engine, this)
+        }
+        engine.plugins?.app?.run { if (activity === this@Weather) activity = null }
         super.onDestroy()
     }
 }
