@@ -1,6 +1,6 @@
 # Settings
 
-Design for `app.drip`. Omit a setting for its default. The same file counts when the entry is `main.drip`.
+Design for `app.drip`. Omit a setting for its default. When the entry is `main.drip`, `app.drip` beside it still counts; writing limits, plugin settings or `env` in `main.drip` itself is an error.
 
 ```
 memory 256 MB

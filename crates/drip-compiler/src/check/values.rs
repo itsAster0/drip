@@ -1292,12 +1292,15 @@ impl<'a> Checker<'a> {
     ) -> Expr {
         if matches!(&of.kind, Tree::Name(n) if n == "settings")
             && !self.visible_names().iter().any(|(n, _)| n == "settings")
-            && let Some(setting) = self
+            && let Some(idx) = self
                 .plugin_settings
                 .iter()
-                .find(|s| s.file == self.ctx.file && s.name == name.text)
+                .position(|s| s.file == self.ctx.file && s.name == name.text)
         {
             use crate::settings::Literal;
+            self.mark(of.span, || Means::Word("the settings of this plugin"));
+            self.mark(name.span, || Means::Setting(idx));
+            let setting = &self.plugin_settings[idx];
             let (kind, ty) = match &setting.value {
                 Literal::Number(n) if setting.ty == "duration" => {
                     (ExprKind::Duration(*n), Type::Duration)

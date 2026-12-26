@@ -347,3 +347,69 @@ fn computed_text_setting_out_of_range_uses_setting_value_end_to_end() {
     assert!(ok, "{out}{err}");
     assert!(out.contains("1 passed"), "{out}");
 }
+
+#[test]
+fn unreadable_dotenv_is_e098_not_defaults() {
+    let dir = Dir::new("unreadable-dotenv");
+    dir.write(
+        "app.drip",
+        "env PAGE_SIZE: int = 20\nfn main() -> int { PAGE_SIZE }\n",
+    );
+    std::fs::create_dir(dir.0.join(".env")).unwrap();
+
+    let (ok, out, err) = dir.drip(&["check", "app.drip"], &[]);
+    let both = format!("{out}{err}");
+    assert!(
+        !ok,
+        "directory .env must fail check, not use defaults: {both}"
+    );
+    assert!(
+        both.contains("E098") && both.contains(".env: could not read"),
+        "{both}"
+    );
+
+    let (ok, out, err) = dir.drip(&["env", "app.drip"], &[]);
+    let both = format!("{out}{err}");
+    assert!(!ok, "directory .env must fail drip env: {both}");
+    assert!(both.contains(".env: could not read"), "{both}");
+
+    let (ok, out, err) = dir.drip(&["build", "app.drip", "out/app"], &[]);
+    let both = format!("{out}{err}");
+    assert!(!ok, "directory .env must fail build: {both}");
+    assert!(both.contains("E098"), "{both}");
+}
+
+#[test]
+fn main_drip_rejects_own_limits_and_env_but_uses_beside_app_drip() {
+    let dir = Dir::new("main-alone");
+    dir.write(
+        "main.drip",
+        "memory 64 MB\nenv PAGE_SIZE: int = 20\nfn main() -> int { PAGE_SIZE }\n",
+    );
+    let (ok, out, err) = dir.drip(&["check", "main.drip"], &[]);
+    let both = format!("{out}{err}");
+    assert!(!ok, "main.drip alone must refuse limits and env: {both}");
+    assert!(
+        both.contains("E097") && both.contains("Only app.drip sets limits"),
+        "{both}"
+    );
+    assert!(
+        both.contains("E098") && both.contains("Only app.drip declares environment names"),
+        "{both}"
+    );
+
+    let dir = Dir::new("main-with-app");
+    dir.write("app.drip", "memory 64 MB\npub env PAGE_SIZE: int = 20\n");
+    dir.write("main.drip", "use app\nfn main() -> int { app.PAGE_SIZE }\n");
+    let (ok, out, err) = dir.drip(&["check", "main.drip"], &[]);
+    assert!(ok, "{out}{err}");
+    let (ok, out, err) = dir.drip(&["settings", "main.drip"], &[]);
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("64 MB"), "{out}");
+    let (ok, out, err) = dir.drip(&["env", "main.drip"], &[]);
+    assert!(ok, "{out}{err}");
+    assert!(
+        out.contains("PAGE_SIZE") && out.contains("default"),
+        "{out}"
+    );
+}

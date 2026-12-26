@@ -347,6 +347,15 @@ impl<'a> Checker<'a> {
                 let what = format!("any type, which each use of `{}` picks", self.path_of(*id));
                 (text, what, None, None)
             }
+            Means::Setting(idx) => {
+                let Some(s) = self.plugin_settings.get(*idx) else {
+                    return (None, String::new(), None, None);
+                };
+                let text = format!("{}: {} = {}", s.name, s.ty, s.shown);
+                let what = format!("a setting of `{}`", self.called(s.file));
+                let doc = (!s.doc.is_empty()).then(|| s.doc.clone());
+                (Some(text), what, doc, None)
+            }
             Means::Word(what) => (None, (*what).into(), None, None),
         }
     }
@@ -446,12 +455,13 @@ mod tests {
     }
 
     /// They mean something only where they stand, so elsewhere they can be names.
-    const WORDS: [&str; 48] = [
-        "_", "answer", "as", "behavior", "by", "cache", "checked", "colors", "corners", "dark",
-        "device", "effect", "enum", "fonts", "fresh", "from", "has", "ignore", "keep", "key",
-        "look", "made", "needs", "new", "on", "private", "pub", "rule", "saved", "scope", "screen",
-        "single", "source", "space", "state", "targets", "test", "theme", "together", "type",
-        "undo", "use", "value", "view", "was", "with", "word", "worker",
+    const WORDS: [&str; 54] = [
+        "KB", "MB", "_", "answer", "as", "at", "behavior", "by", "cache", "checked", "colors",
+        "corners", "dark", "device", "effect", "enum", "fonts", "fresh", "from", "has", "ignore",
+        "keep", "key", "look", "made", "most", "needs", "new", "on", "private", "pub", "rule",
+        "saved", "scope", "screen", "settings", "single", "source", "space", "state", "targets",
+        "test", "theme", "to", "together", "type", "undo", "use", "value", "view", "was", "with",
+        "word", "worker",
     ];
 
     const NET: &str = "\

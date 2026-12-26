@@ -167,6 +167,7 @@ pub struct Setting {
     pub value: Expr,
     pub range: Option<(Expr, Expr)>,
     pub ceiling: Option<String>,
+    pub ceiling_names: Vec<Name>,
 }
 
 #[derive(Clone, Debug)]

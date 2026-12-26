@@ -104,7 +104,8 @@ impl App {
                 Ok(text) => Some(DotEnv::Text(text)),
                 Err(_) => Some(DotEnv::InvalidUtf8),
             },
-            Err(_) => None,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => Some(DotEnv::Unreadable(e.to_string())),
         };
         Inputs {
             mode,

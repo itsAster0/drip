@@ -23,6 +23,7 @@ pub enum Mode {
 pub enum DotEnv {
     Text(String),
     InvalidUtf8,
+    Unreadable(String),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -39,7 +40,7 @@ pub struct Inputs {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DotEnvError {
     pub line: Option<usize>,
-    pub reason: &'static str,
+    pub reason: String,
 }
 
 impl std::fmt::Display for DotEnvError {
@@ -150,21 +151,21 @@ pub fn parse_dotenv(text: &str) -> Result<BTreeMap<String, (usize, String)>, Vec
         let Some((name, raw)) = line.split_once('=') else {
             errors.push(DotEnvError {
                 line: Some(line_no),
-                reason: "expected NAME=value",
+                reason: "expected NAME=value".into(),
             });
             continue;
         };
         if !is_ascii_ident(name) {
             errors.push(DotEnvError {
                 line: Some(line_no),
-                reason: "invalid name",
+                reason: "invalid name".into(),
             });
             continue;
         }
         if map.contains_key(name) {
             errors.push(DotEnvError {
                 line: Some(line_no),
-                reason: "duplicate name",
+                reason: "duplicate name".into(),
             });
             continue;
         }
@@ -188,14 +189,14 @@ pub fn parse_dotenv(text: &str) -> Result<BTreeMap<String, (usize, String)>, Vec
         if bad_escape {
             errors.push(DotEnvError {
                 line: Some(line_no),
-                reason: "unknown escape",
+                reason: "unknown escape".into(),
             });
             continue;
         }
         if decoded.len() > MAX_BYTES {
             errors.push(DotEnvError {
                 line: Some(line_no),
-                reason: "value exceeds 64 KB",
+                reason: "value exceeds 64 KB".into(),
             });
             continue;
         }
@@ -532,7 +533,7 @@ fn resolve(sources: &[Source], trees: &[Rc<Read>], inputs: &Inputs) -> Resolved 
             DotEnv::InvalidUtf8 => {
                 let e = DotEnvError {
                     line: None,
-                    reason: "not valid UTF-8",
+                    reason: "not valid UTF-8".into(),
                 };
                 errors.push(err(
                     0,
@@ -540,6 +541,20 @@ fn resolve(sources: &[Source], trees: &[Rc<Read>], inputs: &Inputs) -> Resolved 
                     "E098",
                     e.to_string(),
                     "save `.env` as UTF-8".into(),
+                ));
+                dotenv_errors.push(e);
+            }
+            DotEnv::Unreadable(msg) => {
+                let e = DotEnvError {
+                    line: None,
+                    reason: format!("could not read ({msg})"),
+                };
+                errors.push(err(
+                    0,
+                    Span::default(),
+                    "E098",
+                    e.to_string(),
+                    "make `.env` a readable file".into(),
                 ));
                 dotenv_errors.push(e);
             }
@@ -561,12 +576,11 @@ fn resolve(sources: &[Source], trees: &[Rc<Read>], inputs: &Inputs) -> Resolved 
         }
     }
 
-    let has_app = sources.iter().any(|s| !s.plugin && s.name == "app");
     let mut declared: Vec<Declared> = vec![];
     let mut by_name: BTreeMap<String, usize> = BTreeMap::new();
 
     for (file, source) in sources.iter().enumerate() {
-        let allowed = !source.plugin && (source.name == "app" || (!has_app && file == 0));
+        let allowed = !source.plugin && source.name == "app";
         for (item_idx, item) in trees[file].file.items.iter().enumerate() {
             if let ItemKind::Scope(scope) = &item.kind {
                 for inner in &scope.items {

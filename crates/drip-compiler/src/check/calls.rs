@@ -644,11 +644,14 @@ impl<'a> Checker<'a> {
                         (1, 99)
                     };
                     let raw = self.source(value.span);
-                    let wrong = if limit {
-                        raw.ends_with('%')
-                    } else {
-                        raw.ends_with("MB") || raw.ends_with("KB")
-                    };
+                    let written_int = matches!(value.kind, ExprKind::Int(_))
+                        && raw.bytes().next().is_some_and(|b| b.is_ascii_digit());
+                    let wrong = written_int
+                        && if limit {
+                            raw.ends_with('%')
+                        } else {
+                            raw.ends_with("MB") || raw.ends_with("KB")
+                        };
                     if wrong
                         || self
                             .constant_number(value)
@@ -699,8 +702,12 @@ impl<'a> Checker<'a> {
                         self.constant_number(value)
                     };
                     let raw = self.source(value.span);
-                    let wrong_unit = raw.ends_with('%')
-                        || setting.ty != "size" && (raw.ends_with("MB") || raw.ends_with("KB"));
+                    let written_int = matches!(value.kind, ExprKind::Int(_))
+                        && raw.bytes().next().is_some_and(|b| b.is_ascii_digit());
+                    let wrong_unit = written_int
+                        && (raw.ends_with('%')
+                            || setting.ty != "size"
+                                && (raw.ends_with("MB") || raw.ends_with("KB")));
                     if wrong_unit || n.is_some_and(|n| n < low || n > high) {
                         self.error(
                             "E097",

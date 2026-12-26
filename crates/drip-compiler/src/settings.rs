@@ -178,6 +178,7 @@ pub(crate) fn limits(
 #[derive(Clone, Debug)]
 pub struct PluginSetting {
     pub file: usize,
+    pub span: crate::Span,
     pub name: String,
     pub doc: String,
     pub ty: String,
@@ -497,6 +498,7 @@ pub(crate) fn plugins(
                 }
                 result.push(PluginSetting {
                     file,
+                    span,
                     name: name.clone(),
                     ty: ty.clone(),
                     doc: doc.into(),
@@ -670,5 +672,48 @@ pub effect Wire { read(wait: duration = settings.wait, answer: int = settings.an
         );
         let checked = check_with(code, &plugin);
         assert!(checked.app.is_some(), "{:?}", checked.errors);
+    }
+
+    #[test]
+    fn names_ending_in_unit_letters_are_accepted_for_int_inputs() {
+        let plugin = r#"pub settings {
+  /// Number of retries.
+  tries: int = 3 from 1 to 10
+}
+pub effect Wire { send(tries: int = settings.tries) -> int }
+"#;
+        let code = "use wire\nmemory 96 MB\nenv LIMIT_MB: int = 4\nenv LIMIT_KB: int = 5\nfn go(n: int) -> int {\n  Memory.warn_at(LIMIT_MB)\n  Memory.warn_at(LIMIT_KB)\n  let a = Wire.send(tries: LIMIT_MB)\n  let b = Wire.send(tries: LIMIT_KB)\n  return a + b + Wire.send(tries: n)\n}\n";
+        let checked = check(&[
+            Source {
+                name: "app",
+                text: code,
+                plugin: false,
+            },
+            Source {
+                name: "wire",
+                text: plugin,
+                plugin: true,
+            },
+        ]);
+        assert!(checked.app.is_some(), "{:?}", checked.errors);
+
+        let bad = "use wire\nfn go() -> int { Wire.send(tries: 1 MB) }\n";
+        let checked = check(&[
+            Source {
+                name: "app",
+                text: bad,
+                plugin: false,
+            },
+            Source {
+                name: "wire",
+                text: plugin,
+                plugin: true,
+            },
+        ]);
+        assert!(
+            checked.errors.iter().any(|it| it.code == "E097"),
+            "{:?}",
+            checked.errors
+        );
     }
 }

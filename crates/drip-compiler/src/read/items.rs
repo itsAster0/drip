@@ -43,7 +43,6 @@ impl Reader<'_> {
                     | ItemKind::Ignore(_)
                     | ItemKind::Targets(_)
                     | ItemKind::Limit(..)
-                    | ItemKind::Env { .. }
                     | ItemKind::TestEnv(..)
                     | ItemKind::Needs(_)
                     | ItemKind::Answer { .. }
@@ -157,16 +156,21 @@ impl Reader<'_> {
                 } else {
                     None
                 };
+                let mut ceiling_names = vec![];
                 let ceiling = if r.is("at") && r.text(r.at + 1) == "most" {
                     r.bump();
                     r.bump();
-                    let mut bound = r.name("a limit")?.text;
+                    let first = r.name("a limit")?;
+                    let mut bound = first.text.clone();
+                    ceiling_names.push(first);
                     if r.kind() == Kind::Dot {
                         r.tighten();
                         r.bump();
                         r.tighten();
+                        let second = r.name("an app setting")?;
                         bound.push('.');
-                        bound.push_str(&r.name("an app setting")?.text);
+                        bound.push_str(&second.text);
+                        ceiling_names.push(second);
                     }
                     Some(bound)
                 } else {
@@ -179,6 +183,7 @@ impl Reader<'_> {
                     value,
                     range,
                     ceiling,
+                    ceiling_names,
                 })
             })?;
             return Ok(ItemKind::Settings(owner, fields));
