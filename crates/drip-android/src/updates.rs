@@ -95,7 +95,7 @@ impl Running {
         wait: Duration,
         say: &mut dyn FnMut(&Say),
     ) -> Result<(Option<Self>, Vec<u8>), String> {
-        let list = List::decode(&inside.list);
+        let list = List::for_phone(&inside.list);
         let list = list.map_err(|why| format!("the list in the app: {why}"))?;
         // If the two don't belong together, nothing that the list promises is sure.
         if !matches!(&list.files[..], [file] if file.name == sha256(&inside.module)) {

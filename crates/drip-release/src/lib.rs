@@ -336,6 +336,7 @@ impl Release {
     /// `about` has everything that the compiler doesn't know.
     fn new(made: Made, about: List) -> Result<Self, Vec<String>> {
         let mut list = List {
+            exports: made.list.exports,
             types: made.list.types,
             features: made.list.features,
             saved: made.list.saved,
@@ -471,6 +472,7 @@ pub fn gone<'a>(
 /// scripts use.
 fn same_content(a: &List, b: &List) -> bool {
     a.files == b.files
+        && a.exports == b.exports
         && a.hosts == b.hosts
         && a.saved == b.saved
         && a.gone == b.gone

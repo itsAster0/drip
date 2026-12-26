@@ -135,6 +135,16 @@ pub fn open(
     second: &[u8],
     verify: &Verify,
 ) -> Result<(Signer, Name, List), Error> {
+    open_with(signed, first, second, verify, List::decode)
+}
+
+fn open_with(
+    signed: &[u8],
+    first: &[u8],
+    second: &[u8],
+    verify: &Verify,
+    read: impl FnOnce(&[u8]) -> Result<List, &'static str>,
+) -> Result<(Signer, Name, List), Error> {
     let (length, rest) = signed.split_first_chunk().ok_or(Error::Signature)?;
     let length = u32::from_le_bytes(*length) as usize;
     if length > MAX_SIGNATURE || length > rest.len() {
@@ -151,7 +161,7 @@ pub fn open(
     } else {
         return Err(Error::Signature);
     };
-    let list = List::decode(bytes).map_err(Error::List)?;
+    let list = read(bytes).map_err(Error::List)?;
     Ok((signer, sha256(bytes), list))
 }
 

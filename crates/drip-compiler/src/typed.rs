@@ -72,6 +72,8 @@ pub enum Type {
 }
 
 pub struct App {
+    /// Constants that a plugin explicitly publishes with each release.
+    pub exports: Vec<drip_code::exports::Export>,
     pub files: Vec<File>,
     pub decls: Vec<Decl>,
     /// All that can be translated.

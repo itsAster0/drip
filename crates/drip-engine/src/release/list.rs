@@ -61,6 +61,8 @@ pub struct List {
     pub urgent_at: u64,
     /// By language. Nobody has to write one.
     pub notes: BTreeMap<String, String>,
+    /// Build-time constants for tools. A phone skips their contents.
+    pub exports: Vec<drip_code::exports::Export>,
 }
 
 /// The key that signs releases. Only the second key can put another one in its place.
@@ -188,7 +190,8 @@ impl List {
 
     /// Follows every rule that `decode` checks, or says which one is broken.
     pub fn encode(&self) -> Result<Vec<u8>, &'static str> {
-        let out = self.write();
+        let mut out = self.write();
+        out.bytes.extend(drip_code::exports::encode(&self.exports)?);
         if out.bad_text {
             return Err("a text or the key is empty or longer than 255 bytes");
         }
@@ -265,6 +268,15 @@ impl List {
 
     /// Never panics, whatever the bytes are.
     pub fn decode(bytes: &[u8]) -> Result<List, &'static str> {
+        Self::read(bytes, true)
+    }
+
+    /// The signature covers all bytes, but the phone needs only the module's own defaults.
+    pub fn for_phone(bytes: &[u8]) -> Result<List, &'static str> {
+        Self::read(bytes, false)
+    }
+
+    fn read(bytes: &[u8], tools: bool) -> Result<List, &'static str> {
         if bytes.len() > MAX_LIST {
             return Err("it's too large");
         }
@@ -295,6 +307,12 @@ impl List {
             important_at: u64::from_le_bytes(r.take()?),
             urgent_at: u64::from_le_bytes(r.take()?),
             notes: r.sorted(|r| Ok((r.text()?, r.note()?)))?,
+            exports: if tools {
+                drip_code::exports::decode(r.0)?
+            } else {
+                drip_code::exports::frame(r.0)?;
+                vec![]
+            },
         };
         // What follows is from a newer Drip, and an app can do without it.
         if list.urgent_at > list.important_at || list.important_at > list.number {
@@ -606,6 +624,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plugin_defaults_are_signed_but_only_tools_need_their_values() {
+        use drip_code::exports::{Constant, Export};
+        let mut list = sample();
+        let old = list.encode().unwrap();
+        list.exports.push(Export {
+            plugin: "other".into(),
+            name: "show".into(),
+            maker: "of".into(),
+            value: Constant::Bool(true),
+        });
+        let bytes = list.encode().unwrap();
+        assert_eq!(
+            &bytes[old.len()..],
+            b"DPL1\x14\0\x01\0\x05other\x04show\x02of\x01\x01\0\x01"
+        );
+        assert_eq!(list.short_name(), sample().short_name());
+        assert_eq!(List::decode(&bytes), Ok(list));
+        assert_eq!(List::for_phone(&bytes), Ok(sample()));
+        for at in old.len() + 1..bytes.len() {
+            assert!(List::decode(&bytes[..at]).is_err());
+            assert!(List::for_phone(&bytes[..at]).is_err());
+        }
+        let signed = crate::release::join(b"signature", &bytes);
+        let verify = move |_: &[u8], given: &[u8], _: &[u8]| given == bytes;
+        assert!(crate::release::open(&signed, b"a", b"b", &verify).is_ok());
+        let mut changed = signed;
+        *changed.last_mut().unwrap() = 2;
+        assert!(crate::release::open(&changed, b"a", b"b", &verify).is_err());
+        assert!(List::decode(&changed[13..]).is_err());
+        assert_eq!(List::for_phone(&changed[13..]), Ok(sample()));
+    }
+
+    #[test]
     fn gives_the_same_list_back() {
         let bytes = sample().encode().unwrap();
         assert_eq!(List::decode(&bytes), Ok(sample()));
@@ -658,6 +709,7 @@ mod tests {
             }],
             important_at: 6,
             urgent_at: 4,
+            exports: vec![],
             notes: BTreeMap::from([("en".into(), "Hi".into()), ("hi".into(), "\u{928}".into())]),
         };
         let bytes: &[&[u8]] = &[

@@ -154,6 +154,7 @@ macro_rules! fits {
 pub mod border;
 mod bytes;
 mod check;
+pub mod exports;
 #[cfg(test)]
 mod ghost;
 mod more;

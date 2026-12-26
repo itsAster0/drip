@@ -57,11 +57,12 @@ Field, maker, plugin and case names are Drip identifiers up to 64 bytes. A quali
 | 4 text | UTF-8, 0 to 1,024 bytes |
 | 5 enum | S qualified type, S case |
 
-**At release time** append nothing to a list with no exports. Otherwise append ASCII `DPL1`, a `u16` count, then
+**At release time** append nothing without exports. Otherwise append `DPL1` (ASCII), `u16` bytes remaining in this section, `u16` count, then
 S plugin, S field, S maker and V default per entry, in strictly increasing (plugin, field) byte order.
 For kind 5 only, append the number of cases in one byte (1–64) and their S names in strictly increasing byte order.
 The default must be among them. At most 128 entries and 64 KiB for the section, within the 256 KiB list limit.
-It travels with the list as usual. Only tools need to read it. It changes neither the build's short name nor release eligibility.
+The list signature covers it. Server and tools use Rust `List::decode` to check all fields. Kotlin passes bytes to Rust unchanged.
+`List::for_phone` checks framing and skips the contents. No defaults affect eligibility or the build's short name.
 
 **At a look** send `GET /<app>/switches` under the server base, with `Host`, `User-Agent: drip` and `Accept-Encoding: identity`.
 No query, body, cookies, credentials, validators or other app headers. HTTP framing, connection headers and TLS depend on the transport.
@@ -88,24 +89,24 @@ Headless jobs read the same saved values and never fetch. No network or extra fi
 Run off the UI and engine threads. Allow one request at a time and discard replies for an ended engine or replaced source.
 Nothing here changes the result of an update look, marks a release good or bad, or delays its repair.
 
-By default use every update look. With `use switches`, `Switches.setup(every: 6h)` skips looks until that long after the last attempt.
-For more frequent looks use `Updates.setup`. To change the base call `SwitchesServer.to("https://config.example")`
-in `main` before opening a screen, with `needs SwitchesServer("config.example")`. Without updates, a custom base gets
-one look on first show, then every 30 minutes while active unless configured. Without a base, ask nothing.
-An app can also [pick another native answer](native.md#which-plugins-are-in-an-app) to supply the same event.
+Use every update look by default. With plugin settings, `settings switches { every: 6h }` will skip earlier looks.
+The plugin's `pub settings` will inherit `server` from `release/settings` unless overridden within `needs`. Until that lands,
+both defaults live in one place in the native answer. Without a base ask nothing. An app may pick its own native answer.
 
 Give every plugin `App.fits(key, share, rule)` using local release facts, `Rule::parse_wire` and `Rule::fits`.
 All clauses must fit, one value per clause suffices, and an unknown word fails. Even 100% needs the rule.
 For 1–99%, take the first eight bytes of SHA-256 of the release chance bytes followed by the plugin's key.
 Here the key is ASCII `switch`, a zero byte and the UTF-8 field name. Read the eight hash bytes as a little-endian u64. Include if its remainder modulo 100 is below the share.
 Use the same persisted random number even without channels. If it can't be kept, skip partial shares. Zero includes nobody.
-Growing a share keeps earlier phones. Different names draw independently. No phone fact, random number or match result leaves the phone.
+Growing a share keeps earlier phones. No phone fact, number or match result leaves the phone.
+The chance is independent of counts and its id. Switches work with `ask: true` before consent.
 
 Send the whole matching map in one `Switches.changed` event. Keep tagged values in `saved(in: .device)` and take
 a `state` copy from that map before `main`. Ordinary getters read the copy. Live getters read the saved map. Recheck kind, enum type
 and case on each read. Missing or wrong means this release's default, with no conversions. A good empty answer clears all.
-Offline, the last local decision stands until the next good look, even across a language change. Rotation is no start.
-Use `test answer` for settings and `happen(Switches.changed, ...)` with `earlier` to exercise both times without a network.
+Offline, the last decision stands until another good look. To escape a gone server, ship a new name and drop the old one.
+Rotation, resume and jobs in this engine keep the copy. Workers take its value as an input, since they can't read state.
+Live reads agree within an event until it waits. Another event can then change the answer. Test with `happen` and `earlier`.
 
 ## On the server, later
 
