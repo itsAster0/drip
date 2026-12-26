@@ -249,7 +249,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             restart()
             same("an update is here for the next start", looks(0))
             until("the switch look") { server.heads.size >= 3 }
-            same(listOf("list", "file"), server.asked.toList())
+            same(listOf("list", "file"), server.asked.toList(), "paths: ${server.heads.map { it.substringBefore(' ') }}")
             same("drip.demo/switches", server.heads[2].substringBefore(" "))
             restart()
             good("Two 0", 2)

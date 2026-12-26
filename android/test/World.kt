@@ -16,6 +16,7 @@ import drip.renderer.Part
 import drip.renderer.PhoneBox
 import drip.renderer.PhoneView
 import drip.renderer.Renderer
+import plugin.counts_android.CountsCore
 import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.FutureTask
@@ -442,6 +443,17 @@ class World(val runner: Runner, private val app: String?) {
         thread.quitSafely()
         // The next test removes its files.
         // On a busy machine Android takes its time with that. An engine that hangs is still one after half a minute.
-        if (app != null) check(activity.over.await(30, java.util.concurrent.TimeUnit.SECONDS)) { "the engine didn't end" }
+        if (app != null) {
+            check(activity.over.await(30, java.util.concurrent.TimeUnit.SECONDS)) { "the engine didn't end" }
+            // The last onWell can still write a previous test's crashes back after the next test deletes them.
+            val done = java.util.concurrent.CountDownLatch(1)
+            activity.engine.plugins!!.app.dispatch {
+                if (it is CountsCore) {
+                    it.drain()
+                    done.countDown()
+                }
+            }
+            check(done.await(10, java.util.concurrent.TimeUnit.SECONDS)) { "counts didn't finish" }
+        }
     }
 }
