@@ -325,7 +325,7 @@ A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,0
 | `drip release --send` with `--share`, `--for`, `--at` or `--steps` needs a login and lands in one log entry | A signing key alone still can't bypass the owner's rollout defaults, and one atomic entry guarantees phones never see the release with the wrong rule or share for even a moment |
 | The 30-day reminder counts from when a ruled release first left other phones behind, not from the age of `.list` | An app with no release for 40 days shouldn't warn one minute after starting a one-day test behind a rule |
 | Single-line log encoding for channel changes (`\|` separator, forbidden in rule values) | Dashboard confirmation forms carry the encoded change in `<input type="hidden">`, where browsers rewrite newlines to `\r\n` |
-| "Only with Wi-Fi" is not a rule fact | Over-the-air updates carry only bytecode modules (typically tens of kB, not native libraries or assets; exact sizes of `samples/*` are recorded in [release.md](release.md#channels-and-shares)) |
+| "Only with Wi-Fi" is not a rule fact | Over-the-air updates carry only bytecode modules: 27 to 124 kB across the eight apps in `samples/*` ([release.md](release.md#channels-and-shares)), smaller than one photo |
 
 **What can go wrong, and how it's tested:**
 

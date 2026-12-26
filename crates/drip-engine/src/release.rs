@@ -6,6 +6,7 @@
 mod compare;
 mod download;
 mod list;
+mod rule;
 mod sha256;
 mod state;
 mod store;
@@ -18,6 +19,7 @@ use std::io::{self, ErrorKind};
 pub use compare::{Lack, lacks, saved_changes};
 pub use download::{Channels, Download, Next, Want, file_path, is_in, list_path};
 pub use list::{Feature, Field, File, Key, Kind, List, Look, MAX_NOTE_CHARS, Shape, Type, Weight};
+pub use rule::{Fact, Facts, MAX_RULE, NEXT_HEAD, Rule, VersionRange, decode_next, encode_next};
 pub use sha256::{Name, sha256};
 pub use store::{Ready, Release, Releases};
 

@@ -6,7 +6,7 @@ use std::fmt::{self, Display, Write};
 use std::thread;
 use std::time::Duration;
 
-use drip_engine::release::{List, Name, sha256};
+use drip_engine::release::{List, Name, Rule, sha256};
 use drip_release::{Slip, Went, when};
 
 use crate::http::{Answer, Connection, Head};
@@ -590,30 +590,50 @@ fn wanted(state: &State, form: &Form) -> Result<(String, Change), Stop> {
     let name = channel.clone();
     let change = match field("what")? {
         "stop" => Change::Stop(channel),
-        "share" => Change::Share {
-            channel,
-            shares: shares()?,
-        },
+        "share" => {
+            let shares = shares()?;
+            let rule = match form.get("rule") {
+                Some(raw) => Rule::read(raw).map_err(|why| Stop(422, why))?,
+                None => state
+                    .see(&name)
+                    .ok()
+                    .and_then(|it| it.going.as_ref())
+                    .map_or_else(Rule::all, |it| it.rule.clone()),
+            };
+            Change::Share {
+                channel,
+                shares,
+                rule,
+            }
+        }
         "next" => {
             let there = state.see(&name).map_err(|why| Stop(422, why))?;
-            let steps = there.going.as_ref().map(|it| &it.then[..]);
-            let Some([next, then @ ..]) = steps else {
+            let Some(going) = &there.going else {
+                return Err(Stop(422, format!("`{name}` has no plan")));
+            };
+            let Some((next, then)) = going.then.split_first() else {
                 return Err(Stop(422, format!("`{name}` has no plan")));
             };
             let shares = Shares {
                 now: next.share,
                 then: then.to_vec(),
             };
-            Change::Share { channel, shares }
+            Change::Share {
+                channel,
+                shares,
+                rule: going.rule.clone(),
+            }
         }
         "give" => Change::Give {
             channel,
             release: field("release")?.parse().map_err(|_| 400)?,
             shares: shares()?,
+            rule: Rule::all(),
         },
         "new" => Change::New {
             channel,
             shares: shares()?,
+            rule: Rule::all(),
         },
         "channel" => Change::Channel(channel),
         _ => return Err(400.into()),
@@ -724,10 +744,10 @@ fn channel_card(
                     put!(out; "<button class=\"main\">Go on to " (next.share) "% now</button>");
                 });
             }
-            if going.then.first().is_none_or(|it| it.share < 100) {
+            if going.then.first().is_none_or(|it| it.share < 100) || !going.rule.is_empty() {
                 asks.form(out, "share", |out| {
                     in_channel(out, name);
-                    out.html("<input type=\"hidden\" name=\"share\" value=\"100\"><button>Give it to all phones</button>");
+                    out.html("<input type=\"hidden\" name=\"share\" value=\"100\"><input type=\"hidden\" name=\"rule\" value=\"\"><button>Give it to all phones</button>");
                 });
             }
         }

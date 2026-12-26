@@ -10,10 +10,10 @@ use std::fmt;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use drip_engine::release::{Key, MAX_FILE, Name, Verify, file_path, sha256};
+use drip_engine::release::{Key, MAX_FILE, Name, Verify, encode_next, file_path, sha256};
 use drip_release::{Refused, take};
 
-use crate::state::{Book, Change, Entry, Landed, State, is_app};
+use crate::state::{Book, Change, Entry, Landed, Rollout, State, is_app};
 use crate::store::Store;
 
 /// How often somebody else may be faster before this gives up.
@@ -348,7 +348,10 @@ impl Keeper {
                         continue;
                     }
                 };
-                let bytes: Vec<u8> = it.share.iter().chain(signed).copied().collect();
+                let bytes: Vec<u8> = match &it.next {
+                    Some((share, rule)) => encode_next(*share, rule, signed),
+                    None => signed.clone(),
+                };
                 if there.as_deref() != Some(&bytes) {
                     self.store.replace(path, &bytes)?;
                 }
@@ -463,6 +466,11 @@ impl Keeper {
 
     /// Takes a release whose parts are here. drip-release decides whether it's right.
     pub fn take(&self, app: &str, signed: &[u8]) -> Result<Done> {
+        self.take_with(app, signed, None)
+    }
+
+    /// Takes a release with an optional rollout override (when `drip release --send` passes `--share` or `--for`).
+    pub fn take_with(&self, app: &str, signed: &[u8], rollout: Option<Rollout>) -> Result<Done> {
         let disk = RefCell::new(None);
         // A new release is compared with the lists of all older ones. They are read together, as soon as somebody asks for one of them: by
         // then the signature was right.
@@ -516,6 +524,7 @@ impl Keeper {
                     key: it.key,
                     air: it.air,
                     room: it.room,
+                    rollout: rollout.clone(),
                 };
                 (it.slip.by, Change::Release(Box::new(landed)))
             }))

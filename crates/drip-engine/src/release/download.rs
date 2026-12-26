@@ -1,6 +1,7 @@
 //! Gets a release from a plain web server. The engine has no network, so it says which bytes it wants, and the app's native code
 //! asks for them. A script has no part in it: a broken one must not be able to stop its own repair.
 
+use super::rule::{Facts, NEXT_HEAD, decode_next};
 use super::store::Offer;
 use super::{Error, File, MAX_LIST, MAX_SIGNATURE, Name, Releases, sha256};
 
@@ -19,7 +20,7 @@ pub fn file_path(name: Name) -> String {
 }
 
 /// For an app whose server has channels, as `docs/server.md` describes them. The files are in `<app>/<channel>/` there.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Channels {
     /// The one that the app build was made for.
     pub own: String,
@@ -27,6 +28,8 @@ pub struct Channels {
     pub joined: Option<String>,
     /// Made once by chance on this phone, and never told to anybody. Without one, a phone is in no share.
     pub chance: Vec<u8>,
+    /// What this phone knows about itself locally, for rules in `.next`. Never sent anywhere.
+    pub facts: Facts,
 }
 
 /// Whether a release that goes to `share` of 100 phones goes to this one. Who is in stays in when the share grows, and for another
@@ -80,6 +83,7 @@ pub struct Download {
     /// The lists that are still to come. The last one is on its way.
     places: Vec<Place>,
     chance: Vec<u8>,
+    facts: Facts,
     best: Option<Offer>,
     /// Why a list can't be used.
     why: Option<Error>,
@@ -97,8 +101,10 @@ impl Download {
         let list = releases.list_path();
         let mut places = Vec::new();
         let mut chance = Vec::new();
+        let mut facts = Facts::default();
         if let Some(channels) = channels {
             chance.clone_from(&channels.chance);
+            facts.clone_from(&channels.facts);
             let joined = channels.joined.iter().filter(|it| **it != channels.own);
             for channel in [&channels.own].into_iter().chain(joined) {
                 let path = format!("{}/{channel}/{list}", releases.app());
@@ -125,6 +131,7 @@ impl Download {
             list: Vec::new(),
             places,
             chance,
+            facts,
             best: None,
             why: None,
             files: None,
@@ -138,10 +145,11 @@ impl Download {
 
     fn list_wanted(&self) -> Option<Want> {
         let place = self.places.last()?;
+        let head = if place.is_share { NEXT_HEAD } else { 0 };
         Some(Want {
             path: place.path.clone(),
             from: 0,
-            most: MOST as u64 + u64::from(place.is_share),
+            most: (MOST + head) as u64,
             spare: self.places.len() > 1,
         })
     }
@@ -158,8 +166,12 @@ impl Download {
             if at != self.list.len() as u64 {
                 return Err(Error::NotWanted);
             }
-            let share = self.places.last().is_some_and(|it| it.is_share);
-            let room = (MOST + usize::from(share)).saturating_sub(self.list.len());
+            let head = if self.places.last().is_some_and(|it| it.is_share) {
+                NEXT_HEAD
+            } else {
+                0
+            };
+            let room = (MOST + head).saturating_sub(self.list.len());
             if bytes.len() > room {
                 return Err(Error::List("it's too large"));
             }
@@ -202,9 +214,16 @@ impl Download {
         let Some(Place { is_share, .. }) = self.places.pop() else {
             return;
         };
-        let (share, signed) = match list.split_first() {
-            Some((share, signed)) if is_share => (Some(*share), signed),
-            _ => (None, &list[..]),
+        let (share, signed) = if is_share {
+            let Some((share, rule, signed)) = decode_next(&list) else {
+                return;
+            };
+            if !rule.fits(&self.facts) {
+                return;
+            }
+            (Some(share), signed)
+        } else {
+            (None, &list[..])
         };
         match releases.check(signed) {
             Ok(offer) => {
@@ -296,13 +315,23 @@ mod tests {
 
         /// The release goes to all phones of a channel, or to a share of them.
         fn give(&mut self, channel: &str, release: &Release, share: Option<u8>) {
+            self.give_for(channel, release, share, &super::super::Rule::all());
+        }
+
+        fn give_for(
+            &mut self,
+            channel: &str,
+            release: &Release,
+            share: Option<u8>,
+            rule: &super::super::Rule,
+        ) {
             self.put(release);
             let (app, short) = (&release.list.app, &release.list.made_for);
-            let (end, mut bytes) = match share {
-                Some(share) => ("next", vec![share]),
-                None => ("list", vec![]),
+            let signed = signed(&release.list);
+            let (end, bytes) = match share {
+                Some(share) => ("next", super::super::encode_next(share, rule, &signed)),
+                None => ("list", signed),
             };
-            bytes.extend(signed(&release.list));
             let path = format!("{app}/{channel}/{short}/0.{end}");
             self.files.insert(path, bytes);
         }
@@ -673,6 +702,7 @@ mod tests {
                 own: "main".into(),
                 joined: joined.map(str::to_string),
                 chance: chance.into(),
+                facts: Facts::default(),
             }),
             ..Server::default()
         };
@@ -734,15 +764,22 @@ mod tests {
         };
         lacks.list.features.insert(scan, look);
         let good = signed(&five.list);
+        let head = |share: u8| [share, 0, 0];
         let bad = [
             vec![],
             vec![100],
+            vec![100, 0],
+            vec![101, 0, 0],
+            [&[100, 0, 5], &good[..]].concat(),
+            [&[100, 1, 0], &b"android 12.."[..], &good[..]].concat(),
+            [&[100, 4, 0], &b"a|b "[..], &good[..]].concat(),
+            [&[100, 2, 0], &[0xff, 0xfe][..], &good[..]].concat(),
             good.clone(),
-            [&[100], &good[..good.len() - 1]].concat(),
-            [&[100], &signed_by(b"Eve", &five.list)[..]].concat(),
-            [&[100], &signed(&other_app.list)[..]].concat(),
-            [&[100], &signed(&lacks.list)[..]].concat(),
-            [&[100], &signed(&release(3, &["old"]).list)[..]].concat(),
+            [&head(100)[..], &good[..good.len() - 1]].concat(),
+            [&head(100)[..], &signed_by(b"Eve", &five.list)[..]].concat(),
+            [&head(100)[..], &signed(&other_app.list)[..]].concat(),
+            [&head(100)[..], &signed(&lacks.list)[..]].concat(),
+            [&head(100)[..], &signed(&release(3, &["old"]).list)[..]].concat(),
             b"<html>Welcome to our hotel</html>".to_vec(),
         ];
         for bytes in bad {
@@ -855,5 +892,143 @@ mod tests {
         server.files.insert(path, bytes);
         assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
         assert_eq!(ready(&releases), Some(5));
+    }
+
+    #[test]
+    fn shared_table_of_rules_on_the_phone() {
+        use super::super::{Rule, encode_next};
+        let table = include_str!("rule_cases.txt");
+        let mut current: Option<Rule> = None;
+        let mut checked_rules = 0;
+        let mut checked_cases = 0;
+        let sample_facts = Facts {
+            android: 14,
+            language: "en-US".into(),
+            cpu: "arm64".into(),
+            maker: "Acme".into(),
+            model: "Pixel 8".into(),
+        };
+        for (line_no, raw) in table.lines().enumerate() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("rule ") {
+                let (input, canonical) = rest.split_once('|').unwrap();
+                let (input, canonical) = (input.trim(), canonical.trim());
+                let parsed = Rule::parse(input)
+                    .unwrap_or_else(|e| panic!("line {}: `{input}` failed: {e}", line_no + 1));
+                assert_eq!(parsed.to_string(), canonical, "line {}", line_no + 1);
+                let wire = Rule::parse_wire(canonical.as_bytes()).unwrap();
+                assert_eq!(wire, parsed, "line {}", line_no + 1);
+                current = Some(wire);
+                checked_rules += 1;
+            } else if let Some(rest) = line.strip_prefix("bad ") {
+                assert!(
+                    Rule::parse(rest).is_err(),
+                    "line {}: `{rest}` should fail parse",
+                    line_no + 1
+                );
+                assert!(
+                    Rule::parse_wire(rest.as_bytes()).is_none(),
+                    "line {}: `{rest}` should fail wire",
+                    line_no + 1
+                );
+                checked_cases += 1;
+            } else if let Some(rest) = line.strip_prefix("unknown ") {
+                assert!(
+                    Rule::parse(rest).is_err(),
+                    "line {}: `{rest}` should fail strict parse",
+                    line_no + 1
+                );
+                // On the phone wire, unknown words or values never match.
+                let matched =
+                    Rule::parse_wire(rest.as_bytes()).is_some_and(|rule| rule.fits(&sample_facts));
+                assert!(!matched, "line {}: `{rest}` must mean not me", line_no + 1);
+                checked_cases += 1;
+            } else {
+                let (want, rest) = line.split_once(' ').unwrap();
+                let parts: Vec<&str> = rest.split(';').collect();
+                assert_eq!(parts.len(), 5, "line {}: {line}", line_no + 1);
+                let facts = Facts {
+                    android: parts[0].parse().unwrap(),
+                    language: parts[1].into(),
+                    cpu: parts[2].into(),
+                    maker: parts[3].into(),
+                    model: parts[4].into(),
+                };
+                let rule = current.as_ref().unwrap();
+                let expected = want == "yes";
+                assert_eq!(
+                    rule.fits(&facts),
+                    expected,
+                    "line {}: `{rule}` vs {facts:?}",
+                    line_no + 1
+                );
+                // Also verify end-to-end through `.next` download.
+                let five = release(5, &["five"]);
+                let (mut server, mut releases) = with_channels(None, b"x");
+                server.channels.as_mut().unwrap().facts = facts;
+                let signed = signed(&five.list);
+                let path = format!("{}/main/{}/0.next", five.list.app, five.list.made_for);
+                server.put(&five);
+                server.files.insert(path, encode_next(100, rule, &signed));
+                assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+                assert_eq!(
+                    ready(&releases),
+                    Some(if expected { 5 } else { 4 }),
+                    "line {}: end-to-end",
+                    line_no + 1
+                );
+                checked_cases += 1;
+            }
+        }
+        assert!(checked_rules >= 10 && checked_cases >= 50);
+    }
+
+    #[test]
+    fn random_and_cut_bytes_in_next_never_panic_and_fall_back_to_list() {
+        let five = release(5, &["five"]);
+        let valid = super::super::encode_next(
+            100,
+            &super::super::Rule::parse("android 12.., maker 'hmd global'").unwrap(),
+            &signed(&five.list),
+        );
+        // Every cut prefix of a valid `.next` falls back cleanly to `.list`.
+        for cut in 0..valid.len() {
+            let (mut server, mut releases) = with_channels(None, b"x");
+            server.channels.as_mut().unwrap().facts = Facts {
+                android: 14,
+                maker: "HMD Global".into(),
+                ..Facts::default()
+            };
+            let path = format!("{}/main/{}/0.next", five.list.app, five.list.made_for);
+            server.files.insert(path, valid[..cut].to_vec());
+            assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+            assert_eq!(ready(&releases), Some(4), "cut at {cut}");
+        }
+        // Random garbage bytes in `.next` and directly in `decode_next` / `parse_wire`.
+        let mut rng = Rng(42);
+        for _ in 0..2000 {
+            let len = rng.below(1200);
+            let mut bytes = Vec::with_capacity(len);
+            for _ in 0..len {
+                bytes.push((rng.bits() & 0xff) as u8);
+            }
+            let _ = super::super::Rule::parse_wire(&bytes);
+            let _ = super::super::decode_next(&bytes);
+        }
+        // Unknown word in `.next` always falls back to `.list` even at 100%.
+        let (mut server, mut releases) = with_channels(None, b"x");
+        let signed = signed(&five.list);
+        let raw_rule = b"ram 8..";
+        let mut next = vec![100, raw_rule.len() as u8, 0];
+        next.extend_from_slice(raw_rule);
+        next.extend_from_slice(&signed);
+        let path = format!("{}/main/{}/0.next", five.list.app, five.list.made_for);
+        server.put(&five);
+        server.files.insert(path, next);
+        assert_eq!(server.look(&mut releases, 5000), Ok(Next::Ready));
+        assert_eq!(ready(&releases), Some(4));
     }
 }
