@@ -230,3 +230,69 @@ fn report_joins_days_and_releases_and_compares_rates() {
     assert_eq!(report.days.len(), 2);
     assert_eq!(report.months.len(), 1);
 }
+
+#[test]
+#[ignore = "90 days of 5-minute parts, 9 million phone ids"]
+fn measure_counts_bucket() {
+    use crate::store::{Folder, Store, tests::Temp};
+    let temp = Temp::new("volume");
+    let store = Folder::new(&temp.0).unwrap();
+    let mut next = 0;
+    let mut uploaded = 0;
+    let mut calls = 0;
+    for day in 0..90 {
+        let path = format!(
+            "counts/in.example/{}",
+            stamp(date("2026-09-01").unwrap() + day)
+        );
+        for slot in 0..288 {
+            let mut data = Day::default();
+            let mut t = Totals::default();
+            for id in slot * 100000 / 288..(slot + 1) * 100000 / 288 {
+                data.people
+                    .entry(1)
+                    .or_default()
+                    .insert(hash(&format!("{id:032x}")));
+                t.n[STARTS] += 1;
+                t.n[KEYSTORE] += 1;
+                t.n[PEAK] += 1;
+            }
+            data.rows
+                .insert((1, "0123456789abcdef".into(), "main".into()), t);
+            let bytes = disk::encode(&data, &BTreeSet::new());
+            next += 1;
+            uploaded += bytes.len();
+            assert!(
+                store
+                    .create(&format!("{path}/part-0000000000000001-{next}"), &bytes)
+                    .unwrap()
+            );
+            calls += 1;
+            if slot % 12 == 11 {
+                disk::compact(&store, &path).unwrap();
+                // One list before, twelve part reads, create, list after, twelve deletes. The old snapshot adds a read and delete.
+                calls += 27 + if slot > 11 { 2 } else { 0 };
+            }
+        }
+        assert_eq!(
+            disk::read(&store, &path)
+                .unwrap()
+                .rows
+                .values()
+                .next()
+                .unwrap()
+                .n[STARTS],
+            100000
+        );
+    }
+    let paths = store.list_deep("counts", 2).unwrap();
+    assert_eq!(paths.len(), 90);
+    let kept: usize = paths
+        .iter()
+        .map(|path| store.read(path).unwrap().unwrap().len())
+        .sum();
+    println!(
+        "{next} parts, {uploaded} uploaded part bytes, {} snapshots, {kept} bytes, {calls} object operations plus hourly scans",
+        paths.len()
+    );
+}
