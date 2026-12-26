@@ -66,6 +66,12 @@ fn main() -> bool {
             cases: vec!["Nearest".into(), "Recent".into()]
         }
     );
+    let mut invalid = app.exports.clone();
+    let Constant::Choice { ty, .. } = &mut invalid[2].value else {
+        unreachable!()
+    };
+    *ty = "main.9Sort".into();
+    assert!(encode(&invalid).is_err());
     for end in 1..bytes.len() {
         assert!(decode(&bytes[..end]).is_err());
     }

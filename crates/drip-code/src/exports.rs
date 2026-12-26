@@ -26,13 +26,13 @@ const BAD: &str = "invalid plugin defaults in the release list";
 const LIMIT: usize = 65536;
 const MAGIC: &[u8] = b"DPL1";
 
+fn identifier(s: &str) -> bool {
+    s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 fn name(out: &mut Vec<u8>, s: &str) -> Result<()> {
-    let tag = s.as_bytes();
-    if tag.is_empty()
-        || tag.len() > 64
-        || !tag[0].is_ascii_alphabetic()
-        || !tag.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
-    {
+    if s.len() > 64 || !identifier(s) {
         return Err("a plugin export needs a name of 1 to 64 bytes");
     }
     short(out, s)
@@ -91,10 +91,7 @@ pub fn encode(all: &[Export]) -> Result<Vec<u8>> {
             }
             Constant::Choice { ty, case, cases } => {
                 if !ty.contains('.')
-                    || ty.split('.').any(|part| {
-                        part.is_empty()
-                            || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    })
+                    || !ty.split('.').all(identifier)
                     || cases.len() > 64
                     || !cases.contains(case)
                     || cases.windows(2).any(|pair| pair[0] >= pair[1])
