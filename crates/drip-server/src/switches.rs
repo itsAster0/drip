@@ -7,6 +7,10 @@ use drip_engine::release::{decode_next, encode_next};
 
 use crate::{Change, Rollout, hex, state, unhex};
 
+mod edit;
+pub(crate) use edit::preview;
+pub use edit::{Edit, kind};
+
 const LIMIT: usize = 65536;
 
 pub(crate) fn defaults(lists: Vec<Vec<Export>>) -> Vec<Vec<u8>> {

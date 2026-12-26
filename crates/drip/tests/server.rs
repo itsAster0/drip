@@ -874,3 +874,93 @@ fn rules_on_channel_and_release_send() {
     ]);
     assert!(ok && text.contains("also takes back release 7"), "{text}");
 }
+
+fn with_switches(place: &Place) -> Project {
+    let p = place.with_login("Ann");
+    p.write(
+        "plugins/switches.drip",
+        include_str!("../../../plugins/switches.drip"),
+    );
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/switches_android");
+    let to = p.0.join("plugins/switches_android");
+    assert!(
+        Command::new("cp")
+            .arg("-R")
+            .arg(from)
+            .arg(to)
+            .status()
+            .unwrap()
+            .success()
+    );
+    p.write("app.drip",r#"
+use switches
+use switches.of(Flags) as flags
+use switches.live(Alerts) as alerts
+enum SortBy { Recent, Nearest }
+type Flags { new_list: bool = false, rows: int = 12, scale: num = 1.0, heading: text = "Stops", order: SortBy = .Recent }
+type Alerts { paused: bool = false }
+fn main() { if flags.new_list() { return } }
+"#);
+    p.good(SEND);
+    p
+}
+
+#[test]
+fn switches_from_the_command_line() {
+    let place = Place::new("switch-cli");
+    let ann = with_switches(&place);
+    let list = ann.good("switch app.drip");
+    for word in [
+        "new_list",
+        "default off",
+        "release 1",
+        "Nearest",
+        "Recent",
+        "live",
+        "Stops",
+    ] {
+        assert!(list.contains(word), "{word}: {list}");
+    }
+    for (args, want) in [
+        ("new_lsit on", "new_list"),
+        ("order Neerest", "Nearest"),
+        ("new_list one", "on"),
+        ("rows 2.5", "int"),
+        ("scale NaN", "num"),
+    ] {
+        assert!(
+            ann.bad(&format!("switch app.drip {args} --yes"))
+                .contains(want)
+        );
+    }
+    let no = ann.bad("switch app.drip new_list on");
+    assert!(no.contains("After this") && no.contains("--yes"), "{no}");
+    let (ok, msg) = ann.drip(&[
+        "switch",
+        "app.drip",
+        "new_list",
+        "on",
+        "--share",
+        "10, 50 after 1h",
+        "--for",
+        "android 12..",
+        "--steps",
+        "mon-fri 9-17 UTC",
+        "--yes",
+    ]);
+    assert!(ok, "{msg}");
+    ann.good("switch app.drip new_list --share 20 --yes");
+    let list = ann.good("switch app.drip --json");
+    for part in [
+        r#""name":"new_list""#,
+        r#""share":20"#,
+        r#""rule":"android 12..""#,
+        "mon-fri",
+        "Nearest",
+    ] {
+        assert!(list.contains(part), "{part}: {list}");
+    }
+    ann.good("switch app.drip rows -1 --yes");
+    ann.good("switch app.drip order .Nearest --yes");
+    ann.good("switch app.drip new_list --stop --yes");
+}

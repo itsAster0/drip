@@ -144,13 +144,17 @@ fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
 
 /// Waits for a yes, after everything that will happen was said.
 pub fn ask(question: &str) -> Result<()> {
+    ask_on(question, stdout())
+}
+
+pub fn ask_on(question: &str, mut out: impl Write) -> Result<()> {
     if !stdin().is_terminal() {
         return Err(one(
             "Nothing was done, because nobody is here to say yes\n  Fix: add `--yes`".into(),
         ));
     }
-    print!("{question} Type `yes`: ");
-    let _ = stdout().flush();
+    let _ = write!(out, "{question} Type `yes`: ");
+    let _ = out.flush();
     let mut answer = String::new();
     let _ = stdin().read_line(&mut answer);
     if matches!(answer.trim(), "yes" | "y") {
