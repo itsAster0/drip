@@ -7,8 +7,8 @@ use crate::release::{Kept, Result, at, one, read, write};
 use crate::server::Server;
 use drip_engine::release::{Key, List, Name, Rule, sha256};
 use drip_release::{Keys, Listed, Slip, Went, called, went_by_air, when};
-use drip_server::words::{replaced_warning, shown_shares};
-use drip_server::{Book, Part, Rollout, Shares, State};
+use drip_server::words::{moment, replaced_warning, shown_shares};
+use drip_server::{Book, Hours, LocalZone, Part, Rollout, Shares, State, parse_moment};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -174,8 +174,16 @@ fn compare(server: &Server, book: Option<&Book>, kept: &Kept, command: &str) -> 
 }
 
 impl Online {
-    /// Resolves `--share` and `--for` on `drip release --send`, inheriting omitted fields from app defaults.
-    pub fn resolve_rollout(&self, share: Option<&str>, rule: Option<&str>) -> Result<Rollout> {
+    /// Resolves `--share`, `--for`, `--steps` and `--at` on `drip release --send`, inheriting omitted fields from app defaults.
+    pub fn resolve_rollout(
+        &self,
+        share: Option<&str>,
+        rule: Option<&str>,
+        steps: Option<&str>,
+        at: Option<&str>,
+        now_s: u64,
+    ) -> Result<Rollout> {
+        let zone = LocalZone::system();
         let default_shares = self
             .book
             .as_ref()
@@ -184,6 +192,7 @@ impl Online {
             .book
             .as_ref()
             .map_or_else(Rule::all, |it| it.state.new_rule.clone());
+        let default_hours = self.book.as_ref().and_then(|it| it.state.new_hours);
         let shares = match share {
             Some(text) => Shares::read(text).map_err(one)?,
             None => default_shares,
@@ -192,7 +201,31 @@ impl Online {
             Some(text) => Rule::read(text).map_err(one)?,
             None => default_rule,
         };
-        Ok(Rollout { shares, rule })
+        let hours = match steps {
+            Some(text) => Hours::read(text, zone.offset_at(now_s)).map_err(one)?,
+            None => default_hours,
+        };
+        let at = match at {
+            Some(text) => {
+                let ts = parse_moment(text, &zone).map_err(one)?;
+                if ts <= now_s {
+                    return Err(one(
+                        "That time has passed already. Leave out `--at` to begin now".into(),
+                    ));
+                }
+                if ts > now_s.saturating_add(90 * 86_400) {
+                    return Err(one("`--at` can be at most 90 days ahead".into()));
+                }
+                Some(ts)
+            }
+            None => None,
+        };
+        Ok(Rollout {
+            shares,
+            rule,
+            hours,
+            at,
+        })
     }
 
     /// Says where a new release goes and to whom, before anybody is asked. Without a number nothing is new here.
@@ -214,7 +247,7 @@ impl Online {
         }
         if rollout.is_some() && !self.server.has_login() {
             return Err(one(format!(
-                "Sending with `--share` or `--for` needs a login of {address}\n  \
+                "Sending with `--share`, `--for`, `--at` or `--steps` needs a login of {address}\n  \
                  Fix: put what `drip-server login` shows into the file `.keys/login`, or into `DRIP_LOGIN`"
             )));
         }
@@ -243,25 +276,34 @@ impl Online {
             back_to,
             ..Slip::default()
         };
-        let (channels, shares, rule) = match &self.book {
-            Some(book) => {
-                let (shares, rule) = book.state.rollout_of(&slip, rollout);
-                (book.state.lands_in(&slip), shares, rule)
-            }
-            None => {
-                let (shares, rule) = match rollout {
-                    Some(it) => (it.shares.clone(), it.rule.clone()),
-                    None => (Shares::all(), Rule::all()),
-                };
-                (vec![drip_server::MAIN.to_string()], shares, rule)
-            }
+        let (channels, resolved) = match &self.book {
+            Some(book) => (
+                book.state.lands_in(&slip),
+                book.state.rollout_of(&slip, rollout),
+            ),
+            None => (
+                vec![drip_server::MAIN.to_string()],
+                rollout.cloned().unwrap_or(Rollout {
+                    shares: Shares::all(),
+                    rule: Rule::all(),
+                    hours: None,
+                    at: None,
+                }),
+            ),
         };
+        let zone = LocalZone::system();
+        let when_at = resolved
+            .at
+            .map(|t| format!(", beginning on {}", moment(t, Some(&zone))))
+            .unwrap_or_default();
         out += &format!(
-            "Release {number} goes to {address}, to {}\n",
-            shown_shares(&shares, &rule, &channels)
+            "Release {number} goes to {address}, to {}{when_at}\n",
+            shown_shares(&resolved.shares, &resolved.rule, resolved.hours, &channels)
         );
-        if let Some(book) = &self.book {
-            let is_all = shares.now == 100 && rule.is_empty();
+        if resolved.at.is_none()
+            && let Some(book) = &self.book
+        {
+            let is_all = resolved.shares.now == 100 && resolved.rule.is_empty();
             for channel in &channels {
                 if let Some(warn) = replaced_warning(&book.state, channel, number, is_all) {
                     out += &format!("  {warn}\n");

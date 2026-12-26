@@ -590,20 +590,21 @@ fn wanted(state: &State, form: &Form) -> Result<(String, Change), Stop> {
     let name = channel.clone();
     let change = match field("what")? {
         "stop" => Change::Stop(channel),
+        "cancel" => Change::Cancel(channel),
         "share" => {
             let shares = shares()?;
+            let going = state.see(&name).ok().and_then(|it| it.going.as_ref());
             let rule = match form.get("rule") {
                 Some(raw) => Rule::read(raw).map_err(|why| Stop(422, why))?,
-                None => state
-                    .see(&name)
-                    .ok()
-                    .and_then(|it| it.going.as_ref())
-                    .map_or_else(Rule::all, |it| it.rule.clone()),
+                None => going.map_or_else(Rule::all, |it| it.rule.clone()),
             };
+            let hours = going.and_then(|it| it.hours);
             Change::Share {
                 channel,
                 shares,
                 rule,
+                hours,
+                at: None,
             }
         }
         "next" => {
@@ -622,6 +623,8 @@ fn wanted(state: &State, form: &Form) -> Result<(String, Change), Stop> {
                 channel,
                 shares,
                 rule: going.rule.clone(),
+                hours: going.hours,
+                at: None,
             }
         }
         "give" => Change::Give {
@@ -629,11 +632,14 @@ fn wanted(state: &State, form: &Form) -> Result<(String, Change), Stop> {
             release: field("release")?.parse().map_err(|_| 400)?,
             shares: shares()?,
             rule: Rule::all(),
+            hours: None,
+            at: None,
         },
         "new" => Change::New {
             channel,
             shares: shares()?,
             rule: Rule::all(),
+            hours: None,
         },
         "channel" => Change::Channel(channel),
         _ => return Err(400.into()),

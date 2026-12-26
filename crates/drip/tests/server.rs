@@ -746,4 +746,57 @@ fn rules_on_channel_and_release_send() {
         "android 12..",
     ]);
     assert!(!ok && text.contains("only work with `--send`"), "{text}");
+
+    // `--at` (parsed in local TZ, shown in both local and UTC), `--steps`, and `--cancel`.
+    ann.write("app.drip", &script(5));
+    let future = drip_server::format_offset(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 7200,
+        330,
+    );
+    let local_input = future.strip_suffix(" +05:30").unwrap();
+    let out = ann
+        .command(&[
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--send",
+            "--yes",
+            "--share",
+            "10, 100 after 6h",
+            "--at",
+            local_input,
+            "--steps",
+            "mon-fri 9-17",
+        ])
+        .env("TZ", "IST-5:30")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{text}");
+    assert!(
+        text.contains("+05:30 (")
+            && text.contains("UTC)")
+            && text.contains("steps mon-fri 9-17 +05:30"),
+        "{text}"
+    );
+    assert_eq!(place.phones(&ann, "main", "list"), Some(4));
+    assert_eq!(place.phones(&ann, "main", "next"), None);
+    // Cancel takes it back before it begins.
+    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--cancel", "--yes"]);
+    assert!(ok && text.contains("hadn't begun yet"), "{text}");
+    // `--new --steps` sets default hours for new releases with explicit offset.
+    let (ok, text) = ann.drip(&[
+        "channel",
+        "app.drip",
+        "main",
+        "--new",
+        "--steps",
+        "mon-fri 9-17 UTC",
+        "--yes",
+    ]);
+    assert!(ok && text.contains("steps mon-fri 9-17 UTC"), "{text}");
 }
