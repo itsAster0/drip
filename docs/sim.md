@@ -23,7 +23,7 @@ fault always: "sent at most once" (once.drip:91) in test "sends outing", seed 17
 200 runs of 1 test (seed 1, 198 finished, 143 late, 89 failed, 16 lost, 143 taps, 48 backs, 55 away, 45 kills, 55 clock, 48 phone): 1 fault
 ```
 
-Ends with 0 when no faults are found, and 1 when any are. If `--time` ends the search early, the last line says `stopped by time after 143 of 200 runs`.
+Ends with 0 when no faults are found and every `always` block ran, and 1 otherwise. If `--time` ends the search early, runs go run-by-run across tests and the last line says `stopped by time after 143 of 200 runs of 4 tests (at least 35 per test)`.
 
 ## What may go wrong
 
@@ -37,7 +37,7 @@ Every perturbation can happen on a real Android phone. A finding that can't happ
 | `tap` | Taps a visible enabled control again mid-request, or taps another | Impatient users tap twice or switch tabs mid-load | Never taps disabled, hidden, off-screen or covered parts; respects `exclusive` |
 | `back` | Sends system Back while a screen or `above` overlay is open | Android Back button or edge swipe works anytime | Leaving the root screen (`Leave`) is never a fault |
 | `away` | Sends `Background`, optional `Online` or `Renderer`, then `Active` | App switch, lock screen, reconnect, Activity recreate | Follows Android lifecycle order (`window` after `Renderer`) |
-| `kill` | Drops the VM at a pause or between events and restarts `main` from `saved` | OS kills apps in background; power loss; Android clears `cacheDir` | Follows [saved.md](saved.md): writes are whole-event (with `unsure` at pauses so modified `saved source` refetches); at most unsynced tail events or `.cache` may be missing, never half an event |
+| `kill` | Drops the VM at a pause or between events and restarts `main` from `saved` | OS kills apps in background; power loss; Android clears `cacheDir` | Follows [saved.md](saved.md): whole-event writes synced on `Background` and every 1s (`SYNC_AFTER`); a kill may drop unsynced tail events or `.cache`, never half an event |
 | `clock` | Jumps wall `Clock.now` forward (up to days) or back (up to 1h) | Sleep, time zone, DST or NTP adjustment | Monotonic timer only moves forward |
 | `phone` | Changes dark mode, font scale, narrow/wide size, RTL or language | User toggles settings or rotates mid-run | Only valid sizes and languages declared by the app |
 
@@ -70,11 +70,10 @@ always "sent at most once" {
 
 ## Making a failure small and repeatable
 
-- **Determinism:** one SplitMix64 stream per `(seed, test, run)` gives the same run N on every computer and CPU count. Runs execute in parallel across cores with `std::thread::scope`, and findings are sorted deterministically. For deterministic CI without a wall-clock cutoff, pass `--runs N --time 0` (or omit `time` in `sim.txt`).
-- **Shrinking:** each run records a concrete choice trace (actions, per-call delays and injected errors). On failure, `drip sim` minimizes while preserving the same fault kind and line: (1) binary-chunk and single-step removal of injected actions, (2) replacing `fail` with `answer`, zeroing delays that don't affect order, dropping cache clear and shrinking clock jumps. Capped at 200 replays per unique fault.
-- **Deduplication:** grouped by `(kind, line)` (or invariant name + failing `check` line); shows the smallest trace and how many other ways hit it.
-- **Replay file:** written in `drip replay 1` format (starting from the post-restart `saved` state if a `kill` preceded the fault) into `--replay <dir>` or the temp folder when the test runs `main`'s screen with real effects. Tests that answer internal Drip functions or call helpers without a screen still reproduce via `--seed`.
-- **Nothing `private`:** built with `looked_into = true` (`VEIL` + replay `Kinds`), so private values and their lengths never appear in steps, `check` sides, `--json` or replay files.
+- **Determinism:** one SplitMix64 stream per `(seed, test, run)` gives the same run N on every computer. Runs execute run-by-run across tests in parallel (`std::thread::scope`) so a `--time` cap searches tests evenly, and findings sort by `(test, run)`. For CI, pass `--runs N` (or `--time 0`).
+- **Shrinking & dedup:** minimizes each unique `(kind, line)` concrete choice trace (chunk/single action removal, dropping errors/delays/cache clear/unsynced loss, up to 200 replays) and shows `(and N other ways)`.
+- **Replay & privacy:** exports `drip replay 1` files (from post-restart `saved` after `kill`) when the test runs `main` with real effects; built with `looked_into = true` so `private` values never appear in steps, check sides, `--json` or replay files.
+- **Unrunnable items:** any test, `always` block or `Sim` hook that cannot lower is named on stderr and in `--json`; a skipped `always` exits 1.
 
 ## Settings, plugins and accepting a finding
 
@@ -90,16 +89,19 @@ tests "basket", "checkout"
 seed 1
 ```
 
-- **Plugins:** a `pub fn` taking the built-in `Sim` handle (like `[ScreenPart] -> [ScreenWarning]` in `checks.md`, excluded from phone builds) narrows errors or adds typed events:
-  `pub fn sim_http(s: Sim) { s.errors(Http.get, [.Offline, .TimedOut, .Denied, .Failed("503")]) }`
-  `pub fn sim_links(s: Sim) { s.event(Links.opened, "/broken") }`
-  Without one, `drip sim` uses all cases of the effect's declared error type and any `happen` events in the app's tests.
-- **Accepting a finding:** `// sim: <kind> ok, <reason>` on the line or directly above it (as in `checks.md`); without a reason it is ignored.
+- **Plugins:** a `pub fn` taking `Sim` (excluded from phone builds) narrows errors or adds typed events (`s.errors(Http.get, [.Offline, .TimedOut])`, `s.event(Links.opened, "/broken")`). Without one, all declared error cases and test `happen` events are used.
+- **Accepting a finding:** `// sim: <kind> ok, <reason>` on or directly above the line; ignored without a reason.
+
+## What it doesn't find
+
+- **Duplicates across a `kill` restart:** after `kill`, the restarted app runs in a fresh VM, so `calls(..)` and any non-`saved` fake server state in the test reset to their initial values. An `always` checking `calls(Http.post) <= 1` will not catch a second send after a restart.
+- **Platform and runtime limits outside the engine:** iPhone, real OS threads and native plugin bugs, real network stacks, and phone memory pressure.
+- **Uncovered flows:** it starts from the app's tests and their `answer` handlers, so screens or branches no test reaches are not explored.
 
 ## Measured on samples
 
-- **False alarms:** 0 across 8,800 runs (200 runs × 44 tests) of all 9 sample entry points (`expenses`, `habits`, `news`, `phone/main`, `phone/notes`, `phone/once`, `shop`, `timer`, `weather`; 0.1–1.5s each, 22s for `weather`).
-- **Seeded faults on sample copies** (5/5 seeds found each): lost-reply double-send in `once.drip` (median 14 runs, range 1–87), stale search answer in `news` (median 2 runs, 1–6), crash on `.TimedOut` in `news` (median 1 run, 1–2), retry loop in `news` (median 6 runs, 5–7), trapped dialog in `shop` (median 1 run, 1–2).
+- **False alarms:** 0 across 8,800 runs (200 runs × 44 tests) of all 9 sample entry points (`expenses`, `habits`, `news`, `phone/main`, `phone/notes`, `phone/once`, `shop`, `timer`, `weather`; 0.1–1.7s each, ~28s for `weather`, where ~90% of CPU is `Live::present` running `Weather`'s `on every(16ms)` animation ~100–160 times per run).
+- **Seeded faults on sample copies** (5/5 seeds found each): lost-reply double-send in `once.drip` (median 14 runs, range 1–87), stale search answer in `news` (median 1, 1–2), crash on fail in `news` (median 3, 1–6), retry loop in `news` (median 11, 6–21), trapped dialog in `shop` (median 1, 1–1).
 - **Phone build:** `drip-vm`, `drip-engine`, `drip-android` and `drip-code` are untouched; compiled app modules are byte-for-byte identical.
 
 ## Decisions

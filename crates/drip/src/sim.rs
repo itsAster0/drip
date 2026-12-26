@@ -15,8 +15,12 @@ use crate::live::fetches;
 use crate::native::{can, unanswered};
 use crate::run::{checked, main_of, tests_of};
 use drip_code::border::Value;
+use drip_code::needs::heard;
 use drip_compiler::typed::{self, DeclKind, EffectKind, Id, Type};
-use drip_compiler::{Built, Looked, Why, build_for, build_to_run, place, quoted, show_place};
+use drip_compiler::{
+    Built, Error, Looked, Why, build_for, build_to_run, place, quoted, show_place,
+};
+use drip_vm::workers;
 use rng::Rng;
 use run::{EffectMeta, InvariantMeta, Plan, TestMeta, record_replay, run_one, run_sim_hook};
 use settings::{Settings, parse_duration};
@@ -43,6 +47,14 @@ struct Options {
     time: Option<Duration>,
     replay_dir: PathBuf,
     as_json: bool,
+}
+
+struct Skipped {
+    kind: &'static str,
+    name: String,
+    file: String,
+    line: usize,
+    reason: String,
 }
 
 /// `drip sim app.drip [test] [--seed <n>] [--runs <n>] [--time <dur>] [--replay <dir>] [--json]`.
@@ -216,7 +228,7 @@ fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
         }
     };
 
-    let plan = build_plan(
+    let (plan, skipped) = build_plan(
         app,
         &typed,
         &built,
@@ -226,14 +238,47 @@ fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
         main_id,
         &settings,
     );
+    let skipped_always = skipped.iter().any(|s| s.kind == "always");
+    for item in &skipped {
+        let level = if item.kind == "always" {
+            "error"
+        } else {
+            "warning"
+        };
+        eprintln!(
+            "{level}: {} {} ({}:{}) could not run: {}",
+            item.kind,
+            quoted(&item.name),
+            item.file,
+            item.line,
+            item.reason
+        );
+    }
     if plan.tests.is_empty() {
-        eprintln!("No tests in {} can run yet", app.files[0].path);
+        if options.as_json {
+            println!(
+                "{}",
+                format_json(
+                    &plan,
+                    &[],
+                    &skipped,
+                    &Stats::default(),
+                    &options,
+                    0,
+                    false,
+                    0,
+                )
+            );
+        } else {
+            eprintln!("No tests in {} can run yet", app.files[0].path);
+        }
         return false;
     }
 
     let total_jobs = plan.tests.len() * options.runs;
-    let jobs: Vec<(usize, usize)> = (0..plan.tests.len())
-        .flat_map(|t| (0..options.runs).map(move |r| (t, r)))
+    // Order run-by-run so a `--time` cutoff searches every test evenly.
+    let jobs: Vec<(usize, usize)> = (0..options.runs)
+        .flat_map(|r| (0..plan.tests.len()).map(move |t| (t, r)))
         .collect();
 
     let next_job = AtomicUsize::new(0);
@@ -246,6 +291,7 @@ fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
 
     let mut all_faults: Vec<(usize, usize, Fault)> = vec![];
     let mut total_stats = Stats::default();
+    let mut runs_per_test = vec![0usize; plan.tests.len()];
 
     std::thread::scope(|scope| {
         let mut handles = vec![];
@@ -256,9 +302,11 @@ fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
             let timed_out = &timed_out;
             let limit = options.time;
             let master = options.seed;
+            let test_count = plan.tests.len();
             handles.push(scope.spawn(move || {
                 let mut local_faults = vec![];
                 let mut local_stats = Stats::default();
+                let mut local_runs = vec![0usize; test_count];
                 loop {
                     if let Some(cap) = limit
                         && started.elapsed() >= cap
@@ -273,18 +321,22 @@ fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
                     let (t, r) = jobs[idx];
                     let seed = Rng::for_run(master, t, r).next_u64();
                     let res = run_one(plan, t, seed, None);
+                    local_runs[t] += 1;
                     local_stats.add(&res.stats);
                     if let Some(fault) = res.fault {
                         local_faults.push((t, r, fault));
                     }
                 }
-                (local_faults, local_stats)
+                (local_faults, local_stats, local_runs)
             }));
         }
         for h in handles {
-            let (faults, stats) = h.join().expect("sim worker did not panic");
+            let (faults, stats, counts) = h.join().expect("sim worker did not panic");
             all_faults.extend(faults);
             total_stats.add(&stats);
+            for (dst, n) in runs_per_test.iter_mut().zip(counts) {
+                *dst += n;
+            }
         }
     });
 
@@ -323,16 +375,19 @@ fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
     }
 
     let stopped_early = timed_out.load(Ordering::Relaxed) && total_stats.runs < total_jobs;
+    let min_runs = runs_per_test.iter().copied().min().unwrap_or(0);
     if options.as_json {
         println!(
             "{}",
             format_json(
                 &plan,
                 &unique,
+                &skipped,
                 &total_stats,
                 &options,
                 total_jobs,
-                stopped_early
+                stopped_early,
+                min_runs,
             )
         );
     } else {
@@ -343,9 +398,10 @@ fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
             &options,
             total_jobs,
             stopped_early,
+            min_runs,
         );
     }
-    unique.is_empty()
+    unique.is_empty() && !skipped_always
 }
 
 /// Discovers `pub fn ...(s: Sim)` hooks in plugins and app files.
@@ -378,6 +434,35 @@ fn sim_hooks(typed: &typed::App) -> Vec<Id> {
         .collect()
 }
 
+fn skipped_item(
+    app: &App,
+    typed: &typed::App,
+    kind: &'static str,
+    id: Id,
+    errors: &[Error],
+) -> Skipped {
+    let decl = &typed.decls[id];
+    let (file, line) = app
+        .files
+        .get(decl.file)
+        .map(|f| (f.path.clone(), place(&f.text, decl.span.start).0))
+        .unwrap_or_else(|| (String::new(), 0));
+    let mut parts: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
+    parts.dedup();
+    let reason = if parts.is_empty() {
+        "could not be lowered".into()
+    } else {
+        parts.join("; ")
+    };
+    Skipped {
+        kind,
+        name: decl.name.clone(),
+        file,
+        line,
+        reason,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_plan(
     app: &App,
@@ -388,11 +473,13 @@ fn build_plan(
     hooks: &[Id],
     main_id: Option<Id>,
     settings: &Settings,
-) -> Plan {
+) -> (Plan, Vec<Skipped>) {
+    let mut skipped = vec![];
     let mut test_metas = vec![];
     for (at, &id) in tests.iter().enumerate() {
         let run = &built.runs[at];
-        if run.func.is_err() {
+        if let Err(errors) = &run.func {
+            skipped.push(skipped_item(app, typed, "test", id, errors));
             continue;
         }
         test_metas.push(TestMeta {
@@ -405,7 +492,8 @@ fn build_plan(
     let mut inv_metas = vec![];
     for (offset, &id) in invariants.iter().enumerate() {
         let run = &built.runs[tests.len() + offset];
-        if run.func.is_err() {
+        if let Err(errors) = &run.func {
+            skipped.push(skipped_item(app, typed, "always", id, errors));
             continue;
         }
         let decl = &typed.decls[id];
@@ -428,9 +516,10 @@ fn build_plan(
     let (mut effects, real_effects) = collect_effects(typed);
     let mut plugin_events: Vec<(String, Vec<Value>)> = vec![];
     let hooks_base = tests.len() + invariants.len();
-    for offset in 0..hooks.len() {
+    for (offset, &id) in hooks.iter().enumerate() {
         let run = &built.runs[hooks_base + offset];
-        if run.func.is_err() {
+        if let Err(errors) = &run.func {
+            skipped.push(skipped_item(app, typed, "sim_hook", id, errors));
             continue;
         }
         let hook = run_sim_hook(&built.module, &run.start);
@@ -452,8 +541,30 @@ fn build_plan(
                 .is_some_and(|id| matches!(typed.decls[id].kind, DeclKind::Test(_)))
         })
         .collect();
+    let hears: Vec<String> = built
+        .module
+        .starts
+        .iter()
+        .map(|it| it.name.clone())
+        .filter(|name| heard(name).is_some())
+        .collect();
+    let active_names: Vec<String> = built
+        .module
+        .starts
+        .iter()
+        .map(|it| it.name.clone())
+        .filter(|name| name.contains(" App.active("))
+        .collect();
+    let bg_names: Vec<String> = built
+        .module
+        .starts
+        .iter()
+        .map(|it| it.name.clone())
+        .filter(|name| name.contains(" App.background("))
+        .collect();
+    let worker_module = workers::module(&built.module);
 
-    Plan {
+    let plan = Plan {
         module: built.module.clone(),
         main_start,
         fetches: fetches(&built.module),
@@ -466,11 +577,16 @@ fn build_plan(
         plugin_events,
         languages,
         plugin_files,
+        hears,
+        active_names,
+        bg_names,
+        worker_module,
         tests: test_metas,
         faults: settings.faults.clone(),
         checks: settings.checks.clone(),
         max_steps: settings.steps,
-    }
+    };
+    (plan, skipped)
 }
 
 /// Whether the code explicitly accepts this finding on its line or the line directly above:
@@ -650,6 +766,7 @@ fn print_report(
     options: &Options,
     total_jobs: usize,
     stopped_early: bool,
+    min_runs: usize,
 ) {
     for fault in faults {
         let at = fault
@@ -691,10 +808,11 @@ fn print_report(
     }
     let prefix = if stopped_early {
         format!(
-            "stopped by time after {} of {} runs of {}",
+            "stopped by time after {} of {} runs of {} (at least {} per test)",
             stats.runs,
             total_jobs,
-            count(plan.tests.len(), "test")
+            count(plan.tests.len(), "test"),
+            min_runs,
         )
     } else {
         format!(
@@ -714,13 +832,16 @@ fn print_report(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn format_json(
     plan: &Plan,
     faults: &[Fault],
+    skipped: &[Skipped],
     stats: &Stats,
     options: &Options,
     total_jobs: usize,
     stopped_early: bool,
+    min_runs: usize,
 ) -> String {
     let items = faults.iter().map(|f| {
         let (file, line) = f
@@ -745,14 +866,27 @@ fn format_json(
             json::list(steps),
         )
     });
+    let skipped_json = skipped.iter().map(|s| {
+        format!(
+            "{{\"kind\":{},\"name\":{},\"file\":{},\"line\":{},\"reason\":{}}}",
+            json::text(s.kind),
+            json::text(&s.name),
+            json::text(&s.file),
+            s.line,
+            json::text(&s.reason),
+        )
+    });
+    let skipped_always = skipped.iter().any(|s| s.kind == "always");
     format!(
-        "{{\"ok\":{},\"seed\":{},\"runs\":{},\"planned\":{},\"stopped_by_time\":{},\"finished\":{},\"faults\":{}}}",
-        faults.is_empty(),
+        "{{\"ok\":{},\"seed\":{},\"runs\":{},\"planned\":{},\"stopped_by_time\":{},\"min_runs_per_test\":{},\"finished\":{},\"skipped\":{},\"faults\":{}}}",
+        faults.is_empty() && !skipped_always && !plan.tests.is_empty(),
         options.seed,
         stats.runs,
         total_jobs,
         stopped_early,
+        min_runs,
         stats.finished,
+        json::list(skipped_json),
         json::list(items),
     )
 }

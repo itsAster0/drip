@@ -111,8 +111,11 @@ pub enum Injected {
         online: bool,
         renderer: bool,
     },
-    /// Kill the VM, keep committed `saved` files (optionally clearing `.cache`), restart `main`.
-    Kill { clear_cache: bool },
+    /// Kill the VM, keep committed `saved` files (optionally clearing `.cache` or dropping unsynced tail writes), restart `main`.
+    Kill {
+        clear_cache: bool,
+        lose_unsynced: bool,
+    },
     /// Jump wall `Clock.now` forward or backward without moving monotonic `run` backward.
     ClockJump { delta_ms: i64 },
     /// Change phone settings (dark mode, window size, font scale, RTL, language).

@@ -1011,6 +1011,179 @@ test "sends outing" {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn time_cap_runs_tests_fairly_and_reports_min_runs() {
+    let app = temp_app(
+        "fair_time",
+        r#"
+fn work() -> int {
+  var total = 0
+  for i in 0..8000 { total += i % 7 }
+  return total
+}
+
+screen Home() { text("{work()}") }
+
+fn main() { open(Home()) }
+
+test "t1" { open(Home()) }
+test "t2" { open(Home()) }
+test "t3" { open(Home()) }
+test "t4" { open(Home()) }
+"#,
+    );
+    // Short cap with many planned runs forces early stop; run-by-run order ensures every test runs.
+    let out_json = run_sim(
+        &app,
+        &["--runs", "500", "--time", "30ms", "--seed", "1", "--json"],
+    );
+    assert!(
+        out_json.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out_json.stderr)
+    );
+    let j = String::from_utf8_lossy(&out_json.stdout);
+    assert!(j.contains("\"stopped_by_time\":true"), "got:\n{j}");
+    let min_runs: usize = j
+        .split("\"min_runs_per_test\":")
+        .nth(1)
+        .and_then(|s| s.split([',', '}']).next())
+        .and_then(|s| s.parse().ok())
+        .expect("min_runs_per_test in json");
+    assert!(
+        min_runs >= 1,
+        "every test should get at least one run under run-by-run order; got:\n{j}"
+    );
+
+    let out_text = run_sim(&app, &["--runs", "500", "--time", "30ms", "--seed", "1"]);
+    assert!(out_text.status.success());
+    let text = String::from_utf8_lossy(&out_text.stdout);
+    assert!(
+        text.contains("stopped by time after ")
+            && text.contains("at least ")
+            && text.contains(" per test)"),
+        "got:\n{text}"
+    );
+}
+
+#[test]
+fn skipped_always_test_and_sim_hook_are_reported_and_fail_exit() {
+    let app = temp_app(
+        "skipped_items",
+        r#"
+use net
+state n = 0
+
+fn use_it(by: (int) -> text) -> text { by(1) }
+
+screen Home() { text("{n}") }
+
+fn main() { open(Home()) }
+
+always "cannot run always" {
+  let s = use_it(net.show)
+  check(s != "")
+}
+
+test "good" {
+  open(Home())
+}
+
+test "cannot run test" {
+  let s = use_it(net.show)
+  check(s != "")
+}
+"#,
+    );
+    let plugins = app.parent().unwrap().join("plugins");
+    fs::create_dir_all(&plugins).unwrap();
+    fs::write(
+        plugins.join("net.drip"),
+        r#"
+pub effect Net { fetch() -> text! }
+answer Net
+pub fn show<T>(of: T) -> text made by make_show
+fn make_show(shape: Shape) -> text { "return \"ok\"" }
+fn use_it(by: (int) -> text) -> text { by(1) }
+pub fn bad_sim(s: Sim) {
+  let x = use_it(show)
+  if x != "" { s.errors(Net.fetch, [.Offline]) }
+}
+"#,
+    )
+    .unwrap();
+
+    let out = run_sim(&app, &["--runs", "5", "--time", "0", "--seed", "1"]);
+    assert!(
+        !out.status.success(),
+        "must not exit 0 when an always block could not run"
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("cannot run always"), "stderr:\n{err}");
+    assert!(err.contains("cannot run test"), "stderr:\n{err}");
+    assert!(err.contains("bad_sim"), "stderr:\n{err}");
+    assert!(err.contains("can't be used as a value"), "stderr:\n{err}");
+
+    let out_json = run_sim(
+        &app,
+        &["--runs", "5", "--time", "0", "--seed", "1", "--json"],
+    );
+    assert!(!out_json.status.success());
+    let j = String::from_utf8_lossy(&out_json.stdout);
+    assert!(j.contains("\"ok\":false"), "got:\n{j}");
+    assert!(j.contains("\"kind\":\"always\""), "got:\n{j}");
+    assert!(j.contains("\"kind\":\"test\""), "got:\n{j}");
+    assert!(j.contains("\"kind\":\"sim_hook\""), "got:\n{j}");
+}
+
+#[test]
+fn kill_can_lose_unsynced_writes_deterministically() {
+    let app = temp_app(
+        "unsynced_kill",
+        r#"
+effect Net { ping() -> text! }
+saved v = 0
+state saw_on_boot = -1
+
+fn ping() {
+  Net.ping() else { return }
+}
+
+screen Home() {
+  on open { if v == 0 { v = 1 } }
+  column {
+    text("{v}")
+    button("Ping") { ping() }
+  }
+}
+
+fn main() {
+  saw_on_boot = v
+  open(Home())
+}
+
+always "on open saved survives kill" {
+  check(saw_on_boot != 0)
+}
+
+test "saves on open then pings" {
+  answer(Net.ping, "ok")
+  open(Home())
+  press("Ping")
+}
+"#,
+    );
+    let a = run_sim(&app, &["--runs", "80", "--time", "0", "--seed", "1"]);
+    let b = run_sim(&app, &["--runs", "80", "--time", "0", "--seed", "1"]);
+    assert!(!a.status.success(), "expected unsynced kill fault");
+    assert_eq!(a.stdout, b.stdout, "unsynced kill must be deterministic");
+    let text = String::from_utf8_lossy(&a.stdout);
+    assert!(
+        text.contains("unsynced writes lost"),
+        "expected unsynced writes lost step, got:\n{text}"
+    );
+}
+
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {

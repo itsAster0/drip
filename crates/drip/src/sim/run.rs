@@ -18,7 +18,7 @@ use drip_engine::live::{End, Live, Out, Outside, Word, take_older};
 use drip_engine::saved::{Pretend, Reads, Saved, ToyVault};
 use drip_engine::timers::Timers;
 use drip_engine::window::{Letters, VEIL, Window};
-use drip_vm::workers::{self, Call, Config, Done, Workers};
+use drip_vm::workers::{Call, Config, Done, Workers};
 use drip_vm::{Failure, Limits, Vm};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, mpsc};
@@ -73,6 +73,9 @@ pub struct InvariantMeta {
     pub spot: Spot,
 }
 
+/// Sync interval matching `SYNC_AFTER` in `drip-engine/src/saved.rs`.
+const SYNC_AFTER: Duration = Duration::from_secs(1);
+
 /// Read-only plan shared across worker threads (`Send + Sync`).
 pub struct Plan {
     pub module: Checked,
@@ -90,6 +93,10 @@ pub struct Plan {
     pub plugin_events: Vec<(String, Vec<Value>)>,
     pub languages: Vec<String>,
     pub plugin_files: Vec<bool>,
+    pub hears: Vec<String>,
+    pub active_names: Vec<String>,
+    pub bg_names: Vec<String>,
+    pub worker_module: Option<Arc<Checked>>,
     pub tests: Vec<TestMeta>,
     pub faults: Vec<Perturb>,
     pub checks: Vec<FaultKind>,
@@ -536,6 +543,9 @@ fn run_with_probe(
             };
         }
     };
+    // Hold writes in memory until deterministic sync points (`SYNC_AFTER` or `Away`), so `Kill`
+    // can deterministically either flush them or drop the unsynced tail without OS thread races.
+    saved.hold();
     if rlog.is_some() {
         saved.reads = Some(Reads::default());
     }
@@ -552,6 +562,8 @@ fn run_with_probe(
     }
 
     let mut sim = SimState::new(plan, saved, now, clock_offset, channel, &test.start);
+    let mut last_sync = sim.now;
+    let mut dirty = true;
     let mut steps: Vec<Step> = vec![];
     let mut pauses = 0usize;
     let mut turn = 0usize;
@@ -568,6 +580,9 @@ fn run_with_probe(
     loop {
         // 1. Drain engine outputs.
         let out = std::mem::take(&mut sim.said.outs);
+        if !out.is_empty() {
+            dirty = true;
+        }
         if let Some(log) = rlog.as_deref_mut() {
             drain_saved_reads(&mut sim.live, log);
             for item in &out {
@@ -976,12 +991,14 @@ fn run_with_probe(
                     sim.live.failed(&mut sim.said, done.call);
                 }
             }
+            dirty = true;
             continue;
         }
 
-        // Draw screen if open so state & parts are current.
-        if !sim.live.is_blank() {
+        // Draw screen if open and dirty so state & parts are current.
+        if dirty && !sim.live.is_blank() {
             draw(&mut sim.live, &mut sim.said, &mut sim.window);
+            dirty = false;
             if sim.live.shows_something() {
                 had_screen = true;
                 if let Some(log) = rlog.as_deref_mut() {
@@ -1061,46 +1078,74 @@ fn run_with_probe(
             if own_done {
                 post_done_steps += 1;
             }
-            match apply_injection(
+            if let Injected::Kill {
+                clear_cache,
+                lose_unsynced,
+            } = action
+            {
+                if let (Some(setup), Some(main_start)) = (&test.setup, &plan.main_start) {
+                    match kill_and_restart(
+                        plan,
+                        sim,
+                        &files,
+                        setup,
+                        main_start,
+                        clear_cache,
+                        lose_unsynced,
+                        &mut stats,
+                        &mut steps,
+                        &mut consecutive,
+                        &mut had_screen,
+                        &mut left_root,
+                        &mut own_done,
+                        &mut after_kill,
+                        &mut post_kill_steps,
+                        &mut last_sync,
+                        rlog.as_deref_mut(),
+                    ) {
+                        Ok(next) => {
+                            sim = next;
+                            dirty = true;
+                            continue;
+                        }
+                        Err(saved_err) => {
+                            if plan.has_check(FaultKind::Saved) {
+                                let fault = make_fault(
+                                    FaultKind::Saved,
+                                    saved_err,
+                                    String::new(),
+                                    None,
+                                    test,
+                                    test_index,
+                                    seed,
+                                    steps,
+                                    schedule_of(&driver),
+                                );
+                                return RunResult {
+                                    fault: Some(fault),
+                                    stats,
+                                };
+                            }
+                            return RunResult { fault: None, stats };
+                        }
+                    }
+                }
+            } else if apply_injection(
                 plan,
                 &mut sim,
-                &files,
-                test,
                 &action,
                 &last_tap,
                 &mut stats,
                 &mut steps,
                 &mut consecutive,
-                &mut had_screen,
-                &mut left_root,
-                &mut own_done,
-                &mut after_kill,
-                &mut post_kill_steps,
                 &mut clock_offset,
+                &mut last_sync,
                 rlog.as_deref_mut(),
-            ) {
-                Ok(true) => continue,
-                Ok(false) => {}
-                Err(saved_err) => {
-                    if plan.has_check(FaultKind::Saved) {
-                        let fault = make_fault(
-                            FaultKind::Saved,
-                            saved_err,
-                            String::new(),
-                            None,
-                            test,
-                            test_index,
-                            seed,
-                            steps,
-                            schedule_of(&driver),
-                        );
-                        return RunResult {
-                            fault: Some(fault),
-                            stats,
-                        };
-                    }
-                    return RunResult { fault: None, stats };
-                }
+            )
+            .unwrap_or(false)
+            {
+                dirty = true;
+                continue;
             }
         } else if retry_after_error {
             post_done_steps += 1;
@@ -1243,15 +1288,15 @@ fn run_with_probe(
                 consecutive.clear();
             }
             sim.now = tick;
+            maybe_sync_saved(&mut sim.live, sim.now, &mut last_sync);
             let clock = sim.clock();
             sim.live.tick(&mut sim.said, clock);
-            if !sim.live.is_blank() {
-                draw(&mut sim.live, &mut sim.said, &mut sim.window);
-            }
+            dirty = true;
             continue;
         }
 
         sim.now = next.max(sim.now);
+        maybe_sync_saved(&mut sim.live, sim.now, &mut last_sync);
         let clock = sim.clock();
         sim.live.tick(&mut sim.said, clock);
 
@@ -1261,6 +1306,7 @@ fn run_with_probe(
             if let Some((scope, start)) = sim.jobs.take(sim.clock(), sim.now) {
                 sim.jobs.runs = begin_event(&mut sim.live, &mut sim.said, scope, start);
             }
+            dirty = true;
             continue;
         }
 
@@ -1315,13 +1361,17 @@ fn run_with_probe(
             }
             sim.live
                 .answer(&mut sim.said, ready.call, vec![Value::Int(cmd)]);
+            dirty = true;
             continue;
         }
 
         // Otherwise fire the next due timer (app `wait`/`every`/`Clock.move` or test quiet step).
         if let Some(call) = sim.timers.over(sim.now) {
             if sim.asked.contains_key(&call) {
-                draw(&mut sim.live, &mut sim.said, &mut sim.window);
+                if dirty {
+                    draw(&mut sim.live, &mut sim.said, &mut sim.window);
+                    dirty = false;
+                }
                 if !sim.said.outs.is_empty() {
                     sim.timers.quiet(call, sim.now);
                     continue;
@@ -1337,6 +1387,7 @@ fn run_with_probe(
                 _ => vec![],
             };
             sim.live.answer(&mut sim.said, call, results);
+            dirty = true;
         }
     }
 }
@@ -1376,28 +1427,8 @@ impl SimState {
         start_name: &str,
     ) -> Self {
         let mut said = Said::default();
-        let hears: Vec<String> = plan
-            .module
-            .starts
-            .iter()
-            .map(|it| it.name.clone())
-            .filter(|name| heard(name).is_some())
-            .collect();
-        let active_names: Vec<String> = plan
-            .module
-            .starts
-            .iter()
-            .map(|it| it.name.clone())
-            .filter(|name| name.contains(" App.active("))
-            .collect();
-        let bg_names: Vec<String> = plan
-            .module
-            .starts
-            .iter()
-            .map(|it| it.name.clone())
-            .filter(|name| name.contains(" App.background("))
-            .collect();
-        let beside = workers::module(&plan.module).map(Beside::new);
+        let hears = plan.hears.clone();
+        let beside = plan.worker_module.clone().map(Beside::new);
         let mut live = Live::new(
             Vm::empty(LIMITS),
             plan.module.clone(),
@@ -1410,8 +1441,12 @@ impl SimState {
             .filter(|it| it.starts_with("language.") && it.ends_with(" App.active(nil)"))
             .map(|it| live.vm.name(it))
             .collect();
-        let hears_active: Vec<u32> = active_names.iter().map(|it| live.vm.name(it)).collect();
-        let hears_background: Vec<u32> = bg_names.iter().map(|it| live.vm.name(it)).collect();
+        let hears_active: Vec<u32> = plan
+            .active_names
+            .iter()
+            .map(|it| live.vm.name(it))
+            .collect();
+        let hears_background: Vec<u32> = plan.bg_names.iter().map(|it| live.vm.name(it)).collect();
         let phone = Window::begins();
         let clock = clock_offset + now.as_millis() as i64;
         let mut jobs = Jobs::default();
@@ -1693,6 +1728,19 @@ fn next_injection(
             if !rng.percent(chance) {
                 return None;
             }
+            if retry_after_error
+                && plan.has_fault(Perturb::Tap)
+                && had_screen
+                && !tappable_controls(&sim.window).is_empty()
+                && rng.percent(80)
+            {
+                let picked = Injected::TapVisible {
+                    index: rng.below(64),
+                };
+                *injected_count += 1;
+                recorded.actions.push((turn, picked.clone()));
+                return Some(picked);
+            }
             let mut choices: Vec<Injected> = vec![];
             if plan.has_fault(Perturb::Tap) {
                 if !sim.in_flight.is_empty() && last_tap.is_some() {
@@ -1700,12 +1748,9 @@ fn next_injection(
                     choices.push(Injected::DoubleTap);
                 }
                 if had_screen && !tappable_controls(&sim.window).is_empty() {
-                    let index = rng.below(64);
-                    choices.push(Injected::TapVisible { index });
-                    if retry_after_error {
-                        choices.push(Injected::TapVisible { index });
-                        choices.push(Injected::TapVisible { index });
-                    }
+                    choices.push(Injected::TapVisible {
+                        index: rng.below(64),
+                    });
                 }
             }
             if plan.has_fault(Perturb::Back) && had_screen {
@@ -1725,6 +1770,7 @@ fn next_injection(
             if plan.has_fault(Perturb::Kill) && can_kill && !*killed && turn >= 2 {
                 choices.push(Injected::Kill {
                     clear_cache: rng.percent(40),
+                    lose_unsynced: rng.percent(40),
                 });
             }
             if plan.has_fault(Perturb::Clock) {
@@ -1771,14 +1817,30 @@ fn next_injection(
     }
 }
 
+fn sync_saved(live: &mut Live<Vm>) {
+    if let Some(saved) = live.saved() {
+        saved.let_go();
+        let _ = saved.flush();
+        saved.hold();
+    }
+}
+
+fn maybe_sync_saved(live: &mut Live<Vm>, now: Duration, last_sync: &mut Duration) {
+    if now.saturating_sub(*last_sync) >= SYNC_AFTER {
+        sync_saved(live);
+        *last_sync = now;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn apply_injection(
+fn kill_and_restart(
     plan: &Plan,
-    sim: &mut SimState,
+    mut sim: SimState,
     files: &Pretend,
-    test: &TestMeta,
-    action: &Injected,
-    last_tap: &Option<(Vec<u8>, String, Option<Spot>)>,
+    setup: &str,
+    main_start: &str,
+    clear_cache: bool,
+    lose_unsynced: bool,
     stats: &mut Stats,
     steps: &mut Vec<Step>,
     consecutive: &mut HashMap<(String, String), usize>,
@@ -1787,7 +1849,78 @@ fn apply_injection(
     own_done: &mut bool,
     after_kill: &mut bool,
     post_kill_steps: &mut usize,
+    last_sync: &mut Duration,
+    rlog: Option<&mut ReplayLog>,
+) -> Result<SimState, String> {
+    stats.kills += 1;
+    consecutive.clear();
+    if !lose_unsynced && let Some(saved) = sim.live.saved() {
+        saved.let_go();
+        let _ = saved.flush();
+    }
+    let now = sim.now;
+    let channel = sim.channel.clone();
+    let offset = sim.clock_offset;
+    // Drop old VM and its `Saved` writer completely before reopening `Saved`.
+    // When `lose_unsynced` is true, held (unsynced) writes are discarded on drop.
+    drop(sim);
+    if clear_cache {
+        files.world().clear_cache();
+    }
+    files.world().restart();
+    let mut reopened = Saved::in_memory(files, ToyVault::new(1))
+        .map_err(|err| format!("saved values could not be opened after restart: {err}"))?;
+    reopened.hold();
+    if rlog.is_some() {
+        reopened.reads = Some(Reads::default());
+    }
+    if let Some(log) = rlog {
+        log.reset_after_kill(offset);
+        log.events.push(ReplayEvent::Window {
+            ms: now.as_millis() as u64,
+            width: 400,
+            height: 800,
+            letters: 1.0,
+            dark: false,
+            rtl: false,
+        });
+    }
+    // Run `sim_setup` to re-register the test's `answer(..)` handlers, then start `main`.
+    let mut next = SimState::new(plan, reopened, now, offset, channel, setup);
+    // Settle `sim_setup` synchronously (it has no effects other than `GAVE`).
+    settle_setup(&mut next);
+    let main = next.live.vm.name(main_start);
+    next.own = begin_event(&mut next.live, &mut next.said, APP, main);
+    *had_screen = false;
+    *left_root = false;
+    *own_done = false;
+    *after_kill = true;
+    *post_kill_steps = 0;
+    *last_sync = now;
+    let note = match (clear_cache, lose_unsynced) {
+        (true, true) => " (cache and unsynced writes lost)",
+        (true, false) => " (cache cleared)",
+        (false, true) => " (unsynced writes lost)",
+        (false, false) => "",
+    };
+    steps.push(Step {
+        text: format!("kill app{note} and restart"),
+        spot: None,
+    });
+    Ok(next)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_injection(
+    plan: &Plan,
+    sim: &mut SimState,
+    action: &Injected,
+    last_tap: &Option<(Vec<u8>, String, Option<Spot>)>,
+    stats: &mut Stats,
+    steps: &mut Vec<Step>,
+    consecutive: &mut HashMap<(String, String), usize>,
     clock_offset: &mut i64,
+    last_sync: &mut Duration,
     mut rlog: Option<&mut ReplayLog>,
 ) -> Result<bool, String> {
     match action {
@@ -1880,6 +2013,8 @@ fn apply_injection(
             for &start in &sim.hears_background.clone() {
                 sim.live.on(&mut sim.said, APP, start, vec![]);
             }
+            sync_saved(&mut sim.live);
+            *last_sync = sim.now;
             if *wait_ms > 0 {
                 sim.now += Duration::from_millis(*wait_ms);
                 let clock = sim.clock();
@@ -1924,66 +2059,7 @@ fn apply_injection(
             });
             Ok(true)
         }
-        Injected::Kill { clear_cache } => {
-            let (Some(setup), Some(main_start)) = (&test.setup, &plan.main_start) else {
-                return Ok(false);
-            };
-            stats.kills += 1;
-            consecutive.clear();
-            // Flush committed state (including `unsure` written at pauses) deterministically before dropping VM.
-            if let Some(saved) = sim.live.saved() {
-                let _ = saved.flush();
-            }
-            let now = sim.now;
-            let channel = sim.channel.clone();
-            let offset = sim.clock_offset;
-            // Drop old VM completely before reopening `Saved`.
-            sim.in_flight.clear();
-            sim.events.clear();
-            sim.asked.clear();
-            sim.beside = None;
-            if *clear_cache {
-                files.world().clear_cache();
-            }
-            files.world().restart();
-            let mut reopened = Saved::in_memory(files, ToyVault::new(1))
-                .map_err(|err| format!("saved values could not be opened after restart: {err}"))?;
-            if rlog.is_some() {
-                reopened.reads = Some(Reads::default());
-            }
-            if let Some(log) = rlog.as_deref_mut() {
-                log.reset_after_kill(offset);
-                log.events.push(ReplayEvent::Window {
-                    ms: now.as_millis() as u64,
-                    width: 400,
-                    height: 800,
-                    letters: 1.0,
-                    dark: false,
-                    rtl: false,
-                });
-            }
-            // Run `sim_setup` to re-register the test's `answer(..)` handlers, then start `main`.
-            let mut next = SimState::new(plan, reopened, now, offset, channel, setup);
-            // Settle `sim_setup` synchronously (it has no effects other than `GAVE`).
-            settle_setup(&mut next);
-            let main = next.live.vm.name(main_start);
-            next.own = begin_event(&mut next.live, &mut next.said, APP, main);
-            *sim = next;
-            *had_screen = false;
-            *left_root = false;
-            *own_done = false;
-            *after_kill = true;
-            *post_kill_steps = 0;
-            steps.push(Step {
-                text: if *clear_cache {
-                    "kill app (cache cleared) and restart".into()
-                } else {
-                    "kill app and restart".into()
-                },
-                spot: None,
-            });
-            Ok(true)
-        }
+        Injected::Kill { .. } => Ok(false),
         Injected::ClockJump { delta_ms } => {
             consecutive.clear();
             stats.clock += 1;
@@ -2504,8 +2580,10 @@ fn begin_event(live: &mut Live<Vm>, said: &mut Said, scope: u64, start: u32) -> 
 }
 
 fn draw(live: &mut Live<Vm>, said: &mut Said, window: &mut Window) {
-    let drawn = live.present(said, &mut Letters);
-    let _ = drawn.and_then(|bytes| window.apply(&bytes));
+    if let Ok(bytes) = live.present(said, &mut Letters) {
+        let _ = window.apply(&bytes);
+        live.reuse(bytes);
+    }
 }
 
 fn schedule_of(driver: &Driver) -> Schedule {

@@ -52,3 +52,9 @@ test "sends a note" {
 - Put optional settings in `sim.txt` beside the app: `runs`, `time`, `steps`, `faults`, `checks`, `tests` and `seed`. CLI flags override `sim.txt`.
 - To accept one finding on purpose, write `// sim: loop ok, intentional poll` on that line or on the line above it. A comment without a reason is ignored.
 - A plugin can add a `pub fn` taking `Sim` to narrow simulated errors with `s.errors` or add typed events with `s.event`. It runs only in `drip sim` and is dropped from phone builds.
+
+## What it doesn't find
+
+- **Across a restart:** after `kill`, the restarted app begins in a fresh VM, so `calls` and non-`saved` fake server state in tests start from nothing; a second send after a restart is not caught by `always`.
+- **Outside the engine:** iPhone, real threads, native plugin code, and phone memory limits.
+- **Untested flows:** screens and branches that no test reaches are not searched.

@@ -89,13 +89,40 @@ pub fn shrink(plan: &Plan, mut fault: Fault) -> Fault {
         }
     }
 
-    // 3. Simplify remaining injected actions (e.g. drop `clear_cache`, shrink `Away` and `ClockJump`).
+    // 3. Simplify remaining injected actions (e.g. drop `lose_unsynced`/`clear_cache`, shrink `Away` and `ClockJump`).
     for i in 0..fault.schedule.actions.len() {
         if left == 0 {
             break;
         }
+        if let Injected::Kill {
+            clear_cache,
+            lose_unsynced,
+        } = fault.schedule.actions[i].1
+        {
+            if lose_unsynced && left > 0 {
+                let mut cand = fault.schedule.clone();
+                cand.actions[i].1 = Injected::Kill {
+                    clear_cache,
+                    lose_unsynced: false,
+                };
+                try_schedule(&mut left, &cand, &mut fault);
+            }
+            if let Injected::Kill {
+                clear_cache: true,
+                lose_unsynced,
+            } = fault.schedule.actions[i].1
+                && left > 0
+            {
+                let mut cand = fault.schedule.clone();
+                cand.actions[i].1 = Injected::Kill {
+                    clear_cache: false,
+                    lose_unsynced,
+                };
+                try_schedule(&mut left, &cand, &mut fault);
+            }
+            continue;
+        }
         let simplified = match fault.schedule.actions[i].1 {
-            Injected::Kill { clear_cache: true } => Some(Injected::Kill { clear_cache: false }),
             Injected::Away {
                 wait_ms,
                 online,
