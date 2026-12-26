@@ -14,6 +14,8 @@ use sketch::Sketch;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
+pub(crate) const FILE_LIMIT: usize = 8 << 20;
+
 const STARTS: usize = 0;
 const BAD: usize = 1;
 const BUGS: usize = 2;

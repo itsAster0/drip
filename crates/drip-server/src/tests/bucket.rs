@@ -707,6 +707,8 @@ fn counts_flush_from_two_servers_on_one_bucket() {
     a.add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
         .unwrap();
     dev.send(&a, &dev.release(&state(&a), 1, 1)).unwrap();
+    // A channel is a directory under the app. Reports live under a different root.
+    ask(&a, "channel counts").unwrap();
     b.begin().unwrap();
     let body=b"drip counts 1\nmsg 0000000000000000\napp in.example\nrelease 1\nday 2020-01-01\nstarts 1\nbad 0\nbug_starts 0\ncrashes 0\n";
     thread::scope(|s| {

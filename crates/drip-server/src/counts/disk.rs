@@ -5,7 +5,6 @@ use crate::Store;
 use std::io::{self, ErrorKind};
 
 const FILES: usize = 8192;
-const SIZE: usize = 8 << 20;
 
 fn string(out: &mut Vec<u8>, s: &str) {
     out.extend((s.len() as u16).to_le_bytes());
@@ -91,7 +90,7 @@ fn snap(name: &str) -> Option<u64> {
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Option<(Day, BTreeSet<String>)> {
-    if bytes.len() > SIZE {
+    if bytes.len() > FILE_LIMIT {
         return None;
     }
     let (data, check) = bytes.split_last_chunk::<32>()?;

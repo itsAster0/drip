@@ -201,6 +201,22 @@ fn two_writers_and_a_stop_on_either_side_of_every_step() {
 }
 
 #[test]
+fn oversized_snapshots_are_refused_by_the_store() {
+    use crate::store::{Folder, Store, tests::Temp};
+    let temp = Temp::new("large-counts");
+    let store = Folder::new(&temp.0).unwrap();
+    let path = "counts/in.example/2026-12-26/snap-1";
+    store.create(path, &[]).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(temp.0.join(path))
+        .unwrap()
+        .set_len((8 << 20) + 1)
+        .unwrap();
+    assert!(matches!(store.read(path), Err(e) if e.kind() == std::io::ErrorKind::InvalidData));
+}
+
+#[test]
 fn keep_only_retained_days() {
     use crate::store::{Folder, Store, tests::Temp};
     let temp = Temp::new("expiry");

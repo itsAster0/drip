@@ -48,6 +48,17 @@ pub fn is_plain(name: &str) -> bool {
     (1..=200).contains(&name.len()) && !name.starts_with(['.', '-']) && name.bytes().all(good)
 }
 
+/// Stop reading untrusted files at the same limit as their decoder.
+pub(crate) fn read_limit(path: &str) -> Option<usize> {
+    if path.starts_with("counts/") {
+        Some(crate::counts::FILE_LIMIT)
+    } else if path.ends_with("/switches") {
+        Some(crate::switches::LIMIT)
+    } else {
+        None
+    }
+}
+
 /// Where half a file is while it's written.
 const HALF: &str = "tmp";
 /// No request takes nearly as long, so whoever wrote a half file that is older isn't there any more.
@@ -133,13 +144,12 @@ impl Folder {
 impl Store for Folder {
     fn read(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
         let file = self.at(path)?;
-        let read = if path.ends_with("/switches") {
+        let read = if let Some(limit) = read_limit(path) {
             use std::io::Read;
             File::open(file).and_then(|f| {
                 let mut bytes = Vec::new();
-                f.take(crate::switches::LIMIT as u64 + 1)
-                    .read_to_end(&mut bytes)?;
-                if bytes.len() > crate::switches::LIMIT {
+                f.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+                if bytes.len() > limit {
                     return Err(ErrorKind::InvalidData.into());
                 }
                 Ok(bytes)

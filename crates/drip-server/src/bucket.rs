@@ -101,8 +101,8 @@ impl Bucket {
         }
         let busy = || io::Error::new(AWAY, "too many wait for the bucket");
         let _inside = self.gate.enter().ok_or_else(busy)?;
-        let most = if matches!(method, Method::Get) && target.ends_with("/switches") {
-            crate::switches::LIMIT
+        let most = if matches!(method, Method::Get) {
+            crate::store::read_limit(target).unwrap_or(MOST)
         } else {
             MOST
         };
