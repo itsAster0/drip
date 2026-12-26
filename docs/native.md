@@ -402,6 +402,7 @@ Any plugin in Kotlin can watch how an app starts, runs and ends through `App.obs
 - `onStart`, `onShown`, `onWell`, `onBug` (once per distinct bug per start; `bug` holds only the bug kind and source location numbers, never any script
   or `private` value) and `onFailed` (stable kind only: `Engine`, `OutOfMemory`, `StackOverflow`, `UnsatisfiedLink`, `Security`, `Error` or `Runtime`,
   never an obfuscated class name or message) run **off the engine and main threads** in serial order on the plugin thread pool, guarded against exceptions.
+- `onMemory` gives the highest sampled heap band and whether there was a warning or the phone lowered the limit. A hard failure comes through `onBug` with its place.
 - `onSync` runs on the background thread of `Server` right after an update look finishes.
 - When no plugin registers an observer, nothing is allocated or dispatched.
 

@@ -33,12 +33,23 @@ test "turning counts on and off" {
 }
 ```
 
-- `settings counts { phones: .Month  ask: false }` is optional; those are the defaults.
+- Put the settings in `app.drip`. Omit the block for the defaults.
 - `phones` picks the phone id: `.Off` sends no id, `.Month` makes a new id each UTC month from the Android Keystore, and `.Always` keeps one id until uninstall or clear data.
 - By default (`phones` is `.Month` and `ask` is `false`), the app sends a monthly id without asking first. In countries where you must ask first, set `ask` to `true` or `phones` to `.Off` — you decide what your app needs.
 - When `ask` is `true`, nothing is recorded, no id is made and nothing leaves the phone until `Counts.allow(true)`.
 - `Counts.allow(false)` stops recording, deletes the id and Keystore key, and clears queued counts.
 - To send to another server than your release server, declare `needs CountsServer("counts.example")` and call `CountsServer.to("https://counts.example")`.
-- Each message is plain text with starts, bad starts, bug starts, real crashes, early `cut` exits, bug places for `drip bug`, undone release numbers, and the optional id. No script value, `private` value, error text or hardware id is ever sent.
+- Each message is plain text with starts, bad starts, bug starts, real crashes, early `cut` exits, bug places for `drip bug`, undone release numbers, memory warnings, stops and peak bands, and the optional id. No script value, `private` value, error text or hardware id is ever sent.
 - In `drip test`, nothing is sent and `Counts.allowed()` follows the settings and `allow`.
 - See [counts-privacy.md](../counts-privacy.md) for privacy page texts and Play Data Safety answers (a help, not legal advice), and [counts.md](../counts.md) for the exact wire format.
+
+## Reading the report
+
+Run `drip counts app.drip` with the release key or login, or open **Counts and memory** on the dashboard.
+Compare starts with bugs and crashes across releases. Copy a `drip bug` command to find the line.
+An early exit marked `cut` has an unknown cause. A memory stop ends an event. It need not close the app.
+The peak is the highest sampled VM heap band during startup. A lowered cap means the phone chose less memory.
+A warning at the top means a rate rose well beyond ordinary sampling noise. It never stops a release.
+
+Each id counts once per UTC day and month. People can use several phones. Larger totals are estimates,
+some phones send no id, and messages can be late, lost, repeated or forged. The server keeps 90 days by default.

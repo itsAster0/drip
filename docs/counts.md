@@ -1,6 +1,6 @@
 # Counting starts, bugs and phones
 
-The plugin `counts` counts phones, starts, starts that end with a bug or a crash, which bugs hit them, and undone releases. **An app without `use counts` sends nothing and has no byte, class or permission of it.** Designs Part A (phone), Part B (server) and Part C (auto-stop).
+The plugin `counts` counts phones, starts, starts that end with a bug or a crash, which bugs hit them, and undone releases. **An app without `use counts` sends nothing and has no byte, class or permission of it.** The phone and server work together. Automatic stops are a proposal.
 
 ## On the phone (Part A)
 
@@ -51,6 +51,10 @@ bad 1
 bug_starts 1
 crashes 0
 cut 1
+mem_warn 1
+mem_lower 2
+mem_peak 32 3
+mem_peak 64 1
 bug 1 Range 3:7 0:2
 undone 8
 ```
@@ -83,25 +87,38 @@ undone 8
 - **Fallback:** the phone remembers its id source beside `salt`. If Keystore fails on a phone that never had a Keystore key, `id = HMAC(salt, app + "\n" + period)[0..16]` (`id_source random`). If Keystore fails later on a `keystore` phone, that batch is sent without an id (never switched to `random`). The server keeps only the counts of each source.
 - **Deletion:** `Counts.allow(false)` writes an empty `denied` marker before clearing files (so opt-out survives even a full disk), and both `allow(false)` and `phones: .Off` delete the Keystore key, `id_source` and `salt` immediately. Neither is ever backed up.
 
-## On the server (Part B, design only)
+## On the server (Part B)
 
-- **Ingest (`POST /<app>/counts`):** checks `<= 4 KB`, known app and release, valid `bug` syntax and deduplicates `msg` in a 65,536-entry
-  in-memory ring (~1 MB). A phone `day` > 1 day ahead or > 7 days behind is stamped with the server's UTC day. **`drip-server` keeps and logs no
-  IP address**, but a proxy, CDN or host in front of it sees IPs and may log them unless turned off.
-- **Aggregation (no single message is kept):** per `(app, day, release, build, channel)` counters (`starts`, `bad`, `bug_starts`, `crashes`, `cut`,
-  `undone` on the undone release, `id_keystore`, `id_random`, plus additive memory counters `mem_warn`, `mem_over` and 5 peak bands), top 64 `bug`
-  places (plus `other_bugs`), and a user sketch per `(app, day, release)` and `(app, month)`.
-- **User sketch (own code, no crate):** sorted set of up to 256 64-bit hashes of `id` (exact for small apps; note that anyone with both server
-  files and a phone's `id` could test membership in a small set), upgrading to HyperLogLog (`p = 12`, 4,096 1-byte registers = 4 KB, SE ~1.6%).
-- **Lock-free store and compaction:** each server flushes in-memory deltas every 5 minutes (and on clean shutdown) via `create_new` ("only if
-  none") to `counts/<app>/<day>/part-<node>-<seq>`. Compaction writes immutable `snap-<k>` (carrying the merged totals and the sorted list of
-  folded `part-*` names) via `create_new`; only the winner deletes folded parts and `snap-<k-1>`. Readers load the highest `snap-<k>` and add only
-  unlisted `part-*` files (retrying once on `NotFound`), so concurrent compactors never double-count or break readers. Days older than
-  `counts_days` (default 90) are removed. **Accepted approximations:** a retry after a server restart or to another server can double-count once,
-  and an abrupt kill loses up to 5 minutes of unflushed counts.
-- **Pages and CLI:** `/dashboard/<app>/counts` and `drip counts app.drip` (login/key required) show daily/monthly phones, starts, each release
-  beside the prior one (bad, crashes, `cut`, memory warnings/stops/bands with a top warning when higher than before), and bugs with copyable
-  `drip bug` commands. Plain HTML and inline SVG with a table, zero JavaScript.
+`POST /<app>/counts` needs no login. The server checks the cached release log, including every undone number.
+Release 0 means a known app without updates. A different server learns of a release on its next look.
+A day more than seven days behind or one ahead becomes today in UTC. Repeating one of the last 65,536
+message numbers for this app on this server does nothing. The ring is shared across apps.
+
+Per day, release, build and channel it adds the counters, id sources and five peak bands.
+An undo counts against the release that failed. It keeps up to 64 bug places per group, dropping the
+least frequent into a separate total. A place dropped and seen again can be undercounted.
+`cut` never counts as a crash. A hard memory failure stops an event. The app can carry on.
+
+For each day and release, up to 256 different 64-bit hashes of ids stay in sorted order.
+Someone with a phone id and the files can check membership in a small set. Larger sets use
+HyperLogLog with 4,096 one-byte registers (typical error 1.6%). The server joins sets across
+releases and days to count each id once per day and calendar month. Partial months cover only retained days.
+No ids means no phone estimate. The server keeps no message or IP address. A proxy or host may log addresses.
+
+Every five minutes and on a clean server stop each writer creates a new
+`counts/<app>/<day>/part-<node>-<seq>`. A retry uses the same name. Once an hour, the server
+joins parts into an immutable `snap-<k>` with a sorted list of every folded part name. Only one
+writer can create that generation. Parts and old snapshots go after publication. Readers take
+the highest generation and unlisted parts, listing again if a file disappears. Each file has a checksum.
+The server removes days outside `counts_days` (90 by default). A kill can lose the last five
+minutes, longer during a store outage. A retry on another machine or after a restart can count twice.
+
+`drip counts app.drip` uses the key or login for `GET /api/<app>/counts`. The same report at
+`/dashboard/<app>/counts` needs a browser login. It includes unsaved counts from this server.
+The warning compares consecutive reported releases with at least 200 starts each and at least five
+affected starts now. A rise above three pooled standard errors in the rate of memory warnings, hard
+failures, bad starts or crashes gets a warning. This filters small samples. It cannot establish cause,
+and a warning changes no release.
 
 ## Stopping by itself (Part C, design only)
 
@@ -118,11 +135,14 @@ An app holds no secret, so any stranger can send forged `POST /<app>/counts` mes
 
 | A stranger can | A stranger cannot | Mitigations |
 |---|---|---|
-| Inflate starts, users, bugs or crashes on the charts | Ship, alter or roll back code (releases are signed) | Known apps/releases only; 4 KB cap; bounded per-id table (100k entries, ~3.2 MB max, 50 starts & 16 bugs/day) |
-| Trigger auto-stop on a `.next` rollout by forging >= 20 ids | Stop a `.list` release, or hide the stop from a human | Require >= `max(20, from / 10)` distinct bad ids; human sees log and resumes in one click |
-| Fill the 64-bug list if sent before real bugs | Exhaust disk/memory, inject HTML/shell, or read data | Fixed 4 KB HLL, 90-day cap, strict bug regex, top-64 eviction, login required to read |
+| Inflate starts, users, bugs or crashes on the charts | Ship, alter or roll back code (releases are signed) | Known apps/releases only; 4 KB cap; bounded per-id table (last 100,000 app, day and id combinations, 50 starts and 16 bugs each) |
+| If enabled in future, trigger auto-stop on a `.next` rollout by forging >= 20 ids | Stop a `.list` release, or hide the stop from a human | Require >= `max(20, from / 10)` distinct bad ids; human sees log and resumes in one click |
+| Fill the 64-bug list if sent before real bugs | Exhaust disk/memory, inject HTML/shell, or read data | Fixed 4 KB HLL, retention limit, strict bug regex, top-64 eviction, login required to read |
 
-With `phones: .Off`, a stranger needs no distinct ids to spoof bad starts, so auto-stop is weaker and easier to trip.
+There is room for 1,024 active groups per server, 256 groups and 256 undone releases per app
+and day, and 8,192 folded parts per snapshot. When the live table fills, new groups get HTTP 429.
+If servers together go over the daily cap, only the first groups merged fit. A flood can crowd out real reports.
+Cycling ids can evict old limits. With `phones: .Off`, a stranger needs no distinct ids to spoof bad starts, so auto-stop is weaker and easier to trip.
 
 ## Decisions
 
@@ -138,6 +158,19 @@ With `phones: .Off`, a stranger needs no distinct ids to spoof bad starts, so au
 | Auto-stop only pauses `.next` and never rolls back | Limits forged-message damage to a visible pause that a human clears in one click |
 
 ## Measurements
+
+On an eight-core Linux sandbox, 100,000 loopback HTTP posts from different invented phones took
+100.00 s at 1,000/s. Median round trip was 178 µs, p95 381 µs and p99 826 µs. The test process
+(client and server together, release build) used 25.84 CPU seconds. Resident memory rose from
+5,440 to 13,028 KiB. No TLS or remote storage was involved. The sketch gave 100, 1,010, 102,029
+and 995,123 for 100, 1,000, 100,000 and 1,000,000 ids (0%, +1%, +2.03%, −0.49%).
+
+With 100,000 phones every day, one release, build, channel and writer, one healthy start per phone
+and no bugs, 90 days made 25,920 five-minute parts (111,741,120 bytes). Hourly compaction left
+90 snapshots totaling 1,128,564 bytes in the folder store. That schedule takes 88,380 object
+operations plus hourly scans. Bucket versions and backups cost extra. Reproduce on Linux with
+`cargo test --release -p drip-server --lib measure_counts -- --ignored --nocapture`.
+
 
 The same release demo on an idle Android 14 x86_64 emulator, speed-compiled. Each of 30 rounds force-stopped
 and opened all five packages in this order. Times are medians in ms with the middle half in parentheses.

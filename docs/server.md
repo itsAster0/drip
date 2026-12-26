@@ -3,7 +3,7 @@
 It keeps every release of all your apps, sends one to a few phones first, and stops one that goes wrong. [Releases](release.md) also work with a plain folder on any web
 server, and that stays one way to do it.
 
-Built so far: the program `drip-server` with a folder or a bucket as its store, `drip release --send`, `drip rollback --send`, `drip sync` and `drip channel`, and what a
+Built so far: the program `drip-server` with a folder or a bucket as its store, `drip release --send`, `drip rollback --send`, `drip sync`, `drip channel`, `drip counts`, and what a
 [phone](release.md#channels-and-shares) needs for channels and shares, and [the dashboard](#the-dashboard).
 
 ## Begin
@@ -57,6 +57,7 @@ back by itself. It shows the line `drip rollback .. --to 42.7` to run.
 | `<app id>/<channel>/<short name>/<turn>.list` | What a phone asks for: a copy of a signed list | Follows from the log |
 | `<app id>/<channel>/<short name>/<turn>.next` | One byte with a share from 0 to 100, a `u16` rule length and its canonical rule text, then the signed list | The same |
 | `sessions/<SHA-256>` | A browser that is logged in to [the dashboard](#the-dashboard): whose login, its SHA-256 and the end | Never. It goes when it ended |
+| `counts/<app>/<day>/` | Private [daily totals and sketches](counts.md#on-the-server-part-b) | New parts every five minutes, joined hourly and removed after `counts_days` |
 | `damaged/..` | What a file held before it was mended | Never |
 
 **One file in the log is the one step that counts.** It's written only if there is none with this number, and all else follows from it. So nothing has to be kept in memory, the
@@ -71,7 +72,7 @@ is made at the next start, and every minute. Each start also reads all of the lo
 | Each change has its own SHA-256 and that of the one before | A file that somebody edited by hand is found, and the last one proves all the others |
 | When both `state` and the log are damaged, that app is closed for changes | Nobody guesses. Phones keep what they get, other apps go on, and the message names the file |
 | Papers belong to an app, modules to all | A module is known to everybody who has the app. A list says who made it and what people save |
-| Nothing is removed by itself | [Going back](release.md#going-back) needs the old modules. `drip channel` says how much room an app takes |
+| No release is removed by itself | [Going back](release.md#going-back) needs the old modules. `drip channel` says how much room an app takes |
 
 ## A bucket
 
@@ -334,6 +335,13 @@ A rule has at most 16 clauses, 32 values per clause, 64 bytes per value, and 1,0
 - **Two programs on one bucket, or two people at once**: tested with two `Keeper`s seeing the same `begin` and `step` moment simultaneously and with stops in between (each happens once, because only one creates the log file and the other sees it already applied), `seen` conflict checks (409 "Somebody was faster"), and against a bucket store.
 - **Dashboard injection or CSRF**: tested with `<script>` in rule values, missing/wrong tokens, foreign `Sec-Fetch-Site`, and every new button/form over HTTP without script.
 
+## Counts
+
+The optional [counts plugin](guide/counts.md) sends up to 4 KB to `POST /<app>/counts`.
+Reports can be forged. A report never changes a rollout. Keep `counts/` private in the bucket.
+Only an app key or login can read `GET /api/<app>/counts`. The browser uses its usual session.
+The server keeps no address from a phone. Check whether the proxy logs addresses.
+
 ## The dashboard
 
 `drip-server` has pages for a browser at `/dashboard` of its own address, such as `https://releases.example.com/dashboard`, and `/` leads there. They say what `drip channel` says, from the same
@@ -343,6 +351,7 @@ functions. `dashboard off` in [`settings`](#settings) takes them away, and then 
 |---|---|
 | `/dashboard` | All apps, what each of their channels has, and the last change. Without an app it says how to send the first release |
 | `/dashboard/in.example` | The channels with their shares, and when the next step of a plan comes. The newest 10 releases and changes |
+| `/dashboard/in.example/counts` | Daily and monthly phones, starts, crashes, bugs and memory by release. The same as `drip counts app.drip` |
 | `/dashboard/in.example/releases` | 50 releases, and a link to older ones: who made each and when, its weight, its notes, how much it brought, which channels have it, and what it went back to |
 | `/dashboard/in.example/changes` | 50 changes in words, and a link to older ones: "Ann stopped release 9, version 42.7 in `main`, 3 hours ago" |
 
@@ -440,6 +449,7 @@ For the server, in the file `settings` of its folder. It's read when the program
 | `body` | `60s` | How long the rest may take, and the answer, up to 600s |
 | `look` | `60s` | How often it does the steps of plans, and mends what phones ask for, up to 3600s |
 | `log` | `changes` | `all` is each request too, and `off` nothing |
+| `counts_days` | `90` | How many UTC days of counts to keep, including today (1 to 365) |
 | `dashboard` | `on` | `off` takes away [the pages for a browser](#the-dashboard), and no byte of them is given out |
 | `session` | `7d` | How long a login in a browser lasts, up to 90d |
 | `https` | `on` | Whether something in front does HTTPS for browsers. `off` is to try [the dashboard](#the-dashboard) on the machine itself, and then `listen` has to be an address of it |
@@ -480,10 +490,9 @@ and shares changed since then have to be set again.
 
 | Plugin | Does |
 |---|---|
-| Counting | Tells how many starts and events of a release had a bug: only the release, the short name of the build, the channel and the kind of bug. No name or number of a phone or user, and never a value. So it counts starts and not phones |
 | Switches | Reads values that the developer changes without a release, such as "show the new list". They are data, so the app needs a value of its own for when there is none |
 
-**Stopping by itself** comes with counting. It's off until somebody sets it. Then: when 2 of 100 starts of a release end with a bug, and twice as many as before it, from 200
+**Stopping by itself** is a proposal. It would be off until somebody sets it. Then: when 2 of 100 starts of a release end with a bug, and twice as many as before it, from 200
 starts on. These numbers are a guess until there are real ones.
 
 ### Crates that would help

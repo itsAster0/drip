@@ -495,3 +495,6 @@ HERE
 === settings.md: pub settings {
 >>> wire plugin
 HERE
+=== counts.md: use counts
+>>> app
+HERE

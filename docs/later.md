@@ -40,12 +40,12 @@ each begins with a design.
 | 4 | Short forms: `?.`, short names for inputs, taking a record apart | [They're there](spec.md#nothing-and-errors), and become what the longer form makes |
 | 5 | Looking into the network, screens and themes, in the developer's tools | [It's there](look.md) |
 | 6 | [Shaders](#shaders) | After 7, 10 and 12. The device check and the `else` that are written down there. An app without one pays nothing |
-| 7 | [A release manager](#a-release-manager) | [Its server](server.md) takes releases, [for some phones and at a set time](server.md#which-phones-and-when), and has [a dashboard](server.md#the-dashboard). [Counts](counts.md) and [switches](switches.md) are there on the phone. **Next:** their half on the server, `drip switch`, and the page about memory |
+| 7 | [A release manager](#a-release-manager) | [Its server](server.md) takes releases, [for some phones and at a set time](server.md#which-phones-and-when), and has [a dashboard](server.md#the-dashboard). [Counts and memory](guide/counts.md) are in the dashboard and `drip counts`. **Next:** the server for [switches](switches.md), `drip switch` and optional automatic stops |
 | 8 | `undo` for single changes: `+=` and `-=` note what they added, not only the old value | [It's there](live.md#what-a-note-holds). Two quick likes from 10, of which one fails, make 11 in any order of the answers |
 | 9 | Records that are values | [They're there](spec.md#records-that-are-values). A list doesn't hold them directly, because [reading would get slower](speed.md#lists-that-hold-values-directly) |
 | 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | [It's there](sim.md) |
 | 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | [They're there](checks.md), without "what moved since the last time" |
-| 12 | The memory limit as a setting in `app.drip`, and a soft one before it | [They're there](settings.md#memory-in-order). Its page in the dashboard comes with 7 |
+| 12 | The memory limit as a setting in `app.drip`, and a soft one before it | [They're there](settings.md#memory-in-order). [Counts](guide/counts.md) shows warnings, stops and peak bands |
 | 13 | More for the `canvas`, together with 6 | Labels that follow the drawing, still grow with the user's letters and are found by a screen reader. Then gradients and dashes. Tried on a chart with an axis, a gauge and a timeline |
 | 14 | `bytes`, for pictures, files and protocols | In the [backlog](#bytes) since 26 December 2026, until an app or a plugin needs it |
 | 15 | One place for the plugins that come with Drip | How an app names one without copying it, and how it takes a copy to change it. Three samples have the same `http_android` today |
