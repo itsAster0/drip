@@ -3,7 +3,18 @@
 /// `cookies` has what the server wants to hear again, and all that was given with the question. It's for the next question, and for nobody else.
 pub type Page { body: text, status: int, cookies: private text = "" }
 
+pub settings {
+  /// How long to open a connection.
+  connect: duration = 15s from 1ms to 2m
+  /// How long to wait for more data.
+  wait: duration = 30s from 1ms to 5m
+  /// How many times to follow a new address.
+  redirects: int = 5 from 0 to 10
+  /// Largest answer before decoding.
+  answer: size = 8 MB from 1 KB to 128 MB at most app.memory
+}
+
 pub effect Http(host: text) {
-  get(url: text, cookies: private text = "") -> Page!
-  post(url: text, form: private [text: text] = [:], cookies: private text = "") -> Page!
+  get(url: text, cookies: private text = "", connect: duration = settings.connect, wait: duration = settings.wait, redirects: int = settings.redirects, answer: int = settings.answer) -> Page!
+  post(url: text, form: private [text: text] = [:], cookies: private text = "", connect: duration = settings.connect, wait: duration = settings.wait, redirects: int = settings.redirects, answer: int = settings.answer) -> Page!
 }

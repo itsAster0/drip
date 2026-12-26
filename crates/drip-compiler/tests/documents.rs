@@ -38,6 +38,10 @@ const DOCUMENTS: [(&str, &str); 24] = [
     ("looks.md", include_str!("../../../docs/guide/looks.md")),
     ("plugins.md", include_str!("../../../docs/guide/plugins.md")),
     ("extend.md", include_str!("../../../docs/guide/extend.md")),
+    (
+        "settings.md",
+        include_str!("../../../docs/guide/settings.md"),
+    ),
     ("tests.md", include_str!("../../../docs/guide/tests.md")),
     ("sim.md", include_str!("../../../docs/guide/sim.md")),
     ("release.md", include_str!("../../../docs/guide/release.md")),

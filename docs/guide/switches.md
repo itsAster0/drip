@@ -38,6 +38,7 @@ test "a look between two starts" {
 - After showing the first screen, the phone asks the release server with each look for updates.
   A share and a rule are checked on the phone. Without a server, or on a failed look, the last good answer stays.
   A good empty answer clears it. To leave a value behind when the server is gone, ship a fresh name.
+- `settings switches { every: 6h }` in `app.drip` asks less often while the app stays in memory. A new start always asks.
 - In a test, send the whole answer as above. Other cases are `.Whole(12)`, `.Number(1.5)` and `.Choice("main.Order", "Recent")`.
   To try another service, write an answer for `Switches`. The first `begin()` says that the running release uses it.
 

@@ -59,6 +59,7 @@ fn a_record_stays_its_own_when_a_scope_opens() {
         inside: false,
     };
     let module = Module {
+        settings: Default::default(),
         types: vec![Type::Int, Type::Record(0), Type::Scope(1)],
         records: vec![Record {
             name: "Note".into(),

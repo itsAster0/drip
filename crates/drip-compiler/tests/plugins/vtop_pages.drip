@@ -28,17 +28,17 @@ pub fn is_login(page: http.Page) -> bool { page.status == 401 }
 
 // The pages for the test.
 state signed_in = false
-pub fn signed_out_then_page(url: text, cookies: private text) -> http.Page! {
+pub fn signed_out_then_page(url: text, cookies: private text, connect: duration, wait: duration, redirects: int, answer: int) -> http.Page! {
   return http.Page { body: url, status: if signed_in { 200 } else { 401 } }
 }
 /// Wants a code after the password, which is 123456.
-pub fn code_page(url: text, form: private [text: text], cookies: private text) -> http.Page! {
+pub fn code_page(url: text, form: private [text: text], cookies: private text, connect: duration, wait: duration, redirects: int, answer: int) -> http.Page! {
   if url == "/vtop/login" { return http.Page { body: "code", status: 200, cookies: "waits for a code" } }
   if cookies != "waits for a code" { return http.Page { body: "Who are you?", status: 401 } }
   let good = if let code = form["otpCode"] { code == "123456" } else { false }
   return http.Page { body: if good { "in" } else { "That code is wrong" }, status: if good { 200 } else { 403 } }
 }
-pub fn signed_in_page(url: text, form: private [text: text], cookies: private text) -> http.Page! {
+pub fn signed_in_page(url: text, form: private [text: text], cookies: private text, connect: duration, wait: duration, redirects: int, answer: int) -> http.Page! {
   signed_in = true
   return http.Page { body: url, status: 200 }
 }

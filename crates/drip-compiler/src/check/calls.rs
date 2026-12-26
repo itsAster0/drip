@@ -568,6 +568,23 @@ impl<'a> Checker<'a> {
     }
 
     /// `Http.get(url)`, `Account.open(number)`, `Theme.use(Paper)` or `LoginError.Other(err)`.
+    fn constant_number(&self, value: &Expr) -> Option<i64> {
+        let mut expr = value;
+        for _ in 0..32 {
+            match expr.kind {
+                ExprKind::Int(n) | ExprKind::Duration(n) => return Some(n),
+                ExprKind::Decl(id, None) => {
+                    let DeclKind::Let(it) = &self.decls[id].kind else {
+                        return None;
+                    };
+                    expr = it.body.block.value.as_deref()?;
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     fn call_static(
         &mut self,
         id: Id,
@@ -616,6 +633,90 @@ impl<'a> Checker<'a> {
                     return self.about_permission(Target::Effect(id, at), &sig, args, block, span);
                 }
                 let given = self.apply(&sig, None, args, block, hint, span);
+                if self.decls[id].file == self.language
+                    && self.decls[id].name == "Memory"
+                    && let Some(Some(value)) = given.inputs.first()
+                {
+                    let limit = name.text == "limit";
+                    let (low, high) = if limit {
+                        (32 << 20, self.settings.memory as i64)
+                    } else {
+                        (1, 99)
+                    };
+                    let raw = self.source(value.span);
+                    let written_int = matches!(value.kind, ExprKind::Int(_))
+                        && raw.bytes().next().is_some_and(|b| b.is_ascii_digit());
+                    let wrong = written_int
+                        && if limit {
+                            raw.ends_with('%')
+                        } else {
+                            raw.ends_with("MB") || raw.ends_with("KB")
+                        };
+                    if wrong
+                        || self
+                            .constant_number(value)
+                            .is_some_and(|n| n < low || n > high)
+                    {
+                        let fix = if limit {
+                            format!("choose 32 MB to {} KB", high / 1024)
+                        } else {
+                            "choose 1% to 99%".into()
+                        };
+                        self.error(
+                            "E097",
+                            value.span,
+                            format!("Wrong setting for `Memory.{}`", name.text),
+                            fix,
+                        );
+                    }
+                }
+                for (input, value) in sig.inputs.iter().zip(&given.inputs) {
+                    let Some(value) = value else { continue };
+                    let Some(setting) = self
+                        .plugin_settings
+                        .iter()
+                        .find(|s| s.file == self.decls[id].file && s.inputs.contains(&input.span))
+                    else {
+                        continue;
+                    };
+                    if self.plugin_settings.iter().any(|s| {
+                        s.file == setting.file && s.ceiling.as_deref() == Some(&setting.name)
+                    }) {
+                        self.error(
+                            "E097",
+                            value.span,
+                            format!(
+                                "Only app.drip sets `{}`, the ceiling of another setting",
+                                setting.name
+                            ),
+                            "leave this input out",
+                        );
+                        continue;
+                    }
+                    let Some((low, high)) = setting.bounds else {
+                        continue;
+                    };
+                    let n = if setting.ty == "text" {
+                        written(value).map(|s| s.chars().count() as i64)
+                    } else {
+                        self.constant_number(value)
+                    };
+                    let raw = self.source(value.span);
+                    let written_int = matches!(value.kind, ExprKind::Int(_))
+                        && raw.bytes().next().is_some_and(|b| b.is_ascii_digit());
+                    let wrong_unit = written_int
+                        && (raw.ends_with('%')
+                            || setting.ty != "size"
+                                && (raw.ends_with("MB") || raw.ends_with("KB")));
+                    if wrong_unit || n.is_some_and(|n| n < low || n > high) {
+                        self.error(
+                            "E097",
+                            value.span,
+                            format!("Invalid setting `{}`", setting.name),
+                            format!("choose {}", setting.range()),
+                        );
+                    }
+                }
                 call(Target::Effect(id, at), given, None, span)
             }
             Node::Scope(_) => self.scope_call(id, name, args, block, span),

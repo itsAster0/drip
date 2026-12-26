@@ -457,8 +457,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
     "http_android asks a server, and says what became of it" to {
         val script = Script(this)
         val http = HttpAnswer(script.app)
-        fun get(url: String) = script.ask(PageKind) { http.get(it, url, "") }
-        fun post(path: String) = script.ask(PageKind) { http.post(it, "https://a.example.com$path", mapOf("name" to "Zoë & co", "x" to ""), "") }
+        fun get(url: String) = script.ask(PageKind) { http.get(it, url, "", 15_000, 30_000, 5, 8L shl 20) }
+        fun post(path: String) = script.ask(PageKind) { http.post(it, "https://a.example.com$path", mapOf("name" to "Zoë & co", "x" to ""), "", 15_000, 30_000, 5, 8L shl 20) }
         Web.asked.clear()
         Web.answer = { asked ->
             when (asked.path) {
@@ -475,7 +475,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 "/round" -> Reply(302, headers = listOf("Location: /round"))
                 "/new" -> Reply(200, "${asked.method} Größe".toByteArray(Charsets.ISO_8859_1), listOf("Content-Type: text/html; charset=\"iso-8859-1\""))
                 "/cut" -> Reply(200, ByteArray(1000), cut = true)
-                "/long" -> Reply(200, ByteArray(8_000_001))
+                "/long" -> Reply(200, ByteArray((8 shl 20) + 1))
                 else -> Reply(404, "nicht da: Ü".toByteArray())
             }
         }
@@ -531,7 +531,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         /** What the script gets to keep. */
         fun get(url: String, cookies: String): String {
-            val page = script.ask(PageKind) { http.get(it, url, cookies) }!!
+            val page = script.ask(PageKind) { http.get(it, url, cookies, 15_000, 30_000, 5, 8L shl 20) }!!
             check(page.startsWith("[, 200, ")) { page }
             return page.removePrefix("[, 200, ").removeSuffix("]")
         }
@@ -584,7 +584,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             // It promises more than it sends, so the other side waits.
             Reply(200, ByteArray(1000), cut = true)
         }
-        val call = script.begin(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/slow", "") }
+        val call = script.begin(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/slow", "", 15_000, 30_000, 5, 8L shl 20) }
         begun.poll(5, TimeUnit.SECONDS)
         check(Web.left.isEmpty()) { "closed too early" }
         script.app.cancelled(call)
@@ -612,7 +612,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 }
             }
         }
-        fun open(path: String) = script.begin(Kinds.nil, stays = true) { lines.open(it, "https://a.example.com$path", "") }
+        fun open(path: String) = script.begin(Kinds.nil, stays = true) { lines.open(it, "https://a.example.com$path", "", 60_000, 1L shl 20) }
         fun next(line: Long) = script.begin(Kinds.list(Kinds.text)) { lines.next(it, Line(line)) }
         open("/page")
         same("failed 4 The server sends no messages here", script.next())
@@ -709,7 +709,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val script = Script(this)
         val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }
         val url = "https://a.example.com/photo.png"
-        fun load() = script.ask(Kinds.image) { PicturesAnswer(script.app).load(it, url) }!!
+        fun load() = script.ask(Kinds.image) { PicturesAnswer(script.app).load(it, url, 20L shl 20, 64L shl 20) }!!
         fun ages() = folder.listFiles()!!.forEach { it.setLastModified(System.currentTimeMillis() - 2 * 86_400_000L) }
         Web.asked.clear()
         Web.answer = { Reply(500) }
@@ -737,13 +737,13 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val script = Script(this)
         val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }
         val size = hills().size.toLong()
-        fun load(pictures: PicturesAnswer, name: String) = File(script.ask(Kinds.image) { pictures.load(it, "https://a.example.com/$name.png") }!!)
+        fun load(pictures: PicturesAnswer, name: String) = File(script.ask(Kinds.image) { pictures.load(it, "https://a.example.com/$name.png", size, 2 * size) }!!)
         Web.answer = { Reply(200, hills()) }
-        val before = PicturesAnswer(script.app, 2 * size)
+        val before = PicturesAnswer(script.app)
         val old = listOf("a", "b").map { load(before, it) }
         old.forEachIndexed { at, file -> file.setLastModified(System.currentTimeMillis() - 10_000 + 1000 * at) }
         // The app begins again. There is room for two, and it shows three new ones.
-        val now = PicturesAnswer(script.app, 2 * size)
+        val now = PicturesAnswer(script.app)
         val first = load(now, "c")
         same(listOf(false, true, true), (old + first).map { it.exists() }, "the oldest one goes")
         val all = listOf(first, load(now, "d"), load(now, "e"))

@@ -212,6 +212,10 @@ pub(crate) struct Ctx {
 }
 
 pub(crate) struct Checker<'a> {
+    pub settings: drip_code::settings::Settings,
+    pub env_names: HashMap<String, usize>,
+    pub plugin_settings: Vec<crate::settings::PluginSetting>,
+    pub set_at: HashMap<String, (usize, Span)>,
     pub trees: &'a [Rc<Read>],
     /// The files right before the one of the language, which the compiler wrote.
     pub written: &'a [Written],
@@ -312,7 +316,11 @@ pub fn check(sources: &[Source]) -> Checked {
 /// The same, with what the compiler wrote.
 pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
     let (trees, mut errors) = read_with(sources, written);
-    let broken: HashSet<usize> = errors.iter().map(|error| error.file).collect();
+    let broken: HashSet<usize> = errors
+        .iter()
+        .filter(|error| !error.warning && error.code == "E001")
+        .map(|error| error.file)
+        .collect();
     let mut checker = Checker::new(sources, written, &trees);
     checker.run();
     // What uses a file with a mistake in how it's written can look wrong only because of that.
@@ -349,6 +357,7 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
     let view_exact = std::mem::take(&mut checker.view_exact);
     let views_asked = std::mem::take(&mut checker.views_asked);
     let mut app = checker.into_app();
+    good &= errors.iter().all(|e| e.warning);
     if !asks.is_empty() {
         return Checked {
             errors,
@@ -533,6 +542,7 @@ pub(crate) fn read_with(sources: &[Source], written: &[Written]) -> (Vec<Rc<Read
         }));
         trees.push(read);
     }
+    crate::environment::bind(sources, &mut trees, &mut errors);
     trees.push(read_once(LANGUAGE));
     (trees, errors)
 }
@@ -569,7 +579,38 @@ impl<'a> Checker<'a> {
         texts.push(LANGUAGE);
         // These are large, and to move them each time the list grows takes a while. Scopes hold more than one.
         let some = trees.iter().map(|it| it.file.items.len()).sum::<usize>() * 5 / 4;
+        let mut settings = Default::default();
+        let mut set_at = HashMap::new();
+        let mut limits_errors = vec![];
+        crate::settings::limits(
+            sources,
+            trees,
+            &mut settings,
+            &mut set_at,
+            &mut limits_errors,
+        );
+        let plugin_settings =
+            crate::settings::plugins(sources, trees, settings, &mut limits_errors);
+        let env_names = trees
+            .iter()
+            .enumerate()
+            .flat_map(|(file, t)| {
+                t.file
+                    .items
+                    .iter()
+                    .filter_map(move |item| match &item.kind {
+                        tree::ItemKind::Env { binding, .. } => {
+                            Some((binding.names[0].text.clone(), file))
+                        }
+                        _ => None,
+                    })
+            })
+            .collect();
         Checker {
+            env_names,
+            plugin_settings,
+            settings,
+            set_at,
             trees,
             written,
             language: files.len() - 1,
@@ -597,7 +638,7 @@ impl<'a> Checker<'a> {
             known: Known::default(),
             opens: vec![],
             ctx: Ctx::default(),
-            errors: vec![],
+            errors: limits_errors,
             views_asked: vec![],
             built: vec![],
             missing: HashSet::new(),
@@ -700,6 +741,9 @@ impl<'a> Checker<'a> {
         self.words.sort_by_key(|it| (it.file, it.span.start));
         App {
             exports: vec![],
+            plugin_settings: self.plugin_settings,
+            settings: self.settings,
+            set_at: self.set_at,
             files: self.files,
             decls: self.decls,
             words: self.words,

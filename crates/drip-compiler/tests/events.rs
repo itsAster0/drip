@@ -96,7 +96,7 @@ fn sets() -> int! {
   wait(1ms)
   return 1
 }
-fn say(url: text, cookies: private text) -> http.Page { http.Page { body: url, status: 200 } }
+fn say(url: text, cookies: private text, connect: duration, wait: duration, redirects: int, answer: int) -> http.Page { http.Page { body: url, status: 200 } }
 test \"it\" {
   answer(Http.get, say)
   let a, b = together(sets(), Http.get(\"/{n}\")) else fail

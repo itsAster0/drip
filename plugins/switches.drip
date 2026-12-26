@@ -7,14 +7,19 @@ pub enum Value {
   Choice(kind: text, name: text)
 }
 
+pub settings {
+  /// How long a good answer is enough, while the app stays in memory. With `0s`, each look for updates also asks for these.
+  every: duration = 0s from 0s to 7d
+}
+
 pub effect Switches {
-  begin()
+  begin(every: duration = settings.every)
   on changed: [text: Value]
 }
 
 // A test supplies the complete answer with happen(Switches.changed, values).
 test answer Switches {
-  begin() { }
+  begin(every: duration) { }
 }
 
 saved(in: .device) latest: [text: Value] = [:]

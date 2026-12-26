@@ -2348,3 +2348,25 @@ fn two_developers_never_make_the_same_release() {
     assert_eq!(said(&ben, &release), (true, String::new()));
     assert_eq!(ben.read("release/sent/4.about"), b"version 1.3\n");
 }
+
+#[test]
+fn a_larger_heap_reaches_the_existing_build() {
+    let project = Project::new("settings");
+    project.release();
+    project.write("app.drip", &format!("memory 256 MB\n{SCRIPT}"));
+    let text = project.release();
+    assert!(
+        text.starts_with("Release 2, version 1.1\nOver the air to build 1: "),
+        "{text}"
+    );
+    assert!(!text.contains("store needs"), "{text}");
+    let (ok, listing) = project.drip(&["settings", "app.drip"]);
+    assert!(
+        ok && listing.contains("memory 256 MB") && listing.contains("app.drip:1"),
+        "{listing}"
+    );
+    assert!(
+        listing.contains("saved 32 MB") && listing.contains("default"),
+        "{listing}"
+    );
+}

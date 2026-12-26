@@ -9,7 +9,7 @@ use crate::app::{App, load};
 use crate::json;
 use crate::live::{Eyes, Outcome, Stage, show};
 use crate::look::{Sight, wanted};
-use crate::run::{checked, run_looked, test_groups, tests_of};
+use crate::run::{checked_test, run_looked, test_groups, tests_of};
 use checks::Page;
 use drip_compiler::{
     Error, Note, ScreenPart, ScreenWarning, Spot, build_to_run, check_screens, place, quoted,
@@ -113,7 +113,7 @@ pub fn check(files: &[&String], as_json: bool) -> bool {
 /// The findings of an app as warnings, and what was looked at.
 fn look_at(app: &App) -> Result<(Vec<Error>, String), Vec<String>> {
     let settings = settings::read(app).map_err(|why| vec![why])?;
-    let mut typed = checked(app).ok_or(vec![])?;
+    let mut typed = checked_test(app).ok_or(vec![])?;
     // So that nothing private is in a message, nor how long it is.
     typed.looked_into = true;
     let typed = &typed;

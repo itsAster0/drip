@@ -101,6 +101,9 @@ impl Inbox {
 
 /// The app around the engine, as the engine's thread sees it.
 pub trait Phone: Measure {
+    fn memory_cap(&self) -> u32 {
+        u32::MAX
+    }
     /// Shows a block of docs/screen.md.
     fn present(&mut self, block: &[u8]) -> Result<(), String>;
     /// An exception in it comes out at the next `present` or `is_well`.
@@ -215,11 +218,12 @@ pub fn run<P: Plugins + 'static>(
         files: Some(files),
         recorder,
     };
+
     let mut app = App::new(module, Some(saved), now(), Some(rust), name, replays, phone);
     let outside = inbox.clone();
     let config = workers::Config {
         begins: crate::in_background,
-        ..workers::Config::new(LIMITS)
+        ..workers::Config::for_app(LIMITS, app.settings())
     };
     let sink = move |done| {
         outside.send(Came::Worker(done));
@@ -344,7 +348,7 @@ pub fn run<P: Plugins + 'static>(
             continue;
         }
         // The first round only shows. Cleanup waits until nothing else came.
-        let more = if idle { app.clean() } else { true };
+        let more = if idle { app.clean(phone) } else { true };
         most = if more {
             Some(Duration::ZERO)
         } else {

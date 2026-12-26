@@ -1,5 +1,6 @@
 //! A module as bytes, by `docs/module.md`.
 
+use crate::settings::Settings;
 use crate::{
     Case, Effect, Field, Func, FuncCase, Ins, Is, Module, Of, Op, Part, Place, Record, Refused,
     Scope, ScopeState, Shape, Source, Start, Turn, Type, Values, Was,
@@ -7,7 +8,7 @@ use crate::{
 
 const START: &[u8; 4] = b"DRIP";
 /// Of the instructions and their bytes.
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -271,6 +272,13 @@ pub fn encode(module: &Module) -> Vec<u8> {
             out.extend(ins.k.to_le_bytes());
         });
     });
+    let custom = module.settings != Settings::default();
+    out.push(u8::from(custom));
+    if custom {
+        for (_, value, _, _) in module.settings.fields() {
+            u32_out(&mut out, &value);
+        }
+    }
     out
 }
 
@@ -408,6 +416,27 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
         nums: r.list(8, |r| Ok(f64::from_bits(u64::from_le_bytes(r.take()?))))?,
         texts: r.list(4, Reader::text)?,
         funcs: r.list(20, Reader::func)?,
+        settings: if r.bool()? {
+            Settings {
+                memory: r.u32()?,
+                warn: r.u32()?,
+                lower: match r.u32()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(r.refused("invalid lowering flag")),
+                },
+                saved: r.u32()?,
+                each: r.u32()?,
+                trim: r.u32()?,
+                workers: r.u32()?,
+                pool: r.u32()?,
+                waiting: r.u32()?,
+                steps: r.u32()?,
+                kept: r.u32()?,
+            }
+        } else {
+            Settings::default()
+        },
     };
     if r.at != bytes.len() {
         return Err(r.refused("something follows the module"));
@@ -582,6 +611,7 @@ mod tests {
 
     fn sample() -> Module {
         Module {
+            settings: Settings::default(),
             types: vec![
                 Type::Int,
                 Type::Num,
@@ -790,6 +820,7 @@ mod tests {
     #[test]
     fn has_the_bytes_of_the_document() {
         let module = Module {
+            settings: Settings::default(),
             types: vec![Type::Map(3, 0x0102)],
             records: vec![Record {
                 name: "R".into(),
@@ -884,7 +915,7 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x0a\0\0\0",
+            b"DRIP\x0b\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0f\x01\0\0\0\x02\x01\x01\0\0\0\x01\x01\0\0\0\x03\0",
@@ -917,6 +948,7 @@ mod tests {
             b"\x02\0\0\0\x02\x01\x05\0",
             b"\x01\0\0\0\x07\0",
             b"\x01\0\0\0\x01\x02\x03\x04\xff\xff\xff\xff",
+            b"\0",
         ];
         assert_eq!(encode(&module), bytes.concat());
     }
@@ -1003,7 +1035,7 @@ mod tests {
             }],
             ..Module::default()
         });
-        let op = code.len() - 8;
+        let op = code.len() - 9;
         code[op] = Op::COUNT;
         assert_eq!(why(&code), "an instruction is unknown");
         // `Of::Scope` holds a u16 in 4 bytes; anything above 65535 is refused at decode.

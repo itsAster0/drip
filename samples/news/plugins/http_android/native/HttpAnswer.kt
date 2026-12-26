@@ -7,19 +7,17 @@ import java.nio.charset.Charset
 import plugin.http.Http
 import plugin.http.Page
 
-private const val MOST = 8_000_000
-
 class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
-    override fun get(call: Tries<Page>, url: String, cookies: String) = answer(call, url, null, cookies)
+    override fun get(call: Tries<Page>, url: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long) = fetchPage(call, url, null, cookies, connect, wait, redirects, answer)
 
-    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String) {
+    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long) {
         val body = form.entries.joinToString("&") { (name, value) -> "${name.encoded()}=${value.encoded()}" }
-        answer(call, url, body.toByteArray(), cookies)
+        fetchPage(call, url, body.toByteArray(), cookies, connect, wait, redirects, answer)
     }
 
-    private fun answer(call: Tries<Page>, url: String, form: ByteArray?, cookies: String) = call.work {
+    private fun fetchPage(call: Tries<Page>, url: String, form: ByteArray?, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long) = call.work {
         try {
-            call.done(ask(call, url, form, MOST, cookies).page())
+            call.done(ask(call, url, form, answer.toInt(), cookies, connect.toInt(), wait.toInt(), redirects.toInt()).page())
         } catch (error: Broken) {
             call.fail(error.why)
         }

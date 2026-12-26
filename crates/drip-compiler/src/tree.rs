@@ -41,6 +41,13 @@ pub enum ItemKind {
     Ignore(Ignore),
     /// `targets android-arm64, android-arm32`: what the app is built for.
     Targets(Vec<Name>),
+    Limit(String, String, String),
+    Settings(Option<Name>, Vec<Setting>),
+    Env {
+        binding: Let,
+        has_default: bool,
+    },
+    TestEnv(Name, Expr),
     /// `needs Http("example.com")`
     Needs(Expr),
     /// `answer Http with http_android` in the app, or `answer Http` in the plugin that does it.
@@ -153,6 +160,17 @@ pub struct Scope {
 }
 
 /// An input of a function, or a field of a type.
+#[derive(Clone, Debug)]
+pub struct Setting {
+    pub name: Name,
+    pub doc: Option<String>,
+    pub ty: Option<Name>,
+    pub value: Expr,
+    pub range: Option<(Expr, Expr)>,
+    pub ceiling: Option<String>,
+    pub ceiling_names: Vec<Name>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Field {
     pub doc: Option<String>,

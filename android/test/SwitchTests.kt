@@ -1,10 +1,13 @@
 package drip.test
 
+import drip.plugin.App
 import drip.plugin.AppInfo
+import drip.plugin.Outlet
 import plugin.counts.Phones
 import plugin.counts.Setup
 import plugin.counts_android.CountsCore
 import plugin.switches.Value
+import plugin.switches_android.SwitchesAnswer
 import plugin.switches_android.readSwitches
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -29,6 +32,13 @@ private fun fileOf(vararg items: ByteArray) = ByteArrayOutputStream().apply {
     write(0)
     for (item in items) write(item)
 }.toByteArray()
+
+/** Nobody listens to what the plugin tells. */
+private object Silent : Outlet {
+    override fun answer(call: Long, results: List<Any?>) = Unit
+    override fun happened(event: String, inputs: List<Any?>) = Unit
+    override fun trouble(why: String) = Unit
+}
 
 val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
     "switch_app: a signed release asks after a real update look" to {
@@ -148,6 +158,19 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
         val digest = MessageDigest.getInstance("SHA-256").digest(chance + key)
         val bucket = BigInteger(1, digest.copyOf(8).reversedArray()).mod(BigInteger.valueOf(100)).toInt()
         for (share in 0..100) same(bucket < share, app.fits(key, share))
+    },
+    "switches: an app says how long it waits before it asks again" to {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val info = AppInfo("in.example", server = "https://in.example", hasScreen = true)
+        for ((every, status, looks) in listOf(Triple(0L, 200, 3), Triple(3_600_000L, 200, 1), Triple(3_600_000L, 404, 3))) {
+            asked.set(0)
+            Web.answer = { asked.incrementAndGet(); Reply(status, fileOf()) }
+            val answer = SwitchesAnswer(App(activity.applicationContext).also { it.outlet = Silent })
+            answer.begin(every)
+            answer.onShown(info)
+            repeat(3) { answer.onSync(info) }
+            same(looks, asked.get(), "every $every ms, status $status")
+        }
     },
     "switches: all kinds, limits, random and cut bytes" to {
         fun read(bytes: ByteArray) = readSwitches(bytes) { _, _, _ -> true }

@@ -3509,3 +3509,19 @@ fn a_copy_that_cannot_grow_ends_the_run() {
     }
     assert!(last.is_some());
 }
+
+#[test]
+fn the_limit_can_change_between_events() {
+    let mut vm = Vm::empty(LIMITS);
+    assert_eq!(vm.used(), 0);
+    vm.heap.text_from("a lasting value").unwrap();
+    let before = vm.used();
+    assert!(before >= 15);
+    assert_eq!(vm.set_limit(1), before);
+    assert_eq!(vm.heap.text_from("one more"), Err(Bug::Memory));
+    vm.start_clean();
+    while vm.clean(1) {}
+    assert_eq!(vm.used(), 0);
+    assert_eq!(vm.set_limit(1024), 1024);
+    vm.heap.text_from("one more").unwrap();
+}

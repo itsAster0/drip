@@ -10,10 +10,6 @@ import java.net.CookieHandler
 import java.net.HttpURLConnection
 import java.net.URL
 
-// Until plugin settings can supply these, use every look and the release server.
-private const val EVERY_MS = 0L
-private val server: String? = null
-
 class SwitchesAnswer(private val app: App) : Switches, AppObserver {
     private val events = SwitchesEvents(app)
     private var active = false
@@ -21,13 +17,15 @@ class SwitchesAnswer(private val app: App) : Switches, AppObserver {
     private var due: AppInfo? = null
     private var busy = false
     private var next = 0L
+    private var pause = 0L
     private var source: String? = null
 
     init { app.observe(this) }
 
     // An older release in this build may not use the plugin. It must send nothing.
-    override fun begin() {
+    override fun begin(every: Long) {
         synchronized(this) {
+            pause = every
             if (active) return
             active = true
             if (!shown || due == null) return
@@ -42,7 +40,7 @@ class SwitchesAnswer(private val app: App) : Switches, AppObserver {
 
     override fun onSync(info: AppInfo) {
         synchronized(this) {
-            source = server ?: info.server
+            source = info.server
             due = info.takeIf { it.hasScreen }
         }
         fetch()
@@ -56,15 +54,15 @@ class SwitchesAnswer(private val app: App) : Switches, AppObserver {
             info = due ?: return
             due = null
             address = source ?: return
-            val now = SystemClock.elapsedRealtime()
-            if (now < next) return
-            next = now + EVERY_MS
+            if (SystemClock.elapsedRealtime() < next) return
             busy = true
         }
         try {
             val bytes = get(address.trimEnd('/') + "/" + info.id + "/switches") ?: return
             val answer = readSwitches(bytes, app::fits) ?: return
             synchronized(this) {
+                // After a failed look, the next one doesn't have to wait.
+                next = SystemClock.elapsedRealtime() + pause
                 if (address == source) events.changed(answer)
             }
         } finally {

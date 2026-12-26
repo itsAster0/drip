@@ -51,6 +51,8 @@ pub(crate) enum Means {
     /// A group of a theme and a name in it.
     Theme(&'static str, String),
     Generic(Id, usize),
+    /// A setting declared in a plugin's `pub settings { .. }`.
+    Setting(usize),
     /// Something that the language knows and that is declared nowhere, with what it is.
     Word(&'static str),
 }
@@ -267,6 +269,110 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
+        for file in 0..self.given() {
+            for item in &self.trees[file].file.items {
+                let tree::ItemKind::Settings(owner, fields) = &item.kind else {
+                    continue;
+                };
+                match owner {
+                    None => {
+                        for field in fields {
+                            if let Some(idx) = self
+                                .plugin_settings
+                                .iter()
+                                .position(|s| s.file == file && s.name == field.name.text)
+                            {
+                                marks.push(Mark {
+                                    file,
+                                    span: field.name.span,
+                                    means: Means::Setting(idx),
+                                });
+                            }
+                            if let Some(ty) = &field.ty {
+                                if ty.text == "size" {
+                                    marks.push(Mark {
+                                        file,
+                                        span: ty.span,
+                                        means: Means::Word("a size in KB or MB"),
+                                    });
+                                } else if let Some(plain) = PLAIN.iter().find(|it| it.0 == ty.text)
+                                {
+                                    marks.push(Mark {
+                                        file,
+                                        span: ty.span,
+                                        means: Means::Word(plain.1),
+                                    });
+                                } else if let Some(&id) = self.own[file].get(&*ty.text) {
+                                    marks.push(Mark {
+                                        file,
+                                        span: ty.span,
+                                        means: Means::Decl(id),
+                                    });
+                                }
+                            }
+                            match field.ceiling_names.as_slice() {
+                                [single] => {
+                                    if let Some(idx) = self
+                                        .plugin_settings
+                                        .iter()
+                                        .position(|s| s.file == file && s.name == single.text)
+                                    {
+                                        marks.push(Mark {
+                                            file,
+                                            span: single.span,
+                                            means: Means::Setting(idx),
+                                        });
+                                    }
+                                }
+                                [first, second] if first.text == "app" => {
+                                    marks.push(Mark {
+                                        file,
+                                        span: first.span,
+                                        means: Means::Word("the app's limits"),
+                                    });
+                                    let what = if second.text == "saved" {
+                                        "the app's saved space limit"
+                                    } else {
+                                        "the app's memory limit"
+                                    };
+                                    marks.push(Mark {
+                                        file,
+                                        span: second.span,
+                                        means: Means::Word(what),
+                                    });
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Some(owner) => {
+                        let Some(pfile) = self.files.iter().position(|f| {
+                            matches!(f.from, super::From::Plugin) && f.name == owner.text
+                        }) else {
+                            continue;
+                        };
+                        marks.push(Mark {
+                            file,
+                            span: owner.span,
+                            means: Means::File(pfile),
+                        });
+                        for field in fields {
+                            if let Some(idx) = self
+                                .plugin_settings
+                                .iter()
+                                .position(|s| s.file == pfile && s.name == field.name.text)
+                            {
+                                marks.push(Mark {
+                                    file,
+                                    span: field.name.span,
+                                    means: Means::Setting(idx),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The functions in the block of an `answer Track { }`, and which part of the effect each one is.
@@ -340,6 +446,10 @@ impl<'a> Checker<'a> {
                 place(true).or_else(|| place(false))
             }
             Means::Generic(id, at) => here(*id, generics_of(self.nodes[*id]).get(*at)?.name.span),
+            Means::Setting(idx) => {
+                let s = self.plugin_settings.get(*idx)?;
+                (s.span != Span::default()).then_some((s.file, s.span))
+            }
             Means::Word(_) => None,
         }
     }

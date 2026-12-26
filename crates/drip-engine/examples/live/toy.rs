@@ -101,8 +101,16 @@ pub fn number(n: i64) -> u64 {
     n.cast_unsigned()
 }
 
+// Unlike typed apps, a random app can undo a number back to a record under a later +=.
+// The model's Val.plus leaves a record alone. Keep its index above the low word so the
+// small signed additions of these apps cannot change it when the engine replays them.
+fn record(row: u64) -> u64 {
+    assert!(row < 1 << 30);
+    ROW | (row << 32) | (1 << 31)
+}
+
 fn as_row(value: u64) -> Option<u32> {
-    (value >> 32 == ROW >> 32).then_some(value as u32)
+    (value >> 62 == ROW >> 62).then_some(((value ^ ROW) >> 32) as u32)
 }
 
 fn as_number(value: u64) -> Option<i64> {
@@ -281,7 +289,7 @@ impl Toy {
         let slot = |value: &Value| match value {
             Value::Nil => 0,
             Value::Int(n) => number(*n),
-            Value::Kept(at) => (first + u64::from(*at)) | ROW,
+            Value::Kept(at) => record(first + u64::from(*at)),
             _ => panic!("no such value here"),
         };
         for fields in &kept.rows {
@@ -390,7 +398,7 @@ impl Toy {
                     self.set(cell, more.on(old));
                 }
                 Ins::Make(r) => {
-                    frame.regs[r] = self.rows.len() as u64 | ROW;
+                    frame.regs[r] = record(self.rows.len() as u64);
                     self.rows.push(Some(BTreeMap::new()));
                 }
                 Ins::Get(r, a, column) => match as_row(frame.regs[a]) {

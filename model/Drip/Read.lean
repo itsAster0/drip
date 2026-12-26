@@ -115,7 +115,7 @@ def module : Read Module := do
   -- `DRIP`
   if (← u32) ≠ 0x50495244 then failure
   -- The version
-  if (← u32) ≠ 10 then failure
+  if (← u32) ≠ 11 then failure
   let m : Module := {
     types := ← list ty
     records := ← list (return { name := ← text, fields := ← list u16 })
@@ -138,6 +138,24 @@ def module : Read Module := do
     nums := ← list (return Float.ofBits (← u64))
     texts := ← list text
     funcs := ← list func }
+  -- Limits are checked here. The comparison supplies its own fixed run budget.
+  if ← flag then
+    let mb := 1048576
+    let bounded (lo hi : Nat) : Read Nat := do
+      let x := (← u32).toNat
+      if x < lo || x > hi then failure
+      return x
+    let memory ← bounded (32 * mb) (512 * mb)
+    let _ ← bounded 1 99
+    let _ ← bounded 0 1
+    let saved ← bounded mb (min memory (256 * mb))
+    let _ ← bounded 1024 (min saved (16 * mb))
+    let _ ← bounded 1024 (saved - 1024)
+    let _ ← bounded 0 4
+    let _ ← bounded mb (min memory (256 * mb))
+    let _ ← bounded 1 1024
+    let _ ← bounded 10000000 500000000
+    let _ ← bounded 0 1024
   if (← get) ≠ (← read).size then failure
   return m
 
