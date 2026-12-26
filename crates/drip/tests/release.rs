@@ -937,6 +937,34 @@ fn a_view_with_another_name_stops_the_release_too() {
     project.release();
 }
 
+#[test]
+fn only_the_first_app_build_can_use_just_public_keys() {
+    let project = Project::new("public");
+    let keys = drip_release::Keys::new(&project.0);
+    let first = keys.first_public().unwrap();
+    let second = keys.second_public().unwrap();
+    let private = project.0.join(".keys/release.pem");
+    let away = project.0.join("away");
+    std::fs::rename(&private, &away).unwrap();
+    std::fs::remove_file(project.0.join(".keys/second.pem")).unwrap();
+    let public = project.0.join(".keys/release.der");
+    std::fs::write(&public, b"not a key").unwrap();
+    assert!(project.refused().contains("P-256"));
+    std::fs::write(&public, &second).unwrap();
+    assert!(project.refused().contains("different"));
+    std::fs::write(&public, &first).unwrap();
+    project.release();
+    let inside = project.read("release/app/release.list");
+    assert_eq!(inside, project.read("release/builds/1.list"));
+    assert_eq!(List::decode(&inside).unwrap().key.public, first);
+    assert_eq!(project.read("release/app/second.der"), second);
+
+    project.write("app.drip", &SCRIPT.replace("\"/\"", "\"/new\""));
+    assert!(project.refused().contains("no key to sign"));
+    std::fs::rename(away, private).unwrap();
+    assert!(project.release().contains("Over the air to build 1"));
+}
+
 /// `--try` says what a release would, also on a computer without the key.
 #[test]
 fn a_try_says_the_same_and_writes_nothing() {

@@ -260,7 +260,18 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     let keys = Keys::new(project);
     let no_key = no_key(file);
     let has_key = keys.has_first();
-    let key = kept.key_for(&keys, file, second.is_some(), tries)?;
+    // Only the first store build has no earlier phones to sign for. Sending its slip still needs the private key.
+    let key = if !has_key
+        && !asked.send
+        && second.is_none()
+        && kept.builds.is_empty()
+        && kept.sent.is_empty()
+        && let Some(public) = keys.build_public().map_err(one)?
+    {
+        Key { turn: 0, public }
+    } else {
+        kept.key_for(&keys, file, second.is_some(), tries)?
+    };
     let now = scripts.build(&manifest, key)?;
     let warnings = scripts.permissions(&now.list, &manifest)?;
 

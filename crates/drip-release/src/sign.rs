@@ -98,6 +98,21 @@ impl Keys {
         public(&self.first())
     }
 
+    /// An offline builder can put the first public key in the APK without having either private key.
+    pub fn build_public(&self) -> Result<Option<Vec<u8>>, String> {
+        let path = self.folder.join("release.der");
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
+        let first = is_p256(bytes)?;
+        if first == self.second_public()? {
+            return Err("The two public keys must be different".into());
+        }
+        Ok(Some(first))
+    }
+
     /// The same for the second key, which goes into the app next to its list.
     pub fn second_public(&self) -> Result<Vec<u8>, String> {
         let key = fs::read(self.second());
