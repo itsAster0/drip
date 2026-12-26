@@ -132,7 +132,22 @@ impl Folder {
 
 impl Store for Folder {
     fn read(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
-        match fs::read(self.at(path)?) {
+        let file = self.at(path)?;
+        let read = if path.ends_with("/switches") {
+            use std::io::Read;
+            File::open(file).and_then(|f| {
+                let mut bytes = Vec::new();
+                f.take(crate::switches::LIMIT as u64 + 1)
+                    .read_to_end(&mut bytes)?;
+                if bytes.len() > crate::switches::LIMIT {
+                    return Err(ErrorKind::InvalidData.into());
+                }
+                Ok(bytes)
+            })
+        } else {
+            fs::read(file)
+        };
+        match read {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error)
                 if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
@@ -182,7 +197,11 @@ impl Store for Folder {
 
     fn list(&self, folder: &str) -> io::Result<Vec<String>> {
         let entries = match fs::read_dir(self.at(folder)?) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(vec![]),
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                return Ok(vec![]);
+            }
             entries => entries?,
         };
         let mut names = vec![];

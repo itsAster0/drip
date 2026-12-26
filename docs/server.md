@@ -3,7 +3,7 @@
 It keeps every release of all your apps, sends one to a few phones first, and stops one that goes wrong. [Releases](release.md) also work with a plain folder on any web
 server, and that stays one way to do it.
 
-Built so far: the program `drip-server` with a folder or a bucket as its store, `drip release --send`, `drip rollback --send`, `drip sync`, `drip channel`, `drip counts`, and what a
+Built so far: the program `drip-server` with a folder or a bucket as its store, `drip release --send`, `drip rollback --send`, `drip sync`, `drip channel`, [`drip counts`](#counts) and [`drip switch`](#switches), and what a
 [phone](release.md#channels-and-shares) needs for channels and shares, and [the dashboard](#the-dashboard).
 
 ## Begin
@@ -56,6 +56,7 @@ back by itself. It shows the line `drip rollback .. --to 42.7` to run.
 | `apps/<app id>/papers/<SHA-256>` | Lists with and without a signature, and what a build is made of | Never |
 | `<app id>/<channel>/<short name>/<turn>.list` | What a phone asks for: a copy of a signed list | Follows from the log |
 | `<app id>/<channel>/<short name>/<turn>.next` | One byte with a share from 0 to 100, a `u16` rule length and its canonical rule text, then the signed list | The same |
+| `<app id>/switches` | The complete [switch file](switches.md#bytes), even when empty | Follows from the log |
 | `sessions/<SHA-256>` | A browser that is logged in to [the dashboard](#the-dashboard): whose login, its SHA-256 and the end | Never. It goes when it ended |
 | `counts/<app>/<day>/` | Private [daily totals and sketches](counts.md#on-the-server-part-b) | New parts every five minutes, joined hourly and removed after `counts_days` |
 | `damaged/..` | What a file held before it was mended | Never |
@@ -170,7 +171,7 @@ server {
   location ^~ /dashboard { proxy_pass http://127.0.0.1:8087; proxy_cache off; }
   location = / { proxy_pass http://127.0.0.1:8087; proxy_cache off; }
   location ~ ^/files/[0-9a-f]+$ { proxy_pass https://our-releases.s3.amazonaws.com$uri; }
-  location ~ ^/[^/]+\.[^/]+/[^/]+/[0-9a-f]+/[0-9]+\.(list|next)$ {
+  location ~ ^/[^/]+\.[^/]+/(switches|[^/]+/[0-9a-f]+/[0-9]+\.(list|next))$ {
     proxy_pass https://our-releases.s3.amazonaws.com$uri;
     proxy_ignore_headers Cache-Control;
     proxy_cache_valid 200 404 10s;
@@ -342,6 +343,31 @@ Reports can be forged. A report never changes a rollout. Keep `counts/` private 
 Only an app key or login can read `GET /api/<app>/counts`. The browser uses its usual session.
 The server keeps no address from a phone. Check whether the proxy logs addresses.
 
+## Switches
+
+After sending a release with [switches](guide/switches.md), use the app's **Switches** page or the command line.
+A login can change them across all channels. Every value and rule is public. No signing key is needed.
+
+| Command | Effect |
+|---|---|
+| `drip switch app.drip` | List declarations by release, defaults, timing, current overrides and waiting changes |
+| `drip switch app.drip new_list on --share 10 --for "android 12.."` | Enable the new list for about 10% of matching phones |
+| `drip switch app.drip new_list --share "50, 100 after 1d" --steps "mon-fri 9-17 UTC"` | Keep the rule and let the share grow during working hours |
+| `drip switch app.drip new_list off --at "2027-01-04 09:00 UTC"` | Schedule a replacement. Pick a future time within 90 days |
+| `drip switch app.drip new_list --cancel` | Remove only the waiting change |
+| `drip switch app.drip new_list --stop` | Clear the value, its plan and any waiting change, even for an old name |
+
+Use `on` or `off`, an integer, a finite number, text or an enum case such as `Nearest`. Only the newest release can supply a name and type for a new value.
+A different value starts at 100% without a rule unless you specify an audience. Editing the same value keeps omitted settings.
+An immediate edit replaces any waiting change. A scheduled edit leaves the current plan running until it begins.
+The [rules and clock](#which-phones-and-when) work as for channels. The preview shows which older releases would use their defaults.
+Add `--yes` to confirm from a script and `--json` for structured output.
+
+The log includes the distinct sets of switch declarations in the checked lists of each release, so a restart needs no extra reads to replay changes.
+Before logging a change the server reserves the larger of the active and waiting entries for each name. That keeps every [public file](switches.md#bytes)
+within 128 entries and 64 KiB, even when several timers fire after an outage. A good empty file clears old overrides.
+The name `switches` is reserved because a folder cannot hold both a channel directory and the public file at the same path.
+
 ## The dashboard
 
 `drip-server` has pages for a browser at `/dashboard` of its own address, such as `https://releases.example.com/dashboard`, and `/` leads there. They say what `drip channel` says, from the same
@@ -352,6 +378,7 @@ functions. `dashboard off` in [`settings`](#settings) takes them away, and then 
 | `/dashboard` | All apps, what each of their channels has, and the last change. Without an app it says how to send the first release |
 | `/dashboard/in.example` | The channels with their shares, and when the next step of a plan comes. The newest 10 releases and changes |
 | `/dashboard/in.example/counts` | Daily and monthly phones, starts, crashes, bugs and memory by release. The same as `drip counts app.drip` |
+| `/dashboard/in.example/switches` | Defaults, values, plans and which releases declare each name. Review and confirm edits, advance a step, cancel or stop |
 | `/dashboard/in.example/releases` | 50 releases, and a link to older ones: who made each and when, its weight, its notes, how much it brought, which channels have it, and what it went back to |
 | `/dashboard/in.example/changes` | 50 changes in words, and a link to older ones: "Ann stopped release 9, version 42.7 in `main`, 3 hours ago" |
 
@@ -398,7 +425,7 @@ request. Where the file is made at each start, it's when the last program with t
 
 ## Who can do what
 
-| | Read modules and what phones ask for | See releases and who made them | Send parts | Send a release | Channels, shares, stopping, adding an app | Change a key | Logins and settings |
+| | Read modules and what phones ask for | See releases and who made them | Send parts | Send a release | Switches, channels, shares, stopping, adding an app | Change a key | Logins and settings |
 |---|---|---|---|---|---|---|---|
 | Everybody | Yes | No | No | No | No | No | No |
 | The first key of an app | Yes | Its app | Its app | Its app, to the channel that is set | No | No | No |
@@ -481,16 +508,10 @@ the phone undoes a release that shows nothing. A server with other settings can 
 `drip-server check <folder>` reads everything and changes nothing.
 
 **A backup** is a copy of the folder of the store, or of the bucket, made while the program is stopped. Phones notice nothing of a minute. One made while it runs can lack parts of the newest
-release, and `drip sync` brings those back from the computer that made it. After going back to an old copy, `drip release .. --send` sends the releases that it lacks. Channels
-and shares changed since then have to be set again.
+release, and `drip sync` brings those back from the computer that made it. After going back to an old copy, `drip release .. --send` sends the releases that it lacks. Channels,
+shares and switches changed since then have to be set again.
 
 ## Later
-
-**Plugins** that an app chooses, through the public interface. An app without them sends nothing and has no byte of them:
-
-| Plugin | Does |
-|---|---|
-| Switches | Reads values that the developer changes without a release, such as "show the new list". They are data, so the app needs a value of its own for when there is none |
 
 **Stopping by itself** is a proposal. It would be off until somebody sets it. Then: when 2 of 100 starts of a release end with a bug, and twice as many as before it, from 200
 starts on. These numbers are a guess until there are real ones.

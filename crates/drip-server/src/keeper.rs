@@ -340,8 +340,14 @@ impl Keeper {
         for _ in 0..TRIES {
             let book = self.book(app)?;
             let shown = book.state.shown();
-            // One that can't be given out doesn't keep the others back.
-            let mut trouble = None;
+            let path = format!("{app}/switches");
+            let bytes = book.state.switches.file();
+            // The log is authoritative even if a damaged file exceeds the read limit.
+            // A problem publishing switches must never block a release or repair.
+            let mut trouble = match self.store.read(&path) {
+                Ok(Some(old)) if old == bytes => None,
+                _ => self.store.replace(&path, &bytes).err().map(Trouble::Disk),
+            };
             let papers: BTreeSet<Part> = shown.values().map(|it| Part::Paper(it.signed)).collect();
             let papers: Vec<Part> = papers.into_iter().collect();
             let signed = self.parts(app, &papers)?;
@@ -529,6 +535,7 @@ impl Keeper {
             })?;
             Ok(took.map(|it| {
                 let landed = Landed {
+                    switches: crate::switches::defaults(it.exports),
                     signed: signed.into(),
                     key: it.key,
                     air: it.air,
@@ -547,7 +554,14 @@ impl Keeper {
     pub fn ask(&self, app: &str, seen: u64, change: &Change, by: &str) -> Result<Done> {
         if matches!(
             change,
-            Change::App { .. } | Change::Release(_) | Change::Step(_) | Change::Begin(_)
+            Change::App { .. }
+                | Change::Release(_)
+                | Change::Step(_)
+                | Change::Begin(_)
+                | Change::Switch(
+                    _,
+                    crate::switches::Action::Begin | crate::switches::Action::Step
+                )
         ) {
             return Err(Trouble::Refused("Nobody can ask for that".into()));
         }
@@ -591,6 +605,17 @@ impl Keeper {
                 self.store.replace(&state_path(app), &book.bytes())?;
             }
             self.state_is_right(&book);
+        }
+        for name in book.state.switches.values.keys() {
+            let due = |book: &Book| book.state.switches.due(name, (self.now)());
+            if due(&book).is_some() {
+                let (book, did) = self.change(app, |book| {
+                    Ok(due(book).map(|action| (PLAN.into(), Change::Switch(name.clone(), action))))
+                })?;
+                if did {
+                    self.done(book);
+                }
+            }
         }
         for name in book.state.channels.keys() {
             let begin_due = |state: &State| {

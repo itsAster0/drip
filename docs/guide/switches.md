@@ -42,5 +42,19 @@ test "a look between two starts" {
 - In a test, send the whole answer as above. Other cases are `.Whole(12)`, `.Number(1.5)` and `.Choice("main.Order", "Recent")`.
   To try another service, write an answer for `Switches`. The first `begin()` says that the running release uses it.
 
+## On the release server
+
+Send a release that declares the switches. Open the app's **Switches** page or use the same login with these commands.
+
+- `drip switch app.drip` lists the defaults by release, the current value, who gets it and what is waiting. Add `--json` for a program.
+- `drip switch app.drip paused on --share 10 --for "android 12.."` pauses orders for about one in ten matching phones.
+- `drip switch app.drip paused --share "50, 100 after 6h"` keeps that rule. Add `--steps "mon-fri 9-17 UTC"` to limit automatic steps.
+- `drip switch app.drip heading "Harbour" --at "2027-01-04 09:00 UTC"` waits until that time. Choose a future time within 90 days.
+- `drip switch app.drip heading --cancel` takes back the waiting change. The current value stays.
+- `drip switch app.drip paused --stop` clears the value, its plan and any waiting change. Each release uses its own default again after a good look.
+
+Read the preview before saying yes. A phone outside the share or rule uses its default.
+The same switch applies across channels. An old release with a different type or an unknown enum case keeps its default.
+
 **Anyone can read or change these values on their own phone.** Keep secrets out of them.
 Check permissions and charges on the service itself.

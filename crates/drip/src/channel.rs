@@ -226,7 +226,7 @@ fn channel(asked: &Asked) -> Result<String> {
 }
 
 /// The server of a project, with what it knows. The app is that of the releases here.
-fn online(project: &Path, kept: &Kept) -> Result<Option<(Server, Book)>> {
+pub(crate) fn online(project: &Path, kept: &Kept) -> Result<Option<(Server, Book)>> {
     let builds = kept.builds.iter().map(|it| &it.app.list);
     let mut all = builds.chain(&kept.sent);
     let app = all.next().map(|it| it.app.clone());

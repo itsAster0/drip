@@ -28,6 +28,21 @@ pub struct Rollout {
     pub at: Option<u64>,
 }
 
+pub(crate) fn check_start(at: u64, now: u64) -> Result<(), String> {
+    if at <= now {
+        return Err("That time has passed already. Leave out `--at` to begin now".into());
+    }
+    if at > now.saturating_add(MAX_WAIT) {
+        return Err("`--at` can be at most 90 days ahead".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn due(since: u64, then: &[Step], hours: Option<Hours>) -> Option<u64> {
+    let base = since.saturating_add(then.first()?.wait);
+    Some(hours.map_or(base, |h| h.next_at_or_after(base)))
+}
+
 impl Rollout {
     pub fn encode(&self) -> String {
         let mut out = self.shares.to_string();
@@ -208,6 +223,7 @@ pub fn is_app(name: &str) -> bool {
 /// What somebody changes.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Change {
+    Switch(String, crate::switches::Action),
     /// The app is new here.
     App {
         app: String,
@@ -256,6 +272,7 @@ pub enum Change {
 /// A release that was taken.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Landed {
+    pub switches: Vec<Vec<u8>>,
     /// The slip with its signature, as it came.
     pub signed: Vec<u8>,
     pub key: Key,
@@ -270,6 +287,7 @@ impl Change {
     /// Without what only the program writes. This is how a change comes from outside, too.
     pub fn encode(&self) -> String {
         match self {
+            Change::Switch(name, action) => format!("switch {name} {}\n", action.encode()),
             Change::App { app, key, second } => {
                 format!(
                     "app {app}\nkey {}\nsecond {}\n",
@@ -286,6 +304,9 @@ impl Change {
                 );
                 if let Some(rollout) = &it.rollout {
                     let _ = writeln!(out, "rollout {}", rollout.encode());
+                }
+                for defaults in &it.switches {
+                    let _ = writeln!(out, "switches {}", hex(defaults));
                 }
                 for air in &it.air {
                     let _ = writeln!(
@@ -360,6 +381,7 @@ impl Change {
         };
         let mut more = more.lines().peekable();
         let change = match what {
+            "switch" => crate::switches::decode(rest)?,
             "app" => Change::App {
                 app: rest.into(),
                 key: read_key(more.next()?.strip_prefix("key ")?)?,
@@ -372,6 +394,13 @@ impl Change {
                     Some(line) => Some(Rollout::decode(line.strip_prefix("rollout ")?)?),
                     None => None,
                 };
+                let mut switches = vec![];
+                while let Some(line) = more.next_if(|it| it.starts_with("switches ")) {
+                    if line.len() > 131081 {
+                        return None;
+                    }
+                    switches.push(unhex(line.strip_prefix("switches ")?)?);
+                }
                 let air = more.map(|line| {
                     let words: Vec<&str> = line.strip_prefix("air ")?.split(' ').collect();
                     let [short_name, from, to, signed] = words[..] else {
@@ -386,6 +415,7 @@ impl Change {
                 });
                 Change::Release(Box::new(Landed {
                     signed: unhex(rest)?,
+                    switches,
                     key,
                     air: air.collect::<Option<_>>()?,
                     room,
@@ -570,12 +600,7 @@ impl Channel {
         hours: Option<Hours>,
         now: u64,
     ) -> Result<(), String> {
-        if at <= now {
-            return Err("That time has passed already. Leave out `--at` to begin now".into());
-        }
-        if at > now.saturating_add(MAX_WAIT) {
-            return Err("`--at` can be at most 90 days ahead".into());
-        }
+        check_start(at, now)?;
         self.waiting = Some(Waiting {
             release,
             at,
@@ -589,11 +614,7 @@ impl Channel {
     /// When the next step of its plan is due (shifted into `hours` when set).
     pub fn due(&self) -> Option<u64> {
         let going = self.going.as_ref()?;
-        let base = going.since.saturating_add(going.then.first()?.wait);
-        Some(match going.hours {
-            Some(hours) => hours.next_at_or_after(base),
-            None => base,
-        })
+        due(going.since, &going.then, going.hours)
     }
 
     /// Whether a plan step may run at `now`: both its wait has passed and `now` is inside `hours`.
@@ -625,6 +646,7 @@ impl Channel {
 /// All that follows from the changes of an app.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct State {
+    pub switches: crate::switches::Switches,
     pub app: String,
     pub key: Key,
     pub second: Vec<u8>,
@@ -657,6 +679,7 @@ impl State {
             key: key.clone(),
             second: second.into(),
             slips: BTreeMap::new(),
+            switches: Default::default(),
             air: BTreeMap::new(),
             channels: BTreeMap::from([(MAIN.into(), Channel::default())]),
             new_to: MAIN.into(),
@@ -693,7 +716,13 @@ impl State {
         match change {
             Change::App { .. } => return Err(format!("{} is here already", self.app)),
             Change::Release(it) => self.land(it, now)?,
+            Change::Switch(name, action) => self.switches.apply(name, action, now)?,
             Change::Channel(name) => {
+                if name == "switches" {
+                    return Err(
+                        "The name `switches` is reserved for the public switches file".into(),
+                    );
+                }
                 if !is_channel(name) {
                     return Err(format!(
                         "`{name}` can't be a channel. A name has 1 to 30 of a-z, 0-9 and `-`"
@@ -880,6 +909,8 @@ impl State {
                 None => channel.give(number, &rollout.shares, &rollout.rule, rollout.hours, now),
             }
         }
+        self.switches
+            .record(number, &it.switches, slip.lists.len())?;
         self.slips.insert(number, (sha256(&it.signed), slip));
         self.air.insert(number, it.air.clone());
         self.key = it.key.clone();

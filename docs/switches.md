@@ -107,21 +107,21 @@ Offline, the last decision stands until another good look. To escape a gone serv
 Rotation, resume and jobs in this engine keep the copy. Workers take its value as an input, since they can't read state.
 Live reads agree within an event until it waits. Another event can then change the answer. Test with `happen` and `earlier`.
 
-## On the server, later
+## On the server
 
-`drip switch app.drip new_list on --share 10 --for "android 12.."` and the dashboard use the same login and confirmation.
-Index the exports of each release by name. Show defaults, cases, timing and which releases declare each name.
-Offer only names and values from the newest release, flag conflicts between its builds, and mark older-only names unused
-by that release. Allow clearing those too. Show which older releases will fall back. Never infer how many still run.
-One override per name, initially for all at once. Reuse [plans, rules, hours and start times](server.md#which-phones-and-when).
-Changing only the share keeps the rule. A new value replaces the old one when it begins. Outside the audience the code counts.
+`drip switch app.drip new_list on --share 10 --for "android 12.."` and the [dashboard](server.md#switches) use the same login and preview.
+`drip switch app.drip` lists defaults, cases, timing and which releases declare each name. Add `--json` for scripts.
+The server indexes the checked lists by name. It accepts values from the newest release only and refuses conflicting declarations.
+It marks older names, allows clearing them and shows which releases fall back. It cannot tell how many still run.
+Each name has one override, initially for all at once, with the same [plans, rules, hours and moments](server.md#which-phones-and-when) as releases.
+Changing only the share keeps the rule and hours. A new value replaces the old one when it begins. Outside the audience the code counts.
 `--cancel` removes a waiting change. `--stop` removes the override, plan and waiting change at any hour.
-Publish the complete file even when empty. Check it fits before committing any change, including planned combinations.
+The server reserves space for the larger of each name's current and waiting entries. It publishes the complete file even when empty.
 
-Use the existing login POST to `/api/<app>/changes` with `seen <decimal log count>\n` then one change.
+The command sends a login POST to `/api/<app>/changes` with `seen <decimal log count>\n` then one change.
 Encode it as `switch <name> <action> <value> <plan>` with single spaces and no final newline. Actions are `set`, `stop`, `cancel`.
 For `set` use lowercase hex of V and of UTF-8 `Rollout::encode()` (shares, rule, hours, moment). Otherwise use two `-` fields.
-Use the same log, conflict reply (409, “Somebody was faster”), recovery and bucket writes. Escape all dashboard text.
+The server alone logs `begin` and `step` with two `-` fields. Changes use the same log, 409 conflict reply and recovery as channels.
 
 **Unsigned data.** Any login can change any app's switches. Whoever controls the server can also bypass the log, lie to
 one client, replay old values or withhold changes indefinitely. A proxy sees addresses and timing. App behaviour can reveal a match.

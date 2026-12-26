@@ -1236,3 +1236,99 @@ fn counts_need_a_cookie_and_show_places_bands_and_a_table() {
     }
     page.lacks("<script");
 }
+
+#[test]
+fn switches_confirm_escape_and_clear_old_names() {
+    use drip_code::exports::{Constant, Export};
+    let real = real("dash-switch", |_| {});
+    real.add();
+    let first = real.dev.changed(
+        &real.state(),
+        1,
+        1,
+        |list| {
+            list.exports.push(Export {
+                plugin: "switches".into(),
+                name: "heading".into(),
+                maker: "live".into(),
+                value: Constant::Text("<script>default</script>".into()),
+            })
+        },
+        |_| {},
+    );
+    assert_eq!(real.send(&first).0, 200);
+    let owner = Person {
+        real: &real,
+        cookie: real.inside(),
+    };
+    let page = || real.look("/in.example/switches", &owner.cookie);
+    owner.page().has("/dashboard/in.example/switches");
+    let start = page();
+    start.has("&lt;script&gt;default");
+    start.lacks("<script>");
+    let fields = [
+        ("what", "switch-set"),
+        ("switch", "heading"),
+        ("value", "  <script>hello</script>  "),
+        ("share", "10, 50 after 1h"),
+        ("rule", "android 12.."),
+        ("steps", "mon-fri 9-17 UTC"),
+    ];
+    let ask = owner.asks(&start, &fields);
+    ask.has("After this");
+    ask.has("about 10 of 100");
+    ask.has("Yes, do it");
+    ask.lacks("<script>");
+    ask.has("  &lt;script&gt;hello&lt;/script&gt;  ");
+    let mut quoted = fields;
+    quoted[2] = ("value", "keep `this` verbatim");
+    owner.asks(&start, &quoted).has("keep `this` verbatim");
+    quoted[2] = ("value", "bad");
+    quoted[1] = ("switch", "<script>bad</script>");
+    let bad = owner.asks(&start, &quoted);
+    assert_eq!(bad.status, 422);
+    bad.lacks("<script>");
+    assert_eq!(owner.post("/ask", &fields).status, 403);
+    assert!(real.state().switches.values.is_empty());
+    assert_eq!(owner.yes(&ask).status, 200);
+    let active = page();
+    active.has("Go on to 50% now");
+    active.has("mon-fri");
+    owner.does(
+        &[("what", "switch-next"), ("switch", "heading")],
+        &["about 50 of 100"],
+    );
+    assert_eq!(owner.asks(&active, &fields).status, 409);
+    owner.does(
+        &[("what", "switch-all"), ("switch", "heading")],
+        &["all 100 phones"],
+    );
+    let state = real.state();
+    let plan = &state.switches.live("heading").unwrap().plan;
+    assert!(plan.rule.is_empty() && plan.hours.is_none() && plan.shares == Shares::all());
+    let at = drip_release::when(clock() + 3600);
+    owner.does(
+        &[
+            ("what", "switch-set"),
+            ("switch", "heading"),
+            ("value", "New"),
+            ("share", "100"),
+            ("at", &at),
+        ],
+        &["waiting"],
+    );
+    owner.does(
+        &[("what", "switch-cancel"), ("switch", "heading")],
+        &["Only the waiting change"],
+    );
+    real.release(2);
+    let old = page();
+    old.has("The newest release has no switch");
+    old.lacks("switch-set");
+    assert_eq!(owner.asks(&old, &fields).status, 422);
+    owner.does(
+        &[("what", "switch-stop"), ("switch", "heading")],
+        &["own default"],
+    );
+    assert!(real.state().switches.values.is_empty());
+}

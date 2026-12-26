@@ -40,7 +40,7 @@ each begins with a design.
 | 4 | Short forms: `?.`, short names for inputs, taking a record apart | [They're there](spec.md#nothing-and-errors), and become what the longer form makes |
 | 5 | Looking into the network, screens and themes, in the developer's tools | [It's there](look.md) |
 | 6 | [Shaders](#shaders) | After 7, 10 and 12. The device check and the `else` that are written down there. An app without one pays nothing |
-| 7 | [A release manager](#a-release-manager) | [Its server](server.md) takes releases, [for some phones and at a set time](server.md#which-phones-and-when), and has [a dashboard](server.md#the-dashboard). [Counts and memory](guide/counts.md) are in the dashboard and `drip counts`. **Next:** the server for [switches](switches.md), `drip switch` and optional automatic stops |
+| 7 | [A release manager](#a-release-manager) | [Its server](server.md) takes releases, [for some phones and at a set time](server.md#which-phones-and-when), and has [a dashboard](server.md#the-dashboard). [Counts and memory](guide/counts.md) and [switches](switches.md) work on the phone, in the dashboard and with `drip counts` and `drip switch`. Automatic stops are a proposal |
 | 8 | `undo` for single changes: `+=` and `-=` note what they added, not only the old value | [It's there](live.md#what-a-note-holds). Two quick likes from 10, of which one fails, make 11 in any order of the answers |
 | 9 | Records that are values | [They're there](spec.md#records-that-are-values). A list doesn't hold them directly, because [reading would get slower](speed.md#lists-that-hold-values-directly) |
 | 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | [It's there](sim.md) |

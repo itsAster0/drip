@@ -514,6 +514,7 @@ fn history(last: u64) -> BTreeMap<String, Vec<u8>> {
         );
         let it = took.unwrap_or_else(|_| panic!("release {number}")).unwrap();
         let landed = Landed {
+            switches: vec![],
             signed,
             key: it.key,
             air: it.air,
@@ -722,4 +723,55 @@ fn counts_flush_from_two_servers_on_one_bucket() {
     let all = crate::counts::Counts::default();
     let report = all.report(&a, APP, NOW / 86400).unwrap();
     assert!(report.text().contains("2 starts"));
+}
+
+#[test]
+fn a_broken_switch_file_does_not_hold_back_releases() {
+    let (temp, fake) = (Temp::new("switch-offline"), Fake::new());
+    let settings = settings(&fake, &temp, "switches");
+    let make = || on(Box::new(store(&settings)));
+    let first = make();
+    let dev = quick_dev("Ann");
+    first
+        .add_app(APP, dev.key.clone(), dev.second.clone(), "owner")
+        .unwrap();
+    let one = dev.changed(
+        &state(&first),
+        1,
+        1,
+        |list| {
+            list.exports.push(drip_code::exports::Export {
+                plugin: "switches".into(),
+                maker: "of".into(),
+                name: "new_list".into(),
+                value: drip_code::exports::Constant::Bool(false),
+            });
+        },
+        |_| {},
+    );
+    dev.send(&first, &one).unwrap();
+    let file = "in.example/switches";
+    let bytes = || first.store.read(file).unwrap().unwrap();
+    assert_eq!(bytes(), b"DSW1\0\0");
+    *fake.plan.lock().unwrap() = Box::new(|_, req| {
+        if req.starts_with("PUT ") && req.ends_with("/switches") {
+            Act::Says(403, "AccessDenied")
+        } else {
+            Act::Good
+        }
+    });
+    let done = ask(&first, "switch new_list set 01010001 313030").unwrap();
+    if !is_real() {
+        assert!(done.late.is_some());
+    }
+    let two = dev.release(&state(&first), 2, 2);
+    dev.send(&first, &two).unwrap();
+    assert_eq!(shown(&first, "main", "list"), Some((2, None)));
+    *fake.plan.lock().unwrap() = Box::new(|_, _| Act::Good);
+    first.store.replace(file, &vec![0; 100_000]).unwrap();
+    let other = make();
+    other.begin().unwrap();
+    assert_eq!(bytes(), b"DSW1\x01\0\x08new_list\x64\0\0\x01\x01\0\x01");
+    ask(&other, "switch new_list stop - -").unwrap();
+    assert_eq!(bytes(), b"DSW1\0\0");
 }

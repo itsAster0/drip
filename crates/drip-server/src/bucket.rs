@@ -101,7 +101,12 @@ impl Bucket {
         }
         let busy = || io::Error::new(AWAY, "too many wait for the bucket");
         let _inside = self.gate.enter().ok_or_else(busy)?;
-        Ok(curl(&config, MOST))
+        let most = if matches!(method, Method::Get) && target.ends_with("/switches") {
+            crate::switches::LIMIT
+        } else {
+            MOST
+        };
+        Ok(curl(&config, most))
     }
 
     /// One call, and one more when that can do no harm. An answer that says that something is wrong is an error, but for the two that a

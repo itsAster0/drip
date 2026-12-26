@@ -227,6 +227,8 @@ pub struct Known<'a> {
 /// What came of a slip that is right.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Took {
+    /// Checked plugin declarations from each list, including store-only releases.
+    pub exports: Vec<Vec<drip_code::exports::Export>>,
     pub slip: Slip,
     /// The first key from now on.
     pub key: Key,
@@ -416,6 +418,7 @@ pub fn take(
         }
     }
     Ok(Some(Took {
+        exports: lists.into_iter().map(|(_, list)| list.exports).collect(),
         slip,
         key,
         air,
