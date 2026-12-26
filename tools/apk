@@ -48,7 +48,7 @@ if [ "$kind" != release ]; then
   wanted="demo kit pages courses signin attendance keeps views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
-  cp -r plugins/design.drip plugins/json.drip plugins/table* $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
+  cp -r plugins/design.drip plugins/json.drip plugins/switches* plugins/table* $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
   cp crates/drip/tests/native/main.drip out/apps/native.drip
   # Its own plugin for the web fetches its picture, and `stand_in` its page, as the other apps have it.
   cp samples/phone/main.drip out/apps/phone.drip
@@ -100,7 +100,7 @@ wait $library
 cat out/library.txt
 
 # The plugins that bring something into the manifest, and what: nothing of it may be in an app that doesn't use them. The APK of the tests uses all.
-brings="plugin.background_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM plugin.notices_android permission.POST_NOTIFICATIONS plugin.links_android plugin.downloads_android permission.RUN_USER_INITIATED_JOBS permission.WRITE_EXTERNAL_STORAGE"
+brings="plugin.switches_android plugin.background_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM plugin.notices_android permission.POST_NOTIFICATIONS plugin.links_android plugin.downloads_android permission.RUN_USER_INITIATED_JOBS permission.WRITE_EXTERNAL_STORAGE"
 traces() { # apk: which of these are in it. The classes are looked up before R8 gives them other names
   { "$tools/aapt2" dump xmltree --file AndroidManifest.xml "out/$1.apk"; unzip -l out/demo.jar | tr / .; } > out/traces
   for name in $brings; do if grep -q "$name" out/traces; then echo "$name"; fi; done
@@ -122,6 +122,13 @@ release_all() {
     [ $number = 1 ] || cp -r out/updates/release/server out/test-assets/server/$number
   done
   cp -r out/updates/release/app "out/$kind-assets/updates"
+  # A signed list with plugin defaults, for an update look on the emulator.
+  rm -rf out/switch_build && mkdir -p out/switch_build/plugins
+  cp android/demo/switch_app.drip out/switch_build/main.drip
+  cp -r plugins/switches* out/switch_build/plugins
+  "$drip" keys out/switch_build/main.drip > /dev/null
+  "$drip" release out/switch_build/main.drip $manifest > out/switch_build/said || { cat out/switch_build/said; exit 1; }
+  cp -r out/switch_build/release/app "out/$kind-assets/switch_app"
 }
 [ "$kind" = release ] || release_all
 

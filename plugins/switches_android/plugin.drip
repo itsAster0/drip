@@ -1,0 +1,4 @@
+android {
+  permission: "android.permission.INTERNET" for Switches
+  early: true
+}

@@ -303,13 +303,13 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         tell(Bytes().byte(9).bytes(module))
     }
 
-    /** Something that an `on` may wait for, such as `camera.Camera.code`. */
     override fun fits(key: ByteArray, share: Int, rule: ByteArray): Boolean {
         val language = updates?.language ?: plugins?.app?.context?.let(Languages::current).orEmpty()
         val facts = audience.lines(language).encodeToByteArray()
         return matches(direct(facts), direct(key), share, direct(rule))
     }
 
+    /** Something that an `on` may wait for, such as `camera.Camera.code`. */
     override fun happened(event: String, inputs: List<Any?>) {
         tell(Bytes().byte(5).text(event).values(inputs))
     }

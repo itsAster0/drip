@@ -7,6 +7,13 @@ same interface.** There is no other way in.
 - What an effect looks like, and who does its work: [spec.md](spec.md#effects)
 - What a plugin needs from the phone, such as permissions: [design.md](design.md#what-a-plugin-needs-from-the-phone)
 
+## Which phones
+
+An Android answer can call `app.fits(key, share, rule)` off the main thread. Give it stable key bytes, a percentage from 0 to 100
+and the UTF-8 bytes of a [release rule](release.md#channels-and-shares), empty for all. The same key draws the same phones,
+even after an update. Include the plugin name in the key. Zero fits nobody. A bad rule never fits.
+A partial share needs a chance that can be kept on this device. No phone facts go to a service.
+
 ## A plugin with a native half
 
 ```

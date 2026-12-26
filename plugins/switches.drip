@@ -8,11 +8,14 @@ pub enum Value {
 }
 
 pub effect Switches {
+  begin()
   on changed: [text: Value]
 }
 
 saved(in: .device) latest: [text: Value] = [:]
 state at_start = latest
+// A build can hold more plugins than the running module uses.
+on App.active { Switches.begin() }
 on Switches.changed { values => latest = values }
 
 /// Makes one getter per field. The values stay the same until the next start.

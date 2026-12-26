@@ -1,0 +1,12 @@
+use switches.of(Flags) as flags
+use switches.live(Alerts) as alerts
+
+type Flags { heading: text = "Stops" }
+type Alerts { paused: bool = false }
+
+screen Home() {
+  text(flags.heading())
+  text(if alerts.paused() { "Orders paused" } else { "Open" })
+}
+
+fn main() { open(Home()) }

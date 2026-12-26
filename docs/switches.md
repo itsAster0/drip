@@ -61,8 +61,8 @@ Field, maker, plugin and case names are Drip identifiers up to 64 bytes. A quali
 S plugin, S field, S maker and V default per entry, in strictly increasing (plugin, field) byte order.
 For kind 5 only, append the number of cases in one byte (1–64) and their S names in strictly increasing byte order.
 The default must be among them. At most 128 entries and 64 KiB for the section, within the 256 KiB list limit.
-The list signature covers it. Server and tools use Rust `List::decode` to check all fields. Kotlin passes bytes to Rust unchanged.
-`List::for_phone` checks framing and skips the contents. No defaults affect eligibility or the build's short name.
+The list signature covers it. The server, dashboard and release slips use `List::decode`. Kotlin forwards bytes unchanged to Rust.
+`List::for_phone` checks framing for bundled and downloaded lists and skips the contents. No defaults affect eligibility or the build's short name.
 
 **At a look** send `GET /<app>/switches` under the server base, with `Host`, `User-Agent: drip` and `Accept-Encoding: identity`.
 No query, body, cookies, credentials, validators or other app headers. HTTP framing, connection headers and TLS depend on the transport.
@@ -84,7 +84,7 @@ Within a framed entry, a bad share, rule, kind or value drops just that entry. T
 
 Use the same public hooks as `counts`. The Android answer registers with `early: true` and `App.observe(AppObserver)`.
 Use `AppInfo.id` and `AppInfo.server`. Fetch in `onSync` after an update look finishes, even one with no release.
-Wait for `onShown` before fetching. If the look finished first, remember one due fetch for that callback.
+Wait for `onShown` and `Switches.begin()` from `on App.active` in the running module. Remember one earlier look.
 Headless jobs read the same saved values and never fetch. No network or extra file read on the path to the first screen.
 Run off the UI and engine threads. Allow one request at a time and discard replies for an ended engine or replaced source.
 Nothing here changes the result of an update look, marks a release good or bad, or delays its repair.
