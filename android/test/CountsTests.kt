@@ -102,6 +102,28 @@ private fun parseLines(body: String): Map<String, List<String>> {
 }
 
 val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "counts-loopback: the release server accepts a memory failure without a phone id" to {
+        val dir = File(runner.targetContext.noBackupFilesDir, "counts-loopback").apply { deleteRecursively() }
+        CountsServerStub().use { stub ->
+            val url = runner.countsPort?.let { "http://127.0.0.1:$it" } ?: stub.baseUrl
+            val info = AppInfo(id = "in.example", release = 1, server = url)
+            val core = CountsCore(dir, runner.targetContext)
+            core.begin(Phones.Off, false)
+            core.onStart(info)
+            core.onShown(info)
+            core.onMemory(2, warned = true, lowered = true)
+            core.onBug("Memory 3:7" + " 12345:12345".repeat(31), "1")
+            core.onWell(info)
+            core.drain()
+            same(1, core.sendDue(info), "accepted")
+            if (runner.countsPort == null) {
+                val lines = parseLines(stub.received.single().body)
+                same(listOf("96 1"), lines["mem_peak"])
+                same(null, lines["id"])
+            }
+        }
+        dir.deleteRecursively()
+    },
     "counts: collects, waits 24h for healthy starts, sends real wire bytes and keeps msg on retry" to {
         val dir = File(runner.targetContext.noBackupFilesDir, "counts-unit-1").apply { deleteRecursively() }
         var now = 1_766_707_200_000L // 2025-12-26 00:00:00 UTC

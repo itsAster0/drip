@@ -2,6 +2,7 @@
 
 mod bucket;
 mod counts;
+mod counts_phone;
 mod dashboard;
 
 use super::*;

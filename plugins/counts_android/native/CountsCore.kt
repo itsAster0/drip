@@ -248,7 +248,8 @@ class CountsCore internal constructor(
         ensureLoadedLocked()
         lastInfo = info
         if (!info.hasScreen) return
-        if (initialized && isAllowedLocked()) finishLeftoverLocked()
+        if (initialized && !isAllowedLocked()) return
+        if (initialized) finishLeftoverLocked()
         val open = OpenStart(
             pid = pidOf(),
             app = info.id,
@@ -289,11 +290,16 @@ class CountsCore internal constructor(
     internal fun handleBug(bug: String) = lock.withLock {
         ensureLoadedLocked()
         if (!isAllowedLocked()) return
-        if (bug.length > MAX_BUG_LEN || !BUG_PLACE.matches(bug)) return
+        // A deep stack can exceed the wire limit. Keep whole frames starting at the fault.
+        val place = if (bug.length > MAX_BUG_LEN) bug.take(MAX_BUG_LEN + 1).substringBeforeLast(' ', "") else bug
+        if (!BUG_PLACE.matches(place)) return
         val open = current ?: return
         open.hadBug = true
-        if (bug.substringBefore(' ') == "Memory") open.over = true
-        if (open.bugs.size < MAX_BUGS) open.bugs += bug
+        if (place.substringBefore(' ') == "Memory") {
+            open.over = true
+            if (open.bugs.size == MAX_BUGS && place !in open.bugs) open.bugs.remove(open.bugs.last())
+        }
+        if (open.bugs.size < MAX_BUGS) open.bugs += place
         if (settledCold) persistOpenLocked(open)
     }
 
@@ -357,7 +363,10 @@ class CountsCore internal constructor(
         for (bug in open.bugs) {
             val prev = bucket.bugs[bug]
             if (prev != null) bucket.bugs[bug] = prev + 1
-            else if (bucket.bugs.size < MAX_BUGS) bucket.bugs[bug] = 1
+            else {
+                if (bucket.bugs.size == MAX_BUGS && bug.startsWith("Memory ")) bucket.bugs.remove(bucket.bugs.keys.last())
+                if (bucket.bugs.size < MAX_BUGS) bucket.bugs[bug] = 1
+            }
         }
         if (lastSent == 0L && !isBad) {
             // Healthy first install waits a full day before its first daily report.
@@ -476,7 +485,7 @@ class CountsCore internal constructor(
     }
 
     private fun formatBatch(bucket: Bucket, idVal: IdValue?): ByteArray {
-        val bugs = bucket.bugs.entries.toList()
+        val bugs = bucket.bugs.entries.sortedByDescending { it.key.startsWith("Memory ") }
         var take = bugs.size
         while (true) {
             val sb = StringBuilder(256)

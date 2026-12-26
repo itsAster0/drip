@@ -39,6 +39,8 @@ private fun settingsOf(name: String): Configuration.() -> Unit {
 /** Runs every test in an activity of its own and says how many failed. `-e only name` runs those with that in their name. */
 class Runner : Instrumentation() {
     private var only = ""
+    internal var countsPort: Int? = null
+        private set
 
     /** How often each test runs, to find what only goes wrong once in a while. */
     private var times = 1
@@ -49,6 +51,7 @@ class Runner : Instrumentation() {
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
         only = arguments.getString("only") ?: ""
+        countsPort = arguments.getString("countsPort")?.toIntOrNull()
         times = arguments.getString("times")?.toInt() ?: 1
         arguments.getString("part")?.let { part = it.split("/").map(String::toInt) }
         start()
