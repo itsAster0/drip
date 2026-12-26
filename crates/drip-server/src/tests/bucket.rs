@@ -514,6 +514,7 @@ fn history(last: u64) -> BTreeMap<String, Vec<u8>> {
         );
         let it = took.unwrap_or_else(|_| panic!("release {number}")).unwrap();
         let landed = Landed {
+            switches: vec![],
             signed,
             key: it.key,
             air: it.air,

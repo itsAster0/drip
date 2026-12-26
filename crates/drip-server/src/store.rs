@@ -182,7 +182,11 @@ impl Store for Folder {
 
     fn list(&self, folder: &str) -> io::Result<Vec<String>> {
         let entries = match fs::read_dir(self.at(folder)?) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(vec![]),
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                return Ok(vec![]);
+            }
             entries => entries?,
         };
         let mut names = vec![];

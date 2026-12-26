@@ -2,6 +2,7 @@
 
 mod bucket;
 mod dashboard;
+mod switches;
 
 use super::*;
 use crate::keeper::Keeper;
@@ -30,7 +31,7 @@ fn quick_sign(key: u8, bytes: &[u8]) -> Vec<u8> {
     join(&[key, 7, 7], bytes)
 }
 
-type Sign = Box<dyn Fn(&[u8]) -> Vec<u8>>;
+type Sign = Box<dyn Fn(&[u8]) -> Vec<u8> + Sync>;
 
 /// A developer's computer, without a compiler.
 struct Developer {

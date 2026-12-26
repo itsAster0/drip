@@ -9,6 +9,7 @@ mod keeper;
 mod settings;
 mod state;
 mod store;
+pub mod switches;
 #[cfg(test)]
 extern crate self as drip_server;
 #[cfg(test)]
@@ -308,6 +309,19 @@ impl Server {
         match (&path[..], head.method.as_str()) {
             // What phones ask for. Everybody may.
             (["files", name], _) if gets => self.file(head, name),
+            ([app, "switches"], _) if gets && is_app(app) => {
+                let path = format!("{app}/switches");
+                let bytes = self
+                    .keeper
+                    .store
+                    .read(&path)
+                    .map_err(Trouble::Disk)?
+                    .ok_or(404)?;
+                if !switches::valid_file(&bytes) {
+                    return Err(500.into());
+                }
+                Ok(Answer::new(200, bytes))
+            }
             ([app, channel, short_name, list], _) if gets && path[0] != "api" => {
                 self.list(app, channel, short_name, list)
             }
@@ -517,13 +531,24 @@ fn read_release_with(bytes: &[u8]) -> Option<(Rollout, &[u8])> {
 
 /// A change that somebody with a login asks for, with the number of the last change that they have seen.
 pub fn shown_ask(seen: u64, change: &Change) -> String {
-    format!("seen {seen}\n{}", change.encode())
+    let text = change.encode();
+    let body = if matches!(change, Change::Switch(..)) {
+        text.trim_end()
+    } else {
+        &text
+    };
+    format!("seen {seen}\n{body}")
 }
 
 fn read_ask(bytes: &[u8]) -> Option<(u64, Change)> {
     let (seen, change) = str::from_utf8(bytes).ok()?.split_once('\n')?;
     let seen = seen.strip_prefix("seen ")?.parse().ok()?;
-    Some((seen, Change::decode(change)?))
+    let change = if change.starts_with("switch ") {
+        Change::decode(&format!("{change}\n"))?
+    } else {
+        Change::decode(change)?
+    };
+    Some((seen, change))
 }
 
 /// The change that adds an app.

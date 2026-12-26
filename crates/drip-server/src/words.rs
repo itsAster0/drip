@@ -492,6 +492,7 @@ pub fn told(book: &Book) -> Vec<Told> {
                     w.map_or(0, |it| it.release)
                 };
                 let said = match change {
+                    Change::Switch(name, action) => action.describe(name),
                     Change::Stop(name) => format!("stopped {} in `{name}`", before(name)),
                     Change::Cancel(name) => {
                         format!("took back {} in `{name}`", named(state, waiting_rel(name)))
