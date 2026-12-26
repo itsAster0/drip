@@ -51,8 +51,9 @@ each begins with a design.
 | 15 | One place for the plugins that come with Drip | How an app names one without copying it, and how it takes a copy to change it. Three samples have the same `http_android` today |
 | 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
 | 17 | Values from the environment while building, with a type | What happens when one is missing: the build stops, or warns when the script says that it may be. It's no place for a secret, because whoever has the app can read it |
+| 18 | More limits as settings, built with 12: saved values, workers, how long a script may run, how many answers a source keeps | One form for all of them in `app.drip`, and a list of them with `drip settings`. **What belongs to a plugin is set at that plugin**, which declares its settings itself: the times and sizes of `http` and of pictures. What keeps users safe is never a setting |
 
-The owner added 12 to 17 on 26 December 2026. The order from here on: 7 with 12, 17, the first app on the server, 6 with 13, 15, 14, 16.
+The owner added 12 to 18 on 26 December 2026. The order from here on: 7 with 12 and 18, 17, the first app on the server, 6 with 13, 15, 14, 16.
 
 ### Compiled modules
 
