@@ -111,6 +111,44 @@ pub fn will(state: &State, then: &State, name: &str, change: &Change) -> String 
     out
 }
 
+/// To how many of 100 phones of the channel, before a change is done. `then` is the state after it.
+pub fn phones(state: &State, then: &State, name: &str, change: &Change) -> String {
+    let (was, is) = (state.channels.get(name), &then.channels[name]);
+    match change {
+        Change::New { shares, .. } => {
+            return format!(
+                "Nothing changes for what is there already. Of 100 phones of `{name}`, {} get each new release at first",
+                shares.now
+            );
+        }
+        Change::Channel(_) => return "No phone gets anything else because of this".into(),
+        _ => {}
+    }
+    let mut out = match &is.going {
+        Some(going) => format!(
+            "Of 100 phones of `{name}`, about {} get {}, and the others get {}",
+            going.share,
+            named(then, going.release),
+            named(then, is.at())
+        ),
+        None => format!(
+            "Of 100 phones of `{name}`, all 100 get {}",
+            named(then, is.at())
+        ),
+    };
+    // Whoever has the one on its way isn't among the others any more.
+    let had = was.and_then(|it| it.going.as_ref());
+    if let Some(had) = had
+        && (is.newest() < had.release || is.going.as_ref().is_some_and(|it| it.share < had.share))
+    {
+        out += &format!(
+            ". About {} of 100 may have release {} already, and keep it",
+            had.share, had.release
+        );
+    }
+    out
+}
+
 /// A change that was made.
 pub struct Told {
     pub number: u64,

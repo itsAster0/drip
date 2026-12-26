@@ -149,6 +149,16 @@ fn nobody_sees_anything_without_a_login() {
             got.lacks("There is");
         }
     }
+    // A link from another site comes without the cookie. Typing the address doesn't.
+    for (site, says) in [
+        ("cross-site", true),
+        ("none", false),
+        ("same-origin", false),
+    ] {
+        let got = real.look("/in.example", &format!("Sec-Fetch-Site: {site}\r\n"));
+        let link = "<a href=\"/dashboard/in.example\">go on</a>";
+        assert_eq!(got.body.contains(link), says, "{site}");
+    }
     // Every wrong login hears the same, and none gets a cookie.
     let secret = real.login.split_once(':').unwrap().1;
     let wrong = real.log_in("owner:0", OWN);
@@ -461,4 +471,338 @@ fn the_pages_say_what_drip_channel_says() {
     assert_eq!(got.status, 200);
     got.has("apps/in.broken/log/1 on the server is damaged");
     got.has("<code>beta</code> has release 3");
+}
+
+/// Somebody in front of the page of the app.
+struct Person<'a> {
+    real: &'a Real,
+    cookie: String,
+}
+
+impl Person<'_> {
+    fn page(&self) -> Got {
+        self.real.look("/in.example", &self.cookie)
+    }
+
+    fn post(&self, path: &str, fields: &[(&str, &str)]) -> Got {
+        let headers = format!("{OWN}{}", self.cookie);
+        let what = format!("POST /dashboard/in.example{path}");
+        self.real.web(&what, &headers, &form(fields))
+    }
+
+    /// Presses a button of this page. Only what the page has in its hidden fields goes along.
+    fn asks(&self, page: &Got, fields: &[(&str, &str)]) -> Got {
+        let (token, seen) = (page.field("token"), page.field("seen"));
+        let all = [&[("token", &*token), ("seen", &*seen)], fields].concat();
+        self.post("/ask", &all)
+    }
+
+    /// Says yes to what this page asks.
+    fn yes(&self, page: &Got) -> Got {
+        let all = ["token", "seen", "change"].map(|it| (it, page.field(it)));
+        let all: Vec<(&str, &str)> = all.iter().map(|it| (it.0, &*it.1)).collect();
+        self.post("/do", &all)
+    }
+
+    /// Both, with what the page in between has to say.
+    #[track_caller]
+    fn does(&self, fields: &[(&str, &str)], says: &[&str]) -> Got {
+        let before = self.real.book().count();
+        let ask = self.asks(&self.page(), fields);
+        assert_eq!(ask.status, 200, "{}", ask.body);
+        says.iter().for_each(|it| ask.has(it));
+        assert_eq!(self.real.book().count(), before, "asking changed something");
+        let done = self.yes(&ask);
+        assert_eq!(done.status, 200, "{}", done.body);
+        done.has("<h1>Done</h1>");
+        assert_eq!(self.real.book().count(), before + 1);
+        done
+    }
+}
+
+#[test]
+fn each_button_does_what_it_said() {
+    let real = real("dash-buttons", |_| {});
+    real.add();
+    (1..=3).for_each(|it| real.release(it));
+    let cookie = real.inside();
+    let owner = Person {
+        real: &real,
+        cookie,
+    };
+    let main = |state: &State| state.channels["main"].clone();
+    owner.does(
+        &[("what", "channel"), ("channel", " beta ")],
+        &[
+            "<code>beta</code> is a new channel",
+            "No phone gets anything else",
+        ],
+    );
+    let done = owner.does(
+        &[("what", "new"), ("channel", "beta"), ("share", "25")],
+        &[
+            "After this they go to 25% of the phones of <code>beta</code>",
+            "25 get each new release at first",
+        ],
+    );
+    done.has("<bdi>owner</bdi> let new releases go to 25% of the phones of <code>beta</code>");
+    real.release(4);
+    owner
+        .page()
+        .has("<option value=\"4\">release 4, version 1.3</option>");
+    owner.does(
+        &[("what", "give"), ("channel", "main"), ("release", "4"), ("share", "10, 40 after 6h, 100 after 1d")],
+        &["Of 100 phones of <code>main</code>, about 10 get release 4, version 1.3, and the others get release 3, version 1.2"],
+    );
+    let state = real.state();
+    assert_eq!(state.channels["beta"].going.as_ref().unwrap().share, 25);
+    assert_eq!(main(&state).going.unwrap().then.len(), 2);
+
+    // The next step comes now, and the one after it still waits.
+    owner.page().has("Go on to 40% now");
+    owner.does(
+        &[("what", "next"), ("channel", "main")],
+        &["about 40 get release 4"],
+    );
+    let going = main(&real.state()).going.unwrap();
+    assert_eq!((going.share, going.then.len()), (40, 1));
+    owner.does(
+        &[("what", "share"), ("channel", "main"), ("share", "20")],
+        &[
+            "about 20 get release 4",
+            "About 40 of 100 may have release 4 already, and keep it",
+        ],
+    );
+    let done = owner.does(
+        &[("what", "stop"), ("channel", "main")],
+        &[
+            "all 100 get release 3",
+            "About 20 of 100 may have release 4 already, and keep it",
+            "<code>drip rollback .. --send</code> repairs those",
+        ],
+    );
+    done.has("<bdi>owner</bdi> stopped release 4, version 1.3 in <code>main</code>");
+    assert_eq!(main(&real.state()).going, None);
+    // It goes on again.
+    owner.page().has("Go on with release 4");
+    owner.does(
+        &[
+            ("what", "give"),
+            ("channel", "main"),
+            ("release", "4"),
+            ("share", "50"),
+        ],
+        &[
+            "Release 4 was stopped here before",
+            "about 50 get release 4",
+        ],
+    );
+    owner.page().has("Give it to all phones");
+    owner.does(
+        &[("what", "share"), ("channel", "main"), ("share", "100")],
+        &["all 100 get release 4"],
+    );
+    assert_eq!(main(&real.state()).at(), 4);
+
+    // What can't be done says why, and changes nothing.
+    let (page, before) = (owner.page(), real.book().count());
+    for (fields, status, why) in [
+        (
+            &[
+                ("what", "give"),
+                ("channel", "main"),
+                ("release", "3"),
+                ("share", "100"),
+            ][..],
+            422,
+            "they take no older one",
+        ),
+        (
+            &[("what", "share"), ("channel", "main"), ("share", "20")],
+            422,
+            "nothing to share out",
+        ),
+        (
+            &[
+                ("what", "share"),
+                ("channel", "beta"),
+                ("share", "50, 20 after 1h"),
+            ],
+            422,
+            "higher than the one before",
+        ),
+        (
+            &[("what", "share"), ("channel", "beta"), ("share", "<b>")],
+            422,
+            "<code>&lt;b&gt;</code> isn&#39;t a share",
+        ),
+        (&[("what", "next"), ("channel", "beta")], 422, "has no plan"),
+        (
+            &[("what", "stop"), ("channel", "../x")],
+            422,
+            "There is no channel",
+        ),
+        (
+            &[("what", "channel"), ("channel", "<b>")],
+            422,
+            "can&#39;t be a channel",
+        ),
+        (
+            &[("what", "channel"), ("channel", "a\nstop main")],
+            422,
+            "can&#39;t be a channel",
+        ),
+        (
+            &[("what", "release"), ("channel", "main")],
+            400,
+            "isn&#39;t a request",
+        ),
+        (&[("what", "stop")], 400, "isn&#39;t a request"),
+    ] {
+        let got = owner.asks(&page, fields);
+        assert_eq!(got.status, status, "{}", got.body);
+        got.has(why);
+    }
+    // Nobody can ask for what only the program or a signature does.
+    let (token, seen) = (page.field("token"), page.field("seen"));
+    for (change, status) in [
+        ("step main", 422),
+        ("release 00", 400),
+        ("app in.other", 400),
+        ("", 400),
+        ("stop main\n", 400),
+    ] {
+        let got = owner.post(
+            "/do",
+            &[("token", &token), ("seen", &seen), ("change", change)],
+        );
+        assert_eq!(got.status, status, "{change}: {}", got.body);
+    }
+    // The token counts for both steps, and without a login nothing happens.
+    let ask = owner.asks(&page, &[("what", "stop"), ("channel", "main")]);
+    for path in ["/ask", "/do"] {
+        let fields = [
+            ("seen", &*seen),
+            ("what", "stop"),
+            ("channel", "main"),
+            ("change", "stop main"),
+        ];
+        assert_eq!(owner.post(path, &fields).status, 403);
+        let all = [&[("token", &*token)], &fields[..]].concat();
+        let headers = [
+            OWN.to_string(),
+            format!("Sec-Fetch-Site: cross-site\r\n{}", owner.cookie),
+        ];
+        for headers in headers {
+            let what = format!("POST /dashboard/in.example{path}");
+            assert_eq!(real.web(&what, &headers, &form(&all)).status, 403);
+        }
+    }
+    real.logins().remove("owner").unwrap();
+    assert!(is_login(&owner.yes(&ask)));
+    assert_eq!(real.book().count(), before);
+}
+
+#[test]
+fn of_two_people_the_second_hears_it() {
+    let real = real("dash-two", |_| {});
+    real.add();
+    (1..=3).for_each(|it| real.release(it));
+    let login = real.logins().add("ben").unwrap();
+    let ben = real.log_in(&login, OWN).cookie();
+    let owner = Person {
+        real: &real,
+        cookie: real.inside(),
+    };
+    let ben = Person {
+        real: &real,
+        cookie: ben,
+    };
+    let stop = [("what", "stop"), ("channel", "main")];
+    let (page, both) = (
+        ben.page(),
+        [&owner, &ben].map(|it| it.asks(&it.page(), &stop)),
+    );
+    assert_eq!(owner.yes(&both[0]).status, 200);
+    let count = real.book().count();
+    // Ben meant release 3 too, and not the one before it.
+    let why = "Meanwhile owner has changed something else. Nothing was done. Look again";
+    for got in [ben.yes(&both[1]), ben.asks(&page, &stop)] {
+        assert_eq!(got.status, 409);
+        got.has("<h1>Somebody was faster</h1>");
+        got.has(why);
+    }
+    // The owner pressed the button twice. That is no other person, and it's done once.
+    let again = owner.yes(&both[0]);
+    assert_eq!(again.status, 200);
+    again.has("stopped release 3, version 1.2");
+    assert_eq!(real.book().count(), count);
+    assert!(
+        real.said
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|it| it.contains("stop main by owner"))
+    );
+}
+
+/// The bucket goes away while somebody looks at the page.
+#[test]
+fn without_the_bucket_it_says_so() {
+    use crate::s3::{Act, Fake, SECRET, bucket, is_real};
+    if is_real() {
+        return;
+    }
+    let fake = Fake::new();
+    let real = real("dash-away", |settings| {
+        let lines = bucket(&fake, &settings.home, "dash-away");
+        std::fs::write(settings.home.join("settings"), lines).unwrap();
+        settings.bucket = Settings::read(&settings.home).unwrap().bucket;
+    });
+    real.add();
+    (1..=2).for_each(|it| real.release(it));
+    let owner = Person {
+        real: &real,
+        cookie: real.inside(),
+    };
+    let page = owner.page();
+    let stop = [("what", "stop"), ("channel", "main")];
+    let ask = owner.asks(&page, &stop);
+    let count = real.book().count();
+    *fake.plan.lock().unwrap() = Box::new(|_, _| Act::Lost);
+    for got in [
+        owner.page(),
+        real.look("", &owner.cookie),
+        owner.asks(&page, &stop),
+        owner.yes(&ask),
+    ] {
+        assert_eq!(got.status, 503);
+        got.has("<h1>Not now</h1>");
+        got.has("The server can&#39;t reach its bucket, so nothing can be changed now");
+        got.lacks(SECRET);
+    }
+    // One still can log in, because that needs no bucket. When it's back, the same page still counts.
+    real.inside();
+    *fake.plan.lock().unwrap() = Box::new(|_, _| Act::Good);
+    assert_eq!(owner.yes(&ask).status, 200);
+    assert_eq!(real.book().count(), count + 1);
+}
+
+#[test]
+fn any_bytes_are_a_form_or_none() {
+    use crate::dashboard::fields;
+    let text = [("a", "x y&=%+é"), ("b", "")];
+    let good = fields(form(&text).as_bytes()).unwrap();
+    assert_eq!(
+        good,
+        text.map(|it| (it.0.to_string(), it.1.to_string())).into()
+    );
+    let begin = form(&[
+        ("token", "0a%"),
+        ("share", "10, 50 after 6h"),
+        ("channel", "é"),
+    ]);
+    for seed in 0..50_000 {
+        let _ = fields(&drip_fuzz::damage(begin.as_bytes(), seed));
+    }
 }

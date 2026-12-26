@@ -10,12 +10,12 @@ use drip_engine::release::{List, Name, sha256};
 use drip_release::{Slip, Went, when};
 
 use crate::http::{Answer, Connection, Head};
-use crate::keeper::Part;
+use crate::keeper::{Part, Trouble, is_seen};
 use crate::settings::same;
-use crate::state::{Book, Change, Channel, State, is_app};
+use crate::state::{Book, Change, Channel, MAIN, Shares, State, is_app};
 use crate::store::is_plain;
-use crate::words::{ago, has, new_ones, room, stopped, told};
-use crate::{Log, Server, Stop};
+use crate::words::{ago, has, named, new_ones, phones, room, stopped, told, will};
+use crate::{Server, Stop};
 
 /// The first name in the path of each page. No app can have it, because the id of an app has a point.
 pub const PATH: &str = "dashboard";
@@ -137,7 +137,7 @@ fn whole(title: &str, here: Option<&Here>, inside: impl FnOnce(&mut Page)) -> St
 }
 
 /// The fields of a form. One that comes twice, or bytes that aren't text, make it none.
-fn fields(body: &[u8]) -> Option<BTreeMap<String, String>> {
+pub fn fields(body: &[u8]) -> Option<Form> {
     let text = |part: &str| {
         let mut bytes = vec![];
         let mut rest = part.bytes();
@@ -264,7 +264,9 @@ impl Server {
         }
         let Some(here) = self.here(head)? else {
             let app = path.first().filter(|it| is_app(it));
-            return Ok(login_page(app.copied().unwrap_or(""), foreign, None));
+            // Somebody who types the address comes from nowhere, which is `none`, and has the cookie.
+            let link = matches!(head.site.as_deref(), Some("cross-site" | "same-site"));
+            return Ok(login_page(app.copied().unwrap_or(""), link, None));
         };
         let here: &Here = whose.insert(here);
         if !gets {
@@ -282,6 +284,8 @@ impl Server {
                     ended.map_err(|why| self.no_logins(&why))?;
                     Ok(go("/dashboard", &cookie_for(head, "", 0)))
                 }
+                [app, "ask"] => self.before(here, app, &form),
+                [app, "do"] => self.change(here, app, &form),
                 _ => Err(404.into()),
             };
         }
@@ -315,7 +319,7 @@ impl Server {
         }))
     }
 
-    fn log_in(&self, head: &Head, form: &BTreeMap<String, String>) -> Result<Answer, Stop> {
+    fn log_in(&self, head: &Head, form: &Form) -> Result<Answer, Stop> {
         let login = form.get("login").ok_or(400)?;
         let app = form.get("to").filter(|it| is_app(it));
         let app = app.map_or("", String::as_str);
@@ -334,9 +338,7 @@ impl Server {
         let lasts = self.settings.session;
         let secret = self.sessions.begin(&name, (self.keeper.now)(), lasts);
         let secret = secret.map_err(|why| self.no_logins(&why))?;
-        if self.settings.log != Log::Off {
-            self.say(&format!("{name} logged in to the dashboard"));
-        }
+        self.say(&format!("{name} logged in to the dashboard"));
         let to = match app {
             "" => "/dashboard".into(),
             app => format!("/dashboard/{app}"),
@@ -392,17 +394,41 @@ impl Server {
         let book = self.keeper.book(app)?;
         let (state, now) = (&book.state, (self.keeper.now)());
         let cards = self.cards(&book, u64::MAX, FEW)?;
+        let asks = Asks {
+            here,
+            app,
+            seen: book.count(),
+        };
         Ok(whole(app, Some(here), |out| {
             put!(out; "<h1>" (app) "</h1>\n");
             let count = state.slips.len();
             let end = if count == 1 { "" } else { "s" };
             put!(out; "<p class=\"soft\">" (count) " release" (end) ", " (room(state.room)) " of modules</p>\n<h2>Channels</h2>\n");
             for (name, channel) in &state.channels {
-                channel_card(out, state, name, channel, now);
+                channel_card(out, &asks, state, name, channel, now);
             }
-            out.html("<div class=\"card\">\n<p>");
+            out.html("<section class=\"card\">\n<h3>New releases</h3>\n<p>");
             out.said(&new_ones(state));
-            out.html(". Going back always goes to all phones</p>\n</div>\n<h2>Releases</h2>\n");
+            out.html(". Going back always goes to all phones</p>\n<details><summary>Let them go somewhere else</summary>\n");
+            asks.form(out, "new", |out| {
+                out.html("<label>Channel<select name=\"channel\">");
+                for name in state.channels.keys() {
+                    match *name == state.new_to {
+                        true => out.html("<option selected>"),
+                        false => out.html("<option>"),
+                    }
+                    put!(out; (name) "</option>");
+                }
+                out.html("</select></label>\n");
+                share_field(out, &state.new_shares.to_string());
+                out.html("<button>Change it</button>");
+            });
+            out.html("</details>\n<details><summary>Make a new channel</summary>\n");
+            asks.form(out, "channel", |out| {
+                out.html("<label>Its name, with a-z, 0-9 and -<input name=\"channel\" maxlength=\"30\" autocomplete=\"off\" autocapitalize=\"off\" \
+                    spellcheck=\"false\" required></label>\n<button>Make it</button>");
+            });
+            out.html("</details>\n</section>\n<h2>Releases</h2>\n");
             if state.slips.is_empty() {
                 out.html("<p>None yet. This sends the first one:</p>\n<pre>drip release app.drip AndroidManifest.xml --send</pre>\n");
             }
@@ -445,6 +471,80 @@ impl Server {
         }))
     }
 
+    /// What a change would do. Nothing is done yet.
+    fn before(&self, here: &Here, app: &str, form: &Form) -> Result<Answer, Stop> {
+        let book = self.keeper.book(app)?;
+        let seen: u64 = form.get("seen").and_then(|it| it.parse().ok()).ok_or(400)?;
+        is_seen(&book, seen)?;
+        let state = &book.state;
+        let (name, change) = wanted(state, form)?;
+        let mut then = state.clone();
+        let done = then.apply(&change, (self.keeper.now)());
+        done.map_err(|why| Stop(422, why))?;
+        let text = whole("Do it?", Some(here), |out| {
+            put!(out; "<h1>" (app) ": do it?</h1>\n<div class=\"card\">\n");
+            // What belongs to the line before begins with a space.
+            let mut open = false;
+            for line in will(state, &then, &name, &change).lines() {
+                match (line.starts_with(' '), open) {
+                    (true, _) => out.html("\n"),
+                    (false, true) => out.html("</p>\n<p class=\"lines\">"),
+                    (false, false) => out.html("<p class=\"lines\">"),
+                }
+                open = true;
+                out.said(line);
+            }
+            out.html("</p>\n<p><strong>");
+            out.said(&phones(state, &then, &name, &change));
+            out.html("</strong></p>\n");
+            if let Some(going) = &then.channels[&name].going {
+                bar(out, going.share);
+            }
+            put!(out; "<form class=\"ask\" method=\"post\" action=\"/dashboard/" (app) "/do\">\n\
+                <input type=\"hidden\" name=\"token\" value=\"" (here.token()) "\"><input type=\"hidden\" name=\"seen\" value=\"" (seen) "\">\
+                <input type=\"hidden\" name=\"change\" value=\"" (change.encode().trim_end()) "\">\n\
+                <button class=\"main\">Yes, do it</button> <a href=\"/dashboard/" (app) "\">No, go back</a>\n</form>\n</div>\n");
+        });
+        Ok(page(200, text))
+    }
+
+    fn change(&self, here: &Here, app: &str, form: &Form) -> Result<Answer, Stop> {
+        let seen: u64 = form.get("seen").and_then(|it| it.parse().ok()).ok_or(400)?;
+        let change = form.get("change").map(|it| format!("{it}\n"));
+        let change = change.and_then(|it| Change::decode(&it)).ok_or(400)?;
+        let (book, late) = match self.keeper.ask(app, seen, &change, &here.name) {
+            Ok(done) => {
+                let book = done.book.clone();
+                (book, self.changed(seen, done)?.body)
+            }
+            // Somebody pressed the button twice, or the first answer was lost. What they wanted is what happened.
+            Err(why @ Trouble::Changed(_)) => {
+                let book = self.keeper.book(app)?;
+                let next = book.entries().nth(seen as usize);
+                if next.is_none_or(|it| it.by != here.name || it.change != change) {
+                    return Err(why.into());
+                }
+                (book, vec![])
+            }
+            Err(why) => return Err(why.into()),
+        };
+        let text = whole("Done", Some(here), |out| {
+            out.html("<h1>Done</h1>\n<div class=\"card\">\n");
+            if let Some(it) = told(&book).iter().find(|it| it.number == seen + 1) {
+                put!(out; "<p><bdi>" (&it.by) "</bdi> ");
+                out.said(&it.what);
+                out.html("</p>\n");
+            }
+            if !late.is_empty() {
+                out.html("<p class=\"bad lines\">It's written down, and phones get it as soon as the server can: ");
+                out.said(&String::from_utf8_lossy(&late));
+                out.html("</p>\n");
+            }
+            put!(out; "<p><a href=\"/dashboard/" (app) "\">Back to " (app) "</a></p>\n</div>\n");
+        });
+        Ok(page(200, text))
+    }
+
     /// The newest releases up to this number, each with one of its lists: they have the same weight and notes.
     fn cards(&self, book: &Book, last: u64, most: usize) -> Result<Vec<Card>, Stop> {
         let slips = book.state.slips.range(..=last).rev().take(most);
@@ -475,7 +575,81 @@ impl Server {
 /// The number of a release, and a list of it, unless that is lost.
 type Card = (u64, Option<List>);
 
-fn login_page(app: &str, foreign: bool, wrong: Option<&'static str>) -> Answer {
+pub type Form = BTreeMap<String, String>;
+
+/// The change that a form asks for, with its channel.
+fn wanted(state: &State, form: &Form) -> Result<(String, Change), Stop> {
+    let field = |name: &str| form.get(name).map(|it| it.trim()).ok_or(Stop::from(400));
+    let shares = || Shares::read(field("share")?).map_err(|why| Stop(422, why));
+    let channel = field("channel")?.to_string();
+    let name = channel.clone();
+    let change = match field("what")? {
+        "stop" => Change::Stop(channel),
+        "share" => Change::Share {
+            channel,
+            shares: shares()?,
+        },
+        "next" => {
+            let there = state.see(&name).map_err(|why| Stop(422, why))?;
+            let steps = there.going.as_ref().map(|it| &it.then[..]);
+            let Some([next, then @ ..]) = steps else {
+                return Err(Stop(422, format!("`{name}` has no plan")));
+            };
+            let shares = Shares {
+                now: next.share,
+                then: then.to_vec(),
+            };
+            Change::Share { channel, shares }
+        }
+        "give" => Change::Give {
+            channel,
+            release: field("release")?.parse().map_err(|_| 400)?,
+            shares: shares()?,
+        },
+        "new" => Change::New {
+            channel,
+            shares: shares()?,
+        },
+        "channel" => Change::Channel(channel),
+        _ => return Err(400.into()),
+    };
+    Ok((name, change))
+}
+
+/// Writes the forms of one app.
+struct Asks<'a> {
+    here: &'a Here,
+    app: &'a str,
+    /// The number of the last change on this page.
+    seen: u64,
+}
+
+impl Asks<'_> {
+    fn form(&self, out: &mut Page, what: &'static str, fields: impl FnOnce(&mut Page)) {
+        put!(out; "<form class=\"ask\" method=\"post\" action=\"/dashboard/" (self.app) "/ask\">\n\
+            <input type=\"hidden\" name=\"token\" value=\"" (self.here.token()) "\"><input type=\"hidden\" name=\"seen\" value=\"" (self.seen) "\">\
+            <input type=\"hidden\" name=\"what\" value=\"" (what) "\">\n");
+        fields(out);
+        out.html("\n</form>\n");
+    }
+}
+
+fn share_field(out: &mut Page, value: &str) {
+    put!(out; "<label>Percent of its phones, such as 10, 50 after 6h, 100 after 1d\
+        <input name=\"share\" value=\"" (value) "\" autocomplete=\"off\" required></label>\n");
+}
+
+fn in_channel(out: &mut Page, name: &str) {
+    put!(out; "<input type=\"hidden\" name=\"channel\" value=\"" (name) "\">");
+}
+
+/// The words beside it say the same, so nobody has to see it.
+fn bar(out: &mut Page, share: u8) {
+    put!(out; "<svg class=\"bar\" viewBox=\"0 0 100 8\" preserveAspectRatio=\"none\" aria-hidden=\"true\">\
+        <rect class=\"all\" width=\"100\" height=\"8\"/><rect class=\"part\" width=\"" (share) "\" height=\"8\"/></svg>\n");
+}
+
+fn login_page(app: &str, link: bool, wrong: Option<&'static str>) -> Answer {
     let text = whole("Log in", None, |out| {
         out.html("<div class=\"card login\">\n<h1>Log in</h1>\n");
         if let Some(wrong) = wrong {
@@ -486,7 +660,7 @@ fn login_page(app: &str, foreign: bool, wrong: Option<&'static str>) -> Answer {
             <input type=\"password\" name=\"login\" autocomplete=\"current-password\" required autofocus></label>\n\
             <button class=\"main\">Log in</button>\n</form>\n\
             <p class=\"soft small\">Whoever runs the server makes one with <code>drip-server login</code></p>\n");
-        if foreign {
+        if link {
             // The browser keeps the cookie to itself when somebody comes from another site.
             put!(out; "<p class=\"small\">You came from another site. If you are logged in already, <a href=\"/dashboard");
             if !app.is_empty() {
@@ -509,14 +683,19 @@ fn first_steps(out: &mut Page) {
     );
 }
 
-fn channel_card(out: &mut Page, state: &State, name: &str, channel: &Channel, now: u64) {
-    put!(out; "<section class=\"card\">\n<h3>" (name) "</h3>\n<p class=\"lines\">");
+fn channel_card(
+    out: &mut Page,
+    asks: &Asks,
+    state: &State,
+    name: &str,
+    channel: &Channel,
+    now: u64,
+) {
+    put!(out; "<section class=\"card\" aria-label=\"" (name) "\">\n<h3>" (name) "</h3>\n<p class=\"lines\">");
     out.said(&format!("It {}", has(state, channel)));
     out.html("</p>\n");
     if let Some(going) = &channel.going {
-        // The words above say the same, so nobody has to see it.
-        put!(out; "<svg class=\"bar\" viewBox=\"0 0 100 8\" preserveAspectRatio=\"none\" aria-hidden=\"true\">\
-            <rect class=\"all\" width=\"100\" height=\"8\"/><rect class=\"part\" width=\"" (going.share) "\" height=\"8\"/></svg>\n");
+        bar(out, going.share);
     }
     if let Some(due) = channel.due() {
         // The program looks only now and then, so a step can be due already.
@@ -530,6 +709,81 @@ fn channel_card(out: &mut Page, state: &State, name: &str, channel: &Channel, no
     let stopped: Vec<String> = stopped(channel).iter().map(u64::to_string).collect();
     if !stopped.is_empty() {
         put!(out; "<p class=\"bad\">Stopped: release " (stopped.join(", ")) "</p>\n");
+    }
+    out.html("<div class=\"row\">\n");
+    match &channel.going {
+        Some(going) => {
+            if let Some(next) = going.then.first() {
+                asks.form(out, "next", |out| {
+                    in_channel(out, name);
+                    put!(out; "<button class=\"main\">Go on to " (next.share) "% now</button>");
+                });
+            }
+            if going.then.first().is_none_or(|it| it.share < 100) {
+                asks.form(out, "share", |out| {
+                    in_channel(out, name);
+                    out.html("<input type=\"hidden\" name=\"share\" value=\"100\"><button>Give it to all phones</button>");
+                });
+            }
+        }
+        // After a stop, the same release can go on.
+        None => {
+            if let Some(last) = channel.stopped.last().filter(|it| **it > channel.at()) {
+                asks.form(out, "give", |out| {
+                    in_channel(out, name);
+                    put!(out; "<input type=\"hidden\" name=\"release\" value=\"" (last) "\">");
+                    share_field(out, "10");
+                    put!(out; "<button>Go on with release " (last) "</button>");
+                });
+            }
+        }
+    }
+    if channel.newest() > 0 {
+        asks.form(out, "stop", |out| {
+            in_channel(out, name);
+            put!(out; "<button class=\"stop\">Stop release " (channel.newest()) "</button>");
+        });
+    }
+    out.html("</div>\n");
+    if let Some(going) = &channel.going {
+        out.html("<details><summary>Change the share or the plan</summary>\n");
+        asks.form(out, "share", |out| {
+            in_channel(out, name);
+            let shares = Shares {
+                now: going.share,
+                then: going.then.clone(),
+            };
+            share_field(out, &shares.to_string());
+            out.html("<button>Change it</button>");
+        });
+        out.html("</details>\n");
+    }
+    let newer = state.slips.range(channel.at() + 1..).rev().take(MANY);
+    let going = channel.going.as_ref().map(|it| it.release);
+    let newer: Vec<u64> = newer
+        .map(|it| *it.0)
+        .filter(|it| Some(*it) != going)
+        .collect();
+    if !newer.is_empty() {
+        out.html("<details><summary>Give it another release</summary>\n");
+        asks.form(out, "give", |out| {
+            in_channel(out, name);
+            out.html("<label>Release<select name=\"release\">");
+            for it in newer {
+                put!(out; "<option value=\"" (it) "\">" (named(state, it)) "</option>");
+            }
+            out.html("</select></label>\n");
+            share_field(
+                out,
+                if name == MAIN {
+                    "10, 100 after 1d"
+                } else {
+                    "100"
+                },
+            );
+            out.html("<button>Give it</button>");
+        });
+        out.html("</details>\n");
     }
     out.html("</section>\n");
 }

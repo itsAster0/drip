@@ -11,7 +11,7 @@ Built so far: the program `drip-server` with a folder or a bucket as its store, 
 ```text
 drip-server new /srv/drip              makes a folder with its settings
 drip-server login /srv/drip ann        shows a login once. It goes into the file .keys/login of the app
-drip-server run /srv/drip              runs on 127.0.0.1:8087
+drip-server run /srv/drip              runs on 127.0.0.1:8087, with the dashboard at /dashboard
 ```
 
 It speaks HTTP and only to its own machine. Put something that does HTTPS in front, such as Caddy or nginx. Then write one line into `release/settings` of the app, and
@@ -250,6 +250,20 @@ functions. `dashboard off` in [`settings`](#settings) takes them away, and then 
 | `/dashboard/in.example/releases` | 50 releases, and a link to older ones: who made each and when, its weight, its notes, how much it brought, which channels have it, and what it went back to |
 | `/dashboard/in.example/changes` | 50 changes in words, and a link to older ones: "Ann stopped release 9, version 42.7 in `main`, 3 hours ago" |
 
+| Button | Does | As `drip channel app.drip` |
+|---|---|---|
+| Go on to 40% now | The next step of the plan, without its wait. The steps after it stay | `main --share "40, 100 after 1d"` |
+| Give it to all phones | Ends the plan | `main --share 100` |
+| Stop release 9 | The one on its way stops, or else the channel has what it had before | `main --stop` |
+| Go on with release 9 | After a stop: the same release goes out again, to the share that is typed | `main 42.7 --share 10` |
+| Change the share or the plan | `10`, or `10, 50 after 6h, 100 after 1d` | `main --share ".."` |
+| Give it another release | One that is newer than what all phones of the channel have | `main 42.7 --share ".."` |
+| Let them go somewhere else | The channel and the share of new releases | `beta --new --share ".."` |
+| Make a new channel | It begins with what `main` has | `beta --add` |
+
+Each one leads to a page that says what will happen, and to how many of 100 phones. Only its "Yes, do it" changes something. When somebody else changed the app meanwhile,
+nothing is done and the page says who it was, because the yes was for something else.
+
 It can't make a release or go back to old code, because that needs a signature. A release has the command for that, to copy.
 
 **Logging in.** One types the login that `drip-server login` made. The browser gets a cookie with another secret, and the server keeps only its SHA-256, in the folder
@@ -265,6 +279,7 @@ It can't make a release or go back to old code, because that needs a signature. 
 | The cookie is `HttpOnly`, `SameSite=Strict` and `Secure`, and its name begins with `__Host-` | No script reads it, no other site sends it along, and no other name under the same domain can set it. On the machine itself, without HTTPS, `Secure` and that name are left out. What the browser says about its own page (`Origin`) decides that, because a proxy may change the name of the host |
 | Somebody who follows a link from another site has to click "go on" | That is what `SameSite=Strict` costs |
 | Each form brings a token that follows from the cookie, and the browser says that it's a page of this server (`Sec-Fetch-Site`) | Either one is enough against a foreign page. A browser from before 2023 doesn't say it, so then only the token counts. A foreign page could log such a browser in, but only with a login that it has |
+| Pressing "Yes, do it" twice counts once | The second time finds the same change by the same person right after what they had seen. The same helps when the first answer was lost |
 | A wrong login waits a second, and only 4 are tried at once. Nobody is shut out for longer | The secret has 256 random bits, so what keeps others out is its length. If wrong ones closed the door, anybody could keep the owner out while a release goes wrong. `drip channel` and browsers that are logged in don't wait there |
 
 ## Who can do what

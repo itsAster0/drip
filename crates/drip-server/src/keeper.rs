@@ -534,13 +534,7 @@ impl Keeper {
             return Err(Trouble::Refused("Nobody can ask for that".into()));
         }
         self.change(app, |book| {
-            if book.count() != seen {
-                let last = book.entries().next_back().expect("there is one");
-                return Err(Trouble::Changed(format!(
-                    "Meanwhile {} has changed something else. Nothing was done. Look again",
-                    last.by
-                )));
-            }
+            is_seen(book, seen)?;
             Ok(Some((by.into(), change.clone())))
         })
         .map(|(book, _)| self.done(book))
@@ -597,6 +591,18 @@ impl Keeper {
         }
         self.show(app)
     }
+}
+
+/// Whether nothing was changed since somebody looked.
+pub fn is_seen(book: &Book, seen: u64) -> Result<()> {
+    if book.count() == seen {
+        return Ok(());
+    }
+    let last = book.entries().next_back().expect("there is one");
+    Err(Trouble::Changed(format!(
+        "Meanwhile {} has changed something else. Nothing was done. Look again",
+        last.by
+    )))
 }
 
 fn damaged(path: &str) -> Trouble {
