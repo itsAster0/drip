@@ -360,16 +360,19 @@ pub fn will_in(
 /// To how many of 100 phones of the channel, before a change is done. `then` is the state after it.
 pub fn phones(state: &State, then: &State, name: &str, change: &Change) -> String {
     match change {
-        Change::Switch(_,action) => return match action {
-            crate::switches::Action::Set(_,p)=>{
-                let who=audience(p.shares.now,&p.rule,None,true);
-                let start=if p.at.is_some() {"When it begins"} else {"At first"};
-                format!("{start}, {who} with a matching declaration use this value. Others use their own default.")
-            }
-            crate::switches::Action::Stop=>"Every release returns to its own default after a good look. This also clears any plan and waiting change.".into(),
-            crate::switches::Action::Cancel=>"Only the waiting change is removed. The current value and plan stay.".into(),
-            _=>String::new(),
-        },
+        Change::Switch(_, action) => {
+            use crate::switches::Action;
+            return match action {
+                Action::Set(_, p) => {
+                    let who = audience(p.shares.now, &p.rule, None, true);
+                    let start = if p.at.is_some() { "When it begins" } else { "At first" };
+                    format!("{start}, {who} with a matching declaration use this value. Others use their own default.")
+                }
+                Action::Stop => "Every release returns to its own default after a good look. This also clears any plan and waiting change.".into(),
+                Action::Cancel => "Only the waiting change is removed. The current value and plan stay.".into(),
+                _ => String::new(),
+            };
+        }
         Change::New { shares, rule, .. } => {
             let who = if rule.is_empty() {
                 format!("`{name}`")
@@ -565,6 +568,12 @@ pub fn told(book: &Book) -> Vec<Told> {
                 debug_assert!(done.is_ok());
                 match change {
                     Change::Release(_) => made(state),
+                    Change::Switch(
+                        name,
+                        crate::switches::Action::Begin | crate::switches::Action::Step,
+                    ) => {
+                        format!("{said}: {}", state.switches.status(name, None))
+                    }
                     Change::Begin(name) => {
                         let ch = state.channels.get(name);
                         let going = ch.and_then(|it| it.going.as_ref());

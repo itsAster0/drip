@@ -333,11 +333,12 @@ impl Keeper {
             let shown = book.state.shown();
             let path = format!("{app}/switches");
             let bytes = book.state.switches.file();
-            if self.store.read(&path)?.as_deref() != Some(&bytes) {
-                self.store.replace(&path, &bytes)?;
-            }
-            // One that can't be given out doesn't keep the others back.
-            let mut trouble = None;
+            // The log is authoritative even if a damaged file exceeds the read limit.
+            // A problem publishing switches must never block a release or repair.
+            let mut trouble = match self.store.read(&path) {
+                Ok(Some(old)) if old == bytes => None,
+                _ => self.store.replace(&path, &bytes).err().map(Trouble::Disk),
+            };
             let papers: BTreeSet<Part> = shown.values().map(|it| Part::Paper(it.signed)).collect();
             let papers: Vec<Part> = papers.into_iter().collect();
             let signed = self.parts(app, &papers)?;

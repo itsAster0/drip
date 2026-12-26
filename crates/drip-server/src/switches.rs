@@ -11,7 +11,7 @@ mod edit;
 pub(crate) use edit::preview;
 pub use edit::{Edit, kind};
 
-const LIMIT: usize = 65536;
+pub(crate) const LIMIT: usize = 65536;
 
 pub(crate) fn defaults(lists: Vec<Vec<Export>>) -> Vec<Vec<u8>> {
     let mut sets = BTreeSet::new();
@@ -278,6 +278,10 @@ impl Switches {
     }
 
     pub(crate) fn apply(&mut self, field: &str, action: &Action, now: u64) -> Result<(), String> {
+        // A damaged log must not pass an arbitrary u64 into local calendar arithmetic.
+        if now > 253_402_300_799 {
+            return Err("Invalid switch timestamp".into());
+        }
         let mut next = self.values.get(field).cloned().unwrap_or_default();
         match action {
             Action::Set(value, plan) => {

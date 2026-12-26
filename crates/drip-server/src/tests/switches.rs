@@ -204,3 +204,59 @@ fn switches_need_login_and_only_one_concurrent_edit_wins() {
         (200, real.state().switches.file())
     );
 }
+
+#[test]
+fn switches_follow_hours_even_after_downtime_and_begin_only_once() {
+    use crate::time::civil_to_unix;
+    let temp = Temp::new("switch-hours");
+    let mut k = with_releases(&temp.0, 0);
+    release(&k, 1, vec![flag("new_list", Constant::Bool(false))]);
+    let friday = civil_to_unix(2026, 12, 25, 18, 0).unwrap();
+    let monday = civil_to_unix(2026, 12, 28, 9, 0).unwrap();
+    k.now = Box::new(move || friday - 60);
+    let plan = set(&format!(
+        "10, 50 after 1m, 100 after 1h | steps mon-fri 9-17 UTC | at {friday}"
+    ));
+    ask(&k, &plan).unwrap();
+    assert!(ask(&k, "switch new_list begin - -").is_err());
+    for (time, share) in [
+        (friday, 10),
+        (friday + 86400, 10),
+        (monday, 50),
+        (monday + 3599, 50),
+        (monday + 3600, 100),
+    ] {
+        k.now = Box::new(move || time);
+        let mut other = keeper(&temp.0);
+        other.now = Box::new(move || time);
+        thread::scope(|scope| {
+            scope.spawn(|| other.tick().unwrap());
+            k.tick().unwrap();
+        });
+        assert_eq!(public(&k)[15], share);
+    }
+    assert_eq!(k.book(APP).unwrap().count(), 6);
+}
+
+#[test]
+fn switches_show_incompatible_releases_and_conflicting_builds() {
+    use crate::switches::{Action, Switches, defaults};
+    let mut s = Switches::default();
+    let a = vec![flag("new_list", Constant::Int(1))];
+    let b = vec![flag("new_list", Constant::Bool(false))];
+    let sets = defaults(vec![a.clone(), b.clone()]);
+    for bytes in &sets {
+        for i in 0..bytes.len() {
+            assert!(s.record(1, &[bytes[..i].to_vec()], 1).is_err());
+        }
+    }
+    s.record(1, &defaults(vec![a]), 1).unwrap();
+    s.record(2, &defaults(vec![b.clone(), b]), 2).unwrap();
+    let action = Action::Set(Constant::Bool(true), Rollout::decode("100").unwrap());
+    s.apply("new_list", &action, NOW).unwrap();
+    assert!(s.status("new_list", None).contains("default in release 1"));
+    s.record(3, &sets, 2).unwrap();
+    assert!(s.details("new_list").contains("disagree"));
+    assert!(s.apply("new_list", &action, NOW).is_err());
+    s.apply("new_list", &Action::Stop, NOW).unwrap();
+}
