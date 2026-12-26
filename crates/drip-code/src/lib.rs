@@ -159,6 +159,7 @@ mod ghost;
 mod more;
 pub mod needs;
 mod states;
+pub mod settings;
 pub mod views;
 
 pub use bytes::{OPS, VERSION, decode, encode};
@@ -721,6 +722,7 @@ pub struct Source {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Module {
+    pub settings: settings::Settings,
     /// A type only names ones before it, except through a record.
     pub types: Vec<Type>,
     pub records: Vec<Record>,

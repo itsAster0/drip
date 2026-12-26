@@ -69,6 +69,7 @@ pub fn module(
     consts: Consts,
 ) -> Module {
     let mut module = Module {
+        settings: Default::default(),
         types: vec![],
         records: vec![],
         values: vec![],

@@ -60,6 +60,7 @@ pub(crate) type Rule<T = ()> = Result<T, &'static str>;
 /// the first and a list of the second are not.
 pub fn check(module: Module) -> Result<Checked, Refused> {
     let refused = |func, at| move |why| Refused { func, at, why };
+    need(module.settings.valid(), "invalid app limits").map_err(refused(0, 0))?;
     let most = usize::from(u16::MAX);
     need(module.types.len() <= most, "too many types").map_err(refused(0, module.types.len()))?;
     need(module.records.len() <= most, "too many records")
@@ -1088,6 +1089,7 @@ mod tests {
         let mut code = setup();
         code.extend([one, ins(Op::Stop, 0, 0, 0, 0)]);
         Module {
+            settings: Default::default(),
             types: vec![
                 Type::Int,
                 Type::Num,
