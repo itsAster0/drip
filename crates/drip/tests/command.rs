@@ -2037,6 +2037,7 @@ use http
 needs Http("shop.example.com")
 settings http { wait: 12s }
 env PATH_PART: text
+env ITEM_ID: int = 928431
 test env PATH_PART = "redacted-path"
 
 test "overrides" {
@@ -2044,6 +2045,7 @@ test "overrides" {
   Http.get("/same", wait: 12s) else { return }
   Http.get("/search/app", wait: 5s) else { return }
   Http.get("/search/{PATH_PART}") else { return }
+  Http.get("/items/{ITEM_ID}") else { return }
   check(false)
 }
 "#;
@@ -2057,6 +2059,7 @@ test "overrides" {
     );
     assert!(shown.contains("Http.get(private, private)"), "{shown}");
     assert!(!shown.contains("redacted-path"), "{shown}");
+    assert!(!shown.contains("928431"), "{shown}");
 }
 
 const LONG_LIST: &str = r#"

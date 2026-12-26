@@ -241,18 +241,7 @@ impl Built<'_> {
                             continue;
                         }
                     }
-                    let shown = self.value(own, &ty, Shown);
-                    if self.app.hidden_env.iter().any(|hidden| {
-                        if hidden.starts_with('"') && hidden.len() > 2 {
-                            shown.contains(&hidden[1..hidden.len() - 1])
-                        } else {
-                            shown == *hidden
-                        }
-                    }) {
-                        "private".into()
-                    } else {
-                        shown
-                    }
+                    self.value(own, &ty, Shown)
                 }
             };
             shown.push(match setting {
@@ -401,7 +390,7 @@ impl Built<'_> {
             let slots = built.slots_of(raw, ty);
             built.value(&slots, ty, whom)
         };
-        match (ty, slots) {
+        let shown = match (ty, slots) {
             (Type::Private(of), slots) if whom == Source => self.value(slots, of, whom),
             (Type::Private(_), _) => "private".into(),
             (Type::Nil, _) => "nil".into(),
@@ -499,6 +488,29 @@ impl Built<'_> {
             (_, [Value::Int(value)]) => value.to_string(),
             (_, [Value::Bool(value)]) => value.to_string(),
             _ => unknown(),
+        };
+        // A test may have interpolated any environment literal into a longer text.
+        // Runtime slots no longer say where a constant came from, so hide matches too.
+        if whom == Shown
+            && app.hidden_env.iter().any(|hidden| {
+                if shown == *hidden {
+                    return true;
+                }
+                if !matches!(ty, Type::Text) {
+                    return false;
+                }
+                let part = hidden.trim_start_matches('.');
+                let part = if part.starts_with('"') {
+                    &part[1..part.len() - 1]
+                } else {
+                    part
+                };
+                !part.is_empty() && shown.contains(part)
+            })
+        {
+            "private".into()
+        } else {
+            shown
         }
     }
 }
