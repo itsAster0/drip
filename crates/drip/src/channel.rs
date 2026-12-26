@@ -81,7 +81,17 @@ fn channel(asked: &Asked) -> Result<String> {
         one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
     })?;
     let state = &book.state;
-    let zone = LocalZone::system();
+    let (zone, zone_note) = LocalZone::system_or_utc();
+    let needs_zone = asked.at.is_some()
+        || asked.steps.is_some()
+        || std::env::var_os("TZ").is_some()
+        || state
+            .channels
+            .values()
+            .any(|ch| ch.waiting.is_some() || ch.due().is_some());
+    if let (Some(msg), true) = (zone_note, needs_zone) {
+        eprintln!("{msg}");
+    }
     let now_s = now();
     if let Some(remind) = &asked.remind {
         let limit = read_remind(remind).map_err(one)?;
@@ -125,11 +135,20 @@ fn channel(asked: &Asked) -> Result<String> {
     } else if asked.cancel {
         Change::Cancel(name.clone())
     } else if asked.new {
+        // Omitting `--for` or `--steps` keeps the existing defaults; `--for all` / `--steps any` clears them.
+        let kept_rule = match &asked.rule {
+            Some(text) => Rule::read(text).map_err(one)?,
+            None => state.new_rule.clone(),
+        };
+        let kept_hours = match &asked.steps {
+            Some(text) => Hours::read(text, default_offset).map_err(one)?,
+            None => state.new_hours,
+        };
         Change::New {
             channel: name.clone(),
             shares: shares(&asked.share)?,
-            rule: rule(&asked.rule)?,
-            hours: hours(&asked.steps)?,
+            rule: kept_rule,
+            hours: kept_hours,
         }
     } else if let Some(release) = asked.words.get(2) {
         let history = History::new(state.sent(state.slips.keys()));

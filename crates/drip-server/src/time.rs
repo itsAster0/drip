@@ -350,13 +350,304 @@ fn split_moment_offset(text: &str) -> Option<(&str, Option<i16>)> {
     Some((text, None))
 }
 
-/// Time zone information loaded from TZif (`/etc/localtime` or `$TZ`) or a fixed offset.
+/// Message shown when the system time zone can't be read and UTC is used instead.
+pub const ZONE_FALLBACK: &str = "Your time zone can't be read, so this is UTC";
+
+/// A POSIX TZ rule (RFC 8536 section 3.3.1), used both for TZif v2+ footers and for `$TZ`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct PosixRule {
+    /// Standard UTC offset in minutes (e.g. -300 for EST5, +60 for CET-1).
+    std_offset: i16,
+    /// Optional DST offset and yearly transition rules.
+    dst: Option<PosixDst>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct PosixDst {
+    /// DST UTC offset in minutes (e.g. -240 for EDT, +120 for CEST).
+    offset: i16,
+    start: RuleDate,
+    /// Seconds after 00:00 standard wall time (default 7200 = 02:00:00; RFC 8536 allows -167h..=167h).
+    start_time: i32,
+    end: RuleDate,
+    /// Seconds after 00:00 DST wall time (default 7200 = 02:00:00).
+    end_time: i32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RuleDate {
+    /// `Mm.n.d`: month 1..=12, week 1..=5 (5 = last), weekday 0..=6 (0 = Sun).
+    MonthWeekDay { month: u8, week: u8, weekday: u8 },
+    /// `Jn`: 1..=365, skipping Feb 29.
+    JulianNoLeap(u16),
+    /// `n`: 0..=365, counting Feb 29.
+    JulianZero(u16),
+}
+
+impl PosixRule {
+    /// Parses `std offset[dst[offset],start[/time],end[/time]]`.
+    fn parse(spec: &str) -> Option<Self> {
+        let s = spec.trim();
+        if s.is_empty() || s.len() > 256 {
+            return None;
+        }
+        let rest = take_tz_name(s)?;
+        let (std_secs, rest) = take_posix_offset(rest, false)?;
+        let std_offset = secs_to_offset_min(-std_secs)?;
+        if rest.is_empty() {
+            return Some(PosixRule {
+                std_offset,
+                dst: None,
+            });
+        }
+        let rest = take_tz_name(rest)?;
+        let (dst_offset, rest) = if rest.starts_with(',') {
+            let off = std_offset.checked_add(60)?;
+            if !(MIN_OFFSET..=MAX_OFFSET).contains(&off) {
+                return None;
+            }
+            (off, rest)
+        } else {
+            let (dst_secs, rest) = take_posix_offset(rest, false)?;
+            (secs_to_offset_min(-dst_secs)?, rest)
+        };
+        let rest = rest.strip_prefix(',')?;
+        let (start_part, end_part) = rest.split_once(',')?;
+        if end_part.contains(',') {
+            return None;
+        }
+        let (start, start_time) = parse_rule_date_time(start_part)?;
+        let (end, end_time) = parse_rule_date_time(end_part)?;
+        Some(PosixRule {
+            std_offset,
+            dst: Some(PosixDst {
+                offset: dst_offset,
+                start,
+                start_time,
+                end,
+                end_time,
+            }),
+        })
+    }
+
+    /// UTC offset in minutes at `utc` seconds since 1970.
+    fn offset_at(&self, utc: i64) -> i16 {
+        let Some(dst) = &self.dst else {
+            return self.std_offset;
+        };
+        let year = unix_year(utc);
+        let mut trans = [(0i64, 0i16); 6];
+        let mut n = 0;
+        for y in [year - 1, year, year + 1] {
+            if let Some(s) = transition_utc(y, dst.start, dst.start_time, self.std_offset) {
+                trans[n] = (s, dst.offset);
+                n += 1;
+            }
+            if let Some(e) = transition_utc(y, dst.end, dst.end_time, dst.offset) {
+                trans[n] = (e, self.std_offset);
+                n += 1;
+            }
+        }
+        let slice = &mut trans[..n];
+        slice.sort_by_key(|it| it.0);
+        let idx = slice.partition_point(|it| it.0 <= utc);
+        if idx == 0 {
+            self.std_offset
+        } else {
+            slice[idx - 1].1
+        }
+    }
+}
+
+fn take_tz_name(s: &str) -> Option<&str> {
+    if let Some(rest) = s.strip_prefix('<') {
+        let end = rest.find('>')?;
+        let name = &rest[..end];
+        let ok = name.len() >= 3
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-');
+        ok.then_some(&rest[end + 1..])
+    } else {
+        let end = s
+            .bytes()
+            .position(|b| !b.is_ascii_alphabetic())
+            .unwrap_or(s.len());
+        (end >= 3).then_some(&s[end..])
+    }
+}
+
+/// Parses `[+|-]hh[:mm[:ss]]` into signed seconds. `wide` allows RFC 8536 transition hours `-167..=167`.
+fn take_posix_offset(s: &str, wide: bool) -> Option<(i32, &str)> {
+    let (sign, rest) = match s.as_bytes().first()? {
+        b'+' => (1i32, &s[1..]),
+        b'-' => (-1i32, &s[1..]),
+        _ => (1i32, s),
+    };
+    let (h, rest) = take_u32(rest, if wide { 3 } else { 2 })?;
+    let max_h = if wide { 167 } else { 24 };
+    if h > max_h {
+        return None;
+    }
+    let (m, rest) = if let Some(after) = rest.strip_prefix(':') {
+        let (m, r) = take_u32(after, 2)?;
+        if m >= 60 {
+            return None;
+        }
+        (m, r)
+    } else {
+        (0, rest)
+    };
+    let (sec, rest) = if let Some(after) = rest.strip_prefix(':') {
+        let (sec, r) = take_u32(after, 2)?;
+        if sec >= 60 {
+            return None;
+        }
+        (sec, r)
+    } else {
+        (0, rest)
+    };
+    let total = (h as i32) * 3_600 + (m as i32) * 60 + (sec as i32);
+    Some((sign * total, rest))
+}
+
+fn take_u32(s: &str, max_digits: usize) -> Option<(u32, &str)> {
+    let len = s
+        .bytes()
+        .take(max_digits + 1)
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    if len == 0 || len > max_digits {
+        return None;
+    }
+    let val = s[..len].parse::<u32>().ok()?;
+    Some((val, &s[len..]))
+}
+
+fn secs_to_offset_min(secs: i32) -> Option<i16> {
+    let mins = secs / 60;
+    (i32::from(MIN_OFFSET)..=i32::from(MAX_OFFSET))
+        .contains(&mins)
+        .then_some(mins as i16)
+}
+
+fn parse_rule_date_time(part: &str) -> Option<(RuleDate, i32)> {
+    let (date_str, time_secs) = match part.split_once('/') {
+        Some((d, t)) => {
+            let (secs, rest) = take_posix_offset(t, true)?;
+            if !rest.is_empty() {
+                return None;
+            }
+            (d, secs)
+        }
+        None => (part, 2 * 3_600),
+    };
+    let date = if let Some(m) = date_str.strip_prefix('M') {
+        let mut parts = m.split('.');
+        let month: u8 = parts.next()?.parse().ok()?;
+        let week: u8 = parts.next()?.parse().ok()?;
+        let weekday: u8 = parts.next()?.parse().ok()?;
+        if parts.next().is_some()
+            || !(1..=12).contains(&month)
+            || !(1..=5).contains(&week)
+            || weekday > 6
+        {
+            return None;
+        }
+        RuleDate::MonthWeekDay {
+            month,
+            week,
+            weekday,
+        }
+    } else if let Some(j) = date_str.strip_prefix('J') {
+        let n: u16 = j.parse().ok()?;
+        if !(1..=365).contains(&n) {
+            return None;
+        }
+        RuleDate::JulianNoLeap(n)
+    } else {
+        let n: u16 = date_str.parse().ok()?;
+        if n > 365 {
+            return None;
+        }
+        RuleDate::JulianZero(n)
+    };
+    Some((date, time_secs))
+}
+
+fn is_leap(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+/// Days since 1970-01-01 for `year-month-day` (works for any Gregorian year).
+fn civil_days(year: i32, month: u8, day: u8) -> i64 {
+    let y = i64::from(year) - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = (y - era * 400) as u64;
+    let m = u64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + u64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+/// Gregorian year of `utc` seconds since 1970.
+fn unix_year(utc: i64) -> i32 {
+    let z = utc.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (y + i64::from(m <= 2)) as i32
+}
+
+fn transition_utc(
+    year: i32,
+    date: RuleDate,
+    time_secs: i32,
+    offset_before_min: i16,
+) -> Option<i64> {
+    let days = match date {
+        RuleDate::MonthWeekDay {
+            month,
+            week,
+            weekday,
+        } => {
+            let first_day = civil_days(year, month, 1);
+            // 1970-01-01 was Thursday (4 with Sun=0).
+            let first_dow = (first_day + 4).rem_euclid(7) as u8;
+            let first = 1 + (weekday + 7 - first_dow) % 7;
+            let mut dom = first + (week - 1) * 7;
+            let dim = days_in_month(year, month);
+            if dom > dim {
+                dom -= 7;
+            }
+            civil_days(year, month, dom)
+        }
+        RuleDate::JulianNoLeap(n) => {
+            let doy = if is_leap(year) && n >= 60 {
+                i64::from(n)
+            } else {
+                i64::from(n - 1)
+            };
+            civil_days(year, 1, 1) + doy
+        }
+        RuleDate::JulianZero(n) => civil_days(year, 1, 1) + i64::from(n),
+    };
+    Some(days * 86_400 + i64::from(time_secs) - i64::from(offset_before_min) * 60)
+}
+
+/// Time zone information loaded from TZif (`/etc/localtime` or `$TZ`) or a POSIX TZ rule.
 #[derive(Clone, Debug)]
 pub struct LocalZone {
     /// Sorted transitions: `(utc_seconds, offset_minutes_after)`.
     transitions: Vec<(i64, i16)>,
     /// Offset before the first transition (or the only fixed offset).
     initial: i16,
+    /// Optional POSIX TZ rule for moments at or after the last transition (TZif v2+ footer or `$TZ`).
+    footer: Option<PosixRule>,
 }
 
 impl LocalZone {
@@ -364,6 +655,7 @@ impl LocalZone {
         LocalZone {
             transitions: vec![],
             initial: 0,
+            footer: None,
         }
     }
 
@@ -371,21 +663,30 @@ impl LocalZone {
         LocalZone {
             transitions: vec![],
             initial: offset_min.clamp(MIN_OFFSET, MAX_OFFSET),
+            footer: None,
         }
     }
 
-    /// Reads the developer computer's local time zone from `TZ` or `/etc/localtime`, falling back to UTC.
-    pub fn system() -> Self {
+    /// Reads the developer computer's local time zone from `TZ` or `/etc/localtime`.
+    /// Returns `None` when it can't be read, so callers can warn instead of silently assuming UTC.
+    pub fn try_system() -> Option<Self> {
         if let Ok(tz) = std::env::var("TZ") {
-            return Self::from_tz(&tz).unwrap_or_else(Self::utc);
+            return Self::from_tz(&tz);
         }
-        fs::read("/etc/localtime")
-            .ok()
-            .and_then(|bytes| Self::parse_tzif(&bytes))
-            .unwrap_or_else(Self::utc)
+        let bytes = fs::read("/etc/localtime").ok()?;
+        Self::parse_tzif(&bytes)
     }
 
-    /// Parses a `TZ` env var value: `UTC`, fixed offset (`+05:30`, `IST-5:30`, `UTC+5`), `:path`, or zoneinfo name.
+    /// Reads the system time zone, or returns UTC together with [`ZONE_FALLBACK`].
+    pub fn system_or_utc() -> (Self, Option<&'static str>) {
+        match Self::try_system() {
+            Some(zone) => (zone, None),
+            None => (Self::utc(), Some(ZONE_FALLBACK)),
+        }
+    }
+
+    /// Parses a `TZ` env var value: `UTC`, fixed offset (`+05:30`), POSIX rule (`EST5EDT,M3.2.0,M11.1.0`,
+    /// `IST-5:30`, `UTC+5`), `:path`, or zoneinfo name (`America/New_York`).
     pub fn from_tz(spec: &str) -> Option<Self> {
         let spec = spec.trim();
         if spec.is_empty() || spec.eq_ignore_ascii_case("utc") || spec.eq_ignore_ascii_case("gmt") {
@@ -397,11 +698,15 @@ impl LocalZone {
         if let Some(path) = spec.strip_prefix(':') {
             return fs::read(path).ok().and_then(|b| Self::parse_tzif(&b));
         }
-        if let Some(off) = parse_posix_fixed(spec) {
-            return Some(Self::fixed(off));
+        if let Some(rule) = PosixRule::parse(spec) {
+            return Some(LocalZone {
+                transitions: vec![],
+                initial: rule.std_offset,
+                footer: Some(rule),
+            });
         }
         // Zoneinfo name such as `Asia/Kolkata` or `America/New_York`.
-        if !spec.contains("..") && !spec.starts_with('/') {
+        if !spec.contains("..") && !spec.starts_with('/') && !spec.contains('\0') {
             for root in ["/usr/share/zoneinfo", "/var/db/timezone/zoneinfo"] {
                 let path = Path::new(root).join(spec);
                 if let Ok(bytes) = fs::read(path)
@@ -416,12 +721,27 @@ impl LocalZone {
 
     /// UTC offset in minutes at `utc` seconds since 1970.
     pub fn offset_at(&self, utc: u64) -> i16 {
-        let t = utc as i64;
-        let idx = self.transitions.partition_point(|it| it.0 <= t);
-        if idx == 0 {
-            self.initial
+        self.offset_at_i64(utc as i64)
+    }
+
+    fn offset_at_i64(&self, t: i64) -> i16 {
+        if let Some((last_t, last_off)) = self.transitions.last().copied() {
+            if t >= last_t {
+                return self
+                    .footer
+                    .as_ref()
+                    .map_or(last_off, |rule| rule.offset_at(t));
+            }
+            let idx = self.transitions.partition_point(|it| it.0 <= t);
+            if idx == 0 {
+                self.initial
+            } else {
+                self.transitions[idx - 1].1
+            }
         } else {
-            self.transitions[idx - 1].1
+            self.footer
+                .as_ref()
+                .map_or(self.initial, |rule| rule.offset_at(t))
         }
     }
 
@@ -429,16 +749,24 @@ impl LocalZone {
     /// Refuses nonexistent times in a spring-forward gap; picks the earlier occurrence on fall-back overlap.
     pub fn offset_for_local(&self, naive: u64) -> Result<i16, String> {
         let naive_i = naive as i64;
-        if self.transitions.is_empty() {
+        if self.transitions.is_empty() && self.footer.is_none() {
             return Ok(self.initial);
         }
-        // Collect candidate offsets near `naive` (within +/- 2 days).
         let mut candidates: Vec<i16> = Vec::new();
         let mut add = |off: i16| {
             if !candidates.contains(&off) {
                 candidates.push(off);
             }
         };
+        add(self.offset_at_i64(naive_i - 86_400));
+        add(self.offset_at_i64(naive_i));
+        add(self.offset_at_i64(naive_i + 86_400));
+        if let Some(rule) = &self.footer {
+            add(rule.std_offset);
+            if let Some(dst) = &rule.dst {
+                add(dst.offset);
+            }
+        }
         let approx_idx = self.transitions.partition_point(|it| it.0 <= naive_i);
         let lo = approx_idx.saturating_sub(2);
         let hi = (approx_idx + 2).min(self.transitions.len());
@@ -452,7 +780,7 @@ impl LocalZone {
         candidates.sort_by(|a, b| b.cmp(a));
         for off in candidates {
             let utc = naive_i - i64::from(off) * 60;
-            if utc >= 0 && self.offset_at(utc as u64) == off {
+            if utc >= 0 && self.offset_at_i64(utc) == off {
                 return Ok(off);
             }
         }
@@ -469,27 +797,50 @@ impl LocalZone {
         }
     }
 
-    /// Parses RFC 8536 TZif v1/v2/v3 bytes without `unsafe`.
+    /// Parses RFC 8536 TZif bytes (v1, v2, v3, v4 and later), including the POSIX TZ footer, without `unsafe`.
     pub fn parse_tzif(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < 44 || &bytes[0..4] != b"TZif" {
+        if bytes.len() < 44 || bytes.len() > 2 << 20 || &bytes[0..4] != b"TZif" {
             return None;
         }
         let version = bytes[4];
+        if version != 0 && !(b'2'..=b'9').contains(&version) {
+            return None;
+        }
         let u32_at = |buf: &[u8], off: usize| -> Option<usize> {
             let chunk: [u8; 4] = buf.get(off..off + 4)?.try_into().ok()?;
             Some(u32::from_be_bytes(chunk) as usize)
         };
-        let skip_v1 = |buf: &[u8]| -> Option<usize> {
+        let block_end = |buf: &[u8], wide: bool| -> Option<(usize, usize, usize)> {
             let isut = u32_at(buf, 20)?;
             let isstd = u32_at(buf, 24)?;
             let leap = u32_at(buf, 28)?;
             let time = u32_at(buf, 32)?;
             let ty = u32_at(buf, 36)?;
             let ch = u32_at(buf, 40)?;
-            Some(44 + time * 4 + time + ty * 6 + ch + leap * 8 + isstd + isut)
+            if ty == 0
+                || time > 100_000
+                || ty > 10_000
+                || ch > 100_000
+                || leap > 10_000
+                || isstd > 10_000
+                || isut > 10_000
+            {
+                return None;
+            }
+            let t_size = if wide { 8 } else { 4 };
+            let leap_size = if wide { 12 } else { 8 };
+            let end = 44usize
+                .checked_add(time.checked_mul(t_size)?)?
+                .checked_add(time)?
+                .checked_add(ty.checked_mul(6)?)?
+                .checked_add(ch)?
+                .checked_add(leap.checked_mul(leap_size)?)?
+                .checked_add(isstd)?
+                .checked_add(isut)?;
+            (end <= buf.len()).then_some((time, ty, end))
         };
-        let (buf, wide) = if version == b'2' || version == b'3' {
-            let start = skip_v1(bytes)?;
+        let (buf, wide) = if version >= b'2' {
+            let (_, _, start) = block_end(bytes, false)?;
             let second = bytes.get(start..)?;
             if second.len() < 44 || &second[0..4] != b"TZif" {
                 return None;
@@ -498,79 +849,112 @@ impl LocalZone {
         } else {
             (bytes, false)
         };
-        let time_cnt = u32_at(buf, 32)?;
-        let type_cnt = u32_at(buf, 36)?;
-        if type_cnt == 0 || time_cnt > 100_000 || type_cnt > 10_000 {
-            return None;
-        }
+        let (time_cnt, type_cnt, data_end) = block_end(buf, wide)?;
         let t_size = if wide { 8 } else { 4 };
         let times_end = 44 + time_cnt * t_size;
         let idx_end = times_end + time_cnt;
-        let types_end = idx_end + type_cnt * 6;
-        if buf.len() < types_end {
-            return None;
-        }
         let mut offsets = Vec::with_capacity(type_cnt);
         for i in 0..type_cnt {
             let base = idx_end + i * 6;
-            let secs = i32::from_be_bytes(buf[base..base + 4].try_into().ok()?);
-            let mins = (secs / 60).clamp(i32::from(MIN_OFFSET), i32::from(MAX_OFFSET)) as i16;
+            let secs = i32::from_be_bytes(buf.get(base..base + 4)?.try_into().ok()?);
+            let mins = secs_to_offset_min(secs)?;
             offsets.push(mins);
         }
         let mut transitions = Vec::with_capacity(time_cnt);
         for i in 0..time_cnt {
             let t = if wide {
                 let base = 44 + i * 8;
-                i64::from_be_bytes(buf[base..base + 8].try_into().ok()?)
+                i64::from_be_bytes(buf.get(base..base + 8)?.try_into().ok()?)
             } else {
                 let base = 44 + i * 4;
-                i64::from(i32::from_be_bytes(buf[base..base + 4].try_into().ok()?))
+                i64::from(i32::from_be_bytes(
+                    buf.get(base..base + 4)?.try_into().ok()?,
+                ))
             };
-            let ty = usize::from(buf[times_end + i]);
+            let ty = usize::from(*buf.get(times_end + i)?);
             let off = *offsets.get(ty)?;
             transitions.push((t, off));
         }
+        let footer = if wide {
+            let raw = buf.get(data_end..)?;
+            let text = std::str::from_utf8(raw).ok()?;
+            let inner = text.strip_prefix('\n')?.strip_suffix('\n')?;
+            if inner.is_empty() {
+                None
+            } else {
+                Some(PosixRule::parse(inner)?)
+            }
+        } else {
+            None
+        };
         Some(LocalZone {
             transitions,
             initial: offsets[0],
+            footer,
         })
     }
-}
-
-/// Parses a fixed POSIX TZ string such as `UTC+5` (UTC-5), `IST-5:30` (UTC+5:30) — POSIX sign is inverted!
-fn parse_posix_fixed(spec: &str) -> Option<i16> {
-    let idx = spec.find(|c: char| c.is_ascii_digit() || c == '+' || c == '-')?;
-    let name = &spec[..idx];
-    if name.len() < 3 || !name.bytes().all(|b| b.is_ascii_alphabetic()) {
-        return None;
-    }
-    let rest = &spec[idx..];
-    // Reject DST rules (e.g. `EST5EDT,...`); those need a TZif file.
-    if rest.contains(|c: char| c.is_ascii_alphabetic() || c == ',') {
-        return None;
-    }
-    let (posix_sign, digits) = match rest.as_bytes().first()? {
-        b'+' => (1i16, &rest[1..]),
-        b'-' => (-1i16, &rest[1..]),
-        _ => (1i16, rest),
-    };
-    let (h_str, m_str) = match digits.split_once(':') {
-        Some((h, m)) => (h, m),
-        None => (digits, "00"),
-    };
-    let h: i16 = h_str.parse().ok()?;
-    let m: i16 = m_str.parse().ok()?;
-    if h > 14 || m >= 60 {
-        return None;
-    }
-    // POSIX `IST-5:30` means UTC+05:30 (ahead of UTC).
-    let total = -posix_sign * (h * 60 + m);
-    (MIN_OFFSET..=MAX_OFFSET).contains(&total).then_some(total)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Builds a minimal RFC 8536 slim TZif file (v2, v3, or v4+) with the given 64-bit transitions and footer.
+    fn make_slim_tzif(
+        version: u8,
+        initial_secs: i32,
+        transitions: &[(i64, i32)],
+        footer: &str,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        // Empty v1 header (44 bytes, 1 dummy ttinfo, 1 abbr char '\0').
+        out.extend_from_slice(b"TZif");
+        out.push(version);
+        out.extend_from_slice(&[0u8; 15]);
+        out.extend_from_slice(&0u32.to_be_bytes()); // isut
+        out.extend_from_slice(&0u32.to_be_bytes()); // isstd
+        out.extend_from_slice(&0u32.to_be_bytes()); // leap
+        out.extend_from_slice(&0u32.to_be_bytes()); // time
+        out.extend_from_slice(&1u32.to_be_bytes()); // type
+        out.extend_from_slice(&1u32.to_be_bytes()); // char
+        out.extend_from_slice(&initial_secs.to_be_bytes());
+        out.extend_from_slice(&[0u8, 0u8]); // isdst, abbrind
+        out.push(0u8); // '\0'
+
+        // 64-bit v2+ block.
+        let mut offsets = vec![initial_secs];
+        for &(_, off) in transitions {
+            if !offsets.contains(&off) {
+                offsets.push(off);
+            }
+        }
+        out.extend_from_slice(b"TZif");
+        out.push(version);
+        out.extend_from_slice(&[0u8; 15]);
+        out.extend_from_slice(&0u32.to_be_bytes()); // isut
+        out.extend_from_slice(&0u32.to_be_bytes()); // isstd
+        out.extend_from_slice(&0u32.to_be_bytes()); // leap
+        out.extend_from_slice(&(transitions.len() as u32).to_be_bytes());
+        out.extend_from_slice(&(offsets.len() as u32).to_be_bytes());
+        out.extend_from_slice(&1u32.to_be_bytes()); // char
+        for &(t, _) in transitions {
+            out.extend_from_slice(&t.to_be_bytes());
+        }
+        for &(_, off) in transitions {
+            let idx = offsets.iter().position(|it| *it == off).unwrap() as u8;
+            out.push(idx);
+        }
+        for &off in &offsets {
+            out.extend_from_slice(&off.to_be_bytes());
+            out.extend_from_slice(&[0u8, 0u8]);
+        }
+        out.push(0u8); // '\0'
+        // Footer: `\n<rule>\n`
+        out.push(b'\n');
+        out.extend_from_slice(footer.as_bytes());
+        out.push(b'\n');
+        out
+    }
 
     #[test]
     fn hours_parse_display_and_shift_across_weekends_and_offsets() {
@@ -639,23 +1023,183 @@ mod tests {
         assert_eq!(when(explicit_off), "2026-12-28 14:00 UTC");
         assert_eq!(LocalZone::from_tz("IST-5:30").unwrap().offset_at(t), 330);
         assert_eq!(LocalZone::from_tz("UTC+5").unwrap().offset_at(t), -300);
+        assert_eq!(
+            LocalZone::from_tz("<+0530>-5:30").unwrap().offset_at(t),
+            330
+        );
+        assert!(LocalZone::from_tz("Not/ARealZone").is_none());
 
-        // Synthetic DST zone: jumps from +01:00 to +02:00 at 2026-03-29 01:00 UTC (02:00 -> 03:00 local),
-        // and falls back from +02:00 to +01:00 at 2026-10-25 01:00 UTC (03:00 -> 02:00 local).
-        let dst = LocalZone {
-            initial: 60,
-            transitions: vec![
-                (civil_to_unix(2026, 3, 29, 1, 0).unwrap() as i64, 120),
-                (civil_to_unix(2026, 10, 25, 1, 0).unwrap() as i64, 60),
-            ],
-        };
-        // Nonexistent spring-forward time 02:30 is refused.
-        assert!(parse_moment("2026-03-29 02:30", &dst).is_err());
-        // Fall-back overlap 02:30 picks the earlier (+02:00 -> 00:30 UTC) occurrence.
-        let overlap = parse_moment("2026-10-25 02:30", &dst).unwrap();
-        assert_eq!(when(overlap), "2026-10-25 00:30 UTC");
         for bad in ["2026-02-29 09:00", "2026-12-28", "2026-12-28 24:00", "soon"] {
             assert!(parse_moment(bad, &ist).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn slim_tzif_new_york_and_berlin_summer_winter_and_changes() {
+        // Slim New York: last explicit transition in 2007, footer carries 2007+ rules.
+        let ny_2007 = civil_to_unix(2007, 11, 4, 6, 0).unwrap() as i64;
+        let ny_bytes = make_slim_tzif(
+            b'2',
+            -5 * 3600,
+            &[(ny_2007, -5 * 3600)],
+            "EST5EDT,M3.2.0,M11.1.0",
+        );
+        let ny = LocalZone::parse_tzif(&ny_bytes).unwrap();
+        let ny_env = LocalZone::from_tz("EST5EDT,M3.2.0,M11.1.0").unwrap();
+        for zone in [&ny, &ny_env] {
+            // Winter 2027 (EST = -05:00)
+            assert_eq!(
+                when(parse_moment("2027-01-15 09:00", zone).unwrap()),
+                "2027-01-15 14:00 UTC"
+            );
+            // Summer 2027 (EDT = -04:00)
+            assert_eq!(
+                when(parse_moment("2027-07-01 09:00", zone).unwrap()),
+                "2027-07-01 13:00 UTC"
+            );
+            // Spring forward 2027-03-14: 02:00 EST -> 03:00 EDT (2nd Sunday of March).
+            assert_eq!(
+                when(parse_moment("2027-03-14 01:30", zone).unwrap()),
+                "2027-03-14 06:30 UTC"
+            );
+            assert!(parse_moment("2027-03-14 02:30", zone).is_err());
+            assert_eq!(
+                when(parse_moment("2027-03-14 03:30", zone).unwrap()),
+                "2027-03-14 07:30 UTC"
+            );
+            // Fall back 2027-11-07: 02:00 EDT -> 01:00 EST (1st Sunday of November).
+            // 01:30 occurs twice; picks the earlier EDT (-04:00 -> 05:30 UTC) occurrence.
+            assert_eq!(
+                when(parse_moment("2027-11-07 01:30", zone).unwrap()),
+                "2027-11-07 05:30 UTC"
+            );
+            assert_eq!(
+                when(parse_moment("2027-11-07 02:30", zone).unwrap()),
+                "2027-11-07 07:30 UTC"
+            );
+        }
+
+        // Slim Berlin (v4 header to verify version >= 4 works too): CET-1CEST,M3.5.0,M10.5.0/3
+        let berlin_2007 = civil_to_unix(2007, 10, 28, 1, 0).unwrap() as i64;
+        let berlin_bytes = make_slim_tzif(
+            b'4',
+            3600,
+            &[(berlin_2007, 3600)],
+            "CET-1CEST,M3.5.0,M10.5.0/3",
+        );
+        let berlin = LocalZone::parse_tzif(&berlin_bytes).unwrap();
+        // Winter 2027 (CET = +01:00)
+        assert_eq!(
+            when(parse_moment("2027-01-15 09:00", &berlin).unwrap()),
+            "2027-01-15 08:00 UTC"
+        );
+        // Summer 2027 (CEST = +02:00)
+        assert_eq!(
+            when(parse_moment("2027-07-01 09:00", &berlin).unwrap()),
+            "2027-07-01 07:00 UTC"
+        );
+        // Spring forward 2027-03-28: 02:00 CET -> 03:00 CEST (last Sunday of March).
+        assert_eq!(
+            when(parse_moment("2027-03-28 01:30", &berlin).unwrap()),
+            "2027-03-28 00:30 UTC"
+        );
+        assert!(parse_moment("2027-03-28 02:30", &berlin).is_err());
+        assert_eq!(
+            when(parse_moment("2027-03-28 03:30", &berlin).unwrap()),
+            "2027-03-28 01:30 UTC"
+        );
+        // Fall back 2027-10-31: 03:00 CEST -> 02:00 CET (last Sunday of October).
+        assert_eq!(
+            when(parse_moment("2027-10-31 02:30", &berlin).unwrap()),
+            "2027-10-31 00:30 UTC"
+        );
+        assert_eq!(
+            when(parse_moment("2027-10-31 03:30", &berlin).unwrap()),
+            "2027-10-31 02:30 UTC"
+        );
+
+        // J form (skips Feb 29): J60 is Mar 1 in both non-leap 2027 and leap 2028.
+        let j_zone = LocalZone::from_tz("STD0DST-1,J60/2,J300/2").unwrap();
+        assert_eq!(
+            when(parse_moment("2027-03-01 01:30", &j_zone).unwrap()),
+            "2027-03-01 01:30 UTC"
+        );
+        assert_eq!(
+            when(parse_moment("2027-03-01 03:30", &j_zone).unwrap()),
+            "2027-03-01 02:30 UTC"
+        );
+        assert_eq!(
+            when(parse_moment("2028-02-29 12:00", &j_zone).unwrap()),
+            "2028-02-29 12:00 UTC"
+        );
+        assert_eq!(
+            when(parse_moment("2028-03-01 03:30", &j_zone).unwrap()),
+            "2028-03-01 02:30 UTC"
+        );
+
+        // Zero-based n form (counts Feb 29): day 59 is Mar 1 in 2027, Feb 29 in leap 2028!
+        let n_zone = LocalZone::from_tz("STD0DST-1,59/2,300/2").unwrap();
+        assert_eq!(
+            when(parse_moment("2027-03-01 03:30", &n_zone).unwrap()),
+            "2027-03-01 02:30 UTC"
+        );
+        assert_eq!(
+            when(parse_moment("2028-02-29 03:30", &n_zone).unwrap()),
+            "2028-02-29 02:30 UTC"
+        );
+
+        // Southern hemisphere (DST spans Dec/Jan): Sydney AEST-10AEDT,M10.1.0,M4.1.0/3
+        let syd = LocalZone::from_tz("AEST-10AEDT,M10.1.0,M4.1.0/3").unwrap();
+        assert_eq!(
+            when(parse_moment("2027-01-15 09:00", &syd).unwrap()),
+            "2027-01-14 22:00 UTC"
+        );
+        assert_eq!(
+            when(parse_moment("2027-07-01 09:00", &syd).unwrap()),
+            "2027-06-30 23:00 UTC"
+        );
+    }
+
+    #[test]
+    fn tzif_and_posix_never_panic_on_cut_or_random_bytes() {
+        let ny_2007 = civil_to_unix(2007, 11, 4, 6, 0).unwrap() as i64;
+        let good = make_slim_tzif(
+            b'3',
+            -5 * 3600,
+            &[(ny_2007, -5 * 3600)],
+            "EST5EDT,M3.2.0,M11.1.0",
+        );
+        assert!(LocalZone::parse_tzif(&good).is_some());
+        // Every cut prefix must return None cleanly, never panic.
+        for cut in 0..good.len() {
+            assert!(LocalZone::parse_tzif(&good[..cut]).is_none(), "cut {cut}");
+        }
+        // Corrupted footer must return None.
+        let bad_footer = make_slim_tzif(b'3', 0, &[], "EST5EDT,M13.9.9");
+        assert!(LocalZone::parse_tzif(&bad_footer).is_none());
+
+        // 2,000 pseudo-random byte slices and mutated TZif payloads.
+        let mut seed = 0x5EED_CAFE_1234_5678u64;
+        let mut next_u64 = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed
+        };
+        for i in 0..2000 {
+            let len = (next_u64() as usize) % 256;
+            let mut buf = vec![0u8; len];
+            for b in &mut buf {
+                *b = (next_u64() >> 56) as u8;
+            }
+            if i % 3 == 0 && buf.len() >= 44 {
+                buf[0..4].copy_from_slice(b"TZif");
+                buf[4] = if i % 2 == 0 { b'3' } else { 0 };
+            }
+            let _ = LocalZone::parse_tzif(&buf);
+            if let Ok(s) = std::str::from_utf8(&buf) {
+                let _ = PosixRule::parse(s);
+            }
         }
     }
 }

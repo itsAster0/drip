@@ -1936,6 +1936,55 @@ fn start_moment_cancel_and_stop_holds_with_controlled_clock() {
         .unwrap();
     assert!(state(&keeper).channels["main"].waiting.is_some());
 
+    // Review point 2 & 3 (second review):
+    // - `--cancel` on a waiting share change for an already-going release must NOT claim "no phone has it".
+    // - A second `--at` (via Give or Share) names the waiting release and moment it replaces.
+    // - `--stop` when nothing is in `.next` and a release is waiting names both `--cancel` and stopping the live release.
+    let mut after_cancel = state(&keeper);
+    let before_cancel = after_cancel.clone();
+    after_cancel
+        .apply(&Change::Cancel("main".into()), now.load(Ordering::SeqCst))
+        .unwrap();
+    let cancel_will = words::will(
+        &before_cancel,
+        &after_cancel,
+        "main",
+        &Change::Cancel("main".into()),
+    );
+    let cancel_phones = words::phones(
+        &before_cancel,
+        &after_cancel,
+        "main",
+        &Change::Cancel("main".into()),
+    );
+    assert!(
+        cancel_will.contains("takes back the scheduled change for release 3")
+            && cancel_will.contains("phones that already have it keep it")
+            && !cancel_will.contains("no phone has it"),
+        "{cancel_will}"
+    );
+    assert!(
+        cancel_phones.contains("scheduled change for release 3 hasn't begun yet"),
+        "{cancel_phones}"
+    );
+    let replace_at = Change::Share {
+        channel: "main".into(),
+        shares: Shares::read("80").unwrap(),
+        rule: Rule::all(),
+        hours: None,
+        at: Some(sched_at + 1800),
+    };
+    let mut after_replace = before_cancel.clone();
+    after_replace
+        .apply(&replace_at, now.load(Ordering::SeqCst))
+        .unwrap();
+    let replace_will = words::will(&before_cancel, &after_replace, "main", &replace_at);
+    assert!(
+        replace_will.contains("replaces waiting release 3")
+            && replace_will.contains("was going to begin on"),
+        "{replace_will}"
+    );
+
     // Review point 1: stopping release 3 MUST also clear the waiting share/plan for release 3!
     let before_stop = state(&keeper);
     let mut after_stop = before_stop.clone();
@@ -2019,6 +2068,21 @@ fn start_moment_cancel_and_stop_holds_with_controlled_clock() {
             .as_ref()
             .map(|w| w.release),
         Some(4)
+    );
+    // Stopping in a hurry: when 2 is live for all, 4 is waiting, and nothing is in `.next`,
+    // `--stop` refuses and gives BOTH steps: first `--cancel` 4, then `--stop` stops 2.
+    let err = keeper
+        .ask(
+            APP,
+            keeper.book(APP).unwrap().count(),
+            &Change::Stop("main".into()),
+            "owner",
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("--cancel") && err.contains("stop release 2") && err.contains("--stop"),
+        "{err}"
     );
     now.store(at4, Ordering::SeqCst);
     keeper.tick().unwrap();

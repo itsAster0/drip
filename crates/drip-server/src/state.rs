@@ -758,6 +758,14 @@ impl State {
                 if channel.going.is_none()
                     && let Some(waiting) = &channel.waiting
                 {
+                    if channel.at() > 0 {
+                        return Err(format!(
+                            "Release {} is waiting to begin on {} and hasn't gone to any phone yet.\n  Fix: first take it back (`--cancel`), and if you want to stop release {} too, run `--stop` after that",
+                            waiting.release,
+                            when(waiting.at),
+                            channel.at()
+                        ));
+                    }
                     return Err(format!(
                         "Release {} is waiting to begin on {} and hasn't gone to any phone yet. Use `--cancel` to take it back",
                         waiting.release,

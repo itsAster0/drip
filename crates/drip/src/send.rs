@@ -7,7 +7,7 @@ use crate::release::{Kept, Result, at, one, read, write};
 use crate::server::Server;
 use drip_engine::release::{Key, List, Name, Rule, sha256};
 use drip_release::{Keys, Listed, Slip, Went, called, went_by_air, when};
-use drip_server::words::{moment, replaced_warning, shown_shares};
+use drip_server::words::{moment, named, replaced_warning, shown_shares};
 use drip_server::{Book, Hours, LocalZone, Part, Rollout, Shares, State, parse_moment};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -183,7 +183,12 @@ impl Online {
         at: Option<&str>,
         now_s: u64,
     ) -> Result<Rollout> {
-        let zone = LocalZone::system();
+        let (zone, zone_note) = LocalZone::system_or_utc();
+        if let Some(msg) = zone_note
+            && (steps.is_some() || at.is_some())
+        {
+            eprintln!("{msg}");
+        }
         let default_shares = self
             .book
             .as_ref()
@@ -291,7 +296,7 @@ impl Online {
                 }),
             ),
         };
-        let zone = LocalZone::system();
+        let (zone, _) = LocalZone::system_or_utc();
         let when_at = resolved
             .at
             .map(|t| format!(", beginning on {}", moment(t, Some(&zone))))
@@ -300,13 +305,33 @@ impl Online {
             "Release {number} goes to {address}, to {}{when_at}\n",
             shown_shares(&resolved.shares, &resolved.rule, resolved.hours, &channels)
         );
-        if resolved.at.is_none()
-            && let Some(book) = &self.book
-        {
+        if let Some(book) = &self.book {
             let is_all = resolved.shares.now == 100 && resolved.rule.is_empty();
             for channel in &channels {
-                if let Some(warn) = replaced_warning(&book.state, channel, number, is_all) {
+                if resolved.at.is_none()
+                    && let Some(warn) = replaced_warning(&book.state, channel, number, is_all)
+                {
                     out += &format!("  {warn}\n");
+                }
+                if let Some(w) = book
+                    .state
+                    .channels
+                    .get(channel)
+                    .and_then(|it| it.waiting.as_ref())
+                {
+                    if back_to.is_some() || (resolved.at.is_none() && w.release <= number) {
+                        out += &format!(
+                            "  This also takes back {} in `{channel}`, which was waiting to begin on {}\n",
+                            named(&book.state, w.release),
+                            moment(w.at, Some(&zone))
+                        );
+                    } else if resolved.at.is_some() {
+                        out += &format!(
+                            "  This replaces waiting {} in `{channel}`, which was going to begin on {}\n",
+                            named(&book.state, w.release),
+                            moment(w.at, Some(&zone))
+                        );
+                    }
                 }
             }
         }

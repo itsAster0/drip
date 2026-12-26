@@ -788,15 +788,89 @@ fn rules_on_channel_and_release_send() {
     // Cancel takes it back before it begins.
     let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--cancel", "--yes"]);
     assert!(ok && text.contains("hadn't begun yet"), "{text}");
-    // `--new --steps` sets default hours for new releases with explicit offset.
+    // `--new --for` and `--steps`: omitting them on a later `--new` preserves them; `--for all` / `--steps any` removes them.
     let (ok, text) = ann.drip(&[
         "channel",
         "app.drip",
         "main",
         "--new",
+        "--for",
+        "android 12..",
         "--steps",
         "mon-fri 9-17 UTC",
         "--yes",
     ]);
-    assert!(ok && text.contains("steps mon-fri 9-17 UTC"), "{text}");
+    assert!(
+        ok && text.contains("Android 12 or later") && text.contains("steps mon-fri 9-17 UTC"),
+        "{text}"
+    );
+    let (ok, text) = ann.drip(&[
+        "channel", "app.drip", "main", "--new", "--share", "25", "--yes",
+    ]);
+    assert!(
+        ok && text.contains("Android 12 or later") && text.contains("steps mon-fri 9-17 UTC"),
+        "{text}"
+    );
+    let (ok, text) = ann.drip(&[
+        "channel", "app.drip", "main", "--new", "--share", "100", "--for", "all", "--steps", "any",
+        "--yes",
+    ]);
+    assert!(
+        ok && text.contains("removes the rule") && text.contains("removes the step hours"),
+        "{text}"
+    );
+
+    // Unreadable TZ prints explicit notice instead of silently using UTC, AND a second `--at` / rollback warns about replaced waiting release.
+    let future2 = drip_server::format_offset(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 10_800,
+        0,
+    );
+    let future2_no_utc = future2.strip_suffix(" UTC").unwrap();
+    ann.write("app.drip", &script(6));
+    let out = ann
+        .command(&[
+            "release",
+            "app.drip",
+            "AndroidManifest.xml",
+            "--send",
+            "--yes",
+            "--at",
+            future2_no_utc,
+        ])
+        .env("TZ", "Not/AZone")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{text}");
+    assert!(
+        text.contains("Your time zone can't be read, so this is UTC"),
+        "{text}"
+    );
+    // Second `--at` release names the waiting release it replaces!
+    ann.write("app.drip", &script(7));
+    let (ok, text) = ann.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--at",
+        &future2,
+    ]);
+    assert!(ok && text.contains("replaces waiting release 6"), "{text}");
+    // Rollback names the waiting release it clears!
+    let (ok, text) = ann.drip(&[
+        "rollback",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--send",
+        "--yes",
+        "--to",
+        "1.0",
+    ]);
+    assert!(ok && text.contains("also takes back release 7"), "{text}");
 }
