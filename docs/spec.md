@@ -552,7 +552,7 @@ saved source profile: Profile = fetch_profile() fresh for 6h
 - **With a `key`, a new answer is merged.** A record with the same key keeps its place in memory and gets
   the new fields, so views keep their state and only changed rows are drawn. Records that are gone leave
   the list. The same key twice in one answer is an error.
-- Fetches run at the same time, as many as are needed. A limit for one server is [planned](later.md#a-limit-for-one-server).
+- Fetches run at the same time, as many as are needed. A way to limit them is [planned](later.md#always-and-flow).
 - `on courses.changed { changes => }` runs after a new answer differs from the last. Each change is
   `.Added(new)`, `.Removed(old)` or `.Changed(old, new)`, matched by `key`. The first answer isn't a change.
 - A field that the answer leaves out keeps its value. That is how `pinned` can belong to the app alone.

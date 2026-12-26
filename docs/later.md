@@ -55,7 +55,7 @@ each begins with a design.
 | 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, springs, and numbers that count. Tried on one app with all five, with frame times |
 | 20 | [A warning when a script holds up the screen](#a-script-that-holds-up-the-screen), while developing | How an app in development measures it, and a release has nothing of it. Small |
 | 21 | [Cheaper copies for workers](#cheaper-copies-for-workers) | Measure what the copies take. Then one packed block instead of a tree, for every type. Nothing changes in the language |
-| 22 | [A limit for one server](#a-limit-for-one-server), for a slow one | A setting of the `http` plugin: `settings http { at_once: 3 }`. Nothing new in the language. Before the port of VIT-AP Mate |
+| 22 | [`always`, `wait(until:)` and the plugin `flow`](#always-and-flow) | What an app needs to write its own limits, locks and retries in Drip. Before the port of VIT-AP Mate |
 
 The owner added 12 to 22 on 26 December 2026. The order from here on: the rest of 7, the first app on the server, 20, 21, 22, 6 with 13, 19, 15, 16.
 All of these come before the backlog.
@@ -365,32 +365,51 @@ other heap. Then the tree is freed, piece by piece. Reading the code says so, an
 
 **Look again at sharing lists** when steps 2 and 3 are there and a real app still misses a frame because of a copy.
 
-## A limit for one server
+## Always and flow
 
-**The gap:** VTOP takes about three requests at a time. In Drip each `source` starts its fetch at once, whatever else runs, and no app can say "three of these together".
+**The gap:** a function that gets another one can already limit it or try it again, in plain Drip. But when a call is cancelled in the middle, nothing after it runs. A trial
+counted runs with `running += 1` before and `running -= 1` after, and after a `timeout` the count stayed at 1 for ever. Any "busy" flag that a script keeps has the same hole.
 
 ```
-settings http { at_once: 3 }
+// In the plugin `flow`
+pub fn limited<T>(name: text, lanes: int, run: () -> T!) -> T! {
+  wait(until: (running[name] ?? 0) < lanes)
+  running[name] = (running[name] ?? 0) + 1
+  always { running[name] = (running[name] ?? 0) - 1 }
+  return run()
+}
+
+// In an app
+fn load(path: text) -> Page! { flow.limited("vtop", 3) { Http.get(path, cookies: cookies()) } }
 ```
 
-- **At most three requests to the same server run at a time**, whoever asks. The next ones wait in the plugin, the one that waited longest first. Every app can use it, and no
-  function, `source` or screen changes for it.
-- **A place is only held while a request is under way**, and not while a script thinks or waits. So a page that finds its session over holds none while it waits for the login, and
-  the login always gets one.
-- It's free again when the answer is there, after an error, and when the call is cancelled. One that is cancelled while it waits is never sent.
-- `connect` and `wait` count from the moment that it's sent. A `timeout` in the script counts the waiting too.
+**In the language**, because only the engine can do it:
 
-**One login for all pages needs nothing new.** A `single fn` that signs in is shared by everyone who asks, and a page calls it when there is no session. A trial with three pages
-at once gave one login, also when an old session ended in the middle.
+- **`always { }` runs once when its function ends, however that happens:** a `return`, a failure, a bug, `else undo`, a cancel or a closed scope. It counts from the line where
+  it stands. It can change state and can't pause or fail.
+- **`wait(until: ..)`** goes on when the condition is true. It looks again only when something that the condition reads has changed. Those that wait for the same thing go on one
+  after another, the one that waited longest first, and each sees what the one before changed.
+
+**In the plugin `flow`**, in Drip, so it can change over the air. An app has only the functions that it calls:
+
+| | What it does |
+|---|---|
+| `limited(name, lanes)` | At most so many at once with this name. With 1 it's a lock |
+| `retry(times)` | Tries again, and waits longer each time |
+| `pause_after(failures)` | Doesn't ask a broken server for a while |
+
+**To design first:** what `always` changes after a bug or `else undo`, which take back what the event did before, and in which order several of them run. What it does when its state is
+gone with the scope. How a condition that never comes true is found by `drip sim`. The rules go into [the model](../model/README.md).
+
+**One login for all pages needs none of it.** A `single fn` that signs in is shared by everyone who asks, and a page calls it when there is no session. A trial with three pages
+at once gave one login, also when an old session ended in the middle. Limit the request and not the page, so that a page that waits for the login holds no place.
 
 | Question | Decision | Why |
 |---|---|---|
-| A `queue` in the language, as the owner's first idea was? | Not now | It held its place during a whole block. So a login inside of it had to borrow one, and two queues could wait for each other. All of that is gone when only the request counts |
+| A `queue` in the language, `at most 3` on a function, or a setting of `http`? | None of them | Each does one thing. With `always`, a few lines of Drip do it, and the next idea needs no new language |
 | Does `single fn` let calls with other inputs run at the same time? | No, it stays [as it is](spec.md#one-run-at-a-time) | "Never twice at once" is a promise that sign-in and sending rely on. One run for each input, joined by all who ask, is a `source` with inputs: `marks(term).get()` |
-| Does what the user waits for go first? | Not in the first version | A plugin doesn't know who waits. If a real app shows that it's needed, the engine tells every plugin with the call, and the language stays the same |
-| Fewer at once on a slow connection? | Not in the first version | First measure whether three are too many there |
-
-**Before it's built:** measure in the port whether the limit makes pages come sooner, or keeps VTOP from refusing them. The setting starts without a limit, as today.
+| Does what the user waits for go first? | Not in the first version | A function doesn't know who waits. Taken up when a real app shows that it's needed |
+| One plugin, or one for each? | One, `flow` | They are used together, and what isn't called isn't in the app. Not `utils`: that name fits everything, so everything would end up there |
 
 ## Motion
 
