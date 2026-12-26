@@ -22,7 +22,8 @@ import java.nio.ByteBuffer
 class WeatherApp : Application(), Home {
     override val wakes by lazy {
         AppEngine({ Engine(this, Plugins(App(this))) }, { Log.w("drip", it) }) { engine, phone ->
-            val updates = Updates(this, "https://drip-server-production-1882b082.up.railway.app", channel = "main") {
+            val server = if (TRIAL) null else "https://drip-server-production-1882b082.up.railway.app"
+            val updates = Updates(this, server, channel = "main") {
                 Log.i("drip", it)
             }
             engine.start(updates, phone)

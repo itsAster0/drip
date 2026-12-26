@@ -1,8 +1,20 @@
 #!/bin/sh
 # Builds samples/weather/weather.apk, to try on a phone. Needs the same tools as tools/apk.
 # `samples/weather/build android-arm32` is only for old phones, and all targets of tools/android-library can stand there.
+# --unsigned first.der second.der [targets...] leaves out/weather/unsigned.apk and out/weather/release.
 # KEYSTORE and OUT_APK can be set, as in samples/trial/build.
 set -eu
+trial=true
+if [ "${1:-}" = --unsigned ]; then
+  [ "$#" -ge 3 ] || { echo "build --unsigned first.der second.der [targets...]" >&2; exit 1; }
+  first=$(realpath "$2")
+  second=$(realpath "$3")
+  for key in "$first" "$second"; do
+    openssl pkey -pubin -inform DER -in "$key" -pubcheck -noout > /dev/null
+  done
+  trial=false
+  shift 3
+fi
 cd "$(dirname "$0")/../.."
 sdk=${ANDROID_HOME:-$HOME/android}
 tools=$(ls -d "$sdk"/build-tools/*/ | sort -V | tail -1)
@@ -12,7 +24,7 @@ min=26
 out=$PWD/out/weather
 keystore=${KEYSTORE:-.keys/trial.jks}
 apk=${OUT_APK:-samples/weather/weather.apk}
-rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" "$out/project" "$(dirname "$keystore")" "$(dirname "$apk")"
+rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" "$out/project"
 
 cargo build --quiet -p drip
 drip="${CARGO_TARGET_DIR:-target}/debug/drip"
@@ -20,14 +32,22 @@ drip="${CARGO_TARGET_DIR:-target}/debug/drip"
 cp -R samples/weather/*.drip samples/weather/plugins "$out/project"
 app=$out/project/main.drip
 manifest=samples/weather/AndroidManifest.xml
-"$drip" keys "$app" > /dev/null
-"$drip" release "$app" "$manifest"
+if "$trial"; then
+  "$drip" keys "$app" > /dev/null
+else
+  mkdir "$out/project/.keys"
+  cp "$first" "$out/project/.keys/release.der"
+  cp "$second" "$out/project/.keys/second.der"
+fi
+# This fresh project has no upstream or server, even in a checkout with published releases.
+GIT_CEILING_DIRECTORIES="$out" "$drip" release "$app" "$manifest"
+printf 'package drip.weather\ninternal const val TRIAL = %s\n' "$trial" > "$out/Build.kt"
 cp -R "$out/project/release/app" "$out/assets/release"
 "$drip" native "$app" "$out/native"
 DRIP_PLUGINS="$out/native/rust/plugins.rs" tools/android-library "$@" &
 library=$!
 kotlinc -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d "$out/app.jar" \
-  android/renderer/*.kt android/plugin/*.kt android/engine/*.kt samples/weather/Weather.kt \
+  android/renderer/*.kt android/plugin/*.kt android/engine/*.kt samples/weather/Weather.kt "$out/Build.kt" \
   "$out"/native/kotlin/*.kt $(cat "$out/native/kotlin/files")
 "$tools/d8" --release --min-api $min --lib "$android" --output "$out/dex" "$out/app.jar" "$stdlib"
 wait $library
@@ -38,6 +58,14 @@ wait $library
 (cd "$out/dex" && zip -q -X ../app.base classes*.dex)
 (cd out && zip -q -X -0 -r weather/app.base lib)
 "$tools/zipalign" -f -P 16 4 "$out/app.base" "$out/aligned"
+if ! "$trial"; then
+  mv "$out/project/release" "$out/release"
+  mv "$out/aligned" "$out/unsigned.apk"
+  "$tools/zipalign" -c -P 16 4 "$out/unsigned.apk"
+  echo "Take $out/unsigned.apk and $out/release together"
+  exit 0
+fi
+mkdir -p "$(dirname "$keystore")" "$(dirname "$apk")"
 # A key for trying things only. It isn't in git, so an app from another computer has to be removed before this one fits.
 [ -f "$keystore" ] || keytool -genkeypair -keystore "$keystore" -storepass android -keypass android -alias trial \
   -keyalg RSA -validity 10000 -dname CN=drip-trial 2> /dev/null
