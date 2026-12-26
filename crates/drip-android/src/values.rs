@@ -97,6 +97,8 @@ pub enum Say<'a> {
     Left,
     /// This engine ends for the ready release, which needs another one. The user keeps the last picture until that has one.
     Restart,
+    /// Per-start sample for interested observers. See Usage::flags.
+    Memory(u8),
 }
 
 /// What the download needs next.
@@ -165,6 +167,7 @@ pub fn write(say: &Say) -> Vec<u8> {
         }
         Say::Left => out.push(9),
         Say::Restart => out.push(12),
+        Say::Memory(flags) => out.extend([13, *flags]),
         Say::Begins { number } => {
             out.push(11);
             out.extend(number.to_le_bytes());

@@ -101,6 +101,10 @@ impl Inbox {
 
 /// The app around the engine, as the engine's thread sees it.
 pub trait Phone: Measure {
+    fn observes(&self) -> bool {
+        false
+    }
+
     fn memory_cap(&self) -> u32 {
         u32::MAX
     }
@@ -234,6 +238,14 @@ pub fn run<P: Plugins + 'static>(
     let mut left = false;
     // A ready release starts after this one. It ends as when it's closed, so what came before is still done.
     let mut restarts = false;
+    let observes = phone.observes();
+    let mut last = None;
+    let mut sample = |app: &App, phone: &mut dyn Phone| {
+        let flags = app.usage().flags();
+        if last.replace(flags) != Some(flags) {
+            phone.say(&Say::Memory(flags));
+        }
+    };
     loop {
         let (mut all, closed) = inbox.take(most);
         if closed && all.is_empty() {
@@ -307,6 +319,9 @@ pub fn run<P: Plugins + 'static>(
             break;
         }
         if screen {
+            if observes {
+                sample(&app, phone);
+            }
             app.present(phone)?;
         } else {
             phone.is_well()?;
@@ -349,6 +364,9 @@ pub fn run<P: Plugins + 'static>(
         }
         // The first round only shows. Cleanup waits until nothing else came.
         let more = if idle { app.clean(phone) } else { true };
+        if observes && idle && screen {
+            sample(&app, phone);
+        }
         most = if more {
             Some(Duration::ZERO)
         } else {

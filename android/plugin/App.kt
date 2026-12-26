@@ -89,6 +89,8 @@ interface AppObserver {
     fun onStart(info: AppInfo) {}
     fun onShown(info: AppInfo) {}
     fun onWell(info: AppInfo) {}
+    /** Peak heap band (0 below 32 MB, then 64, 96, 128 and 4 above), a warning and a lower phone cap. */
+    fun onMemory(band: Int, warned: Boolean, lowered: Boolean) {}
     /** [bug] holds only the bug kind and source location numbers (e.g. `Range 3:7 0:2`), never any script or private value. */
     fun onBug(bug: String, release: String) {}
     /** [kind] is one of the stable names `Engine`, `OutOfMemory`, `StackOverflow`, `UnsatisfiedLink`, `Security`, `Error` or `Runtime` (never an obfuscated class name or message). */

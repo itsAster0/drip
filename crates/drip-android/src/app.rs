@@ -117,6 +117,13 @@ pub struct Usage {
     pub band: u8,
 }
 
+impl Usage {
+    /// Bits 0–2 hold the peak band. Hard failures already travel as bugs with their place.
+    pub fn flags(&self) -> u8 {
+        self.band | (u8::from(self.warned) << 3) | (u8::from(self.lowered) << 4)
+    }
+}
+
 pub struct App {
     lowered: bool,
     hard: Option<drip_vm::Place>,
@@ -1042,6 +1049,7 @@ pub mod tests {
                 Say::First => self.firsts += 1,
                 Say::Left => self.lefts += 1,
                 Say::Restart => self.restarts += 1,
+                Say::Memory(_) => {}
                 Say::Begins { number } => self.begun.push(number),
                 Say::Worked { number, why } => self.worked.push((number, why.map(Into::into))),
                 Say::Words(words) => {
@@ -1191,6 +1199,7 @@ pub mod tests {
             &mut phone,
         );
         assert!(app.usage().lowered);
+        assert_eq!(app.usage().flags(), 16);
         assert_eq!(app.settings().memory, 64 << 20);
         assert!(phone.troubles.is_empty(), "{:?}", phone.troubles);
         assert!(
@@ -1230,6 +1239,7 @@ pub mod tests {
             runs.press("Fill");
             clean(&mut runs);
             clean(&mut runs);
+            assert_eq!(runs.app.usage().flags(), 8);
             assert!(
                 runs.shows(&format!("warnings {count}")),
                 "{:?} {}",

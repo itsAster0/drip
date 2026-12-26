@@ -25,7 +25,7 @@ A `test answer Counts` and `test answer CountsServer` in `counts.drip` answer th
 **Public plugin interface.** `counts` uses no private door. Three general hooks are added to `drip.plugin` and `plugin.drip` for every plugin:
 
 1. `AppInfo` on `App`: read-only `id`, `release`, `build`, `channel`, `server`, `undone` (failed release numbers sent by Rust with the release) and `hasScreen`.
-2. `App.observe(AppObserver)`: `onStart`, `onShown`, `onWell`, `onBug`, `onFailed` (stable R8-safe kind only, no message) and `onSync`. All callbacks run off the engine and main threads on a serial background worker (`onSync` runs on `Server.kt`'s thread after an update look), guarded against exceptions, allocating nothing when unused.
+2. `App.observe(AppObserver)`: `onStart`, `onShown`, `onWell`, `onBug`, `onFailed` (stable R8-safe kind only, no message) `onMemory` (highest band, warning and lowering) and `onSync`. All callbacks run off the engine and main threads on a serial background worker (`onSync` runs on `Server.kt`'s thread after an update look), guarded against exceptions, allocating nothing when unused.
 3. `early: true` in `plugin.drip`: instantiates the plugin in `Plugins.begins()`, before `main`, as `Bugs` and `Log` do.
 
 **Starts, bugs, crashes and `cut`.** Only starts with a screen count (headless jobs do not, until opened). `onStart` writes an `open` marker (`pid`, `build`, `release`, `channel`, `day`, `had_bug`) in `noBackupFilesDir/counts/open` on a background thread. Each start is finalized once: at `onWell` (10 s, background, normal exit or restart), at `onFailed`, or on the next start if an old `open` remained. Three outcomes stay separate: **script bugs** (`bug_starts`, in `bad`), **real crashes** (`crashes`, in `bad`: `onFailed`, or on Android 11+ / API 30+ `ActivityManager.getHistoricalProcessExitReasons` matching `pid` with `CRASH`, `CRASH_NATIVE` or `ANR`), and **`cut`** (ended early for another or unknown reason: user swipe, low memory, battery, or any leftover `open` on Android 8–10 / API 26–29 where exit reasons do not exist). **`cut` is reported and shown, never in `bad`.** So `bad <= starts` always holds. Before `allow(true)` (when `ask` is `true`) and after `allow(false)`, nothing is recorded, no id is made and nothing is sent; on a first install before the module supplies its settings, the first start stays in memory only so an `ask: true` app never records or sends even if `main` crashes.
@@ -64,7 +64,7 @@ undone 8
 | `starts`, `bad`, `bug_starts`, `crashes`, `cut` | Non-negative counts since last send (`bug_starts <= bad`, `crashes <= bad`, `bad <= starts`; `cut` is separate from `bad`, omitted when 0) |
 | `bug <count> <place>` | Up to 16 lines; `<place>` matches `[A-Za-z][A-Za-z0-9]*( [0-9]+:[0-9]+){0,32}`, max 256 bytes, readable by `drip bug` |
 | `undone <number>` | Up to 16 lines; release numbers tried and undone on this phone since last sent |
-| `mem_warn`, `mem_over`, `mem_peak <band> <n>` | Optional (omitted when 0; reserved for soft/hard memory limits): starts over soft/hard limit (`<= starts`), peak band (`32`, `64`, `96`, `128`, `more` MB) |
+| `mem_warn`, `mem_over`, `mem_lower`, `mem_peak <band> <n>` | Optional (omitted when zero): starts with a warning, a hard failure (place on the Memory bug line) or a lowered cap (`<= starts`), peak band (`32`, `64`, `96`, `128`, `more` MB) |
 
 **Never sent:** any script or `private` value, memory contents, error or log message, IP or email address, name, phone model or OS version with the id,
 `ANDROID_ID`, IMEI, or any advertising id.

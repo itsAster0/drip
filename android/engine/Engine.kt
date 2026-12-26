@@ -286,7 +286,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 watchFirst = true
                 notifyStart()
             }
-            run(number, direct(module), parts.take().slice(), updates, memoryCap)
+            run(number, direct(module), parts.take().slice(), updates, memoryCap, if (plugins?.app?.hasObservers == true) 1 else 0)
         } finally {
             plugins?.ended()
             permissions?.ended()
@@ -444,6 +444,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 phone = nobody
                 gone.forEach(Phone::ended)
             }
+            13 -> {
+                val flags = bytes.get().toInt()
+                plugins?.app?.dispatch { it.onMemory(flags and 7, flags and 8 != 0, flags and 16 != 0) }
+            }
             11 -> synchronized(jobs) { jobs[bytes.getLong()] }?.begun = true
             12 -> {
                 restarts = true
@@ -586,7 +590,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     private external fun matches(facts: ByteBuffer, key: ByteBuffer, share: Int, rule: ByteBuffer): Boolean
     private external fun open(): Long
-    private external fun run(engine: Long, module: ByteBuffer, parts: ByteBuffer, updates: Updates?, cap: Int)
+    private external fun run(engine: Long, module: ByteBuffer, parts: ByteBuffer, updates: Updates?, cap: Int, observes: Int)
     private external fun send(engine: Long, event: ByteBuffer, size: Int)
     private external fun tell(engine: Long, news: ByteBuffer, size: Int): Boolean
     private external fun close(engine: Long)

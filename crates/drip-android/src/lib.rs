@@ -132,6 +132,7 @@ extern "system" fn Java_drip_engine_Engine_run(
     parts: Object,
     updates: Object,
     cap: i32,
+    observes: i32,
 ) {
     guard(env, || {
         let Some(inbox) = find(number) else {
@@ -173,7 +174,7 @@ extern "system" fn Java_drip_engine_Engine_run(
             &folders,
             vault,
             Plugins::new,
-            &mut env.phone(this, cap as u32)?,
+            &mut env.phone(this, cap as u32, observes != 0)?,
         )
     });
 }

@@ -179,6 +179,9 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             c1.begin(Phones.Month, false)
             c1.handleStart(info)
             c1.handleShown(info)
+            c1.onMemory(1, warned = true, lowered = true)
+            c1.onMemory(3, warned = true, lowered = true)
+            c1.drain()
             reasons[201] = ExitKind.CUT
 
             // Start 2: picks up Start 1 as `cut`, then crashes cleanly (CRASH -> in bad).
@@ -193,6 +196,8 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             c3.begin(Phones.Month, false)
             c3.handleStart(info)
             c3.handleShown(info)
+            c3.handleBug("Memory 2:5")
+            c3.handleBug("Memory 2:5")
             c3.handleBug("Range 3:7 0:2")
             c3.handleBug("not a valid bug with secret=123")
             c3.handleFailed()
@@ -204,7 +209,11 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(listOf("1"), lines["bug_starts"], "bug_starts")
             same(listOf("2"), lines["crashes"], "crashes")
             same(listOf("1"), lines["cut"], "cut")
-            same(listOf("1 Range 3:7 0:2"), lines["bug"], "only valid bug place")
+            same(listOf("1 Memory 2:5", "1 Range 3:7 0:2"), lines["bug"], "only valid bug places")
+            same(listOf("1"), lines["mem_warn"], "one warning per start through a cut")
+            same(listOf("1"), lines["mem_over"], "one hard failure per start")
+            same(listOf("1"), lines["mem_lower"], "lowered")
+            same(listOf("128 1"), lines["mem_peak"], "the highest sample survives restart")
             check("secret=123" !in server.received.single().body) { "invalid bug leaked" }
         }
         dir.deleteRecursively()
@@ -284,6 +293,7 @@ val countsTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("counts POST received") { bodies.isNotEmpty() }
         val body = bodies[0]
         val lines = parseLines(body)
+        same(listOf("32 1"), lines["mem_peak"], "real start reports the smallest band")
         same("drip", headersSeen[0]["user-agent"], "user-agent is drip")
         same(listOf("1"), lines["starts"], "starts")
         same(listOf("1"), lines["bad"], "bad")

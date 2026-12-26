@@ -221,8 +221,9 @@ impl Env {
     }
 
     /// Gives an object with the methods `present`, `measure` and `said` of `Engine.kt`.
-    pub fn phone(self, engine: Object, cap: u32) -> Result<Java, String> {
+    pub fn phone(self, engine: Object, cap: u32, observes: bool) -> Result<Java, String> {
         Ok(Java {
+            observes,
             cap,
             env: self,
             engine,
@@ -349,6 +350,7 @@ const CHANGES: &CStr = c"(Ljava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;";
 
 /// The renderer and the app behind `Engine.kt`, for the thread that `run` was called on.
 pub struct Java {
+    observes: bool,
     cap: u32,
     env: Env,
     engine: Object,
@@ -364,6 +366,10 @@ impl Java {
 }
 
 impl Phone for Java {
+    fn observes(&self) -> bool {
+        self.observes
+    }
+
     fn memory_cap(&self) -> u32 {
         self.cap
     }

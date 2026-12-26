@@ -76,6 +76,10 @@ class CountsCore internal constructor(
         val day: String,
         var hadBug: Boolean = false,
         val bugs: LinkedHashSet<String> = LinkedHashSet(),
+        var peak: Int = -1,
+        var warned: Boolean = false,
+        var lowered: Boolean = false,
+        var over: Boolean = false,
     )
 
     private class Bucket(
@@ -91,6 +95,7 @@ class CountsCore internal constructor(
         var bugStarts: Int = 0,
         var crashes: Int = 0,
         var cut: Int = 0,
+        val memory: IntArray = IntArray(8),
         val bugs: LinkedHashMap<String, Int> = LinkedHashMap(),
         val undone: LinkedHashSet<Long> = LinkedHashSet(),
     ) {
@@ -214,6 +219,17 @@ class CountsCore internal constructor(
 
     override fun onBug(bug: String, release: String) = enqueue { handleBug(bug) }
 
+    override fun onMemory(band: Int, warned: Boolean, lowered: Boolean) = enqueue {
+        lock.withLock {
+            val open = current ?: return@withLock
+            if (!isAllowedLocked() || band !in BANDS.indices) return@withLock
+            open.peak = maxOf(open.peak, band)
+            open.warned = open.warned || warned
+            open.lowered = open.lowered || lowered
+            if (settledCold) persistOpenLocked(open)
+        }
+    }
+
     override fun onWell(info: AppInfo) = enqueue { handleWell(info) }
 
     override fun onFailed(kind: String) = enqueue { handleFailed() }
@@ -276,6 +292,7 @@ class CountsCore internal constructor(
         if (bug.length > MAX_BUG_LEN || !BUG_PLACE.matches(bug)) return
         val open = current ?: return
         open.hadBug = true
+        if (bug.substringBefore(' ') == "Memory") open.over = true
         if (open.bugs.size < MAX_BUGS) open.bugs += bug
         if (settledCold) persistOpenLocked(open)
     }
@@ -328,6 +345,10 @@ class CountsCore internal constructor(
     private fun recordFinalizedLocked(open: OpenStart, crashed: Boolean, cut: Boolean) {
         val bucket = openBucketLocked(open.app, open.build, open.release, open.channel, open.day)
         bucket.starts += 1
+        if (open.warned) bucket.memory[0]++
+        if (open.over) bucket.memory[1]++
+        if (open.lowered) bucket.memory[2]++
+        if (open.peak in BANDS.indices) bucket.memory[3 + open.peak]++
         val isBad = open.hadBug || crashed
         if (isBad) bucket.bad += 1
         if (open.hadBug) bucket.bugStarts += 1
@@ -475,6 +496,9 @@ class CountsCore internal constructor(
             sb.append("bug_starts ").append(bucket.bugStarts).append('\n')
             sb.append("crashes ").append(bucket.crashes).append('\n')
             if (bucket.cut > 0) sb.append("cut ").append(bucket.cut).append('\n')
+            for ((i, n) in bucket.memory.withIndex()) {
+                if (n > 0) sb.append(MEMORY[i]).append(' ').append(n).append('\n')
+            }
             for (i in 0 until take) {
                 val (place, count) = bugs[i]
                 sb.append("bug ").append(count).append(' ').append(place).append('\n')
@@ -506,7 +530,7 @@ class CountsCore internal constructor(
             connection.outputStream.use { it.write(body) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            stream?.use { it.readBytes() }
+            stream?.close()
             when {
                 code in 200..299 -> PostResult.OK
                 code == 400 || code == 413 || code == 422 -> PostResult.DROP
@@ -599,6 +623,10 @@ class CountsCore internal constructor(
         sb.append("channel=").append(open.channel).append('\n')
         sb.append("day=").append(open.day).append('\n')
         sb.append("had_bug=").append(if (open.hadBug) "1" else "0").append('\n')
+        sb.append("peak=").append(open.peak).append('\n')
+        if (open.warned) sb.append("warned=1\n")
+        if (open.lowered) sb.append("lowered=1\n")
+        if (open.over) sb.append("over=1\n")
         for (bug in open.bugs) sb.append("bug=").append(bug).append('\n')
         writeAtomic(openFile, sb.toString().toByteArray(Charsets.UTF_8))
     }
@@ -612,6 +640,10 @@ class CountsCore internal constructor(
         var channel = ""
         var day = ""
         var hadBug = false
+        var peak = -1
+        var warned = false
+        var lowered = false
+        var over = false
         val bugs = LinkedHashSet<String>()
         for (line in text.lineSequence()) {
             val k = line.substringBefore('=', "")
@@ -623,12 +655,16 @@ class CountsCore internal constructor(
                 "release" -> release = v.toLongOrNull() ?: 0L
                 "channel" -> channel = v
                 "day" -> day = v
+                "peak" -> peak = v.toIntOrNull() ?: -1
+                "warned" -> warned = v == "1"
+                "lowered" -> lowered = v == "1"
+                "over" -> over = v == "1"
                 "had_bug" -> hadBug = v == "1"
                 "bug" -> if (v.length <= MAX_BUG_LEN && BUG_PLACE.matches(v) && bugs.size < MAX_BUGS) bugs += v
             }
         }
         if (app.isEmpty() || day.isEmpty()) return null
-        return OpenStart(pid, app, build, release, channel, day, hadBug, bugs)
+        return OpenStart(pid, app, build, release, channel, day, hadBug, bugs, peak, warned, lowered, over)
     }
 
     private fun readQueueLocked() {
@@ -656,6 +692,7 @@ class CountsCore internal constructor(
                 "bad" -> b.bad = v.toIntOrNull() ?: 0
                 "bug_starts" -> b.bugStarts = v.toIntOrNull() ?: 0
                 "crashes" -> b.crashes = v.toIntOrNull() ?: 0
+                "memory" -> v.split(',').take(b.memory.size).forEachIndexed { i, n -> b.memory[i] = n.toIntOrNull() ?: 0 }
                 "cut" -> b.cut = v.toIntOrNull() ?: 0
                 "bug" -> {
                     val count = v.substringBefore(' ', "").toIntOrNull() ?: continue
@@ -690,6 +727,7 @@ class CountsCore internal constructor(
             sb.append("bad=").append(b.bad).append('\n')
             sb.append("bug_starts=").append(b.bugStarts).append('\n')
             sb.append("crashes=").append(b.crashes).append('\n')
+            sb.append("memory=").append(b.memory.joinToString(",")).append('\n')
             if (b.cut > 0) sb.append("cut=").append(b.cut).append('\n')
             for ((place, count) in b.bugs) sb.append("bug=").append(count).append(' ').append(place).append('\n')
             for (num in b.undone) sb.append("undone=").append(num).append('\n')
@@ -735,6 +773,8 @@ class CountsCore internal constructor(
         private const val MAX_BACKOFF_MS = 3_600_000L
         private const val TIMEOUT_MS = 10_000
 
+        private val BANDS = listOf("32", "64", "96", "128", "more")
+        private val MEMORY = listOf("mem_warn", "mem_over", "mem_lower") + BANDS.map { "mem_peak $it" }
         private val BUG_PLACE = Regex("[A-Za-z][A-Za-z0-9]*( [0-9]+:[0-9]+){0,32}")
         private val random = SecureRandom()
         private val HEX = "0123456789abcdef".toCharArray()
