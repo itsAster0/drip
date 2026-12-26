@@ -190,10 +190,8 @@ impl Reader<'_> {
             return Ok(ItemKind::Settings(owner, fields));
         }
         // A declaration such as `saved each = 3` or `source kept: int` still names a value.
-        if self.kind() == Kind::Name
-            && (!self.fragment
-                || matches!(word, "memory" | "saved" | "workers" | "script" | "source"))
-        {
+        let limit = matches!(word, "memory" | "saved" | "workers" | "script" | "source");
+        if self.kind() == Kind::Name && (limit || !self.fragment) {
             let mut n = 1;
             while n < 4 && self.ahead(n) == Kind::Name {
                 n += 1;
@@ -213,6 +211,14 @@ impl Reader<'_> {
                     .map(|at| self.text(at))
                     .collect::<Vec<_>>()
                     .join(" ");
+                // Retain misspellings for suggestions, but report malformed declarations
+                // such as `use 5` here, while we can still recover on the next line.
+                if !limit {
+                    let fields = drip_code::settings::Settings::default().fields();
+                    if crate::check::closest(&key, fields.iter().map(|f| f.0)).is_none() {
+                        return Err(self.expected("a declaration, such as `fn` or `screen`"));
+                    }
+                }
                 self.at += n;
                 let value = self.text(self.at).to_string();
                 self.bump();
