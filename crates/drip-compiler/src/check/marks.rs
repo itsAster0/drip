@@ -277,17 +277,7 @@ impl<'a> Checker<'a> {
                 match owner {
                     None => {
                         for field in fields {
-                            if let Some(idx) = self
-                                .plugin_settings
-                                .iter()
-                                .position(|s| s.file == file && s.name == field.name.text)
-                            {
-                                marks.push(Mark {
-                                    file,
-                                    span: field.name.span,
-                                    means: Means::Setting(idx),
-                                });
-                            }
+                            self.setting_names(marks, file, file, field);
                             if let Some(ty) = &field.ty {
                                 if ty.text == "size" {
                                     marks.push(Mark {
@@ -357,21 +347,45 @@ impl<'a> Checker<'a> {
                             means: Means::File(pfile),
                         });
                         for field in fields {
-                            if let Some(idx) = self
-                                .plugin_settings
-                                .iter()
-                                .position(|s| s.file == pfile && s.name == field.name.text)
-                            {
-                                marks.push(Mark {
-                                    file,
-                                    span: field.name.span,
-                                    means: Means::Setting(idx),
-                                });
-                            }
+                            self.setting_names(marks, file, pfile, field);
                         }
                     }
                 }
             }
+        }
+    }
+
+    fn setting_names(
+        &self,
+        marks: &mut Vec<Mark>,
+        file: usize,
+        plugin: usize,
+        field: &tree::Setting,
+    ) {
+        let Some((idx, setting)) = self
+            .plugin_settings
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.file == plugin && s.name == field.name.text)
+        else {
+            return;
+        };
+        marks.push(Mark {
+            file,
+            span: field.name.span,
+            means: Means::Setting(idx),
+        });
+        // The app can choose a different case. Resolve the name written at each site.
+        if let tree::ExprKind::Dot(name) = &field.value.kind
+            && let Some(&id) = self.own[plugin].get(&*setting.ty)
+            && let Node::Enum(en) = self.nodes[id]
+            && let Some(at) = en.cases.iter().position(|case| case.name.text == name.text)
+        {
+            marks.push(Mark {
+                file,
+                span: name.span,
+                means: Means::Case(id, at),
+            });
         }
     }
 

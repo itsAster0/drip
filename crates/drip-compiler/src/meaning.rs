@@ -503,6 +503,31 @@ pub effect Wires {
         apps
     }
 
+    #[test]
+    fn a_setting_can_override_an_enum_default() {
+        let app = "use counts\nsettings counts { phones: .Off }";
+        let plugin = "pub enum Phones {\nOff\nMonth\n}\npub settings {\n/// How long a phone id lasts.\nphones: Phones = .Month\n}";
+        let sources = [
+            Source {
+                name: "app",
+                text: app,
+                plugin: false,
+            },
+            Source {
+                name: "counts",
+                text: plugin,
+                plugin: true,
+            },
+        ];
+        for (file, name) in [(0, "Off"), (1, "Month")] {
+            let at = sources[file].text.rfind(name).unwrap();
+            noted(&sources, &[], Which::At(file, at), |noted| {
+                let (made, span) = noted.at(file, at).expect(name).place.expect(name);
+                assert_eq!((made, span.start), (1, plugin.find(name).unwrap()));
+            });
+        }
+    }
+
     /// Every name in these apps means something, and its place has the same name.
     #[test]
     fn every_name_is_known() {
