@@ -12,8 +12,7 @@ This describes version 1 of the language. `drip run` calls `main`, `drip test` r
    `.Offline` from `.Denied`. `fail(err, "Couldn't load the stops")` keeps the kind and changes the words.
 3. **Drawing can't wait and can't change state.** That goes for the body of a `screen` or `view` and all that it calls. Fetched
    data comes from a `source`. All else that waits, also a fetch that only a tap needs, belongs in an event, such as a button's block.
-4. **There is no `async` or `await`.** `let page = Http.get(url) else fail` waits by itself. Other events run meanwhile, so read
-   state again after it.
+4. **There is no `async` or `await`.** `let page = Http.get(url) else fail` waits by itself. Other events run meanwhile, so read state again after it.
 5. **There are no exceptions.** A `T!` has to be handled with `else` where it is called. A `T?` has to be looked into.
 6. **Only the file that declares a type can set its fields.** Others read them and call that file's `pub fn`.
 7. `if` needs a `bool`: write `if items.len > 0`. A value that can be missing needs `if let`.

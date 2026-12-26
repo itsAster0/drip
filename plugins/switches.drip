@@ -12,6 +12,11 @@ pub effect Switches {
   on changed: [text: Value]
 }
 
+// A test supplies the complete answer with happen(Switches.changed, values).
+test answer Switches {
+  begin() { }
+}
+
 saved(in: .device) latest: [text: Value] = [:]
 state at_start = latest
 // A build can hold more plugins than the running module uses.
