@@ -16,6 +16,8 @@ class Release(
     val madeFor: String,
     /** Nobody has seen its first screen yet. One that fails before that is tried once more, and then undone. */
     val isNew: Boolean,
+    /** Release numbers that were tried and undone on this phone, sent by Rust with the release. */
+    val undone: List<Long> = emptyList(),
 )
 
 /**
@@ -74,6 +76,7 @@ class Updates(
     private val path = folder.path.encodeToByteArray()
     private val place = ByteBuffer.allocateDirect(path.size).put(path)
 
+    internal val serverUrl: String? = server
     internal val channels = channel?.let { Channels(it, folder) }
     internal val server = server?.let { Server(this, it, folder, told) }
 

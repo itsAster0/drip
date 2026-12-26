@@ -1,0 +1,35 @@
+// Test app for the `counts` plugin: triggers a bug with a `private` value in scope.
+use counts
+needs CountsServer("counts.example")
+
+saved secret: private text = "TOP_SECRET_TOKEN_98765"
+state last_secret: private text = ""
+state status = "ready"
+
+fn cause_bug(token: private text) {
+  last_secret = token
+  let items: [int] = []
+  let out = items[9]
+  status = "{out}"
+}
+
+screen Home() {
+  column(pad: 16, gap: 12) {
+    text("Counts {status}")
+    button("Trigger bug") { cause_bug(secret) }
+    button("Allow on") {
+      Counts.allow(true)
+      status = if Counts.allowed() { "allowed" } else { "denied" }
+    }
+    button("Allow off") {
+      Counts.allow(false)
+      status = if Counts.allowed() { "allowed" } else { "denied" }
+    }
+  }
+}
+
+fn main() {
+  Counts.setup(counts.Setup { phones: .Month, ask: false })
+  CountsServer.to("https://counts.example")
+  open(Home())
+}

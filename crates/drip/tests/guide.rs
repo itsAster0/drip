@@ -4,7 +4,7 @@
 use drip_compiler::{Error, Source, check, format};
 use std::process::Command;
 
-const TOPICS: [&str; 15] = [
+const TOPICS: [&str; 16] = [
     "habits",
     "types",
     "errors",
@@ -20,6 +20,7 @@ const TOPICS: [&str; 15] = [
     "sim",
     "release",
     "channels",
+    "counts",
 ];
 
 fn drip(args: &[&str]) -> (i32, String, String) {
