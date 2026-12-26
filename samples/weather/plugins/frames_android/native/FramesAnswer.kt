@@ -16,6 +16,10 @@ class FramesAnswer(private val app: App) : Frames {
     private class Frame(val at: Long, val took: Long, val late: Boolean)
 
     // Only on that thread.
+    private val version by lazy {
+        @Suppress("DEPRECATION")
+        app.context.packageManager.getPackageInfo(app.context.packageName, 0).versionName.orEmpty()
+    }
     private val frames = ArrayDeque<Frame>()
     private var asked = 0L
     private var measured: Window? = null
@@ -56,6 +60,8 @@ class FramesAnswer(private val app: App) : Frames {
                     usual = took.getOrElse(took.size / 2) { 0.0 },
                     slowest = took.lastOrNull() ?: 0.0,
                     late = frames.count { it.late }.toLong(),
+                    version = version,
+                    release = app.info.release,
                 ),
             )
         }

@@ -282,6 +282,7 @@ view Measures() {
         Number("Usual frame", "{one_place(now.usual)} ms")
         Number("Slowest", "{one_place(now.slowest)} ms")
         Number("Too late", "{now.late}")
+        text("App {now.version} · Release {now.release}", .small, ink: .pill)
       } else {
         text("Measuring", .small, ink: .pill)
       }
@@ -661,6 +662,7 @@ test "the frames are shown when somebody asks" {
   wait(1s)
   check(shows("of 60 frames a second"))
   check(shows("4.2 ms"))
+  check(shows("App 2.0 · Release 7"))
   press("Show the frames")
   check(!shows("4.2 ms"))
 }
