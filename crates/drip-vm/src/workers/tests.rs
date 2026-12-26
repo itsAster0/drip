@@ -401,3 +401,24 @@ fn an_app_that_goes_waits_for_no_thread() {
     thread::sleep(Duration::from_millis(5));
     assert_eq!(shared.held(), 0);
 }
+
+#[test]
+fn a_release_sets_the_worker_count_memory_and_waiting_calls() {
+    let settings = drip_code::settings::Settings {
+        pool: 20 << 20,
+        workers: 1,
+        waiting: 9,
+        steps: 15_000_000,
+        ..Default::default()
+    };
+    let config = Config::for_app(LIMITS, settings);
+    assert_eq!(
+        (
+            config.limits.bytes,
+            config.threads,
+            config.waiting,
+            config.limits.steps
+        ),
+        (20 << 20, 1, 9, 15_000_000)
+    );
+}

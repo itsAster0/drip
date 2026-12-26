@@ -23,6 +23,7 @@ mod outline;
 mod read;
 mod rename;
 mod screens_asked;
+pub mod settings;
 mod show;
 #[cfg(test)]
 mod tests;

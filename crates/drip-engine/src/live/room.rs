@@ -337,8 +337,8 @@ impl Store {
     /// Does a bit of the work once the limit is near: looks at some answers, or removes the one that wasn't used for longest. Says whether
     /// there may be more to do.
     pub fn make_room(&mut self, sources: &Sources) -> bool {
-        let near = self.saved.most() / 8 * 7;
-        if self.saved.size() <= near {
+        let near = self.saved.trim_at();
+        if self.saved.size() < near {
             return false;
         }
         let mut changes = Changes::new();

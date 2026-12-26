@@ -163,6 +163,17 @@ impl App {
     /// Adds what the files use, and the plugins that do the work of the effects in there, which nobody has to name. A plugin that only lies in
     /// the folder stays out: what it does by itself, its code for the phone and its permissions belong to apps that use it.
     fn add_reached(&mut self, folder: &Path, open: &Open) -> Result<(), String> {
+        let app = folder.join("app.drip");
+        if !self.files.iter().all(|file| file.plugin)
+            && let Ok(text) = text_of(&app, open)
+            && read_once(&text)
+                .file
+                .items
+                .iter()
+                .any(|i| matches!(i.kind, ItemKind::Limit(..)))
+        {
+            self.add(&app, false, open)?;
+        }
         self.add_used(folder, open)?;
         let doers = doers(folder, open);
         let app = folder.join("app.drip");

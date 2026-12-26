@@ -1015,3 +1015,9 @@ fn fill(n: int) {
   for i in 0..n { now.push(i) }
   all = now
 }
+=== E097 An app setting does not fit
+Write each limit once in app.drip. Sizes use KB or MB. Check the ranges and defaults with drip settings.
+--- wrong
+memory warn at 100%
+--- right
+memory warn at 75%

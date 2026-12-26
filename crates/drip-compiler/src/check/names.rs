@@ -257,6 +257,18 @@ impl<'a> Checker<'a> {
                 }
                 return;
             }
+            ItemKind::Limit(..) => {
+                if scope.is_some() {
+                    self.error_in(
+                        file,
+                        "E097",
+                        item.span,
+                        "A limit belongs to the whole app",
+                        "write it outside the scope in app.drip",
+                    );
+                }
+                return;
+            }
             ItemKind::Ignore(it) => {
                 if matches!(self.files[file].from, From::Plugin) {
                     let message = "Only the app turns warnings off, and not a plugin";

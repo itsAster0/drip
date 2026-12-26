@@ -296,7 +296,7 @@ fn sizes_have_a_limit() {
     two.extend(kept("small", "1"));
     assert_eq!(
         saved.write(two, false),
-        Err(Error::ValueTooLarge(MAX_VALUE + 1))
+        Err(Error::ValueTooLarge(MAX_VALUE + 1, MAX_VALUE))
     );
     assert_eq!(saved.get(b"small"), None);
 
@@ -905,4 +905,28 @@ fn saved_file_bytes_are_word_size_independent() {
     let reopened = Saved::open_on(disk2.places(), ToyVault::default()).unwrap();
     assert_eq!(reopened.get(b"k"), Some(&b"val"[..]));
     assert_eq!(reopened.get(b"big"), Some(&i64::MAX.to_le_bytes()[..]));
+}
+
+#[test]
+fn lower_limits_keep_old_data_and_allow_it_to_shrink() {
+    let disk = Pretend::new(0);
+    let mut saved = Saved::open_on(disk.places(), ToyVault::default()).unwrap();
+    saved.write(kept("x", vec![1; 5000]), false).unwrap();
+    saved.flush().unwrap();
+    drop(saved);
+    let mut saved = Saved::open_on(disk.places(), ToyVault::default()).unwrap();
+    saved.configure(drip_code::settings::Settings {
+        each: 1024,
+        ..Default::default()
+    });
+    assert_eq!(saved.get(b"x").unwrap().len(), 5000);
+    saved.write(kept("x", vec![2; 4000]), false).unwrap();
+    let mut both = kept("x", vec![3; 4001]);
+    both.extend(kept("y", "small"));
+    assert!(matches!(
+        saved.write(both, false),
+        Err(Error::ValueTooLarge(_, 1024))
+    ));
+    assert_eq!(saved.get(b"x").unwrap().len(), 4000);
+    assert!(saved.get(b"y").is_none());
 }

@@ -346,6 +346,8 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
     let view_exact = std::mem::take(&mut checker.view_exact);
     let views_asked = std::mem::take(&mut checker.views_asked);
     let mut app = checker.into_app();
+    crate::settings::limits(sources, &trees, &mut app, &mut errors);
+    good &= errors.iter().all(|e| e.warning);
     if !asks.is_empty() {
         return Checked {
             errors,
@@ -696,6 +698,8 @@ impl<'a> Checker<'a> {
         // The translators get them in this order, with those of the language at the end.
         self.words.sort_by_key(|it| (it.file, it.span.start));
         App {
+            settings: Default::default(),
+            set_at: Default::default(),
             files: self.files,
             decls: self.decls,
             words: self.words,

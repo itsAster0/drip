@@ -215,7 +215,12 @@ pub fn run(file: &String) -> bool {
         return false;
     }
     let start = built.runs[0].start.clone();
-    let results = match live::run(built.module.clone(), &start, LIMITS, &mut Real) {
+    let results = match live::run(
+        built.module.clone(),
+        &start,
+        LIMITS.for_app(built.module.settings),
+        &mut Real,
+    ) {
         Outcome::Gave(results) => results,
         Outcome::Bug(failure) => {
             show_bug(app, &built, &failure);
@@ -404,7 +409,7 @@ fn run_one(built: &Built, at: usize, want: Want, costs: bool) -> (Outcome, Seen)
         &built.module,
         &run.earlier,
         &run.start,
-        LIMITS,
+        LIMITS.for_app(built.module.settings),
         &mut time,
         &mut seen,
         Eyes::default(),
@@ -426,7 +431,7 @@ pub fn run_looked(built: &Built, at: usize, want: Want, eyes: Eyes) -> (Outcome,
         &built.module,
         &run.earlier,
         &run.start,
-        LIMITS,
+        LIMITS.for_app(built.module.settings),
         &mut MadeUp { left: PAUSES },
         &mut seen,
         eyes,

@@ -215,11 +215,12 @@ pub fn run<P: Plugins + 'static>(
         files: Some(files),
         recorder,
     };
+    let settings = module.settings;
     let mut app = App::new(module, Some(saved), now(), Some(rust), name, replays, phone);
     let outside = inbox.clone();
     let config = workers::Config {
         begins: crate::in_background,
-        ..workers::Config::new(LIMITS)
+        ..workers::Config::for_app(LIMITS, settings)
     };
     let sink = move |done| {
         outside.send(Came::Worker(done));

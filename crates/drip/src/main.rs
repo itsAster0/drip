@@ -33,6 +33,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
+drip settings <app.drip>                   Lists limits, ranges and where each is set
 drip fmt <files> [--check]                 Formats files. With --check it only says which ones it would change
 drip check <files> [--json] [--texts]      Finds mistakes in files and in those they use. With --texts also what has no `tr`.
                                            Ends with 0 when there are only warnings
@@ -128,6 +129,7 @@ fn main() -> ExitCode {
     let unknown = rest.iter().any(|arg| arg.starts_with('-'));
     let good = match (command, rest.as_slice()) {
         _ if unknown => None,
+        ("settings", [file]) => Some(settings(file)),
         ("guide", []) => print(guide::page(None)),
         ("guide", [topic]) => print(guide::page(Some(topic))),
         ("explain", [code]) => print(explain::explain(code)),
@@ -516,4 +518,30 @@ fn byte_of(text: &str, line: usize, column: usize) -> Option<usize> {
         let length = text[start..end].chars().count();
         (length == before).then_some(end)
     })
+}
+
+fn settings(file: &String) -> bool {
+    use drip_compiler::settings::display;
+    let Some(app) = run::only(file) else {
+        return false;
+    };
+    let Some(typed) = run::checked(&app) else {
+        return false;
+    };
+    for (key, n, low, high) in typed.settings.fields() {
+        let source = typed.set_at.get(key).map_or_else(
+            || "default".to_owned(),
+            |&(at, span)| {
+                let f = &app.files[at];
+                format!("{}:{}", f.path, drip_compiler::place(&f.text, span.start).0)
+            },
+        );
+        println!(
+            "{key} {}  ({source}, {} to {})",
+            display(key, n),
+            display(key, low),
+            display(key, high)
+        );
+    }
+    true
 }

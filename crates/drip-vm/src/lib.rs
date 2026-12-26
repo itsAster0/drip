@@ -60,6 +60,16 @@ pub struct Limits {
     pub event: usize,
 }
 
+impl Limits {
+    pub fn for_app(self, settings: drip_code::settings::Settings) -> Self {
+        Self {
+            steps: settings.steps.into(),
+            bytes: settings.memory as usize,
+            ..self
+        }
+    }
+}
+
 /// What a function gave back, as a slice of at most 8.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Results {

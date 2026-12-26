@@ -42,6 +42,7 @@ impl Reader<'_> {
                     | ItemKind::UseMade(_)
                     | ItemKind::Ignore(_)
                     | ItemKind::Targets(_)
+                    | ItemKind::Limit(..)
                     | ItemKind::Needs(_)
                     | ItemKind::Answer { .. }
                     | ItemKind::On(_)
@@ -76,6 +77,44 @@ impl Reader<'_> {
         } else {
             ""
         };
+        // A declaration such as `saved each = 3` or `source kept: int` still names a value.
+        if self.kind() == Kind::Name && !self.fragment {
+            let mut n = 1;
+            while n < 4 && self.ahead(n) == Kind::Name {
+                n += 1;
+            }
+            if matches!(
+                self.ahead(n),
+                Kind::Int | Kind::Num | Kind::Duration | Kind::True | Kind::False
+            ) || (word == "memory"
+                && self.text(self.at + 1) == "lower"
+                && n == 3
+                && matches!(self.ahead(n), Kind::Line | Kind::End))
+            {
+                if self.ahead(n) == Kind::Line || self.ahead(n) == Kind::End {
+                    n -= 1;
+                }
+                let key = (self.at..self.at + n)
+                    .map(|at| self.text(at))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.at += n;
+                let value = self.text(self.at).to_string();
+                self.bump();
+                let unit = if self.kind() == Kind::Percent
+                    || self.kind() == Kind::Name && self.gap() < 2
+                {
+                    if self.kind() == Kind::Percent {
+                        self.tighten();
+                    }
+                    let at = self.bump();
+                    self.text(at).to_string()
+                } else {
+                    String::new()
+                };
+                return Ok(ItemKind::Limit(key, value, unit));
+            }
+        }
         match word {
             "use" if named => {
                 self.bump();

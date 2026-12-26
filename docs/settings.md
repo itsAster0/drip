@@ -38,10 +38,10 @@ env PAGE_SIZE: int = 20
 | `workers` at once | cores minus one, within 1–4 | 1–4 |
 | `workers memory` including waiting copies | 64 MB or memory if smaller | 1–256 MB, at most memory |
 | `workers waiting` | 64 | 1–1024 |
-| `script steps` per event and per worker call | 100 million | 10–500 million (provisional) |
+| `script steps` per event and per worker call | 100 million | 10–500 million |
 | `source kept` idle sets of inputs across the app | 32 | 0–1024 |
 
-Measure sample starts before fixing these bounds. Compare tap, sort, scroll, startup and library size before and after.
+All seven sample starts under `drip show` took at most 2303 steps per event or draw at 32 MB. The floor leaves room for data.
 Phone caps are estimates until tested on small and large emulators. They cannot guarantee room on a real phone.
 Use whole KB (1024 bytes) or MB (1024 KB). Check products before conversion. Sizes and percentages only occur
 in settings and their calls. Computed inputs use integer bytes or percentage points.

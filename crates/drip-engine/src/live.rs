@@ -452,6 +452,7 @@ impl Engine for Here<'_> {
 }
 
 pub struct Live<I> {
+    pub settings: drip_code::settings::Settings,
     /// Knows names and values. Running something in it is for `Live` alone.
     pub vm: I,
     /// Scopes, tasks, calls and versions all take their number from here, so none is used twice.
@@ -486,10 +487,18 @@ pub struct Live<I> {
 impl<I: Interpreter> Live<I> {
     /// The app starts. Its first version is 0. Without `saved`, nothing outlives it.
     pub fn new(mut vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
+        let settings = module.settings;
+        let mut saved = saved;
+        if let Some(store) = &mut saved
+            && settings != Default::default()
+        {
+            store.configure(settings);
+        }
         let shapes = Shapes::new(&module);
         let keeps = all_keeps(&module);
         let code = vm.load(0, module);
         let mut live = Live {
+            settings,
             // After the load, so the names of a module have the same numbers as without these.
             lines: Lines::new(&mut vm),
             views: Views::new(&mut vm),

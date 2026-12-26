@@ -255,7 +255,12 @@ impl App {
         let main = module.starts.first().map(|it| it.name.clone());
         let works = workers::module(&module).map(|it| (0, it));
         let mut said = Said::default();
-        let mut live = Live::new(Vm::empty(LIMITS), module, saved, &mut said);
+        let mut live = Live::new(
+            Vm::empty(LIMITS.for_app(module.settings)),
+            module,
+            saved,
+            &mut said,
+        );
         live.tick(&mut said, now.clock);
         let hears = hears.numbers(&mut live.vm);
         let main = main.map(|main| live.vm.name(&main));
@@ -476,7 +481,7 @@ impl App {
         };
         let done = match bug {
             Some(failure) => Done::failed(call, failure),
-            None => workers::run(asked, workers::Config::new(LIMITS)),
+            None => workers::run(asked, workers::Config::for_app(LIMITS, self.live.settings)),
         };
         self.worked(done, phone);
         true

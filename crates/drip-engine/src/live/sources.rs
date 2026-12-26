@@ -6,8 +6,6 @@ use drip_code::border::Source;
 use std::rc::Rc;
 use store::Store;
 
-/// How many places for inputs stay when no screen shows them.
-const KEPT: usize = 32;
 /// How long it waits after the first failure. Each one after it waits twice as long, up to `LONGEST`.
 const FIRST: i64 = 2_000;
 const LONGEST: i64 = 5 * 60_000;
@@ -584,7 +582,7 @@ impl<I: Interpreter> Live<I> {
             if !std::mem::take(&mut self.sources.crowded) {
                 return false;
             }
-            self.close_idle(out, KEPT);
+            self.close_idle(out, self.settings.kept as usize);
             let scopes = &self.scopes;
             (self.sources.places).retain(|place| scopes.is_open(place.scope));
             return true;

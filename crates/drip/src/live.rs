@@ -709,9 +709,10 @@ impl Beside {
         let (tells, hears) = mpsc::channel();
         // Nobody hears of what ends after the test.
         let sink = Arc::new(move |done| _ = tells.send(done));
+        let config = Config::for_app(limits, module.settings);
         Self {
             module,
-            workers: Workers::new(Config::new(limits), sink),
+            workers: Workers::new(config, sink),
             waits: BTreeSet::new(),
             came: HashMap::new(),
             hears,
