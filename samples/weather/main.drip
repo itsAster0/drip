@@ -272,7 +272,7 @@ view Number(name: text, value: text) {
 /// What the phone measured in the last second. It asks twice a second, and nothing is measured while it's closed.
 view Measures() {
   on every(500ms) { measured = Frames.last_second() }
-  box(move: 24, move_down: 176) {
+  box(pad: .page) {
     column(.panel, enter: .grow, exit: .fade) {
       if let now = measured {
         row(gap: 6, align: .baseline) {
@@ -560,11 +560,12 @@ screen Weather() {
     }
     Falling(forecast.air(sky.minute))
     column(width: .fill, height: .fill, ink: sky.light.ink) {
-      Header()
-      box(height: .fill) { }
+      scroll(width: .fill, height: .fill) {
+        Header()
+        if measures { Measures() }
+      }
       Controls()
     }
-    if measures { Measures() }
   }
 }
 
@@ -637,6 +638,11 @@ test "a no to the location shows Lisbon, and a yes comes later" {
   open(Weather())
   wait(1s)
   check(shows("Lisbon"))
+  happen(Switches.changed, ["notice": .Words("New forecast")])
+  press("Show the frames")
+  wait(1s)
+  check(shows("Use my location"))
+  check(shows("App 2.0 · Release 7"))
   answer(Location.here, place.Place { name: "Pune", latitude: 18.52, longitude: 73.86 })
   press("Use my location")
   wait(1s)
