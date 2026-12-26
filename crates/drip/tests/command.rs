@@ -2031,22 +2031,22 @@ failed: many
 }
 
 #[test]
-fn a_failed_test_names_only_changed_settings_and_hides_env() {
+fn a_failed_test_names_only_changed_settings() {
     let app = r#"
 use http
 needs Http("shop.example.com")
 settings http { wait: 12s }
 env PATH_PART: text
-env ITEM_ID: int = 928431
-test env PATH_PART = "redacted-path"
+env LIVE: bool = false
+test env PATH_PART = "in-tests"
 
 test "overrides" {
   answer(Http.get, http.Page { status: 200, body: "x" })
   Http.get("/same", wait: 12s) else { return }
   Http.get("/search/app", wait: 5s) else { return }
   Http.get("/search/{PATH_PART}") else { return }
-  Http.get("/items/{ITEM_ID}") else { return }
-  check(false)
+  Http.get("/live/{LIVE}") else { return }
+  check(LIVE)
 }
 "#;
     let files = [("app.drip", app), ("plugins/http.drip", HTTP_PLUGIN)];
@@ -2057,9 +2057,15 @@ test "overrides" {
         shown.contains(r#"Http.get("/search/app", private, wait: 5s)"#),
         "{shown}"
     );
-    assert!(shown.contains("Http.get(private, private)"), "{shown}");
-    assert!(!shown.contains("redacted-path"), "{shown}");
-    assert!(!shown.contains("928431"), "{shown}");
+    // A test never reads the environment, so what it shows is in the source and no secret.
+    assert!(
+        shown.contains(r#"Http.get("/search/in-tests", private)"#),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(r#"Http.get("/live/false", private)"#),
+        "{shown}"
+    );
 }
 
 const LONG_LIST: &str = r#"
