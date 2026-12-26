@@ -45,13 +45,14 @@ each begins with a design.
 | 9 | Records that are values | [They're there](spec.md#records-that-are-values). A list doesn't hold them directly, because [reading would get slower](speed.md#lists-that-hold-values-directly) |
 | 10 | [Search for bad timing](#ideas-to-pick-from), `drip sim` | What always has to be true in an app, as a test says it. Settings: how many runs, what may go wrong, the number that brings a run back |
 | 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | [They're there](checks.md), without "what moved since the last time" |
-| 12 | The memory limit as a setting, and a soft one before it | What an app can let go of by itself at the soft limit, before it warns. The hard one stays, or Android ends the whole app |
+| 12 | The memory limit as a setting in `app.drip`, and a soft one before it | What an app can let go of by itself at the soft limit, before it warns, in the app and in the dashboard. A phone with little memory lowers both, unless the app turns that off. The hard one stays, or Android ends the whole app |
 | 13 | More for the `canvas`, together with 6 | Labels that follow the drawing, still grow with the user's letters and are found by a screen reader. Then gradients and dashes. Tried on a chart with an axis, a gauge and a timeline |
 | 14 | `bytes`, for pictures, files and protocols | A type that never changes, as `text` does. Reading and cutting it, working on single bits, hex and base64. Hashes and unpacking are effects of a plugin on Android's own code, and **nobody writes cryptography in Drip** |
 | 15 | One place for the plugins that come with Drip | How an app names one without copying it, and how it takes a copy to change it. Three samples have the same `http_android` today |
 | 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
+| 17 | Values from the environment while building, with a type | What happens when one is missing: the build stops, or warns when the script says that it may be. It's no place for a secret, because whoever has the app can read it |
 
-The owner added 12 to 16 on 26 December 2026. The order from here on: 7 with 12, the first app on the server, 6 with 13, 15, 14, 16.
+The owner added 12 to 17 on 26 December 2026. The order from here on: 7 with 12, 17, the first app on the server, 6 with 13, 15, 14, 16.
 
 ### Compiled modules
 
