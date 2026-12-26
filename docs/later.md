@@ -47,14 +47,14 @@ each begins with a design.
 | 11 | [Checks of the screen](#ideas-to-pick-from), `drip check --ui` | [They're there](checks.md), without "what moved since the last time" |
 | 12 | The memory limit as a setting in `app.drip`, and a soft one before it | What an app can let go of by itself at the soft limit, before it warns, in the app and in the dashboard. A phone with little memory lowers both, unless the app turns that off. The hard one stays, or Android ends the whole app |
 | 13 | More for the `canvas`, together with 6 | Labels that follow the drawing, still grow with the user's letters and are found by a screen reader. Then gradients and dashes. Tried on a chart with an axis, a gauge and a timeline |
-| 14 | `bytes`, for pictures, files and protocols | A type that never changes, as `text` does. Reading and cutting it, working on single bits, hex and base64. Hashes and unpacking are effects of a plugin on Android's own code, and **nobody writes cryptography in Drip** |
+| 14 | `bytes`, for pictures, files and protocols | In the [backlog](#bytes) since 26 December 2026, until an app or a plugin needs it |
 | 15 | One place for the plugins that come with Drip | How an app names one without copying it, and how it takes a copy to change it. Three samples have the same `http_android` today |
 | 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
 | 17 | Values from the environment while building, with a type | What happens when one is missing: the build stops, or warns when the script says that it may be. It's no place for a secret, because whoever has the app can read it |
 | 18 | More limits as settings, built with 12: saved values, workers, how long a script may run, how many answers a source keeps | One form for all of them in `app.drip`, and a list of them with `drip settings`. **What belongs to a plugin is set at that plugin**, which declares its settings itself: the times and sizes of `http` and of pictures. What keeps users safe is never a setting |
 | 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, springs, and numbers that count. Tried on one app with all five, with frame times |
 
-The owner added 12 to 19 on 26 December 2026. The order from here on: 7 with 12 and 18, 17, the first app on the server, 6 with 13, 19, 15, 14, 16.
+The owner added 12 to 19 on 26 December 2026. The order from here on: 7 with 12 and 18, 17, the first app on the server, 6 with 13, 19, 15, 16.
 All of these come before the backlog.
 
 ### Compiled modules
@@ -98,6 +98,7 @@ them stays as it is, and nothing before them waits for them or gets another shap
 - **[Changing a list in place](#changing-a-list-in-place)** when it's in a state or a record.
 - **[A memory limit for each scope](#a-memory-limit-for-each-scope)**, and memory of its own for each. Tried and left out on 25 December 2026.
 - **[More proofs](#more-proofs).** The owner put them here on 26 December 2026.
+- **[`bytes`](#bytes)**, a type for pictures, files and protocols. The owner put it here on 26 December 2026.
 
 ### Changing a list in place
 
@@ -127,6 +128,14 @@ needs the bit, and a proof that nobody sees the change: no register, note, view,
 joined step. Until that is proved, the step stays switched off.
 
 **Taken up again when** an app really changes thousands of items in one event, and a `var` doesn't help it.
+
+### Bytes
+
+A type that never changes, as `text` does. Reading and cutting it, working on single bits, hex and base64. Hashes and unpacking are effects of a plugin on Android's own code, and **nobody writes cryptography in Drip**.
+
+It changes the language, the engine and the model together, so it's built alone. **What there is instead:** a plugin works on bytes in its native code.
+
+**Taken up again when** an app or a plugin has to read a binary format in Drip.
 
 ### A memory limit for each scope
 
