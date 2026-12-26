@@ -997,6 +997,74 @@ impl<'t> Lower<'t> {
         matches!(calls[at].kind, EffectKind::Call { told: true, .. })
     }
 
+    /// Most inputs are constants checked at build time. Only ask for an adjustment when the phone could choose differently.
+    fn bound_inputs(
+        &mut self,
+        id: Id,
+        inputs: &[Input],
+        call: &Call,
+        span: Span,
+        given: &mut [Vec<Slot>],
+    ) {
+        let file = self.app.decls[id].file;
+        for ((input, value), slots) in inputs.iter().zip(&call.inputs).zip(given) {
+            let Some(s) = self
+                .app
+                .plugin_settings
+                .iter()
+                .find(|s| s.file == file && s.inputs.contains(&input.span))
+            else {
+                continue;
+            };
+            let Some((low, high)) = s.bounds else {
+                continue;
+            };
+            let [slot] = slots.as_mut_slice() else {
+                continue;
+            };
+            let ceiling = match s.ceiling.as_deref() {
+                Some("app.memory") => 1,
+                Some("app.saved") => 2,
+                _ => 0,
+            };
+            let constant = match value {
+                None => s.value.number(),
+                Some(expr) => match expr.kind {
+                    ExprKind::Int(n) | ExprKind::Duration(n) => Some(n),
+                    _ => written(expr).map(|text| text.chars().count() as i64),
+                },
+            };
+            let floor = match ceiling {
+                1 => 32 << 20,
+                2 => 1 << 20,
+                _ => i64::MAX,
+            };
+            if constant.is_some_and(|n| n <= floor) {
+                continue;
+            }
+            let site = format!(
+                "{}.{} at {}:{}",
+                self.app.files[file].name,
+                s.name,
+                self.app.files[self.f.code.file].name,
+                span.start
+            );
+            let from = vec![
+                *slot,
+                self.int(low),
+                self.int(high),
+                self.int(ceiling),
+                self.text_of(&site),
+            ];
+            let (name, ty) = if s.ty == "text" {
+                ("Bounds.string", Type::Text)
+            } else {
+                ("Bounds.number", Type::Int)
+            };
+            *slot = self.ask(name.into(), from, &ty)[0];
+        }
+    }
+
     pub(super) fn effect_call(
         &mut self,
         id: Id,
@@ -1009,7 +1077,8 @@ impl<'t> Lower<'t> {
             return self.open_call(id, at, call, span);
         }
         let types = self.input_types(id, inputs, &[].into());
-        let given = self.given(id, inputs, &call.inputs, &types, &[].into());
+        let mut given = self.given(id, inputs, &call.inputs, &types, &[].into());
+        self.bound_inputs(id, inputs, call, span, &mut given);
         let result = self.ty(result);
         if self.test && self.is_language(id, "Phone") {
             let name = self.effect_name(id, at);
@@ -1112,6 +1181,7 @@ impl<'t> Lower<'t> {
         let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
         let types = self.input_types(id, inputs, &of);
         let mut given = self.given(id, inputs, &call.inputs, &types, &of);
+        self.bound_inputs(id, inputs, call, span, &mut given);
         let result = self.types.stored(&result.fill(id, &of));
         let (Some(block), Some(takes)) = (given.pop(), types.last()) else {
             unreachable!("the block is its last input");

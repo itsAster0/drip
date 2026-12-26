@@ -210,6 +210,7 @@ pub(crate) struct Ctx {
 
 pub(crate) struct Checker<'a> {
     pub settings: drip_code::settings::Settings,
+    pub plugin_settings: Vec<crate::settings::PluginSetting>,
     pub set_at: HashMap<String, (usize, Span)>,
     pub trees: &'a [Rc<Read>],
     /// The files right before the one of the language, which the compiler wrote.
@@ -579,7 +580,10 @@ impl<'a> Checker<'a> {
             &mut set_at,
             &mut limits_errors,
         );
+        let plugin_settings =
+            crate::settings::plugins(sources, trees, settings, &mut limits_errors);
         Checker {
+            plugin_settings,
             settings,
             set_at,
             trees,
@@ -711,6 +715,7 @@ impl<'a> Checker<'a> {
         // The translators get them in this order, with those of the language at the end.
         self.words.sort_by_key(|it| (it.file, it.span.start));
         App {
+            plugin_settings: self.plugin_settings,
             settings: self.settings,
             set_at: self.set_at,
             files: self.files,

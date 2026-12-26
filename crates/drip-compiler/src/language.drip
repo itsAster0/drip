@@ -1206,6 +1206,11 @@ pub effect Memory {
   on high: SpaceUsed
 }
 pub effect Saved { on high: SpaceUsed }
+// An operation on a computed input. No setting or default is stored in the effect table.
+effect Bounds {
+  number(value: int, low: int, high: int, ceiling: int, site: text) -> int
+  string(value: text, low: int, high: int, ceiling: int, site: text) -> text
+}
 pub effect Clock {
   now() -> time
   /// Only for tests: moves the time on. Everything that is due until then happens.

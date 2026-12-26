@@ -1005,6 +1005,11 @@ fn once(
                         }
                         live.answer(&mut said, call, vec![]);
                     }
+                    (name @ ("Bounds.number" | "Bounds.string"), _) => {
+                        let value =
+                            pressure.bound(name, &inputs, live.settings, |why| eprintln!("{why}"));
+                        live.answer(&mut said, call, vec![value]);
+                    }
                     ("Memory.used", _) => {
                         let used = Value::Int(live.vm.used() as i64);
                         live.answer(&mut said, call, vec![used]);

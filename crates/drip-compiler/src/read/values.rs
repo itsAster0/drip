@@ -1120,7 +1120,7 @@ impl Reader<'_> {
         })
     }
 
-    fn first(&mut self) -> Res<Expr> {
+    pub(super) fn first(&mut self) -> Res<Expr> {
         let start = self.at;
         let text = self.text(start);
         // The words were checked before, and a wrong number has its own error.

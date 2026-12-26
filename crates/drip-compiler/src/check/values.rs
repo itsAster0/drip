@@ -1258,6 +1258,38 @@ impl<'a> Checker<'a> {
         span: Span,
         hint: Option<&Type>,
     ) -> Expr {
+        if matches!(&of.kind, Tree::Name(n) if n == "settings")
+            && !self.visible_names().iter().any(|(n, _)| n == "settings")
+            && let Some(setting) = self
+                .plugin_settings
+                .iter()
+                .find(|s| s.file == self.ctx.file && s.name == name.text)
+        {
+            use crate::settings::Literal;
+            let (kind, ty) = match &setting.value {
+                Literal::Number(n) if setting.ty == "duration" => {
+                    (ExprKind::Duration(*n), Type::Duration)
+                }
+                Literal::Number(n) => (ExprKind::Int(*n), Type::Int),
+                Literal::Text(text) => {
+                    (ExprKind::Text(vec![Piece::Text(text.clone())]), Type::Text)
+                }
+                Literal::Bool(b) => (ExprKind::Bool(*b), Type::Bool),
+                Literal::Case(case) => {
+                    let Some(&id) = self.own[self.ctx.file].get(&*setting.ty) else {
+                        return wrong(span);
+                    };
+                    (
+                        ExprKind::Case {
+                            case: *case,
+                            values: vec![],
+                        },
+                        Type::named(id, &[]),
+                    )
+                }
+            };
+            return expr(kind, ty, span);
+        }
         match self.head(of) {
             Some(Head::File(file)) => match self.find_in(file, &name.text, name.span) {
                 Some(id) => self.decl(id, None, span, hint),

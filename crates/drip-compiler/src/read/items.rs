@@ -77,6 +77,62 @@ impl Reader<'_> {
         } else {
             ""
         };
+        if word == "settings"
+            && (next == Kind::BraceOpen || next == Kind::Name && self.ahead(2) == Kind::BraceOpen)
+        {
+            self.bump();
+            let owner = if next == Kind::Name {
+                Some(self.name("a plugin")?)
+            } else {
+                None
+            };
+            let fields = self.braces(|r| {
+                let doc = r.doc();
+                let name = r.lower("a setting")?;
+                r.expect(Kind::Colon, "`:` after the setting")?;
+                let ty = if owner.is_none() {
+                    let ty = r.name("a setting type")?;
+                    r.expect(Kind::Set, "`=` and a default")?;
+                    Some(ty)
+                } else {
+                    None
+                };
+                let value = r.setting_value()?;
+                let range = if r.is("from") {
+                    r.bump();
+                    let low = r.setting_value()?;
+                    if !r.is("to") {
+                        return Err(r.expected("`to` and the largest value"));
+                    }
+                    r.bump();
+                    Some((low, r.setting_value()?))
+                } else {
+                    None
+                };
+                let ceiling = if r.is("at") && r.text(r.at + 1) == "most" {
+                    r.bump();
+                    r.bump();
+                    let mut bound = r.name("a limit")?.text;
+                    if r.eat(Kind::Dot) {
+                        r.tighten();
+                        bound.push('.');
+                        bound.push_str(&r.name("an app setting")?.text);
+                    }
+                    Some(bound)
+                } else {
+                    None
+                };
+                Ok(Setting {
+                    name,
+                    doc,
+                    ty,
+                    value,
+                    range,
+                    ceiling,
+                })
+            })?;
+            return Ok(ItemKind::Settings(owner, fields));
+        }
         // A declaration such as `saved each = 3` or `source kept: int` still names a value.
         if self.kind() == Kind::Name && !self.fragment {
             let mut n = 1;
@@ -214,6 +270,22 @@ impl Reader<'_> {
     }
 
     /// `answer Http with http_android`, `answer Http { .. }`, or the second one after `test`.
+    fn setting_value(&mut self) -> Res<Expr> {
+        let from = self.at;
+        let mut value = self.first()?;
+        if let ExprKind::Int(n) = value.kind
+            && (self.is("MB") || self.is("KB"))
+        {
+            let size = if self.is("MB") { 1 << 20 } else { 1 << 10 };
+            self.bump();
+            value.span = self.span(from);
+            value.kind = ExprKind::Int(n.checked_mul(size).ok_or_else(|| {
+                self.error_at(value.span, "This size is too large", "use fewer MB")
+            })?);
+        }
+        Ok(value)
+    }
+
     fn answer(&mut self, test: bool) -> Res<ItemKind> {
         self.bump();
         let effect = self.path("an effect")?;

@@ -73,6 +73,7 @@ pub enum Type {
 
 pub struct App {
     pub settings: drip_code::settings::Settings,
+    pub plugin_settings: Vec<crate::settings::PluginSetting>,
     pub set_at: HashMap<String, (usize, Span)>,
     pub files: Vec<File>,
     pub decls: Vec<Decl>,

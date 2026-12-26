@@ -257,7 +257,7 @@ impl<'a> Checker<'a> {
                 }
                 return;
             }
-            ItemKind::Limit(..) => {
+            ItemKind::Limit(..) | ItemKind::Settings(..) => {
                 if scope.is_some() {
                     self.error_in(
                         file,

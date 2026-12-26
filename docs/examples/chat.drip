@@ -61,7 +61,7 @@ screen About() {
 // The server of the tests: what it answers when it's asked the first time, the second time and so on.
 state asked = 0
 
-fn all(url: text, cookies: private text) -> http.Page! {
+fn all(url: text, cookies: private text, connect: duration, wait: duration, redirects: int, answer: int) -> http.Page! {
   let likes = if calls(Lines.open) == 1 { 0 } else { 5 }
   return http.Page { body: "[\{\"id\":\"a\",\"text\":\"Hello\",\"likes\":{likes}}]", status: 200 }
 }

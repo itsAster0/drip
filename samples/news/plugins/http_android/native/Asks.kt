@@ -26,8 +26,8 @@ private const val READ = 30_000
 private const val REDIRECTS = 5
 
 /** Waits for the answer, on a thread for slow work, or throws [Broken]. With a [form] it's a `POST`. [most] is how many bytes may come. */
-internal fun ask(call: Tries<*>, url: String, form: ByteArray?, most: Int, cookies: String = ""): Answered =
-    fetch(call, url, form, cookies) { connection, jar, status ->
+internal fun ask(call: Tries<*>, url: String, form: ByteArray?, most: Int, cookies: String = "", connect: Int = CONNECT, wait: Int = READ, redirects: Int = REDIRECTS): Answered =
+    fetch(call, url, form, cookies, connect, wait, redirects) { connection, jar, status ->
         val bytes = ByteArrayOutputStream()
         if (!connection.copyBody(status, most, bytes)) throw Broken(Error.Failed("The answer is too long"))
         Answered(status, connection.contentType ?: "", bytes.toByteArray(), jar.text)
@@ -50,6 +50,9 @@ private fun <T> fetch(
     url: String,
     form: ByteArray?,
     cookies: String,
+    connect: Int = CONNECT,
+    wait: Int = READ,
+    redirects: Int = REDIRECTS,
     read: (HttpURLConnection, Cookies, Int) -> T,
 ): T {
     val open = AtomicReference<HttpURLConnection>()
@@ -62,13 +65,13 @@ private fun <T> fetch(
     var body = form
     var reached = false
     val jar = Cookies(cookies)
-    repeat(REDIRECTS + 1) {
+    repeat(redirects + 1) {
         val connection = at.openConnection() as HttpURLConnection
         open.set(connection)
         // Nobody hears this any more.
         if (gone.get()) throw Broken(Error.Offline)
-        connection.connectTimeout = CONNECT
-        connection.readTimeout = READ
+        connection.connectTimeout = connect
+        connection.readTimeout = wait
         // Pages can hold something private, so they never go into a cache on the phone.
         connection.useCaches = false
         connection.instanceFollowRedirects = false

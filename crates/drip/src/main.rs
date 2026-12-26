@@ -537,10 +537,25 @@ fn settings(file: &String) -> bool {
             },
         );
         println!(
-            "{key} {}  ({source}, {} to {})",
+            "{key} {}  ({source}, {} to {})  {}",
             display(key, n),
             display(key, low),
-            display(key, high)
+            display(key, high),
+            drip_compiler::settings::help(key)
+        );
+    }
+    for setting in typed.plugin_settings {
+        let source = setting.origin.map_or_else(
+            || "default".to_owned(),
+            |(file, span)| {
+                let f = &app.files[file];
+                format!("{}:{}", f.path, drip_compiler::place(&f.text, span.start).0)
+            },
+        );
+        let range = setting.range();
+        println!(
+            "{}.{} {}  ({source}, {range})  {}",
+            app.files[setting.file].name, setting.name, setting.shown, setting.doc
         );
     }
     true

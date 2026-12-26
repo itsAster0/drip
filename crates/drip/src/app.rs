@@ -170,7 +170,7 @@ impl App {
                 .file
                 .items
                 .iter()
-                .any(|i| matches!(i.kind, ItemKind::Limit(..)))
+                .any(|i| matches!(i.kind, ItemKind::Limit(..) | ItemKind::Settings(..)))
         {
             self.add(&app, false, open)?;
         }

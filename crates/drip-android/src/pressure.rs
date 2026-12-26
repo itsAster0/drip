@@ -14,6 +14,7 @@ pub struct Pressure {
     warned: bool,
     saved_warned: bool,
     told: [bool; 2],
+    adjusted: std::collections::BTreeSet<String>,
 }
 
 pub struct High {
@@ -52,6 +53,7 @@ impl Pressure {
             warned: false,
             saved_warned: false,
             told: [false; 2],
+            adjusted: Default::default(),
         }
     }
 
@@ -65,6 +67,50 @@ impl Pressure {
         if used < self.warning() * 4 / 5 {
             self.warned = false;
         }
+    }
+
+    /// A computed setting shares the caller's bounds even in a test or a Drip answer.
+    pub fn bound(
+        &mut self,
+        name: &str,
+        inputs: &[Value],
+        settings: Settings,
+        mut say: impl FnMut(&str),
+    ) -> Value {
+        let [
+            value,
+            Value::Int(low),
+            Value::Int(high),
+            Value::Int(ceiling),
+            Value::Text(site),
+        ] = inputs
+        else {
+            return Value::Nil;
+        };
+        let high = match ceiling {
+            1 => (*high).min(self.hard as i64),
+            2 => (*high).min(settings.saved.into()),
+            _ => *high,
+        }
+        .max(*low);
+        let adjusted = match (name, value) {
+            ("Bounds.number", Value::Int(n)) => Value::Int((*n).clamp(*low, high)),
+            ("Bounds.string", Value::Text(text)) => {
+                let n = text.chars().count() as i64;
+                let take = n.clamp(*low, high).clamp(0, 65536) as usize;
+                Value::Text(
+                    text.chars()
+                        .chain(std::iter::repeat(' '))
+                        .take(take)
+                        .collect(),
+                )
+            }
+            _ => return Value::Nil,
+        };
+        if &adjusted != value && self.adjusted.len() < 1000 && self.adjusted.insert(site.clone()) {
+            say(&format!("Adjusted {site} to its allowed range"));
+        }
+        adjusted
     }
 
     pub fn change(

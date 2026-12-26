@@ -36,7 +36,7 @@ object Vtop {
 
 /** Answers as VTOP does. */
 class HttpAnswer(@Suppress("unused") private val app: App) : Http {
-    override fun get(call: Tries<Page>, url: String, cookies: String) = answer(call, "get", url) { path ->
+    override fun get(call: Tries<Page>, url: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long) = this.answer(call, "get", url) { path ->
         when (path) {
             "/attendance" -> Page(COURSES, 200, "")
             "/vtop/open/page" -> Page("a picture", 401, "a visitor")
@@ -48,7 +48,7 @@ class HttpAnswer(@Suppress("unused") private val app: App) : Http {
         }
     }
 
-    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String) = answer(call, "post", url, form["id"]) { path ->
+    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long) = this.answer(call, "post", url, form["id"]) { path ->
         when {
             // For the app in `samples/phone/notes.drip`.
             path == "https://notes.example.com/notes" -> Page("", 200, "").also { Vtop.notes += form["text"]!! }

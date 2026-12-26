@@ -672,6 +672,12 @@ impl App {
             return;
         }
         let own = match (&*name, &*inputs) {
+            ("Bounds.number" | "Bounds.string", _) => {
+                self.pressure
+                    .bound(&name, &inputs, self.live.settings, |why| {
+                        phone.say(&Say::Trouble(why))
+                    })
+            }
             ("Memory.used", _) => Value::Int(self.live.vm.used() as i64),
             ("Clock.now", _) => Value::Int(self.now.clock),
             ("Clock.zone", _) => Value::Record(Vec::new()),
@@ -1122,6 +1128,35 @@ pub mod tests {
     }
 
     #[test]
+    fn a_computed_input_reaches_the_plugin_within_its_range() {
+        let mut runs = Runs::new(
+            r#"
+            use http
+            needs Http("in.example")
+            state input = 40
+            fn fetch() { Http.get("/here", redirects: input, wait: 5s) else { return } }
+            screen Home() { button("Fetch") { fetch() } }
+            fn main() { open(Home()) }
+        "#,
+        );
+        for _ in 0..2 {
+            runs.press("Fetch");
+            let sent = runs.answers("http.Http.get in.example", &page("", 200));
+            assert_eq!(
+                &sent[2..],
+                &[
+                    Value::Int(15000),
+                    Value::Int(5000),
+                    Value::Int(10),
+                    Value::Int(8 << 20)
+                ]
+            );
+        }
+        assert_eq!(runs.phone.troubles.len(), 1);
+        assert!(runs.phone.troubles[0].contains("http.redirects"));
+    }
+
+    #[test]
     fn memory_warning_runs_once_after_cleanup_and_rearms() {
         let mut runs = Runs::new(
             r#"
@@ -1262,7 +1297,14 @@ pub mod tests {
         let inputs = runs.answers(GET, &page("a picture", 401));
         assert_eq!(
             inputs,
-            [text("https://vtop.vitap.ac.in/vtop/open/page"), text("")]
+            [
+                text("https://vtop.vitap.ac.in/vtop/open/page"),
+                text(""),
+                Value::Int(15_000),
+                Value::Int(30_000),
+                Value::Int(5),
+                Value::Int(8_388_608)
+            ]
         );
         assert_eq!(
             runs.answers("captcha.Captcha.read", &good(text("ABCDEF"))),
@@ -1270,12 +1312,12 @@ pub mod tests {
         );
         // What the server wants to hear again goes along with the next question.
         let inputs = runs.answers(POST, &page("code", 200));
-        assert_eq!(inputs.last(), Some(&text("after a picture")));
+        assert_eq!(inputs.get(2), Some(&text("after a picture")));
         assert!(runs.shows("Enter the code from your email"));
         runs.write("123456", "");
         runs.press("Sign in");
         let inputs = runs.answers(POST, &page("in", 200));
-        assert_eq!(inputs.last(), Some(&text("after code")));
+        assert_eq!(inputs.get(2), Some(&text("after code")));
         assert!(runs.shows("Signed in as 23BCE0001"));
         assert_eq!(runs.phone.troubles, [""; 0]);
         // `toast` stays for 4 seconds, and the app asks to be woken for that.

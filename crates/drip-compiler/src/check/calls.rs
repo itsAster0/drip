@@ -667,6 +667,49 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
+                for (input, value) in sig.inputs.iter().zip(&given.inputs) {
+                    let Some(value) = value else { continue };
+                    let Some(setting) = self
+                        .plugin_settings
+                        .iter()
+                        .find(|s| s.file == self.decls[id].file && s.inputs.contains(&input.span))
+                    else {
+                        continue;
+                    };
+                    if self.plugin_settings.iter().any(|s| {
+                        s.file == setting.file && s.ceiling.as_deref() == Some(&setting.name)
+                    }) {
+                        self.error(
+                            "E097",
+                            value.span,
+                            format!(
+                                "Only app.drip sets `{}`, the ceiling of another setting",
+                                setting.name
+                            ),
+                            "leave this input out",
+                        );
+                        continue;
+                    }
+                    let Some((low, high)) = setting.bounds else {
+                        continue;
+                    };
+                    let n = if setting.ty == "text" {
+                        written(value).map(|s| s.chars().count() as i64)
+                    } else {
+                        self.constant_number(value)
+                    };
+                    let raw = self.source(value.span);
+                    let wrong_unit = raw.ends_with('%')
+                        || setting.ty != "size" && (raw.ends_with("MB") || raw.ends_with("KB"));
+                    if wrong_unit || n.is_some_and(|n| n < low || n > high) {
+                        self.error(
+                            "E097",
+                            value.span,
+                            format!("Invalid setting `{}`", setting.name),
+                            format!("choose {}", setting.range()),
+                        );
+                    }
+                }
                 call(Target::Effect(id, at), given, None, span)
             }
             Node::Scope(_) => self.scope_call(id, name, args, block, span),
