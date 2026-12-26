@@ -1026,6 +1026,38 @@ pub(crate) fn bind(sources: &[Source], trees: &mut [Rc<Read>], errors: &mut Vec<
     }
 }
 
+/// Match values in the same spelling that a failed test uses. Text may be part of a longer URL.
+pub(crate) fn hidden(trees: &[Rc<Read>]) -> Vec<String> {
+    fn shown(expr: &Expr) -> Option<String> {
+        match &expr.kind {
+            ExprKind::Text(parts) => {
+                let mut text = String::new();
+                for part in parts {
+                    let Piece::Text(s) = part else { return None };
+                    text.push_str(s);
+                }
+                Some(crate::quoted(&text))
+            }
+            ExprKind::Int(n) => Some(n.to_string()),
+            ExprKind::Num(n) => Some(n.to_string()),
+            ExprKind::Bool(b) => Some(b.to_string()),
+            ExprKind::Unary(Unary::Minus, inner) => Some(format!("-{}", shown(inner)?)),
+            ExprKind::Dot(name) | ExprKind::Member { name, .. } => Some(format!(".{}", name.text)),
+            _ => None,
+        }
+    }
+    trees
+        .iter()
+        .flat_map(|t| &t.file.items)
+        .filter_map(|item| {
+            let ItemKind::Env { binding, .. } = &item.kind else {
+                return None;
+            };
+            shown(&binding.value)
+        })
+        .collect()
+}
+
 /// Inspects declared environment names, their origins, and any `.env` errors without printing values.
 pub fn inspect(sources: &[Source], inputs: &Inputs) -> (Vec<Entry>, Vec<DotEnvError>, Vec<Error>) {
     let trees: Vec<Rc<Read>> = sources.iter().map(|s| read_once(s.text)).collect();

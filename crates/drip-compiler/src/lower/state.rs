@@ -1783,6 +1783,17 @@ impl<'t> Lower<'t> {
                 _ => (*id, &**of, &[][..]),
             },
         };
+        let settings = types
+            .iter()
+            .enumerate()
+            .filter_map(|(at, input)| {
+                let index = app
+                    .plugin_settings
+                    .iter()
+                    .position(|s| s.file == app.decls[id].file && s.inputs.contains(&input.span))?;
+                Some((at, input.name.clone(), index))
+            })
+            .collect();
         let types: Vec<Type> = types.iter().map(|it| it.ty.fill(id, of)).collect();
         // An effect gets copies on a phone too. A function may get records that hold half of the app.
         let records = matches!(asked, Asked::Effect(..));
@@ -1808,6 +1819,7 @@ impl<'t> Lower<'t> {
         let answer = Answer {
             name: shown,
             inputs: told,
+            settings,
             gives: None,
         };
         self.answers.insert(name.clone(), answer);

@@ -73,6 +73,8 @@ pub enum Type {
 
 pub struct App {
     pub settings: drip_code::settings::Settings,
+    /// Bound literals to keep out of calls in test reports, even after constant folding.
+    pub(crate) hidden_env: Vec<String>,
     pub plugin_settings: Vec<crate::settings::PluginSetting>,
     pub set_at: HashMap<String, (usize, Span)>,
     pub files: Vec<File>,
