@@ -627,16 +627,26 @@ impl<I: Interpreter> Live<I> {
 
     /// Closes the places for inputs that no screen shows and no task needs, apart from the `kept` that were left last.
     pub fn forget(&mut self, out: &mut impl Outside, kept: usize) {
-        self.close_idle(out, kept);
+        self.close_idle(out, kept, false);
         self.settle(out);
     }
 
-    fn close_idle(&mut self, out: &mut impl Outside, kept: usize) {
+    /// Under pressure, release only decoded answers with a saved copy. Check again after each batch.
+    pub fn release_idle(&mut self, out: &mut impl Outside) -> bool {
+        if !self.close_idle(out, 0, true) {
+            return false;
+        }
+        self.settle(out);
+        true
+    }
+
+    fn close_idle(&mut self, out: &mut impl Outside, kept: usize, pressure: bool) -> bool {
         let mut idle = Vec::new();
         for (at, s) in self.scopes.0.iter().enumerate() {
             if let (Stage::Open, Stay::Left(since)) = (s.stage, s.stay)
                 && !self.tasks.iter().any(|t| self.sees(t, s.number))
                 && !self.is_by_hand(s.number, s.kind)
+                && (!pressure || self.recoverable(s.number, s.kind))
             {
                 idle.push((since, at));
             }
@@ -647,12 +657,16 @@ impl<I: Interpreter> Live<I> {
         }
         idle.sort_unstable();
         idle.truncate(idle.len().saturating_sub(kept));
+        if pressure {
+            idle.truncate(4);
+        }
         for &(_, at) in &idle {
             self.scopes.0[at].stage = Stage::Closing;
         }
         if let Some(first) = idle.iter().map(|&(_, at)| at).min() {
             self.close_marked(out, first);
         }
+        !idle.is_empty()
     }
 
     /// The scopes for what is `saved` in the views that are there, by number.

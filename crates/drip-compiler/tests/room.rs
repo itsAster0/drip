@@ -298,3 +298,32 @@ fn an_answer_goes_along_to_a_new_name() {
     drop(app);
     assert_eq!(kept(&folder, 2), [1]);
 }
+
+#[test]
+fn pressure_keeps_an_answer_available_offline() {
+    for saved in [true, false] {
+        let folder = Folder::new(if saved { "backed" } else { "only-copy" });
+        let text = if saved {
+            TEXT.into()
+        } else {
+            TEXT.replace("saved source feed", "source feed")
+        };
+        let mut app = start(&text, &folder, BEGIN, 1 << 20);
+        fill(&mut app, 3);
+        app.call("pin");
+        app.call("next");
+        app.see("feed");
+        let place = app.last_place();
+        app.look(place, "feed", true);
+        clean(&mut app);
+        let before = app.live.scopes().count();
+        app.does(|live, out| assert_eq!(live.release_idle(out), saved));
+        clean(&mut app);
+        assert_eq!(app.live.scopes().count(), before - usize::from(saved));
+        app.call("next");
+        assert_eq!(app.see("feed"), "4000 4");
+        app.call("first");
+        assert_eq!(app.see("feed"), "4000 4*");
+        assert_eq!(app.count, 3);
+    }
+}

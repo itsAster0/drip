@@ -307,6 +307,23 @@ impl Vm {
         Ok(())
     }
 
+    /// Bytes of lasting values charged to the app, without module text.
+    pub fn used(&self) -> usize {
+        self.heap.used()
+    }
+
+    /// Request a full pass. The engine supplies the roots as usual between events.
+    pub fn start_clean(&mut self) {
+        self.heap.start_clean();
+    }
+
+    /// Between events. Always leave room for the values that are there.
+    pub fn set_limit(&mut self, bytes: usize) -> usize {
+        self.limits.bytes = bytes.max(self.used());
+        self.heap.set_limit(self.limits.bytes);
+        self.limits.bytes
+    }
+
     /// Ends the last event, and does some cleanup if enough was made since the last time. Call it between two events, when
     /// there is time. It says whether there is more to do. Without it, the runs do all of the cleanup themselves.
     ///

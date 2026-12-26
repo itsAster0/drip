@@ -494,6 +494,34 @@ impl<I: Interpreter> Live<I> {
         })
     }
 
+    pub(super) fn recoverable(&self, scope: u64, kind: u32) -> bool {
+        let Some(store) = &self.store else {
+            return false;
+        };
+        let mut found = false;
+        for at in self.sources.of_kind(kind) {
+            let source = &self.sources.all[at];
+            let Some(held) = self.held(scope, source) else {
+                return false;
+            };
+            if held.loading || held.updated.flatten().is_none() {
+                return false;
+            }
+            let Some(key) = store.answer(scope, source.value) else {
+                return false;
+            };
+            if !store
+                .saved
+                .under(&key)
+                .any(|(k, _)| store.saved.is_cached(k))
+            {
+                return false;
+            }
+            found = true;
+        }
+        found
+    }
+
     fn held(&self, scope: u64, source: &Source) -> Option<Held> {
         let read = |state: u32| self.vm.state_values(scope, state);
         let bool = |state: u32| Some(read(state)?.first() == Some(&Value::Bool(true)));
@@ -582,7 +610,7 @@ impl<I: Interpreter> Live<I> {
             if !std::mem::take(&mut self.sources.crowded) {
                 return false;
             }
-            self.close_idle(out, self.settings.kept as usize);
+            self.close_idle(out, self.settings.kept as usize, false);
             let scopes = &self.scopes;
             (self.sources.places).retain(|place| scopes.is_open(place.scope));
             return true;
