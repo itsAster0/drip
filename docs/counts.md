@@ -136,3 +136,11 @@ With `phones: .Off`, a stranger needs no distinct ids to spoof bad starts, so au
 | Keystore HMAC-SHA256 + device-bound salt, monthly default | Non-exportable, no hardware/ad ids, deleted on opt-out, accurate DAU/MAU without long-term tracking |
 | Immutable `snap-<k>` compaction via `create_new` | Lock-free on S3 and multi-server with zero double-counting or reader races |
 | Auto-stop only pauses `.next` and never rolls back | Limits forged-message damage to a visible pause that a human clears in one click |
+
+## Measurements
+
+Release build of `demo` (`a30f6524` before, now without `use counts`, now with `use counts`) on an idle Android 14 emulator:
+
+- **Size:** without `use counts`, zero `counts` traces: `classes.dex` 228,924 → 229,176 B (+252 B), `arm64 libdrip.so` 1,938,104 → 1,938,680 B (+576 B), `phone.apk` 2,077,472 → 2,077,472 B (0 B). With `use counts`: `classes.dex` 260,756 B (+31,580 B), `phone.apk` 2,110,240 B (+32,768 B).
+- **Cold start (30 interleaved starts each, `-m speed`):** `am start -W` median (middle half): before 1162.0 ms (1003–1336), without 1182.5 ms (1010–1368, +20.5 ms), with 1259.5 ms (1102–1366, +97.5 ms). `Bench` first screen: before 555.6 ms (446.5–654.7), without 606.7 ms (489.2–723.1, +51.1 ms), with 634.2 ms (474.1–711.1, +78.5 ms); `events+layout`: 98.8 / 101.3 (+2.4) / 99.3 (+0.5) ms. **With a 208–358 ms middle half, this emulator cannot tell 30 ms apart.**
+- **Android Keystore HMAC-SHA256 (`Phones.Month`, background thread):** cold keygen + HMAC median 14 ms (13–19 ms, n=5); warm median 1.63 ms (0.78–2.72 ms, n=25).
