@@ -83,6 +83,10 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
             same("done", end.poll(20, java.util.concurrent.TimeUnit.SECONDS))
         }
         shows("Stops", "Open")
+        // A switch uses the release chance and sends no count, even before consent.
+        val counts = plugin.counts_android.CountsCore.of(activity.engine.plugins!!.app)
+        counts.setup(plugin.counts.Setup(plugin.counts.Phones.Month, ask = true))
+        same(false, counts.isAllowed())
         val requests = java.util.concurrent.CopyOnWriteArrayList<Asked>()
         Web.answer = { requests += it; Reply(200, good) }
         look()

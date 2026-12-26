@@ -64,7 +64,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private val number = open()
     private val folders = listOf(files, device, cache).map { File(it, "saved").path.encodeToByteArray() }
     private val permissions = plugins?.let { Permissions(it.app, ::answer) }
-    private val audience by lazy { updates?.channels ?: Channels("main", updates?.folder ?: File(device, "releases")) }
+    private var audience: Channels? = null
     private val vault = Vault(File(device, "vault"), File(files, "vault"))
     private val languages = plugins?.app?.context?.let(::Languages)
 
@@ -333,8 +333,12 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     }
 
     override fun fits(key: ByteArray, share: Int, rule: ByteArray): Boolean {
-        val language = updates?.language ?: plugins?.app?.context?.let(Languages::current).orEmpty()
-        val facts = audience.lines(language).encodeToByteArray()
+        val context = plugins?.app?.context ?: return false
+        val channel = updates?.channels ?: synchronized(this) {
+            audience ?: Channels("main", updates?.folder ?: File(context.noBackupFilesDir, "releases")).also { audience = it }
+        }
+        val language = updates?.language ?: Languages.current(context)
+        val facts = channel.lines(language).encodeToByteArray()
         return matches(direct(facts), direct(key), share, direct(rule))
     }
 
