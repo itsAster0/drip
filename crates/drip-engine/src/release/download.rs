@@ -35,10 +35,15 @@ pub struct Channels {
 /// Whether a release that goes to `share` of 100 phones goes to this one. Who is in stays in when the share grows, and for another
 /// release it's other phones.
 pub fn is_in(chance: &[u8], number: u64, share: u8) -> bool {
+    is_in_by(chance, &number.to_le_bytes(), share)
+}
+
+/// The same draw for any public key supplied by a plugin. Call only for partial shares.
+pub fn is_in_by(chance: &[u8], key: &[u8], share: u8) -> bool {
     if chance.is_empty() {
         return false;
     }
-    let mixed = sha256(&[chance, &number.to_le_bytes()].concat()).0;
+    let mixed = sha256(&[chance, key].concat()).0;
     let first = mixed.first_chunk().expect("it has 32 bytes");
     // Of so many numbers, those left over by the 100 change nothing that could be seen.
     u64::from_le_bytes(*first) % 100 < share.into()

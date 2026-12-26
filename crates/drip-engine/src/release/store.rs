@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::state::{Id, State};
 use super::{
-    Error, File, List, Name, Signer, Verify, Weight, accept, can_run, list_path, open, sha256,
+    Error, File, List, Name, Signer, Verify, Weight, accept, can_run, list_path, open_with, sha256,
 };
 use crate::saved::disk::{Disk, Folder};
 
@@ -284,7 +284,13 @@ impl Releases {
     }
 
     fn open(&self, signed: &[u8]) -> Result<(Signer, Name, List), Error> {
-        open(signed, &self.state.key.public, &self.second, &*self.verify)
+        open_with(
+            signed,
+            &self.state.key.public,
+            &self.second,
+            &*self.verify,
+            List::for_phone,
+        )
     }
 
     /// `None` when it's damaged or gone.

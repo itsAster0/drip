@@ -2068,6 +2068,43 @@ test "overrides" {
     );
 }
 
+#[test]
+fn an_app_says_how_often_it_asks_for_switches() {
+    let app = |every: &str| {
+        format!(
+            r#"
+use switches
+use switches.of(Flags) as flags
+settings switches {{ every: {every} }}
+type Flags {{ new_list: bool = false }}
+fn main() -> bool {{ flags.new_list() }}
+"#
+        )
+    };
+    let run = |every: &str| {
+        let app = app(every);
+        let files = [
+            ("app.drip", app.as_str()),
+            (
+                "plugins/switches.drip",
+                include_str!("../../../plugins/switches.drip"),
+            ),
+            (
+                "plugins/background.drip",
+                include_str!("../../../samples/phone/plugins/background.drip"),
+            ),
+        ];
+        let (_, code, shown) = drip("switches-every", &files, &["settings", "app.drip"]);
+        (code, shown)
+    };
+    let (code, shown) = run("6h");
+    assert_eq!(code, 0, "{shown}");
+    let line = shown.lines().find(|it| it.contains("every"));
+    assert!(line.is_some_and(|it| it.contains("6h")), "{shown}");
+    let (code, shown) = run("8d");
+    assert_ne!(code, 0, "{shown}");
+}
+
 const LONG_LIST: &str = r#"
 type Stop { key id: int, name: text, starred: bool = false }
 

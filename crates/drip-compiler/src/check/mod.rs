@@ -740,6 +740,7 @@ impl<'a> Checker<'a> {
         // The translators get them in this order, with those of the language at the end.
         self.words.sort_by_key(|it| (it.file, it.span.start));
         App {
+            exports: vec![],
             plugin_settings: self.plugin_settings,
             settings: self.settings,
             set_at: self.set_at,

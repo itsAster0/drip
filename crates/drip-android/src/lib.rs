@@ -1,5 +1,5 @@
-//! The library in an Android app: runs a module that `drip` built, and joins the engine to the renderer in Kotlin. These eight
-//! functions are the whole border. `android/engine/Engine.kt` is the other side of the first five, and `Updates.kt` of the rest.
+//! The library in an Android app: runs a module that `drip` built, and joins the engine to the renderer in Kotlin. These nine
+//! functions are the whole border. `android/engine/Engine.kt` is the other side of the first six, and `Updates.kt` of the rest.
 //!
 //! | Function | Thread | Does |
 //! |---|---|---|
@@ -7,6 +7,7 @@
 //! | `run` | the engine's | Gets the module and the folders, and works until the engine ends. Calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt`, and `verify` of `Updates.kt` |
 //! | `send` | main | Puts an event of the renderer into the queue and returns at once |
 //! | `tell` | any | The same for what isn't from the renderer, such as the answer of an effect. Says whether an engine takes it |
+//! | `matches` | any | Checks a share and a rule against local facts |
 //! | `close` | main | Ends the engine. Its number isn't used again |
 //! | `look`, `piece`, `came` | one for the network | Begin to look for an update, take what the server sends, and say what is needed next. Call `wants` of `Updates.kt` |
 //!
@@ -206,6 +207,26 @@ extern "system" fn Java_drip_engine_Engine_tell(
 ) -> u8 {
     // As Java writes a `Boolean`.
     put(env, number, news, size, Came::News).into()
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_drip_engine_Engine_matches(
+    env: Env,
+    _this: Object,
+    facts: Object,
+    key: Object,
+    share: i32,
+    rule: Object,
+) -> u8 {
+    guard(env, || {
+        Ok(updates::fits(
+            &env.read_all(facts)?,
+            &env.read_all(key)?,
+            share,
+            &env.read_all(rule)?,
+        )
+        .into())
+    })
 }
 
 #[unsafe(no_mangle)]

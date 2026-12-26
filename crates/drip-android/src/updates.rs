@@ -4,7 +4,7 @@
 use crate::engine::lock;
 use crate::values::{Say, Wants};
 use drip_engine::release::{
-    Channels, Download, Error, Facts, List, Next, Release, Releases, Verify, sha256,
+    Channels, Download, Error, Facts, List, Next, Release, Releases, Rule, Verify, is_in_by, sha256,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
@@ -96,7 +96,7 @@ impl Running {
         wait: Duration,
         say: &mut dyn FnMut(&Say),
     ) -> Result<(Option<Self>, Vec<u8>), String> {
-        let list = List::decode(&inside.list);
+        let list = List::for_phone(&inside.list);
         let list = list.map_err(|why| format!("the list in the app: {why}"))?;
         // If the two don't belong together, nothing that the list promises is sure.
         if !matches!(&list.files[..], [file] if file.name == sha256(&inside.module)) {
@@ -349,6 +349,19 @@ pub fn channels(bytes: &[u8]) -> Result<Option<Channels>, String> {
             model: model.into(),
         },
     }))
+}
+
+/// Like a release, but the plugin supplies a stable key in place of a release number.
+pub fn fits(lines: &[u8], key: &[u8], share: i32, rule: &[u8]) -> bool {
+    let (Ok(Some(phone)), Some(rule)) = (channels(lines), Rule::parse_wire(rule)) else {
+        return false;
+    };
+    rule.fits(&phone.facts)
+        && match share {
+            100 => true,
+            1..=99 => is_in_by(&phone.chance, key, share as u8),
+            _ => false,
+        }
 }
 
 /// Begins to look for an update, and gives its number and the first thing to ask for.
@@ -663,6 +676,30 @@ mod tests {
         while !last.contains(text) {
             let next = screens.recv_timeout(Duration::from_secs(20));
             last = next.unwrap_or_else(|_| panic!("no \"{text}\" but {last}"));
+        }
+    }
+
+    #[test]
+    fn plugins_match_the_same_local_facts_and_chance() {
+        let facts = b"main\n\n0f3c\n14\nhi\narm64\nAcme\nPixel 8";
+        let key = b"switch\0name";
+        let rule = b"android 12.., language hi";
+        assert!(fits(facts, key, 100, rule));
+        assert!(!fits(facts, key, 100, b"android 15.."));
+        assert!(!fits(facts, key, 100, b"unknown hi"));
+        assert!(!fits(facts, key, 100, b"\xff"));
+        assert!(!fits(facts, key, 101, b""));
+        assert!(!fits(facts, key, 0, b""));
+        assert!(!fits(b"", key, 100, b""));
+        let missing = b"main\n\n\n14\nhi\narm64\nAcme\nPixel 8";
+        assert!(!fits(missing, key, 99, b""));
+        assert!(fits(missing, key, 100, rule));
+        for name in [key.as_slice(), b"switch\0other"] {
+            let hash = sha256(&[b"0f3c", name].concat()).0;
+            let bucket = u64::from_le_bytes(hash[..8].try_into().unwrap()) % 100;
+            for share in 0..=100 {
+                assert_eq!(fits(facts, name, share, rule), bucket < share as u64);
+            }
         }
     }
 

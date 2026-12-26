@@ -186,16 +186,19 @@ pub fn back(
             continue;
         }
         let has: Vec<&List> = same.iter().map(|build| runs(build, past)).collect();
-        if has
-            .iter()
-            .all(|it| it.files == code.files && it.hosts == code.hosts && it.key == *key)
-        {
+        if has.iter().all(|it| {
+            it.files == code.files
+                && it.exports == code.exports
+                && it.hosts == code.hosts
+                && it.key == *key
+        }) {
             groups.push(of(Way::Nothing));
             continue;
         }
         let later = later(code);
         let mut list = List {
             made_for: short_name.clone(),
+            exports: code.exports.clone(),
             types: code.types.clone(),
             features: code.features.clone(),
             saved: code.saved.clone(),

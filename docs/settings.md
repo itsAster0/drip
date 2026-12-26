@@ -74,7 +74,7 @@ An effect input `wait: duration = settings.wait` also lets one call choose
 this way vary per call. HTTP exposes all four, pictures only `each`, and lines both `quiet` and `event`.
 The generated Kotlin and Rust interfaces take checked inputs. A setting used as a ceiling (like `room`)
 can only change in `app.drip`. Changes to native input types go through the usual release check.
-`counts` and `switches` inherit `server` from `release/settings` unless set. Consent still changes with `Counts.allow`.
+`counts` and `switches` ask the server in `release/settings`. Consent still changes with `Counts.allow`.
 
 | `drip check`, build and editor | Only while running |
 |---|---|

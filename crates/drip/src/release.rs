@@ -693,6 +693,7 @@ impl<'a> Scripts<'a> {
                 });
             }
         }
+        list.exports.clone_from(&self.typed.exports);
         let saved = built.saved();
         add_saved(&mut list, self.typed, &saved);
         let olds = saved.iter();

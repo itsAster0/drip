@@ -72,6 +72,8 @@ pub enum Type {
 }
 
 pub struct App {
+    /// Constants that a plugin explicitly publishes with each release.
+    pub exports: Vec<drip_code::exports::Export>,
     pub settings: drip_code::settings::Settings,
     pub plugin_settings: Vec<crate::settings::PluginSetting>,
     pub set_at: HashMap<String, (usize, Span)>,

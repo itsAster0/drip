@@ -73,6 +73,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private val number = open()
     private val folders = listOf(files, device, cache).map { File(it, "saved").path.encodeToByteArray() }
     private val permissions = plugins?.let { Permissions(it.app, ::answer) }
+    private var audience: Channels? = null
     private val vault = Vault(File(device, "vault"), File(files, "vault"))
     private val languages = plugins?.app?.context?.let(::Languages)
 
@@ -340,6 +341,16 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         tell(Bytes().byte(9).bytes(module))
     }
 
+    override fun fits(key: ByteArray, share: Int, rule: ByteArray): Boolean {
+        val context = plugins?.app?.context ?: return false
+        val channel = updates?.channels ?: synchronized(this) {
+            audience ?: Channels("main", updates?.folder ?: File(context.noBackupFilesDir, "releases")).also { audience = it }
+        }
+        val language = updates?.language ?: Languages.current(context)
+        val facts = channel.lines(language).encodeToByteArray()
+        return matches(direct(facts), direct(key), share, direct(rule))
+    }
+
     /** Something that an `on` may wait for, such as `camera.Camera.code`. */
     override fun happened(event: String, inputs: List<Any?>) {
         tell(Bytes().byte(5).text(event).values(inputs))
@@ -573,6 +584,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     @Suppress("unused")
     private fun unseal(sealed: ByteBuffer): ByteBuffer? = vault.open(sealed.asReadOnlyBuffer())
 
+    private external fun matches(facts: ByteBuffer, key: ByteBuffer, share: Int, rule: ByteBuffer): Boolean
     private external fun open(): Long
     private external fun run(engine: Long, module: ByteBuffer, parts: ByteBuffer, updates: Updates?, cap: Int)
     private external fun send(engine: Long, event: ByteBuffer, size: Int)

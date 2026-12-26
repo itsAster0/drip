@@ -1,0 +1,68 @@
+/// A whole answer. Case names stay the same when a release puts them in another order.
+pub enum Value {
+  Flag(value: bool)
+  Whole(value: int)
+  Number(value: num)
+  Words(value: text)
+  Choice(kind: text, name: text)
+}
+
+pub settings {
+  /// How long a good answer is enough, while the app stays in memory. With `0s`, each look for updates also asks for these.
+  every: duration = 0s from 0s to 7d
+}
+
+pub effect Switches {
+  begin(every: duration = settings.every)
+  on changed: [text: Value]
+}
+
+// A test supplies the complete answer with happen(Switches.changed, values).
+test answer Switches {
+  begin(every: duration) { }
+}
+
+saved(in: .device) latest: [text: Value] = [:]
+state at_start = latest
+// A build can hold more plugins than the running module uses.
+on App.active { Switches.begin() }
+on Switches.changed { values => latest = values }
+
+/// Makes one getter per field. The values stay the same until the next start.
+pub fn of(shape: Shape) -> text! { let code = make(shape, "at_start") else fail  return code }
+
+/// These getters see a new answer as soon as its event runs.
+pub fn live(shape: Shape) -> text! { let code = make(shape, "latest") else fail  return code }
+
+fn make(shape: Shape, from: text) -> text! {
+  if let .Record(fields) = shape.kind {
+    if shape.rules[shape.name] != nil { fail("a switch record can't have rules") }
+    var lines: [text] = []
+    for field in fields {
+      let name = field.name
+      let own = field.otherwise else { fail("switch {name} needs a default") }
+      if field.key || field.outside != name { fail("switch {name} can't be a key or have another name") }
+      let read = getter(shape.types[field.type] ?? .Other, field) else fail
+      lines.push("pub let release_{name}: {field.type} = {own}")
+      lines.push("pub fn {name}() -> {field.type} \{\nlet item = {from}[\"{name}\"] else \{ return release_{name} }\n{read}\nreturn release_{name}\n}")
+    }
+    return lines.join("\n")
+  }
+  fail("switches need a record with defaults")
+}
+
+fn getter(kind: ShapeKind, field: ShapeField) -> text! {
+  let tag = match kind {
+    .Bool => "Flag"
+    .Int => "Whole"
+    .Num => "Number"
+    .Text => "Words"
+    .Enum(cases) => {
+      if cases.count(it => it.values.len != 0) > 0 { fail("a switch needs cases without inputs") }
+      let pick = cases.map(it => "if name == \"{it.name}\" \{ return .{it.name} }").join("\n")
+      return "if let .Choice(kind, name) = item \{\nif kind == \"{field.type}\" \{\n{pick}\n}\n}"
+    }
+    _ => { fail("switch {field.name} needs bool, int, num, text or an enum without inputs") }
+  }
+  return "if let .{tag}(value) = item \{ return value }"
+}

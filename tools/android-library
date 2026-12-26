@@ -32,7 +32,7 @@ build() {
   cp "$CARGO_TARGET_DIR/$abi/$target/release/libdrip.so" "$folder/"
   # The border and nothing else.
   names=$("$tools/llvm-nm" -D --defined-only --format=just-symbols "$folder/libdrip.so" | sort | tr '\n' ' ')
-  [ "$names" = "Java_drip_engine_Engine_close Java_drip_engine_Engine_open Java_drip_engine_Engine_run Java_drip_engine_Engine_send Java_drip_engine_Engine_tell Java_drip_engine_Updates_came Java_drip_engine_Updates_look Java_drip_engine_Updates_piece " ] ||
+  [ "$names" = "Java_drip_engine_Engine_close Java_drip_engine_Engine_matches Java_drip_engine_Engine_open Java_drip_engine_Engine_run Java_drip_engine_Engine_send Java_drip_engine_Engine_tell Java_drip_engine_Updates_came Java_drip_engine_Updates_look Java_drip_engine_Updates_piece " ] ||
     { echo "The library shows other names: $names"; exit 1; }
 }
 

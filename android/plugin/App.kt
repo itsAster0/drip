@@ -25,6 +25,9 @@ sealed interface Error {
 
 /** The engine, as the plugins see it. All of it can be called on any thread. */
 interface Outlet {
+    /** Local audience test. A host without release facts can't match. */
+    fun fits(key: ByteArray, share: Int, rule: ByteArray): Boolean = false
+
     fun answer(call: Long, results: List<Any?>)
     fun happened(event: String, inputs: List<Any?>)
 
@@ -163,6 +166,9 @@ class App(val context: Context) {
 
     /** For the developer. No value of the user may be in it. */
     fun trouble(why: String) = outlet.trouble(why)
+
+    /** A stable share of phones matching a release rule. Call off the main thread. No facts leave the phone. */
+    fun fits(key: ByteArray, share: Int, rule: ByteArray = byteArrayOf()) = outlet.fits(key, share, rule)
 
     /** The interfaces that `drip native` writes call this with the right type. */
     fun <T> happened(event: String, kind: Kind<T>, value: T) = outlet.happened(event, Slots().also { kind.write(value, it) }.toList())

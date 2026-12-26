@@ -197,6 +197,11 @@ fn one_round(
         }
     } else if let Some(app) = &mut checked.app {
         errors = work_out(app, run);
+        if errors.is_empty()
+            && let Err(why) = publish(app)
+        {
+            errors.push(*why);
+        }
     }
     Some(errors)
 }
@@ -1385,8 +1390,9 @@ fn work_out_one(
                     let mut mark = DefaultHasher::new();
                     drip_code::encode(&built.module).hash(&mut mark);
                     let long = |it: &Value| matches!(it, Value::Text(it) if it.len() > MOST_BYTES);
-                    let is_plain =
-                        !given.is_empty() && !built.made.by_build && !given.iter().any(long);
+                    let is_plain = !given.is_empty()
+                        && !built.made.by_build
+                        && (!given.iter().any(long) || export(app, id).is_some());
                     break Worked {
                         plain: is_plain.then_some(given),
                         mark: mark.finish(),
@@ -1480,4 +1486,107 @@ fn header(app: &App, id: Id, types: &[Of], shapes: &mut Shapes) -> String {
         ty => format!(" -> {}", shapes.name(&ty)),
     };
     format!("fn {}({}){result}", decl.name, inputs.join(", "))
+}
+
+fn export(app: &App, id: Id) -> Option<(&str, &str, &str)> {
+    let decl = &app.decls[id];
+    let file = &app.files[decl.file];
+    let home = &app.files[file.home];
+    if !decl.public
+        || file.home == decl.file
+        || !matches!(home.from, From::Plugin)
+        || !matches!(decl.kind, DeclKind::Let(_))
+    {
+        return None;
+    }
+    let name = decl.name.strip_prefix("release_")?;
+    let (maker, _) = file
+        .name
+        .strip_prefix(&home.name)?
+        .strip_prefix('.')?
+        .split_once('<')?;
+    Some((&home.name, maker, name))
+}
+
+/// Only generated plugin files can publish defaults. The same constants go in the caller and in the list.
+fn publish(app: &mut App) -> Result<(), Box<Error>> {
+    use drip_code::exports::{Constant, Export};
+    let mut all = std::collections::BTreeMap::new();
+    let mut last = None;
+    let wrong = |id: Id, why: &str| {
+        let decl = &app.decls[id];
+        Box::new(Error {
+            code: "E095".into(),
+            file: decl.file,
+            span: decl.span,
+            message: format!("Can't publish `{}`: {why}", decl.name),
+            ..Error::default()
+        })
+    };
+    for (id, decl) in app.decls.iter().enumerate() {
+        let Some((plugin, maker, name)) = export(app, id) else {
+            continue;
+        };
+        let DeclKind::Let(it) = &decl.kind else {
+            continue;
+        };
+        let values = app
+            .lets
+            .get(&id)
+            .and_then(|it| it.plain.as_deref())
+            .unwrap_or_default();
+        let value = match (&it.ty, values) {
+            (Type::Bool, [Value::Bool(b)]) => Constant::Bool(*b),
+            (Type::Int, [Value::Int(n)]) => Constant::Int(*n),
+            (Type::Num, [Value::Num(n)]) => Constant::Num(n.to_bits()),
+            (Type::Text, [Value::Text(s)]) => Constant::Text(s.clone()),
+            (Type::Named(ty, args), [Value::Int(index)])
+                if args.is_empty()
+                    && let DeclKind::Enum { cases, .. } = &app.decls[*ty].kind =>
+            {
+                if cases
+                    .iter()
+                    .any(|it| !it.values.is_empty() || it.message.is_some() || it.outside.is_some())
+                {
+                    return Err(wrong(id, "only plain enum cases can be published"));
+                }
+                let case = usize::try_from(*index)
+                    .ok()
+                    .and_then(|at| cases.get(at))
+                    .ok_or_else(|| wrong(id, "unknown case"))?;
+                let mut names: Vec<_> = cases.iter().map(|it| it.name.clone()).collect();
+                names.sort();
+                Constant::Choice {
+                    ty: app.path(*ty),
+                    case: case.name.clone(),
+                    cases: names,
+                }
+            }
+            _ => {
+                return Err(wrong(
+                    id,
+                    "expected a constant bool, int, num, text or plain enum",
+                ));
+            }
+        };
+        let item = Export {
+            plugin: plugin.into(),
+            name: name.into(),
+            maker: maker.into(),
+            value,
+        };
+        if all.insert((plugin, name), item).is_some() {
+            return Err(wrong(id, "this name is published twice"));
+        }
+        if all.len() > 128 {
+            return Err(wrong(id, "at most 128 plugin defaults fit in a release"));
+        }
+        last = Some(id);
+    }
+    if let Some(id) = last {
+        let entries: Vec<_> = all.into_values().collect();
+        drip_code::exports::encode(&entries).map_err(|why| wrong(id, why))?;
+        app.exports = entries;
+    }
+    Ok(())
 }
