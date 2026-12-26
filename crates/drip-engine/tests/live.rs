@@ -1159,3 +1159,21 @@ fn a_bug_opens_no_screen() {
     assert!(app.draw());
     assert_eq!(app.page(), "2");
 }
+
+/// Seed 10414 in compare-live. Unlike a typed app, the model can restore a row under an addition.
+#[test]
+fn undo_restoring_a_record_keeps_its_identity_under_an_addition() {
+    let record = [Make(1), Set(1, 20, 0), Write(0, LIKES, 1)];
+    let replace = [Write(0, LIKES, 0), Call(1, 1, 0, true)];
+    let add = [More(0, LIKES, 0)];
+    let mut app = App::new(module(
+        &[(0, LIKES, INT)],
+        &[(1, &record), (2, &replace), (3, &add)],
+    ));
+    app.event(APP, 1, 42);
+    app.event(APP, 2, 7);
+    app.event(APP, 3, 3045);
+    app.holds(APP, LIKES, 3052);
+    app.answer(4, None);
+    assert_eq!(app.value(app.state(APP, LIKES), 1), "(42 0)");
+}
