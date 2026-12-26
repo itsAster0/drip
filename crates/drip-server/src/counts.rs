@@ -228,6 +228,8 @@ impl Message {
             || n[STARTS] > 50
             || (n[STARTS] == 0 && undone.is_empty())
             || !totals.valid()
+            // A frozen batch this large can never fit, even after a retry.
+            || totals.bugs.values().sum::<u64>() > 16
         {
             return None;
         }
@@ -279,11 +281,8 @@ impl Live {
         }) {
             return Err(429);
         }
-        let bugs = msg.totals.bugs.values().sum::<u64>();
-        if bugs > 16 {
-            return Err(429);
-        }
         if let Some(id) = msg.id {
+            let bugs = msg.totals.bugs.values().sum::<u64>();
             let key = hash(&format!("{app}:{}:{id}", msg.day));
             let (starts, places) = self.limits.get(&key).copied().unwrap_or_default();
             let used = (starts + msg.totals.n[STARTS] as u8, places + bugs as u8);

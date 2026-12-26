@@ -8,6 +8,7 @@ pub(crate) struct Report {
     pub months: BTreeMap<String, Period>,
     releases: BTreeMap<u64, Totals>,
     undone: BTreeMap<u64, u64>,
+    truncated: bool,
 }
 
 #[derive(Default)]
@@ -85,10 +86,21 @@ impl Report {
             *count = count.saturating_add(n);
             self.releases.entry(release).or_default();
         }
+        // Files can name a different set of releases every day. Bound the bug
+        // commands in memory and in the reply, keeping all days in the chart.
+        while self.releases.len() > 1024 {
+            if let Some((r, _)) = self.releases.pop_first() {
+                self.undone.remove(&r);
+                self.truncated = true;
+            }
+        }
     }
 
     pub fn warnings(&self) -> Vec<String> {
         let mut warnings = vec![];
+        if self.truncated {
+            warnings.push("Only the newest 1,024 releases are shown. Day and month totals include all releases.".into());
+        }
         for (&r, now) in self.releases.iter().rev() {
             let Some((&prev, before)) = self.releases.range(..r).next_back() else {
                 continue;

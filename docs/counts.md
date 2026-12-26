@@ -93,6 +93,7 @@ undone 8
 Release 0 means a known app without updates. A different server learns of a release on its next look.
 A day more than seven days behind or one ahead becomes today in UTC. Repeating one of the last 65,536
 message numbers for this app on this server does nothing. The ring is shared across apps.
+A batch over 50 starts or 16 bug occurrences gets HTTP 400 so the phone can drop it and move on.
 
 Per day, release, build and channel it adds the counters, id sources and five peak bands.
 An undo counts against the release that failed. It keeps up to 64 bug places per group, dropping the
@@ -115,6 +116,7 @@ minutes, longer during a store outage. A retry on another machine or after a res
 
 `drip counts app.drip` uses the key or login for `GET /api/<app>/counts`. The same report at
 `/dashboard/<app>/counts` needs a browser login. It includes unsaved counts from this server.
+To bound the size of bug lists, only the newest 1,024 release rows fit. Day and month totals include all releases.
 The warning compares consecutive reported releases with at least 200 starts each and at least five
 affected starts now. A rise above three pooled standard errors in the rate of memory warnings, hard
 failures, bad starts or crashes gets a warning. This filters small samples. It cannot establish cause,

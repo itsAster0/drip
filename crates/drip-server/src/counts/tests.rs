@@ -96,6 +96,18 @@ fn distinct_phones_and_unions() {
 }
 
 #[test]
+fn a_batch_too_large_to_ever_fit_is_rejected_without_retry() {
+    let body = BODY
+        .replace("starts 4", "starts 20")
+        .replace("bad 1", "bad 17")
+        .replace("bug_starts 1", "bug_starts 17")
+        .replace("bug 1 Memory", "bug 17 Memory");
+    let parse = |s: &str| Message::parse("in.example", s.as_bytes(), date("2026-12-26").unwrap());
+    assert!(parse(&body.replace("bug 17 Memory", "bug 16 Memory")).is_some());
+    assert!(parse(&body).is_none());
+}
+
+#[test]
 fn duplicate_retries_and_daily_limits() {
     let day = date("2026-12-26").unwrap();
     let mut live = Live::default();
@@ -209,6 +221,26 @@ fn keep_only_retained_days() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn report_bounds_release_details_and_keeps_period_totals() {
+    let mut report = Report::default();
+    for batch in (0..5).rev() {
+        let mut day = Day::default();
+        for i in 0..256 {
+            let mut t = Totals::default();
+            t.n[STARTS] = 1;
+            day.rows
+                .insert((batch * 256 + i, String::new(), String::new()), t);
+        }
+        day.undone.insert(7, 1);
+        report.add(&format!("2026-12-2{batch}"), &day);
+    }
+    assert_eq!(report.rows().count(), 1024);
+    assert_eq!(report.rows().last().unwrap().0, 256);
+    assert_eq!(report.months["2026-12"].starts, 1280);
+    assert!(report.text().contains("newest 1,024 releases"));
 }
 
 #[test]
