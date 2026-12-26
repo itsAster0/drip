@@ -555,9 +555,7 @@ impl Channel {
                 since: now,
                 then: shares.then.clone(),
             });
-            if rule.is_empty() {
-                self.behind_since = None;
-            } else {
+            if !rule.is_empty() {
                 self.behind_since.get_or_insert(now);
             }
         }
@@ -614,12 +612,11 @@ impl Channel {
         self.waiting.as_ref().is_some_and(|w| w.at <= now)
     }
 
-    /// How many whole days phones outside the rule have been behind, once `limit` is reached.
+    /// How many whole days phones outside a rule have been behind, once `limit` is reached.
     pub fn behind_days(&self, now: u64, limit: Option<u64>) -> Option<u64> {
         let limit = limit?;
-        let going = self.going.as_ref().filter(|it| !it.rule.is_empty())?;
+        self.going.as_ref()?;
         let since = self.behind_since?;
-        let _ = going;
         let elapsed = now.saturating_sub(since);
         (elapsed >= limit).then_some(elapsed / 86_400)
     }

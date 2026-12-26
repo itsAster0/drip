@@ -193,11 +193,23 @@ pub fn will_in(
             hours,
             ..
         } => {
-            return format!(
+            let mut out = format!(
                 "{} now\nAfter this they go to {}. Going back always goes to all phones\n",
                 new_ones(state),
                 to_one(shares, rule, *hours, name)
             );
+            if !state.new_rule.is_empty() && rule.is_empty() {
+                out += &format!(
+                    "  This removes the rule (`{}`) from new releases\n",
+                    state.new_rule
+                );
+            }
+            if let Some(was) = state.new_hours
+                && hours.is_none()
+            {
+                out += &format!("  This removes the step hours (`{was}`) from new releases\n");
+            }
+            return out;
         }
         Change::Remind(limit) => {
             let was = match state.remind {
@@ -252,6 +264,21 @@ pub fn will_in(
             "  Release {} hadn't begun yet, so no phone has it\n",
             w.release
         );
+    }
+    if let Change::Share {
+        rule, hours, at, ..
+    } = change
+        && at.is_none()
+        && let Some(had) = was.and_then(|it| it.going.as_ref())
+    {
+        if !had.rule.is_empty() && rule.is_empty() {
+            out += &format!("  This removes the rule (`{}`)\n", had.rule);
+        }
+        if let Some(was_hours) = had.hours
+            && hours.is_none()
+        {
+            out += &format!("  This removes the step hours (`{was_hours}`)\n");
+        }
     }
     if let Change::Give {
         release,

@@ -1701,7 +1701,35 @@ fn rule_at_100_stays_in_next_warns_on_replace_reminds_and_rollback_clears() {
         "{warn}"
     );
 
-    // Widening release 5 to all phones promotes it to `.list` and clears `.next` and reminder.
+    // Replacing a ruled release with an unruled release at 10% must NOT clear the reminder:
+    // phones outside the old rule still haven't gotten a full release on `.list`!
+    let p5b = dev.release(&state(&keeper), 6, 6);
+    for (part, bytes) in &p5b.parts {
+        keeper.put(APP, *part, bytes).unwrap();
+    }
+    now.store(NOW + 20 * 86_400, Ordering::SeqCst);
+    keeper
+        .take_with(
+            APP,
+            &p5b.signed,
+            Some(Rollout {
+                shares: Shares::read("10").unwrap(),
+                rule: Rule::all(),
+                hours: None,
+                at: None,
+            }),
+        )
+        .unwrap();
+    let st = state(&keeper);
+    assert_eq!(shown(&keeper, "main", "list"), Some((3, None)));
+    assert_eq!(shown(&keeper, "main", "next"), Some((6, Some(10))));
+    let warn = words::behind_warning(&st, "main", &st.channels["main"], NOW + 30 * 86_400).unwrap();
+    assert!(
+        warn.contains("30 days") && warn.contains("release 3"),
+        "{warn}"
+    );
+
+    // Widening release 6 to all phones (100% without a rule) promotes it to `.list` and clears `.next` and reminder.
     let widen = Change::Share {
         channel: "main".into(),
         shares: Shares::all(),
@@ -1712,7 +1740,7 @@ fn rule_at_100_stays_in_next_warns_on_replace_reminds_and_rollback_clears() {
     keeper
         .ask(APP, keeper.book(APP).unwrap().count(), &widen, "owner")
         .unwrap();
-    assert_eq!(shown(&keeper, "main", "list"), Some((5, None)));
+    assert_eq!(shown(&keeper, "main", "list"), Some((6, None)));
     assert_eq!(shown(&keeper, "main", "next"), None);
     let st = state(&keeper);
     assert!(words::behind_warning(&st, "main", &st.channels["main"], NOW + 60 * 86_400).is_none());
@@ -1727,13 +1755,13 @@ fn rule_at_100_stays_in_next_warns_on_replace_reminds_and_rollback_clears() {
     keeper
         .ask(APP, keeper.book(APP).unwrap().count(), &set_new, "owner")
         .unwrap();
-    let p6 = dev.changed(&state(&keeper), 6, 3, |_| {}, |slip| slip.back_to = Some(3));
-    for (part, bytes) in &p6.parts {
+    let p7 = dev.changed(&state(&keeper), 7, 3, |_| {}, |slip| slip.back_to = Some(3));
+    for (part, bytes) in &p7.parts {
         keeper.put(APP, *part, bytes).unwrap();
     }
     let refused = keeper.take_with(
         APP,
-        &p6.signed,
+        &p7.signed,
         Some(Rollout {
             shares: Shares::all(),
             rule: r12,
@@ -1742,8 +1770,8 @@ fn rule_at_100_stays_in_next_warns_on_replace_reminds_and_rollback_clears() {
         }),
     );
     assert!(refused.is_err());
-    keeper.take(APP, &p6.signed).unwrap();
-    assert_eq!(shown(&keeper, "main", "list"), Some((6, None)));
+    keeper.take(APP, &p7.signed).unwrap();
+    assert_eq!(shown(&keeper, "main", "list"), Some((7, None)));
     assert_eq!(shown(&keeper, "main", "next"), None);
 }
 
