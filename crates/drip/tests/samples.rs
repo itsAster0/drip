@@ -46,6 +46,32 @@ fn five_sample_apps_check_test_and_show() {
     }
 }
 
+/// Whatever an app can be written with, a release has to know that the engine can do it.
+#[test]
+fn every_sample_can_be_released() {
+    let folder = std::env::temp_dir().join(format!("drip-samples-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let own = folder.join("own.xml");
+    let permission = ["INTERNET", "POST_NOTIFICATIONS", "ACCESS_COARSE_LOCATION"]
+        .map(|it| format!("<uses-permission android:name=\"android.permission.{it}\" />"))
+        .join("");
+    let text = format!(
+        "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"drip.sample\">{permission}<application /></manifest>"
+    );
+    fs::write(&own, text).unwrap();
+    for app in ["expenses", "habits", "news", "phone", "shop", "timer", "weather"] {
+        // With what the plugins need.
+        let native = folder.join(app);
+        let (native, own) = (native.to_str().unwrap(), own.to_str().unwrap());
+        let (ok, said) = run(app, &["native", "main.drip", native, own]);
+        assert!(ok, "{app}: {said}");
+        let manifest = format!("{native}/AndroidManifest.xml");
+        let (_, said) = run(app, &["release", "main.drip", &manifest, "--try"]);
+        assert!(said.contains("The store needs build 1"), "{app}: {said}");
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn the_scripts_of_the_speed_test_work() {
     let (ok, said) = run("trial", &["check", "speed.drip"]);
