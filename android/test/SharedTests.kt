@@ -271,9 +271,17 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
             for (i in before.indices) check(abs(before[i] - after[i]) < 60f) { "jumped from $before to $after" }
             same(1, main { renderer.screen.flights.size })
             same(0, main { back.shared })
-            val picture = rawPixels()
+            // It goes on moving, so where it is counts right before and right after the picture.
+            var then = seen()
+            var picture = rawPixels()
+            var at = seen()
+            for (i in 0 until 5) {
+                if (at.indices.all { abs(at[it] - then[it]) < 40f }) break
+                then = at
+                picture = rawPixels()
+                at = seen()
+            }
             savePng("shared-back-handed", picture)
-            val at = seen()
             val inside = picture.getPixel(at[0].toInt() + 40, at[1].toInt() + 40)
             check(inside ushr 8 and 0xFF > 60) { "the first part's content is gone: ${Integer.toHexString(inside)}" }
 
