@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::check::walk::{Part, each_expr};
-use drip_code::views::{WHENS, number_of};
+use drip_code::caps::when_bit;
+use drip_code::views::number_of;
 
 /// What an `on drag.end` and the like hear, in the order in which the engine counts them.
 const DRAGS: [&str; 4] = ["began", "moved", "end", "rested"];
@@ -27,8 +28,7 @@ impl<'t> Lower<'t> {
                     self.tell("draw.wears", from, vec![]);
                 }
                 Entry::When(name, entries) => {
-                    let bit = WHENS.iter().position(|it| it == name);
-                    let bit = bit.expect("the checker knows the same names");
+                    let bit = when_bit(name).expect("the checker knows the same names");
                     self.wears(entries, when | 1 << bit);
                 }
             }

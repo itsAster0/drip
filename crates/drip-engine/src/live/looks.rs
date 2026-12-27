@@ -3,11 +3,15 @@
 
 use super::told::Tale;
 use crate::layout::{Align, Color, Justify, Size};
-use drip_code::views::{LOOK, Told, WHENS, named, number_of};
+use drip_code::caps::{
+    LOOK_DYNAMIC_FILL, LOOK_FIELD_COUNT, LOOK_MARK, LOOK_SHADER_FILL, LOOK_SHARED, WHENS_BITS,
+    look_by_id, look_by_name,
+};
+use drip_code::views::{Told, named, number_of};
 
-const FIELDS: usize = LOOK.len();
+const FIELDS: usize = LOOK_FIELD_COUNT;
 
-/// The bits of `WHENS`.
+/// The bits of `WHENS_BITS`.
 pub const PRESSED: i64 = 1;
 pub const FOCUSED: i64 = 1 << 1;
 pub const SELECTED: i64 = 1 << 2;
@@ -15,7 +19,7 @@ pub const DISABLED: i64 = 1 << 3;
 pub const DARK: i64 = 1 << 4;
 pub const WIDE: i64 = 1 << 5;
 pub const LESS_MOTION: i64 = 1 << 6;
-const _: () = assert!(WHENS.len() == 7);
+const _: () = assert!(WHENS_BITS.len() == 7);
 
 /// A colour of a script has no opacity, and the renderer wants one in front.
 /// Decodes a Drip `Color` integer (inverted alpha in bits 24..31: `0` = opaque, `255` = clear)
@@ -163,16 +167,22 @@ impl Set {
     pub const NOTHING: Set = Set([None; FIELDS]);
 
     pub fn got(&self, name: &str) -> Option<Got> {
-        let at = LOOK.iter().position(|it| *it == name);
-        self.0[at.expect("a field of `Look`")]
+        let at = usize::from(
+            look_by_name(name)
+                .and_then(|it| it.slot)
+                .expect("a field of `Look`"),
+        );
+        self.0[at]
     }
 
     /// Expands `pad`, `pad_x` and `pad_y` of this layer into the four sides, keeping more specific sides from the same layer.
     fn expand_pad(&mut self) {
         let at = |name| {
-            LOOK.iter()
-                .position(|it| *it == name)
-                .expect("a field of `Look`")
+            usize::from(
+                look_by_name(name)
+                    .and_then(|it| it.slot)
+                    .expect("a field of `Look`"),
+            )
         };
         let all = self.0[at("pad")].take();
         let x = self.0[at("pad_x")].take().or(all);
@@ -191,9 +201,11 @@ impl Set {
     /// Expands `corners` and its four side pairs of this layer into the four corners, keeping more specific ones from the same layer.
     fn expand_corners(&mut self) {
         let at = |name| {
-            LOOK.iter()
-                .position(|it| *it == name)
-                .expect("a field of `Look`")
+            usize::from(
+                look_by_name(name)
+                    .and_then(|it| it.slot)
+                    .expect("a field of `Look`"),
+            )
         };
         let all = self.0[at("corners")].take();
         let top = self.0[at("corners_top")].take();
@@ -577,8 +589,17 @@ impl Looks {
     ) -> (Option<String>, Option<String>) {
         let (mut shared, mut mark) = (None, None);
         while let Some(Told::Int(field)) = inputs.next() {
-            if field == -1 || field == -2 {
-                let target = if field == -1 { &mut shared } else { &mut mark };
+            let Ok(id) = u16::try_from(field) else {
+                set.expand_pad();
+                set.expand_corners();
+                return (shared, mark);
+            };
+            if id == LOOK_SHARED || id == LOOK_MARK {
+                let target = if id == LOOK_SHARED {
+                    &mut shared
+                } else {
+                    &mut mark
+                };
                 match inputs.next() {
                     Some(Told::Text(text)) if !text.is_empty() => {
                         *target = Some(format!("t:{text}"));
@@ -591,12 +612,13 @@ impl Looks {
                 }
                 continue;
             }
-            if field == -3 || field == -4 {
-                let fill_at = LOOK
-                    .iter()
-                    .position(|it| *it == "fill")
-                    .expect("a field of `Look`");
-                let got = if field == -3 {
+            if id == LOOK_SHADER_FILL || id == LOOK_DYNAMIC_FILL {
+                let fill_at = usize::from(
+                    look_by_name("fill")
+                        .and_then(|it| it.slot)
+                        .expect("a field of `Look`"),
+                );
+                let got = if id == LOOK_SHADER_FILL {
                     match inputs.next() {
                         Some(Told::Text(spec)) => ShaderSpec::read(spec).map(|spec| {
                             self.specs.push(spec);
@@ -629,12 +651,17 @@ impl Looks {
                 set.0[fill_at] = got;
                 continue;
             }
-            let Some((at, &name)) = usize::try_from(field)
-                .ok()
-                .and_then(|it| LOOK.get(it).map(|name| (it, name)))
-            else {
+            let Some(def) = look_by_id(id) else {
+                set.expand_pad();
+                set.expand_corners();
                 return (shared, mark);
             };
+            let Some(at) = def.slot.map(usize::from) else {
+                set.expand_pad();
+                set.expand_corners();
+                return (shared, mark);
+            };
+            let name = def.name;
             let got = match name {
                 "font" => self.font(inputs),
                 "width" | "height" | "shadow" => case(inputs),
@@ -881,3 +908,67 @@ pub(super) fn transition<'t>(inputs: &mut impl Iterator<Item = Told<'t>>) -> Opt
 mod look;
 #[cfg(feature = "look")]
 pub use look::{Found, Placed};
+
+#[cfg(test)]
+mod mini_protocol_tests {
+    use super::*;
+    use drip_code::caps::mini_protocol_version;
+
+    /// Fixed-example grammar checks for string/list mini-protocols.
+    /// Raise the matching tag in `drip_code::caps::MINI_PROTOCOLS` whenever any grammar changes.
+    #[test]
+    fn mini_protocol_grammars_match_their_version_tags() {
+        assert_eq!(mini_protocol_version("shader_spec"), Some(1));
+        let spec = ShaderSpec::read("2\n-99\nf:1.5\ni:7\nc:255\nt:0 3 1 0 0 100 1").unwrap();
+        assert_eq!(spec.program, 2);
+        assert_eq!(spec.fallback, -99);
+        assert_eq!(spec.uniforms.len(), 4);
+        assert!(matches!(spec.uniforms[0], SpecUniform::Float(v) if (v - 1.5).abs() < 1e-9));
+        assert_eq!(spec.uniforms[1], SpecUniform::Int(7));
+        assert_eq!(spec.uniforms[2], SpecUniform::Color(255));
+        assert!(matches!(
+            &spec.uniforms[3],
+            SpecUniform::Track(t) if t.along == Trail::Time && t.run == 3 && t.again && t.points == [[0.0, 0.0], [100.0, 1.0]]
+        ));
+        assert!(ShaderSpec::read("2\n0\nx:1").is_none());
+
+        assert_eq!(mini_protocol_version("track"), Some(1));
+        let scroll_track = Track::read("5 0 0 0 0 200 1").unwrap();
+        assert_eq!(scroll_track.along, Trail::List(5));
+        assert_eq!(scroll_track.points, [[0.0, 0.0], [200.0, 1.0]]);
+        let finger_track = Track::read("-9 2 1 -10 0.5 10 1").unwrap();
+        assert_eq!(finger_track.along, Trail::Finger(2, 1));
+        assert!(finger_track.again);
+
+        assert_eq!(mini_protocol_version("theme_words"), Some(1));
+        let mut looks = Looks::default();
+        looks.themes.push(Theme {
+            number: number_of("main.Plain"),
+            ..Theme::default()
+        });
+        let made = looks.number("main.Plain\nlight accent=255\ndark accent=16711680\nspace=1.25\ncorners=0.5\nfonts=1.1");
+        assert_ne!(made, 0);
+        assert_eq!(
+            looks.value(made, named("accent"), Group::Color),
+            Some(255.0)
+        );
+        assert_eq!(
+            looks.value(made, named("accent"), Group::Dark),
+            Some(16_711_680.0)
+        );
+
+        assert_eq!(mini_protocol_version("stays_words"), Some(1));
+        let stays: Vec<usize> = " 0 3 9"
+            .split_whitespace()
+            .filter_map(|it| it.parse().ok())
+            .collect();
+        assert_eq!(stays, [0, 3, 9]);
+
+        assert_eq!(mini_protocol_version("rests_words"), Some(1));
+        let rests: Vec<f64> = "0 120.5 300"
+            .split(' ')
+            .filter_map(|it| it.parse().ok())
+            .collect();
+        assert_eq!(rests, [0.0, 120.5, 300.0]);
+    }
+}

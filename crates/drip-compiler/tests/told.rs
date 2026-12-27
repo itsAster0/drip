@@ -548,37 +548,178 @@ fn main() { Mail.send(Mail.read("one", copy: "two"), copy: "three") }"#,
     assert_eq!(app.said(), ["tell mail.See.name read one"]);
 }
 
-/// A script tells the engine the place of a look's field, of a case and of a record's field as a number. In an app with an older engine the same number
-/// means something else, and nothing else would stop such a script from going there over the air.
+/// Existing permanent IDs never shift or get reused, and every `Look`, `Whens`, `Settings` and `Op` item is registered.
+/// Append new entries at the end of `drip_code::caps` with the next unused number.
+/// Raise a capability's `meaning` version (from 1 to 2, ...) whenever an existing look, setting, mini-protocol or engine
+/// effect keeps the same shape but changes its unit, default, order, grammar or behaviour.
 #[test]
-fn what_an_engine_shares_with_a_script_changes_only_with_the_version() {
+fn frozen_ids_and_per_capability_shapes_are_guarded() {
+    use drip_code::caps::{
+        ENGINE_EFFECT_DEPS, LOOK_IDS, MINI_PROTOCOLS, OP_DEFS, SETTING_IDS, WHENS_BITS, look_id,
+        mini_protocol_version, parse_language_caps, setting_by_name, when_bit,
+    };
+    use drip_code::settings::Settings;
+    use drip_engine::live::own_effects;
+
     let language = include_str!("../src/language.drip");
-    let mut shared = drip_code::views::LOOK.join(" ") + "|" + &drip_code::views::WHENS.join(" ");
-    // Every record and enum, and what is built in: a function or a view without a body. An older engine reads them by their places.
-    let mut item = String::new();
-    let mut is_data = false;
-    for line in language.lines().map(str::trim) {
-        let word = line.trim_start_matches("pub ").split(' ').next();
-        let begins = matches!(word, Some("enum" | "type" | "fn" | "view"));
-        if line.starts_with("//") || item.is_empty() && !begins {
-            continue;
-        }
-        if item.is_empty() {
-            is_data = matches!(word, Some("enum" | "type"));
-        }
-        item += line;
-        item += " ";
-        if line.ends_with('}') || !is_data && line.ends_with('{') {
-            if is_data || line.ends_with("{ }") {
-                shared += "|";
-                shared += &item;
-            }
-            item.clear();
-        }
+    let caps = parse_language_caps(language);
+
+    // 1. Every `Look` field in `language.drip` has a permanent ID in `LOOK_IDS`.
+    for (field, _) in &caps.look_fields {
+        assert!(
+            look_id(field).is_some(),
+            "Look field `{field}` is missing from `drip_code::caps::LOOK_IDS`. Append it at the end with the next unused ID — never insert or reuse an ID."
+        );
     }
+    // 2. Every `Whens` condition in `language.drip` has a permanent bit in `WHENS_BITS`.
+    for field in &caps.when_fields {
+        assert!(
+            when_bit(field).is_some(),
+            "Whens condition `{field}` is missing from `drip_code::caps::WHENS_BITS`. Append it at the end with the next unused bit."
+        );
+    }
+    // 3. Every `Settings` field has a permanent ID in `SETTING_IDS`.
+    for (name, _, _, _) in Settings::default().fields() {
+        assert!(
+            setting_by_name(name).is_some(),
+            "Setting `{name}` is missing from `drip_code::caps::SETTING_IDS`. Append it at the end with the next unused ID."
+        );
+    }
+    // 4. Every engine-handled `own_effects()` entry has a binding in `ENGINE_EFFECT_DEPS`.
+    for name in own_effects() {
+        assert!(
+            ENGINE_EFFECT_DEPS.iter().any(|it| it.0 == name),
+            "Engine effect `{name}` is missing from `drip_code::caps::ENGINE_EFFECT_DEPS`. Add its binding there; if an existing effect changes meaning while keeping its shape, raise its number in `EFFECT_MEANINGS`."
+        );
+        assert!(
+            caps.digests.contains_key(name),
+            "Engine effect `{name}` produced no shape digest"
+        );
+    }
+    // 5. Frozen prefix check: existing IDs/codes/bits must never shift or be reused.
+    let op_prefix: Vec<(u8, &str)> = OP_DEFS[..100].iter().map(|it| (it.code, it.name)).collect();
     assert_eq!(
-        (drip_code::VERSION, drip_code::views::number_of(&shared)),
-        (17, 1_067_435_504_699_644),
-        "raise `drip_code::VERSION` when it isn't raised since the last release, then write both numbers here"
+        drip_code::caps::digest64(
+            &op_prefix
+                .iter()
+                .map(|(c, n)| format!("{c}:{n}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        drip_code::caps::digest64(
+            "0:Int,1:IntK,2:Num,3:Bool,4:Text,5:Move,6:Take,7:Lend,8:AddI,9:SubI,10:MulI,11:DivI,12:RemI,13:AddIK,14:MulIK,15:RemIK,16:AddN,17:SubN,18:MulN,19:DivN,20:RemN,21:ToNum,22:Floor,23:ScaleN,24:MulAddN,25:EqI,26:LtI,27:LeI,28:EqN,29:LtN,30:LeN,31:EqT,32:LtT,33:EqR,34:Not,35:Jump,36:Back,37:JumpIf,38:JumpNot,39:JumpLtI,40:JumpLeI,41:JumpLtIK,42:Loop,43:Some,44:Nil,45:JumpNil,46:Call,47:Ret,48:Stop,49:New,50:NoRow,51:GetF,52:SetF,53:NewL,54:LenL,55:GetL,56:TryL,57:GetLF,58:Each,59:SumF,60:SetL,61:Push,62:Insert,63:Append,64:RemoveL,65:SortL,66:NewM,67:LenM,68:TryM,69:SetM,70:RemoveM,71:KeyM,72:Join,73:JoinL,74:LenT,75:IntT,76:NumT,77:FindT,78:CutT,79:SplitT,80:CharT,81:CodesT,82:ReadN,83:GetS,84:SetS,85:KeyS,86:Outer,87:Current,88:Open,89:Close,90:Ask,91:Single,92:Together,93:Undo,94:Quit,95:Forget,96:NewF,97:CallF,98:AddF,99:AddS"
+        ),
+        "Existing opcode numbers in `OP_DEFS` changed. Opcodes are permanent: append new ones at the end and never change an existing opcode's meaning."
+    );
+    let look_prefix: Vec<(u16, &str)> = LOOK_IDS[..45].iter().map(|it| (it.id, it.name)).collect();
+    assert_eq!(
+        look_prefix,
+        [
+            (0, "pad"),
+            (1, "pad_x"),
+            (2, "pad_y"),
+            (3, "pad_start"),
+            (4, "pad_end"),
+            (5, "pad_top"),
+            (6, "pad_bottom"),
+            (7, "gap"),
+            (8, "width"),
+            (9, "height"),
+            (10, "align"),
+            (11, "justify"),
+            (12, "fill"),
+            (13, "gradient"),
+            (14, "gradient_angle"),
+            (15, "opacity"),
+            (16, "blur"),
+            (17, "corners"),
+            (18, "corners_top"),
+            (19, "corners_bottom"),
+            (20, "corners_start"),
+            (21, "corners_end"),
+            (22, "corners_top_start"),
+            (23, "corners_top_end"),
+            (24, "corners_bottom_start"),
+            (25, "corners_bottom_end"),
+            (26, "border"),
+            (27, "border_dash"),
+            (28, "shadow"),
+            (29, "clip"),
+            (30, "ink"),
+            (31, "font"),
+            (32, "text_align"),
+            (33, "lines"),
+            (34, "enter"),
+            (35, "exit"),
+            (36, "transition"),
+            (37, "scale"),
+            (38, "move"),
+            (39, "move_down"),
+            (40, "rotate"),
+            (41, "shared"),
+            (42, "mark"),
+            (43, "shader_fill"),
+            (44, "dynamic_fill"),
+        ],
+        "Existing IDs in `LOOK_IDS` changed. IDs are permanent; append new fields at the end."
+    );
+    let when_prefix: Vec<(u8, &str)> = WHENS_BITS[..7].iter().map(|it| (it.bit, it.name)).collect();
+    assert_eq!(
+        when_prefix,
+        [
+            (0, "pressed"),
+            (1, "focused"),
+            (2, "selected"),
+            (3, "disabled"),
+            (4, "dark"),
+            (5, "wide"),
+            (6, "less_motion"),
+        ],
+        "Existing bits in `WHENS_BITS` changed. Bits are permanent; append new conditions at the end."
+    );
+    let setting_prefix: Vec<(u16, &str)> = SETTING_IDS[..13]
+        .iter()
+        .map(|it| (it.id, it.name))
+        .collect();
+    assert_eq!(
+        setting_prefix,
+        [
+            (0, "memory"),
+            (1, "memory warn at"),
+            (2, "memory lower"),
+            (3, "saved"),
+            (4, "saved each"),
+            (5, "saved warn at"),
+            (6, "workers"),
+            (7, "workers memory"),
+            (8, "workers waiting"),
+            (9, "script steps"),
+            (10, "source kept"),
+            (11, "display width"),
+            (12, "display limit"),
+        ],
+        "Existing IDs in `SETTING_IDS` changed. IDs are permanent; append new settings at the end."
+    );
+
+    // 6. Fixed-example check for `Phone.language` 59-slot table mini-protocol.
+    assert_eq!(mini_protocol_version("phone_table"), Some(1));
+    assert!(!MINI_PROTOCOLS.is_empty());
+    let default_table = language
+        .lines()
+        .find(|line| line.trim_start().starts_with("state phone_table = \""))
+        .expect("default phone_table in language.drip");
+    let raw = default_table.split('"').nth(1).expect("quoted phone_table");
+    let slots: Vec<&str> = raw.split('|').collect();
+    assert_eq!(
+        slots.len(),
+        59,
+        "`phone_table` slot count changed; raise `phone_table` in `MINI_PROTOCOLS`"
+    );
+    assert_eq!(
+        (
+            slots[0], slots[1], slots[12], slots[13], slots[37], slots[44], slots[52]
+        ),
+        ("en", "0123456789", "1", "Jan", "Monday", "MMMM y", "Mon"),
+        "`phone_table` slot meaning changed; raise `phone_table` in `MINI_PROTOCOLS`"
     );
 }

@@ -153,6 +153,7 @@ macro_rules! fits {
 
 pub mod border;
 mod bytes;
+pub mod caps;
 mod check;
 pub mod exports;
 #[cfg(test)]

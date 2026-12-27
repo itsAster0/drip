@@ -4,13 +4,10 @@ use super::sources::Own;
 use super::*;
 use crate::check::walk::{Part, each_expr};
 use crate::native::{content, named_inputs};
-use drip_code::views::{LOOK, WHENS, named, number_of};
-
-/// Sentinel field indices in look-value pairs for `shared: key`, `mark: key`, and shader fills, so they never collide with `LOOK` fields.
-const SHARED_FIELD: i64 = -1;
-const MARK_FIELD: i64 = -2;
-const SHADER_FILL_FIELD: i64 = -3;
-const DYNAMIC_FILL_FIELD: i64 = -4;
+use drip_code::caps::{
+    LOOK_DYNAMIC_FILL, LOOK_MARK, LOOK_SHADER_FILL, LOOK_SHARED, look_id, when_bit,
+};
+use drip_code::views::{named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
 const PARTS: [&str; 30] = [
@@ -873,18 +870,18 @@ impl<'t> Lower<'t> {
 
     // Looks.
 
-    /// The sentinel field and value slot for `shared: key`.
+    /// The look field and value slot for `shared: key`.
     fn shared_value(&mut self, value: &'t Expr) -> Vec<Slot> {
         let ty = self.types.stored(&value.ty);
-        let mut slots = vec![self.int(SHARED_FIELD)];
+        let mut slots = vec![self.int(i64::from(LOOK_SHARED))];
         slots.extend(self.expr_as(value, &ty));
         slots
     }
 
-    /// The sentinel field and value slot for `mark: key`.
+    /// The look field and value slot for `mark: key`.
     fn mark_value(&mut self, value: &'t Expr) -> Vec<Slot> {
         let ty = self.types.stored(&value.ty);
-        let mut slots = vec![self.int(MARK_FIELD)];
+        let mut slots = vec![self.int(i64::from(LOOK_MARK))];
         slots.extend(self.expr_as(value, &ty));
         slots
     }
@@ -922,18 +919,21 @@ impl<'t> Lower<'t> {
         let DeclKind::Record { fields, .. } = &self.app.decls[look].kind else {
             unreachable!("the language says what a look can set");
         };
-        if LOOK[field] == "fill" {
+        let field_name = &*fields[field].name;
+        let id =
+            look_id(field_name).expect("every `Look` field has a permanent ID in `caps::LOOK_IDS`");
+        if field_name == "fill" {
             // Plain colour: emit the single `Int` slot so apps without shaders pay 0 extra bytes.
             if let ExprKind::Case { case: 0, values } = &value.kind
                 && values.len() == 1
             {
-                let mut slots = vec![self.int(field as i64)];
+                let mut slots = vec![self.int(i64::from(id))];
                 slots.extend(self.expr_as(&values[0], &Type::Int));
                 return slots;
             }
             if let ExprKind::Shader(shader) = &value.kind {
                 let spec = self.lower_shader_spec(shader);
-                return vec![self.int(SHADER_FILL_FIELD), spec];
+                return vec![self.int(i64::from(LOOK_SHADER_FILL)), spec];
             }
             let ty = self.types.stored(&fields[field].ty);
             let Type::Named(id, of) = &ty else {
@@ -946,19 +946,19 @@ impl<'t> Lower<'t> {
             let color_at = usize::from(cases.values[0][0].1[0]);
             let spec_at = usize::from(cases.values[4][0].1[0]);
             return vec![
-                self.int(DYNAMIC_FILL_FIELD),
+                self.int(i64::from(LOOK_DYNAMIC_FILL)),
                 open[0],
                 open[color_at],
                 open[spec_at],
             ];
         }
         let ty = self.types.stored(&fields[field].ty);
-        let mut slots = vec![self.int(field as i64)];
+        let mut slots = vec![self.int(i64::from(id))];
         let own = match self.with_finger(value, &ty) {
             Some(own) => own,
             None => self.expr_as(value, &ty),
         };
-        match LOOK[field] {
+        match field_name {
             "font" => {
                 let Type::Named(id, of) = &ty else {
                     unreachable!("a font is a record");
@@ -1281,8 +1281,7 @@ impl<'t> Lower<'t> {
                     self.tell("look.set", from, vec![]);
                 }
                 Entry::When(name, entries) => {
-                    let bit = WHENS.iter().position(|it| it == name);
-                    let bit = bit.expect("the checker knows the same names");
+                    let bit = when_bit(name).expect("the checker knows the same names");
                     self.entries(entries, when | 1 << bit);
                 }
             }

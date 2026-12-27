@@ -19,11 +19,11 @@ Plugins already avoid this: [`List`](release.md#the-list) compares each effect, 
 | 9→10 `2ec0abd8` | `Op::AddF`, `Op::AddS` for atomic `+=` undo | Over the air | **APK** | Fixed append-only ops; absent unless state/field `+=` or `-=` used |
 | 10→11 `2178d867` | Trailing `settings` (11 resource limits) | Over the air | **APK** | Tagged `(id, value)` pairs; omitted when all limits are default |
 | 11→12 `341d6450` | `LOOK` (`pad_*`, `corners_*`, `clip`), `Spring`, `above(shade:)`, `on.past`, `Memory`/`Saved`/`Bounds` | Over the air | **APK** | Fixed `LOOK` IDs (no renumbering) + per-feature shapes in `List` |
-| 12→13 `d615f73d` | `Piece.word` added for `arranged` custom layouts | Over the air | **APK**† | Only `arranged` uses `Piece`; †if appended at end, unread `.word` stays over the air |
+| 12→13 `d615f73d` | `Piece.word` added for `arranged` custom layouts | Over the air | **APK** | Only `arranged` uses `Piece` |
 | 13→14 `a1020f90` | `display_width`/`display_limit`, `Display.use`, `DisplaySize` | Over the air | **APK** | Tagged setting IDs + `display.size` feature only when used |
-| 14→15 `f03f2b9c` | Optional `settle: Transition?` on `pager` and `drag` | Over the air | **APK**‡ | ‡Only when `settle` is non-nil; default `nil` emits the old call shape |
+| 14→15 `f03f2b9c` | Optional `settle: Transition?` on `pager` and `drag` | Over the air | **APK** | Only apps using `pager`/`drag` hit the changed shape |
 | 15→16 `e7c2e255` | Canvas gradients (`Brush`), dashes, `border_dash`, `labels` | Over the air | **APK** | Fixed `LOOK` ID for `border_dash`; `draw.labels` and `Figure`/`Brush` shapes only when used |
-| 16→17 `aea3748f` | Shaders (`shader.def`, `Brush.Shader`, look fills `-3`/`-4`) | Over the air§ | **APK** | Plain `fill: Color` keeps old wire form; §apps using `canvas` also hit `Brush` unless enum prefix lowering omits unused `Shader` |
+| 16→17 `aea3748f` | Shaders (`shader.def`, `Brush.Shader`, look fills `-3`/`-4`) | Over the air§ | **APK** | Plain `fill: Color` keeps old wire form; §apps using `canvas` also hit `Brush` |
 
 **Result:** 12 of 16 changes (and all 8 since v10) need **no new APK** for apps that do not use them. The 4 that still do (1→2, 2→3, 3→4, 8→9) were core bytecode-container changes.
 
@@ -49,24 +49,25 @@ Plugins already avoid this: [`List`](release.md#the-list) compares each effect, 
 
 ### Chosen design: per-capability shapes in `List` + fixed IDs + module `needs`
 
-1. **Fixed, permanent numbers instead of list positions.**
-   - `OPS` keeps permanent `u8` values (append-only; removed ops become permanent holes).
-   - `LOOK` and its sentinels (`shared`, `mark`, `shader_fill`, `dynamic_fill`) get permanent append-only `u16` IDs; `WHENS` gets permanent bit positions `0..63`.
-   - `Settings` becomes a list of `(id: u16, value: u32)` pairs for non-default values only. New optional module tables go into length-prefixed tagged trailing sections (omitted when empty).
+1. **Fixed, permanent numbers and meaning versions.**
+   - `OPS` keeps permanent `u8` values (append-only; an instruction never changes its meaning — add a new number instead; removed ops become permanent holes).
+   - `LOOK` and its sentinels (`shared`, `mark`, `shader_fill`, `dynamic_fill`) get permanent append-only `u16` IDs; `WHENS` gets permanent bit positions `0..63`; `Settings` gets tagged `(id: u16, value: u32)` pairs for non-default values only.
+   - **Same shape, different meaning:** every look field, `when` bit, setting, mini-protocol and engine effect also carries a small **meaning version** starting at `1`, hashed into its digest and stored in `List`. Raise it whenever a capability changes its unit, default, order, grammar or behaviour while keeping the same shape.
 2. **Release `List` describes every engine capability by shape, like plugins.**
    - Narrow `Kind::Code` to `FORMAT` (container version only) and add `Kind::Op`, `Kind::Look`, `Kind::Setting` to `release::list::Kind` (older phones already return `NEWER` on unknown `Kind`).
-   - Give every engine effect/part (`MEANS`, `own_effects`, `Phone.*`, `Updates.*`, `Permission.*`, `Memory.*`, `Saved.*`, `Bounds.*`, `Clock.*`, `Random.*`, `Replay.*`, `Log.*`, `Bugs.*`) its real `Look` (input types, result type, and referenced `Shape`s) instead of empty `add_own`.
-   - Each build's `List` records all capabilities its engine has; `short_name()` hashes them automatically, so `drip-server` needs no format change. Each release's `List` records **only** what the compiled module actually uses. Note that `differences()` (`drip-release/src/lib.rs:480-525`) still offers a new store build when `DRIP_ENGINE` changes so new installs get engine fixes, while older builds in `release/builds` keep getting `Way::Air` updates.
-3. **Module `needs` gives defense in depth without a `List`.**
-   - Append a small `needs` section to `.dripm`: used `WHENS` bitmask (`u64`), used `LOOK` IDs (`[u16]`), and `(effect_name, shape_digest: u64)` for each used engine effect/part (digest of canonical `Look`, referenced `Shape`s, and any mini-protocol tag).
-   - `decode()` refuses unknown `FORMAT`, opcodes, setting IDs, or trailing tags; `Engine::check_needs()` checks `needs` against a compile-time `const` table before instruction 0 runs.
+   - Give every engine effect/part (`MEANS`, `own_effects`, `Phone.*`, `Updates.*`, `Permission.*`, `Memory.*`, `Saved.*`, `Bounds.*`, `Clock.*`, `Random.*`, `Replay.*`, `Log.*`, `Bugs.*`) its real `Look` (input types, result type, meaning version, and referenced `Shape`s) instead of empty `add_own`.
+   - Each build's `List` records all capabilities its engine has; `short_name()` hashes them automatically, so `drip-server` needs no format change. Each release's `List` records **only** what the compiled module actually uses.
+   - **When only the engine changed:** `drip release` sends over the air, builds no store app and asks nothing for that reason alone, and prints one plain line that a new app for the store would bring the newer engine.
+3. **Module `needs` and build-time engine table give defense in depth.**
+   - Append a small `needs` section to `.dripm`: used `WHENS` bitmask (`u64`), used `LOOK` IDs (`[u16]`), and `(effect_name, shape_digest: u64)` for each used engine effect/part (digest of canonical shape, meaning version, referenced `Shape`s, and any mini-protocol tag).
+   - `drip-engine/build.rs` generates the engine's sorted `ENGINE_CAPS` table directly from `language.drip` at build time (zero hand-written digests). `decode()` refuses unknown `FORMAT`, opcodes, setting IDs, or trailing tags; `EngineCaps::check_module()` checks `needs` before instruction 0 runs.
 4. **Records with more or fewer fields, and new optional arguments.**
    - **Rule:** new fields on built-in records and new optional inputs on engine parts go **only at the end**, with defaults.
-   - **Compile-time prefix lowering (not runtime guessing):** `drip release` already compiles once per target build `can`. When `can` has the shorter prefix of a record (e.g. 8-field `Piece` before `word`) and the script never reads the new field, or when an optional trailing input is left at its default (e.g. `pager`/`drag` with `settle: nil`, or `Look.fill` with plain `Color`), the compiler emits the older build's shape. If the script reads the new field or passes a non-default value, it emits the new shape and `lacks()` requires a store build.
-   - **Why not runtime padding/truncation?** Relaxing `Value::Record` length checks in `drip-vm` risks silently zeroing fields a script depends on and adds branching to `drip-vm`.
+   - **Prefix lowering waits for an app that hits it.** Emitting a second wire form for the same call risks the engine reading something different than was meant, so records and calls stay strict unless an optional trailing input at its default naturally keeps the old call unchanged (as plain `fill: Color` already does).
+   - **Saved values stay compatible:** the phone keeps users' saved values across every update, including values saved by version 17 modules.
 5. **Plain one-sentence errors and `has`.**
-   - When an older build lacks a used capability, `drip release` uses the existing `lack_notes` path (`drip/src/release.rs:789`) to print one plain sentence with `file:line:col`, e.g.:
-     `chart.drip:18:5: build 4 doesn't have \`canvas\`. Write \`if has canvas { .. } else { .. }\` or send a new app to the store.`
+   - When an older build lacks a used capability, `drip release` prints one plain sentence naming what is missing, `file:line:col`, and what to do — **with no numbers or digests**, e.g.:
+     `chart.drip:18:5: build 4 doesn't have \`canvas\`; wrap it in \`if has canvas { .. } else { .. }\` or send a new app to the store.`
    - Extend `has` (evaluated at compile time against `can`, dead branch stripped) where a fallback makes sense: built-in views (`canvas`, `labels`, `arranged`), `shader`, `look.<field>` (e.g. `if has look.border_dash { box(border_dash: 4) { .. } } else { box(border: 1) { .. } }`), `Display.use`, `scroll.past`, `scroll.show`. Do **not** expose raw opcodes, `FORMAT`, or declarative `app.drip` settings to `has`.
 6. **What stays strict, and when `FORMAT` still goes up.**
    - **Always strict:** VM type/register-state checks (`drip-code/src/check.rs`), exact `Value::Record` widths in `drip-vm`, enum slot packing (`lower/types.rs`), unknown `Settings` IDs or trailing sections (never silently ignore a limit or rule), permissions and web hosts.
@@ -99,28 +100,26 @@ An engine must **never** run a script it interprets differently than the compile
 
 **How tests prove it:**
 
-- **Older-commit engine vs. newer-commit modules:** a CI test builds a small harness binary from a frozen older engine commit (via `git worktree`) and feeds it modules compiled by `HEAD`:
+- **Older-engine vs. newer-module sweep:** from the first commit with `FORMAT` on (and until an older commit exists, by removing capabilities from `EngineCaps` and the build `List` in the test):
   1. *Compatible sweep:* sample apps using only features in the older build's `List` compile with `Way::Air`, pass `accept()`, and run on both engines to identical rendered trees and final state.
-  2. *Hostile/incompatible sweep:* one minimal script per new op, look ID, `when` bit, setting ID, engine effect, and changed built-in record/enum must (a) return `Way::Store` naming the feature and `file:line`, (b) be refused by the older engine's `decode()`/`check_needs()` even when the `List` is forged, and (c) compile to `Way::Air` and take the `else` branch when wrapped in `if has ...`.
-- **Single-source digest & round-trip test:** a Rust test builds canonical shapes from `language.drip`, asserts exact equality with `drip_engine::capabilities::ENGINE`, and round-trips every engine-built and engine-parsed record (`Piece`, `Area`, `Placed`, `Figure`, `Brush`, `Anchor`, `Spot`, `Drag`, `SpaceUsed`, `Update`, `UpdateSetup`) through `Vm`.
+  2. *Hostile/incompatible sweep:* one minimal script per new op, look ID, `when` bit, setting ID, engine effect, meaning bump, and changed built-in record/enum must (a) return `Way::Store` naming the feature and `file:line`, (b) be refused by the older engine's `decode()`/`check_module()` even when the `List` is forged, and (c) compile to `Way::Air` and take the `else` branch when wrapped in `if has ...`.
+- **Mini-protocol & build-time digest tests:** fixed-example grammar tests pin `ShaderSpec`, `Track`, `Theme`, `stays_words`, `rests_words`, and `phone_table` to their `MINI_PROTOCOLS` tags; `drip-engine/build.rs` derives `ENGINE_CAPS` directly from `language.drip`.
 
 ## 6. How a contributor can't get it wrong
 
 - **Adding a pure Drip helper in `language.drip`:** write the function body. Nothing else; tests pass and every existing APK gets it over the air.
-- **Adding a `Look` field, `Whens` bit, `Op`, or `Settings` field:** append one entry with the next unused ID at the end of `LOOK_IDS` / `WHENS_BITS` / `OPS` / `SETTING_IDS` and handle it in `drip-engine`.
-  - If forgotten, the test fails: `Look field 'letter_spacing' is not in LOOK_IDS; append it with ID 45.`
-  - If inserted in the middle or an existing ID is edited, the frozen-ID test fails: `LOOK_ID 27 is permanently 'border_dash'; append new fields at the end.`
-- **Adding an engine part/effect or changing a built-in record/enum:** edit `language.drip` and `drip-engine`. The per-item contract test (replacing the single hash in `told.rs`) fails naming the exact item:
-  `Capability 'draw.arranged' changed shape (Piece gained 'word'). Update its digest in drip_engine::capabilities::ENGINE. Do not bump FORMAT unless module framing changed.`
+- **Adding a `Look` field, `Whens` bit, `Op`, or `Settings` field:** append one entry with the next unused ID at the end of `LOOK_IDS` / `WHENS_BITS` / `OP_DEFS` / `SETTING_IDS` in `drip-code/src/caps.rs` and handle it in `drip-engine`.
+  - If forgotten or shifted, `frozen_ids_and_per_capability_shapes_are_guarded` fails naming the exact item and rule.
+- **Changing meaning without changing shape (different unit, default, order, or mini-protocol grammar):** raise that item's `meaning` version (from `1` to `2`, ...) in `LOOK_IDS` / `WHENS_BITS` / `SETTING_IDS` / `MINI_PROTOCOLS` / `EFFECT_MEANINGS`. Never change an existing instruction's meaning: add a new opcode number instead.
 - **Changing module framing or enum slot packing:** `bytes.rs` golden vectors and `native.rs::the_places_of_values_stay` fail and instruct bumping `FORMAT`.
 
 ## 7. Steps to build it
 
 Each step is one commit with its tests:
 
-1. **Freeze IDs and split the `told.rs` guard (useful on its own).** Give `OPS`, `LOOK` (including sentinels `-1..-4`), `WHENS`, and `Settings` explicit permanent IDs with frozen-ID tests, and replace the single hash in `told.rs` with per-capability shape checks. Stops accidental index shifts immediately without touching wire bytes yet.
-2. **Tagged `Settings`, module `needs` trailer, and `FORMAT`.** Switch `bytes.rs` to `FORMAT` (one final container bump), tagged `(u16, u32)` settings, and the trailing `needs` section; add `drip_engine::capabilities::check` on load, with fuzz tests on cut/random bytes.
-3. **Real engine shapes in `List` and `drip release`.** Add `Kind::Op`, `Kind::Look`, `Kind::Setting`; replace empty `add_own` with real `Look` + `Shape`s from `language.drip`; report missing engine capabilities in one plain sentence with `file:line:col`. Older builds now get OTA updates across unrelated engine additions.
-4. **Extend `has` to engine capabilities.** Allow `if has canvas`, `labels`, `shader`, `look.<field>`, `Display.use`, `scroll.past`, `scroll.show` at compile time, stripping dead branches so no op, look ID or effect leaks into older builds' modules; add `has` hints to `drip release` errors.
-5. **Prefix lowering for defaulted trailing inputs and unread trailing fields.** Emit older call/record shapes for target builds when optional trailing inputs are at default (`pager`/`drag` `settle: nil`) or trailing engine-made fields (`Piece.word`) are unread.
-6. **Cross-commit compatibility test and docs.** Add the older-engine vs. newer-module CI sweep (compatible, forged-list hostile, and `has` fallback cases) and update `docs/module.md`, `docs/release.md`, and `docs/guide/release.md`.
+1. **Freeze IDs, meaning numbers, mini-protocol tests, and split `told.rs` guard (useful on its own).** Give `OP_DEFS`, `LOOK_IDS` (including `shared`, `mark`, `shader_fill`, `dynamic_fill`), `WHENS_BITS`, `SETTING_IDS`, and `MINI_PROTOCOLS` permanent IDs and meaning versions with frozen-ID and fixed-example tests.
+2. **Tagged `Settings`, module `needs` trailer, `FORMAT`, and build-time `ENGINE_CAPS`.** Switch `bytes.rs` to `FORMAT` (18), tagged `(u16, u32)` settings, and the trailing `needs` section; generate `ENGINE_CAPS` from `language.drip` in `drip-engine/build.rs` and verify on load; prove saved values from v17 still load.
+3. **Real engine shapes in `List`, per-feature `drip release`, and engine-only OTA.** Add `Kind::Op`, `Kind::Look`, `Kind::Setting` and `Look.meaning`; emit real `Look` + `Shape`s for engine effects; report missing capabilities in one plain sentence with no numbers or digests; send OTA with a one-line note when only the engine changed.
+4. **Extend `has` to engine capabilities.** Allow `if has canvas`, `labels`, `arranged`, `shader`, `look.<field>`, `Display.use`, `scroll.past`, `scroll.show` at compile time, stripping dead branches so no op, look ID or effect leaks into older builds' modules; add `has` hints to `drip release` errors.
+5. **Prefix lowering** — *waits for an app that hits it.*
+6. **Older-engine compatibility sweep and docs.** Add the reduced-engine vs. newer-module sweep (compatible, forged-list hostile, meaning-bump, and `has` fallback cases) and update `docs/module.md`, `docs/release.md`, and `docs/guide/release.md`.
