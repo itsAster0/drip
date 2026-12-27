@@ -95,3 +95,61 @@ fn one_answer_for_all_inputs_says_so() {
     assert!(shown.contains("One answer for all inputs"), "{shown}");
     assert!(shown.contains("answer(seats(1), ..)"), "{shown}");
 }
+
+#[test]
+fn let_binds_a_source_in_a_screen_page_and_button() {
+    let text = r#"
+state fetches = 0
+source classes(id: text): [text] = load(id)
+fn load(id: text) -> [text]! {
+  fetches += 1
+  return ["{id}:{fetches}"]
+}
+
+screen Week(id: text) {
+  let week = classes(id)
+  let again = week
+  page(week) { items =>
+    text(items.join(","))
+    button("Refresh") { again.refresh() }
+  }
+}
+
+test "screen binds source with let" {
+  open(Week("tue"))
+  wait(1ms)
+  check(shows("tue:1"))
+  press("Refresh")
+  wait(1ms)
+  check(shows("tue:2"))
+}
+"#;
+    let checked = check(&[Source {
+        name: "main",
+        text,
+        plugin: false,
+    }]);
+    assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+    let app = checked.app.unwrap();
+    let test = (app.decls.iter())
+        .position(|it| matches!(it.kind, DeclKind::Test(_)))
+        .unwrap();
+    let mut built = build_to_run(&app, &[test]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(built.runs[0].func.is_ok(), "{:?}", built.runs[0].func);
+    let start = built.runs[0].start.clone();
+    match live::run(
+        built.module.clone(),
+        &start,
+        LIMITS,
+        &mut live::MadeUp { left: 100_000 },
+    ) {
+        Outcome::Gave(results) => {
+            if let Some((place, _)) = built.failed(test, &results) {
+                panic!("test failed at {:?}", place.span);
+            }
+        }
+        Outcome::Bug(failure) => panic!("bug: {:?}", failure.bug),
+        Outcome::Needs(effect) => panic!("needs {effect}"),
+        _ => panic!("stopped"),
+    }
+}

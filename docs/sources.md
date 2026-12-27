@@ -216,7 +216,7 @@ The slowest took 1.9 ms. A screen with 120 pictures a second has 8.3 ms for each
 
 - A source inside of a view.
 - `on x.changed` for a source in a scope that isn't around the `on`.
-- One answer for all inputs, as in `answer(seats, value)`, and a source as a value, such as `let s = seats(bus)`.
+- One answer for all inputs, as in `answer(seats, value)`, and passing or storing a `Source<T>` as a value (a local `let s = seats(bus)` works).
 - A first value that uses a source with inputs.
 - **After a bug in a fetch** `error` stays `nil`, because only the script can make an error. The engine tries again like after a failure.
 - Fetching what the user asked for first.

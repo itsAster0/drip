@@ -353,8 +353,6 @@ fn duration_text(n: int) -> text {
   if n % 1000 == 0 { return "{div(n, 1000)}s" }
   return "{n}ms"
 }
-/// How long ago it was, in words.
-pub fn ago(when: time?) -> text { }
 /// The day that it is then in this time zone.
 pub fn date(self: time, in: Zone) -> date { }
 /// The duration since midnight on a clock in this time zone, from `0ms` to before `24h`.

@@ -38,7 +38,7 @@ screen Seats(id: bus.StopId) {
 - The right side gives a `T!`. It runs when a screen first shows the source. When no open screen shows it any more, its fetch
   is cancelled.
 - A failure keeps the old value, so an error and a value can both be there.
-- Each set of inputs has its own value, age and error.
+- Each set of inputs has its own value, age and error. `let s = seats(id)` binds one to a local name in a function or view.
 - **`fresh for 6h`:** when older, it's fetched again by itself and the old value stays on the screen meanwhile. Without it, once
   each time the app opens.
 - **`keep for 7d`:** when older, it isn't shown and is removed. Without it, it stays until the phone needs the space.

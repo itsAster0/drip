@@ -12,6 +12,7 @@ impl<'t> Lower<'t> {
             of: [].into(),
             locals: &[],
             slots: HashMap::new(),
+            sources: HashMap::new(),
             scope: None,
         };
         self.start(id, code, Span::default());

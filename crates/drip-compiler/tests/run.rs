@@ -123,7 +123,7 @@ fn the_same_source_gives_the_same_module() {
 fn what_can_not_run_yet_says_so() {
     let programs = [
         (
-            "source of(n: int): [int] = load(n)\nfn load(n: int) -> [int]! {\n  wait(1s)\n  return [n]\n}\nfn main() {\n  let one = of(1)\n  one.refresh()\n}",
+            "source of(n: int): [int] = load(n)\nfn load(n: int) -> [int]! {\n  wait(1s)\n  return [n]\n}\nfn refresh_one(s: Source<[int]>) { s.refresh() }\nfn main() {\n  let one = of(1)\n  refresh_one(one)\n}",
             "A source as a value can't run yet",
         ),
         (
@@ -751,4 +751,39 @@ fn main() -> int {
     for program in programs {
         assert_eq!(run(program), "7", "{program}");
     }
+}
+
+#[test]
+fn let_binds_a_source_and_ago_is_removed() {
+    // `let` binds a source (with inputs) in functions and aliases.
+    let fn_prog = r#"
+state fetches = 0
+source classes(id: text): [text] = load(id)
+fn load(id: text) -> [text]! {
+  fetches += 1
+  return ["{id}:{fetches}"]
+}
+fn main() -> text {
+  let week = classes("mon")
+  let again = week
+  let a = week.get() else { return "err" }
+  again.expire()
+  let b = again.get() else { return "err" }
+  return "{a.join(",")}|{b.join(",")}"
+}
+"#;
+    assert_eq!(run(fn_prog), "\"mon:1|mon:2\"");
+
+    // `ago` is removed from `language.drip` (unknown name, not E100).
+    let ago_prog = "fn main() -> text { ago(Clock.now()) }";
+    let checked_ago = check(&[Source {
+        name: "main",
+        text: ago_prog,
+        plugin: false,
+    }]);
+    assert!(
+        checked_ago.errors.iter().any(|e| e.code == "E006"),
+        "{:?}",
+        checked_ago.errors
+    );
 }

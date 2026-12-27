@@ -296,6 +296,8 @@ struct Code<'t> {
     of: Rc<[Type]>,
     locals: &'t [Local],
     slots: HashMap<LocalId, Vec<Slot>>,
+    /// Locals bound with `let` to a source (`let week = classes(id)`): the source declaration id.
+    sources: HashMap<LocalId, Id>,
     /// The scope that it runs in.
     scope: Option<(Id, Slot)>,
 }
@@ -670,6 +672,7 @@ impl<'t> Lower<'t> {
             of: [].into(),
             locals: &[],
             slots: HashMap::new(),
+            sources: HashMap::new(),
             scope: None,
         };
         Lower {
@@ -784,6 +787,7 @@ impl<'t> Lower<'t> {
             of,
             locals,
             slots: HashMap::new(),
+            sources: HashMap::new(),
             scope: None,
         };
         match job {
@@ -970,6 +974,21 @@ impl<'t> Lower<'t> {
             self.runs_in(Some(scope));
         }
         for local in outside {
+            if let Some(&source_id) = self.f.code.sources.get(&local) {
+                let slots = match self.source_scope(source_id) {
+                    Some(scope) => {
+                        let kind = self.types.scope(scope);
+                        let raw = self.raw(Raw::Scope(kind));
+                        let slot = self.slot(raw);
+                        self.f.func.inputs += 1;
+                        self.f.taken.insert(slot);
+                        vec![slot]
+                    }
+                    None => vec![],
+                };
+                self.f.code.slots.insert(local, slots);
+                continue;
+            }
             let ty = self.ty(&self.f.code.locals[local].ty);
             let slots = self.input(&ty);
             self.f.code.slots.insert(local, slots);

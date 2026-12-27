@@ -182,6 +182,9 @@ impl<'t> Lower<'t> {
                 let types = self.slots(&ty);
                 self.fields(record, &fields, &types)
             }
+            ExprKind::Local(local) if self.f.code.sources.contains_key(local) => {
+                self.later("A source as a value", value.span, &ty)
+            }
             ExprKind::Local(local) => match self.f.code.slots.get(local) {
                 Some(slots) => slots.clone(),
                 None if matches!(&value.ty, Type::Named(id, _) if self.is_language(*id, "Drag")) => {
@@ -663,6 +666,7 @@ impl<'t> Lower<'t> {
             of: of.clone(),
             locals: &body.locals,
             slots: HashMap::new(),
+            sources: HashMap::new(),
             scope: self.f.code.scope,
         };
         let place = self.f.place;

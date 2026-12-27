@@ -193,7 +193,7 @@ impl<'t> Lower<'t> {
     }
 
     /// The scope of the states of a source. With inputs, each set of them has one of its own.
-    fn source_scope(&self, id: Id) -> Option<Id> {
+    pub(super) fn source_scope(&self, id: Id) -> Option<Id> {
         if self.source_parts(id).inputs.is_empty() {
             self.app.decls[id].scope
         } else {
@@ -210,6 +210,7 @@ impl<'t> Lower<'t> {
             of: [].into(),
             locals: &body.locals,
             slots: HashMap::new(),
+            sources: HashMap::new(),
             scope: None,
         };
         self.start(id, code, decl.span);
@@ -304,6 +305,17 @@ impl<'t> Lower<'t> {
 
     /// The scope with the states of a source, for these inputs.
     pub(super) fn source_place(&mut self, value: &'t Expr) -> Option<(Id, Option<Slot>)> {
+        if let ExprKind::Local(local) = value.kind
+            && let Some(&id) = self.f.code.sources.get(&local)
+        {
+            let scope = self
+                .f
+                .code
+                .slots
+                .get(&local)
+                .and_then(|slots| slots.first().copied());
+            return Some((id, scope));
+        }
         let ExprKind::Source { of, scope, inputs } = &value.kind else {
             self.cannot(
                 value.span,

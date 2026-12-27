@@ -14,6 +14,8 @@ later breaks no code.
 | More for tablets, foldables and a mouse | [Other screens](#other-screens) | An app that needs it |
 | Widgets and the lock screen | | |
 | Sending a user's screen, with their consent | The change blocks, without private values | Tracing |
+| Relative time in words (`ago(when)`) | `"5 minutes ago"` | A plugin, because it needs translations ([languages](languages.md#later-or-in-a-plugin)) |
+| Passing or storing a `Source<T>` as a value | `fn show_status(s: Source<T>)` | A local `let s = seats(bus)` works; dynamic source values wait for an app that needs them |
 
 ## The order
 

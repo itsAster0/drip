@@ -472,3 +472,25 @@ test "a value type in an answer is new only when something in it is" {
   check(busses.value[0] == bus)
   check(bus.at == Place { x: 1, y: 0 })
 }
+
+state week_fetches = 0
+source classes(id: text): [text] = load_classes(id)
+fn load_classes(id: text) -> [text]! {
+  week_fetches += 1
+  return ["{id}:{week_fetches}"]
+}
+
+test "let binds a source in functions and scopes" {
+  let week = classes("mon")
+  let again = week
+  let got = week.get() else fail
+  check(got == ["mon:1"] && again.value == ["mon:1"])
+  again.expire()
+  check(week.is_old)
+
+  let account = Account.open(9)
+  let inbox = account.mail
+  inbox.refresh()
+  wait(2s)
+  check(inbox.value == ["mail of 9"])
+}

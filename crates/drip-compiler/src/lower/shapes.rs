@@ -245,6 +245,7 @@ impl<'t> Lower<'t> {
             of: of.clone(),
             locals: &[],
             slots: HashMap::new(),
+            sources: HashMap::new(),
             scope: None,
         };
         self.start(id, code, field.span);

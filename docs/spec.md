@@ -589,7 +589,7 @@ fn register(course: Course) -> nil! {
 }
 
 page(courses) { items => list(items) { c => CourseRow(c) } }
-if courses.is_old { text("Updated {ago(courses.updated)}", .small) }
+if courses.is_old { if let t = courses.updated { text("Updated {t.show()}", .small) } }
 ```
 
 - **`fresh for 6h`: older than that, and it's fetched again by itself.** The old value stays on the screen until the new one
@@ -1402,7 +1402,7 @@ they are ordinary names, so `let key = 1` is fine. Any word can name an input, a
 
 A word is in the language only when the compiler has to know about it. The rest are built-in functions,
 which can change without a new language: `text` `button` `list` `sheet` `tap` `go` `wait` `every` `change`
-`together` `ask` `page` `check` `log` `span` `ago` `exclusive` `busy`.
+`together` `ask` `page` `check` `log` `span` `exclusive` `busy`.
 
 From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
 `||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.

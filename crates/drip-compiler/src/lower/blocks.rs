@@ -143,6 +143,26 @@ impl<'t> Lower<'t> {
                 if let Some(call) = self.drag_call(value) {
                     return self.drag(*local, call, value.span);
                 }
+                if handler.is_none() && self.f.code.locals[*local].kind == LocalKind::Let {
+                    if let ExprKind::Source { .. } = &value.kind {
+                        if let Some((source_id, scope)) = self.source_place(value) {
+                            self.f.code.sources.insert(*local, source_id);
+                            self.f
+                                .code
+                                .slots
+                                .insert(*local, scope.into_iter().collect());
+                        }
+                        return;
+                    }
+                    if let ExprKind::Local(other) = value.kind
+                        && let Some(&source_id) = self.f.code.sources.get(&other)
+                    {
+                        self.f.code.sources.insert(*local, source_id);
+                        let slots = self.f.code.slots.get(&other).cloned().unwrap_or_default();
+                        self.f.code.slots.insert(*local, slots);
+                        return;
+                    }
+                }
                 let ty = self.ty(&self.f.code.locals[*local].ty);
                 let slots = match handler {
                     Some(handler) => {
