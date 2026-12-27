@@ -1029,13 +1029,13 @@ type Class { key id: text, name: text }
 
 fn day() -> [Class] {
   var out: [Class] = []
-  for i in 0..60 { out.push(Class { id: "c{i}", name: "Class {i}" }) }
+  for i in 0..60 { out.push(Class { id: "row-{i}", name: "Class {i}" }) }
   return out
 }
 
 state classes = day()
 state folded = false
-state target: private text = "c40"
+state target: private text = "row-40"
 
 screen Day() {
   let where = scrolled()
@@ -1044,7 +1044,7 @@ screen Day() {
 
   column(width: .fill, height: .fill) {
     row {
-      button("Top") { where.show("c0", at: .Start) }
+      button("Top") { where.show("row-0", at: .Start) }
       button("Now") { where.show(target, at: .Center) }
       text(if folded { "folded" } else { "open" })
     }
@@ -1098,7 +1098,8 @@ fn main() { open(Day()) }
     assert!(!runs.screen.window.shows("Class 40"));
     let text = runs.ends();
     assert!(
-        !text.contains("c40"),
+        // A key made only of hex digits can also occur in the module digest.
+        !text.contains("row-40"),
         "private key leaked into recording:\n{text}"
     );
     let said = runs.replay(&[]);
