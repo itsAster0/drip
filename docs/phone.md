@@ -16,6 +16,14 @@ Jobs at a moment, notifications, links to a place in the app and downloads that 
 | [`links`](#links) | Works |
 | [`downloads`](#downloads) | Works |
 | [`clipboard`](#clipboard) | Works |
+| [`apps`](#other-apps) | Works |
+
+## Other apps
+
+`Apps.browser` takes an HTTPS address. `Apps.mail` writes a draft for one address, `Apps.dial` shows a number and `Apps.map` searches for a place.
+Android 8–16 leave sending and calling to the user. No call permission is needed. Even with package visibility limits from Android 11,
+Drip can ask directly without listing apps. If none can help, the call fails with “No app on this phone can do that”.
+Use `Share.send` for a choice of apps to receive text and `links` for links into your own app.
 
 ## Clipboard
 

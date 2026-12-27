@@ -55,8 +55,8 @@ view ScanButton() {
 - `Downloads.start("/notes.pdf", id, "Notes")` of the plugin `downloads` goes on while the app is closed. Any view can show `downloads.progress()` and `downloads.get(id)`.
 
 Read only on a tap. Android 12 and later can tell the user. On Android 13 and later the phone shows “Copied” and hides a secret preview.
-
 ```
+use apps
 use clipboard
 
 screen Code() {
@@ -70,8 +70,11 @@ screen Code() {
     let words = Clipboard.read() else { return }
     note = words ?? ""
   }
+  button("Map") { Apps.map("City Hall") else { return } }
   text(note)
 }
 ```
+
+`Apps.browser("https://in.example")`, `Apps.mail("hi@in.example", "Hello", "Meet me")` and `Apps.dial("5550100")` also leave the next step to the user.
 
 `drip guide extend` says what a plugin can add, and how to write one.

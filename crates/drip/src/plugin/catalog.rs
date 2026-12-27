@@ -21,6 +21,13 @@ struct Spec {
 
 const SPECS: &[Spec] = &[
     Spec {
+        name: "apps",
+        about: "Open a browser, mail draft, dialer or map",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "background",
         about: "Scheduled and timed jobs that run while the app is closed",
         deps: &[],

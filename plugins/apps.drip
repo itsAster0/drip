@@ -1,0 +1,14 @@
+/// Opens another app. The user decides what to do there.
+pub effect Apps {
+  browser(url: text) -> nil!
+  mail(to: text, subject: text = "", body: text = "") -> nil!
+  dial(number: text) -> nil!
+  map(place: text) -> nil!
+}
+
+test answer Apps {
+  browser(url: text) -> nil! { }
+  mail(to: text, subject: text, body: text) -> nil! { }
+  dial(number: text) -> nil! { }
+  map(place: text) -> nil! { }
+}

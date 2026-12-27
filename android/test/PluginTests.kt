@@ -10,6 +10,7 @@ import android.app.Notification.EXTRA_TITLE as TITLE
 import android.app.NotificationManager
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -43,6 +44,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
+import plugin.apps_android.AppsAnswer
 import plugin.background_android.Plans
 import plugin.clipboard_android.ClipboardAnswer
 import plugin.downloads.Place
@@ -349,6 +351,40 @@ private fun wrong(run: () -> Unit): String = try {
 
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
 val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "apps_android builds only the requested actions and reports a missing app" to {
+        val script = Script(this)
+        val apps = AppsAnswer(script.app)
+        fun ask(run: (Tries<Unit>) -> Unit) = script.ask(Kinds.nil, run)
+        same("failed 2", ask { apps.map(it, "Park") })
+        val sent = mutableListOf<Intent>()
+        script.app.activity = main {
+            object : Activity() {
+                override fun startActivity(intent: Intent) {
+                    if (sent.size == 4) throw ActivityNotFoundException()
+                    sent += intent
+                }
+            }
+        }
+        for (bad in listOf("http://in.example", "intent:take", "https:opaque", "https://a@in.example", "https://in.example\\@evil.example")) {
+            check(ask { apps.browser(it, bad) }!!.startsWith("failed 4"))
+        }
+        check(ask { apps.mail(it, "a@in.example?bcc=b", "", "") }!!.startsWith("failed 4"))
+        check(ask { apps.dial(it, "*123#") }!!.startsWith("failed 4"))
+        check(ask { apps.map(it, "a".repeat(513)) }!!.startsWith("failed 4"))
+        check(sent.isEmpty())
+        same("", ask { apps.browser(it, "https://in.example/") })
+        same("", ask { apps.mail(it, "a@in.example", "Hi&bcc=x", "a + b") })
+        same("", ask { apps.dial(it, "+123") })
+        same("", ask { apps.map(it, "Park & Lake") })
+        same(listOf(Intent.ACTION_VIEW, Intent.ACTION_SENDTO, Intent.ACTION_DIAL, Intent.ACTION_VIEW), sent.map { it.action })
+        check(sent.first().selector!!.hasCategory(Intent.CATEGORY_APP_BROWSER))
+        same("https://in.example/", sent[0].dataString)
+        same("mailto:a@in.example?subject=Hi%26bcc%3Dx&body=a%20%2B%20b", sent[1].dataString)
+        same("tel", sent[2].scheme)
+        same("+123", sent[2].data!!.schemeSpecificPart)
+        same("geo:0,0?q=Park%20%26%20Lake", sent[3].dataString)
+        same("failed 4 No app on this phone can do that", ask { apps.map(it, "Park") })
+    },
     "clipboard_android reads only text with a focused screen and hides a secret preview" to {
         val script = Script(this)
         val clipboard = ClipboardAnswer(script.app)

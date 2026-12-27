@@ -736,3 +736,36 @@ fn clipboard_on_the_phone_and_in_tests() {
     good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
     assert!(native().contains("ClipboardAnswer.kt"));
 }
+
+#[test]
+fn apps_open_only_when_used() {
+    let dir = temp_dir("apps");
+    let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
+    fs::write(dir.join("main.drip"), home).unwrap();
+    assert!(good(&dir, &["plugin"]).contains("apps"));
+    good(&dir, &["plugin", "add", "apps"]);
+    let native = || {
+        good(&dir, &["native", "main.drip", "out"]);
+        fs::read_to_string(dir.join("out/kotlin/files")).unwrap()
+    };
+    assert!(!native().contains("AppsAnswer"));
+    fs::write(
+        dir.join("main.drip"),
+        format!(
+            "use apps\n{home}
+             test \"other apps\" {{
+               Apps.browser(\"https://in.example\") else fail
+               Apps.mail(\"hi@in.example\", \"Hi\", \"Meet me\") else fail
+               Apps.dial(\"5550100\") else fail
+               Apps.map(\"City Hall\") else fail
+               check(calls(Apps.map) == 1)
+             }}"
+        ),
+    )
+    .unwrap();
+    good(&dir, &["test", "main.drip"]);
+    good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
+    assert!(native().contains("AppsAnswer.kt"));
+    let manifest = fs::read_to_string(dir.join("out/AndroidManifest.xml")).unwrap();
+    assert!(!manifest.contains("CALL_PHONE") && !manifest.contains("QUERY_ALL_PACKAGES"));
+}
