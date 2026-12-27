@@ -565,7 +565,7 @@ fn numbers_shared_with_the_engine_change_only_with_the_version() {
     }
     assert_eq!(
         (drip_code::VERSION, drip_code::views::number_of(&shared)),
-        (12, 3_076_092_638_793_991),
+        (12, 1_084_532_332_961_541),
         "raise `drip_code::VERSION` when it isn't raised since the last release, then write both numbers here"
     );
 }

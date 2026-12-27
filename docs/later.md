@@ -74,8 +74,8 @@ each begins with a design.
 | 23 | [`drip new` and a nicer command line](#drip-new-and-a-nicer-command-line) | [They're there](first-app.md). Only `drip`, nothing in the language |
 | 24 | [Files in folders](spec.md#files) | It's there. `use otp` finds `login/otp.drip` anywhere in the app |
 | 25 | Scroll to a part from a script | To the class that is on now, in a long day. Not the same as hearing that a scroll passes a place |
-| 26 | What a finger feels | A light tick for another day or a choice, and another one for an error. The phone's settings decide whether anything is felt |
-| 27 | The order of the fields for "Next" and Tab | From the name straight to the password, also when a label between them can be tapped |
+| 26 | [What a finger feels](#what-a-finger-feels) | The plugin `feel` is there: `Feel.select()`, `Feel.confirm()` and `Feel.reject()`. The phone's settings decide whether anything is felt. Left: a pager or a drag that ticks in the frame in which it snaps |
+| 27 | [The order of the fields for "Next" and Tab](field-order.md) | It's there, without a word in the language: "Next" goes from field to field, and Tab also to what can be tapped |
 | 28 | The display size of the whole app, set in Drip | As if the phone were 412 wide, at most 15 % either way. The letter size of the user stays, tablets keep their own size, and later it can be a setting |
 
 The owner added 12 to 22 on 26 December 2026. The order from here on: the rest of 7, the first app on the server, 20, 21, 22, 6 with 13, 19, 15, 16.
