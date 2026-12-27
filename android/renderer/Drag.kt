@@ -21,6 +21,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
 
     /** It only gets what a scroll inside doesn't need. */
     var afterScrolls = false
+    private var tick = false
 
     // Where the box is, to the right and down. A box with places to rest hears one way.
 
@@ -67,6 +68,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     }
 
     fun rest(new: Rest) {
+        tick = new.tick
         val same = places.contentEquals(new.places)
         if (same && at == new.at) return
         val glides = same && places.isNotEmpty()
@@ -94,9 +96,11 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     }
 
     /** The finger is gone, or never moved it. */
-    private fun settle(speedX: Float, speedY: Float) {
+    private fun settle(speedX: Float, speedY: Float, released: Boolean = true) {
         if (places.isNotEmpty()) {
-            at = places.next(if (across) x else y, if (across) speedX else speedY, slowest)
+            val next = places.next(if (across) x else y, if (across) speedX else speedY, slowest)
+            if (tick && released && next != at) box.selectionTick()
+            at = next
             box.node?.let { screen.events.rests(it, at) }
         }
         goes = true
@@ -185,7 +189,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         val was = on
         on = false
         if (was) tell(state, event)
-        if (was || caught) if (state == 3) settle(0f, 0f) else settle(speedX(), speedY())
+        if (was || caught) if (state == 3) settle(0f, 0f, released = false) else settle(speedX(), speedY())
         caught = false
         speed?.recycle()
         speed = null

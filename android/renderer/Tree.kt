@@ -68,6 +68,7 @@ internal const val ZOOM = 23
 internal const val TIP = 24
 internal const val SHARE = 25
 internal const val MARKS = 26
+internal const val REST_TICK = 27
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -270,10 +271,10 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 }
                 changes += Change(kind, node, follows)
             }
-            REST -> {
+            REST, REST_TICK -> {
                 val node = child()
                 if (!node.isBox && node.part != SCROLL) fail("a part ${node.part} rests nowhere", start + 1)
-                changes += Change(kind, node, rest())
+                changes += Change(REST, node, rest(kind == REST_TICK))
             }
             SCROLL_BY -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels())
             else -> fail("there is no change $kind", start)

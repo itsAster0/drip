@@ -2,6 +2,8 @@ package drip.renderer
 
 import android.animation.ValueAnimator
 import android.view.Choreographer
+import android.view.HapticFeedbackConstants
+import android.view.View
 import kotlin.math.abs
 import kotlin.math.exp
 
@@ -86,14 +88,18 @@ internal fun Reader.follow(find: (Int) -> Node): Follow {
 }
 
 /** Where a part comes to rest, from the smallest place, and which one it's at. */
-internal class Rest(val places: FloatArray, val at: Int)
+internal class Rest(val places: FloatArray, val at: Int, val tick: Boolean)
 
-internal fun Reader.rest(): Rest {
+internal fun View.selectionTick() {
+    (rootView.findFocus() ?: this).performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+}
+
+internal fun Reader.rest(tick: Boolean): Rest {
     val places = FloatArray(u16()) { f32() }
     for (i in 1 until places.size) if (places[i] < places[i - 1]) fail("the places aren't in order")
     val at = u16()
     if (at >= maxOf(1, places.size)) fail("there is no place $at")
-    return Rest(places, at)
+    return Rest(places, at, tick)
 }
 
 /** The place for a part that a finger lets go of: the next one in its way, or the closest one when it's slow. */

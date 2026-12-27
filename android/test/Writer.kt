@@ -128,8 +128,8 @@ class Writer {
         for ((way, value) in points) f32(way).f32(value)
     }
 
-    fun rest(node: Int, places: List<Float>, at: Int) = apply {
-        u8(20).i32(node).u16(places.size)
+    fun rest(node: Int, places: List<Float>, at: Int, tick: Boolean = false) = apply {
+        u8(if (tick) 27 else 20).i32(node).u16(places.size)
         places.forEach(::f32)
         u16(at)
     }

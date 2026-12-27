@@ -60,6 +60,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     /** The places where it stops, as the pages of a pager. */
     private var places = FloatArray(0)
     private var at = 0
+    private var tick = false
     private var wishes = false
     private val snap = Spring(screen.movers) { move(Math.round(it)) }
 
@@ -87,19 +88,21 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     fun rest(new: Rest) {
         // Another width moves all places. The page stays, and at once.
         wishes = at != new.at && places.contentEquals(new.places) && settled != 0
+        tick = new.tick
         places = new.places
         at = new.at
         if (!dragging && !wishes) snap.stop()
     }
 
     /** Goes to one of its places. Says whether it has any. */
-    private fun rests(speed: Float): Boolean {
+    private fun rests(speed: Float, released: Boolean = false): Boolean {
         if (places.isEmpty()) return false
-        turnTo(places.next(offset.toFloat(), speed, slowest.toFloat()), speed)
+        turnTo(places.next(offset.toFloat(), speed, slowest.toFloat()), speed, released)
         return true
     }
 
-    private fun turnTo(page: Int, speed: Float) {
+    private fun turnTo(page: Int, speed: Float, released: Boolean) {
+        if (tick && released && page != at) selectionTick()
         at = page
         node?.let { screen.events.rests(it, at) }
         glide(speed)
@@ -396,7 +399,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             MotionEvent.ACTION_UP -> {
                 if (!dragging && !letGo && neighbour >= 0 && abs(event.screenX(finger) - startX) <= slop &&
                     abs(event.screenY(finger) - startY) <= slop && edge(event) == neighbour) {
-                    turnTo(neighbour, 0f)
+                    turnTo(neighbour, 0f, released = true)
                 } else if (dragging && !letGo) {
                     speed?.addOnScreen(event)
                     speed?.computeCurrentVelocity(1000, screen.fastest)
@@ -404,7 +407,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
                     if (places.isEmpty()) {
                         if (abs(velocity) > slowest) release(velocity)
                     } else if (!dispatchNestedPreFling(if (across) velocity.toFloat() else 0f, if (across) 0f else velocity.toFloat())) {
-                        rests(velocity.toFloat())
+                        rests(velocity.toFloat(), released = true)
                     }
                 }
                 end()
@@ -646,6 +649,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         snap.stop()
         places = FloatArray(0)
         at = 0
+        tick = false
         wishes = false
         markPlaces = IntArray(0)
         markPast = BooleanArray(0)
