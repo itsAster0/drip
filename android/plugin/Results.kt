@@ -10,6 +10,16 @@ import android.os.Bundle
 class ActivityReply : Fragment() {
     internal var receive: ((Int, Intent?) -> Unit)? = null
 
+    internal var lost: (() -> Unit)? = null
+
+    override fun onDestroy() {
+        val unanswered = lost
+        receive = null
+        lost = null
+        super.onDestroy()
+        unanswered?.invoke()
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         // Android restored a task after process death. Its engine and caller are gone.
@@ -17,6 +27,7 @@ class ActivityReply : Fragment() {
     }
 
     internal fun forget() {
+        lost = null
         receive = null
         fragmentManager?.beginTransaction()?.remove(this)?.commitAllowingStateLoss()
     }

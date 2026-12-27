@@ -109,6 +109,7 @@ class HttpAnswer(private val app: App) : Http {
 |---|---|---|
 | `call.done(value)` | Any thread, at any time | The script goes on |
 | `call.fail(Error.Offline)` | The same | Only in `Tries`, for `T!`. `Error.Failed("..")` has a text for the user |
+| `call.launch(intent) { result, data -> … }` | Any thread | Kotlin `Tries` only. Each call gets its own activity reply on the main thread. Losing the activity before a reply fails the call. |
 | `call.onCancel { }` | Any thread | Runs once, on the engine's thread, when nobody waits any more. At once if that already happened |
 | `call.work { }`, `call.main { }` | Any thread | Kotlin only: runs the block on a thread for slow work, or on Android's main thread |
 
@@ -323,6 +324,8 @@ Android starts a service or a receiver by its name in the manifest, also when th
 - `drip release` stops when the finished manifest lacks something of a plugin that the app uses, and names it.
 - It counts as native code, so a change of it needs the store.
 - **R8 has to keep these classes by their names.** `aapt2 link --proguard` writes the rules, and Gradle does that without being asked.
+  Android also restores the fragment for `call.launch` by name after an update. Include `-keep class drip.plugin.ActivityReply { public <init>(); }`
+  from `android/keep.pro` when shrinking a new app. Its trial build uses D8 and keeps names already.
 
 ### What a phone compiles at the install
 

@@ -320,6 +320,7 @@ class Tries<T> internal constructor(number: Long, app: App, name: String, opens:
             app.main { reply.forget() }
         }
         if (cancelled.get()) return@main
+        reply.lost = { fail(Error.Failed("The screen closed before it could answer")) }
         reply.receive = { result, data -> if (!cancelled.get()) guard { receive(result, data) } }
         manager.beginTransaction().add(reply, null).commitNow()
         try {

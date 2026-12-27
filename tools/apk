@@ -155,6 +155,7 @@ if [ "$kind" = release ]; then
     --output-meta out/release-assets/dexopt/baseline.profm
   rm -rf out/phone out/phone.apk
   pack release $manifest out/release-dex "out/$kind-assets" out
+  unzip -p out/release.apk classes.dex | grep -aFq 'Ldrip/plugin/ActivityReply;' || { echo "ActivityReply lost its name"; exit 1; }
   if [ -z "$target" ]; then
     mkdir -p out/phone/lib && cp -r out/lib/arm64-v8a out/phone/lib
     pack phone $manifest out/release-dex "out/$kind-assets" out/phone

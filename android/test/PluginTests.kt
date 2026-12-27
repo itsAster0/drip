@@ -57,6 +57,7 @@ import plugin.downloads_android.Loads
 import plugin.downloads_android.Secrets
 import plugin.downloads_android.fileName
 import plugin.pick.ChosenKind
+import plugin.pick_android.Shelf as PickShelf
 import plugin.pick_android.PickAnswer
 import plugin.pick_android.displayName
 import plugin.http.Page
@@ -420,7 +421,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
     },
     "pick_android keeps current choices until the oldest no longer fits" to {
         val cache = File(activity.cacheDir, "test-pick")
-        val shelf = plugin.pick_android.Shelf(4 * 4096L)
+        val shelf = PickShelf(4 * 4096L)
         fun put() = shelf.begin(cache).also { shelf.end(it, 4096) }
         val first = put()
         val second = put()
@@ -428,7 +429,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         check(first.exists())
         put()
         check(!first.exists() && second.exists())
-        val next = plugin.pick_android.Shelf()
+        val next = PickShelf()
         next.end(next.begin(cache), null)
         check(!second.exists())
     },
@@ -506,6 +507,21 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         } finally {
             runner.removeMonitor(monitor)
         }
+    },
+    "phone: recreating an activity ends its unanswered request once" to {
+        val script = Script(this)
+        script.begin(Kinds.text) { call ->
+            main {
+                val pending = drip.plugin.ActivityReply()
+                pending.receive = { _, _ -> call.done("late") }
+                pending.lost = { call.fail(drip.plugin.Error.Failed("closed")) }
+                @Suppress("DEPRECATION")
+                activity.fragmentManager.beginTransaction().add(pending, null).commitNow()
+            }
+        }
+        recreate()
+        check(script.next()!!.contains("closed"))
+        same(null, script.next(100))
     },
     "plugins: simultaneous activities answer their own caller and skip cancelled calls" to {
         val script = Script(this)

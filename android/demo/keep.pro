@@ -19,3 +19,6 @@
 -dontwarn kotlin.**
 # Checks of null that Kotlin adds, for code that calls it from Java.
 -assumenosideeffects class kotlin.jvm.internal.Intrinsics { static void check*(...); }
+
+# Android restores pending activity results by class name after an update.
+-keep class drip.plugin.ActivityReply { public <init>(); }
