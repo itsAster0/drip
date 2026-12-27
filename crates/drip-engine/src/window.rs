@@ -544,13 +544,13 @@ impl Window {
         found
     }
 
-    /// The topmost child of the window that lies over the screen, such as a dialog or sheet.
+    /// The topmost active child of the window that lies over the screen, such as a dialog or sheet.
     fn top_over(&self) -> Option<Id> {
         let kids = &self.screen.nodes[&WINDOW].kids;
-        kids.iter()
-            .rev()
-            .copied()
-            .find(|id| self.screen.nodes[id].says.state & 32 != 0)
+        kids.iter().rev().copied().find(|id| {
+            let node = &self.screen.nodes[id];
+            node.says.state & 32 != 0 && node.hears != 0
+        })
     }
 
     /// Whether a user can reach this node: not behind a panel that lies over the screen.

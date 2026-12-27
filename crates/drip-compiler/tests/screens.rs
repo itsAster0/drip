@@ -3719,3 +3719,255 @@ fn custom_panel_with_own_shade_place_size_look_motion_finger_and_dialog_look_ove
     phone.press("Ok", "");
     phone.tick(1_500);
 }
+
+#[test]
+fn over_keeps_page_below_live_blocks_taps_and_pauses_auto_fetches() {
+    let mut phone = Phone::new(
+        r#"
+        state seats = 100
+        state note = ""
+        state live_count = 0
+        fn load() -> int! {
+          wait(1s)
+          seats += 100
+          return seats
+        }
+        source count: int = load() fresh for 5s
+        screen Ask() -> bool over dialog {
+          text("Confirm?")
+          button("Bump below") { live_count += 1 }
+          button("Yes") { back(true) }
+        }
+        screen Home() {
+          page(count) { n => text("{n} seats") }
+          text("live {live_count}")
+          input(value: note, hint: "Note") { v => note = v }
+          button("Page action") { live_count += 10 }
+          button("Open") {
+            let yes = ask(Ask()) else { return }
+            if yes { live_count += 0 }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    // Initial fetch finishes -> 200 seats.
+    phone.answer();
+    assert!(phone.has("200 seats"));
+
+    // Open dialog over Home.
+    phone.press("Open", "");
+    assert!(phone.has("200 seats") && phone.has("live 0") && phone.has("Confirm?"));
+    // Screen reader boundary (`OVER` = 32) lies on top of the page.
+    let top = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    assert_eq!(phone.window.screen.nodes[&top].says.state, 32);
+
+    // Page below takes no taps and no typing while the panel is open.
+    assert!(
+        phone
+            .window
+            .press("Page action", "", |n| phone.live.views.parent(n))
+            .is_none()
+    );
+    assert!(
+        phone
+            .window
+            .write("hi", "Note", |n| phone.live.views.parent(n))
+            .is_none()
+    );
+
+    // Page below still updates live when state changes.
+    phone.press("Bump below", "");
+    assert!(phone.has("live 1") && phone.has("Confirm?"));
+
+    // Covered page starts no automatic fetch even after `fresh for 5s` passes.
+    phone.tick(60_000);
+    assert!(phone.waits().is_empty());
+
+    // Closing the panel starts the stale fetch right away.
+    phone.press("Yes", "");
+    assert!(!phone.has("Confirm?"));
+    assert_eq!(phone.waits().len(), 1);
+    // Reopening a panel while that fetch is already running lets it finish and update the page below.
+    phone.press("Open", "");
+    phone.answer();
+    assert!(phone.has("300 seats") && phone.has("Confirm?"));
+}
+
+#[test]
+fn over_dismissal_nesting_page_cover_and_back_gesture() {
+    let mut phone = Phone::new(
+        r#"
+        state log_out = "init"
+        fn ask_first() -> text! { ask(First()) ?? "" }
+        fn stop_soon() -> int! {
+          wait(1s)
+          fail("done")
+        }
+        screen FullPage() {
+          text("Full page")
+          button("Leave full") { back() }
+        }
+        screen Second() -> text over sheet {
+          text("Second sheet")
+          button("Pick two") { back("two") }
+        }
+        screen First() -> text over dialog {
+          text("First dialog")
+          button("More") {
+            let sub = ask(Second()) else {
+              log_out = "sub nil"
+              return
+            }
+            back(sub)
+          }
+          button("Open full") { go(FullPage()) }
+          button("Pick one") { back("one") }
+        }
+        screen SheetAsk() -> bool over sheet {
+          text("Pull me")
+          button("Accept") { back(true) }
+        }
+        screen Home() {
+          text("Home {log_out}")
+          button("Dialog") {
+            let got = ask(First()) else {
+              log_out = "nil"
+              return
+            }
+            log_out = got
+          }
+          button("Sheet") {
+            let got = ask(SheetAsk()) else {
+              log_out = "sheet nil"
+              return
+            }
+            log_out = "{got}"
+          }
+          button("Race") {
+            let first, stopped = together(ask_first(), stop_soon()) else {
+              log_out = "raced"
+              return
+            }
+            if first != "" && stopped > 0 { log_out = "done" }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    // 1. Tap outside (on the scrim) closes with nil.
+    phone.press("Dialog", "");
+    assert!(phone.has("First dialog"));
+    let over = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    let mut tap_scrim = vec![1];
+    tap_scrim.extend(over.to_le_bytes());
+    tap_scrim.extend([0; 8]);
+    phone.live.deliver(&mut phone.said, &tap_scrim).unwrap();
+    phone.draw();
+    assert!(phone.has("Home nil") && !phone.has("First dialog"));
+
+    // 2. Back gesture cancelled leaves panel open and does not peek; back finishes with nil.
+    phone.press("Dialog", "");
+    phone.live.deliver(&mut phone.said, &[14, 1, 0]).unwrap();
+    phone.draw();
+    assert!(phone.has("First dialog"));
+    let page = phone.window.screen.nodes[&WINDOW].kids[0];
+    assert!(phone.window.screen.nodes[&page].follows.is_empty());
+    phone.live.deliver(&mut phone.said, &[14, 0, 0]).unwrap();
+    phone.draw();
+    assert!(phone.has("First dialog"));
+    phone.back();
+    assert!(phone.has("Home nil") && !phone.has("First dialog"));
+
+    // 3. Pulling a sheet away closes with nil.
+    phone.press("Sheet", "");
+    assert!(phone.has("Pull me"));
+    rests(&mut phone, "Pull me", 1);
+    assert!(phone.has("Home sheet nil") && !phone.has("Pull me"));
+
+    // 4. When nobody waits any more (`together` fails), the panel closes automatically.
+    phone.press("Race", "");
+    assert!(phone.has("First dialog"));
+    phone.answer();
+    assert!(phone.has("Home raced") && !phone.has("First dialog"));
+
+    // 5. Panel over panel: all 3 drawn in order, only top reachable, back closes top first.
+    phone.press("Dialog", "");
+    phone.press("More", "");
+    assert!(phone.has("Home raced") && phone.has("First dialog") && phone.has("Second sheet"));
+    assert_eq!(phone.window.screen.nodes[&WINDOW].kids.len(), 3);
+    assert!(
+        phone
+            .window
+            .press("Pick one", "", |n| phone.live.views.parent(n))
+            .is_none()
+    );
+    phone.back();
+    assert!(phone.has("Home sub nil") && phone.has("First dialog") && !phone.has("Second sheet"));
+
+    // 6. Page opened from a panel covers all; predictive back reveals page + panel below it.
+    phone.press("Open full", "");
+    assert!(phone.has("Full page") && !phone.has("First dialog") && !phone.has("Home sub nil"));
+    // Start back gesture: Home + First reappear under FullPage, with FullPage last (on top).
+    phone.live.deliver(&mut phone.said, &[14, 1, 0]).unwrap();
+    phone.draw();
+    assert!(phone.has("Full page") && phone.has("First dialog") && phone.has("Home sub nil"));
+    let kids = &phone.window.screen.nodes[&WINDOW].kids;
+    let full_root = *kids.last().unwrap();
+    assert!(!phone.window.screen.nodes[&full_root].follows.is_empty());
+    // Cancel back gesture: Home + First go back to sleep.
+    phone.live.deliver(&mut phone.said, &[14, 0, 0]).unwrap();
+    phone.draw();
+    assert!(phone.has("Full page") && !phone.has("First dialog") && !phone.has("Home sub nil"));
+    // Close FullPage: Home + First come back and First can still answer Home.
+    phone.back();
+    assert!(phone.has("Home sub nil") && phone.has("First dialog") && !phone.has("Full page"));
+    phone.press("Pick one", "");
+    assert!(phone.has("Home one") && !phone.has("First dialog"));
+}
+
+#[test]
+fn over_panel_enters_and_exits_with_motion_and_respects_less_motion() {
+    let source = r#"
+        state result = "waiting"
+        screen Sure() -> bool over dialog {
+          text("Confirm action")
+          button("Yes") { back(true) }
+        }
+        screen Home() {
+          text("State {result}")
+          button("Ask") {
+            let yes = ask(Sure()) else { return }
+            result = if yes { "done" } else { "no" }
+          }
+          button("Tap after") { result = "tapped" }
+        }
+        fn main() { open(Home()) }
+    "#;
+    let mut phone = Phone::moving(source);
+    let base_nodes = phone.window.screen.nodes.len();
+    phone.press("Ask", "");
+    assert!(phone.has("Confirm action"));
+    assert!(!phone.window.screen.motions.is_empty());
+
+    // Closing with `back(true)` answers immediately while the dialog exits over 200ms.
+    phone.press("Yes", "");
+    assert!(phone.has("State done"));
+    assert!(phone.has("Confirm action"));
+    assert_eq!(phone.live.next_tick(), Some(1_200));
+    // Exiting overlay no longer blocks taps on the page below.
+    let exiting = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    assert_eq!(phone.window.screen.nodes[&exiting].hears, 0);
+    phone.press("Tap after", "");
+    assert!(phone.has("State tapped"));
+    phone.tick(1_200);
+    assert!(!phone.has("Confirm action"));
+    assert_eq!(phone.window.screen.nodes.len(), base_nodes);
+
+    // With `less_motion` (as in tests), closing drops it at once with no exit timer.
+    let mut still = Phone::new(source);
+    still.press("Ask", "");
+    still.press("Yes", "");
+    assert!(still.has("State done") && !still.has("Confirm action"));
+    assert_eq!(still.live.next_tick(), None);
+}
