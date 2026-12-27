@@ -512,8 +512,13 @@ impl Reader<'_> {
                 return self.small(1);
             }
             Kind::ParenOpen => {
-                if let Some(count) = self.names_in_brackets().filter(|_| !self.limits.arrow) {
-                    return self.small_in_brackets(count);
+                if !self.limits.arrow {
+                    if let Some(count) = self.names_in_brackets() {
+                        return self.small_in_brackets(count);
+                    }
+                    if let Some(err) = self.typed_in_brackets() {
+                        return Err(err);
+                    }
                 }
                 return self.whole();
             }
@@ -541,6 +546,146 @@ impl Reader<'_> {
             at += 1;
         }
         (kind(at) == Kind::ParenClose && kind(at + 1) == Kind::FatArrow).then_some(count)
+    }
+
+    /// `(x: int?) => { .. }`: types belong on the binding, not on the inputs of `=>`.
+    fn typed_in_brackets(&mut self) -> Option<Stop> {
+        let kind = |at: usize| self.words.get(at).map_or(Kind::End, |word| word.kind);
+        let mut at = self.at + 1;
+        let mut params: Vec<(String, String)> = vec![];
+        let mut saw_type = false;
+        while kind(at) == Kind::Name {
+            let name = self.text(at).to_string();
+            at += 1;
+            let ty = if kind(at) == Kind::Colon {
+                saw_type = true;
+                at += 1;
+                let ty_start = self.words.get(at)?.start;
+                let mut depth = 0usize;
+                while at < self.words.len() {
+                    let k = kind(at);
+                    if depth == 0
+                        && matches!(k, Kind::Comma | Kind::ParenClose | Kind::Line | Kind::End)
+                    {
+                        break;
+                    }
+                    if super::end_of(k).is_some() {
+                        depth += 1;
+                    } else if super::closes(k) {
+                        depth = depth.saturating_sub(1);
+                    }
+                    at += 1;
+                }
+                if at == 0 || self.words[at - 1].end <= ty_start {
+                    return None;
+                }
+                self.source[ty_start..self.words[at - 1].end]
+                    .trim()
+                    .to_string()
+            } else {
+                "..".to_string()
+            };
+            params.push((name, ty));
+            if kind(at) == Kind::Comma {
+                at += 1;
+                continue;
+            }
+            break;
+        }
+        if !saw_type || kind(at) != Kind::ParenClose {
+            return None;
+        }
+        let close = at;
+        at += 1;
+        let ret = if kind(at) == Kind::Arrow {
+            at += 1;
+            let ret_start = self.words.get(at)?.start;
+            let mut depth = 0usize;
+            while at < self.words.len() {
+                let k = kind(at);
+                if depth == 0 && matches!(k, Kind::FatArrow | Kind::Line | Kind::End) {
+                    break;
+                }
+                if super::end_of(k).is_some() {
+                    depth += 1;
+                } else if super::closes(k) {
+                    depth = depth.saturating_sub(1);
+                }
+                at += 1;
+            }
+            if kind(at) != Kind::FatArrow || self.words[at - 1].end <= ret_start {
+                return None;
+            }
+            self.source[ret_start..self.words[at - 1].end]
+                .trim()
+                .to_string()
+        } else {
+            if kind(at) != Kind::FatArrow {
+                return None;
+            }
+            "nil".to_string()
+        };
+        let body = if kind(at + 1) == Kind::BraceOpen {
+            "{ .. }"
+        } else {
+            ".."
+        };
+        let types: String = params
+            .iter()
+            .map(|(_, ty)| ty.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let names = if params.len() == 1 {
+            params[0].0.clone()
+        } else {
+            let joined = params
+                .iter()
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("({joined})")
+        };
+        let span = crate::Span {
+            start: self.words[self.at].start,
+            end: self.words[close].end,
+        };
+        let fix = if self.at >= 3
+            && self.words[self.at - 1].kind == Kind::Set
+            && self.words[self.at - 2].kind == Kind::Name
+            && matches!(self.words[self.at - 3].kind, Kind::Let | Kind::Var)
+        {
+            let kw = self.text(self.at - 3);
+            let bind = self.text(self.at - 2);
+            format!("write `{kw} {bind}: ({types}) -> {ret} = {names} => {body}`")
+        } else {
+            format!(
+                "write `{names} => {body}`, or put the type on a `let`: `let f: ({types}) -> {ret} = {names} => {body}`"
+            )
+        };
+        // Skip past `=>` (and its block if braced) so recovery doesn't cascade errors on the body.
+        self.at = at + 1;
+        if kind(self.at) == Kind::BraceOpen {
+            let mut depth = 0usize;
+            while self.at < self.words.len() {
+                let k = kind(self.at);
+                if k == Kind::BraceOpen {
+                    depth += 1;
+                } else if k == Kind::BraceClose {
+                    depth -= 1;
+                    self.at += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                    continue;
+                }
+                self.at += 1;
+            }
+        }
+        Some(self.error_at(
+            span,
+            "A function without a name takes no types on its inputs",
+            &fix,
+        ))
     }
 
     fn small_in_brackets(&mut self, count: usize) -> Res<Expr> {

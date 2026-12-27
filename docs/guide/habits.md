@@ -13,6 +13,7 @@ Left is what people write out of habit, right is what to write here.
 | `val size = 3` | `let size = 3` | The same |
 | `function f() { }` | `fn f() { }` | |
 | `fn f(): int { 1 }` | `fn f() -> int { 1 }` | The result comes after an arrow |
+| `let f = (x: int?) => { }` | `let f: (int?) -> nil = x => { }` | Types belong on the name, not on the inputs of `=>` |
 | `fn f(a) { }` | `fn f(a: int) { }` | Inputs have a type |
 | `fn getName() { }` | `fn get_name() { }` | Capitals are for types, views, screens and effects |
 | `a();` | `a()` | The end of the line ends a statement |

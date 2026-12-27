@@ -3,7 +3,7 @@
 use drip_compiler::{format, read};
 
 /// Source with one mistake, where and what the error is, and how to fix it.
-const MISTAKES: [(&str, &str, &str); 106] = [
+const MISTAKES: [(&str, &str, &str); 108] = [
     (
         "fn (a: int) { }",
         "1:4 Expected the name of a function, but found `(`",
@@ -314,6 +314,16 @@ const MISTAKES: [(&str, &str, &str); 106] = [
         "let x = foo(a b)",
         "1:15 Expected a `,` or the end of the list, but found `b`",
         "put a `,` between them",
+    ),
+    (
+        "fn g() {\n  let f = (x: int?) => { }\n}",
+        "2:11 A function without a name takes no types on its inputs",
+        "write `let f: (int?) -> nil = x => { .. }`",
+    ),
+    (
+        "fn g() {\n  let add = (a: int, b: int) -> int => a + b\n}",
+        "2:13 A function without a name takes no types on its inputs",
+        "write `let add: (int, int) -> int = (a, b) => ..`",
     ),
     (
         "fn f() {\n  1 = 2\n}",
