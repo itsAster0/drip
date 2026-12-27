@@ -1744,6 +1744,19 @@ fn rests(phone: &mut Phone, what: &str, place: u16) {
 }
 
 #[test]
+fn a_pager_leaves_room_for_its_neighbours() {
+    let source = MOVES.replace(
+        "at, new => { at = new })",
+        "at, new => { at = new }, peek: 24, gap: 12)",
+    );
+    let mut phone = Phone::new(&source);
+    let pager = around(&phone, "Page 10");
+    assert_eq!(pager.rest, Some((vec![0.0, 340.0, 680.0], 0)));
+    rests(&mut phone, "Page 10", 1);
+    assert!(phone.has("at 1"));
+}
+
+#[test]
 fn a_pager_says_where_it_is() {
     let mut phone = Phone::new(MOVES);
     let pager = around(&phone, "Page 10");
