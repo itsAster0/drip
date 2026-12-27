@@ -49,6 +49,16 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     /** The finger caught it on its way. */
     private var caught = false
 
+    /** A drag inside hears the same way. The innermost goes first, as with scrolls. */
+    private var leaves = false
+
+    /** Something inside asks before a finger moves, after this one has seen it. */
+    fun asked(axes: Int) {
+        val own = (if (this.axes and DRAG_ACROSS != 0) View.SCROLL_AXIS_HORIZONTAL else 0) or
+            (if (this.axes and DRAG_DOWN != 0) View.SCROLL_AXIS_VERTICAL else 0)
+        if (axes and own != 0) leaves = true
+    }
+
     private fun put(newX: Float, newY: Float) {
         x = newX
         y = newY
@@ -111,6 +121,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                 speed?.recycle()
                 speed = VelocityTracker.obtain()
                 caught = backX.on || backY.on
+                leaves = false
                 backX.stop()
                 backY.stop()
                 fromX = x
@@ -136,7 +147,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
             MotionEvent.ACTION_MOVE -> if (on) {
                 carry(event)
                 tell(1, event)
-            } else if (box.nestedScrollAxes == 0 && passed(event)) {
+            } else if (box.nestedScrollAxes == 0 && !leaves && passed(event)) {
                 on = true
                 // It begins at the edge of the slop, so that only this much is lost however quick the finger is.
                 val x = event.screenX(finger) - startX
@@ -181,6 +192,11 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         box.stopNestedScroll()
     }
 
+    /** The finger is gone. When something inside took it, this one hasn't seen that. */
+    fun gone(event: MotionEvent) {
+        if (speed != null) end(3, event)
+    }
+
     private fun speedX() = speed?.getXVelocity(finger) ?: 0f
     private fun speedY() = speed?.getYVelocity(finger) ?: 0f
 
@@ -207,6 +223,8 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         if (new == old) return 0
         if (!nested) {
             nested = true
+            // The end of the scroll brings it to its place.
+            caught = false
             backX.stop()
             backY.stop()
             box.node?.let { screen.events.drag(it, 0, x, y, 0f, 0f) }
@@ -249,6 +267,9 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
 
 internal fun MotionEvent.screenX(finger: Int): Float = rawX + getX(maxOf(0, findPointerIndex(finger))) - x
 internal fun MotionEvent.screenY(finger: Int): Float = rawY + getY(maxOf(0, findPointerIndex(finger))) - y
+
+/** The last finger is gone, or Android took it away. */
+internal val MotionEvent.ends get() = actionMasked == MotionEvent.ACTION_UP || actionMasked == MotionEvent.ACTION_CANCEL
 
 internal fun VelocityTracker.addOnScreen(event: MotionEvent) {
     val x = event.rawX - event.x

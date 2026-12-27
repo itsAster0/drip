@@ -387,6 +387,42 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         check(drags.last()[4].toFloat() in 270f..285f) { "it moved ${drags.last()}" }
     },
 
+    "a page still scrolls after something in it went across, below a finger that pulls" to {
+        show {
+            box(0, 1, 0, 0, 400, 1000, 1200).hears(1, 8 + 32).rest(1, listOf(0f, 80f), 0)
+            make(2, Writer.SCROLL).put(1, 2, 0).place(2, 0, 0, 1000, 1200).scroll(2, false, 1000, 3000)
+            make(3, Writer.SCROLL).put(2, 3, 0).place(3, 0, 200, 1000, 1500).scroll(3, true, 2500, 1500)
+            box(3, 4, 0, 0, 0, 2500, 1500, filled(GREEN))
+        }
+        for (again in 1..2) {
+            drag(800, 1200, 500, 1200)
+            check(main { find(3)!!.scrollX } > 200 * again) { "across it moved ${main { find(3)!!.scrollX }}" }
+            val was = main { find(2)!!.scrollY }
+            drag(500, 1200, 500, 900)
+            check(main { find(2)!!.scrollY } > was + 200) { "from $was the page went to ${main { find(2)!!.scrollY }}" }
+        }
+        show { scrollTo(2, 0, 0, false) }
+        drag(800, 1200, 500, 1200)
+        events.clear()
+        drag(500, 900, 500, 1200)
+        heard("rests 1 1")
+    },
+
+    "the innermost of two drags takes the finger" to {
+        show {
+            box(0, 1, 0, 0, 400, 1000, 1000, filled(RED)).hears(1, 4)
+            box(1, 2, 0, 100, 100, 700, 200, filled(GREEN)).hears(2, 4)
+            box(1, 3, 1, 100, 400, 700, 200, filled(GREEN)).hears(3, 8)
+        }
+        fun dragged() = events.filter { it.startsWith("drag") }.map { it.split(" ")[1] }.distinct().also { events.clear() }
+        drag(200, 600, 500, 605)
+        same(listOf("2"), dragged(), "on the inner one")
+        drag(200, 1200, 500, 1205)
+        same(listOf("1"), dragged(), "next to it, after that")
+        drag(200, 900, 500, 905)
+        same(listOf("1"), dragged(), "across over one that hears down")
+    },
+
     "typing goes on while an old value arrives" to {
         show { field(1, 500).focus(1) }
         heard("focus 1 1")

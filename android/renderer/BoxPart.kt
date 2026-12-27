@@ -175,6 +175,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val taken = passOn(event)
+        if (event.ends) drag?.gone(event)
+        return taken
+    }
+
+    private fun passOn(event: MotionEvent): Boolean {
         val zoom = zoom ?: return super.dispatchTouchEvent(event)
         if (!zoom.watch(event)) {
             super.dispatchTouchEvent(event)
@@ -471,7 +477,11 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     // A list in a sheet goes first. The sheet only takes what the list doesn't need.
 
-    override fun onStartNestedScroll(child: View, target: View, axes: Int) = drag?.shares(axes) ?: false
+    override fun onStartNestedScroll(child: View, target: View, axes: Int): Boolean {
+        val drag = drag ?: return false
+        if (target is BoxPart) drag.asked(axes)
+        return drag.shares(axes)
+    }
 
     override fun onNestedPreScroll(target: View, x: Int, y: Int, used: IntArray) {
         drag?.before(x, y, used)

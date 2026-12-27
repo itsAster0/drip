@@ -294,6 +294,16 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         parent?.requestDisallowInterceptTouchEvent(true)
     }
 
+    /**
+     * Once something inside has taken the finger, Android asks this box no more, so it doesn't see the end. Without that, the
+     * box around it would think at the next finger that nothing scrolls inside, and take it.
+     */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val taken = super.dispatchTouchEvent(event)
+        if (event.ends && speed != null) end()
+        return taken
+    }
+
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> down(event)
