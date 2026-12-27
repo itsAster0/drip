@@ -187,6 +187,18 @@ The app in [samples/phone](../samples/phone/main.drip) has plugins that use noth
 
 The four of [phone.md](phone.md) are larger ones: `background_android` has a service, a receiver and words, `notices_android` sends an event to an app that is closed, and `links_android` has an activity.
 
+### Headers, forms in parts, and where an answer came from
+
+```
+let page = Http.post("/code", form: ["code": code], headers: ["User-Agent": browser], send: .Parts) else fail
+if page.url.has("/login/error") { fail("The code was wrong") }
+```
+
+- `headers` go with the question, also when the server sends it on to a page of its own. What the connection says by itself, such as `Host`, `Content-Type` and
+  `Cookie`, isn't taken, and neither is a line end: then the call fails and nothing is sent. They're `private`, because a key for a server often is one of them.
+- `send: .Parts` sends a form as `multipart/form-data`, as some servers want it.
+- `page.url` is the last address. Some servers answer a wrong password with a redirect and a page that says 200, so only the address tells.
+
 ### Cookies
 
 A website that people sign in to answers with cookies, and wants to hear them again with each question.

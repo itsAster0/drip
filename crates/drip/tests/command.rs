@@ -882,7 +882,11 @@ What asking a web server looks like. `http_android` does it, and an app can brin
 Its names have the file before them, such as `http.Page`, but not `Http`.
 
 /// `cookies` has what the server wants to hear again, and all that was given with the question. It's for the next question, and for nobody else.
-type Page { body: text, status: int, cookies: private text = "" }
+/// `url` is where the answer came from in the end, after the server sent the question on.
+type Page { body: text, status: int, cookies: private text = "", url: text = "" }
+
+/// How a form is sent: as most forms are, or in parts, as one that could have files in it (`multipart/form-data`).
+enum Send { Plain, Parts }
 
 effect Http(host: text) {
   get(
@@ -891,7 +895,8 @@ effect Http(host: text) {
     connect: duration = settings.connect,
     wait: duration = settings.wait,
     redirects: int = settings.redirects,
-    answer: int = settings.answer
+    answer: int = settings.answer,
+    headers: private [text: text] = [:]
   ) -> Page!
   post(
     url: text,
@@ -900,7 +905,9 @@ effect Http(host: text) {
     connect: duration = settings.connect,
     wait: duration = settings.wait,
     redirects: int = settings.redirects,
-    answer: int = settings.answer
+    answer: int = settings.answer,
+    headers: private [text: text] = [:],
+    send: Send = .Plain
   ) -> Page!
 }  // each call may pause
 "#;

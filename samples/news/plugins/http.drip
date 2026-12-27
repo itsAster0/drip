@@ -1,7 +1,11 @@
 // What asking a web server looks like. `http_android` does it, and an app can bring another one.
 
 /// `cookies` has what the server wants to hear again, and all that was given with the question. It's for the next question, and for nobody else.
-pub type Page { body: text, status: int, cookies: private text = "" }
+/// `url` is where the answer came from in the end, after the server sent the question on.
+pub type Page { body: text, status: int, cookies: private text = "", url: text = "" }
+
+/// How a form is sent: as most forms are, or in parts, as one that could have files in it (`multipart/form-data`).
+pub enum Send { Plain, Parts }
 
 pub settings {
   /// How long to open a connection.
@@ -14,7 +18,27 @@ pub settings {
   answer: size = 8 MB from 1 KB to 128 MB at most app.memory
 }
 
+// `headers` go with each question, also when the server sends it on. What belongs to the connection or has a place of its own, such as
+// `Host` and `Cookie`, isn't taken: then the call fails.
 pub effect Http(host: text) {
-  get(url: text, cookies: private text = "", connect: duration = settings.connect, wait: duration = settings.wait, redirects: int = settings.redirects, answer: int = settings.answer) -> Page!
-  post(url: text, form: private [text: text] = [:], cookies: private text = "", connect: duration = settings.connect, wait: duration = settings.wait, redirects: int = settings.redirects, answer: int = settings.answer) -> Page!
+  get(
+    url: text,
+    cookies: private text = "",
+    connect: duration = settings.connect,
+    wait: duration = settings.wait,
+    redirects: int = settings.redirects,
+    answer: int = settings.answer,
+    headers: private [text: text] = [:]
+  ) -> Page!
+  post(
+    url: text,
+    form: private [text: text] = [:],
+    cookies: private text = "",
+    connect: duration = settings.connect,
+    wait: duration = settings.wait,
+    redirects: int = settings.redirects,
+    answer: int = settings.answer,
+    headers: private [text: text] = [:],
+    send: Send = .Plain
+  ) -> Page!
 }

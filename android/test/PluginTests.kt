@@ -49,6 +49,7 @@ import plugin.downloads_android.Secrets
 import plugin.downloads_android.fileName
 import plugin.http.Page
 import plugin.http.PageKind
+import plugin.http.Send
 import plugin.http_android.HttpAnswer
 import plugin.http_android.LinesAnswer
 import plugin.http_android.PicturesAnswer
@@ -457,8 +458,12 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
     "http_android asks a server, and says what became of it" to {
         val script = Script(this)
         val http = HttpAnswer(script.app)
-        fun get(url: String) = script.ask(PageKind) { http.get(it, url, "", 15_000, 30_000, 5, 8L shl 20) }
-        fun post(path: String) = script.ask(PageKind) { http.post(it, "https://a.example.com$path", mapOf("name" to "Zoë & co", "x" to ""), "", 15_000, 30_000, 5, 8L shl 20) }
+        // The address has a test of its own.
+        fun String?.short() = this?.let { if (it.startsWith("[")) it.substringBeforeLast(", ") + "]" else it }
+        fun get(url: String) = script.ask(PageKind) { http.get(it, url, "", 15_000, 30_000, 5, 8L shl 20, emptyMap()) }.short()
+        fun post(path: String) = script.ask(PageKind) {
+            http.post(it, "https://a.example.com$path", mapOf("name" to "Zoë & co", "x" to ""), "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), Send.Plain)
+        }.short()
         Web.asked.clear()
         Web.answer = { asked ->
             when (asked.path) {
@@ -508,6 +513,37 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(1, Web.asked.count { it == "GET /cut" }, "how often the broken one was asked")
     },
 
+    "http_android says where an answer came from, and sends headers and a form in parts" to {
+        val script = Script(this)
+        val http = HttpAnswer(script.app)
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Asked>()
+        Web.answer = { asked ->
+            heard += asked
+            if (asked.path == "/login") Reply(302, headers = listOf("Location: /login/error?why=1")) else Reply(200)
+        }
+        fun get(headers: Map<String, String>) = script.ask(PageKind) { http.get(it, "https://a.example.com/login", "", 15_000, 30_000, 5, 8L shl 20, headers) }
+        same("[, 200, , https://a.example.com/login/error?why=1]", get(mapOf("User-Agent" to "Mozilla/5.0 (X11)", "x-key" to "a: b")))
+        same(listOf("/login", "/login/error?why=1"), heard.map { it.path })
+        for (one in heard) same("Mozilla/5.0 (X11) a: b", "${one.headers["user-agent"]} ${one.headers["x-key"]}", "also where the server sends it on")
+        heard.clear()
+        val wrong = listOf(
+            "Host" to "b.example.com", "cookie" to "a=b", "Content-Length" to "3", "Transfer-Encoding" to "chunked", "" to "a", "A B" to "a", "A:" to "b",
+            "A" to "b\r\nX: y", "A" to "b\nX: y", "A\nX" to "b", "A" to "ü",
+        )
+        for (one in wrong) same("failed 4 The question has a header that can't be sent", get(mapOf("Good" to "1", one)), "$one")
+        same(0, heard.size, "nothing of these was sent")
+
+        val form = linkedMapOf("code" to "123456", "a \"b\"\r\n" to "Zoë\r\n--x\r\n", "none" to "")
+        same("[, 200, , https://a.example.com/code]", script.ask(PageKind) {
+            http.post(it, "https://a.example.com/code", form, "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), Send.Parts)
+        })
+        val sent = heard.single()
+        val between = sent.headers["content-type"]!!.removePrefix("multipart/form-data; boundary=")
+        check(between.length in 20..70 && between.all { it.isLetterOrDigit() || it == '-' }) { between }
+        fun part(name: String, value: String) = "--$between\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n"
+        same(part("code", "123456") + part("a %22b%22%0D%0A", "Zoë\r\n--x\r\n") + part("none", "") + "--$between--\r\n", sent.body)
+    },
+
     "http_android gives a script the cookies, and keeps none" to {
         val script = Script(this)
         val http = HttpAnswer(script.app)
@@ -531,9 +567,9 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         /** What the script gets to keep. */
         fun get(url: String, cookies: String): String {
-            val page = script.ask(PageKind) { http.get(it, url, cookies, 15_000, 30_000, 5, 8L shl 20) }!!
+            val page = script.ask(PageKind) { http.get(it, url, cookies, 15_000, 30_000, 5, 8L shl 20, emptyMap()) }!!
             check(page.startsWith("[, 200, ")) { page }
-            return page.removePrefix("[, 200, ").removeSuffix("]")
+            return page.removePrefix("[, 200, ").substringBeforeLast(", ")
         }
         fun hears(url: String, cookies: String): String {
             heard.clear()
@@ -584,7 +620,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             // It promises more than it sends, so the other side waits.
             Reply(200, ByteArray(1000), cut = true)
         }
-        val call = script.begin(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/slow", "", 15_000, 30_000, 5, 8L shl 20) }
+        val call = script.begin(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/slow", "", 15_000, 30_000, 5, 8L shl 20, emptyMap()) }
         begun.poll(5, TimeUnit.SECONDS)
         check(Web.left.isEmpty()) { "closed too early" }
         script.app.cancelled(call)

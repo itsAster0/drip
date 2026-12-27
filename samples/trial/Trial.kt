@@ -35,6 +35,7 @@ import drip.renderer.Renderer
 import java.io.File
 import java.nio.ByteBuffer
 import plugin.http.PageKind
+import plugin.http.Send
 import plugin.http_android.HttpAnswer
 import plugin.stand_in.Vtop
 
@@ -281,12 +282,12 @@ private class NewsPlugins(app: App, private val base: Plugins) : drip.plugin.Plu
 
     override fun asked(call: Long, effect: String, inputs: Slots): Boolean = when (effect.substringBefore(' ')) {
         "http.Http.get" -> {
-            tries(call, effect, false, PageKind) { http.get(it, inputs.get(Kinds.text), inputs.get(Kinds.text)) }
+            tries(call, effect, false, PageKind) { http.get(it, inputs.get(Kinds.text), inputs.get(Kinds.text), 15_000, 30_000, 5, 8L shl 20, emptyMap()) }
             true
         }
         "http.Http.post" -> {
             tries(call, effect, false, PageKind) {
-                http.post(it, inputs.get(Kinds.text), inputs.get(Kinds.map(Kinds.text, Kinds.text)), inputs.get(Kinds.text))
+                http.post(it, inputs.get(Kinds.text), inputs.get(Kinds.map(Kinds.text, Kinds.text)), inputs.get(Kinds.text), 15_000, 30_000, 5, 8L shl 20, emptyMap(), Send.Plain)
             }
             true
         }
