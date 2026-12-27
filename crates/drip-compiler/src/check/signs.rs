@@ -382,6 +382,13 @@ impl<'a> Checker<'a> {
         }
         let (left_type, right_type) = (self.show(l), self.show(r));
         let fix = match (with, l, r) {
+            (Binary::Add | Binary::Sub, Type::Date, Type::Duration) => {
+                let days = if with == Binary::Sub { "-1" } else { "1" };
+                format!("write `day.plus(days: {days})` for a calendar day. `1d` means 24 hours")
+            }
+            (Binary::Sub, Type::Date, Type::Date) => {
+                "write `start.days_until(end)` for the number of calendar days".to_string()
+            }
             (_, Type::Time, Type::Time) => "`time - time` gives a `duration`".to_string(),
             (_, Type::Duration, Type::Int | Type::Num)
             | (_, Type::Int | Type::Num, Type::Duration) => {

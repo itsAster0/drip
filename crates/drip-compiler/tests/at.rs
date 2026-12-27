@@ -375,3 +375,21 @@ fn an_editor_gets_nothing_where_no_name_can_stand() {
         assert_eq!(offered(code), [""; 0], "{code}");
     }
 }
+
+#[test]
+fn calendar_names_after_a_dot() {
+    for (value, names) in [
+        ("day", &["weekday", "plus", "days_until"][..]),
+        ("day.weekday()", &["show"][..]),
+        ("Language", &["first_weekday"][..]),
+        ("Weekday", &["Monday", "Sunday"][..]),
+    ] {
+        let here = ask(&format!("fn f(day: date) {{ {value}.@ }}")).unwrap();
+        for name in names {
+            assert!(
+                here.names.iter().any(|it| it.name.starts_with(name)),
+                "{value}.{name}"
+            );
+        }
+    }
+}

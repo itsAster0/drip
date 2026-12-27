@@ -167,7 +167,7 @@ internal class Languages(private val context: Context, private val keeps: Boolea
                 numbers.negativePrefix, percent, pattern(if (hours24) "Hm" else "hm"), pattern("yMMMd"), pattern("yMMMMd"),
             ) + words.amPmStrings.take(2) + first.toString() +
                 months(DateFormatSymbols.ABBREVIATED) + months(DateFormatSymbols.WIDE) + days(DateFormatSymbols.WIDE) +
-                pattern("yMMMM") + days(DateFormatSymbols.NARROW)
+                pattern("yMMMM") + days(DateFormatSymbols.NARROW) + days(DateFormatSymbols.ABBREVIATED)
         }
 
         private val DAYS = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")

@@ -594,6 +594,7 @@ impl<'a> Checker<'a> {
         hint: Option<&Type>,
         span: Span,
     ) -> Expr {
+        self.probe_static(name.span, id);
         if let Some(own) = self.belongs_to(id, &name.text) {
             self.mark(name.span, || Means::Decl(own));
             return self.call_decl(own, None, None, args, block, hint, span, name.span);

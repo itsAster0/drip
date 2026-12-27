@@ -1347,6 +1347,7 @@ impl<'a> Checker<'a> {
 
     /// `Filter.All`, `Account.current` or `Http.get` as a value.
     fn static_member(&mut self, id: Id, name: &'a tree::Name, span: Span) -> Expr {
+        self.probe_static(name.span, id);
         // `App.wide`
         if let Some(own) = self.belongs_to(id, &name.text)
             && matches!(self.nodes[own], Node::State(_))

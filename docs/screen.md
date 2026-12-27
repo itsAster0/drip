@@ -311,7 +311,7 @@ second way for the same answer. The engine's library knows nothing about languag
 |---|---|---|
 | Input 1 | text | What `Language.use` picked, such as `hi`. Empty when the app only asks |
 | Input 2 | list of texts | The languages of the app, the original first |
-| Answer | list of texts | First the one of input 2 that fits best, then the table below. With fewer or more than these 52 texts only the language counts. An empty list changes nothing |
+| Answer | list of texts | First the one of input 2 that fits best, then the table below. With fewer or more than these 59 texts only the language counts. An empty list changes nothing |
 
 | Place | What | Example, and where Android has it |
 |---|---|---|
@@ -330,6 +330,7 @@ second way for the same answer. The engine's library knows nothing about languag
 | 37 to 43 | The names of the days, Monday first | `Monday` .. `Sunday` |
 | 44 | A month with its year | `MMMM y`, in Japanese `y年M月`: as for 7, with `yMMMM` |
 | 45 to 51 | The shortest names of the days, for the top of a calendar, Monday first | `M` .. `S`. `DateFormatSymbols.NARROW` |
+| 52 to 58 | The short names of the days, Monday first | `Mon` .. `Sun`. `DateFormatSymbols.ABBREVIATED` |
 
 The table is for the language of place 0 with the region of the phone, always in the Gregorian calendar. In a pattern these letters
 have a meaning: `y` `u` `M` `L` `d` `E` `c` `H` `h` `K` `m` `a` `b` `B`, and `'` around words.

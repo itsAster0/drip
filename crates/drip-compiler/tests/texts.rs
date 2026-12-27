@@ -836,7 +836,7 @@ fn german() -> String {
     let long = "Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember";
     let days = "Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag";
     format!(
-        "0123456789|,|.|331|-|0\u{a0}%|HH:mm|dd.MM.y|d. MMMM y|AM|PM|1|{short}|{long}|{days}|MMMM y|M|D|M|D|F|S|S"
+        "0123456789|,|.|331|-|0\u{a0}%|HH:mm|dd.MM.y|d. MMMM y|AM|PM|1|{short}|{long}|{days}|MMMM y|M|D|M|D|F|S|S|Mo|Di|Mi|Do|Fr|Sa|So"
     )
 }
 
@@ -845,7 +845,7 @@ fn hindi() -> String {
     let long = "जनवरी|फ़रवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर";
     let days = "सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रविवार";
     format!(
-        "०१२३४५६७८९|.|,|321|-|0%|h:mm a|d MMM y|d MMMM y|am|pm|7|{short}|{long}|{days}|MMMM y|सो|मं|बु|गु|शु|श|र"
+        "०१२३४५६७८९|.|,|321|-|0%|h:mm a|d MMM y|d MMMM y|am|pm|7|{short}|{long}|{days}|MMMM y|सो|मं|बु|गु|शु|श|र|सोम|मंगल|बुध|गुरु|शुक्र|शनि|रवि"
     )
 }
 
@@ -1529,6 +1529,8 @@ screen Figures() {
     text(at.date(in: Clock.zone()).show())
     text(at.date(in: Clock.zone()).show(.Long))
     text(at.date(in: Clock.zone()).show(.Weekday))
+    text(at.date(in: Clock.zone()).weekday().show(.Short))
+    text(Language.first_weekday().show())
   }
   button("Now") { at = Clock.now() }
   button("HI") { Language.use("hi") }
@@ -1562,6 +1564,8 @@ fn numbers_and_dates_follow_the_phone() {
         "03.06.2026",
         "3. Juni 2026",
         "Mittwoch",
+        "Mi",
+        "Montag",
     ] {
         assert!(phone.has(text), "{text} in {}", phone.window.screen);
     }
@@ -1574,6 +1578,8 @@ fn numbers_and_dates_follow_the_phone() {
         "९:५१ pm",
         "३ जून २०२६",
         "बुधवार",
+        "बुध",
+        "रविवार",
     ] {
         assert!(phone.has(text), "{text} in {}", phone.window.screen);
     }
@@ -1957,4 +1963,24 @@ fn an_app_without_fill_pays_nothing_for_it() {
     let (all, large) = states(&fills);
     assert!(plain.iter().all(|it| it != "filled") && all.iter().any(|it| it == "filled"));
     assert!(small < large);
+}
+
+#[test]
+fn calendar_days_in_both_directions() {
+    let source = r#"
+fn main() -> [text]! {
+  let start = "1969-12-22".date() else fail
+  let march = "2024-03-01".date() else fail
+  let leap = march.plus(days: -1)
+  let later = leap.plus(days: 3)
+  let monday: Weekday = .Monday
+  return [start.weekday().show(), start.plus(days: 6).weekday().show(.Short),
+    "{start.weekday() == monday}", "{leap}", "{later}", "{leap.days_until(later)}",
+    "{later.days_until(leap)}", "{march.days_until(march)}", Language.first_weekday().show(.Short)]
+}
+"#;
+    assert_eq!(
+        run(source, &[]),
+        r#"["Monday", "Sun", "true", "2024-02-29", "2024-03-03", "3", "-3", "0", "Mon"]"#
+    );
 }

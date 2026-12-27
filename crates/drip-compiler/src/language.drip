@@ -699,8 +699,8 @@ on App.active {
 // The places: 0 the language, 1 the ten digits, 2 the point, 3 what stands between groups of digits, 4 the sizes of the last group and
 // of the others and how many digits have to be before the first sign, 5 minus, 6 a percentage, 7 a time, 8 a date, 9 a long one,
 // 10 and 11 the halves of a day, 12 the first day of a week, from 13 on the short names of the months, from 25 on the long ones, and
-// from 37 on the days from Monday on, 44 a month with its year, from 45 on the shortest names of the days. A test always has these.
-state phone_table = "en|0123456789|.|,|331|-|0%|HH:mm|d MMM y|d MMMM y|am|pm|1|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|MMMM y|M|T|W|T|F|S|S".split("|")
+// from 37 on the days from Monday on, 44 a month with its year, from 45 the shortest names, from 52 the short ones. A test always has these.
+state phone_table = "en|0123456789|.|,|331|-|0%|HH:mm|d MMM y|d MMMM y|am|pm|1|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|MMMM y|M|T|W|T|F|S|S|Mon|Tue|Wed|Thu|Fri|Sat|Sun".split("|")
 state here = Zone { ahead: [0] }
 /// The time zone of the phone.
 fn clock_zone() -> Zone { here }
@@ -711,6 +711,31 @@ fn language_week() -> int { digit(phone_table[12], 0) - 1 }
 
 pub enum NumberStyle { Plain, Percent }
 pub enum DateStyle { Short, Long, Weekday }
+pub enum Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+pub enum WeekdayStyle { Long, Short }
+
+fn weekday_at(n: int) -> Weekday {
+  if n == 0 { return .Monday }
+  if n == 1 { return .Tuesday }
+  if n == 2 { return .Wednesday }
+  if n == 3 { return .Thursday }
+  if n == 4 { return .Friday }
+  if n == 5 { return .Saturday }
+  return .Sunday
+}
+/// The first day of the week where the phone is set to live.
+fn language_first_weekday() -> Weekday { weekday_at(language_week()) }
+/// The day of the week, such as `.Monday`.
+pub fn weekday(self: date) -> Weekday { weekday_at((raw(self) % 7 + 3) % 7) }
+/// Calendar days later, or earlier with a negative number: `day.plus(days: -1)`.
+pub fn plus(self: date, days: int) -> date { day_at(raw(self) + days) }
+/// How many calendar days from this day to the other. An earlier day gives a negative number.
+pub fn days_until(self: date, other: date) -> int { raw(other) - raw(self) }
+/// The name in the user's language, such as `Monday` or, with `.Short`, `Mon`.
+pub fn show(self: Weekday, style: WeekdayStyle = .Long) -> text {
+  let first = if style == .Short { 52 } else { 37 }
+  return phone_table[first + raw(self)]
+}
 
 /// The number as the user's language writes it, such as `12,34,567`.
 pub fn show(self: int) -> text {

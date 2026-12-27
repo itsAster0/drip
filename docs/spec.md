@@ -111,6 +111,9 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 
 `time - time` gives a `duration`. A `time` becomes a `date` only with a time zone: `t.date(in: zone)`. `t.time_of_day(in: zone)` gives the `duration` since midnight on that clock, from `0ms` to before `24h`.
 
+- `day.plus(days: 3)` goes forward three calendar days, `day.plus(days: -1)` back one. A calendar day can last more or less than 24 hours, so `day + 1d` doesn't build.
+  `day.days_until(other)` gives an `int`, negative when `other` comes first.
+- `day.weekday()` and `Language.first_weekday()` give a `Weekday` (`.Monday` through `.Sunday`). Its `show()` and `show(.Short)` use the phone's names.
 - `"2026-12-24".date()` is a `date!`, and `"2026-12-24T18:45:00Z".time()` a `time!`, so a text that is none is an error and no bug. A time ends with
   `Z` or an offset such as `+05:30`, `+0530` or `+05`, the seconds and what is after them can be left out, and a space can stand for the `T`.
 - `"{day}"` and `"{t}"` are written like that, a time always in UTC, and with three digits after the seconds when it isn't a whole one:

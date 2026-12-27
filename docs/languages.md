@@ -101,6 +101,8 @@ take 4,022 bytes, and 21,733 in an app with `fill`. With one translation these a
 | `mark.show()`, `mark.show(digits: 2)`, for 8.5 | `8.5`, `8.50`. Without `digits` at most 3 after the point |
 | `share.show(.Percent)`, for 0.756 | `76%`. With `digits: 1` it's `75.6%` |
 | `day.show()`, `.Long`, `.Weekday` | `24 Dec 2026`, `24 December 2026`, `Thursday` |
+| `day.weekday().show()`, `day.weekday().show(.Short)` | `Thursday`, `Thu` |
+| `Language.first_weekday()` | `Weekday.Sunday` |
 | `t.show()` | `6:45 pm`, or `18:45` when the phone is set to 24 hours. `t.show(in: zone)` is for another time zone |
 | `Clock.zone()`, `Language.week()` | The phone's time zone, and the first day of its week: 0 is Monday, 6 is Sunday |
 

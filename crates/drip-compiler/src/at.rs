@@ -398,6 +398,48 @@ impl Checker<'_> {
         self.remember(span, Some(wants), names);
     }
 
+    /// Cases such as `Weekday.Monday` and documented functions such as `Language.week()`.
+    pub(crate) fn probe_static(&mut self, span: Span, id: Id) {
+        if !self.is_asked(span) {
+            return;
+        }
+        let of = &self.decls[id];
+        let wants = format!("a member of `{}`", of.name);
+        if let DeclKind::Enum { cases, .. } = &of.kind {
+            let names = cases
+                .iter()
+                .map(|case| Fit {
+                    name: if case.values.is_empty() {
+                        case.name.clone()
+                    } else {
+                        format!("{}(..)", case.name)
+                    },
+                    ty: self.path_of(id),
+                    kind: "case",
+                })
+                .collect();
+            self.probe_name(span, &wants, |_| names);
+        } else if of.file == self.language && matches!(of.kind, DeclKind::Handle(_)) {
+            let prefix = format!("{}_", of.name.to_lowercase());
+            self.probe_name(span, &wants, |c| {
+                c.decls
+                    .iter()
+                    .filter_map(|decl| {
+                        let name = decl.name.strip_prefix(&prefix)?;
+                        let DeclKind::Fn(f) = &decl.kind else {
+                            return None;
+                        };
+                        (decl.file == c.language && decl.doc.is_some()).then(|| Fit {
+                            name: format!("{name}(..)"),
+                            ty: c.show(&f.result),
+                            kind: "function",
+                        })
+                    })
+                    .collect()
+            });
+        }
+    }
+
     /// The same for a type.
     pub(crate) fn probe_type(&mut self, span: Span) {
         if self.is_asked(span) {
