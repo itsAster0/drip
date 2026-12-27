@@ -654,7 +654,10 @@ view Switch(big: bool) {
 - **No partner, normal part.** A part whose key has no partner in that redraw enters or exits as usual.
 - **Duplicate key on one screen.** Two parts with the same key on one screen never crash or disappear: the first one in drawing order counts, and while developing the engine logs a message once per key.
 - **`less_motion` and tests jump at once.** No flight runs when "Remove animations" is on.
-- **Why `shared`:** the same word works when a part moves across two views on one screen now, and when it moves between two screens on `go()` and `back()` later.
+- **Between two screens.** The same `shared: key` works across `go`, `back`, `open`, and tabs that switch screens. Keys still count per screen so dialogs and stacked screens never collide; the engine pairs only the previous top page (ignoring `over` dialogs and sheets) with the new top page. Opening or closing a panel over a page leaves the base page unchanged, so nothing flies into it; navigating out from a dialog pairs the old base page with the new page. A screen opened twice has two distinct screen numbers, and two `go` calls in one block skip the never-drawn middle screen and pair the old page directly with the final one.
+- **What the rest of the screens do.** When no key matches on both sides (or either partner is scrolled completely out of sight), screens switch as usual. When at least one part flies, the departing page fades out over 200 ms above the arriving page while the shared parts fly on top of both: a fade avoids both a hard cut and a lateral slide that fights the flight, matches the back gesture's fade-out, and leaves room for whole-screen transitions later. From the first frame, the departing page ignores taps, scrolls, Tab focus and screen readers, so a finger never hits the wrong screen and a screen reader sees only the new page and one shared part.
+- **Interrupted anywhere.** Pressing `back` mid-flight or `go` while flying back continues from the live visual bounds and velocity. Turning the phone or closing the app cancels active flights cleanly. If a script removes the partner row below or it is scrolled out of sight, the page leaves without a flight.
+- **Zero cost without `shared`.** Tracking the last top page is one comparison per frame; pairing runs only when `shared` parts exist.
 
 ### Tracks
 
@@ -719,7 +722,7 @@ pub behavior Sheet(closed: () -> nil) {
 - **A part with `rest` begins at the first place in the list, and a list in it goes first**, as in a `sheet`. A drag without `rest` goes back to 0 and takes
   the finger at once, as a slider has to. Drawn again, it stays where the finger brought it.
 
-Shaders and parts that two screens share come [later](later.md#motion).
+Shaders come [later](later.md#motion).
 
 ### Crossing a scroll mark
 
