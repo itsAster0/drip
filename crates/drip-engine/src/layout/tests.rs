@@ -34,7 +34,7 @@ struct Ruler {
 impl Ruler {
     fn measure(&mut self, block: &[u8]) -> Vec<u8> {
         self.calls += 1;
-        let answers: Vec<[i32; 4]> = read_questions(block)
+        let answers: Vec<[i32; 3]> = read_questions(block)
             .unwrap()
             .iter()
             .map(|(width, paragraph)| {
@@ -44,6 +44,15 @@ impl Ruler {
                     .iter()
                     .map(|piece| piece.text.as_str())
                     .collect();
+                if *width == -2 {
+                    let word = text
+                        .split_whitespace()
+                        .map(|it| it.chars().count())
+                        .max()
+                        .unwrap_or(0) as i32
+                        * 10;
+                    return [word, 0, 0];
+                }
                 let fits = if *width < 0 {
                     usize::MAX
                 } else {
@@ -69,16 +78,7 @@ impl Ruler {
                 if paragraph.lines > 0 {
                     lines = lines.min(i32::from(paragraph.lines));
                 }
-                let word = if *width < 0 {
-                    text.split_whitespace()
-                        .map(|it| it.chars().count())
-                        .max()
-                        .unwrap_or(0) as i32
-                        * 10
-                } else {
-                    0
-                };
-                [widest as i32 * 10, lines * 20, 15, word]
+                [widest as i32 * 10, lines * 20, 15]
             })
             .collect();
         write_answers(&answers)
@@ -811,7 +811,7 @@ fn texts_are_asked_for_together_and_remembered() {
     tree.set_content(rows[3], words("new")).unwrap();
     assert!(tree.layout(&mut |_: &[u8]| vec![0; 11]).is_err());
     assert!(
-        tree.layout(&mut |_: &[u8]| write_answers(&[[-1, 0, 0, 0]]))
+        tree.layout(&mut |_: &[u8]| write_answers(&[[-1, 0, 0]]))
             .is_err()
     );
     tree.layout(&mut |block: &[u8]| ruler.measure(block))
@@ -1904,7 +1904,7 @@ fn a_row_can_stand_on_one_line_of_writing() {
     let ruler = &mut |block: &[u8]| {
         let size = |(_, text): &(i32, Paragraph)| {
             let size = text.pieces[0].style.size as i32;
-            [size * 3, size, size * 3 / 4, size * 3]
+            [size * 3, size, size * 3 / 4]
         };
         write_answers(
             &read_questions(block)
@@ -2834,7 +2834,7 @@ fn speed() {
     // Answers that cost next to nothing, so that the times are those of the engine.
     fn quick(block: &[u8]) -> Vec<u8> {
         let count = u32::from_le_bytes(block[..4].try_into().unwrap()) as usize;
-        write_answers(&vec![[700, 40, 30, 100]; count])
+        write_answers(&vec![[700, 40, 30]; count])
     }
     let build = best(30, || {
         let start = Instant::now();
@@ -3249,6 +3249,44 @@ fn scroll_by_comes_after_scroll_to_in_the_same_block() {
     let mut next = Screen::new();
     next.apply(&tree.present(ruler).unwrap()).unwrap();
     assert_eq!(next.nodes[&scroll].scrolled, [0, 486]);
+}
+
+#[test]
+fn widest_word_is_only_asked_under_own_layout() {
+    let mut tree = window(400, 600);
+    let root = put(&mut tree, WINDOW, Kind::Column, Values::default());
+    let outside = put_text(&mut tree, root, "outside text");
+    let own = put(&mut tree, root, Kind::Own, Values::default());
+    let inside = put_text(&mut tree, own, "inside extraordinary");
+    let _ = (outside, inside);
+
+    struct Probe {
+        ruler: Ruler,
+        word_questions: Vec<String>,
+    }
+    impl Measure for Probe {
+        fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+            for (width, p) in read_questions(questions).unwrap() {
+                if width == -2 {
+                    self.word_questions
+                        .push(p.pieces.iter().map(|it| it.text.as_str()).collect());
+                }
+            }
+            self.ruler.measure(questions)
+        }
+        fn place(&mut self, _: Id, _: bool, area: super::own::Area) -> Option<super::own::Placed> {
+            let parts = area.parts.iter().map(|it| [0.0, it.wants]).collect();
+            Some(super::own::Placed { parts, size: 0.0 })
+        }
+    }
+    let mut probe = Probe {
+        ruler: Ruler::default(),
+        word_questions: Vec::new(),
+    };
+    tree.layout(&mut probe).unwrap();
+    assert_eq!(probe.word_questions, ["inside extraordinary"]);
+    // Batched in the initial measure call (plus 0 extra calls when texts fit).
+    assert_eq!(probe.ruler.calls, 1);
 }
 
 /// `VERDICTS=file cargo test -p drip-engine -- --ignored write_verdicts`

@@ -445,19 +445,19 @@ fn new_node(part: u8) -> Shown {
     }
 }
 
-/// The questions of `measure`: the greatest width, or -1, and the text.
+/// The questions of `measure`: the greatest width, -1 for no limit, or -2 for the widest unbroken word, and the text.
 pub fn read_questions(bytes: &[u8]) -> Result<Vec<(i32, Paragraph)>, Mistake> {
     let r = &mut Reader::new(bytes);
     let count = u32::get(r)?;
     let questions = (0..count)
-        .map(|_| Ok((i32::get_within(r, -1, FAR)?, Wire::get(r)?)))
+        .map(|_| Ok((i32::get_within(r, -2, FAR)?, Wire::get(r)?)))
         .collect::<Result<_, _>>()?;
     r.done()?;
     Ok(questions)
 }
 
-/// The answers of `measure`: width, height, first baseline and widest word of each.
-pub fn write_answers(answers: &[[i32; 4]]) -> Vec<u8> {
+/// The answers of `measure`: width, height and first baseline of each (or `[word, 0, 0]` for -2).
+pub fn write_answers(answers: &[[i32; 3]]) -> Vec<u8> {
     let mut out = Vec::new();
     answers.iter().for_each(|answer| answer.put(&mut out));
     out

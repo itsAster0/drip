@@ -313,8 +313,8 @@ struct Node {
     tall: i32,
     /// From the top of the text to its first line of writing.
     base: i32,
-    /// Width of the longest unbroken word of a text, in pixels.
-    word: i32,
+    /// Width of the longest unbroken word of a text, in pixels (measured only under `Kind::Own`).
+    word: Option<i32>,
     /// Pixels in a scroll before and after its children, for rows that aren't in the tree.
     rest: [i64; 2],
     /// Where it was at the last `present`, in the closest one around it that the renderer knows: x, y, width, height.
@@ -407,8 +407,8 @@ pub struct Tree {
     shared_nodes: Vec<Id>,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
-    answers: HashMap<Vec<u8>, [i32; 4]>,
-    older_answers: HashMap<Vec<u8>, [i32; 4]>,
+    answers: HashMap<Vec<u8>, [i32; 3]>,
+    older_answers: HashMap<Vec<u8>, [i32; 3]>,
     visited: usize,
     /// Those whose function had a bug just now.
     failed: Vec<Id>,
@@ -582,7 +582,7 @@ impl Tree {
             own: None,
             tall: 0,
             base: 0,
-            word: 0,
+            word: None,
             rest: [0; 2],
             place: None,
         };
@@ -779,6 +779,7 @@ impl Tree {
                 Some(Content::Text(_) | Content::Input(_))
             ) {
                 node.own = None;
+                node.word = None;
             }
         }
         self.answers.clear();
@@ -976,6 +977,7 @@ impl Tree {
             plain.write(now);
         });
         self.nodes[n].own = None;
+        self.nodes[n].word = None;
         self.mark_stale(id);
         self.mark_dirty(id);
         Ok(())
@@ -998,6 +1000,7 @@ impl Tree {
             self.mark_stale(id);
             if !same_size {
                 self.nodes[n].own = None;
+                self.nodes[n].word = None;
                 self.mark_dirty(id);
             }
         }
@@ -1471,7 +1474,7 @@ impl Tree {
 
     fn solve(&mut self, measure: &mut dyn Measure) -> Result<(), Mistake> {
         loop {
-            self.collect(0);
+            self.collect(0, false);
             self.ask(measure)?;
             self.arrange(0, X, self.window[X].max(0), measure);
             self.ask(measure)?;
@@ -1497,22 +1500,58 @@ impl Tree {
         }
     }
 
-    /// Finds the texts whose own size isn't known.
-    fn collect(&mut self, n: usize) {
+    /// Finds the texts whose own size (or widest word under `Kind::Own`) isn't known.
+    fn collect(&mut self, n: usize, under_own: bool) {
         self.visited += 1;
         if self.nodes[n].kind.is_none() {
-            if self.is_text(n) && self.nodes[n].own.is_none() {
-                self.asks.push((self.nodes[n].id, -1));
+            if self.is_text(n) {
+                if self.nodes[n].own.is_none() {
+                    self.asks.push((self.nodes[n].id, -1));
+                }
+                if under_own
+                    && self.nodes[n].word.is_none()
+                    && !matches!(self.nodes[n].values.size[X], Size::Fixed(_))
+                {
+                    self.asks.push((self.nodes[n].id, -2));
+                }
             }
             return;
         }
+        let kind = self.kind_now(n);
+        let under = (under_own || kind == Some(Kind::Own))
+            && !matches!(self.nodes[n].values.size[X], Size::Fixed(_))
+            && !matches!(kind, Some(Kind::Scroll { across: true } | Kind::Space));
         let kids = std::mem::take(&mut self.nodes[n].kids);
         for &kid in &kids {
-            if self.nodes[slot(kid)].dirty {
-                self.collect(slot(kid));
+            let k = slot(kid);
+            if self.nodes[k].dirty {
+                self.collect(k, under);
+            } else if under {
+                self.collect_words(k);
             }
         }
         self.nodes[n].kids = kids;
+    }
+
+    fn collect_words(&mut self, n: usize) {
+        if matches!(self.nodes[n].values.size[X], Size::Fixed(_)) {
+            return;
+        }
+        match self.kind_now(n) {
+            None => {
+                if self.is_text(n) && self.nodes[n].word.is_none() {
+                    self.asks.push((self.nodes[n].id, -2));
+                }
+            }
+            Some(Kind::Scroll { across: true } | Kind::Space) => {}
+            Some(_) => {
+                let kids = std::mem::take(&mut self.nodes[n].kids);
+                for &kid in &kids {
+                    self.collect_words(slot(kid));
+                }
+                self.nodes[n].kids = kids;
+            }
+        }
     }
 
     fn is_text(&self, n: usize) -> bool {
@@ -1567,11 +1606,11 @@ impl Tree {
         let mut sizes = Vec::with_capacity(new.len());
         for _ in 0..new.len() {
             let at = r.at;
-            let [width, height, base, word] = <[i32; 4]>::get(r)?;
-            if width < 0 || height < 0 || word < 0 {
+            let [width, height, base] = <[i32; 3]>::get(r)?;
+            if width < 0 || height < 0 {
                 return r.wrong(at, "a text without a size");
             }
-            sizes.push([width, height, base, word]);
+            sizes.push([width, height, base]);
         }
         r.done()?;
         for (id, width, number) in waiting {
@@ -1583,18 +1622,21 @@ impl Tree {
         Ok(())
     }
 
-    fn answer(&mut self, id: Id, width: i32, size: [i32; 4]) {
+    fn answer(&mut self, id: Id, width: i32, size: [i32; 3]) {
         let node = &mut self.nodes[slot(id)];
+        if width == -2 {
+            node.word = Some(size[X]);
+            return;
+        }
         if width < 0 {
             node.own = Some([size[X], size[Y]]);
-            node.word = size[3];
         } else {
             node.tall = size[Y];
         }
         node.base = size[2];
     }
 
-    fn remembered(&mut self, question: &[u8]) -> Option<[i32; 4]> {
+    fn remembered(&mut self, question: &[u8]) -> Option<[i32; 3]> {
         if let Some(&size) = self.answers.get(question) {
             return Some(size);
         }
@@ -1603,7 +1645,7 @@ impl Tree {
         Some(size)
     }
 
-    fn remember(&mut self, question: Vec<u8>, size: [i32; 4]) {
+    fn remember(&mut self, question: Vec<u8>, size: [i32; 3]) {
         if self.answers.len() >= REMEMBERED {
             self.older_answers = std::mem::take(&mut self.answers);
         }

@@ -534,7 +534,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
                     if (bad == "measure") throw BadBytes(5, "measure")
                     val count = questions.order(ByteOrder.LITTLE_ENDIAN).getInt()
                     // Too few bytes for the last question must not be read.
-                    val answers = ByteBuffer.allocateDirect(16 * count - if (bad == "answer") 1 else 0)
+                    val answers = ByteBuffer.allocateDirect(12 * count - if (bad == "answer") 1 else 0)
                     while (answers.remaining() >= 4) answers.order(ByteOrder.LITTLE_ENDIAN).putInt(10)
                     return answers.apply { flip() }
                 }

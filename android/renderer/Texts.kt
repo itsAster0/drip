@@ -26,12 +26,8 @@ internal class Lines(
     private val given: Int,
     private val side: Int,
     shrunk: Boolean,
-    val free: Boolean = false,
-    word: Int = 0,
 ) {
     val width: Int
-    /** Width of the widest unbroken word, when measured without a limit, else 0. */
-    val word: Int
 
     /** What it says. The text of [layout] can have a letter more. */
     val words = paragraph.pieces.joinToString("") { it.text }
@@ -63,7 +59,6 @@ internal class Lines(
         var widest = 0f
         for (line in 0 until layout.lineCount) widest = max(widest, layout.getLineMax(line))
         width = ceil(widest).toInt()
-        this.word = word
         val last = layout.lineCount - 1
         // With more space, smaller letters could be larger again.
         whole = !shrunk && layout.getEllipsisCount(last) == 0 &&
@@ -128,7 +123,7 @@ internal class Texts(private val context: Context, private val colours: Colours)
     fun lines(paragraph: Paragraph, space: Int): Lines {
         val known = made.getOrPut(paragraph) { ArrayList(1) }
         for (i in known.indices) {
-            if (if (space < 0) known[i].free && known[i].fit(FREE) else known[i].fit(space)) return known[i]
+            if (if (space < 0) known[i].fit(FREE) else known[i].fit(space)) return known[i]
         }
         val lines = layOut(paragraph, space)
         // The engine may ask for a few widths before it decides.
@@ -148,9 +143,23 @@ internal class Texts(private val context: Context, private val colours: Colours)
         val text = lines.layout.text
         breaks.setText(text.toString())
         if ((0 until lines.layout.lineCount - 1).all { breaks.isBoundary(lines.layout.getLineEnd(it)) }) return lines
-        var widest = widestWord(text, lines.layout.paint)
+        val widest = widestWord(text, lines.layout.paint)
         // Widths don't shrink evenly, as letters are fitted to pixels.
         return layOut(paragraph, space, (space / widest * 0.98f).coerceIn(1 / larger, 1f))
+    }
+
+    /** Width of the widest unbroken word in [paragraph] at its natural size. Only asked under custom layouts. */
+    fun widestWord(paragraph: Paragraph): Int {
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        val only = paragraph.pieces.singleOrNull()
+        val style = only?.style ?: paragraph.style
+        setUp(paint, style, face(style), 1f)
+        val text = text(paragraph, Lines.LEFT, 1f)
+        if (text.isEmpty()) return 0
+        if (text.all { it.code < 128 && !it.isWhitespace() && it != '-' }) {
+            return ceil(Layout.getDesiredWidth(text, paint)).toInt()
+        }
+        return ceil(widestWord(text, paint)).toInt()
     }
 
     private fun widestWord(text: CharSequence, paint: TextPaint): Float {
@@ -193,18 +202,7 @@ internal class Texts(private val context: Context, private val colours: Colours)
         }
         // Without it, letters of a taller font such as Arabic run into the line above.
         if (Build.VERSION.SDK_INT >= 28) From28.tallFonts(builder)
-        val built = builder.build()
-        val word = if (space < 0) {
-            // Single plain ASCII word needs no BreakIterator; its width is already the line width.
-            if (text.isNotEmpty() && text.all { it.code < 128 && !it.isWhitespace() && it != '-' }) {
-                ceil(built.getLineMax(0)).toInt()
-            } else {
-                ceil(widestWord(text, paint)).toInt()
-            }
-        } else {
-            0
-        }
-        return Lines(paragraph, built, width, side, shrunk = part < 1f, free = space < 0, word = word)
+        return Lines(paragraph, builder.build(), width, side, shrunk = part < 1f)
     }
 
     /** The plain text when one style says it all. Android draws that quicker than a text with spans. */

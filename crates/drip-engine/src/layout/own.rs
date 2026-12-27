@@ -240,7 +240,7 @@ impl Tree {
         let limits = self.limits(n, X);
         let inner = match self.kind_now(n) {
             None => {
-                let word = self.nodes[n].word;
+                let word = self.nodes[n].word.unwrap_or(0);
                 (self.is_text(n) && word > 0).then(|| f64::from(word))?
             }
             Some(Kind::Scroll { across: true } | Kind::Space) => return None,

@@ -201,13 +201,11 @@ impl Measure for Letters {
             return Vec::new();
         };
         let size = |(width, paragraph): &(i32, Paragraph)| {
+            if *width == -2 {
+                return [widest_word(paragraph).1, 0, 0];
+            }
             let [wide, tall] = extent_of(paragraph, *width);
-            let word = if *width < 0 {
-                widest_word(paragraph).1
-            } else {
-                0
-            };
-            [wide, tall, letter_of(paragraph).1 * 3 / 4, word]
+            [wide, tall, letter_of(paragraph).1 * 3 / 4]
         };
         write_answers(&questions.iter().map(size).collect::<Vec<_>>())
     }

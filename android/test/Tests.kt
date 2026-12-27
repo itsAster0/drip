@@ -715,14 +715,14 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
 
     "a text is drawn with the layout that was measured" to {
         val words = Words("The quick brown fox jumps over the lazy dog", black)
-        val (free, tight) = measure(-1 to words, 300 to words)
+        val (free, tight, word) = measure(-1 to words, 300 to words, -2 to words)
         check(free[0] > 700 && tight[0] <= 300) { "$free $tight" }
         check(tight[1] >= free[1] * 3) { "$free $tight" }
         check(free[2] in 1 until free[1]) { "the baseline is ${free[2]} of ${free[1]}" }
-        check(free[3] in 1 until tight[0] && tight[3] == 0) { "word widths $free $tight" }
+        check(word[0] in 1 until tight[0] && word[1] == 0 && word[2] == 0) { "widest word $word" }
         show { text(0, 1, 0, words, 0, 300, tight[0], tight[1]).text(0, 2, 1, words, 0, 900, free[0] + 50, free[1]) }
         val shown = main { listOf(1, 2).map { (find(it) as TextPart).lines!! } }
-        same(tight.take(3), shown[0].let { listOf(it.width, it.height, it.baseline) })
+        same(tight, shown[0].let { listOf(it.width, it.height, it.baseline) })
         same(1, shown[1].layout.lineCount)
         // Laid out once more with nothing known, the answer is the same.
         val limited = Words("The quick brown fox jumps over the lazy dog", black, lines = 2)
