@@ -684,7 +684,12 @@ fn language_hear(pick: text) {
   for name, at in language_all() {
     if name == best && at != spoken { spoken = at }
   }
-  if said.len == phone_table.len && said != phone_table { phone_table = said }
+  // An app build keeps the table of its engine, and an update brings this file. So a longer table counts, and one from before the short
+  // names of the days, where the long ones stand for them.
+  if said.len < 52 { return }
+  var table = said.slice(0, min(said.len, 59))
+  while table.len < 59 { table.push(table[table.len - 15]) }
+  if table != phone_table { phone_table = table }
 }
 // The user can change it in the settings of the phone meanwhile. Only a module that has a use for it has this start, and the same for
 // the time zone.

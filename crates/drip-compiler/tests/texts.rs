@@ -1590,6 +1590,27 @@ fn numbers_and_dates_follow_the_phone() {
     assert!(phone.has("१:२१ am") && phone.has("४ जून २०२६"));
 }
 
+/// An update over the air comes to an app build whose engine knows fewer places of the table, or more.
+#[test]
+fn the_table_of_another_engine_still_counts() {
+    let texts = [("de", ""), ("hi", "")];
+    let mut phone = Phone::new(FIGURES, &texts, &["de"]);
+    phone.press("Now");
+    let old = hindi().split('|').take(51).collect::<Vec<_>>().join("|");
+    phone.writes = vec![("de", format!("{}|new|newer", german())), ("hi", old)];
+    phone.press("HI");
+    for text in ["१२,३४,५६७", "९:५१ pm", "३ जून २०२६", "बुधवार", "रविवार"] {
+        assert!(phone.has(text), "{text} in {}", phone.window.screen);
+    }
+    assert!(!phone.has("बुध"), "{}", phone.window.screen);
+    phone.picked = "de".to_string();
+    phone.active();
+    phone.draw();
+    for text in ["1.234.567", "21:51", "03.06.2026", "Mittwoch", "Mi"] {
+        assert!(phone.has(text), "{text} in {}", phone.window.screen);
+    }
+}
+
 const PICKED: &str = r#"
 state at: time? = nil
 screen Pick() {

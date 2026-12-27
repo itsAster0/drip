@@ -311,7 +311,7 @@ second way for the same answer. The engine's library knows nothing about languag
 |---|---|---|
 | Input 1 | text | What `Language.use` picked, such as `hi`. Empty when the app only asks |
 | Input 2 | list of texts | The languages of the app, the original first |
-| Answer | list of texts | First the one of input 2 that fits best, then the table below. With fewer or more than these 59 texts only the language counts. An empty list changes nothing |
+| Answer | list of texts | First the one of input 2 that fits best, then the table below. With fewer than the first 52 texts only the language counts, and what comes after 59 is left out. An app build from before places 52 to 58 gets the long names of the days there. An empty list changes nothing |
 
 | Place | What | Example, and where Android has it |
 |---|---|---|
