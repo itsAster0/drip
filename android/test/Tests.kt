@@ -872,6 +872,25 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(RED.toInt(), pixel(180, 660))
     },
 
+    "pictures take corners" to {
+        val white = -1
+        show {
+            look(0, filled(0xFFFFFFFF))
+            make(1, Writer.IMAGE).put(0, 1, 0).place(1, 100, 400, 300, 300).image(1, "hills.png", 1, Ink.of(RED), 150f)
+            make(2, Writer.IMAGE).put(0, 2, 1).place(2, 500, 400, 300, 300).image(2, "hills.png", 1, corner = 150f)
+        }
+        heard("pictured 1 320 240")
+        heard("pictured 2 320 240")
+        val rounded = pixels()
+        same(white, rounded.getPixel(110, 410), "tinted rounded corner")
+        same(RED.toInt(), rounded.getPixel(250, 550), "tinted center")
+        same(white, rounded.getPixel(510, 410), "plain rounded corner")
+        check(rounded.getPixel(650, 550) != white) { "plain center should show picture" }
+        // Setting corner back to 0 draws into the corner again.
+        show { image(1, "hills.png", 1, Ink.of(RED), 0f) }
+        same(RED.toInt(), pixel(110, 410), "sharp corner")
+    },
+
     "a view from a plugin gets its bytes" to {
         show { make(1, Writer.PHONE).put(0, 1, 0).place(1, 100, 400, 600, 200).phone(1, "words", "one".toByteArray()) }
         show { phone(1, "words", "two two two".toByteArray()) }

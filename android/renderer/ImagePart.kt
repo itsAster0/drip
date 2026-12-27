@@ -2,12 +2,15 @@ package drip.renderer
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
-import android.graphics.RectF
 import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Build
 import android.util.LruCache
 import java.io.File
@@ -25,9 +28,15 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
     /** Whether there is something to see. */
     val isPictured get() = ready != null
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val roundPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var shaderBitmap: Bitmap? = null
+    private var shader: BitmapShader? = null
+    private val shaderMatrix = Matrix()
     private var tinted = -1
     private val whole = Rect()
+    private val wholeF = RectF()
     private val target = RectF()
+    private val clipRect = RectF()
 
     /** How much larger it is seen than it is, in a box that zooms. */
     private var larger = 1f
@@ -90,16 +99,43 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
         whole.set(0, 0, bitmap.width, bitmap.height)
         target.set(width / 2f - halfWidth, height / 2f - halfHeight, width / 2f + halfWidth, height / 2f + halfHeight)
         // What `fill` leaves outside isn't shown.
-        val saved = canvas.save()
-        canvas.clipRect(0, 0, width, height)
-        canvas.drawBitmap(bitmap, whole, target, paint)
-        canvas.restoreToCount(saved)
+        if (picture.corner > 0f) {
+            val active = if (shaderBitmap === bitmap) {
+                shader!!
+            } else {
+                BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).also {
+                    shader = it
+                    shaderBitmap = bitmap
+                }
+            }
+            wholeF.set(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
+            shaderMatrix.setRectToRect(wholeF, target, Matrix.ScaleToFit.FILL)
+            active.setLocalMatrix(shaderMatrix)
+            roundPaint.shader = active
+            roundPaint.colorFilter = paint.colorFilter
+            clipRect.set(
+                max(0f, target.left),
+                max(0f, target.top),
+                min(width.toFloat(), target.right),
+                min(height.toFloat(), target.bottom),
+            )
+            val radius = min(picture.corner, min(clipRect.width(), clipRect.height()) / 2f)
+            canvas.drawRoundRect(clipRect, radius, radius, roundPaint)
+        } else {
+            val saved = canvas.save()
+            canvas.clipRect(0, 0, width, height)
+            canvas.drawBitmap(bitmap, whole, target, paint)
+            canvas.restoreToCount(saved)
+        }
     }
 
     override fun reset() {
         super.reset()
         picture = null
         ready = null
+        shaderBitmap = null
+        shader = null
+        roundPaint.shader = null
         asked = 0
         larger = 1f
     }

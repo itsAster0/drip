@@ -208,6 +208,7 @@ impl Views {
                 source: String::new(),
                 fit: Fit::Fit,
                 tint: Color::None,
+                corner: 0.0,
             }),
             Means::Phone => tree.add_leaf(Content::Phone {
                 name: String::new(),
@@ -710,6 +711,7 @@ impl Views {
                     source: format!("icons/{name}.png"),
                     fit: Fit::Fit,
                     tint: looks.color_of(worn.theme, inside.ink),
+                    corner: 0.0,
                 }
             } else {
                 Content::Image {
@@ -717,6 +719,7 @@ impl Views {
                     // The same as `Fit` while it has its own shape.
                     fit: Fit::Fill,
                     tint: Color::None,
+                    corner: looks.corner(worn.theme, &set) * tree.unit(),
                 }
             };
             tree.set_content(part.node, picture)

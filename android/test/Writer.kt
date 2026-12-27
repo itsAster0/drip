@@ -96,7 +96,8 @@ class Writer {
     }
 
     fun show(node: Int, words: Words) = u8(6).i32(node).words(words)
-    fun image(node: Int, source: String, fit: Int, tint: Ink = Ink.NONE) = u8(7).i32(node).text(source).u8(fit).ink(tint)
+    fun image(node: Int, source: String, fit: Int, tint: Ink = Ink.NONE, corner: Float = 0f) =
+        u8(7).i32(node).text(source).u8(fit).ink(tint).f32(corner)
 
     /** The caller writes the shapes. */
     fun canvas(node: Int, shapes: Int) = u8(8).i32(node).i32(shapes)

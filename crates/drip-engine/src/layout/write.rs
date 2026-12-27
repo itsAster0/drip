@@ -1,7 +1,7 @@
 //! The changes from what the renderer has to what the tree says now, as `present` of docs/screen.md.
 
 use super::solve::{X, Y};
-use super::wire::{Look, Mistake, Says, Wire, put_short};
+use super::wire::{Limited, Look, Mistake, Says, Wire, put_short};
 use super::{Content, FAR, Id, Kind, Measure, NOBODY, Paint, Tree, WINDOW, slot};
 
 /// The numbers of the changes in docs/screen.md.
@@ -254,11 +254,17 @@ impl Tree {
                     start(out, change::TEXT, id);
                     paragraph.put(out);
                 }
-                Some(Content::Image { source, fit, tint }) => {
+                Some(Content::Image {
+                    source,
+                    fit,
+                    tint,
+                    corner,
+                }) => {
                     start(out, change::IMAGE, id);
                     source.put(out);
                     fit.put(out);
                     tint.put(out);
+                    corner.within(0.0, 100_000.0).put(out);
                 }
                 Some(Content::Canvas(shapes)) => {
                     start(out, change::CANVAS, id);

@@ -4167,3 +4167,38 @@ fn pad_for_the_sides_mirrors_and_transitions() {
     assert_eq!(insets(&phone, "flat_top"), [24, 24, 0, 16]);
     assert_eq!(insets(&phone, "four"), [18, 6, 4, 10]);
 }
+
+#[test]
+fn image_takes_corners_from_input_and_theme() {
+    let mut phone = Phone::new(
+        r#"
+        theme Base {
+          corners { thumb: 16 }
+        }
+        look image.thumb { corners: .thumb }
+        screen Home() {
+          button("Grow") { Base.with(corner_scale: 2).use() }
+          image(picture("logo.png"), corners: 12, width: 64, height: 64)
+          image(picture("badge.png"), .thumb, width: 64, height: 64)
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let corner_of = |phone: &Phone, path: &str| {
+        phone
+            .window
+            .screen
+            .nodes
+            .values()
+            .find_map(|node| match &node.content {
+                Some(Content::Image { source, corner, .. }) if source == path => Some(*corner),
+                _ => None,
+            })
+            .expect(path)
+    };
+    assert_eq!(corner_of(&phone, "pictures/logo.png"), 12.0);
+    assert_eq!(corner_of(&phone, "pictures/badge.png"), 16.0);
+    phone.press("Grow", "");
+    assert_eq!(corner_of(&phone, "pictures/logo.png"), 12.0);
+    assert_eq!(corner_of(&phone, "pictures/badge.png"), 32.0);
+}

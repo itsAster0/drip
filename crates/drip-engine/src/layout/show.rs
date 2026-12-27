@@ -65,8 +65,16 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
 fn show_content(content: &Content, f: &mut Formatter) -> Result {
     match content {
         Content::Text(paragraph) => show_text(paragraph, f),
-        Content::Image { source, fit, tint } => {
+        Content::Image {
+            source,
+            fit,
+            tint,
+            corner,
+        } => {
             write!(f, " {source:?} {}", format!("{fit:?}").to_lowercase())?;
+            if *corner > 0.0 {
+                write!(f, " corners {corner}")?;
+            }
             show_color("tint", *tint, f)
         }
         Content::Canvas(shapes) => {
