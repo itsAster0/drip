@@ -18,6 +18,58 @@ Jobs at a moment, notifications, links to a place in the app and files chosen or
 | [`clipboard`](#clipboard) | Works |
 | [`apps`](#other-apps) | Works |
 | [`pick`](#choosing-files) | Works |
+| [`network` and `battery`](#network-and-battery) | Works |
+
+## Network and battery
+
+A view uses `network.offline()` for a banner. `network.now().status` starts at `.Unknown` (no banner), then
+`.None` (no default network), `.Limited` (no internet, login page or failed check) or `.Online`.
+`metered` means data may cost money, even when limited. Android 8–16 report validation and cost separately.
+No mode can promise the next call will work. Try it directly and handle `.Offline`.
+
+| Mode | Cost | When it notices | Where it can be wrong |
+|---|---|---|---|
+| `.Fast` | Android callbacks only | When the default network or its validation changes | Wi-Fi can stay validated after losing internet |
+| `.Balanced` (default) | No requests of its own | Also on a server reply, even 404 or 500. A failed connection asks Android to recheck | Android may take time. A cancellation says nothing |
+| `.Accurate` | Also one HTTPS HEAD at a time | On return, network change, doubt and every 30 s in a visible `network.watch()` | A broken check server can look like a broken connection |
+
+On one Android 14 emulator run, Wi-Fi handed over to mobile data without an offline event.
+From disabling data to `.None`, Fast, Balanced and Accurate took 1088, 1090 and 1091 ms.
+From enabling Wi-Fi to `.Online` they took 3191, 3195 and 3195 ms. Times include the commands and reading each event in order.
+With Wi-Fi still up, Accurate noticed the test TLS server refusing connections in 5938 ms at a 5 s interval.
+Fast and Balanced have no deadline for an isolated server failure. A recent reply from another server outweighs a failed probe.
+
+After an online reading we allow one second for a replacement, even after loss, since Android cannot promise another route isn't coming.
+A first reading with no network is immediate. `Network.check()` is for a retry button. A job uses `Network.read()` for Android's reading.
+
+For accurate checks set this in `app.drip`. Choose 5 seconds to an hour. Put `network.watch()` beside the banner.
+Checks share a request and respect the interval even on retry. Each failure doubles the gap up to 16 times.
+Connect and read each allow two seconds. Only a reply over valid TLS counts. No redirect is followed.
+
+```
+use network
+settings network {
+  mode: .Accurate
+  interval: 30s
+}
+```
+
+In the app file with the screen, name your own server. Missing setup reports a startup error.
+All modes need only the normal `ACCESS_NETWORK_STATE` permission to read Android. Add `INTERNET` for the HTTPS request.
+
+```
+use network
+needs Probe("in.example")
+on App.active { Probe.to("/status") }
+```
+
+`battery.now()` gives percent, charging and power saving without permissions. Jobs use `Battery.read()`.
+Both plugins refresh on return and send `Network.changed` or `Battery.changed` once per change.
+Android 14 and later can [delay broadcasts](https://developer.android.com/develop/background-work/background-tasks/broadcasts)
+for cached apps. We stop listening in the background on every version.
+
+Tests use `happen(Network.changed, network.Connection { status: .Online, metered: false })`
+or `happen(Battery.changed, battery.Charge { percent: 10, charging: false, saving: true })`.
 
 ## Other apps
 

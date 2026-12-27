@@ -48,6 +48,8 @@ import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 import plugin.apps_android.AppsAnswer
 import plugin.background_android.Plans
+import plugin.battery.ChargeKind
+import plugin.battery_android.BatteryAnswer
 import plugin.clipboard_android.ClipboardAnswer
 import plugin.downloads.Place
 import plugin.downloads.State
@@ -67,6 +69,10 @@ import plugin.http_android.HttpAnswer
 import plugin.http_android.LinesAnswer
 import plugin.http_android.PicturesAnswer
 import plugin.lines.Line
+import plugin.network.ConnectionKind
+import plugin.network.Mode
+import plugin.network_android.ProbeAnswer
+import plugin.network_android.NetworkAnswer
 import plugin.stand_in.Vtop
 import plugin.table.Ask
 import plugin.table.Cell
@@ -90,7 +96,10 @@ private class Script(world: World, private val effect: String = "test") : Outlet
         answers += if (results[0] == true) "failed ${results[1]} ${results[3]}".trim() else results.drop(4).joinToString { if (it is Record) "${it.fields}" else "$it" }
     }
 
-    override fun happened(event: String, inputs: List<Any?>) = Unit
+    val changes = LinkedBlockingQueue<List<Any?>>()
+    override fun happened(event: String, inputs: List<Any?>) {
+        if (event == "battery.Battery.changed" || event == "network.Network.changed") changes.add((inputs.single() as Record).fields)
+    }
     override fun trouble(why: String) = answers.put("trouble: $why")
 
     /** With [stays] it is an effect with a block: what it opened stays open after the answer, until it's cancelled. */
@@ -355,8 +364,186 @@ private fun wrong(run: () -> Unit): String = try {
     error.message ?: error.javaClass.simpleName
 }
 
+// World.until runs its check on the main thread, where these answers need to run.
+private fun awaitReading(what: String, ready: () -> Boolean) {
+    val end = SystemClock.uptimeMillis() + 30_000
+    while (!ready()) {
+        check(SystemClock.uptimeMillis() < end) { "waited too long for $what" }
+        SystemClock.sleep(100)
+    }
+}
+
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
 val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "server hints count HTTP errors as replies and skip cancellation" to {
+        val script = Script(this)
+        val answers = LinkedBlockingQueue<Boolean>()
+        val stop = main { script.app.hearServers { answers.add(it) } }
+        val http = HttpAnswer(script.app)
+        fun get() = script.begin(PageKind) { http.get(it, "https://in.example/status", "", 2000, 2000, 0, 1024, emptyMap()) }
+        val release = CountDownLatch(1)
+        try {
+            for (status in listOf(404, 500)) {
+                Web.answer = { Reply(status) }
+                get()
+                script.next()
+                same(true, answers.poll(5, TimeUnit.SECONDS))
+            }
+            Web.online = false
+            get()
+            script.next()
+            same(false, answers.poll(5, TimeUnit.SECONDS))
+            Web.online = true
+            val entered = CountDownLatch(1)
+            Web.answer = { entered.countDown(); release.await(5, TimeUnit.SECONDS); Reply(200) }
+            val call = get()
+            check(entered.await(5, TimeUnit.SECONDS))
+            script.app.cancelled(call)
+            release.countDown()
+            same(null, answers.poll(300, TimeUnit.MILLISECONDS))
+        } finally {
+            release.countDown()
+            Web.online = true
+            main(stop)
+        }
+    },
+
+    "battery_android reads without a screen, skips duplicates and catches up once" to {
+        val script = Script(this)
+        val battery = BatteryAnswer(script.app)
+        fun read(watch: Boolean) = script.ask(ChargeKind) { battery.read(it, watch) }!!
+        try {
+            shell("dumpsys battery set level 70")
+            awaitReading("70 percent without a screen") { read(false).startsWith("[70,") }
+            main { script.app.visibility(true) }
+            read(true)
+            shell("dumpsys battery set level 10")
+            same(10L, script.changes.poll(10, TimeUnit.SECONDS)?.first())
+            shell("dumpsys battery set level 10")
+            read(true)
+            main { script.app.visibility(false) }
+            shell("dumpsys battery set level 60")
+            awaitReading("60 percent in the background") { read(false).startsWith("[60,") }
+            same(null, script.changes.poll(300, TimeUnit.MILLISECONDS))
+            main { script.app.visibility(true) }
+            read(true)
+            same(60L, script.changes.poll(5, TimeUnit.SECONDS)?.first())
+            script.app.ended()
+            main { Unit }
+            shell("dumpsys battery set level 40")
+            same(null, script.changes.poll(500, TimeUnit.MILLISECONDS))
+        } finally {
+            script.app.ended()
+            shell("dumpsys battery reset")
+        }
+    },
+
+    "network_android follows Wi-Fi and data off and on without a false handover" to {
+        val data = shell("settings get global mobile_data").trim()
+        val wifi = shell("settings get global wifi_on").trim()
+        val phones = listOf(Mode.Fast, Mode.Balanced, Mode.Accurate).associateWith {
+            Script(this, "network.Probe.to in.example")
+        }
+        val readers = phones.mapValues { NetworkAnswer(it.value.app) }
+        fun read(mode: Mode, watch: Boolean = false) = phones.getValue(mode).ask(ConnectionKind) {
+            readers.getValue(mode).read(it, watch, mode, 5000)
+        }
+        fun waitFor(status: Long, began: Long) {
+            for ((mode, script) in phones) {
+                var event = script.changes.poll(30, TimeUnit.SECONDS)
+                // Wi-Fi is often present before Android has validated it. Only one such change may precede Online.
+                if (status == 3L && event == listOf(2L, false)) event = script.changes.poll(30, TimeUnit.SECONDS)
+                android.util.Log.i("DripNetwork", "$mode $event after ${SystemClock.elapsedRealtime() - began} ms")
+                same(status, event?.first(), "$mode, Android now says ${read(mode)}")
+            }
+        }
+        try {
+            shell("svc wifi enable")
+            shell("svc data enable")
+            awaitReading("validated Wi-Fi") { read(Mode.Fast) == "[3, false]" }
+            for ((mode, script) in phones) {
+                if (mode == Mode.Accurate) script.ask(Kinds.nil) { ProbeAnswer(script.app).to(it, "https://in.example/status") }
+                main { script.app.visibility(true) }
+                same("[3, false]", read(mode, true))
+            }
+            shell("svc wifi disable")
+            awaitReading("mobile data") { read(Mode.Fast) == "[3, true]" }
+            for (script in phones.values) same(listOf(3L, true), script.changes.poll(5, TimeUnit.SECONDS))
+            val down = SystemClock.elapsedRealtime()
+            shell("svc data disable")
+            waitFor(1L, down)
+            same("[1, false]", read(Mode.Fast))
+            val up = SystemClock.elapsedRealtime()
+            shell("svc wifi enable")
+            waitFor(3L, up)
+            for (script in phones.values) same(null, script.changes.poll(300, TimeUnit.MILLISECONDS))
+        } finally {
+            phones.values.forEach { it.app.ended() }
+            shell("svc wifi " + if (wifi == "0") "disable" else "enable")
+            shell("svc data " + if (data == "0") "disable" else "enable")
+        }
+    },
+
+    "network_android checks one TLS server and recovers on another reply" to {
+        val script = Script(this, "network.Probe.to in.example")
+        val network = NetworkAnswer(script.app)
+        val path = "/tiny-check"
+        fun checkNow() = script.ask(ConnectionKind) { network.check(it, Mode.Accurate, 5000) }
+        try {
+            script.ask(Kinds.nil) { ProbeAnswer(script.app).to(it, "https://in.example$path") }
+            Web.answer = { Reply(500) }
+            awaitReading("Wi-Fi after handover") {
+                script.ask(ConnectionKind) { network.read(it, false, Mode.Accurate, 5000) } == "[3, false]"
+            }
+            main { script.app.visibility(true) }
+            script.ask(ConnectionKind) { network.read(it, true, Mode.Accurate, 5000) }
+            same("[3, false]", checkNow())
+            same("[3, false]", checkNow())
+            same(1, Web.asked.count { it == "HEAD $path" })
+            Web.online = false
+            val began = SystemClock.elapsedRealtime()
+            script.app.serverAnswered(false)
+            same(2L, script.changes.poll(12, TimeUnit.SECONDS)?.first())
+            android.util.Log.i("DripNetwork", "server down after ${SystemClock.elapsedRealtime() - began} ms")
+            same("[2, false]", checkNow())
+            Web.online = true
+            script.app.serverAnswered(true)
+            same(3L, script.changes.poll(5, TimeUnit.SECONDS)?.first())
+            same(null, script.changes.poll(300, TimeUnit.MILLISECONDS))
+        } finally {
+            Web.online = true
+            script.app.ended()
+        }
+    },
+
+    "a plugin listens only in front and stops once even on engine exit" to {
+        val app = Script(this).app
+        var starts = 0
+        var stops = 0
+        fun listen() = app.whileVisible {
+            starts++
+            val stop = { stops++; Unit }
+            stop
+        }
+        main {
+            listen()
+            app.visibility(true)
+            listen()
+            app.visibility(false)
+            listen()
+            same(1, starts)
+            same(1, stops)
+            app.visibility(true)
+            listen()
+        }
+        app.ended()
+        main {
+            listen()
+            same(2, starts)
+            same(2, stops)
+        }
+    },
+
     "apps_android builds only the requested actions and reports a missing app" to {
         val script = Script(this)
         val apps = AppsAnswer(script.app)

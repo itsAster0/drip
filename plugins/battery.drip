@@ -1,0 +1,18 @@
+pub type Charge { percent: int, charging: bool, saving: bool }
+
+pub effect Battery {
+  /// A fresh reading, also in a job. Only the view helper needs to listen.
+  read(watch: bool = false) -> Charge
+  on changed: Charge
+}
+
+state latest = Charge { percent: 100, charging: false, saving: false }
+on App.active { latest = Battery.read(watch: true) }
+on Battery.changed { value => latest = value }
+
+/// For a view. The phone decides when it saves power.
+pub fn now() -> Charge { latest }
+
+test answer Battery {
+  read(watch: bool) -> Charge { latest }
+}

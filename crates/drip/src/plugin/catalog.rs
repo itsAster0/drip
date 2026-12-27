@@ -35,6 +35,13 @@ const SPECS: &[Spec] = &[
         notes: &["Needs an Application class implementing Home (see docs/native.md)"],
     },
     Spec {
+        name: "battery",
+        about: "Battery level, charging and power saving",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "clipboard",
         about: "Copy text and paste it on a tap",
         deps: &[],
@@ -127,6 +134,13 @@ const SPECS: &[Spec] = &[
             "Needs an Application class implementing Home (see docs/native.md)",
             "For web links, add WebLinks to AndroidManifest.xml and /.well-known/assetlinks.json",
         ],
+    },
+    Spec {
+        name: "network",
+        about: "Internet access and whether it may cost money",
+        deps: &[],
+        extras: &[],
+        notes: &[],
     },
     Spec {
         name: "notices",

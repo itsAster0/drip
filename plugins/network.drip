@@ -1,0 +1,49 @@
+pub enum Status { Unknown, None, Limited, Online }
+pub enum Mode { Fast, Balanced, Accurate }
+
+pub settings {
+  /// Trust Android, also use app requests, or also check the app's server.
+  mode: Mode = .Balanced
+  /// Shortest time between checks of the app's server.
+  interval: duration = 30s from 5s to 1h
+}
+
+pub type Connection { status: Status, metered: bool }
+
+pub effect Network {
+  /// A fresh Android reading, also in a job.
+  read(watch: bool = false, mode: Mode = settings.mode, interval: duration = settings.interval) -> Connection
+  /// Try again in the chosen mode, sharing a check already in progress.
+  check(mode: Mode = settings.mode, interval: duration = settings.interval) -> Connection
+  on changed: Connection
+}
+
+/// Accurate mode only. The app names its own HTTPS server with needs Probe("...").
+pub effect Probe(host: text) {
+  to(url: text) -> nil
+}
+
+state latest = Connection { status: .Unknown, metered: false }
+on App.active { latest = Network.read(watch: true) }
+on Network.changed { value => latest = value }
+
+pub fn now() -> Connection { latest }
+
+/// Never flash an offline banner before the first reading.
+pub fn offline() -> bool { latest.status == .None || latest.status == .Limited }
+
+/// Put beside the status in a view. The clock pauses when covered.
+pub view watch() {
+  on every(settings.interval) {
+    if settings.mode == .Accurate { Network.check() }
+  }
+}
+
+test answer Network {
+  read(watch: bool, mode: Mode, interval: duration) -> Connection { latest }
+  check(mode: Mode, interval: duration) -> Connection { latest }
+}
+
+test answer Probe {
+  to(url: text) -> nil { }
+}

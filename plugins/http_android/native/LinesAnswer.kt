@@ -33,7 +33,9 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
         }
         call.work {
             try {
-                connection.begin(URL(url), cookies, quiet.toInt())
+                connection.begin(URL(url), cookies, quiet.toInt()) {
+                    if (!messages.isOver) call.serverAnswered(it)
+                }
                 // It was closed before there was anything to close.
                 if (messages.isOver) return@work
                 call.done(Unit)
@@ -58,7 +60,7 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
     }
 
     /** Waits for the server to say that it will send, or throws [Broken]. */
-    private fun HttpURLConnection.begin(url: URL, cookies: String, quiet: Int) {
+    private fun HttpURLConnection.begin(url: URL, cookies: String, quiet: Int, report: (Boolean) -> Unit) {
         connectTimeout = CONNECT
         readTimeout = quiet
         useCaches = false
@@ -72,6 +74,7 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
         } catch (error: SSLException) {
             throw Broken(Error.Failed("The connection to the server isn't safe"))
         } catch (error: IOException) {
+            report(false)
             throw Broken(Error.Offline)
         }
         val status = try {
@@ -81,6 +84,7 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
         } catch (error: IOException) {
             throw Broken(Error.Failed("The connection broke off"))
         }
+        if (status in 100..599) report(true)
         if (status != 200) throw Broken(Error.Failed("The server doesn't connect ($status)"))
         if (contentType?.startsWith("text/event-stream", true) != true) throw Broken(Error.Failed("The server sends no messages here"))
     }

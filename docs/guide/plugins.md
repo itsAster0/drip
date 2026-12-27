@@ -33,8 +33,7 @@ view ScanButton() {
 - `drip plugin` lists the plugins shipped with Drip and what this app has. `drip plugin add http` copies a plugin, its native part and what it uses, and says which hosts, permissions and APK rebuild the app needs.
 - `drip plugin status` shows whether each plugin matches this Drip, is older, or was changed by the app, using `drip.plugins` at the app root. `drip plugin sync` previews updates (`--try` only previews, `--yes` applies clean updates) and never overwrites app edits unasked. See [plugins.md](../plugins.md).
 - With the sample `html` plugin, use `page.rows("#marks")` for a selector or `page.rows_of(table)` for a part from `page.all("table")`.
-  `page.fields("id")` gives named input values in order, including empty ones. It skips disabled inputs, unchecked boxes and radios, buttons and files.
-  `page.field("id")` gives the first nonempty value, `""` if all are empty, or `nil` if none qualify.
+  `page.fields("id")` lists values in order, including empty ones, skipping disabled inputs, unchecked boxes and radios, buttons and files. `page.field("id")` gives the first nonempty value, `""` if all are empty, or `nil` if none qualify.
 - `needs Http("bus.example.com")` says what the file may use. Anything else is refused. It takes only the host, also as `"*.example.com"`.
   `Http.get("/stops")` goes to the only one, and with several each call has the whole address, with `https://`.
 - A feature that an engine may lack needs `needs` on its screen or `if has`. Without one, the build fails. `if has maps.map` asks for a native view.
@@ -46,22 +45,23 @@ view ScanButton() {
   `permission: "android.permission.CAMERA" for Camera.scan`.
 - `targets android-arm64, android-x86` in `app.drip` lists what the app is built for, and `drip build app.drip out/app --target android-x86` builds for one. Without them it's for both. `android-arm32` is for old phones.
 
-- Work without a screen is a `job` of the plugin `background`: `job Sync(every: 6h, network: true) { }`, `job Digest(at: 8h) { }`, or `Jobs.plan(Remind.name, at: time)` for once.
-  Times are about, unless it's `Jobs.plan_exactly`.
-- What has to reach the server, also after days without a signal, waits in a `saved` of the plugin `outbox`: `notes.add(value, SendNotes.name) else undo`, and in that job
-  `notes.send { it => put(it) else fail } else fail`. [arrive.md](../arrive.md) has an app with it, and one for what must not be sent twice.
+- Work without a screen is a `job` of the plugin `background`: `job Sync(every: 6h, network: true) { }`, `job Digest(at: 8h) { }`, or `Jobs.plan(Remind.name, at: time)` for once. Times are approximate except with `Jobs.plan_exactly`.
+- What has to reach the server, also after days without a signal, waits in a `saved` of the plugin `outbox`: `notes.add(value, SendNotes.name) else undo`, and in that job `notes.send { it => put(it) else fail } else fail`. See [arrive.md](../arrive.md).
 - A notification is `Notices.show(news)` with a `Notice` of the plugin `notices`, and one at a moment is a job that shows it. [phone.md](../phone.md) has both.
 - `use links.to(Course) as course_link` writes and reads links to a screen: `course_link.write(id)`, and `course_link.read(link)` in `on Links.opened`.
 - `Downloads.start("/notes.pdf", id, "Notes")` of the plugin `downloads` goes on while the app is closed. Any view can show `downloads.progress()` and `downloads.get(id)`.
-
-Read only on a tap. Android 12 and later can tell the user. On Android 13 and later the phone shows “Copied” and hides a secret preview.
+- `network.now().metered` warns of possible cost. Even online, try the request and handle `.Offline` without asking first.
+- Read the clipboard only on a tap. Android 12 and later can tell the user. On Android 13 and later the phone shows “Copied” and hides a secret preview.
 ```
 use apps
 use clipboard
+use battery
+use network
 
 screen Code() {
   state note = ""
-
+  if network.offline() { text("No connection") }
+  if battery.now().saving { text("Saving power") }
   button("Copy") {
     let tell = Clipboard.copy("123", secret: true) else { return }
     if tell { note = "Copied" }

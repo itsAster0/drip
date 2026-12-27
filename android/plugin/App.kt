@@ -140,6 +140,42 @@ class App(base: Context) {
         val onCancel = ArrayList<() -> Unit>()
     }
 
+    @Volatile
+    private var servers: List<(Boolean) -> Unit>? = null
+
+    /** On the main thread. No host, URL or other request data crosses between plugins. */
+    fun hearServers(hear: (Boolean) -> Unit): () -> Unit {
+        servers = servers.orEmpty() + hear
+        return { servers = (servers.orEmpty() - hear).ifEmpty { null } }
+    }
+
+    /** Called from any thread. A connection failure is a hint, never a claim about all servers. */
+    fun serverAnswered(yes: Boolean) {
+        val listeners = servers ?: return
+        main {
+            for (hear in listeners) if (servers?.contains(hear) == true) guard("a server listener") { hear(yes) }
+        }
+    }
+
+    private var visible = false
+    private var cleanups: MutableList<() -> Unit>? = null
+
+    /** On the main thread, start only in front. Return what to run once when hidden or when the engine ends. */
+    fun whileVisible(start: () -> (() -> Unit)) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (!visible) return
+        val stop = start()
+        (cleanups ?: ArrayList<() -> Unit>().also { cleanups = it }).add(stop)
+    }
+
+    internal fun visibility(shown: Boolean) {
+        visible = shown
+        if (shown) return
+        val stops = cleanups ?: return
+        cleanups = null
+        for (stop in stops) guard("a plugin that stops listening", stop)
+    }
+
     /** Registers an observer for the life of this engine. */
     fun observe(observer: AppObserver) {
         synchronized(this) {
@@ -227,7 +263,10 @@ class App(base: Context) {
     }
 
     /** The engine is over, so everything that is still open is closed. */
-    internal fun ended() = synchronized(calls) { calls.keys.toList() }.forEach(::cancelled)
+    internal fun ended() {
+        main { visibility(false) }
+        synchronized(calls) { calls.keys.toList() }.forEach(::cancelled)
+    }
 
     /** Says whether it went well. The message of an exception may hold something private, so only its kind is told. */
     internal fun guard(what: String, run: () -> Unit): Boolean = try {
@@ -276,6 +315,9 @@ open class Call<T> internal constructor(
      * already, it runs here and now.
      */
     fun onCancel(run: () -> Unit) = app.onCancel(number, run)
+
+    /** For an active request. Cancellation gives no evidence about connectivity. */
+    fun serverAnswered(yes: Boolean) = app.serverAnswered(yes)
 
     /** Runs the block on a thread for slow work. An exception in it is a failure of the effect and not of the app. */
     fun work(run: () -> Unit) = App.threads.execute { guard(run) }

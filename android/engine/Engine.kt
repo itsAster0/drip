@@ -313,6 +313,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun active() {
         if (seen) return
         seen = true
+        plugins?.app?.visibility(true)
         server?.active()
         tell(Bytes().byte(if (wasAway && server?.onLeave == true) 13 else 2))
         wasAway = false
@@ -324,6 +325,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      */
     fun background() {
         seen = false
+        plugins?.app?.visibility(false)
         wasAway = true
         if (plugins?.app?.hasObservers == true) markWell()
         tell(Bytes().byte(3))

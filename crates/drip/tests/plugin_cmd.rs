@@ -769,3 +769,83 @@ fn apps_open_only_when_used() {
     let manifest = fs::read_to_string(dir.join("out/AndroidManifest.xml")).unwrap();
     assert!(!manifest.contains("CALL_PHONE") && !manifest.contains("QUERY_ALL_PACKAGES"));
 }
+
+#[test]
+fn network_and_battery_change_in_views_and_answer_jobs() {
+    let dir = temp_dir("power");
+    let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
+    fs::write(dir.join("main.drip"), home).unwrap();
+    let list = good(&dir, &["plugin"]);
+    for name in ["network", "battery"] {
+        assert!(list.contains(name));
+        good(&dir, &["plugin", "add", name]);
+    }
+    let native = |source: &str| {
+        fs::write(dir.join("main.drip"), source).unwrap();
+        good(&dir, &["native", "main.drip", "out"]);
+        fs::read_to_string(dir.join("out/kotlin/files")).unwrap()
+    };
+    let manifest = || fs::read_to_string(dir.join("out/AndroidManifest.xml")).unwrap();
+    let none = native(home);
+    assert!(!manifest().contains("uses-permission"));
+    assert!(!none.contains("BatteryAnswer") && !none.contains("NetworkAnswer"));
+    let battery = native(&format!("use battery\n{home}"));
+    assert!(battery.contains("BatteryAnswer") && !battery.contains("NetworkAnswer"));
+    assert!(!manifest().contains("uses-permission"));
+    let both = native(
+        r#"use network
+use battery
+screen Other() { text("Other") }
+screen Home() {
+  button("Next") { go(Other()) }
+  network.watch()
+  if network.offline() { text("No connection") }
+  if battery.now().saving { text("Saving") }
+}
+fn main() { open(Home()) }
+test "go offline and come back" {
+  open(Home())
+  check(network.now().status == .Unknown && !shows("No connection"))
+  happen(Network.changed, network.Connection { status: .Online, metered: true })
+  check(network.now().metered)
+  happen(Network.changed, network.Connection { status: .Limited, metered: true })
+  let retry = Network.check()
+  check(retry.status == .Limited && shows("No connection"))
+  happen(Network.changed, network.Connection { status: .None, metered: false })
+  let down = Network.read()
+  check(down.status == .None && shows("No connection"))
+  happen(Network.changed, network.Connection { status: .Online, metered: false })
+  check(network.now().status == .Online && !network.now().metered && !shows("No connection"))
+  happen(Battery.changed, battery.Charge { percent: 10, charging: false, saving: true })
+  let low = Battery.read()
+  check(low.percent == 10 && !low.charging && battery.now().saving && shows("Saving"))
+}"#,
+    );
+    assert_eq!(manifest().matches("uses-permission").count(), 1);
+    assert!(manifest().contains("android.permission.ACCESS_NETWORK_STATE"));
+    assert!(both.contains("NetworkAnswer") && both.contains("BatteryAnswer"));
+    good(&dir, &["test", "main.drip"]);
+    fs::write(
+        dir.join("app.drip"),
+        "use network\nsettings network { mode: .Accurate\n interval: 5s }",
+    )
+    .unwrap();
+    let source = fs::read_to_string(dir.join("main.drip")).unwrap();
+    let configured = source.replace(
+        "use network",
+        "use network\nneeds Probe(\"in.example\")\non App.active { Probe.to(\"/status\") }",
+    );
+    let configured = configured
+        + r#"
+test "only check while showing the view" {
+  open(Home())
+  Clock.move(5s)
+  check(calls(Network.check) == 1)
+  press("Next")
+  Clock.move(10s)
+  check(calls(Network.check) == 1)
+}"#;
+    native(&configured);
+    good(&dir, &["test", "main.drip"]);
+    good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
+}

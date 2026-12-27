@@ -411,6 +411,13 @@ The language has two effects that no script calls. An app says who answers them,
 
 ### Observing an app
 
+For a listener needed only in front, call `app.whileVisible { startListening(); ::stopListening }` on the main thread
+from an effect in `on App.active`. It skips a late start and stops once on background or engine exit.
+
+A client calls `call.serverAnswered(true)` on any HTTP status or `false` when no connection was possible.
+Skip cancellations. `app.hearServers { answered -> ... }` on the main thread returns a function to unsubscribe.
+Only the boolean crosses between plugins. Without listeners nothing is posted.
+
 Any plugin in Kotlin can watch how an app starts, runs and ends through `App.observe(AppObserver)` and read `app.info` (`AppInfo`: `id`, `release`,
 `build`, `channel`, `server`, `undone` and `hasScreen`):
 
