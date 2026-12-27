@@ -39,6 +39,7 @@ screen Detail(stop: Stop) {
 - `list(items) { item => }` builds only the rows that can be seen. A row's state follows its item. With `list(rows, stays: row => row.day) { row => }`, such a row stays at the top until the next one comes. A `for` over keyed records, numbers or text keeps each item's view and state by key too; without a key it goes by place.
 - `input` shows `value` and hands each new text to its block, which sets the state. What the block doesn't take goes from the field too.
   It can also have `hint`, `keyboard`, `secret` for a password, `disabled`, `autofocus`, `submit`, a function for the enter key, `leave`, one for when the user goes on, and `about` for a screen reader.
+  Next goes to the next enabled field in reading order. The last field offers Done. Tab also reaches buttons and tappable labels.
 - A `button` or `tap` takes no second tap while its event is still running. Two buttons that must not run together both get an `exclusive("code") { }` around their block, and show it with `button("Sign in", disabled: busy("code")) { }`.
 - `page(source) { value => }` shows a source with its loading, empty, offline and error states.
 
