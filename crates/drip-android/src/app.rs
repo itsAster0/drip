@@ -844,10 +844,12 @@ impl App {
         self.ever_shown |= self.shows_something();
         // A screen may be empty while it loads, also when another task had a bug. After one in its view or in `main` it stays so,
         // unless `main` still goes on and fills it.
-        if self.has_window && !self.ever_shown && self.jobs.main.is_none() {
-            if let Some(bug) = self.view_bug.as_ref().or(self.main_bug.as_ref()) {
-                return Err(format!("the app has no screen after a bug {bug}"));
-            }
+        if self.has_window
+            && !self.ever_shown
+            && self.jobs.main.is_none()
+            && let Some(bug) = self.view_bug.as_ref().or(self.main_bug.as_ref())
+        {
+            return Err(format!("the app has no screen after a bug {bug}"));
         }
         self.note(None);
         Ok(())

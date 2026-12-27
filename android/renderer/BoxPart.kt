@@ -38,6 +38,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     private val toColours = LongArray(4)
     private var colourPart = 1f
     private var animDone = true
+    private var cutBefore = false
     private var moving: MotionRun? = null
 
     // Made from the look and the size when they change, so that drawing makes nothing.
@@ -117,11 +118,13 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         val wasBlank = willNotDraw()
         val blank = done && glass == null && toColours.all { it == 0L }
         setWillNotDraw(blank)
-        if (!blank || !wasBlank) {
+        // One without paint of its own still cuts its content.
+        if (!blank || !wasBlank || look.cutOff || cutBefore) {
             stale = true
             gradient = null
             invalidate()
         }
+        cutBefore = look.cutOff
     }
 
     // Where it is besides its place: from a motion of the place, and from the look or what it follows.
