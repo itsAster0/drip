@@ -429,6 +429,8 @@ brackets: `if (ready { load() }) { }`.
 let advice = if must > 0 { "Attend {must}" } else { "Can skip {spare}" }
 ```
 
+Each branch takes the same short forms as the whole choice, so `pad: if big { 12 } else { 6 }` gives two sizes.
+
 ## Nothing and errors
 
 Both use `else`:
@@ -449,6 +451,7 @@ if let note = item.note { text(note) }        // in a view
   doesn't become a `T??`.
 - `?.` is for reading and calling. It can't be set, a value that is always there doesn't take it, and what can fail is handled before it.
 - `fail("why")` ends a function that gives a `T!`. When its errors have a kind, that is `Other(.Failed("why"))`.
+  A name or a call giving text works too. `fail(if offline { .Offline } else { reason() })` converts only the text branch, so the other keeps its kind. The same goes for `match`.
 - `let page = Http.get(url) else fail` hands the error to the caller as it is. After `else err { }`, `fail(err)` does the
   same, so being offline stays `.Offline`. `fail(err, "Couldn't load your marks")` keeps the kind and changes the message. A new text alone, as in
   `fail("Couldn't load your marks")`, builds with a warning there, because it loses the kind.

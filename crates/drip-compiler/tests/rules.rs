@@ -288,3 +288,17 @@ fn same_type_inputs_are_not_blamed_on_order() {
     );
     assert!(!shown.contains("in the order of the inputs"), "{shown}");
 }
+
+#[test]
+fn a_branch_of_fail_is_one_expression_even_after_a_fix() {
+    let text = r#"fn get() -> int! { fail(.Offline) }
+fn read(a: bool) -> int! {
+  let n = get() else err { fail(if a { "one" } else { err.message }) }
+  return n
+}"#;
+    let repaired = fix(&sources(text));
+    assert_eq!(repaired[0], text.replace("err.message", "err"));
+    let wrong =
+        mistakes("fn f(a: bool) -> int! { fail(if a { \"one\" } else { .Offline }, \"extra\") }");
+    assert!(wrong.contains("E010") && wrong.contains("Error"), "{wrong}");
+}

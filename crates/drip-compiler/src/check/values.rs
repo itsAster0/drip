@@ -2,6 +2,7 @@
 
 use super::marks::{CURRENT, MESSAGE, Means, RAW};
 use super::names::{Found, HABITS};
+use super::signs::Choice;
 use super::{Checker, Node, all_of, closest};
 use crate::error::Span;
 use crate::tree::{self, ExprKind as Tree};
@@ -561,8 +562,12 @@ impl<'a> Checker<'a> {
     // Each kind of value.
 
     pub fn infer(&mut self, tree: &'a tree::Expr, hint: Option<&Type>) -> Expr {
+        self.infer_in(tree, Choice::Value(hint))
+    }
+
+    pub(super) fn infer_in(&mut self, tree: &'a tree::Expr, choice: Choice<'_>) -> Expr {
         self.deep += 1;
-        let value = self.any_value(tree, hint);
+        let value = self.any_value(tree, choice);
         self.deep -= 1;
         // A value made of the one before, and so on, has a type that can double in size with every line.
         let mut parts = 0;
@@ -582,7 +587,8 @@ impl<'a> Checker<'a> {
         value
     }
 
-    fn any_value(&mut self, tree: &'a tree::Expr, hint: Option<&Type>) -> Expr {
+    fn any_value(&mut self, tree: &'a tree::Expr, choice: Choice<'_>) -> Expr {
+        let hint = choice.hint();
         self.probe(tree.span, hint);
         let span = tree.span;
         let hint = hint.map(|ty| self.known(ty));
@@ -652,12 +658,12 @@ impl<'a> Checker<'a> {
             Tree::If {
                 branches,
                 otherwise,
-            } => self.if_(branches, otherwise.as_ref(), hint.as_ref(), true, span),
-            Tree::Match { value, arms } => self.match_(value, arms, hint.as_ref(), true, span),
+            } => self.if_(branches, otherwise.as_ref(), choice, span),
+            Tree::Match { value, arms } => self.match_(value, arms, choice, span),
             Tree::Has(path) => self.has(path, span),
             Tree::Fail(why, message) => self.fail(why, message.as_deref(), span),
             Tree::Paren(of) => {
-                let value = self.infer(of, hint.as_ref());
+                let value = self.infer_in(of, choice);
                 if self.plain.contains(&(self.ctx.file, value.span)) {
                     self.plain.insert((self.ctx.file, span));
                 }

@@ -1687,11 +1687,16 @@ impl<'a> Checker<'a> {
                 otherwise,
             } => {
                 self.probe(span, None);
-                self.if_(branches, otherwise.as_ref(), None, false, span)
+                self.if_(
+                    branches,
+                    otherwise.as_ref(),
+                    super::signs::Choice::Statement,
+                    span,
+                )
             }
             Tree::Match { value, arms } => {
                 self.probe(span, None);
-                self.match_(value, arms, None, false, span)
+                self.match_(value, arms, super::signs::Choice::Statement, span)
             }
             _ => self.infer(tree, None),
         };

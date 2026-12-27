@@ -578,8 +578,9 @@ impl<'a> Checker<'a> {
     }
 
     /// A value of a look or a theme. A number stands for the type or the case that is made from one.
-    fn look_value(&mut self, tree: &'a tree::Expr, ty: &Type, name: &str) -> Expr {
-        let value = self.plain(tree, Some(ty));
+    pub(super) fn look_value(&mut self, tree: &'a tree::Expr, ty: &Type, name: &str) -> Expr {
+        let value = self.infer_in(tree, super::signs::Choice::Look(ty, name));
+        let value = self.handled(value);
         let ty_here = self.known(&value.ty);
         if let (Type::Int | Type::Num, Type::Named(id, _)) = (&ty_here, ty) {
             let span = value.span;

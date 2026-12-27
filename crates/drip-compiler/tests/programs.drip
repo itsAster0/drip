@@ -1168,3 +1168,25 @@ fn said(from: int, to: int) -> text {
   return all
 }
 fn main() -> [text] { [said(1, 1), said(1, 2)] }
+
+// = ["first", "second", "third", "offline"]
+enum Which { One, Two, Three, Four }
+fn reason() -> text { "third" }
+fn one(a: bool) -> int! { fail(if a { "first" } else { "second" }) }
+fn two(which: Which) -> int! {
+  let other = "second"
+  fail(match which {
+    .One => "first"
+    .Two => other
+    .Three => if true { reason() } else { other }
+    .Four => .Offline
+  })
+}
+fn said(which: Which) -> text {
+  let value = two(which) else err { return if err == .Offline { "offline" } else { err.message } }
+  return "{value}"
+}
+fn main() -> [text] {
+  let n = one(true) else err { return [err.message, said(.Two), said(.Three), said(.Four)] }
+  return ["{n}"]
+}

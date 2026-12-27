@@ -30,6 +30,25 @@ pub(crate) fn sign(with: Binary) -> &'static str {
 /// An `enum`, the types of its `T`s, and whether the value is private.
 type Cases = (Id, std::rc::Rc<[Type]>, bool);
 
+/// Each branch accepts the same shorthand as the whole expression.
+#[derive(Clone, Copy)]
+pub(super) enum Choice<'t> {
+    Statement,
+    Value(Option<&'t Type>),
+    Look(&'t Type, &'t str),
+    Fail(&'t Type),
+}
+
+impl<'t> Choice<'t> {
+    pub(super) fn hint(self) -> Option<&'t Type> {
+        match self {
+            Self::Statement => None,
+            Self::Value(hint) => hint,
+            Self::Look(ty, _) | Self::Fail(ty) => Some(ty),
+        }
+    }
+}
+
 impl<'a> Checker<'a> {
     pub fn unary(
         &mut self,
@@ -530,13 +549,11 @@ impl<'a> Checker<'a> {
 
     // Choices.
 
-    /// `gives` says that a value is wanted from it.
-    pub fn if_(
+    pub(super) fn if_(
         &mut self,
         branches: &'a [tree::Branch],
         otherwise: Option<&'a tree::Block>,
-        hint: Option<&Type>,
-        gives: bool,
+        choice: Choice<'_>,
         span: Span,
     ) -> Expr {
         let (visible, there) = (self.ctx.visible.len(), self.ctx.there.len());
@@ -583,17 +600,17 @@ impl<'a> Checker<'a> {
                 Condition::Let(..) | Condition::Case(..) => (vec![], vec![]),
             };
             self.ctx.there.extend(yes);
-            let body = self.branch(&branch.body, hint, gives, "if");
+            let body = self.branch(&branch.body, choice, "if");
             self.ctx.visible.truncate(scope.0);
             self.ctx.there.truncate(scope.1);
             // What comes after knows that this one was false.
             self.ctx.there.extend(no);
             done.push(Branch { condition, body });
         }
-        let otherwise = otherwise.map(|block| self.branch(block, hint, gives, "if"));
+        let otherwise = otherwise.map(|block| self.branch(block, choice, "if"));
         self.ctx.visible.truncate(visible);
         self.ctx.there.truncate(there);
-        if !gives {
+        if matches!(choice, Choice::Statement) {
             let leaves = done
                 .iter()
                 .all(|branch| super::statements::leaves(&branch.body))
@@ -623,7 +640,7 @@ impl<'a> Checker<'a> {
             .map(|branch| &mut branch.body)
             .chain([&mut last])
             .collect();
-        let ty = self.join_blocks(&mut blocks, hint, span);
+        let ty = self.join_blocks(&mut blocks, choice.hint(), span);
         let kind = ExprKind::If {
             branches: done,
             otherwise: Some(last),
@@ -632,14 +649,8 @@ impl<'a> Checker<'a> {
     }
 
     /// A branch of an `if` or a `match`. When a value is wanted, it's one expression or it leaves.
-    fn branch(
-        &mut self,
-        block: &'a tree::Block,
-        hint: Option<&Type>,
-        gives: bool,
-        in_what: &str,
-    ) -> Block {
-        if !gives {
+    fn branch(&mut self, block: &'a tree::Block, choice: Choice<'_>, in_what: &str) -> Block {
+        if matches!(choice, Choice::Statement) {
             return self.block(block);
         }
         if let [
@@ -653,7 +664,7 @@ impl<'a> Checker<'a> {
             },
         ] = block.statements.as_slice()
         {
-            let value = self.branch_value(value, hint);
+            let value = self.branch_value(value, choice);
             return Block {
                 statements: vec![],
                 value: Some(Box::new(value)),
@@ -685,7 +696,53 @@ impl<'a> Checker<'a> {
         done
     }
 
-    fn branch_value(&mut self, value: &'a tree::Expr, hint: Option<&Type>) -> Expr {
+    fn branch_value(&mut self, value: &'a tree::Expr, choice: Choice<'_>) -> Expr {
+        match choice {
+            Choice::Look(ty, name) => return self.look_value(value, ty, name),
+            Choice::Fail(want) => {
+                let got = self.infer_in(value, choice);
+                let got = self.handled(got);
+                if self.known(&got.ty).open().0 == &Type::Text {
+                    self.kind_is_lost(&got, value, true);
+                    let text = self.fit(got, &Type::Text, Role::Message);
+                    let span = text.span;
+                    let error = self.known.error;
+                    let case = self
+                        .cases(error)
+                        .iter()
+                        .position(|it| it.name == "Failed")
+                        .expect("`Error` has `Failed`");
+                    let failed = expr(
+                        ExprKind::Case {
+                            case,
+                            values: vec![text],
+                        },
+                        Type::named(error, &[]),
+                        span,
+                    );
+                    if let Type::Named(kind, _) = want
+                        && *kind != error
+                    {
+                        if let Some(case) = self.case_with_error(*kind) {
+                            return expr(
+                                ExprKind::Case {
+                                    case,
+                                    values: vec![failed],
+                                },
+                                want.clone(),
+                                span,
+                            );
+                        }
+                        self.no_text_case(*kind, span);
+                        return wrong(span);
+                    }
+                    return failed;
+                }
+                return self.fit(got, want, Role::Other("`fail` takes"));
+            }
+            _ => {}
+        }
+        let hint = choice.hint();
         match hint {
             // What a function gives may fail: the call in a branch hands its error on.
             Some(want @ Type::OrError(..)) => self.result_value(value, want),
@@ -755,19 +812,18 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn match_(
+    pub(super) fn match_(
         &mut self,
         value: &'a tree::Expr,
         arms: &'a [tree::Arm],
-        hint: Option<&Type>,
-        gives: bool,
+        choice: Choice<'_>,
         span: Span,
     ) -> Expr {
         let value = self.plain(value, None);
         let Some(of) = self.cases_of(&value, "match") else {
             // The arms may hold mistakes of their own.
             for arm in arms {
-                self.arm(arm, None, &[], hint, gives);
+                self.arm(arm, None, &[], choice);
             }
             return wrong(span);
         };
@@ -792,7 +848,7 @@ impl<'a> Checker<'a> {
                 .note(file, first, "the `_` is here");
                 break;
             }
-            let Some(arm_done) = self.arm(arm, Some(&of), &seen, hint, gives) else {
+            let Some(arm_done) = self.arm(arm, Some(&of), &seen, choice) else {
                 good = false;
                 continue;
             };
@@ -860,12 +916,12 @@ impl<'a> Checker<'a> {
             }
         }
         let mut blocks: Vec<&mut Block> = done.iter_mut().map(|arm| &mut arm.body).collect();
-        let ty = if !gives {
+        let ty = if matches!(choice, Choice::Statement) {
             let leaves =
                 !blocks.is_empty() && blocks.iter().all(|block| super::statements::leaves(block));
             if leaves { Type::Never } else { Type::Nil }
         } else {
-            self.join_blocks(&mut blocks, hint, span)
+            self.join_blocks(&mut blocks, choice.hint(), span)
         };
         let value = Box::new(value);
         expr(ExprKind::Match { value, arms: done }, ty, span)
@@ -913,12 +969,11 @@ impl<'a> Checker<'a> {
         arm: &'a tree::Arm,
         of: Option<&Cases>,
         seen: &[usize],
-        hint: Option<&Type>,
-        gives: bool,
+        choice: Choice<'_>,
     ) -> Option<Arm> {
         let (visible, there) = (self.ctx.visible.len(), self.ctx.there.len());
         let pattern = self.pattern(&arm.pattern, arm.test.as_ref(), of, seen);
-        let body = self.arm_body(arm, hint, gives);
+        let body = self.arm_body(arm, choice);
         self.ctx.visible.truncate(visible);
         self.ctx.there.truncate(there);
         Some(Arm {
@@ -1093,11 +1148,11 @@ impl<'a> Checker<'a> {
         self.sign(Binary::And, first, second, Type::Bool, private, span)
     }
 
-    fn arm_body(&mut self, arm: &'a tree::Arm, hint: Option<&Type>, gives: bool) -> Block {
+    fn arm_body(&mut self, arm: &'a tree::Arm, choice: Choice<'_>) -> Block {
         match &arm.body {
-            tree::SmallBody::Block(block) => self.branch(block, hint, gives, "match"),
-            tree::SmallBody::Expr(value) if gives => {
-                let value = self.branch_value(value, hint);
+            tree::SmallBody::Block(block) => self.branch(block, choice, "match"),
+            tree::SmallBody::Expr(value) if !matches!(choice, Choice::Statement) => {
+                let value = self.branch_value(value, choice);
                 Block {
                     statements: vec![],
                     span: value.span,
@@ -1131,6 +1186,16 @@ impl<'a> Checker<'a> {
         matches!(node, Some(Node::Fn(it)) if it.kind == tree::FnKind::Sure)
     }
 
+    fn no_text_case(&mut self, kind: Id, span: Span) {
+        let shown = self.path_of(kind);
+        self.error(
+            "E040",
+            span,
+            format!("`{shown}` has no case that holds an `Error`, so `fail` with a text can't become one"),
+            format!("name a case, as in `fail(.{})`, or add `Other(Error)` to `{shown}`", self.cases(kind).first().map_or("Name", |case| &case.name)),
+        );
+    }
+
     pub fn fail(
         &mut self,
         why: &'a tree::Expr,
@@ -1161,22 +1226,23 @@ impl<'a> Checker<'a> {
             }
         };
         let want = Type::named(kind, &[]);
-        let value = self.plain(why, Some(&want));
+        // With a replacement message every branch must supply an error with a kind.
+        let choice = if message.is_some() {
+            Choice::Value(Some(&want))
+        } else {
+            Choice::Fail(&want)
+        };
+        let value = self.infer_in(why, choice);
+        let value = self.handled(value);
         let ty = self.known(&value.ty);
-        let shown = self.path_of(kind);
         let pass = match ty.open() {
             (ty, _) if ty.is_wrong() => return never(ExprKind::Wrong),
             (Type::Text, false) => {
-                self.kind_is_lost(&value, why);
+                self.kind_is_lost(&value, why, false);
                 match self.pass(self.known.error, kind) {
                     Some(pass) => pass,
                     None => {
-                        self.error(
-                            "E040",
-                            span,
-                            format!("`{shown}` has no case that holds an `Error`, so `fail` with a text can't become one"),
-                            format!("name a case, as in `fail(.{})`, or add `Other(Error)` to `{shown}`", self.cases(kind).first().map_or("Name", |case| &case.name)),
-                        );
+                        self.no_text_case(kind, span);
                         return never(ExprKind::Wrong);
                     }
                 }
@@ -1239,7 +1305,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Points at the line where an error becomes only a text, because its kind can't be found out after that.
-    fn kind_is_lost(&mut self, value: &Expr, tree: &'a tree::Expr) {
+    fn kind_is_lost(&mut self, value: &Expr, tree: &'a tree::Expr, branch: bool) {
         let found = match &value.kind {
             ExprKind::Message(of) => Some((&**of, true)),
             ExprKind::Text(pieces) => pieces.iter().find_map(|piece| match piece {
@@ -1284,7 +1350,7 @@ impl<'a> Checker<'a> {
             .cases(from)
             .first()
             .map_or(String::new(), |case| case.name.clone());
-        self.error(
+        let warning = self.error(
             "W02",
             tree.span,
             format!("{why} `{err}` goes on from here. Whoever calls this can no longer tell its kind, such as `.{first}`"),
@@ -1293,8 +1359,11 @@ impl<'a> Checker<'a> {
             } else {
                 format!("write `fail({right})`")
             },
-        )
-        .edit(tree.span, right);
+        );
+        // Only the whole input can be replaced with two arguments.
+        if !branch || (right == err && from == kind) {
+            warning.edit(tree.span, right);
+        }
     }
 
     pub fn kinds_differ(&mut self, from: Id, to: Id, span: Span) {

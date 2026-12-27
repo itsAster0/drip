@@ -5000,3 +5000,15 @@ app:7:44: E052: `place` changes state, so it can't be used while drawing
   4 |   asked += 1
     |   ^^^^^
   Fix: do it in an event, such as `button(..) { }` or `on open { }`
+=== Choices: a text can explain a failure, a number can give a size
+--- good
+enum Why { Bad "Bad", Other(Error) }
+fn f(a: bool) -> int!Why { fail(if a { "empty" } else { .Bad }) }
+screen Main(big: bool) { text("Hi", pad: if big { 12 } else { 6 }) }
+--- bad
+fn f(a: bool, key: private text) -> int! { fail(if a { "empty" } else { key }) }
+--- says
+app:1:73: E090: `key` is private, but the message of an error is a plain `text`
+  1 | fn f(a: bool, key: private text) -> int! { fail(if a { "empty" } else { key }) }
+    |                                                                         ^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
