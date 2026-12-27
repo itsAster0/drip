@@ -3789,7 +3789,12 @@ fn canvas_gradients_dashes_and_border_dash_round_trip_and_validate() {
             dash: Dash::default(),
         },
     ];
-    let canvas_id = put_leaf(&mut tree, WINDOW, Content::Canvas(shapes.clone()), Values::default());
+    let canvas_id = put_leaf(
+        &mut tree,
+        WINDOW,
+        Content::Canvas(shapes.clone()),
+        Values::default(),
+    );
     let mut screen = Screen::new();
     let block = tree.present(ruler).unwrap();
     screen.apply(&block).unwrap();

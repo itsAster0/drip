@@ -1198,7 +1198,10 @@ fn main() { go(Home()) }
             let place = phone.window.screen.nodes[&id].place;
             if place[2] > 0 && place[3] > 0 {
                 assert!(
-                    place[0] >= 0 && place[1] >= 0 && place[0] + place[2] <= 240 && place[1] + place[3] <= 140,
+                    place[0] >= 0
+                        && place[1] >= 0
+                        && place[0] + place[2] <= 240
+                        && place[1] + place[3] <= 140,
                     "label {words:?} out of bounds: {place:?}"
                 );
                 shown.push((words, place));
@@ -1208,8 +1211,10 @@ fn main() { go(Home()) }
             for j in i + 1..shown.len() {
                 let a = shown[i].1;
                 let b = shown[j].1;
-                let overlaps =
-                    a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];
+                let overlaps = a[0] < b[0] + b[2]
+                    && a[0] + a[2] > b[0]
+                    && a[1] < b[1] + b[3]
+                    && a[1] + a[3] > b[1];
                 assert!(
                     !overlaps,
                     "labels {:?} ({a:?}) and {:?} ({b:?}) overlap",
@@ -1238,8 +1243,14 @@ fn main() { go(Home()) }
     assert_eq!(phone.bugs(), [""; 0]);
     let at200 = check_bounds_and_no_overlap(&phone);
     let mid200 = at200.iter().find(|it| it.0 == "MID").unwrap().1;
-    assert!(mid200[2] > mid[2] && mid200[3] > mid[3], "grew at 200%: {mid:?} -> {mid200:?}");
-    assert!(at200.len() < 9 && at200.len() >= 5, "expected crowded labels hidden cleanly: {at200:?}");
+    assert!(
+        mid200[2] > mid[2] && mid200[3] > mid[3],
+        "grew at 200%: {mid:?} -> {mid200:?}"
+    );
+    assert!(
+        at200.len() < 9 && at200.len() >= 5,
+        "expected crowded labels hidden cleanly: {at200:?}"
+    );
 }
 
 #[test]
@@ -1262,7 +1273,13 @@ fn main() { go(Home()) }
     let ltr = Phone::with(text, &window(400, 1.0, false, false));
     let rtl = Phone::with(text, &window(400, 1.0, false, true));
     let place_of = |p: &Phone, word: &str| {
-        let id = p.window.texts().into_iter().find(|it| it.1 == word).unwrap().0;
+        let id = p
+            .window
+            .texts()
+            .into_iter()
+            .find(|it| it.1 == word)
+            .unwrap()
+            .0;
         p.window.screen.nodes[&id].place
     };
     let a = place_of(&ltr, "Start");
@@ -1304,18 +1321,36 @@ fn main() { go(Home()) }
     assert_eq!(phone.bugs(), [""; 0]);
     let plot_w_100 = phone.canvases()[0].1[2];
     let top_y_before = {
-        let id = phone.window.texts().into_iter().find(|it| it.1 == "100%").unwrap().0;
+        let id = phone
+            .window
+            .texts()
+            .into_iter()
+            .find(|it| it.1 == "100%")
+            .unwrap()
+            .0;
         phone.window.screen.nodes[&id].place[1]
     };
     phone.press("Move");
     let top_y_after = {
-        let id = phone.window.texts().into_iter().find(|it| it.1 == "100%").unwrap().0;
+        let id = phone
+            .window
+            .texts()
+            .into_iter()
+            .find(|it| it.1 == "100%")
+            .unwrap()
+            .0;
         phone.window.screen.nodes[&id].place[1]
     };
-    assert!(top_y_after > top_y_before + 40, "{top_y_before} -> {top_y_after}");
+    assert!(
+        top_y_after > top_y_before + 40,
+        "{top_y_before} -> {top_y_after}"
+    );
 
     // At 200% letters, the `.content` Y-axis widens automatically, leaving the rest for the canvas.
     phone.send(&window_scaled(400, 1.0, 2.0, false, false));
     let plot_w_200 = phone.canvases()[0].1[2];
-    assert!(plot_w_200 < plot_w_100, "Y-axis should widen at 200%: plot {plot_w_100} -> {plot_w_200}");
+    assert!(
+        plot_w_200 < plot_w_100,
+        "Y-axis should widen at 200%: plot {plot_w_100} -> {plot_w_200}"
+    );
 }

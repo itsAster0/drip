@@ -140,8 +140,7 @@ impl Tree {
         let unit = f64::from(self.unit).max(f64::MIN_POSITIVE);
         let width_u = inner_x / unit;
         let height_u = inner_y / unit;
-        let cached = self
-            .paint[n]
+        let cached = self.paint[n]
             .labels
             .as_ref()
             .is_some_and(|c| c.size == [width_u, height_u]);
