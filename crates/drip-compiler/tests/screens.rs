@@ -1626,6 +1626,7 @@ fn a_field_says_what_it_is_for() {
         fn go_in() { name = "in" }
         screen Home() {
           input(value: name, hint: "Name", purpose: .UserName) { new => name = new }
+          input(value: name, hint: "Off", disabled: true, enter: .Next) { new => name = new }
           input(value: name, hint: "Password", secret: true, purpose: .Password, submit: go_in) { new => name = new }
           input(value: name, hint: "Pin", keyboard: .Number, secret: true, most: 4, enter: .Go, submit: go_in) { new => name = new }
           input(value: name, hint: "Message", capitals: true, corrects: false) { new => name = new }
@@ -1645,11 +1646,14 @@ fn a_field_says_what_it_is_for() {
         .iter()
         .map(|(_, it)| (it.kind, it.purpose, it.bits, it.most, it.enter))
         .collect();
+    // The renderer sees both the requested action and whether the field can take focus.
+    assert!(!fields[1].1.on);
     // The keyboard learns no name and no password. A field with a `submit` doesn't lead to the next one.
     assert_eq!(
         of,
         [
             (InputKind::Text, Purpose::UserName, 2, 0, Enter::Auto),
+            (InputKind::Text, Purpose::Any, 0, 0, Enter::Next),
             (InputKind::Text, Purpose::Password, 3, 0, Enter::Done),
             (InputKind::Number, Purpose::Any, 1, 4, Enter::Go),
             (InputKind::Text, Purpose::Any, 6, 0, Enter::Auto),
