@@ -38,8 +38,7 @@ screen Detail(stop: Stop) {
 - `tap { }` makes the part around it react to a tap, also a single text: `box { text("Terms")  tap { open = !open } }`. Of a `tap` inside another one, only the inner one runs.
 - `list(items) { item => }` builds only the rows that can be seen. A row's state follows its item. With `list(rows, stays: row => row.day) { row => }`, such a row stays at the top until the next one comes. A `for` over keyed records, numbers or text keeps each item's view and state by key too; without a key it goes by place.
 - `input` shows `value` and hands each new text to its block, which sets the state. What the block doesn't take goes from the field too.
-  It can also have `hint`, `keyboard`, `secret` for a password, `disabled`, `autofocus`, `submit`, a function for the enter key, `leave`, one for when the user goes on, and `about` for a screen reader.
-  Next goes to the next enabled field in reading order. The last field offers Done. Tab also reaches buttons and tappable labels.
+  It takes `hint`, `keyboard`, `secret` for passwords, `disabled`, `autofocus`, `submit` for Enter, `leave` when focus moves, and `about` for a screen reader. By default Next follows enabled fields in reading order and ends with Done. Tab also reaches buttons and tappable labels.
 - A `button` or `tap` takes no second tap while its event is still running. Two buttons that must not run together both get an `exclusive("code") { }` around their block, and show it with `button("Sign in", disabled: busy("code")) { }`.
 - `page(source) { value => }` shows a source with its loading, empty, offline and error states.
 
