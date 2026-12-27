@@ -834,7 +834,18 @@ mod tests {
             screen Home() { text("{all[3]}") }
             fn main() { open(Home()) }
         "#;
-        let mut refused = release(5, "fn main() {}");
+        let bug_with_every = r#"
+            saved taps = 0
+            state all: [int] = []
+            on every(10s) { taps += 0 }
+            screen Home() { text("{all.len}") }
+            fn main() {
+              taps += 100
+              wait(1ms)
+              if all[3] > 0 { open(Home()) }
+            }
+        "#;
+        let mut refused = release(6, "fn main() {}");
         refused.1 = b"nothing".into();
         refused.0.files[0] = File {
             name: sha256(&refused.1),
@@ -844,7 +855,8 @@ mod tests {
         for (bad, why) in [
             (release(2, bug), "no screen after a bug"),
             (release(3, ends), ""),
-            (release(4, empty), ""),
+            (release(4, empty), "no screen after a bug"),
+            (release(5, bug_with_every), "no screen after a bug"),
             (refused, "refused"),
         ] {
             let number = bad.0.number;
@@ -852,8 +864,11 @@ mod tests {
             for _ in 0..2 {
                 let (ended, test) = place.runs(&app, true, |_, screens| {
                     // Until the engine has ended by itself. One that only shows nothing goes on, and the user leaves.
-                    let most = if why.is_empty() { 200 } else { 20_000 };
-                    let _ = screens.recv_timeout(Duration::from_millis(most));
+                    if why.is_empty() {
+                        let _ = screens.recv_timeout(Duration::from_millis(200));
+                    } else {
+                        while screens.recv_timeout(Duration::from_secs(20)).is_ok() {}
+                    }
                 });
                 let ended = ended.err().unwrap_or_default();
                 assert!(ended.contains(why), "{number}: {ended}");
@@ -866,6 +881,62 @@ mod tests {
             let again = place.brings(&bad).unwrap_err();
             assert!(again.contains("didn't work"), "{again}");
         }
+    }
+
+    #[test]
+    fn a_bug_after_first_draw_never_undoes_and_keeps_saved_values() {
+        let place = Place::new("after_draw");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        let good = r#"
+            saved taps = 0
+            state all: [int] = []
+            screen Home() {
+              text("two {taps}")
+              button("Crash") { taps += all[3] }
+              button("More") { taps += 1 }
+            }
+            fn main() { open(Home()) }
+        "#;
+        let v2 = release(2, good);
+        assert_eq!(place.brings_ready(&v2).number, 2);
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "two 0");
+            inbox.send(Came::News(vec![8]));
+            // Tap "More" then "Crash": the bug happens after drawing, so the release stays good.
+            let _ = screens.recv_timeout(Duration::from_millis(50));
+        });
+        assert_eq!(ended, Ok(()));
+        assert_eq!(test.releases, [(2, true), (2, false)]);
+        // A broken release 3 with `on every` fails before draw and never touches release 2's saved values.
+        let v3 = release(
+            3,
+            r#"
+            saved taps = 0
+            state all: [int] = []
+            on every(10s) { taps += 0 }
+            screen Home() { text("three {taps}") }
+            fn main() {
+              taps += 50
+              wait(1ms)
+              taps += all[3]
+              open(Home())
+            }
+            "#,
+        );
+        assert_eq!(place.brings_ready(&v3).number, 3);
+        for _ in 0..2 {
+            let (ended, test) = place.runs(&app, true, |_, screens| {
+                while screens.recv_timeout(Duration::from_secs(20)).is_ok() {}
+            });
+            assert!(ended.unwrap_err().contains("no screen after a bug"));
+            assert_eq!(test.releases, [(3, true)]);
+        }
+        // Release 2 comes back with `taps = 0` (not 50) and `is_new = false`, so it never loops.
+        let (ended, test) = place.runs(&app, true, |_, screens| sees(screens, "two 0"));
+        assert_eq!(ended, Ok(()));
+        assert!(!test.releases.is_empty() && test.releases.iter().all(|&r| r == (2, false)));
+        assert_eq!(test.undone.first(), Some(&vec![3]));
     }
 
     #[test]

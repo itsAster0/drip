@@ -3,6 +3,8 @@
 saved taps = 0
 state none: [int] = []
 
+on every(10s) { taps += 0 }
+
 screen Home() {
   text("Three {taps}")
 }

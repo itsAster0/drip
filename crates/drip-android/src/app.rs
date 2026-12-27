@@ -140,6 +140,10 @@ pub struct App {
     has_window: bool,
     /// The last bug.
     bug: Option<String>,
+    /// A bug that ended `main` or the first values before anything was drawn.
+    first_bug: Option<String>,
+    /// Whether this run has drawn anything to a window yet.
+    ever_shown: bool,
     /// Each bug that was told already. So one in every frame isn't told each time, and one in the answer itself can't go round in a circle.
     told: BTreeSet<String>,
     /// What runs, such as `3-1f0c`, as `drip release` calls the file with its lines. Empty for an app without releases.
@@ -309,6 +313,8 @@ impl App {
             random: random.unwrap_or_else(|| RandomState::new().hash_one(now.clock)),
             has_window: false,
             bug: None,
+            first_bug: None,
+            ever_shown: false,
             told: BTreeSet::new(),
             release,
             jobs: Jobs::default(),
@@ -550,6 +556,7 @@ impl App {
         (self.jobs.same, self.jobs.known) = (false, None);
         // They were in code that is gone.
         self.bug = None;
+        self.first_bug = None;
         self.told.clear();
     }
 
@@ -580,6 +587,10 @@ impl App {
                 if self.timers.hear(&self.live.vm, &out, self.now.run) {
                     continue;
                 }
+                let main_bug = matches!(
+                    &out,
+                    Out::Ended { task, end: End::Bug } if Some(*task) == self.jobs.main
+                ) || matches!(&out, Out::BadFirst);
                 if let Out::Ended { task, end } = &out {
                     self.jobs.ended(*task, *end);
                 }
@@ -622,6 +633,9 @@ impl App {
                                 recorder.bug(&bug);
                             }
                             phone.say(&Say::Trouble(&format!("bug {bug}")));
+                            if main_bug {
+                                self.first_bug.get_or_insert_with(|| bug.clone());
+                            }
                             self.bug = Some(bug.clone());
                             if self.told.insert(bug.clone()) {
                                 self.tell_bug(bug, phone);
@@ -797,6 +811,12 @@ impl App {
         {
             return Err(format!("the app has no screen after a bug {bug}"));
         }
+        if !self.ever_shown
+            && !self.live.has_screen()
+            && let Some(bug) = &self.first_bug
+        {
+            return Err(format!("the app has no screen after a bug {bug}"));
+        }
         while self.has_window {
             let block = self.live.present(&mut self.said, phone);
             let block =
@@ -810,6 +830,21 @@ impl App {
                 break;
             }
             self.settle(phone);
+        }
+        if self.shows_something() {
+            self.ever_shown = true;
+        }
+        if self.has_window && !self.ever_shown && !self.live.shows_something() {
+            let bug = self.first_bug.as_ref().or_else(|| {
+                self.jobs
+                    .main
+                    .is_none()
+                    .then_some(self.bug.as_ref())
+                    .flatten()
+            });
+            if let Some(bug) = bug {
+                return Err(format!("the app has no screen after a bug {bug}"));
+            }
         }
         self.note(None);
         Ok(())

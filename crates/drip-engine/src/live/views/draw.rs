@@ -355,6 +355,11 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.screens.is_empty() && self.tasks.is_empty()
     }
 
+    /// Whether any screen is open.
+    pub fn has_screen(&self) -> bool {
+        !self.views.screens.is_empty()
+    }
+
     /// Whether the screen that was drawn last has anything in it. One is empty after a bug in its own view.
     pub fn shows_something(&self) -> bool {
         let screen = self.views.screens.last().filter(|it| it.view != NONE);
