@@ -6743,6 +6743,56 @@ fn display_size_scales_phones_and_handles_rotation_split_fold() {
     assert!((probe_box_width(&dense) - (100.0 * clamped_unit).round() as i32).abs() <= 1);
     assert!((probe_text_px(&dense) - 16.0 * 3.375 * 2.0).abs() < 0.1);
 
+    // Another size can make a phone on its side wide. 1650 pixels are 550 units on this one and 647 with `.Compact`.
+    let side = win(1650, 1080, 3.0, 1.0, 1080);
+    let shows = |phone: &Phone, wanted: &str| {
+        phone.window.screen.nodes.values().any(|n| {
+            matches!(&n.content, Some(Content::Text(p)) if p.pieces.first().is_some_and(|it| it.text == wanted))
+        })
+    };
+    let (mut lies, _) = open_with(
+        None,
+        r#"
+        screen Probe() {
+          column {
+            text(if App.wide { "is wide" } else { "is narrow" })
+            button("Phone") { Display.use(.Phone) }
+            button("Compact") { Display.use(.Compact) }
+          }
+        }
+        fn main() { open(Probe()) }
+        "#,
+        &side,
+    );
+    assert!(shows(&lies, "is narrow"));
+    lies.press("Compact", "");
+    assert!(shows(&lies, "is wide"));
+    lies.press("Phone", "");
+    assert!(shows(&lies, "is narrow"));
+
+    // An app that turns its own size back and forth for ever is stopped, and still hears taps.
+    let (mut turns, _) = open_with(
+        None,
+        r#"
+        screen Probe() {
+          state taps = 0
+          on change(App.wide) {
+            if App.wide { Display.use(.Phone) } else { Display.use(.Compact) }
+          }
+          column {
+            text("taps {taps}")
+            button("More") { taps += 1 }
+            button("Compact") { Display.use(.Compact) }
+          }
+        }
+        fn main() { open(Probe()) }
+        "#,
+        &side,
+    );
+    turns.press("Compact", "");
+    turns.press("More", "");
+    assert!(shows(&turns, "taps 1"));
+
     // 8. Calling Display.use while drawing is refused at compile time.
     let bad_draw = drip_compiler::check(&[Source {
         name: "app",

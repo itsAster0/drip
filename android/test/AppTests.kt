@@ -1537,12 +1537,16 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("Class 79")
 
         // Tap Top, then immediately grab with finger mid-glide -> finger wins and stays where finger leaves it, even across rotation.
-        press("Top")
-        Thread.sleep(40)
-        val (cx, cy) = main {
-            val loc = IntArray(2).also(list::getLocationOnScreen)
-            loc[0] + list.width / 2 to loc[1] + list.height / 2
+        val (tx, ty, cx, cy, beforeTop) = main {
+            val topBtn = showing("Top")!!
+            val tLoc = IntArray(2).also(topBtn::getLocationOnScreen)
+            val lLoc = IntArray(2).also(list::getLocationOnScreen)
+            listOf(tLoc[0] + topBtn.width / 2, tLoc[1] + topBtn.height / 2, lLoc[0] + list.width / 2, lLoc[1] + list.height / 2, list.scrollY)
         }
+        down(tx, ty)
+        SystemClock.sleep(20)
+        up(tx, ty)
+        until("glide started") { list.scrollY < beforeTop }
         down(cx, cy)
         Thread.sleep(100)
         val held = main { list.scrollY }

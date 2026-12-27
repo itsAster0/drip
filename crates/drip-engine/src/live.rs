@@ -805,6 +805,16 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
+    /// The same in the middle of a task, so it waits for its turn. Its steps count together with all else that a change sets off, which
+    /// stops an app that turns its own size back and forth.
+    fn queue_wide(&mut self) {
+        let start = self.vm.name("Window.wide");
+        if self.versions[0].start(start).is_some() {
+            let wide = vec![Value::Bool(self.views.is_wide())];
+            self.queue.push(Event::set_off(APP, start, wide));
+        }
+    }
+
     /// A screen or view appears. It's a scope too, but several of a kind can be there.
     pub fn show(&mut self, out: &mut impl Outside, parent: u64, kind: u32) -> Option<u64> {
         if !self.scopes.is_open(parent) {

@@ -3018,6 +3018,7 @@ fn what_the_renderer_knows_already_is_taken_over() {
         &1f32.to_le_bytes(),
         &[0; 20],
         &[0; 3],
+        &[0; 4],
     ]);
     assert!(matches!(
         tree.deliver(&window),
@@ -3687,9 +3688,9 @@ fn scale_change_validates_and_replays_on_bare() {
     for (unit, font) in [
         (0.0f32, 1.0f32),
         (-1.0, 1.0),
-        (25.0, 1.0),
+        (100.5, 1.0),
         (1.0, 0.0),
-        (1.0, 25.0),
+        (1.0, 100.5),
         (f32::NAN, 1.0),
     ] {
         let mut bad = vec![1, change::SCALE];

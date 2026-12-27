@@ -140,7 +140,9 @@ impl<I: Interpreter> Live<I> {
                         _ => 0,
                     };
                     self.views.display_override = Some(width);
-                    self.apply_display_window(out);
+                    if self.apply_display_window() {
+                        self.queue_wide();
+                    }
                 }
                 Means::Back => self.go_back(out, from, told.held(line, 0)),
                 Means::Unlock => self.unlock(task.number, Some(told.text(line, 0))),
@@ -176,10 +178,11 @@ impl<I: Interpreter> Live<I> {
     }
 
     /// Computes effective display `(unit, font_scale)` from `raw_window` and `display width` / `Display.use`,
-    /// preserving physical letter size and leaving tablets (>= 600 units) untouched.
-    fn apply_display_window(&mut self, out: &mut impl Outside) {
+    /// preserving physical letter size and leaving tablets (>= 600 units) untouched. Says whether the window is now wide and wasn't, or
+    /// the other way round.
+    fn apply_display_window(&mut self) -> bool {
         let Some(window) = self.views.raw_window.clone() else {
-            return;
+            return false;
         };
         let target = self
             .views
@@ -208,10 +211,7 @@ impl<I: Interpreter> Live<I> {
         self.views.set_now(window.dark, wide, window.less_motion);
         self.views.font_scale = font_scale;
         self.views.dress = true;
-        if wide != was {
-            self.tell_wide(out);
-            self.settle(out);
-        }
+        wide != was
     }
 
     fn new_screen(&mut self, shows: Option<Held>, version: u64) -> Option<Screen> {
@@ -551,7 +551,10 @@ impl<I: Interpreter + Draws> Live<I> {
                     }
                 }
                 self.views.raw_window = Some(window);
-                self.apply_display_window(out);
+                if self.apply_display_window() {
+                    self.tell_wide(out);
+                    self.settle(out);
+                }
             }
             _ => {}
         }

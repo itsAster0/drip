@@ -524,7 +524,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
     "library: what Kotlin throws comes out again" to {
         // The window of a phone, 1000 x 2000.
         val window = ByteBuffer.allocateDirect(48).order(ByteOrder.LITTLE_ENDIAN)
-        window.put(9).putInt(1000).putInt(2000).putFloat(2f).putFloat(1f).position(40).flip()
+        window.put(9).putInt(1000).putInt(2000).putFloat(2f).putFloat(1f).putInt(40, 1000).position(44).flip()
         for (bad in listOf("measure", "present", "answer")) {
             val engine = Engine(scratch())
             engine.deliver(window)
