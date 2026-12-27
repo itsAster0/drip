@@ -149,6 +149,7 @@ pub(crate) struct Known {
     pub event: Id,
     pub screen: Id,
     pub color: Id,
+    pub brush: Id,
     pub space: Id,
     pub corner: Id,
     pub font: Id,

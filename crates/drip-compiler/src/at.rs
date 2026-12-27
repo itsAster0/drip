@@ -344,10 +344,13 @@ impl Checker<'_> {
             Some(Type::Nil) | None => None,
             Some(want) => {
                 let ty = self.show(&want);
-                // `.accent` where a colour goes.
+                // `.accent` where a colour or canvas brush goes.
                 if let Some(group) = self.theme_group(&want) {
                     let of_theme = self.theme_names(group).into_iter().map(String::from);
                     names.splice(0..0, named(of_theme.collect(), &ty, "theme"));
+                } else if matches!(want.open().0, Type::Named(id, _) if *id == self.known.brush) {
+                    let of_theme = self.theme_names("colors").into_iter().map(String::from);
+                    names.splice(0..0, named(of_theme.collect(), "Color", "theme"));
                 }
                 Some(ty)
             }

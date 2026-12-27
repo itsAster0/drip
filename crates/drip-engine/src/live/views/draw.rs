@@ -6,7 +6,7 @@ use super::tree::{LEAVES, SUBMITS};
 use super::*;
 use crate::layout::{
     Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, Look, Measure, Mistake,
-    Placed, ScrollWay, Shape, Step,
+    Placed, ScrollWay, Shape, Step, Stop,
 };
 use crate::values;
 use drip_code::border::{Engine, Kept, More, Rest as Left, Row};
@@ -2811,6 +2811,8 @@ fn mix_bytes(hash: u64, bytes: &[u8]) -> u64 {
 /// The limits checked both in Drip and here for a damaged module.
 const MOST_FIGURES: usize = 10_000;
 const MOST_STEPS: usize = 50_000;
+const MOST_STOPS: usize = 32;
+const MOST_DASH: usize = 32;
 /// Largest coordinate, radius or stroke in pixels that may reach the renderer (matches Android's `100_000f` limit).
 const MOST_PX: f64 = 100_000.0;
 
@@ -2864,17 +2866,20 @@ fn canvas_shapes(
             Value::Num(d),
             Value::Num(e),
             steps,
-            Value::Bool(has_fill),
-            Value::Int(fill),
-            Value::Bool(has_line),
-            Value::Int(line),
+            fill_brush,
+            line_brush,
             Value::Num(stroke),
             Value::Bool(round),
+            dash_raw,
         ] = &fields[..]
         else {
             return None;
         };
         let Some(width) = px(*stroke).filter(|&w| w >= 0.0) else {
+            skipped += 1;
+            continue;
+        };
+        let Some(dash) = decode_dash(dash_raw, unit) else {
             skipped += 1;
             continue;
         };
@@ -2982,15 +2987,17 @@ fn canvas_shapes(
             }
             _ => return None,
         };
-        let fill = if *has_fill {
-            looks.color_of(theme, *fill)
-        } else {
-            Color::None
+        let Some((fill, fill_gradient)) =
+            decode_brush(fill_brush, looks, theme, unit, width_px, rtl)
+        else {
+            skipped += 1;
+            continue;
         };
-        let line = if *has_line {
-            looks.color_of(theme, *line)
-        } else {
-            Color::None
+        let Some((line, line_gradient)) =
+            decode_brush(line_brush, looks, theme, unit, width_px, rtl)
+        else {
+            skipped += 1;
+            continue;
         };
         out.push(Shape {
             form,
@@ -2998,12 +3005,161 @@ fn canvas_shapes(
             line,
             width,
             round: *round,
-            fill_gradient: Gradient::None,
-            line_gradient: Gradient::None,
-            dash: Dash::default(),
+            fill_gradient,
+            line_gradient,
+            dash,
         });
     }
     Some((out, skipped))
+}
+
+/// Decodes a `Brush?` into either a solid `Color` or a `Gradient` in pixels (mirrored for RTL). Returns `None` when undrawable.
+fn decode_brush(
+    brush: &Value,
+    looks: &mut Looks,
+    theme: i64,
+    unit: f64,
+    width_px: f64,
+    rtl: bool,
+) -> Option<(Color, Gradient)> {
+    let Value::Record(fields) = brush else {
+        return Some((Color::None, Gradient::None));
+    };
+    let [
+        Value::Int(tag),
+        Value::Int(color),
+        Value::Num(a),
+        Value::Num(b),
+        Value::Num(c),
+        Value::Num(d),
+        colors_val,
+        stops_val,
+    ] = &fields[..]
+    else {
+        return None;
+    };
+    if *tag == 0 {
+        return Some((looks.color_of(theme, *color), Gradient::None));
+    }
+    let Value::List(raw_colors) = colors_val else {
+        return Some((Color::None, Gradient::None));
+    };
+    if raw_colors.is_empty() {
+        return Some((Color::None, Gradient::None));
+    }
+    if raw_colors.len() > MOST_STOPS {
+        return None;
+    }
+    let mut resolved = Vec::with_capacity(raw_colors.len());
+    for item in raw_colors {
+        let Value::Int(col) = item else { return None };
+        resolved.push(looks.color_of(theme, *col));
+    }
+    if resolved.len() == 1 {
+        return Some((resolved[0], Gradient::None));
+    }
+    let positions: Vec<f32> = match stops_val {
+        Value::Nil => {
+            let last = (resolved.len() - 1) as f32;
+            (0..resolved.len()).map(|i| i as f32 / last).collect()
+        }
+        Value::List(raw_stops) if raw_stops.is_empty() => {
+            let last = (resolved.len() - 1) as f32;
+            (0..resolved.len()).map(|i| i as f32 / last).collect()
+        }
+        Value::List(raw_stops) if raw_stops.len() == resolved.len() => {
+            let mut out = Vec::with_capacity(raw_stops.len());
+            let mut prev = 0.0f32;
+            for item in raw_stops {
+                let Value::Num(p) = item else { return None };
+                if !p.is_finite() {
+                    return None;
+                }
+                let pos = (*p as f32).clamp(0.0, 1.0).max(prev);
+                prev = pos;
+                out.push(pos);
+            }
+            out
+        }
+        _ => return None,
+    };
+    let stops: Vec<Stop> = positions
+        .into_iter()
+        .zip(resolved)
+        .map(|(at, color)| Stop { at, color })
+        .collect();
+    let gradient = match *tag {
+        1 => {
+            let x1 = ok_x(*a, unit, width_px, rtl)?;
+            let y1 = ok_px(*b, unit)?;
+            let x2 = ok_x(*c, unit, width_px, rtl)?;
+            let y2 = ok_px(*d, unit)?;
+            Gradient::Linear {
+                points: [x1, y1, x2, y2],
+                stops,
+            }
+        }
+        2 => {
+            let cx = ok_x(*a, unit, width_px, rtl)?;
+            let cy = ok_px(*b, unit)?;
+            let radius = ok_px(*c, unit).filter(|&r| r >= 0.001)?;
+            Gradient::Radial {
+                center: [cx, cy],
+                radius,
+                stops,
+            }
+        }
+        3 => {
+            let cx = ok_x(*a, unit, width_px, rtl)?;
+            let cy = ok_px(*b, unit)?;
+            if !c.is_finite() || !d.is_finite() || c.abs() > 1e6 || d.abs() > 1e6 {
+                return None;
+            }
+            let mut from = *c;
+            let mut by = d.clamp(-360.0, 360.0);
+            if by.abs() < 0.001 {
+                return None;
+            }
+            if rtl {
+                from = 180.0 - from;
+                by = -by;
+            }
+            Gradient::Sweep {
+                center: [cx, cy],
+                from: from as f32,
+                by: by as f32,
+                stops,
+            }
+        }
+        _ => return None,
+    };
+    Some((Color::None, gradient))
+}
+
+/// Decodes `dash: [num]?` into an even list of pixel lengths (`<= 32`), returning `None` for non-finite, negative or out-of-range values.
+fn decode_dash(value: &Value, unit: f64) -> Option<Dash> {
+    let Value::List(raw) = value else {
+        return Some(Dash::default());
+    };
+    if raw.is_empty() {
+        return Some(Dash::default());
+    }
+    let mut lengths = Vec::with_capacity(raw.len() * if raw.len() % 2 == 1 { 2 } else { 1 });
+    for item in raw {
+        let Value::Num(v) = item else { return None };
+        let px = ok_px(*v, unit).filter(|&p| p >= 0.0)?;
+        lengths.push(px);
+    }
+    if lengths.len() % 2 == 1 {
+        lengths.extend_from_within(..);
+    }
+    if lengths.len() > MOST_DASH {
+        return None;
+    }
+    if !lengths.iter().any(|&v| v > 0.0) {
+        return Some(Dash::default());
+    }
+    Some(Dash(lengths))
 }
 
 /// Turns a circular arc into cubic curves of at most 45 degrees each (under 0.0004% off a circle).

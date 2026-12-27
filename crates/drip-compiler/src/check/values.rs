@@ -259,6 +259,18 @@ impl<'a> Checker<'a> {
                     span,
                 ))
             }
+            (Type::Named(from, _), Type::Named(to, _))
+                if *from == self.known.color && *to == self.known.brush =>
+            {
+                Ok(expr(
+                    ExprKind::Case {
+                        case: 0,
+                        values: vec![value],
+                    },
+                    want.clone(),
+                    span,
+                ))
+            }
             // In a look, a number stands for the one case that holds a number, or for a size.
             _ => Err(value),
         }
@@ -271,6 +283,11 @@ impl<'a> Checker<'a> {
             (got, want) if got.is_wrong() || want.is_wrong() => true,
             (Type::Int, Type::Num) | (Type::Nil, Type::Maybe(_)) => true,
             (Type::Duration, Type::Named(id, _)) if *id == self.known.transition => true,
+            (Type::Named(from, _), Type::Named(to, _))
+                if *from == self.known.color && *to == self.known.brush =>
+            {
+                true
+            }
             (Type::List(a), Type::List(b)) | (Type::Maybe(a), Type::Maybe(b)) => {
                 self.could_be(a, b)
             }
@@ -1109,6 +1126,21 @@ impl<'a> Checker<'a> {
             Some(want @ Type::Named(id, _)) => {
                 if let Some(group) = self.theme_group(want) {
                     return self.theme_value(group, name, want, span);
+                }
+                if *id == self.known.brush
+                    && values.is_empty()
+                    && !self.cases(*id).iter().any(|case| case.name == *text)
+                {
+                    let color = Type::named(self.known.color, &[]);
+                    let inner = self.theme_value("colors", name, &color, span);
+                    return expr(
+                        ExprKind::Case {
+                            case: 0,
+                            values: vec![inner],
+                        },
+                        want.clone(),
+                        span,
+                    );
                 }
                 if matches!(self.nodes[*id], Node::Enum(_)) {
                     return self.case(*id, want, name, values, span);
@@ -2052,6 +2084,11 @@ impl<'a> Checker<'a> {
                 (Type::Never, ty) => want = ty.clone(),
                 (Type::Int, Type::Num) => want = Type::Num,
                 (Type::Duration, Type::Named(id, _)) if *id == self.known.transition => {
+                    want = ty.clone();
+                }
+                (Type::Named(from, _), Type::Named(to, _))
+                    if *from == self.known.color && *to == self.known.brush =>
+                {
                     want = ty.clone();
                 }
                 (Type::Maybe(of), Type::Num) if **of == Type::Int => want = Type::maybe(Type::Num),

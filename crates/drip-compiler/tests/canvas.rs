@@ -3,7 +3,7 @@
 use drip_code::Bug;
 use drip_code::border::{APP, Interpreter};
 use drip_compiler::{Source, build_to_run, check};
-use drip_engine::layout::{Color, Content, Form, Role, Shape, Step};
+use drip_engine::layout::{Color, Content, Dash, Form, Gradient, Role, Shape, Step};
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
@@ -960,4 +960,197 @@ fn main() { go(Home()) }
             med(&mut present_us),
         );
     }
+}
+
+#[test]
+fn gradients_linear_radial_sweep_symbolic_theme_and_dark_mode() {
+    let text = r#"
+theme Base {
+  colors { accent: #1F5AE0  good: #1B7F4B  bad: #C0322B  card: #FFFFFF }
+  dark { accent: #8FB0FF  good: #6FD3A0  bad: #FF9A93  card: #1A1D24 }
+}
+theme Warm from Base {
+  colors { accent: #D94E28  good: #2E8B57  bad: #B02A2A  card: #FFF8F0 }
+  dark { accent: #FF9470  good: #7EE0A8  bad: #FF8A8A  card: #241B16 }
+}
+state flat = false
+screen Home() {
+  button("Warm") { Theme.use(Warm) }
+  button("Flat") { flat = !flat }
+  canvas("Gradients", width: 100, height: 100) { w, h =>
+    let line_brush: Brush = if flat { .accent } else { gradient(0, 0, w, 0, [.good, .accent]) }
+    return [
+      rect(0, 0, w, h, fill: gradient(0, 0, 0, h, [.accent, .card]))
+      circle(50, 50, 30, fill: gradient_around(50, 50, 30, [.accent, .card], stops: [0, 0.8]))
+      arc(50, 50, 40, from: 150, by: 240, line: gradient_arc(50, 50, [.good, .accent, .bad], from: 150, by: 240), stroke: 6, round: true)
+      line(0, 50, w, 50, line_brush, stroke: 3)
+      circle(10, 10, 5, fill: gradient(0, 0, 10, 10, [.good]))
+      circle(20, 20, 5, fill: gradient(0, 0, 10, 10, []))
+    ]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::with(text, &window(400, 2.0, false, false));
+    assert_eq!(phone.bugs(), [""; 0]);
+    let shapes = phone.canvases()[0].0.clone();
+    assert_eq!(shapes.len(), 6);
+
+    let Gradient::Linear { points, stops } = &shapes[0].fill_gradient else {
+        panic!("expected linear gradient: {:?}", shapes[0]);
+    };
+    assert_eq!(*points, [0.0, 0.0, 0.0, 200.0]);
+    assert_eq!(stops.len(), 2);
+    assert_eq!(stops[0].at, 0.0);
+    assert_eq!(stops[1].at, 1.0);
+    assert!(matches!(stops[0].color, Color::Named(_)));
+    assert_eq!(phone.color(stops[0].color), 0xff1f_5ae0);
+
+    let Gradient::Radial {
+        center,
+        radius,
+        stops: rstops,
+    } = &shapes[1].fill_gradient
+    else {
+        panic!("expected radial gradient");
+    };
+    assert_eq!(*center, [100.0, 100.0]);
+    assert_eq!(*radius, 60.0);
+    assert_eq!(rstops[0].at, 0.0);
+    assert!((rstops[1].at - 0.8).abs() < 1e-5);
+
+    let Gradient::Sweep {
+        center,
+        from,
+        by,
+        stops: sstops,
+    } = &shapes[2].line_gradient
+    else {
+        panic!("expected sweep gradient");
+    };
+    assert_eq!(*center, [100.0, 100.0]);
+    assert_eq!((*from, *by), (150.0, 240.0));
+    assert_eq!(sstops.len(), 3);
+    assert_eq!(phone.color(sstops[0].color), 0xff1b_7f4b);
+    assert_eq!(phone.color(sstops[2].color), 0xffc0_322b);
+
+    // Line gradient
+    assert!(matches!(shapes[3].line_gradient, Gradient::Linear { .. }));
+    // 1-color gradient collapses to solid; 0-color gradient draws nothing.
+    assert_eq!(shapes[4].fill_gradient, Gradient::None);
+    assert_eq!(phone.color(shapes[4].fill), 0xff1b_7f4b);
+    assert_eq!(shapes[5].fill_gradient, Gradient::None);
+    assert_eq!(shapes[5].fill, Color::None);
+
+    // Theme switch and dark mode redraw with ZERO canvas script runs!
+    assert_eq!(phone.press("Warm"), 0);
+    assert_eq!(phone.color(stops[0].color), 0xffd9_4e28);
+    assert_eq!(phone.send(&window(400, 2.0, true, false)), 0);
+    assert_eq!(phone.color(stops[0].color), 0xffff_9470);
+    assert_eq!(phone.color(sstops[0].color), 0xff7e_e0a8);
+}
+
+#[test]
+fn gradients_mirror_in_right_to_left() {
+    let text = r#"
+screen Home() {
+  canvas(width: 100, height: 100) { w, h => [
+    rect(0, 0, w, h, fill: gradient(10, 20, 90, 40, [.good, .bad]))
+    circle(20, 50, 15, fill: gradient_around(20, 50, 15, [.accent, .card]))
+    arc(30, 50, 25, from: 150, by: 240, line: gradient_arc(30, 50, [.good, .bad], from: 150, by: 240), stroke: 4)
+  ] }
+}
+fn main() { go(Home()) }
+"#;
+    let phone = Phone::with(text, &window(400, 1.0, false, true));
+    let shapes = &phone.canvases()[0].0;
+    let Gradient::Linear { points, .. } = &shapes[0].fill_gradient else {
+        panic!("linear");
+    };
+    assert_eq!(*points, [90.0, 20.0, 10.0, 40.0]);
+    let Gradient::Radial { center, radius, .. } = &shapes[1].fill_gradient else {
+        panic!("radial");
+    };
+    assert_eq!(*center, [80.0, 50.0]);
+    assert_eq!(*radius, 15.0);
+    let Gradient::Sweep {
+        center, from, by, ..
+    } = &shapes[2].line_gradient
+    else {
+        panic!("sweep");
+    };
+    assert_eq!(*center, [70.0, 50.0]);
+    assert_eq!((*from, *by), (30.0, -240.0));
+}
+
+#[test]
+fn dashes_on_canvas_and_box_border_dash() {
+    let text = r#"
+screen Home() {
+  box(width: 120, height: 40, border: 2, border_dash: 6, corners: 8) {
+    text("Dashed")
+  }
+  box(width: 120, height: 40, border_dash: 6) {
+    text("No border")
+  }
+  canvas("Dashed shapes", width: 100, height: 100) { w, h => [
+    line(0, 10, w, 10, .ink, stroke: 2, dash: [6, 4])
+    arc(50, 50, 30, from: 0, by: 180, line: .accent, stroke: 3, dash: [5])
+    path([.Move(0, 80), .Line(w, 80)], line: .line, stroke: 2, dash: [8, 3, 2, 3])
+    rect(10, 10, 20, 20, line: .ink, dash: [0, 0])
+  ] }
+}
+fn main() { go(Home()) }
+"#;
+    let phone = Phone::with(text, &window(400, 2.0, false, false));
+    let shapes = &phone.canvases()[0].0;
+    assert_eq!(shapes[0].dash, Dash(vec![12.0, 8.0]));
+    assert_eq!(shapes[1].dash, Dash(vec![10.0, 10.0]));
+    assert_eq!(shapes[2].dash, Dash(vec![16.0, 6.0, 4.0, 6.0]));
+    assert_eq!(shapes[3].dash, Dash::default());
+
+    let dashed_boxes: Vec<(f32, f32)> = phone
+        .window
+        .screen
+        .nodes
+        .values()
+        .filter(|n| n.look.border > 0.0 || n.look.border_dash > 0.0)
+        .map(|n| (n.look.border, n.look.border_dash))
+        .collect();
+    assert_eq!(dashed_boxes, vec![(4.0, 12.0)]);
+}
+
+#[test]
+fn undrawable_gradients_and_dashes_never_reach_shapes() {
+    let text = r#"
+screen Home() {
+  canvas("Safe", width: 100, height: 100) { w, h =>
+    let nan = 0.0 / 0.0
+    let inf = 1.0 / 0.0
+    var too_many: [Color] = []
+    for i in 0..33 { too_many.push(.accent) }
+    var long_dash: [num] = []
+    for i in 0..34 { long_dash.push(2.0) }
+    return [
+      rect(0, 0, 10, 10, fill: gradient(nan, 0, 10, 10, [.good, .bad]))
+      rect(0, 0, 10, 10, fill: gradient(0, 0, 10, 10, [.good, .bad], stops: [0]))
+      rect(0, 0, 10, 10, fill: gradient(0, 0, 10, 10, [.good, .bad], stops: [nan, 1]))
+      rect(0, 0, 10, 10, fill: gradient(0, 0, 10, 10, too_many))
+      circle(10, 10, 5, fill: gradient_around(10, 10, 0, [.good, .bad]))
+      circle(10, 10, 5, fill: gradient_around(10, 10, -5, [.good, .bad]))
+      arc(10, 10, 5, from: 0, by: 90, line: gradient_arc(10, 10, [.good, .bad], from: 0, by: 0))
+      line(0, 0, 10, 10, .ink, dash: [-2, 4])
+      line(0, 0, 10, 10, .ink, dash: [inf, 4])
+      line(0, 0, 10, 10, .ink, dash: long_dash)
+      circle(20, 20, 10, fill: .accent)
+    ]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    assert_eq!(phone.bugs(), [""; 0]);
+    let shapes = &phone.canvases()[0].0;
+    assert_eq!(shapes.len(), 1, "{shapes:?}");
+    assert_eq!(shapes[0].form, Form::Circle([20.0, 20.0, 10.0]));
 }
