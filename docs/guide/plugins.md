@@ -54,4 +54,24 @@ view ScanButton() {
 - `use links.to(Course) as course_link` writes and reads links to a screen: `course_link.write(id)`, and `course_link.read(link)` in `on Links.opened`.
 - `Downloads.start("/notes.pdf", id, "Notes")` of the plugin `downloads` goes on while the app is closed. Any view can show `downloads.progress()` and `downloads.get(id)`.
 
+Read only on a tap. Android 12 and later can tell the user. On Android 13 and later the phone shows “Copied” and hides a secret preview.
+
+```
+use clipboard
+
+screen Code() {
+  state note = ""
+
+  button("Copy") {
+    let tell = Clipboard.copy("123", secret: true) else { return }
+    if tell { note = "Copied" }
+  }
+  button("Paste") {
+    let words = Clipboard.read() else { return }
+    note = words ?? ""
+  }
+  text(note)
+}
+```
+
 `drip guide extend` says what a plugin can add, and how to write one.

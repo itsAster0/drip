@@ -28,6 +28,13 @@ const SPECS: &[Spec] = &[
         notes: &["Needs an Application class implementing Home (see docs/native.md)"],
     },
     Spec {
+        name: "clipboard",
+        about: "Copy text and paste it on a tap",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "counts",
         about: "Counts phones, starts, bugs, crashes and undone releases",
         deps: &[],

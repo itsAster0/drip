@@ -704,3 +704,35 @@ fn status_with_many_untracked_plugins_and_tab_completion_stay_fast() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn clipboard_on_the_phone_and_in_tests() {
+    let dir = temp_dir("clipboard");
+    let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
+    fs::write(dir.join("main.drip"), home).unwrap();
+    assert!(good(&dir, &["plugin"]).contains("clipboard"));
+    good(&dir, &["plugin", "add", "clipboard"]);
+    let native = || {
+        good(&dir, &["native", "main.drip", "out"]);
+        fs::read_to_string(dir.join("out/kotlin/files")).unwrap()
+    };
+    assert!(!native().contains("ClipboardAnswer"));
+    fs::write(
+        dir.join("main.drip"),
+        format!(
+            "use clipboard\n{home}
+             test \"paste\" {{
+               let before = Clipboard.read() else fail
+               check(before == nil)
+               let tell = Clipboard.copy(\"hi\", secret: true) else fail
+               check(tell)
+               let after = Clipboard.read() else fail
+               check(after == \"hi\")
+             }}"
+        ),
+    )
+    .unwrap();
+    good(&dir, &["test", "main.drip"]);
+    good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
+    assert!(native().contains("ClipboardAnswer.kt"));
+}

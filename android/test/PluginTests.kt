@@ -10,7 +10,11 @@ import android.app.Notification.EXTRA_TITLE as TITLE
 import android.app.NotificationManager
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
@@ -40,6 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 import plugin.background_android.Plans
+import plugin.clipboard_android.ClipboardAnswer
 import plugin.downloads.Place
 import plugin.downloads.State
 import plugin.downloads_android.DownloadsAnswer
@@ -344,6 +349,28 @@ private fun wrong(run: () -> Unit): String = try {
 
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
 val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "clipboard_android reads only text with a focused screen and hides a secret preview" to {
+        val script = Script(this)
+        val clipboard = ClipboardAnswer(script.app)
+        val manager = activity.getSystemService(ClipboardManager::class.java)
+        fun read() = script.ask(Kinds.maybe(Kinds.text), clipboard::read)
+        same("failed 2", read())
+        script.app.activity = activity
+        until("focus") { activity.hasWindowFocus() }
+        if (Build.VERSION.SDK_INT >= 28) {
+            manager.clearPrimaryClip()
+            same("null", read())
+        }
+        manager.setPrimaryClip(ClipData.newRawUri("", Uri.parse("content://in.example/file")))
+        same("null", read())
+        same("failed 4 Too much text to copy", script.ask(Kinds.bool) { clipboard.copy(it, "x".repeat(100_001), false) })
+        same((Build.VERSION.SDK_INT < 33).toString(), script.ask(Kinds.bool) { clipboard.copy(it, "hi 🌙", true) })
+        same("hi 🌙", read())
+        if (Build.VERSION.SDK_INT >= 33) check(manager.primaryClipDescription!!.extras!!.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        manager.setPrimaryClip(ClipData.newPlainText("", "x".repeat(100_001)))
+        same("failed 4 Too much text to paste", read())
+        if (Build.VERSION.SDK_INT >= 28) manager.clearPrimaryClip()
+    },
     "table_android gives a table to a new release, and an older one finds what it had" to {
         val file = File(files("tables"), "table.db")
         var store = Store(file)

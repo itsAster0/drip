@@ -1,0 +1,16 @@
+pub effect Clipboard {
+  /// True when the app should show "Copied" itself. With secret, Android 13 and later hide the preview.
+  copy(words: text, secret: bool = false) -> bool!
+  /// Ask only on a tap. Nothing or a non-text item gives nil.
+  read() -> text?!
+}
+
+state copied: text? = nil
+
+test answer Clipboard {
+  copy(words: text, secret: bool) -> bool! {
+    copied = words
+    return true
+  }
+  read() -> text?! { copied }
+}

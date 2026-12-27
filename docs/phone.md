@@ -1,4 +1,4 @@
-# Four plugins for the phone
+# Plugins for the phone
 
 Jobs at a moment, notifications, links to a place in the app and downloads that go on in the background. They live in
 [plugins/](../plugins) and use the [public interface](native.md) alone, with what Android has itself and no library.
@@ -6,7 +6,7 @@ Jobs at a moment, notifications, links to a place in the app and downloads that 
 - **An app that uses none of them has nothing of them**: no class, no permission, no byte in its module. `tools/apk` looks at the finished APK for that.
   [Which plugins an app uses](native.md#which-plugins-are-in-an-app) doesn't depend on what lies in its folder.
 - **Each brings its own stand-in for tests**, a [`test answer`](spec.md#a-stand-in-for-tests). So a test of an app sees the work without a phone.
-- The app in [samples/phone](../samples/phone/main.drip) uses each of them once.
+- The app in [samples/phone](../samples/phone/main.drip) uses jobs, notifications, links and downloads.
 - [Calls that have to arrive](arrive.md) are a plugin on top of `background`.
 
 | Plugin | Status |
@@ -15,6 +15,14 @@ Jobs at a moment, notifications, links to a place in the app and downloads that 
 | [`notices`](#notifications) | Works |
 | [`links`](#links) | Works |
 | [`downloads`](#downloads) | Works |
+| [`clipboard`](#clipboard) | Works |
+
+## Clipboard
+
+Read only on a tap. Drip requires a focused window even on Android 8–9. Android restricts background reads from 10 and can show a paste
+notice from 12. Only the first item's text crosses over, without formatting. Missing or non-text gives `nil`. Both ways allow 100,000 UTF-16 units.
+On Android 8–12 show “Copied” when `Clipboard.copy` returns true. Android 13–16 show their own notice and hide the preview with `secret: true`.
+Other apps can still paste it. The test answer keeps the last copy and returns true.
 
 ## Jobs at a moment
 
