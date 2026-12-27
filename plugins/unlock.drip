@@ -1,0 +1,11 @@
+pub effect Unlock {
+  /// The phone has a PIN, pattern or password. This never opens a prompt.
+  ready() -> bool!
+  /// True only after Android confirms. False for refusal, nil for no screen lock.
+  ask(reason: text) -> bool?!
+}
+
+test answer Unlock {
+  ready() -> bool! { true }
+  ask(reason: text) -> bool?! { false }
+}

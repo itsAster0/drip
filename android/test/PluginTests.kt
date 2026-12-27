@@ -51,6 +51,7 @@ import plugin.background_android.Plans
 import plugin.battery.ChargeKind
 import plugin.battery_android.BatteryAnswer
 import plugin.clipboard_android.ClipboardAnswer
+import plugin.unlock_android.UnlockAnswer
 import plugin.downloads.Place
 import plugin.downloads.State
 import plugin.downloads_android.DownloadsAnswer
@@ -541,6 +542,53 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             listen()
             same(2, starts)
             same(2, stops)
+        }
+    },
+
+    "phone: unlock_android only accepts a fresh answer from the phone" to {
+        val script = Script(this)
+        val unlock = UnlockAnswer(script.app)
+        val kind = Kinds.maybe(Kinds.bool)
+        val secure = activity.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
+        same(secure.toString(), script.ask(Kinds.bool, unlock::ready))
+        for (bad in listOf(" ", "a\nb", "x".repeat(201))) {
+            same("failed 4 Give a short reason on one line", script.ask(kind) { unlock.ask(it, bad) })
+        }
+        script.app.activity = activity
+        until("focus") { activity.hasWindowFocus() }
+        fun ask() = script.begin(kind) { unlock.ask(it, "Open notes") }
+        // A bool? uses two slots, presence followed by the answer.
+        if (!secure) {
+            ask()
+            same("false, false", script.next())
+        } else {
+            fun prompt() {
+                ask()
+                until("Android prompt") { !activity.hasWindowFocus() }
+                runner.uiAutomation.waitForIdle(500, 10_000)
+            }
+            if (runner.touchFinger) {
+                prompt()
+                same("true, true", script.next(30_000))
+                same(null, script.next(250))
+                until("after confirmation") { activity.hasWindowFocus() }
+                prompt()
+                runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                same("true, false", script.next())
+                until("back in the app") { activity.hasWindowFocus() }
+                prompt()
+                recreate()
+                same("true, false", script.next())
+                script.app.activity = activity
+            }
+            val first = ask()
+            ask()
+            same("true, false", script.next())
+            until("pending question") { !activity.hasWindowFocus() }
+            runner.uiAutomation.waitForIdle(500, 10_000)
+            script.app.cancelled(first)
+            until("prompt closed") { activity.hasWindowFocus() }
+            same(null, script.next(500))
         }
     },
 

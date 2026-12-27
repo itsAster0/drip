@@ -849,3 +849,40 @@ test "only check while showing the view" {
     good(&dir, &["test", "main.drip"]);
     good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
 }
+
+#[test]
+fn unlock_only_in_apps_that_use_it() {
+    let dir = temp_dir("unlock");
+    let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
+    fs::write(dir.join("main.drip"), home).unwrap();
+    assert!(good(&dir, &["plugin"]).contains("unlock"));
+    good(&dir, &["plugin", "add", "unlock"]);
+    let native = || {
+        good(&dir, &["native", "main.drip", "out"]);
+        fs::read_to_string(dir.join("out/kotlin/files")).unwrap()
+    };
+    let permission = || {
+        fs::read_to_string(dir.join("out/AndroidManifest.xml"))
+            .unwrap()
+            .contains("android.permission.USE_BIOMETRIC")
+    };
+    assert!(!native().contains("UnlockAnswer"));
+    assert!(!permission());
+    fs::write(
+        dir.join("main.drip"),
+        format!(
+            "use unlock\n{home}
+             test \"locked\" {{
+               let ready = Unlock.ready() else fail
+               check(ready)
+               let ok = Unlock.ask(\"Read notes\") else fail
+               check(ok == false)
+             }}"
+        ),
+    )
+    .unwrap();
+    good(&dir, &["test", "main.drip"]);
+    good(&dir, &["sim", "main.drip", "--runs", "2", "--seed", "1"]);
+    assert!(native().contains("UnlockAnswer.kt"));
+    assert!(permission());
+}

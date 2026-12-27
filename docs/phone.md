@@ -70,6 +70,7 @@ for cached apps. We stop listening in the background on every version.
 
 Tests use `happen(Network.changed, network.Connection { status: .Online, metered: false })`
 or `happen(Battery.changed, battery.Charge { percent: 10, charging: false, saving: true })`.
+| [`unlock`](#screen-lock) | Works |
 
 ## Other apps
 
@@ -87,7 +88,7 @@ Other apps can still paste it. The test answer keeps the last copy and returns t
 
 ## Choosing files
 
-With [`use pick`](guide/plugins.md#choosing-a-photo), Android 13–16 show the system photo picker. Android 8–12 use Open Document for
+With [`use pick`](guide/phone.md#choosing-a-photo), Android 13–16 show the system photo picker. Android 8–12 use Open Document for
 photos too. All versions use Open Document for files. No storage permission is needed. Older choosers can return too many photos,
 so the plugin checks the count again (1–10). Give `Pick.file` 1–16 lowercase MIME types, including wildcards like `image/*`.
 A dismissal is a normal choice to leave the screen alone, so it gives `nil` or an empty list.
@@ -472,3 +473,18 @@ Both begin with three values, and take the rest by name:
 | Whether it says something at the end is up to the script | Whether a finished file is news, only the app knows |
 | One `remove` for a half file and a whole one | For the user it's the same: the file is gone |
 | No pause | Cancel and begin again is what there is |
+
+## Screen lock
+
+With `use unlock`, `Unlock.ready()` checks for a PIN, pattern or password without asking.
+`Unlock.ask("Delete this notebook")` gives `true` only on confirmation, `false` on refusal or interruption and `nil` without a lock.
+Keep the reason to one line of at most 200 UTF-16 units. On error stay locked.
+A second request while one is open gives `false`. An answer after two minutes no longer counts.
+See [how to ask again on return](guide/plugins.md#locking-a-screen).
+
+Android 8 opens the system credential screen. Android 9 and 10 offer a biometric with a button for that screen.
+Android 11–16 allow a biometric such as face or fingerprint or the screen lock together.
+Only apps using the plugin declare the normal permission `USE_BIOMETRIC`. Android asks for no permission at runtime.
+
+This can stop someone holding an unlocked phone. Anyone who knows its PIN or has an enrolled finger can pass.
+It encrypts nothing, leaves `private` unchanged and can be bypassed on a rooted phone. The server still checks account rights.

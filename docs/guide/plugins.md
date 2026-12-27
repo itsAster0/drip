@@ -2,33 +2,6 @@
 
 The language itself brings only `App`, `Clock`, `Random`, `Permission`, `Reason`, `Log`, `Bugs`, `Replay` and `Updates`. `Http`, `Camera` and the rest are effects from plugins.
 
-```
-use camera
-use http
-needs Http("bus.example.com")
-
-screen Scanner() needs Camera.scan {
-  state found = ""
-
-  button("Scan") {
-    let code = Camera.scan() else err {
-      found = err.message
-      return
-    }
-    found = code
-  }
-  text(found)
-}
-
-view ScanButton() {
-  if has Camera.scan {
-    button("Scan a code") { go(Scanner()) }
-  } else {
-    text("This phone can't scan")
-  }
-}
-```
-
 - An app's plugins live in `plugins/` at the top of the app, such as `plugins/http.drip` or `plugins/json.drip`. `use json` gives `json.decode` and `json.encode` (`let items: [Item] = json.decode(body) else fail`).
 - `drip plugin` lists the plugins shipped with Drip and what this app has. `drip plugin add http` copies a plugin, its native part and what it uses, and says which hosts, permissions and APK rebuild the app needs.
 - `drip plugin status` shows whether each plugin matches this Drip, is older, or was changed by the app, using `drip.plugins` at the app root. `drip plugin sync` previews updates (`--try` only previews, `--yes` applies clean updates) and never overwrites app edits unasked. See [plugins.md](../plugins.md).
@@ -50,49 +23,47 @@ view ScanButton() {
 - A notification is `Notices.show(news)` with a `Notice` of the plugin `notices`, and one at a moment is a job that shows it. [phone.md](../phone.md) has both.
 - `use links.to(Course) as course_link` writes and reads links to a screen: `course_link.write(id)`, and `course_link.read(link)` in `on Links.opened`.
 - `Downloads.start("/notes.pdf", id, "Notes")` of the plugin `downloads` goes on while the app is closed. Any view can show `downloads.progress()` and `downloads.get(id)`.
-- `network.now().metered` warns of possible cost. Even online, try the request and handle `.Offline` without asking first.
-- Read the clipboard only on a tap. Android 12 and later can tell the user. On Android 13 and later the phone shows “Copied” and hides a secret preview.
-```
-use apps
-use clipboard
-use battery
-use network
 
-screen Code() {
-  state note = ""
-  if network.offline() { text("No connection") }
-  if battery.now().saving { text("Saving power") }
-  button("Copy") {
-    let tell = Clipboard.copy("123", secret: true) else { return }
-    if tell { note = "Copied" }
-  }
-  button("Paste") {
-    let words = Clipboard.read() else { return }
-    note = words ?? ""
-  }
-  button("Map") { Apps.map("City Hall") else { return } }
-  text(note)
-}
-```
-
-`Apps.browser("https://in.example")`, `Apps.mail("hi@in.example", "Hello", "Meet me")` and `Apps.dial("5550100")` also leave the next step to the user.
-
+See [drip guide phone](phone.md) for the camera, clipboard, network, battery, other apps and files.
 `drip guide extend` says what a plugin can add, and how to write one.
 
-## Choosing a photo
+## Locking a screen
+
+Check `Unlock.ready()` before offering a lock switch. Only `true` from `Unlock.ask` opens the screen.
+This example hides the notes on leaving. After five minutes away it asks again on return.
 
 ```
-use pick
+use unlock
 
-screen Album() {
-  state preview: Image? = nil
-  button("Choose") {
-    let choice = Pick.photo() else err { return }
-    if let photo = choice { preview = photo.image }
+screen Notes() {
+  state visible = false
+  state left: time? = nil
+
+  on App.background {
+    if visible { left = Clock.now() }
+    visible = false
   }
-  if let photo = preview { image(photo, about: "Chosen photo") }
+  on App.active {
+    if let then = left {
+      left = nil
+      let away = Clock.now() - then
+      if away >= 0s && away < 5m {
+        visible = true
+      } else {
+        let ok = Unlock.ask("Read notes") else { return }
+        visible = ok == true
+      }
+    }
+  }
+  if visible {
+    text("My notes")
+  } else {
+    button("Unlock") {
+      let ok = Unlock.ask("Read notes") else { return }
+      visible = ok == true
+    }
+  }
 }
 ```
 
-Closing the picker gives `nil` for one photo or `Pick.file(["application/pdf"])`, and an empty list for `Pick.photos(4)`.
-Each choice has a name, MIME type (`mime`), size in bytes and a temporary `Image`. See [phone.md](../phone.md).
+The grace period uses the phone's clock. Omit it for sensitive screens. See [what the check protects](../phone.md#screen-lock).

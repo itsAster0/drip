@@ -40,6 +40,8 @@ private fun settingsOf(name: String): Configuration.() -> Unit {
 
 /** Runs every test in an activity of its own and says how many failed. `-e only name` runs those with that in their name. */
 class Runner : Instrumentation() {
+    var touchFinger = false
+        private set
     private var only = ""
     internal var countsPort: Int? = null
         private set
@@ -52,6 +54,7 @@ class Runner : Instrumentation() {
 
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
+        touchFinger = arguments.getString("touchFinger") == "yes"
         only = arguments.getString("only") ?: ""
         countsPort = arguments.getString("countsPort")?.toIntOrNull()
         times = arguments.getString("times")?.toInt() ?: 1

@@ -198,6 +198,13 @@ const SPECS: &[Spec] = &[
         extras: &["table_pretend.drip"],
         notes: &["Includes table_pretend.drip for tests"],
     },
+    Spec {
+        name: "unlock",
+        about: "Ask Android to confirm the screen lock or a biometric",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
 ];
 
 /// Historical renames: `(old_name, new_name)`. Empty today; kept in `Catalog` so renames are handled cleanly.
