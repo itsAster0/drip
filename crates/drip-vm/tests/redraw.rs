@@ -131,3 +131,72 @@ fn a_warm_redraw_of_one_row_asks_the_system_for_nothing() {
     // A cleanup asks when a table has more in it than ever before, or when it stops at a place in the code for the first time.
     assert!(warm <= 20, "{warm} of 20000 taps asked for memory");
 }
+
+const PAGES: &str = r#"
+type Course { name: text, held: int }
+state courses = [Course { name: "Math", held: 12 }, Course { name: "Art", held: 8 }]
+screen Detail(course: Course) {
+  card {
+    text(course.name, .title)
+    text("{course.held} classes")
+    button("Back") { back() }
+  }
+}
+screen Courses() {
+  for course in courses {
+    card {
+      text(course.name, .title)
+      button("Open") { go(Detail(course)) }
+    }
+  }
+}
+fn main() { open(Courses()) }
+"#;
+
+#[test]
+fn opening_a_page_that_uses_no_over() {
+    let checked = check(&[Source {
+        name: "main",
+        text: PAGES,
+        plugin: false,
+    }]);
+    let app = checked.app.expect("no mistakes");
+    let main = app.decls.iter().position(|decl| decl.name == "main");
+    let built = build(&app, &[main.unwrap()]).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let mut live = Live::new(Vm::empty(limits()), built.module, None, &mut Quiet);
+    live.deliver(&mut Quiet, &Window::begins()).unwrap();
+    let start = live.vm.name(&built.runs[0].start);
+    live.event(&mut Quiet, APP, start, vec![]);
+    let bytes = live.present(&mut Quiet, &mut Letters).unwrap();
+    let mut window = Window::default();
+    window.apply(&bytes).unwrap();
+
+    let mut measure = |n: usize| {
+        let mut times = Vec::with_capacity(n);
+        for _ in 0..n {
+            let open_tap = window
+                .press("Open", "Math", |node| live.views.parent(node))
+                .expect("Open button");
+            let start = Instant::now();
+            live.deliver(&mut Quiet, &open_tap).unwrap();
+            let bytes = live.present(&mut Quiet, &mut Letters).unwrap();
+            times.push(start.elapsed());
+            assert!(bytes.len() > 1);
+            window.apply(&bytes).unwrap();
+            live.reuse(bytes);
+            // Back to Courses so the next iteration opens Detail anew.
+            live.deliver(&mut Quiet, &[8]).unwrap();
+            let bytes = live.present(&mut Quiet, &mut Letters).unwrap();
+            window.apply(&bytes).unwrap();
+            live.reuse(bytes);
+        }
+        times.sort();
+        times
+    };
+    let _ = measure(500);
+    let times = measure(5_000);
+    println!(
+        "open a page: {:?}, 1 of 100 over {:?}, longest {:?}",
+        times[2_500], times[4_950], times[4_999]
+    );
+}
