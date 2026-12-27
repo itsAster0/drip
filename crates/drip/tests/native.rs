@@ -739,7 +739,7 @@ fn feel_counts_requests_and_ships_only_when_used() {
     );
     let tested = drip(&app.0, &["test", "main.drip"]);
     assert!(tested.status.success(), "{tested:?}");
-    assert_eq!(app.good(), "out: 1 effects, 0 native views\n");
+    assert_eq!(app.good(), "out: 1 effect, 0 native views\n");
     assert!(app.read("out/kotlin/files").contains("FeelAnswer.kt"));
     assert!(!app.read("out/AndroidManifest.xml").contains("VIBRATE"));
 }
