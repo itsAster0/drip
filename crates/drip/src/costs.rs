@@ -1,9 +1,10 @@
 //! What `drip profile` says: which steps and lines take the time.
 
 use crate::app::App;
+use drip_code::Op;
 use drip_compiler::{Built, place};
 use drip_engine::window::Cost;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 /// More lines than this at once help nobody.
@@ -123,6 +124,110 @@ pub fn instructions(built: &Built, spent: &[(usize, usize, Duration, u64)]) -> S
             "  {share:>3.0}%  {times:>9} times  {:>10}  {op}\n",
             ms(*time)
         );
+    }
+    out
+}
+
+/// One 60 Hz frame is 16.7 ms. A step already over 16 ms on a computer is sure to be late on a phone.
+const SLOW_LIMIT: Duration = Duration::from_millis(16);
+const LARGE_MADE: u64 = 4 << 20;
+
+fn loop_sets_state(built: &Built, func: usize, at: usize) -> bool {
+    let Some(code) = built.module.funcs.get(func).map(|it| &it.code) else {
+        return false;
+    };
+    if at >= code.len() {
+        return false;
+    }
+    let is_back = |op| matches!(op, Op::Back | Op::Loop | Op::Each);
+    let range = if is_back(code[at].op) {
+        let target = usize::try_from(code[at].k).unwrap_or(at);
+        target.min(at)..=at
+    } else if let Some((end, target)) = code[at..].iter().enumerate().find_map(|(d, ins)| {
+        if !is_back(ins.op) {
+            return None;
+        }
+        let target = usize::try_from(ins.k).ok()?;
+        (target <= at).then_some((at + d, target))
+    }) {
+        target..=end
+    } else {
+        0..=code.len() - 1
+    };
+    code[range]
+        .iter()
+        .any(|ins| matches!(ins.op, Op::SetS | Op::AddS))
+}
+
+/// Warns when any step's fastest run on this computer already exceeds one 60 Hz frame.
+pub fn slow(
+    app: &App,
+    built: &Built,
+    steps: &[Cost],
+    spent: &[(usize, usize, Duration, u64)],
+) -> String {
+    struct Hot {
+        total: Duration,
+        func: usize,
+        at: usize,
+        best: Duration,
+    }
+    let places = built.lines(&app.shown());
+    // Hottest source line and its busiest `(func, at)`.
+    let mut by_line: HashMap<(usize, usize), Hot> = HashMap::new();
+    for &(func, at, time, _) in spent {
+        let Some((spot, _)) = places.lines(&[(func, at)]).first().copied() else {
+            continue;
+        };
+        let line = place(&app.files[spot.file].text, spot.span.start).0;
+        let entry = by_line.entry((spot.file, line)).or_insert(Hot {
+            total: Duration::ZERO,
+            func,
+            at,
+            best: Duration::ZERO,
+        });
+        entry.total += time;
+        if time > entry.best {
+            (entry.func, entry.at, entry.best) = (func, at, time);
+        }
+    }
+    let hottest = by_line
+        .into_iter()
+        .max_by_key(|(_, hot)| hot.total)
+        .map(|((file, line), hot)| (file, line, hot.func, hot.at));
+    let mut seen = BTreeSet::new();
+    let mut out = String::new();
+    for step in steps.iter().filter(|it| it.time >= SLOW_LIMIT) {
+        let place_text =
+            hottest.map(|(file, line, _, _)| format!("{}:{line}", app.files[file].path));
+        let key = (step.what.clone(), place_text.clone());
+        if !seen.insert(key) {
+            continue;
+        }
+        let way_out = if step.layout >= step.script && step.drawn.len() >= 50 {
+            "use `list` in place of a loop in a `column`"
+        } else if step.made >= LARGE_MADE || step.layout >= step.script {
+            "load less at once"
+        } else if hottest.is_some_and(|(_, _, func, at)| loop_sets_state(built, func, at)) {
+            "add `wait(1ms)` now and then"
+        } else {
+            "use a worker fn"
+        };
+        let ms = step.time.as_millis();
+        match place_text {
+            Some(at) => {
+                out += &format!(
+                    "warning: {} held up the screen for {ms} ms on this computer (a phone is slower), at {at}: {way_out}\n",
+                    step.what
+                );
+            }
+            None => {
+                out += &format!(
+                    "warning: {} held up the screen for {ms} ms on this computer (a phone is slower): {way_out}\n",
+                    step.what
+                );
+            }
+        }
     }
     out
 }

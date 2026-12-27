@@ -2452,6 +2452,40 @@ fn profile_says_what_takes_the_time() {
 }
 
 #[test]
+fn profile_warns_when_a_step_holds_up_the_screen() {
+    let app = r#"
+state out = 0
+fn work(n: int) -> int {
+  var s = 0
+  for i in 0..n { s += (i * 3) % 17 }
+  return s
+}
+screen Home() {
+  text("{out}")
+  button("Fast") { out = work(500) }
+  button("Slow") { out = work(4000000) }
+}
+test "tap" {
+  open(Home())
+  press("Fast")
+  press("Slow")
+}
+"#;
+    let (_, code, shown) = drip(
+        "profile-slow",
+        &[("a.drip", app)],
+        &["profile", "a.drip", "tap"],
+    );
+    assert_eq!(code, 0, "{shown}");
+    assert!(
+        shown.contains("warning: press(\"Slow\") held up the screen for ")
+            && shown.contains("on this computer (a phone is slower), at a.drip:5: use a worker fn"),
+        "{shown}"
+    );
+    assert!(!shown.contains("warning: press(\"Fast\")"), "{shown}");
+}
+
+#[test]
 fn a_test_runs_the_jobs_that_are_due() {
     const APP: &str = r#"
 use work
