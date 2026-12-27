@@ -46,6 +46,7 @@ Three rules decide the rest:
 | [docs/tables.md](docs/tables.md) | Thousands of records with the plugin `table`, and what a new release does to them |
 | [docs/open.md](docs/open.md) | What plugins can extend, decided and mostly not built yet |
 | [docs/release.md](docs/release.md) | Updates over the air, from the developer's computer to the phone |
+| [docs/shapes.md](docs/shapes.md) | Fewer new APKs: matching scripts and engines by shape instead of one version |
 | [docs/server.md](docs/server.md) | A server of your own that keeps all releases, with channels and shares |
 | [docs/later.md](docs/later.md) | What waits for version 2 |
 | [android](android/README.md) | The Android renderer and its demo |
