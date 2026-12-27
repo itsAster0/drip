@@ -2051,25 +2051,25 @@ fn a_failed_test_says_what_was_asked_for() {
     // With what each was asked for, but nothing private, and no records that a function of the app gets.
     let one = r#"  What was asked for, by the time in the test:
     0s      slow(.., private)  answered at once
-    0s      Http.get("/search/app", private)  dropped at once: nothing on the screen or in its event waits for it any more
-    0s      Http.get("/search/apple", private)  answered at 2s
-    0s      Http.get("/search/mail", private)  dropped at 1s: `Account` closed
-    1s      Http.post("/like", private, private)  answered at 2s
-    1s      Http.get("/search/both", private)  dropped at 2s: an `else undo` ended its event
-    2500ms  Http.get("/search/late", private)  no answer yet
+    0s      Http.get("/search/app", private, private)  dropped at once: nothing on the screen or in its event waits for it any more
+    0s      Http.get("/search/apple", private, private)  answered at 2s
+    0s      Http.get("/search/mail", private, private)  dropped at 1s: `Account` closed
+    1s      Http.post("/like", private, private, private, .Plain)  answered at 2s
+    1s      Http.get("/search/both", private, private)  dropped at 2s: an `else undo` ended its event
+    2500ms  Http.get("/search/late", private, private)  no answer yet
     2500ms  Log.sent("Done")  told, needs no answer
 failed: a newer one
 "#;
     assert!(shown.contains(one), "{shown}");
     let newer = r#"
-    0s  Http.get("/search/app", private)  answered at 3s, after a newer one, and used because nothing had stopped its event
-    1s  Http.get("/search/apple", private)  answered at 2s
+    0s  Http.get("/search/app", private, private)  answered at 3s, after a newer one, and used because nothing had stopped its event
+    1s  Http.get("/search/apple", private, private)  answered at 2s
 failed: many
 "#;
     assert!(shown.contains(newer), "{shown}");
     let many = r#"
     8 more before these
-    0s  Http.get("/search/app 8", private)  answered at once
+    0s  Http.get("/search/app 8", private, private)  answered at once
 "#;
     assert!(shown.contains(many), "{shown}");
 }
@@ -2096,18 +2096,21 @@ test "overrides" {
     let files = [("app.drip", app), ("plugins/http.drip", HTTP_PLUGIN)];
     let (_, code, shown) = drip("asks-settings", &files, &["test", "app.drip"]);
     assert_eq!(code, 1, "{shown}");
-    assert!(shown.contains(r#"Http.get("/same", private)"#), "{shown}");
     assert!(
-        shown.contains(r#"Http.get("/search/app", private, wait: 5s)"#),
+        shown.contains(r#"Http.get("/same", private, private)"#),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(r#"Http.get("/search/app", private, wait: 5s, private)"#),
         "{shown}"
     );
     // A test never reads the environment, so what it shows is in the source and no secret.
     assert!(
-        shown.contains(r#"Http.get("/search/in-tests", private)"#),
+        shown.contains(r#"Http.get("/search/in-tests", private, private)"#),
         "{shown}"
     );
     assert!(
-        shown.contains(r#"Http.get("/live/false", private)"#),
+        shown.contains(r#"Http.get("/live/false", private, private)"#),
         "{shown}"
     );
 }

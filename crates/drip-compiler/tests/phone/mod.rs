@@ -169,6 +169,9 @@ impl App {
                             Value::Int(30_000),
                             Value::Int(5),
                             Value::Int(8_388_608),
+                            Value::Map(_),
+                            // Sent as most forms are.
+                            Value::Int(0),
                         ],
                     ) if name.starts_with("http.Http.post") => {
                         let named = |name: &str| {

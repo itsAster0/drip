@@ -55,11 +55,15 @@ fn every_sample_can_be_released() {
     let permission = ["INTERNET", "POST_NOTIFICATIONS", "ACCESS_COARSE_LOCATION"]
         .map(|it| format!("<uses-permission android:name=\"android.permission.{it}\" />"))
         .join("");
+    let old = "android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"28";
+    let permission = format!("{permission}<uses-permission android:name=\"{old}\" />");
     let text = format!(
         "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"drip.sample\">{permission}<application /></manifest>"
     );
     fs::write(&own, text).unwrap();
-    for app in ["expenses", "habits", "news", "phone", "shop", "timer", "weather"] {
+    for app in [
+        "expenses", "habits", "news", "phone", "shop", "timer", "weather",
+    ] {
         // With what the plugins need.
         let native = folder.join(app);
         let (native, own) = (native.to_str().unwrap(), own.to_str().unwrap());

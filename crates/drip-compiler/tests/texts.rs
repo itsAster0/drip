@@ -1599,7 +1599,8 @@ fn the_table_of_another_engine_still_counts() {
     let old = hindi().split('|').take(51).collect::<Vec<_>>().join("|");
     phone.writes = vec![("de", format!("{}|new|newer", german())), ("hi", old)];
     phone.press("HI");
-    for text in ["१२,३४,५६७", "९:५१ pm", "३ जून २०२६", "बुधवार", "रविवार"] {
+    for text in ["१२,३४,५६७", "९:५१ pm", "३ जून २०२६", "बुधवार", "रविवार"]
+    {
         assert!(phone.has(text), "{text} in {}", phone.window.screen);
     }
     assert!(!phone.has("बुध"), "{}", phone.window.screen);

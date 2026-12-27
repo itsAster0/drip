@@ -1172,7 +1172,8 @@ pub mod tests {
                     Value::Int(15000),
                     Value::Int(5000),
                     Value::Int(10),
-                    Value::Int(8 << 20)
+                    Value::Int(8 << 20),
+                    Value::Map(vec![])
                 ]
             );
         }
@@ -1337,7 +1338,13 @@ pub mod tests {
 
     fn page(body: &str, status: i64) -> [Value; 5] {
         let cookies = text(&format!("after {body}"));
-        good(Value::Record(vec![text(body), Value::Int(status), cookies]))
+        let url = text("");
+        good(Value::Record(vec![
+            text(body),
+            Value::Int(status),
+            cookies,
+            url,
+        ]))
     }
 
     #[test]
@@ -1357,7 +1364,8 @@ pub mod tests {
                 Value::Int(15_000),
                 Value::Int(30_000),
                 Value::Int(5),
-                Value::Int(8_388_608)
+                Value::Int(8_388_608),
+                Value::Map(vec![])
             ]
         );
         assert_eq!(

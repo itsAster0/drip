@@ -933,7 +933,7 @@ fn what_a_phone_wrote_down_can_still_be_read() {
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(folder.join("plugins")).unwrap();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // The app had `downloads` in it when they were written down.
+    // The app had `downloads` in it when they were written down. The `url` of a page came later and was added by hand.
     let picks = "use downloads\nanswer Http with stand_in\n";
     fs::write(folder.join("app.drip"), picks).unwrap();
     fs::copy(

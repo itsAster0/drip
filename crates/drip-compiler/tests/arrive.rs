@@ -34,9 +34,11 @@ fn run_job(app: &mut App) {
 
 fn answers(app: &mut App, note: &str, status: i64) {
     let path = format!("post /notes {note}");
+    // With no cookies and no address.
     let page = [
         Value::Text("Why".into()),
         Value::Int(status),
+        Value::Text(String::new()),
         Value::Text(String::new()),
     ];
     app.answers_with(&path, Value::Record(page.into()));
