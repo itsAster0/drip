@@ -709,6 +709,9 @@ pub behavior Sheet(closed: () -> nil) {
   or else in one around it. So the header and the list can be in two views, and a screen that is there twice has no mix-up.
 - **A `pager` stays where the finger brought it** when it's drawn again with the same `at`, as a field keeps what was typed. It draws all its pages, so it
   is for a few and not for a thousand.
+- `peek` shows that much of each neighbour beyond the `gap` between pages. Both default to zero. Centre even the first and last
+  so the card stays the same size and in the same place. A lone page gets the whole width. Tap a visible edge to turn
+  the page safely, without pressing anything on it. A screen reader visits one page at a time.
 - **A finger pulls a `sheet` down and away**, which calls its `close`. A list in it goes first. When `close` doesn't close it, it comes back.
 
 - **A drag has a number like `scrolled()`.** What follows it takes the closest part around it that hears this drag, or itself. So one behaviour on ten cards
