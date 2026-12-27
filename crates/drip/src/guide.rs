@@ -6,7 +6,7 @@ const GUIDE: &str = include_str!("../../../docs/guide/guide.md");
 const HABITS: &str = "habits";
 
 /// Name, what it is about, and the page.
-pub const TOPICS: [(&str, &str, &str); 18] = [
+pub const TOPICS: [(&str, &str, &str); 19] = [
     (
         HABITS,
         "What people write from other languages, and what to write here",
@@ -41,6 +41,11 @@ pub const TOPICS: [(&str, &str, &str); 18] = [
         "workers",
         "Pure work on background threads",
         include_str!("../../../docs/guide/workers.md"),
+    ),
+    (
+        "slow",
+        "When a script holds up the screen, and the ways out",
+        include_str!("../../../docs/guide/slow.md"),
     ),
     (
         "screens",

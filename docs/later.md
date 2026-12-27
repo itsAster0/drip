@@ -68,7 +68,7 @@ each begins with a design.
 | 17 | Values from the environment while building, with a type | [They're there](settings.md#environment-at-build-time) |
 | 18 | More limits as settings, and settings of a plugin | [They're there](settings.md), with `drip settings` for the list. What keeps users safe is never a setting |
 | 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, and numbers that count. [Springs](views.md#springs) are there. Tried on one app with the rest, with frame times |
-| 20 | [A warning when a script holds up the screen](#a-script-that-holds-up-the-screen), while developing | How an app in development measures it, and a release has nothing of it. Small |
+| 20 | [A warning when a script holds up the screen](slow.md), while developing | [It's there](slow.md): thread CPU timing excluding GC, cheap sampling, phone log, `tools/android-edit`, `drip profile` and [the guide](guide/slow.md). Nothing in a release |
 | 21 | [Cheaper copies for workers](#cheaper-copies-for-workers) | Measure what the copies take. Then one packed block instead of a tree, for every type. Nothing changes in the language |
 | 22 | [`always`, `wait(until:)` and the plugin `flow`](#always-and-flow) | What an app needs to write its own limits, locks and retries in Drip. Before the port of VIT-AP Mate |
 | 23 | [`drip new` and a nicer command line](#drip-new-and-a-nicer-command-line) | [They're there](first-app.md). Only `drip`, nothing in the language |
@@ -330,17 +330,7 @@ one more duty: its native half sends them even when no script runs any more.
 
 ## A script that holds up the screen
 
-**The gap:** a long loop in an event runs on the engine's thread, so taps and new screens wait for it. Only the limit of 100,000,000 steps ends it, after about
-a second on a phone. Nobody tells the developer about shorter waits: `drip profile` measures each step, but only for who thinks of it, and on a computer.
-
-**What it could say:** `this tap held up the screen for 40 ms, at main.drip:12: use a worker fn`
-
-Ideas, not decided:
-- Measure each run of an event from its start to its next pause or its end, against the length of a frame. Name the event, and the line that took most of the
-  time if that costs little.
-- Only while developing. A release has nothing of it, unless a measurement shows that it costs nothing.
-- Name the ways out: a [`worker fn`](workers.md), a `wait(1ms)` now and then, or loading less at once.
-- **Never pause a long loop by itself:** another event could then see a change that is only half done.
+**Built.** See [slow.md](slow.md) and [guide/slow.md](guide/slow.md). While developing, Drip measures each run of the engine's thread (including drawing and layout) with thread CPU time excluding GC, warns once per place over 16 ms with the event, file and line and a fitting way out, and compiles none of it into a release.
 
 ## Cheaper copies for workers
 
