@@ -73,7 +73,7 @@ new one would change the interpreter, the model and the format.
 each: `home.Picker<text>`. The start has the same name.
 
 **A screen** is the same. `Stops()` as a value is a function that tells this one view, so `go` and `ask` need nothing more. The engine keeps
-the open screens in a row and draws only the last one, and the one below while [a finger drags back](screen.md#the-back-gesture).
+the open screens in a row. A page hides all below it except while [a finger drags back](screen.md#the-back-gesture).
 
 **`ask(Sure())`** tells the engine to open the screen, and then waits for the effect `screen.answer`. `back(true)` tells the answer: a record with
 the slots of a `bool?`, which the engine keeps for a moment and gives on as it is. So any type can be an answer.
@@ -84,6 +84,29 @@ the slots of a `bool?`, which the engine keeps for a moment and gives on as it i
 - After a bug or `else undo` in the same event, none of `go`, `ask`, `back` and `toast` since its last pause happened.
 - **`back` closes the screen whose button was tapped**, also when it comes late. When that one is gone already, nothing closes and the answer is
   dropped. Without this, a slow answer would close whatever is there by then, such as the page below.
+
+### A screen over a page
+
+```
+screen Sure(question: text) -> bool over dialog {
+  text(question)
+  button("Yes") { back(true) }
+  button("Cancel") { back() }
+}
+```
+
+- The screen chooses once, so `ask`, `go` and a test all open it alike. `over` also takes `sheet`, `menu` or a view of the app.
+  The compiler calls that view with `true`, a function that does `back()`, and the body of the screen. The screen keeps its inputs,
+  state and answer as usual. The effect `screen.over` tells the engine to keep drawing below and goes on the list for a release.
+- For another look, write `look dialog.panel { corners: 8 }`. For another panel, write a view with
+  `(open: bool, close: () -> nil, body: view)`. Use `above(close)` for the shade and a box with `tap { }` around `body()`
+  to catch taps inside. Its looks and behaviours decide where it lies and how it moves.
+- Draw down to the first page. Only the top panel takes taps or is read. A change below still shows, but only the top screen
+  starts automatic fetches. Asking a question shouldn't start work on a page the user can't act on.
+- Back, a finished back gesture, a tap outside or pulling a sheet away all close without an answer. A gesture that stops
+  leaves it open. On any close the same parts go out as when `open` turns false. The answer never waits for motion.
+- Tests can still see the page with `shows`. `press` and `write` reach only the panel. `answer` skips drawing as usual.
+  An update finds the same screen by name and inputs, and `saved` uses the same keys whether the screen is a panel or a page.
 
 **`toast("Saved")`** is a view of the language, `toast_shown`, over the page for 4 seconds, also when the clock is set back. A new one
 takes the place of the last, because a row of them would tell about things that are long over. Its look is `row.toast`. It stands above
@@ -220,8 +243,7 @@ size. Without a fixed `width` or `height` it fills the room that is there, as `p
 - **Letters grow as the user wants, in two cases less.** In a part with a fixed size below 48 in both directions they stay as they are, because it's a
   symbol, such as a tick or initials. And where a word has no room, the renderer makes the text smaller until no word is broken, but
   never smaller than the app wrote it.
-- **`says` is for everyone**, because an app has switches of its own too. `above` stays inside the language: it holds a body and has a place of its own,
-  so it's no behaviour. The slider follows the finger with a plain [behaviour](#behaviours).
+- **`says` is for everyone**, because an app has switches of its own too. `above` is a view too, because it holds a body and has a place of its own. The slider follows the finger with a plain [behaviour](#behaviours).
 - **A view with a look gets a box around it**, which wears the look. One without any gets none. So `look Notice { }` and `Notice("Hi", .small)` work for
   one's own views as for `badge`. The box is outside of the view, so a `says` at the top of the view
   tells the screen reader but changes no look.
@@ -428,7 +450,7 @@ It reads only what it needs for that. So a refresh in the background draws nothi
 each drawing it tells its [sources](sources.md#what-the-engine-does) which these are. A fetch that begins then is on the screen in the same
 frame.
 
-- **A screen under another one starts no fetch.** Nobody sees it, so that would only cost battery and data. One that runs already goes on,
+- **A screen under another one starts no automatic fetch**, even when it can be seen under a panel. One that runs already goes on,
   and what the screen has stays. When `back` shows it again, what got old by then is fetched.
 - A row that is far away doesn't count, also in a screen under another one. Each row can have a source of its own, such as `seats(bus.id)`,
   and 1,000 rows then fetch only for those near what can be seen.
@@ -550,7 +572,7 @@ view Notes(count: int) {
 
 - **Without `transition`, `enter` and `exit` take 200 ms.** Otherwise a look with only `enter: .fade` would do nothing, and nobody would see why.
 - **Only what is new on a screen that is already there comes in.** Not the parts of a screen that opens, or a hundred of them would move at once,
-  and not a row that is scrolled into view. The same for going: a row that is scrolled away and a screen that closes just go.
+  except for a panel over the page, and not a row that is scrolled into view. The same for going: a row that is scrolled away and a screen that closes just go.
 - **The outermost part that is gone decides how long all of it stays.** Those inside it go their own way meanwhile, so a sheet slides down while
   the shade around it fades. A part inside of one that has no `exit` goes at once.
 - **A part that is gone stays with the renderer, not in the layout.** The others take its room right away. Its view is closed, it hears nothing, and
