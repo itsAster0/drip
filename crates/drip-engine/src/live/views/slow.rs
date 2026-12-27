@@ -10,10 +10,13 @@ const LARGE_COLUMN: usize = 50;
 /// Maximum characters kept from a button or field label in a warning.
 const MAX_LABEL: usize = 32;
 
+/// Private text marker used by the test window (`\u{fdd0}`). Kept local so app code never imports `window`.
+const VEIL: char = '\u{fdd0}';
+
 /// Shortens a text label cleanly without splitting a UTF-8 character.
 fn clean_label(text: &str) -> Option<String> {
     let trimmed = text.trim();
-    if trimmed.is_empty() || trimmed.starts_with(crate::window::VEIL) {
+    if trimmed.is_empty() || trimmed.starts_with(VEIL) {
         return None;
     }
     let single: String = trimmed
@@ -35,7 +38,7 @@ fn text_of(tree: &Tree, node: Id) -> Option<String> {
         Content::Text(paragraph) => {
             let mut combined = String::new();
             for piece in &paragraph.pieces {
-                if piece.text.starts_with(crate::window::VEIL) {
+                if piece.text.starts_with(VEIL) {
                     return None;
                 }
                 combined.push_str(&piece.text);
