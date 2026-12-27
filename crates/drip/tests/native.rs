@@ -705,3 +705,39 @@ fn counts_plugin_checks_tests_and_generates_only_when_used() {
     );
     assert!(app.read("out/AndroidManifest.xml").contains("INTERNET"));
 }
+
+#[test]
+fn feel_counts_requests_and_ships_only_when_used() {
+    let app = App::new("feel", &[]);
+    for file in [
+        "plugins/feel.drip",
+        "plugins/feel_android/feel_android.drip",
+        "plugins/feel_android/native/FeelAnswer.kt",
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(file);
+        app.write(file, &fs::read_to_string(path).unwrap());
+    }
+    let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
+    app.write("main.drip", home);
+    assert_eq!(app.good(), "out: 0 effects, 0 native views\n");
+    assert!(!app.read("out/kotlin/files").contains("FeelAnswer"));
+
+    app.write(
+        "main.drip",
+        &format!(
+            "use feel\n{home}
+             test \"a choice and an error\" {{
+               Feel.select()
+               Feel.reject()
+               check(calls(Feel.select) == 1)
+               check(calls(Feel.reject) == 1)
+               check(calls(Feel.confirm) == 0)
+             }}"
+        ),
+    );
+    let tested = drip(&app.0, &["test", "main.drip"]);
+    assert!(tested.status.success(), "{tested:?}");
+    assert_eq!(app.good(), "out: 1 effects, 0 native views\n");
+    assert!(app.read("out/kotlin/files").contains("FeelAnswer.kt"));
+    assert!(!app.read("out/AndroidManifest.xml").contains("VIBRATE"));
+}
