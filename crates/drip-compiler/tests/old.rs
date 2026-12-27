@@ -156,7 +156,7 @@ fn how_long_it_is_kept_follows_state() {
     assert_eq!(app.see("passing"), "nothing");
 }
 
-/// After a failure it waits longer each time.
+/// After a failure it waits longer each time, with jitter in half to full of each step.
 #[test]
 fn after_a_failure_it_waits_longer_each_time() {
     let mut app = new();
@@ -164,9 +164,10 @@ fn after_a_failure_it_waits_longer_each_time() {
     for wait in [2, 4, 8, 16, 32, 64, 128, 256, 300, 300] {
         app.answers("news", "");
         assert_eq!(app.see("news"), "nothing, No signal");
-        app.moves(wait * SECOND - 1);
+        let half = wait * SECOND / 2;
+        app.moves(half - 1);
         assert!(app.asked.is_empty(), "too early after {wait} seconds");
-        app.moves(1);
+        app.moves(wait * SECOND - (half - 1));
         assert_eq!(app.asked.len(), 1, "too late after {wait} seconds");
     }
     // A good one starts over.
@@ -177,6 +178,29 @@ fn after_a_failure_it_waits_longer_each_time() {
     assert_eq!(app.see("news"), "one, old, No signal");
     app.moves(2 * SECOND);
     assert_eq!(app.asked.len(), 1);
+}
+
+/// Different phones spread their retries across `[base / 2, base]` instead of retrying in lockstep.
+#[test]
+fn failures_spread_with_different_seeds() {
+    let mut delays = std::collections::BTreeSet::new();
+    for seed in 1u64..=16 {
+        let mut app = new();
+        app.live.set_backoff_seed(seed);
+        app.show("news");
+        app.answers("news", "");
+        let due = app.live.next_tick().expect("retry scheduled");
+        let delay = due - app.now;
+        assert!(
+            (SECOND..=2 * SECOND).contains(&delay),
+            "delay {delay} out of [1000, 2000]"
+        );
+        delays.insert(delay);
+    }
+    assert!(
+        delays.len() > 8,
+        "expected distinct jittered delays, got {delays:?}"
+    );
 }
 
 /// It tries again when the network is back, and `refresh()` never waits.

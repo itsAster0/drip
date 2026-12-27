@@ -323,6 +323,8 @@ impl App {
         #[cfg(any(test, feature = "edits"))]
         slow.begin_startup(&mut vm);
         let mut live = Live::new(vm, module, saved, &mut said);
+        let random = random.unwrap_or_else(|| RandomState::new().hash_one(now.clock));
+        live.set_backoff_seed(random);
         #[cfg(any(test, feature = "edits"))]
         {
             live.views.warn_shared = true;
@@ -343,7 +345,7 @@ impl App {
             timers: Timers::default(),
             now,
             calls: Vec::new(),
-            random: random.unwrap_or_else(|| RandomState::new().hash_one(now.clock)),
+            random,
             has_window: false,
             bug: None,
             main_bug: None,

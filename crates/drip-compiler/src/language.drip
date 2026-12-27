@@ -1615,6 +1615,10 @@ pub fn event(run: () -> nil) -> bool {
 pub fn earlier(run: () -> nil) { touched += 1 }
 /// In `earlier { }`: what an older release saved under a name that is gone now, such as `older("weekly", true)`.
 pub fn older<T: Save>(name: text, value: T) { touched += 1 }
+/// Only for a plugin's stand-in in tests: pauses until `test_wake(name)` is called with the same name.
+pub fn test_wait(name: text) { Engine.wait() }
+/// Only for a plugin's stand-in in tests: wakes tasks paused in `test_wait(name)` and lets the app settle.
+pub fn test_wake(name: text) { Engine.wait() }
 
 // Looks and themes.
 

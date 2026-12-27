@@ -56,7 +56,7 @@ that the network is back.
   `fresh`, everything is that wasn't fetched since the app opened. What was never fetched isn't old: there is nothing yet.
 - **It fetches** what is shown and is old or was never fetched, and what `refresh()` asked for. Nothing else. What only a screen under
   another one shows isn't fetched before that one is seen again.
-- **After a failure** it waits 2 seconds, then twice as long each time, up to 5 minutes. The network coming back, or showing it again,
+- **After a failure** it waits 1 to 2 seconds (half to full, chosen at random), then twice as long each time, up to 2.5 to 5 minutes. The network coming back, or showing it again,
   ends the wait. `refresh()` never waits, and `expire()` changes nothing about it. When the clock was set back, the wait counts from that time, so it never gets longer.
 - **When no open screen shows it any more**, the fetch is cancelled, unless a `get()` waits for it. The state stays.
 - **After a good fetch** it sets `updated`, and `old` to false. When the script said `expire()` while the fetch ran, it stays old and
@@ -106,7 +106,7 @@ says `to.give(all)`, and says it again whenever something has changed.
 | Before the first answer | `loading` is true, as for any source |
 | While it's connected | `loading` and `is_old` are false, `error` is `nil`. It's right for as long as it's connected, whatever time passes |
 | When the connection is gone | The value stays, `is_old` is true, `error` says why, and `updated` when that was. `.Offline` when the block just ended |
-| When it tries again | After 2 seconds, then after twice as long each time, up to 5 minutes, like any source. It counts from the start again when the connection lasted longer than the last wait. So a server that hangs up at once isn't asked all the time |
+| When it tries again | After 1 to 2 seconds (half to full, at random), then after twice as long each time, up to 2.5 to 5 minutes, like any source. It counts from the start again when the connection lasted longer than the full last step. So a server that hangs up at once isn't asked all the time |
 | The network is back, or another one | It begins again at once, also when it's connected: the old connection may be dead, and nobody would hear of it |
 | The app goes to the back | It ends, and nothing is fetched for the screens. When the app is back, it begins again. Every other fetch goes on |
 | `refresh()`, `expire()` | It ends and begins again, because only the beginning asks for everything. One that expires as soon as it's there waits like after a failure |

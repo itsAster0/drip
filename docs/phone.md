@@ -71,6 +71,7 @@ for cached apps. We stop listening in the background on every version.
 Tests use `happen(Network.changed, network.Connection { status: .Online, metered: false })`
 or `happen(Battery.changed, battery.Charge { percent: 10, charging: false, saving: true })`.
 | [`unlock`](#screen-lock) | Works |
+| [`sockets`](sockets.md) | Works |
 
 ## Other apps
 
@@ -100,6 +101,10 @@ Android can reclaim the cache sooner. Don't save the address.
 Android 9 and later apply a JPEG's EXIF rotation. Android 8 can show the same photo sideways.
 Rotation keeps the caller in the template activity. If Android destroys the activity, a waiting call fails. After process death the app starts normally, drops the old reply and bounds
 any leftover partial files with the same cache limit.
+
+## Web sockets
+
+With [`use sockets`](guide/sockets.md), an app opens a `wss://` connection to a host listed in `needs Sockets(..)`, sends and receives UTF-8 text messages, and closes it cleanly when the block ends, when no screen shows the source, or when the app goes to the background. Binary frames fail with Close `1003`, unread messages pause reading at `message` (1 MB by default), and concurrent sends over the limit fail with `.Full`. See [sockets.md](sockets.md).
 
 ## Jobs at a moment
 

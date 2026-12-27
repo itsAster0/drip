@@ -845,6 +845,8 @@ fn once(
     // The calls of `event { }` with the task of each, and whether that came to its end.
     let mut events: HashMap<u64, (u64, bool)> = HashMap::new();
     let mut asked: HashMap<u64, Asked> = HashMap::new();
+    // Stand-in tasks paused on `test_wait(name)` until a test calls `test_wake(name)`.
+    let mut waiting: Vec<(u64, String)> = Vec::new();
     // What a test answers, with its place in `seen`, and how many answers came.
     let mut answers: HashMap<u64, usize> = HashMap::new();
     let mut answered = 0;
@@ -925,6 +927,7 @@ fn once(
                     if moving.is_some_and(|(id, _)| id == *call) {
                         moving = None;
                     }
+                    waiting.retain(|(id, _)| id != call);
                     if let Some(beside) = &mut beside {
                         beside.cancel(*call);
                     }
@@ -1133,6 +1136,24 @@ fn once(
                         let start = live.vm.name(EVENT);
                         if let Some(task) = event(&mut live, &mut said, APP, start) {
                             events.insert(call, (task, false));
+                        }
+                        timers.quiet(call, *now);
+                    }
+                    ("test.wait", [Value::Text(name)]) => {
+                        waiting.push((call, name.clone()));
+                    }
+                    ("test.wake", [Value::Text(name)]) => {
+                        let mut woken = Vec::new();
+                        waiting.retain(|(id, tag)| {
+                            if tag == name {
+                                woken.push(*id);
+                                false
+                            } else {
+                                true
+                            }
+                        });
+                        for waiter in woken {
+                            live.answer(&mut said, waiter, vec![]);
                         }
                         timers.quiet(call, *now);
                     }

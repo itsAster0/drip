@@ -565,7 +565,7 @@ fn run_with_probe(
         });
     }
 
-    let mut sim = SimState::new(plan, saved, now, clock_offset, channel, &test.start);
+    let mut sim = SimState::new(plan, saved, now, clock_offset, channel, &test.start, seed);
     let mut last_sync = sim.now;
     let mut dirty = true;
     let mut steps: Vec<Step> = vec![];
@@ -646,6 +646,7 @@ fn run_with_probe(
                         beside.cancel(*call);
                     }
                     sim.in_flight.retain(|it| it.call != *call);
+                    sim.waiting.retain(|(id, _)| id != call);
                 }
                 Out::Tell { effect, inputs } if sim.live.vm.text(*effect) == WAKE => {
                     if let [Value::Text(name), Value::Bool(there), Value::Int(at)] = &**inputs {
@@ -955,6 +956,24 @@ fn run_with_probe(
                                 begin_event(&mut sim.live, &mut sim.said, APP, start)
                             {
                                 sim.events.insert(call, (task, false));
+                            }
+                            sim.timers.quiet(call, sim.now);
+                        }
+                        ("test.wait", [Value::Text(name)]) => {
+                            sim.waiting.push((call, name.clone()));
+                        }
+                        ("test.wake", [Value::Text(name)]) => {
+                            let mut woken = Vec::new();
+                            sim.waiting.retain(|(id, tag)| {
+                                if tag == name {
+                                    woken.push(*id);
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                            for waiter in woken {
+                                sim.live.answer(&mut sim.said, waiter, vec![]);
                             }
                             sim.timers.quiet(call, sim.now);
                         }
@@ -1428,6 +1447,7 @@ struct SimState {
     own: Option<u64>,
     events: HashMap<u64, (u64, bool)>,
     asked: HashMap<u64, Asked>,
+    waiting: Vec<(u64, String)>,
     in_flight: Vec<InFlight>,
     effect_asked: HashMap<String, usize>,
     pending_nth: HashMap<String, VecDeque<usize>>,
@@ -1441,6 +1461,7 @@ struct SimState {
     hears_active: Vec<u32>,
     hears_background: Vec<u32>,
     channel: Option<String>,
+    seed: u64,
 }
 
 impl SimState {
@@ -1451,6 +1472,7 @@ impl SimState {
         clock_offset: i64,
         channel: Option<String>,
         start_name: &str,
+        seed: u64,
     ) -> Self {
         let mut said = Said::default();
         let hears = plan.hears.clone();
@@ -1461,6 +1483,7 @@ impl SimState {
             Some(saved),
             &mut said,
         );
+        live.set_backoff_seed(seed);
         let start = live.vm.name(start_name);
         let hears_language: Vec<u32> = hears
             .iter()
@@ -1495,6 +1518,7 @@ impl SimState {
             own,
             events: HashMap::new(),
             asked: HashMap::new(),
+            waiting: Vec::new(),
             in_flight: vec![],
             effect_asked: HashMap::new(),
             pending_nth: HashMap::new(),
@@ -1508,6 +1532,7 @@ impl SimState {
             hears_active,
             hears_background,
             channel,
+            seed,
         }
     }
 
@@ -1888,6 +1913,7 @@ fn kill_and_restart(
     let now = sim.now;
     let channel = sim.channel.clone();
     let offset = sim.clock_offset;
+    let seed = sim.seed;
     // Drop old VM and its `Saved` writer completely before reopening `Saved`.
     // When `lose_unsynced` is true, held (unsynced) writes are discarded on drop.
     drop(sim);
@@ -1913,7 +1939,7 @@ fn kill_and_restart(
         });
     }
     // Run `sim_setup` to re-register the test's `answer(..)` handlers, then start `main`.
-    let mut next = SimState::new(plan, reopened, now, offset, channel, setup);
+    let mut next = SimState::new(plan, reopened, now, offset, channel, setup, seed);
     // Settle `sim_setup` synchronously (it has no effects other than `GAVE`).
     settle_setup(&mut next);
     let main = next.live.vm.name(main_start);

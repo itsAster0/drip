@@ -74,6 +74,10 @@ import plugin.network.ConnectionKind
 import plugin.network.Mode
 import plugin.network_android.ProbeAnswer
 import plugin.network_android.NetworkAnswer
+import plugin.sockets.Socket
+import plugin.sockets_android.FrameDecoder
+import plugin.sockets_android.FrameEvent
+import plugin.sockets_android.SocketsAnswer
 import plugin.stand_in.Vtop
 import plugin.table.Ask
 import plugin.table.Cell
@@ -1950,5 +1954,446 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         press("Exactly")
         shows("done later")
+    },
+
+    "sockets_android exchanges text, fragments, pings, cookies, headers and closes cleanly" to {
+        val seenHeaders = CopyOnWriteArrayList<Map<String, String>>()
+        val seenClientFrames = LinkedBlockingQueue<WsServer.Companion.ClientFrame>()
+        val server = WsServer { req ->
+            seenHeaders += req.headers
+            WsServer.sendUpgrade(req.output, req.key)
+            // Pipelined right after 101:
+            WsServer.sendServerFrame(req.output, 0x1, "first".toByteArray())
+            // Fragmented UTF-8 with 4-byte emoji split across fragments and an interleaved Ping:
+            val moon = "🌙".toByteArray(Charsets.UTF_8)
+            WsServer.sendServerFrame(req.output, 0x1, "hi ".toByteArray() + moon.copyOfRange(0, 2), fin = false)
+            WsServer.sendServerFrame(req.output, 0x9, "abc".toByteArray(), fin = true)
+            WsServer.sendServerFrame(req.output, 0x0, moon.copyOfRange(2, 4), fin = true)
+            while (true) {
+                val frame = WsServer.readClientFrame(req.input) ?: break
+                seenClientFrames += frame
+                when (frame.opcode) {
+                    0x1 -> WsServer.sendServerFrame(req.output, 0x1, "echo:${String(frame.payload)}".toByteArray())
+                    0x8 -> {
+                        WsServer.sendServerClose(req.output, 1000, "")
+                        break
+                    }
+                }
+            }
+        }
+        server.use {
+            val script = Script(this)
+            val sockets = SocketsAnswer(script.app, server.tlsConfig())
+            fun wsThreads() = Thread.getAllStackTraces().keys.count { it.name == "websocket" }
+            until("no websocket threads") { wsThreads() == 0 }
+
+            // Non-wss and forbidden headers are rejected without touching the server.
+            same("failed 2", script.ask(Kinds.nil) { sockets.open(it, "ws://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20) })
+            same("failed 2", script.ask(Kinds.nil) { sockets.open(it, "https://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20) })
+            for (bad in listOf("Host" to "b.example.com", "Sec-WebSocket-Key" to "x", "A" to "b\r\nC: d")) {
+                same("failed 4 The connection has a header that can't be sent", script.ask(Kinds.nil) {
+                    sockets.open(it, "wss://chat.example.com/room", "", mapOf(bad), 5_000, 10_000, 0, 1L shl 20)
+                })
+            }
+            same(0, server.accepted.get())
+
+            // Certificate for another hostname fails during TLS handshake before any HTTP bytes or cookies are sent.
+            same("failed 4 The connection to the server isn't safe", script.ask(Kinds.nil) {
+                sockets.open(it, "wss://wrong.example.com/room", "wrong.example.com\t/\tfalse\ttrue\t0\tsecret\t1", emptyMap(), 5_000, 10_000, 0, 1L shl 20)
+            })
+            same(0, server.accepted.get(), "wrong hostname must fail before HTTP upgrade")
+
+            // Offline server returns Error.Offline (0).
+            val offlineSockets = SocketsAnswer(script.app, server.tlsConfig(offline = true))
+            same("failed 0", script.ask(Kinds.nil) {
+                offlineSockets.open(it, "wss://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20)
+            })
+
+            // Without a network a name has no address, and that is the same error.
+            same("failed 0", script.ask(Kinds.nil) {
+                SocketsAnswer(script.app).open(it, "wss://nowhere.invalid/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20)
+            })
+
+            // Real connection with matching and non-matching cookies plus custom header.
+            val jar = listOf(
+                "chat.example.com\t/room\tfalse\ttrue\t0\tsid\tok",
+                "other.example.com\t/\tfalse\ttrue\t0\tforeign\tno",
+            ).joinToString("\n")
+            val id = script.begin(Kinds.nil, stays = true) {
+                sockets.open(it, "wss://chat.example.com/room?id=7", jar, mapOf("X-Room" to "7"), 5_000, 10_000, 0, 1L shl 20)
+            }
+            same("", script.next())
+            same(1, wsThreads())
+            val reqHeaders = seenHeaders.single()
+            same("sid=ok", reqHeaders["cookie"])
+            same("7", reqHeaders["x-room"])
+            same("websocket", reqHeaders["upgrade"]?.lowercase())
+            same("13", reqHeaders["sec-websocket-version"])
+
+            // Client answered the interleaved Ping with a masked Pong with matching payload.
+            val pong = seenClientFrames.poll(5, TimeUnit.SECONDS)!!
+            same(0xA, pong.opcode)
+            check(pong.masked) { "client pong must be masked" }
+            same("abc", String(pong.payload))
+
+            // Receive both pipelined and fragmented text messages.
+            val got = ArrayList<String>()
+            while (got.size < 2) {
+                val batch = script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(id)) }!!
+                got += batch.removeSurrounding("[", "]").split(", ")
+            }
+            same(listOf("first", "hi 🌙"), got)
+
+            // Send UTF-8 text and verify masking + echo.
+            same("", script.ask(Kinds.nil) { sockets.send(it, Socket(id), "from phone ☀️") })
+            val sent = seenClientFrames.poll(5, TimeUnit.SECONDS)!!
+            same(0x1, sent.opcode)
+            check(sent.masked) { "client text frame must be masked" }
+            same("from phone ☀️", String(sent.payload))
+            same("[echo:from phone ☀️]", script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(id)) })
+
+            // Clean close with code and reason.
+            same("", script.ask(Kinds.nil) { sockets.close(it, Socket(id), 1000, "bye") })
+            val closeFrame = seenClientFrames.poll(5, TimeUnit.SECONDS)!!
+            same(0x8, closeFrame.opcode)
+            check(closeFrame.masked)
+            val closeCode = ((closeFrame.payload[0].toInt() and 0xFF) shl 8) or (closeFrame.payload[1].toInt() and 0xFF)
+            same(1000, closeCode)
+            same("bye", String(closeFrame.payload, 2, closeFrame.payload.size - 2))
+            script.app.cancelled(id)
+            until("websocket thread exited") { wsThreads() == 0 }
+        }
+    },
+
+    "sockets_android refuses bad handshakes, redirects, bad frames and binary data" to {
+        val clientCloseCodes = LinkedBlockingQueue<Int>()
+        val server = WsServer { req ->
+            when (req.path) {
+                "/bad-key" -> WsServer.sendUpgrade(req.output, req.key, acceptOverride = "AAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+                "/redirect" -> {
+                    req.output.write("HTTP/1.1 302 Found\r\nLocation: https://other.example.com/ws\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                    req.output.flush()
+                }
+                "/cut" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    // Header promises 20 bytes, only 4 sent before EOF.
+                    req.output.write(byteArrayOf(0x81.toByte(), 20, 'a'.code.toByte(), 'b'.code.toByte(), 'c'.code.toByte(), 'd'.code.toByte()))
+                    req.output.flush()
+                }
+                "/binary" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    WsServer.sendServerFrame(req.output, 0x2, byteArrayOf(1, 2, 3))
+                    WsServer.readClientFrame(req.input)?.takeIf { it.opcode == 0x8 && it.payload.size >= 2 }?.let {
+                        clientCloseCodes += ((it.payload[0].toInt() and 0xFF) shl 8) or (it.payload[1].toInt() and 0xFF)
+                    }
+                }
+                "/frag-ping" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    WsServer.sendServerFrame(req.output, 0x9, byteArrayOf(1), fin = false)
+                }
+                "/big-ping" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    WsServer.sendServerFrame(req.output, 0x9, ByteArray(126))
+                }
+                "/rsv" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    WsServer.sendServerFrame(req.output, 0x1, "hi".toByteArray(), rsv = 1)
+                }
+                "/masked" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    WsServer.sendServerFrame(req.output, 0x1, "hi".toByteArray(), masked = true)
+                }
+                "/huge-len" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    // 64-bit length = 100 MB (far above 4 KB limit), 0 payload bytes sent.
+                    val hdr = byteArrayOf(0x81.toByte(), 127, 0, 0, 0, 0, 0x06, 0x40, 0, 0)
+                    req.output.write(hdr)
+                    req.output.flush()
+                }
+                "/msb-len" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    val hdr = byteArrayOf(0x81.toByte(), 127, 0x80.toByte(), 0, 0, 0, 0, 1, 0, 0)
+                    req.output.write(hdr)
+                    req.output.flush()
+                }
+                "/non-minimal" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    val hdr = byteArrayOf(0x81.toByte(), 126, 0, 10) + ByteArray(10) { 'a'.code.toByte() }
+                    req.output.write(hdr)
+                    req.output.flush()
+                }
+                "/bad-utf8" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    WsServer.sendServerFrame(req.output, 0x1, byteArrayOf(0xFF.toByte(), 0xFE.toByte()))
+                }
+                "/bad-close" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    WsServer.sendServerClose(req.output, 1005, "")
+                }
+                "/frag-too-big" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    WsServer.sendServerFrame(req.output, 0x1, ByteArray(3000) { 'a'.code.toByte() }, fin = false)
+                    WsServer.sendServerFrame(req.output, 0x0, ByteArray(3000) { 'b'.code.toByte() }, fin = true)
+                }
+            }
+        }
+        server.use {
+            val script = Script(this)
+            val sockets = SocketsAnswer(script.app, server.tlsConfig())
+            fun openAndRead(path: String, maxMsg: Long = 4096L): String {
+                val id = script.begin(Kinds.nil, stays = true) {
+                    sockets.open(it, "wss://chat.example.com$path", "", emptyMap(), 5_000, 5_000, 0, maxMsg)
+                }
+                val opened = script.next()!!
+                if (opened.isNotEmpty()) return opened
+                val res = script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(id)) }!!
+                script.app.cancelled(id)
+                return res
+            }
+            same("failed 4 The server broke the web socket rules", openAndRead("/bad-key"))
+            same("failed 4 The server doesn't connect (302)", openAndRead("/redirect"))
+            same("failed 4 The connection broke off", openAndRead("/cut"))
+            same("failed 4 The server sent binary data", openAndRead("/binary"))
+            same(1003, clientCloseCodes.poll(5, TimeUnit.SECONDS))
+            same("failed 4 The server broke the web socket rules", openAndRead("/frag-ping"))
+            same("failed 4 The server broke the web socket rules", openAndRead("/big-ping"))
+            same("failed 4 The server broke the web socket rules", openAndRead("/rsv"))
+            same("failed 4 The server broke the web socket rules", openAndRead("/masked"))
+            same("failed 4 A message is too long", openAndRead("/huge-len"))
+            same("failed 4 The server broke the web socket rules", openAndRead("/msb-len"))
+            same("failed 4 The server broke the web socket rules", openAndRead("/non-minimal"))
+            same("failed 4 The server sent invalid text", openAndRead("/bad-utf8"))
+            same("failed 4 The server broke the web socket rules", openAndRead("/bad-close"))
+            same("failed 4 A message is too long", openAndRead("/frag-too-big"))
+        }
+    },
+
+    "sockets_android handles silence, ping keepalive, slow reader backpressure and send limit" to {
+        val sentBytes = AtomicInteger(0)
+        val stallRelease = CountDownLatch(1)
+        val server = WsServer { req ->
+            WsServer.sendUpgrade(req.output, req.key)
+            when (req.path) {
+                "/silent" -> {
+                    // Stay silent until client drops us.
+                    while (req.input.read() >= 0) Unit
+                }
+                "/keepalive" -> {
+                    var pongs = 0
+                    while (pongs < 3) {
+                        val frame = WsServer.readClientFrame(req.input) ?: break
+                        if (frame.opcode == 0x9) {
+                            WsServer.sendServerFrame(req.output, 0xA, frame.payload)
+                            pongs++
+                        }
+                    }
+                    WsServer.sendServerFrame(req.output, 0x1, "still-here".toByteArray())
+                    while (req.input.read() >= 0) Unit
+                }
+                "/flood" -> {
+                    val body = "x".repeat(60_000)
+                    for (i in 0 until 80) {
+                        val msg = "$i $body".toByteArray()
+                        WsServer.sendServerFrame(req.output, 0x1, msg)
+                        sentBytes.addAndGet(msg.size)
+                    }
+                    WsServer.sendServerClose(req.output, 1000, "")
+                }
+                "/stall-read" -> {
+                    // Never read from client so client TCP send buffer fills and hits outbound queue cap.
+                    stallRelease.await(15, TimeUnit.SECONDS)
+                }
+            }
+        }
+        server.use {
+            val script = Script(this)
+            val sockets = SocketsAnswer(script.app, server.tlsConfig())
+            fun wsThreads() = Thread.getAllStackTraces().keys.count { it.name == "websocket" }
+
+            // Silence longer than quiet -> Error.TimedOut (1).
+            val silentId = script.begin(Kinds.nil, stays = true) {
+                sockets.open(it, "wss://chat.example.com/silent", "", emptyMap(), 5_000, 350, 0, 1L shl 20)
+            }
+            same("", script.next())
+            same("failed 1", script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(silentId)) })
+            script.app.cancelled(silentId)
+
+            // Ping keepalive keeps connection alive past quiet (quiet=400ms, ping=120ms).
+            val aliveId = script.begin(Kinds.nil, stays = true) {
+                sockets.open(it, "wss://chat.example.com/keepalive", "", emptyMap(), 5_000, 400, 120, 1L shl 20)
+            }
+            same("", script.next())
+            same("[still-here]", script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(aliveId)) })
+            script.app.cancelled(aliveId)
+
+            // Slow reader backpressure: server cannot push all 4.8 MB while unread cap is 256 KB.
+            sentBytes.set(0)
+            val floodId = script.begin(Kinds.nil, stays = true) {
+                sockets.open(it, "wss://chat.example.com/flood", "", emptyMap(), 5_000, 10_000, 0, 256 * 1024L)
+            }
+            same("", script.next())
+            SystemClock.sleep(1000)
+            val held = sentBytes.get()
+            check(held < 3_000_000) { "server pushed $held bytes without client reading" }
+            val got = ArrayList<String>()
+            while (got.size < 80) {
+                val batch = script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(floodId)) }!!
+                got += batch.removeSurrounding("[", "]").split(", ").map { it.substringBefore(' ') }
+            }
+            same((0 until 80).map { "$it" }, got)
+            script.app.cancelled(floodId)
+
+            // Send size limit and outbound .Full backpressure.
+            val stallId = script.begin(Kinds.nil, stays = true) {
+                sockets.open(it, "wss://chat.example.com/stall-read", "", emptyMap(), 5_000, 10_000, 0, 8192L)
+            }
+            same("", script.next())
+            same("failed 4 The message is too long", script.ask(Kinds.nil) { sockets.send(it, Socket(stallId), "x".repeat(8193)) })
+            // Burst concurrent sends against a stalled peer until outbound queue hits limit (.Full == failed 3).
+            val payload = "y".repeat(6000)
+            repeat(60) { script.begin(Kinds.nil) { sockets.send(it, Socket(stallId), payload) } }
+            var sawFull = false
+            repeat(60) {
+                val r = script.next(200)
+                if (r == "failed 3") sawFull = true
+            }
+            check(sawFull) { "expected Error.Full when flooding a stalled socket" }
+            stallRelease.countDown()
+            script.app.ended()
+            until("all websocket threads stopped") { wsThreads() == 0 }
+        }
+    },
+
+    "sockets_android frame decoder never crashes or exceeds limit on random bytes" to {
+        val rng = java.util.Random(42)
+        val limit = 4096
+        repeat(500) {
+            val decoder = FrameDecoder(limit)
+            val total = 1 + rng.nextInt(4096)
+            val bytes = ByteArray(total).also(rng::nextBytes)
+            // Half the runs also exercise realistic header starts with random lengths/flags.
+            if (it % 2 == 0 && total >= 2) {
+                bytes[0] = (rng.nextInt(256)).toByte()
+                bytes[1] = (rng.nextInt(128)).toByte() // unmasked server frame
+            }
+            var off = 0
+            while (off < bytes.size) {
+                val step = minOf(1 + rng.nextInt(19), bytes.size - off)
+                val ok = decoder.feed(bytes, off, step) { ev ->
+                    if (ev is FrameEvent.Text) {
+                        check(ev.utf8Bytes <= limit) { "emitted ${ev.utf8Bytes} > $limit" }
+                    }
+                }
+                if (!ok) break
+                off += step
+            }
+        }
+    },
+
+    "sockets_android works inside connected source and closes in background and at engine end" to {
+        val joins = LinkedBlockingQueue<String>()
+        val pushes = LinkedBlockingQueue<String>()
+        val closed = CountDownLatch(1)
+        val server = WsServer { req ->
+            WsServer.sendUpgrade(req.output, req.key)
+            val first = WsServer.readClientFrame(req.input)
+            if (first != null && first.opcode == 0x1) joins += String(first.payload)
+            val msg = pushes.poll(5, TimeUnit.SECONDS)
+            if (msg != null) WsServer.sendServerFrame(req.output, 0x1, msg.toByteArray())
+            // Wait until client closes or disconnects.
+            while (true) {
+                val f = try {
+                    WsServer.readClientFrame(req.input)
+                } catch (_: java.io.IOException) {
+                    null
+                }
+                if (f == null || f.opcode == 0x8) {
+                    closed.countDown()
+                    break
+                }
+            }
+        }
+        server.use {
+            val app = App(runner.targetContext)
+            val real = drip.app.Plugins(app)
+            val ws = SocketsAnswer(app, server.tlsConfig())
+            val plugins = object : drip.plugin.Plugins(app) {
+                override val made = real.made
+                override val views = real.views
+                override fun asked(call: Long, effect: String, inputs: drip.plugin.Slots): Boolean {
+                    val name = effect.substringBefore(' ')
+                    if (!name.startsWith("sockets.Sockets.")) return real.asked(call, effect, inputs)
+                    when (name) {
+                        "sockets.Sockets.open" -> tries(call, effect, true, Kinds.nil) {
+                            ws.open(
+                                it,
+                                Kinds.text.read(inputs),
+                                Kinds.text.read(inputs),
+                                Kinds.map(Kinds.text, Kinds.text).read(inputs),
+                                Kinds.int.read(inputs),
+                                Kinds.int.read(inputs),
+                                Kinds.int.read(inputs),
+                                Kinds.int.read(inputs),
+                            )
+                        }
+                        "sockets.Sockets.send" -> tries(call, effect, false, Kinds.nil) {
+                            ws.send(it, Socket(Kinds.int.read(inputs)), Kinds.text.read(inputs))
+                        }
+                        "sockets.Sockets.next" -> tries(call, effect, false, Kinds.list(Kinds.text)) {
+                            ws.next(it, Socket(Kinds.int.read(inputs)))
+                        }
+                        "sockets.Sockets.close" -> tries(call, effect, false, Kinds.nil) {
+                            ws.close(it, Socket(Kinds.int.read(inputs)), Kinds.int.read(inputs), Kinds.text.read(inputs))
+                        }
+                        else -> return false
+                    }
+                    return true
+                }
+            }
+            fun wsThreads() = Thread.getAllStackTraces().keys.count { it.name == "websocket" }
+            val folder = files("ws_chat_engine")
+            val engine = drip.engine.Engine(folder, folder, folder, plugins)
+            val texts = CopyOnWriteArrayList<String>()
+            val phone = object : drip.engine.Phone {
+                override fun present(changes: java.nio.ByteBuffer) {
+                    val bytes = ByteArray(changes.remaining())
+                    changes.duplicate().get(bytes)
+                    texts += String(bytes, Charsets.ISO_8859_1)
+                }
+                override fun measure(questions: java.nio.ByteBuffer): java.nio.ByteBuffer {
+                    val count = questions.order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt()
+                    val answers = java.nio.ByteBuffer.allocateDirect(12 * count).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    repeat(count * 3) { answers.putInt(10) }
+                    return answers.apply { flip() }
+                }
+                override fun ended() = Unit
+                override fun failed(why: Throwable) { throw why }
+                override fun trouble(what: String) = Unit
+            }
+            val mod = runner.targetContext.assets.open("ws_chat").use { it.readBytes() }
+            pushes += "hello-live"
+            engine.start(mod, phone)
+            // Send an initial window size so the engine draws Live() and starts the connected source.
+            drip.renderer.Events(engine::deliver).window(drip.renderer.Window(400, 800, 1f, 1f, 0, 0, 0, 0, 0, false, false, false, 400))
+            same("join", joins.poll(5, TimeUnit.SECONDS))
+            until("screen shows hello-live") { texts.any { "hello-live" in it } }
+            same(1, wsThreads())
+
+            // Backgrounding closes the socket and ends its thread, just like `lines`.
+            main { engine.background() }
+            check(closed.await(5, TimeUnit.SECONDS)) { "server did not see close on background" }
+            until("no websocket thread in background") { wsThreads() == 0 }
+
+            // Returning to foreground reconnects and shows new messages.
+            pushes += "back-again"
+            main { engine.active() }
+            same("join", joins.poll(5, TimeUnit.SECONDS))
+            until("screen shows back-again") { texts.any { "back-again" in it } }
+            same(1, wsThreads())
+
+            // Ending the engine closes the socket and stops its thread.
+            engine.close()
+            until("no websocket thread after engine close") { wsThreads() == 0 }
+        }
     },
 )

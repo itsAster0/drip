@@ -20,7 +20,7 @@ mod live;
 #[path = "../../drip/src/maker.rs"]
 mod maker;
 
-const DOCUMENTS: [(&str, &str); 27] = [
+const DOCUMENTS: [(&str, &str); 28] = [
     ("README.md", include_str!("../../../README.md")),
     ("spec.md", include_str!("../../../docs/spec.md")),
     ("guide.md", include_str!("../../../docs/guide/guide.md")),
@@ -32,6 +32,7 @@ const DOCUMENTS: [(&str, &str); 27] = [
         "connections.md",
         include_str!("../../../docs/guide/connections.md"),
     ),
+    ("sockets.md", include_str!("../../../docs/guide/sockets.md")),
     ("state.md", include_str!("../../../docs/guide/state.md")),
     ("workers.md", include_str!("../../../docs/guide/workers.md")),
     ("slow.md", include_str!("../../../docs/guide/slow.md")),
@@ -71,7 +72,7 @@ const AROUND: &str = include_str!("documents.txt");
 const CLAIMS: &str = include_str!("claims.txt");
 
 /// Stand-ins for the plugins, and for files of the app. The ones in `plugins/` are the real ones.
-const OTHERS: [(&str, &str, bool); 22] = [
+const OTHERS: [(&str, &str, bool); 23] = [
     (
         "battery",
         include_str!("../../../plugins/battery.drip"),
@@ -91,6 +92,11 @@ const OTHERS: [(&str, &str, bool); 22] = [
     ("unlock", include_str!("../../../plugins/unlock.drip"), true),
     ("pick", include_str!("../../../plugins/pick.drip"), true),
     ("lines", include_str!("../../../plugins/lines.drip"), true),
+    (
+        "sockets",
+        include_str!("../../../plugins/sockets.drip"),
+        true,
+    ),
     (
         "switches",
         include_str!("../../../plugins/switches.drip"),

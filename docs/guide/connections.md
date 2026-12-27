@@ -1,6 +1,6 @@
 # Connections
 
-For what a server sends by itself, with a plugin that connects, such as `lines`. The block connects, asks for everything, and gives the source its new value whenever something changed:
+For what a server sends by itself, with `lines` (or `sockets` for both ways: `drip guide sockets`). The block connects, asks for everything, and gives the source its new value whenever something changed:
 
 ```
 use bus

@@ -185,6 +185,13 @@ const SPECS: &[Spec] = &[
         notes: &[],
     },
     Spec {
+        name: "sockets",
+        about: "Bidirectional text web sockets over TLS (wss://)",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "switches",
         about: "Remote feature switches changed without a release",
         deps: &[],

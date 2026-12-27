@@ -936,9 +936,9 @@ impl<'a> Checker<'a> {
         let mut wrong = vec![];
         match &**inputs {
             [] => return,
-            [host] if is(host, "host") => {
+            [host] if is(host, "host") || is(host, "wss") => {
                 if host.has_default {
-                    let message = "The `host` of an effect can't have a default".to_string();
+                    let message = format!("The `{}` of an effect can't have a default", host.name);
                     let fix = "leave it out, so that each file that needs it says which addresses it may ask";
                     wrong.push((host.span, message, fix));
                 }

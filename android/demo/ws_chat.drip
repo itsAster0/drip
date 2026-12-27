@@ -1,0 +1,24 @@
+use sockets
+needs Sockets("chat.example.com")
+
+source feed: [text] = connected { to => follow(to) }
+
+fn follow(to: Connected<[text]>) -> nil! {
+  return Sockets.open("/live") { socket =>
+    Sockets.send(socket, "join") else fail
+    to.give(feed.value)
+    while true {
+      let news = Sockets.next(socket) else fail
+      var all = feed.value
+      for one in news { all.push(one) }
+      to.give(all)
+    }
+  }
+}
+
+screen Live() {
+  text(if feed.is_old { "offline" } else { "live" })
+  for it in feed.value { text(it) }
+}
+
+fn main() { open(Live()) }

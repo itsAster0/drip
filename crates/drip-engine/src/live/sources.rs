@@ -6,11 +6,14 @@ use drip_code::border::Source;
 use std::rc::Rc;
 use store::Store;
 
-/// How long it waits after the first failure. Each one after it waits twice as long, up to `LONGEST`.
+/// How long it waits at most after the first failure. Each one after it waits twice as long, up to `LONGEST`.
+/// Actual waits pick a random duration in half to full of the current step so phones do not retry in lockstep.
 const FIRST: i64 = 2_000;
 const LONGEST: i64 = 5 * 60_000;
 /// `fresh for` or `keep for` less than this would fetch without an end.
 const SHORTEST: i64 = 1_000;
+/// Default SplitMix64 seed when the host does not supply one.
+const DEFAULT_JITTER: u64 = 0x517c_c1b7_2722_0a95;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Seen {
@@ -80,6 +83,8 @@ pub(super) struct Sources {
     crowded: bool,
     /// The app is in the background, so nobody sees what the screens show.
     away: bool,
+    /// State for jittering source retry delays across phones.
+    jitter: u64,
 }
 
 impl Sources {
@@ -95,7 +100,21 @@ impl Sources {
             due: i64::MIN,
             crowded: false,
             away: false,
+            jitter: DEFAULT_JITTER,
         }
+    }
+
+    /// Random delay in `[base / 2, base]` for the given failure count, spreading retries across phones.
+    fn backoff(&mut self, tries: u32) -> i64 {
+        let base = wait(tries);
+        let half = base / 2;
+        let span = (base - half) as u64 + 1;
+        self.jitter = self.jitter.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut bits = self.jitter;
+        bits = (bits ^ (bits >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        bits = (bits ^ (bits >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        bits ^= bits >> 31;
+        half + (bits % span) as i64
     }
 
     pub fn learn(&mut self, code: &Code) {
@@ -237,6 +256,11 @@ fn wait(tries: u32) -> i64 {
 
 /// What the app says about sources.
 impl<I: Interpreter> Live<I> {
+    /// Seeds the random jitter added to source retry delays. Replays pass the same seed so timings repeat.
+    pub fn set_backoff_seed(&mut self, seed: u64) {
+        self.sources.jitter = seed;
+    }
+
     /// What time it is, in milliseconds since 1970. The app says so before everything else that comes from outside, and at
     /// [`next_tick`](Self::next_tick).
     pub fn tick(&mut self, out: &mut impl Outside, now: i64) {
@@ -732,8 +756,10 @@ impl<I: Interpreter> Live<I> {
         } else if expired {
             // As for any other fetch that always says this.
             place.tries += 1;
-            if place.tries > 1 {
-                place.again = now.saturating_add(wait(place.tries - 1));
+            let tries = place.tries;
+            if tries > 1 {
+                let delay = self.sources.backoff(tries - 1);
+                self.sources.place(scope, fetch).again = now.saturating_add(delay);
             }
         }
     }
@@ -812,14 +838,18 @@ impl<I: Interpreter> Live<I> {
         place.failed = !good;
         if !good {
             place.tries += 1;
-            place.again = now.saturating_add(wait(place.tries));
+            let tries = place.tries;
+            let delay = self.sources.backoff(tries);
+            self.sources.place(scope, fetch).again = now.saturating_add(delay);
             return;
         }
         if std::mem::take(&mut place.expired) {
             // The first time it's fetched again right away. A fetch that always does this must not go on without an end.
             place.tries += 1;
-            if place.tries > 1 {
-                place.again = now.saturating_add(wait(place.tries - 1));
+            let tries = place.tries;
+            if tries > 1 {
+                let delay = self.sources.backoff(tries - 1);
+                self.sources.place(scope, fetch).again = now.saturating_add(delay);
             }
             self.has_answer(scope, at);
             self.keep(scope, source.old, &[1]);

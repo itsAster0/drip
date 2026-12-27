@@ -1006,7 +1006,13 @@ impl<'t> Lower<'t> {
             return name.to_string();
         }
         let hosts = self.hosts(effect);
-        let web = matches!(&self.app.decls[effect].kind, DeclKind::Effect { inputs, .. } if !inputs.is_empty());
+        let (web, wss) = match &self.app.decls[effect].kind {
+            DeclKind::Effect { inputs, .. } => match &**inputs {
+                [first] => (true, first.name == "wss"),
+                _ => (false, false),
+            },
+            _ => (false, false),
+        };
         if web && hosts.is_empty() {
             // The engine takes a name without an address for an effect that has nothing to do with the web, and lets it through.
             self.cannot(
@@ -1015,7 +1021,11 @@ impl<'t> Lower<'t> {
                 "write them with `needs` at the top of the file",
             );
         }
-        drip_code::needs::with_hosts(name, &hosts)
+        if wss {
+            drip_code::needs::with_wss(name, &hosts)
+        } else {
+            drip_code::needs::with_hosts(name, &hosts)
+        }
     }
 
     fn hosts(&self, effect: Id) -> Vec<&'t str> {
@@ -1338,6 +1348,28 @@ impl<'t> Lower<'t> {
         if self.is_language(id, "lock_take") {
             let name = self.in_order(&call.inputs, &[Type::Text]).concat();
             return Some((self.ask("lock.take".into(), name, &Type::Bool), Type::Bool));
+        }
+        if self.is_language(id, "test_wait") || self.is_language(id, "test_wake") {
+            let what = if self.is_language(id, "test_wait") {
+                "test_wait"
+            } else {
+                "test_wake"
+            };
+            if !self.test {
+                self.cannot(
+                    self.f.place.span,
+                    format!("`{what}` works only in a test"),
+                    "",
+                );
+                return Some((vec![], Type::Nil));
+            }
+            let name = self.in_order(&call.inputs, &[Type::Text]).concat();
+            let effect = if what == "test_wait" {
+                "test.wait"
+            } else {
+                "test.wake"
+            };
+            return Some((self.ask(effect.into(), name, &Type::Nil), Type::Nil));
         }
         None
     }

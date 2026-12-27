@@ -886,3 +886,64 @@ fn unlock_only_in_apps_that_use_it() {
     assert!(native().contains("UnlockAnswer.kt"));
     assert!(permission());
 }
+
+#[test]
+fn sockets_stand_in_sim_and_only_when_used() {
+    let dir = temp_dir("sockets");
+    let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
+    fs::write(dir.join("main.drip"), home).unwrap();
+    assert!(good(&dir, &["plugin"]).contains("sockets"));
+    good(&dir, &["plugin", "add", "sockets"]);
+    let native = || {
+        good(&dir, &["native", "main.drip", "out"]);
+        fs::read_to_string(dir.join("out/kotlin/files")).unwrap()
+    };
+    assert!(!native().contains("SocketsAnswer"));
+    fs::write(
+        dir.join("main.drip"),
+        r#"use sockets
+needs Sockets("chat.example.com")
+
+saved source messages: [text] = connected { to => follow(to) }
+
+fn follow(to: Connected<[text]>) -> nil! {
+  return Sockets.open("/chat") { socket =>
+    Sockets.send(socket, "join") else fail
+    to.give(messages.value)
+    while true {
+      let news = Sockets.next(socket) else fail
+      var all = messages.value
+      for one in news { all.push(one) }
+      to.give(all)
+    }
+  }
+}
+
+screen Chat() {
+  if messages.is_old { text("Not connected") }
+  for it in messages.value { text(it) }
+}
+
+fn main() { open(Chat()) }
+
+test "web socket receives, drops and reconnects" {
+  open(Chat())
+  check(sockets.sent() == ["join"])
+  sockets.receive("hello")
+  check(shows("hello"))
+  sockets.drop()
+  check(shows("Not connected") && shows("hello"))
+  Clock.move(2s)
+  check(sockets.sent() == ["join", "join"])
+  sockets.receive("back")
+  check(shows("back") && !shows("Not connected"))
+}
+"#,
+    )
+    .unwrap();
+    good(&dir, &["test", "main.drip"]);
+    good(&dir, &["sim", "main.drip", "--runs", "3", "--seed", "1"]);
+    let files = native();
+    assert!(files.contains("SocketsAnswer.kt"));
+    assert!(files.contains("Frames.kt"));
+}

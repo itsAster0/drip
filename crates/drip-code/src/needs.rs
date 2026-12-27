@@ -14,6 +14,23 @@ pub fn with_hosts(effect: &str, hosts: &[&str]) -> String {
 /// After the name of an effect that opens something for a block.
 const BLOCK: &str = "{}";
 
+/// Marks an effect whose addresses use `wss://` instead of `https://`. No host begins with `@`.
+const WSS: &str = "@wss";
+
+/// The name of an effect as the module has it, for one whose addresses use `wss://`.
+pub fn with_wss(effect: &str, hosts: &[&str]) -> String {
+    [&[effect, WSS], hosts].concat().join(" ")
+}
+
+/// Whether an effect expects `wss://` addresses rather than `https://`.
+pub fn is_wss(name: &str) -> bool {
+    name.strip_prefix(TELL)
+        .unwrap_or(name)
+        .split(' ')
+        .skip(1)
+        .any(|it| it == WSS)
+}
+
 /// The name of an effect that stays open after its answer, as in `Camera.open() { camera => .. }`.
 pub fn with_block(effect: &str) -> String {
     format!("{effect} {BLOCK}")
@@ -85,7 +102,7 @@ const MOST_VALUES: usize = 256;
 pub fn without_hosts(name: &str) -> (&str, Vec<&str>) {
     let mut parts = name.strip_prefix(TELL).unwrap_or(name).split(' ');
     let effect = parts.next().unwrap_or("");
-    let hosts = parts.filter(|it| *it != BLOCK && !it.starts_with('~'));
+    let hosts = parts.filter(|it| *it != BLOCK && *it != WSS && !it.starts_with('~'));
     (effect, hosts.collect())
 }
 
@@ -105,20 +122,30 @@ pub fn allow<'a>(name: &'a str, inputs: &mut [Value]) -> Result<&'a str, &'stati
     let Some(Value::Text(url)) = inputs.first_mut() else {
         return Err("it has no address");
     };
-    *url = whole(url, &hosts)?;
+    *url = whole_for(url, &hosts, is_wss(name))?;
     Ok(effect)
 }
 
 /// The whole address, when one of these hosts is in it. One that starts with `/` belongs to the only host.
+#[cfg(test)]
 fn whole(url: &str, hosts: &[&str]) -> Result<String, &'static str> {
+    whole_for(url, hosts, false)
+}
+
+fn whole_for(url: &str, hosts: &[&str], wss: bool) -> Result<String, &'static str> {
+    let prefix = if wss { "wss://" } else { "https://" };
     let (host, rest) = if url.starts_with('/') {
         match hosts {
             [host] if !host.starts_with('*') => (host.to_string(), url),
             _ => return Err("it doesn't say which of the hosts it's for"),
         }
     } else {
-        let after = url.strip_prefix("https://");
-        let after = after.ok_or("it doesn't start with `https://` or `/`")?;
+        let after = url.strip_prefix(prefix);
+        let after = after.ok_or(if wss {
+            "it doesn't start with `wss://` or `/`"
+        } else {
+            "it doesn't start with `https://` or `/`"
+        })?;
         let end = after.find(['/', '?', '#']).unwrap_or(after.len());
         let (host, rest) = after.split_at(end);
         let host = host.to_ascii_lowercase();
@@ -136,7 +163,7 @@ fn whole(url: &str, hosts: &[&str]) -> Result<String, &'static str> {
     if !hosts.iter().any(fits) {
         return Err("the file doesn't say that it needs this host");
     }
-    let mut out = format!("https://{host}");
+    let mut out = format!("{prefix}{host}");
     // A space or a letter such as `ä` can't be in an address, and a line break in one could become a line of its own.
     for byte in rest.bytes() {
         if byte.is_ascii_graphic() && byte != b'\\' {
@@ -276,6 +303,39 @@ mod tests {
         let open = with_hosts(&with_block("Socket.open"), &["a.com"]);
         assert_eq!(without_hosts(&open), ("Socket.open", vec!["a.com"]));
         assert!(has_block(&open) && !has_block("Http.get a.com"));
+        // `wss://` effects only allow `wss://` or `/`, and keep `has_block` and `for_plugin` intact.
+        let wss = with_wss(&with_block("sockets.Sockets.open"), &["*.b.com", "a.com"])
+            + &marks(&[false, true]);
+        assert!(has_block(&wss) && is_wss(&wss) && !is_wss(&open));
+        assert_eq!(
+            without_hosts(&wss),
+            ("sockets.Sockets.open", vec!["*.b.com", "a.com"])
+        );
+        assert_eq!(for_plugin(&wss), "sockets.Sockets.open *.b.com a.com");
+        let single_wss = with_wss(&with_block("sockets.Sockets.open"), &["a.com"]);
+        assert_eq!(
+            ask(&single_wss, "/chat"),
+            (
+                Ok("sockets.Sockets.open".into()),
+                Value::Text("wss://a.com/chat".into())
+            )
+        );
+        assert_eq!(
+            ask(&wss, "wss://A.com:443/chat?room=1"),
+            (
+                Ok("sockets.Sockets.open".into()),
+                Value::Text("wss://a.com/chat?room=1".into())
+            )
+        );
+        for bad in [
+            "ws://a.com/chat",
+            "https://a.com/chat",
+            "http://a.com/chat",
+            "wss://evil.com/chat",
+        ] {
+            assert!(ask(&wss, bad).0.is_err(), "{bad}");
+        }
+        assert!(ask(&name, "wss://a.com/x").0.is_err());
     }
 
     #[test]

@@ -227,11 +227,23 @@ impl<'a> Checker<'a> {
                 parts.push(None);
                 continue;
             };
-            if opens(inputs) {
-                native = Some("opens something");
-                parts.push(None);
-                continue;
-            }
+            let (expected_inputs, expected_result) = if opens(inputs) {
+                if !test {
+                    native = Some("opens something");
+                    parts.push(None);
+                    continue;
+                }
+                let Type::OrError(_, kind) = result else {
+                    parts.push(None);
+                    continue;
+                };
+                (
+                    &inputs[..inputs.len() - 1],
+                    Type::OrError(Type::Nil.into(), *kind),
+                )
+            } else {
+                (&inputs[..], result.clone())
+            };
             let called = format!("{name}.{}", call.name);
             let Some(part) = (id + 1..=id + count).find(|&it| self.decls[it].name == called) else {
                 let message = format!("This doesn't say what `{called}` does");
@@ -252,14 +264,14 @@ impl<'a> Checker<'a> {
             };
             let fits = function.generics.is_empty()
                 && self.decls[part].scope.is_none()
-                && inputs
+                && expected_inputs
                     .get(function.inputs.len()..)
                     .is_some_and(|rest| rest.iter().all(|input| input.has_default))
-                && function.inputs.iter().zip(&**inputs).all(same)
-                && function.result == *result
+                && function.inputs.iter().zip(expected_inputs).all(same)
+                && function.result == expected_result
                 && *told == self.gives_no_result(part);
             if !fits {
-                let shown = self.look_of(call);
+                let shown = self.look_of(call, test);
                 wrong.push((
                     self.decls[part].span,
                     format!("`{called}` looks different in the effect"),
@@ -296,7 +308,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `get(url: text) -> Page!`
-    fn look_of(&self, call: &EffectCall) -> String {
+    fn look_of(&self, call: &EffectCall, test: bool) -> String {
         let EffectKind::Call {
             inputs,
             result,
@@ -305,15 +317,27 @@ impl<'a> Checker<'a> {
         else {
             return call.name.clone();
         };
-        let inputs = inputs.iter();
+        let (inputs, result) = if test && opens(inputs) {
+            let kind = match result {
+                Type::OrError(_, kind) => *kind,
+                _ => self.known.error,
+            };
+            (
+                &inputs[..inputs.len() - 1],
+                Type::OrError(Type::Nil.into(), kind),
+            )
+        } else {
+            (&inputs[..], result.clone())
+        };
         let inputs: Vec<String> = inputs
+            .iter()
             .map(|it| format!("{}: {}", it.name, self.show(&it.ty)))
             .collect();
         let shown = format!("{}({})", call.name, inputs.join(", "));
         if *told {
             shown
         } else {
-            format!("{shown} -> {}", self.show(result))
+            format!("{shown} -> {}", self.show(&result))
         }
     }
 

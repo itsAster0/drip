@@ -76,16 +76,16 @@ fn a_broken_one_begins_again_with_everything() {
     app.moves(HOUR);
     app.sends(wire, &[]);
     assert_eq!(app.see("posts"), "a1 b2, old, It took too long");
-    app.moves(2 * SECOND - 1);
+    app.moves(SECOND - 1);
     assert_eq!(app.count, 2);
-    app.moves(1);
+    app.moves(SECOND + 1);
     assert_eq!(app.see("posts"), "a1 b2, old, loading, It took too long");
     app.connects("posts");
     app.answers("all", "b 3");
     assert_eq!(app.see("posts"), "b3");
 }
 
-/// One that breaks as soon as it's there waits longer each time. One that lasted begins from 2 seconds.
+/// One that breaks as soon as it's there waits longer each time, with jitter in half to full of each step. One that lasted begins from 1-2 seconds.
 #[test]
 fn it_waits_longer_when_it_never_lasts() {
     let mut app = new();
@@ -94,10 +94,11 @@ fn it_waits_longer_when_it_never_lasts() {
         let wire = begins(&mut app);
         let count = app.count;
         app.sends(wire, &[]);
-        app.moves(wait * SECOND - 1);
-        assert_eq!(app.count, count, "after {wait} seconds");
-        app.moves(1);
-        assert_eq!(app.count, count + 1, "after {wait} seconds");
+        let half = wait * SECOND / 2;
+        app.moves(half - 1);
+        assert_eq!(app.count, count, "too early after {wait} seconds");
+        app.moves(wait * SECOND - (half - 1));
+        assert_eq!(app.count, count + 1, "too late after {wait} seconds");
     }
     let wire = begins(&mut app);
     app.moves(HOUR);
@@ -105,6 +106,28 @@ fn it_waits_longer_when_it_never_lasts() {
     let count = app.count;
     app.moves(2 * SECOND);
     assert_eq!(app.count, count + 1);
+}
+
+#[test]
+fn reconnects_spread_across_seeds() {
+    let mut delays = std::collections::BTreeSet::new();
+    for seed in 1u64..=16 {
+        let mut app = new();
+        app.live.set_backoff_seed(seed);
+        let wire = connected(&mut app);
+        app.sends(wire, &[]);
+        let due = app.live.next_tick().expect("reconnect scheduled");
+        let delay = due - app.now;
+        assert!(
+            (SECOND..=2 * SECOND).contains(&delay),
+            "delay {delay} out of [1000, 2000]"
+        );
+        delays.insert(delay);
+    }
+    assert!(
+        delays.len() > 8,
+        "expected distinct reconnect delays, got {delays:?}"
+    );
 }
 
 #[test]
