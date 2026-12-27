@@ -188,6 +188,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         fun value(what: Int, of: Int) = if (followed and (1 shl what) != 0) followedTo[what] else now[of]
         alpha = value(Follow.OPACITY, Look.OPACITY).coerceIn(0f, 1f)
         val scale = value(Follow.SCALE, Look.SCALE).coerceIn(0f, 1000f)
+        val oldScale = scaleX
         scaleX = scale
         scaleY = scale
         val oldTx = translationX
@@ -202,7 +203,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
             translationY += zoomY + height * (inZoom - 1) / 2
         }
         rotation = value(Follow.TURN, Look.TURN)
-        if (translationX != oldTx || translationY != oldTy) screen.wakeShaders()
+        if (translationX != oldTx || translationY != oldTy || scaleX != oldScale) screen.wakeShaders()
     }
 
     // Two fingers

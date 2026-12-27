@@ -377,8 +377,10 @@ internal class Screen(
     /** A box can be moved by its look too. */
     private fun View.shift(x: Float, y: Float) {
         if (this is BoxPart) return shift(x, y)
+        val moved = translationX != x || translationY != y
         translationX = x
         translationY = y
+        if (moved) wakeShaders()
     }
 
     fun recolour(view: View) {

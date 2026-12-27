@@ -1337,7 +1337,7 @@ impl<'a> FnCtx<'a, '_> {
                         }
                         out.push_str(&a_out);
                     }
-                    arg_entries.push((s, arg_sty, !a_out.is_empty()));
+                    arg_entries.push((s, arg_sty, false));
                     total_steps = total_steps.saturating_add(st);
                 }
                 None => {
@@ -1412,7 +1412,7 @@ impl<'a> FnCtx<'a, '_> {
                         }
                         out.push_str(&a_out);
                     }
-                    arg_entries.push((s, arg_sty, !a_out.is_empty()));
+                    arg_entries.push((s, arg_sty, false));
                     steps = steps.saturating_add(st);
                 }
                 None => {
