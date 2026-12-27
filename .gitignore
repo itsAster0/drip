@@ -4,3 +4,5 @@
 .DS_Store
 
 .env
+# Notes and backups of whoever works on Drip, with keys in them.
+/.work
