@@ -2297,6 +2297,34 @@ fn git(folder: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// One repository can have the app next to its server.
+#[test]
+fn an_app_in_a_folder_of_a_repository_is_released() {
+    let app = Project::new("inside/app");
+    let top = app.0.parent().unwrap();
+    let server = top.with_file_name("release-inside.git");
+    for old in [&top.join(".git"), &server] {
+        let _ = std::fs::remove_dir_all(old);
+    }
+    let release = ["release", "app.drip", "AndroidManifest.xml"];
+    app.drip(&release);
+    git(top, &["init", "--quiet"]);
+    git(top, &["add", "."]);
+    git(top, &["commit", "--quiet", "-m", "One"]);
+    git(
+        top,
+        &["init", "--quiet", "--bare", server.to_str().unwrap()],
+    );
+    git(top, &["remote", "add", "origin", server.to_str().unwrap()]);
+    git(top, &["push", "--quiet", "-u", "origin", "main"]);
+    app.write("app.drip", &SCRIPT.replace("\"/\"", "\"/2\""));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_drip"));
+    let command = command.env("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"));
+    let out = command.args(release).current_dir(&app.0).output().unwrap();
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+    assert!(out.status.success());
+}
+
 /// Both would make release 2, and phones would keep the first of them.
 #[test]
 fn two_developers_never_make_the_same_release() {

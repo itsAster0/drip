@@ -31,9 +31,9 @@ pub fn look(project: &Path, asked: bool) -> Result<()> {
         let out = git(project, args, &[])?;
         Some(String::from_utf8_lossy(&out).trim().to_string())
     };
-    if line(&["rev-parse", "--show-toplevel"]).is_none() {
+    let Some(top) = line(&["rev-parse", "--show-toplevel"]) else {
         return not("this folder isn't in git");
-    }
+    };
     let names = ["rev-parse", "--abbrev-ref", "@{upstream}"];
     let (Some(upstream), Some(branch)) = (line(&names), line(&["symbolic-ref", "--short", "HEAD"]))
     else {
@@ -69,7 +69,7 @@ pub fn look(project: &Path, asked: bool) -> Result<()> {
         is_list.then(|| (path.to_string(), about.rsplit(' ').next().unwrap_or("")))
     });
     let theirs: BTreeMap<String, &str> = theirs.collect();
-    let ours = ours(project)?;
+    let ours = ours(project, Path::new(&top))?;
     let missing = theirs.keys().filter(|it| !ours.contains_key(*it));
     let missing = numbers(missing);
     if !missing.is_empty() {
@@ -88,8 +88,8 @@ pub fn look(project: &Path, asked: bool) -> Result<()> {
     Ok(())
 }
 
-/// Each list here, with the name that git gives to what is in it.
-fn ours(project: &Path) -> Result<BTreeMap<String, String>> {
+/// Each list here, with the name that git gives to what is in it. `top` is the folder of the repository.
+fn ours(project: &Path, top: &Path) -> Result<BTreeMap<String, String>> {
     let folder = project.join("release/sent");
     if !folder.is_dir() {
         return Ok(BTreeMap::new());
@@ -101,9 +101,14 @@ fn ours(project: &Path) -> Result<BTreeMap<String, String>> {
     if paths.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let input = paths.join("\n") + "\n";
-    let hashes = git(project, &["hash-object", "--stdin-paths"], input.as_bytes());
-    let hashes = hashes.ok_or_else(|| one("git can't read release/sent".into()))?;
+    let not = || one("git can't read release/sent".into());
+    // Git reads these from the top of the repository, also when the app is in a folder of it.
+    let inside = git(project, &["rev-parse", "--show-prefix"], &[]).ok_or_else(not)?;
+    let inside = String::from_utf8_lossy(&inside);
+    let inside = inside.trim_end_matches('\n');
+    let input: String = paths.iter().map(|it| format!("{inside}{it}\n")).collect();
+    let hashes = git(top, &["hash-object", "--stdin-paths"], input.as_bytes());
+    let hashes = hashes.ok_or_else(not)?;
     let hashes = String::from_utf8_lossy(&hashes).into_owned();
     let hashes = hashes.lines().map(str::to_string);
     Ok(paths.into_iter().zip(hashes).collect())
