@@ -573,4 +573,127 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         at(10, "table of motions has no 5") { share(1, 2, 5, 0) }
         at(12, "a shared way") { share(1, 2, 1, 2) }
     },
+
+    "week: day to week, rapid reversals, next class, row open and tap in week" to {
+        shows("Operating Systems")
+        shows("Data Structures")
+        shows("Computer Networks")
+        settle()
+        savePng("week-day", rawPixels())
+
+        fun activeFlightsNow(): List<SharedFlight> {
+            val found = ArrayList<SharedFlight>()
+            fun walk(view: android.view.View) {
+                if (view is BoxPart) view.flight?.let { found += it }
+                if (view is android.view.ViewGroup) {
+                    for (i in 0 until view.childCount) walk(view.getChildAt(i))
+                }
+            }
+            walk(renderer.view)
+            return found
+        }
+        fun activeFlights(): List<SharedFlight> = main { activeFlightsNow() }
+        fun textView(label: String): android.view.View? {
+            fun walk(view: android.view.View): android.view.View? {
+                if (view is TextPart && view.lines?.words == label) return view
+                if (view is android.view.ViewGroup) {
+                    for (i in 0 until view.childCount) walk(view.getChildAt(i))?.let { return it }
+                }
+                return null
+            }
+            return walk(renderer.view)
+        }
+        fun tapLabel(label: String) {
+            val (x, y) = main {
+                val v = textView(label) ?: throw Wrong("missing $label")
+                IntArray(2).also(v::getLocationOnScreen).let { it[0] + v.width / 2 to it[1] + v.height / 2 }
+            }
+            down(x, y)
+            SystemClock.sleep(25)
+            up(x, y)
+        }
+        fun boxHeightOf(label: String): Int = main {
+            val v = textView(label) ?: throw Wrong("missing $label")
+            (v.parent as android.view.View).height
+        }
+        fun topOf(label: String): Int = main {
+            val v = textView(label) ?: throw Wrong("missing $label")
+            IntArray(2).also(v::getLocationOnScreen)[1]
+        }
+
+        // 1. Day -> Week: 3 shared cards fly (mon1, mon2, mon3), zero extra engine blocks during flight.
+        val blocks = java.util.concurrent.atomic.AtomicInteger()
+        drip.demo.DemoActivity.watch = { what, _ -> if (what == "block") blocks.incrementAndGet() }
+        tapLabel("Week")
+        until("week flights active") { activeFlightsNow().size >= 3 }
+        SystemClock.sleep(60)
+        savePng("week-mid-flip", rawPixels())
+        until("week settled") { activeFlightsNow().isEmpty() && textView("118") != null }
+        drip.demo.DemoActivity.watch = null
+        same(1, blocks.get(), "exactly 1 engine block for day -> week")
+        savePng("week-week", rawPixels())
+
+        // 2. Rapid day <-> week reversals mid-flight: 4 quick taps, no negative sizes, no troubles.
+        val badSizes = Collections.synchronizedList(ArrayList<String>())
+        main {
+            renderer.view.viewTreeObserver.addOnPreDrawListener {
+                for (f in activeFlightsNow()) {
+                    if (f.curWidth < 0f || f.curHeight < 0f) badSizes += "${f.curWidth}x${f.curHeight}"
+                }
+                true
+            }
+        }
+        tapLabel("Week") // back to Day
+        SystemClock.sleep(65)
+        savePng("week-mid-back", rawPixels())
+        tapLabel("Week") // mid-flight back to Week
+        SystemClock.sleep(65)
+        tapLabel("Week") // mid-flight back to Day
+        SystemClock.sleep(65)
+        tapLabel("Week") // mid-flight back to Week
+        SystemClock.sleep(65)
+        tapLabel("Week") // settle back to Day
+        until("rapid reversals settled on Day") { activeFlightsNow().isEmpty() && textView("Computer Networks") != null }
+        same(emptyList<String>(), badSizes.toList(), "no negative flight sizes on rapid day/week taps")
+
+        // 3. "Next class": mon1 (Top) and mon2 (Day) cross each other in opposite directions!
+        tapLabel("Next class")
+        until("next class flights active") { activeFlightsNow().size >= 2 }
+        SystemClock.sleep(70)
+        savePng("week-mid-next", rawPixels())
+        until("next class settled") { activeFlightsNow().isEmpty() }
+        savePng("week-next-end", rawPixels())
+        val dsTop = topOf("Data Structures")
+        val osTop = topOf("Operating Systems")
+        val dsHeight = boxHeightOf("Data Structures")
+        val osHeight = boxHeightOf("Operating Systems")
+        check(dsTop < osTop && dsHeight > osHeight + 100) {
+            "Data Structures should be big card on top: dsTop=$dsTop osTop=$osTop dsH=$dsHeight osH=$osHeight"
+        }
+
+        // 4. Tap row in Day() to open and grow, then tap again to close.
+        val beforeOpenH = boxHeightOf("Operating Systems")
+        tapLabel("Operating Systems")
+        SystemClock.sleep(70)
+        savePng("week-mid-open", rawPixels())
+        shows("Prof. Somebody, slot A1")
+        settle()
+        savePng("week-opened", rawPixels())
+        val afterOpenH = boxHeightOf("Operating Systems")
+        check(afterOpenH > beforeOpenH + 20) { "opened row should grow: before=$beforeOpenH after=$afterOpenH" }
+        tapLabel("Operating Systems")
+        SystemClock.sleep(70)
+        savePng("week-mid-close", rawPixels())
+        until("closed row details gone") { textView("Prof. Somebody, slot A1") == null }
+        settle()
+        val afterCloseH = boxHeightOf("Operating Systems")
+        check(abs(afterCloseH - beforeOpenH) <= 2) { "closed row should return to original height: before=$beforeOpenH after=$afterCloseH" }
+
+        // 5. Switch to Week, tap "118" (Tuesday) -> Day 1 with Probability and Statistics.
+        tapLabel("Week")
+        until("week open for tap") { activeFlightsNow().isEmpty() && textView("118") != null }
+        tapLabel("118")
+        until("tuesday day settled") { activeFlightsNow().isEmpty() && textView("Probability and Statistics") != null }
+        same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList(), "week troubles")
+    },
 )
