@@ -70,3 +70,5 @@ fn below(area: Area) -> Placed {
   return Placed { parts }
 }
 ```
+
+With `use feel`, call `Feel.select()` for a new choice, `Feel.confirm()` for success or `Feel.reject()` for an error. Android respects the user's settings. Test a request with `check(calls(Feel.reject) == 1)`.
