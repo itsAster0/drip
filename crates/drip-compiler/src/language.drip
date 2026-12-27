@@ -1603,6 +1603,14 @@ type Look {
   opacity: Moving
   blur: num
   corners: Corner
+  corners_top: Corner
+  corners_bottom: Corner
+  corners_start: Corner
+  corners_end: Corner
+  corners_top_start: Corner
+  corners_top_end: Corner
+  corners_bottom_start: Corner
+  corners_bottom_end: Corner
   border: num
   shadow: Shadow
   clip: bool

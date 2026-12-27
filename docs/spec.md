@@ -844,7 +844,7 @@ What a `look` can set:
 |---|---|
 | Space | `pad` `pad_x` `pad_y` `pad_start` `pad_end` `pad_top` `pad_bottom` `gap` `width` `height` `align` `justify` |
 | Fill | `fill` `gradient` `gradient_angle` `opacity` `blur` |
-| Edge | `corners` `border` `shadow` `clip` |
+| Edge | `corners` `corners_top` `corners_bottom` `corners_start` `corners_end` `corners_top_start` `corners_top_end` `corners_bottom_start` `corners_bottom_end` `border` `shadow` `clip` |
 | Text | `ink` `font` `text_align` `lines` |
 | Motion | `enter` `exit` `transition` `scale` `move` `move_down` `rotate` |
 

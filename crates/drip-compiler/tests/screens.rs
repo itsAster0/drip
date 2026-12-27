@@ -4225,6 +4225,76 @@ fn pad_for_the_sides_mirrors_and_transitions() {
 }
 
 #[test]
+fn corners_for_each_corner_mirror_and_override() {
+    let mut phone = Phone::moving(
+        r#"
+        theme Base {
+          corners { small: 4  card: 16  large: 24 }
+        }
+        look box.group_top {
+          corners: .small
+          corners_top: .card
+          selected { corners_top_start: .large }
+        }
+        look box.top_only { corners_top: 14 }
+        state on = false
+        screen Home() {
+          button("Toggle") { on = !on }
+          button("Grow") { Base.with(corner_scale: 2).use() }
+          box(.group_top, fill: #FFFFFF) {
+            says(.Tab, on:)
+            text("first")
+          }
+          box(.group_top, corners_bottom: 0, fill: #FFFFFF) { text("flat_bottom") }
+          box(.top_only, corners: 6, fill: #FFFFFF) { text("all_four") }
+          box(corners_start: 10, corners_end: 2, fill: #FFFFFF) { text("sides") }
+          box(corners_top_start: 2, corners_top_end: 6, corners_bottom_end: 10, corners_bottom_start: 14, fill: #FFFFFF) {
+            text("four")
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    // `[top-left, top-right, bottom-right, bottom-left]` of the box holding this label.
+    let corners_of = |phone: &Phone, label: &str| {
+        let nodes = &phone.window.screen.nodes;
+        let text_id = phone
+            .window
+            .parts()
+            .into_iter()
+            .find_map(|it| it.text.filter(|t| t.1 == label).map(|t| t.0))
+            .expect(label);
+        let box_id = nodes[&text_id].parent.unwrap();
+        nodes[&box_id].look.corners
+    };
+
+    assert_eq!(corners_of(&phone, "first"), [16.0, 16.0, 4.0, 4.0]);
+    assert_eq!(corners_of(&phone, "flat_bottom"), [16.0, 16.0, 0.0, 0.0]);
+    assert_eq!(corners_of(&phone, "all_four"), [6.0, 6.0, 6.0, 6.0]);
+    assert_eq!(corners_of(&phone, "sides"), [10.0, 2.0, 2.0, 10.0]);
+    assert_eq!(corners_of(&phone, "four"), [2.0, 6.0, 10.0, 14.0]);
+
+    // `selected { corners_top_start: .large }` changes only the start-top corner.
+    phone.press("Toggle", "");
+    assert_eq!(corners_of(&phone, "first"), [24.0, 16.0, 4.0, 4.0]);
+
+    // Right-to-left mirrors start and end corners (`[te, ts, bs, be]`).
+    let mut rtl = Window::begins();
+    rtl[39] = 1;
+    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    phone.draw();
+    assert_eq!(corners_of(&phone, "first"), [16.0, 24.0, 4.0, 4.0]);
+    assert_eq!(corners_of(&phone, "sides"), [2.0, 10.0, 10.0, 2.0]);
+    assert_eq!(corners_of(&phone, "four"), [6.0, 2.0, 14.0, 10.0]);
+
+    // Theme corner scale scales named corners, not literal numbers.
+    phone.press("Grow", "");
+    assert_eq!(corners_of(&phone, "first"), [32.0, 48.0, 8.0, 8.0]);
+    assert_eq!(corners_of(&phone, "flat_bottom"), [32.0, 32.0, 0.0, 0.0]);
+    assert_eq!(corners_of(&phone, "four"), [6.0, 2.0, 14.0, 10.0]);
+}
+
+#[test]
 fn image_takes_corners_from_input_and_theme() {
     let mut phone = Phone::new(
         r#"

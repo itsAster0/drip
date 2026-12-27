@@ -718,7 +718,7 @@ impl Views {
                     // The same as `Fit` while it has its own shape.
                     fit: Fit::Fill,
                     tint: Color::None,
-                    corner: looks.corner(worn.theme, &set) * tree.unit(),
+                    corner: looks.corner(worn.theme, &set, "corners_top_start") * tree.unit(),
                 }
             };
             tree.set_content(part.node, picture)
@@ -795,7 +795,14 @@ impl Views {
                     follows,
                 }),
             }
-            let mut look = look(looks, tree.unit(), worn.theme, &set, &pressed);
+            let mut look = look(
+                looks,
+                tree.unit(),
+                tree.right_to_left(),
+                worn.theme,
+                &set,
+                &pressed,
+            );
             look.shift[0] *= mirror;
             if part.means == Means::Zoom {
                 look.cut_off = true;
@@ -1541,16 +1548,35 @@ fn motion(tree: &mut Tree, ms: i64) -> u16 {
 }
 
 /// How a box is drawn, also while a finger is on it.
-fn look(looks: &mut Looks, unit: f32, theme: i64, set: &Set, pressed: &Set) -> Look {
+fn look(
+    looks: &mut Looks,
+    unit: f32,
+    right_to_left: bool,
+    theme: i64,
+    set: &Set,
+    pressed: &Set,
+) -> Look {
     let border = set.plain("border").unwrap_or(0.0) * unit;
     let shadow = match set.got("shadow") {
         Some(Got::Case(0, depth)) => depth as f32 * unit,
         _ => 0.0,
     };
+    let [ts, te, bs, be] = [
+        "corners_top_start",
+        "corners_top_end",
+        "corners_bottom_start",
+        "corners_bottom_end",
+    ]
+    .map(|it| looks.corner(theme, set, it) * unit);
+    let corners = if right_to_left {
+        [te, ts, bs, be]
+    } else {
+        [ts, te, be, bs]
+    };
     let mut look = Look {
         fill: looks.color(theme, set, "fill"),
         gradient: looks.color(theme, set, "gradient"),
-        corners: [looks.corner(theme, set) * unit; 4],
+        corners,
         border,
         shadow,
         shadow_down: shadow / 2.0,

@@ -115,6 +115,29 @@ impl Set {
         }
     }
 
+    /// Expands `corners` and its four side pairs of this layer into the four corners, keeping more specific ones from the same layer.
+    fn expand_corners(&mut self) {
+        let at = |name| {
+            LOOK.iter()
+                .position(|it| *it == name)
+                .expect("a field of `Look`")
+        };
+        let all = self.0[at("corners")].take();
+        let top = self.0[at("corners_top")].take();
+        let bottom = self.0[at("corners_bottom")].take();
+        let start = self.0[at("corners_start")].take();
+        let end = self.0[at("corners_end")].take();
+        for (name, first, second) in [
+            ("corners_top_start", top, start),
+            ("corners_top_end", top, end),
+            ("corners_bottom_start", bottom, start),
+            ("corners_bottom_end", bottom, end),
+        ] {
+            let slot = &mut self.0[at(name)];
+            *slot = slot.or(first).or(second).or(all);
+        }
+    }
+
     /// Adds what these say about anything that is still open. The last one comes first, and one that only counts sometimes before the others.
     pub fn fill(&mut self, sets: &[(i64, Set)], when: i64) {
         for only_sometimes in [true, false] {
@@ -499,11 +522,13 @@ impl Looks {
             };
             if got.is_none() {
                 set.expand_pad();
+                set.expand_corners();
                 return shared;
             }
             set.0[at] = got;
         }
         set.expand_pad();
+        set.expand_corners();
         shared
     }
 
@@ -584,8 +609,8 @@ impl Looks {
         self.length(theme, set, field, Group::Space)
     }
 
-    pub fn corner(&self, theme: i64, set: &Set) -> f32 {
-        self.length(theme, set, "corners", Group::Corner)
+    pub fn corner(&self, theme: i64, set: &Set, field: &str) -> f32 {
+        self.length(theme, set, field, Group::Corner)
     }
 
     fn length(&self, theme: i64, set: &Set, field: &str, group: Group) -> f32 {

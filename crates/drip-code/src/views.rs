@@ -93,7 +93,7 @@ pub fn named(name: &str) -> i64 {
 /// What a look can set, in the order of `Look` in the file of the language. A part tells the place here, and then the value: a colour, a
 /// whole number, and which case of an `enum` as `Int`, the number in a case as `Num`, and of a font the name, the size and
 /// whether it's bold.
-pub const LOOK: [&str; 32] = [
+pub const LOOK: [&str; 40] = [
     "pad",
     "pad_x",
     "pad_y",
@@ -112,6 +112,14 @@ pub const LOOK: [&str; 32] = [
     "opacity",
     "blur",
     "corners",
+    "corners_top",
+    "corners_bottom",
+    "corners_start",
+    "corners_end",
+    "corners_top_start",
+    "corners_top_end",
+    "corners_bottom_start",
+    "corners_bottom_end",
     "border",
     "shadow",
     "clip",
