@@ -37,6 +37,10 @@ pub struct Built<'t> {
     owners: Vec<Option<Id>>,
     /// Functions reachable from the entry points before inlining.
     reached: HashSet<FuncId>,
+    /// First source place for each used permanent `Look` ID.
+    look_places: BTreeMap<u16, Place>,
+    /// First source place for each used `Whens` bit.
+    when_places: BTreeMap<u8, Place>,
     pub(crate) made: Made<'t>,
     pub(crate) app: &'t App,
 }
@@ -273,7 +277,8 @@ fn build_all<'t>(
     }
     let mut module = emit::module(funcs, &numbers, &made.types, &made.tables, &lent, consts);
     module.settings = app.settings;
-    module.needs = collect_needs(&module, &numbers, &chosen);
+    let (needs, look_places, when_places) = collect_needs(&module, &numbers, &chosen);
+    module.needs = needs;
     let module = drip_code::check(module).map_err(|refused| {
         let place = places
             .get(refused.func)
@@ -315,6 +320,8 @@ fn build_all<'t>(
         sites,
         owners,
         reached,
+        look_places,
+        when_places,
         made,
         app,
     })
@@ -558,6 +565,27 @@ impl<'t> Built<'t> {
         asks
     }
 
+    /// Every VM instruction present in the emitted module, with its first source place.
+    pub fn op_places(&self) -> Vec<(Op, Place)> {
+        let mut first: BTreeMap<u8, (Op, Place)> = BTreeMap::new();
+        for (func, places) in self.module.funcs.iter().zip(&self.places) {
+            for (ins, &place) in func.code.iter().zip(places) {
+                first.entry(ins.op as u8).or_insert((ins.op, place));
+            }
+        }
+        first.into_values().collect()
+    }
+
+    /// Permanent `Look` IDs used by the emitted module, with their first source places.
+    pub fn look_places(&self) -> &BTreeMap<u16, Place> {
+        &self.look_places
+    }
+
+    /// `Whens` bits used by the emitted module, with their first source places.
+    pub fn when_places(&self) -> &BTreeMap<u8, Place> {
+        &self.when_places
+    }
+
     /// The events that something in the module waits for: each effect with its part, and where the `on` is.
     pub fn events(&self) -> Vec<((Id, usize), Place)> {
         let runs = self.runs.iter();
@@ -741,15 +769,23 @@ fn collect_needs(
     module: &drip_code::Module,
     numbers: &HashMap<FuncId, usize>,
     chosen: &HashMap<FuncId, emit::Chosen>,
-) -> ModuleNeeds {
+) -> (ModuleNeeds, BTreeMap<u16, Place>, BTreeMap<u8, Place>) {
     let mut whens = 0u64;
-    let mut looks_set = BTreeSet::new();
-    for &id in numbers.keys() {
+    let mut look_places = BTreeMap::new();
+    let mut when_places = BTreeMap::new();
+    let mut ordered_ids: Vec<(usize, FuncId)> = numbers.iter().map(|(&id, &at)| (at, id)).collect();
+    ordered_ids.sort_unstable();
+    for (_, id) in ordered_ids {
         let func = &chosen[&id];
-        whens |= func.whens();
-        looks_set.extend(func.looks().iter().copied());
+        for &(look_id, place) in func.looks() {
+            look_places.entry(look_id).or_insert(place);
+        }
+        for &(bit, place) in func.whens() {
+            whens |= 1u64 << bit;
+            when_places.entry(bit).or_insert(place);
+        }
     }
-    let looks: Vec<u16> = looks_set.into_iter().collect();
+    let looks: Vec<u16> = look_places.keys().copied().collect();
 
     let digests = &language_caps().digests;
     let mut caps = BTreeMap::new();
@@ -788,9 +824,13 @@ fn collect_needs(
         add_cap(&format!("setting.{name}"));
     }
 
-    ModuleNeeds {
-        whens,
-        looks,
-        caps: caps.into_iter().collect(),
-    }
+    (
+        ModuleNeeds {
+            whens,
+            looks,
+            caps: caps.into_iter().collect(),
+        },
+        look_places,
+        when_places,
+    )
 }

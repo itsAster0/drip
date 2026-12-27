@@ -636,7 +636,7 @@ fn empty(place: Place) -> Func {
         results: vec![],
         slots: vec![],
         looks: vec![],
-        whens: 0,
+        whens: vec![],
         blocks: vec![new_block(place)],
     }
 }
@@ -652,14 +652,30 @@ fn new_block(place: Place) -> crate::ir::Block {
 }
 
 impl<'t> Lower<'t> {
-    pub(super) fn note_look(&mut self, id: u16) {
-        if !self.f.func.looks.contains(&id) {
-            self.f.func.looks.push(id);
+    pub(super) fn note_look(&mut self, id: u16, span: Span) {
+        if !self.f.func.looks.iter().any(|&(k, _)| k == id) {
+            self.f.func.looks.push((
+                id,
+                Place {
+                    file: self.f.code.file,
+                    span,
+                    site: 0,
+                },
+            ));
         }
     }
 
-    pub(super) fn note_when(&mut self, bit: u8) {
-        self.f.func.whens |= 1u64 << bit;
+    pub(super) fn note_when(&mut self, bit: u8, span: Span) {
+        if !self.f.func.whens.iter().any(|&(b, _)| b == bit) {
+            self.f.func.whens.push((
+                bit,
+                Place {
+                    file: self.f.code.file,
+                    span,
+                    site: 0,
+                },
+            ));
+        }
     }
 
     fn of(

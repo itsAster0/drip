@@ -35,7 +35,8 @@ pub fn lacks(build: &List, release: &List) -> Vec<Lack> {
         let mut compare = Compare::new(build, release, false);
         let names = |inputs: &[(String, Type)]| inputs.iter().map(|i| i.0.clone()).collect();
         let (old, new): (Vec<_>, Vec<_>) = (names(&look.inputs), names(&wanted.inputs));
-        let same = old == new
+        let same = look.meaning == wanted.meaning
+            && old == new
             && look
                 .inputs
                 .iter()
@@ -216,6 +217,8 @@ mod tests {
             changed(&|l| look(l, &|g| g.inputs[0].0 = "to".into())),
             different
         );
+        // Same shape, bumped meaning version -> counts as changed.
+        assert_eq!(changed(&|l| look(l, &|g| g.meaning = 2)), different);
         // `Page` is what both give back, and `Link` is inside that.
         let post = Lack::Changed(feature(Kind::Effect, "Http.post"));
         let both = [different[0].clone(), post];
@@ -228,6 +231,7 @@ mod tests {
         let nothing = Look {
             inputs: vec![],
             result: Type::Nil,
+            meaning: 1,
         };
         assert_eq!(
             changed(&|l| _ = l.features.insert(scan.clone(), nothing.clone())),

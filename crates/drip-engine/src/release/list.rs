@@ -10,7 +10,7 @@ use super::{MAX_FILE, MAX_FILES, MAX_LIST, MAX_RELEASE, Name};
 
 const START: &[u8; 4] = b"DREL";
 /// Goes up only when older apps must not follow a list any more.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// The signature was right, so it isn't damaged.
 const NEWER: &str = "it's for a newer app, which only the store has";
 /// How many types may be inside each other. Reading them uses the stack.
@@ -89,7 +89,7 @@ pub struct Feature {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Kind {
-    /// A version of the instructions
+    /// Module container format version
     Code,
     Effect,
     Part,
@@ -98,6 +98,12 @@ pub enum Kind {
     Tell,
     /// A bundled file in the APK: `fonts/<name>.ttf`, `pictures/<name>` or `icons/<name>.png`.
     Asset,
+    /// A VM instruction, by permanent name.
+    Op,
+    /// A `Look` field or `Whens` condition, by permanent name.
+    Look,
+    /// An app `Settings` entry, by permanent name.
+    Setting,
 }
 
 /// What a feature looks like from the script.
@@ -105,6 +111,30 @@ pub enum Kind {
 pub struct Look {
     pub inputs: Vec<(String, Type)>,
     pub result: Type,
+    /// Semantic meaning version (starts at 1; raised if meaning changes while keeping the same shape).
+    pub meaning: u16,
+}
+
+impl Look {
+    pub fn plain(inputs: Vec<(String, Type)>, result: Type) -> Self {
+        Self {
+            inputs,
+            result,
+            meaning: 1,
+        }
+    }
+
+    pub fn empty() -> Self {
+        Self::plain(vec![], Type::Nil)
+    }
+
+    pub fn versioned(meaning: u16) -> Self {
+        Self {
+            inputs: vec![],
+            result: Type::Nil,
+            meaning,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -147,11 +177,14 @@ pub struct Field {
 impl fmt::Display for Feature {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.kind {
-            Kind::Code => write!(f, "version {} of the instructions", self.name),
+            Kind::Code => write!(f, "a newer module format"),
             Kind::Effect | Kind::Tell => write!(f, "the effect {}", self.name),
             Kind::Part => write!(f, "the part {}", self.name),
             Kind::Event => write!(f, "the event {}", self.name),
             Kind::Asset => write!(f, "the file {}", self.name),
+            Kind::Op => write!(f, "the instruction {}", self.name),
+            Kind::Look => write!(f, "the look {}", self.name),
+            Kind::Setting => write!(f, "the setting {}", self.name),
         }
     }
 }
@@ -210,8 +243,20 @@ impl List {
         let types = self.types.iter().filter(|(name, _)| names.contains(*name));
         let mut can = Writer::default();
         can.types(types.collect::<Vec<_>>());
-        can.features(&self.features);
+        can.features_shape(&self.features);
         can.list(&self.permissions, |out, name| out.text(name));
+        let bumped: Vec<_> = self
+            .features
+            .iter()
+            .filter(|(_, look)| look.meaning > 1)
+            .collect();
+        if !bumped.is_empty() {
+            can.list(&bumped, |out, (feature, look)| {
+                out.bytes.push(feature.kind as u8);
+                out.text(&feature.name);
+                out.bytes.extend(look.meaning.to_le_bytes());
+            });
+        }
         super::sha256(&can.bytes).to_string()[..16].into()
     }
 
@@ -384,6 +429,18 @@ impl Writer {
         });
     }
 
+    fn features_shape(&mut self, features: &BTreeMap<Feature, Look>) {
+        self.list(features, |out, (feature, look)| {
+            out.bytes.push(feature.kind as u8);
+            out.text(&feature.name);
+            out.list(&look.inputs, |out, (name, ty)| {
+                out.text(name);
+                out.ty(ty);
+            });
+            out.ty(&look.result);
+        });
+    }
+
     fn features(&mut self, features: &BTreeMap<Feature, Look>) {
         self.list(features, |out, (feature, look)| {
             out.bytes.push(feature.kind as u8);
@@ -393,6 +450,7 @@ impl Writer {
                 out.ty(ty);
             });
             out.ty(&look.result);
+            out.bytes.extend(look.meaning.to_le_bytes());
         });
     }
 
@@ -540,12 +598,26 @@ impl<'a> Reader<'a> {
             [3] => Kind::Event,
             [4] => Kind::Tell,
             [5] => Kind::Asset,
+            [6] => Kind::Op,
+            [7] => Kind::Look,
+            [8] => Kind::Setting,
             _ => return Err(NEWER),
         };
         let name = self.text()?;
         let inputs = self.list(|r| Ok((r.text()?, r.ty(DEPTH)?)))?;
         let result = self.ty(DEPTH)?;
-        Ok((Feature { kind, name }, Look { inputs, result }))
+        let meaning = u16::from_le_bytes(self.take()?);
+        if meaning == 0 {
+            return Err("a feature meaning is zero");
+        }
+        Ok((
+            Feature { kind, name },
+            Look {
+                inputs,
+                result,
+                meaning,
+            },
+        ))
     }
 
     fn file(&mut self) -> Read<File> {
@@ -677,6 +749,7 @@ mod tests {
             Look {
                 inputs: vec![],
                 result: Type::Nil,
+                meaning: 1,
             },
         );
         let bytes = with_font.encode().unwrap();
@@ -727,6 +800,7 @@ mod tests {
                 Look {
                     inputs: vec![("u".into(), Type::Opt(Type::Bool.into()))],
                     result: Type::Func(vec![Type::Num], Type::Nil.into()),
+                    meaning: 1,
                 },
             )]),
             saved: BTreeMap::from([("s".into(), named("R"))]),
@@ -743,12 +817,12 @@ mod tests {
             notes: BTreeMap::from([("en".into(), "Hi".into()), ("hi".into(), "\u{928}".into())]),
         };
         let bytes: &[&[u8]] = &[
-            b"DREL\x01\0\0\0",
+            b"DREL\x02\0\0\0",
             b"\x03a.b\x07\0\0\0\0\0\0\0",
             b"\x02ab\x03\x01\0\0\0\0\0\0\x05\0\0\0\x02\x08\x09",
             b"\x02\0\0\0\x02Id\x01\x0b\x04\x01",
             b"\x01R\x02\x01\0\0\0\x01x\x0e\x02Id\x01",
-            b"\x01\0\0\0\x01\x03C.s\x01\0\0\0\x01u\x09\x03\x0d\x01\0\0\0\x02\0",
+            b"\x01\0\0\0\x01\x03C.s\x01\0\0\0\x01u\x09\x03\x0d\x01\0\0\0\x02\0\x01\0",
             b"\x01\0\0\0\x01s\x0e\x01R",
             b"\x01\0\0\0\x01g",
             b"\x01\0\0\0\x04h.io",
@@ -935,5 +1009,44 @@ mod tests {
             control.encode(),
             Err("a note has a character that can't be seen")
         );
+    }
+
+    #[test]
+    fn engine_feature_kinds_and_meaning_versions_round_trip() {
+        let mut build = sample();
+        let op = Feature {
+            kind: Kind::Op,
+            name: "AddI".into(),
+        };
+        let look = Feature {
+            kind: Kind::Look,
+            name: "pad".into(),
+        };
+        let setting = Feature {
+            kind: Kind::Setting,
+            name: "memory".into(),
+        };
+        build.features.insert(op.clone(), Look::versioned(1));
+        build.features.insert(look.clone(), Look::versioned(1));
+        build.features.insert(setting.clone(), Look::versioned(1));
+        let bytes = build.encode().unwrap();
+        assert_eq!(List::decode(&bytes), Ok(build.clone()));
+        assert_eq!(op.to_string(), "the instruction AddI");
+        assert_eq!(look.to_string(), "the look pad");
+        assert_eq!(setting.to_string(), "the setting memory");
+
+        // Raising meaning from 1 to 2 changes short_name and causes Lack::Changed.
+        let mut bumped = build.clone();
+        bumped.features.get_mut(&look).unwrap().meaning = 2;
+        assert_ne!(bumped.short_name(), build.short_name());
+        assert_eq!(
+            crate::release::lacks(&build, &bumped),
+            [crate::release::Lack::Changed(look.clone())]
+        );
+
+        // Meaning 0 is refused on decode.
+        let mut zero = build.clone();
+        zero.features.get_mut(&look).unwrap().meaning = 0;
+        assert_eq!(zero.encode(), Err("a feature meaning is zero"));
     }
 }

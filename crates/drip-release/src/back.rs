@@ -275,6 +275,7 @@ pub fn back(
             about: about.clone(),
             groups,
             store: None,
+            newer_engine: false,
             new_hosts,
         },
         changes,

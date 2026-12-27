@@ -873,7 +873,7 @@ impl<'t> Lower<'t> {
     /// The look field and value slot for `shared: key`.
     fn shared_value(&mut self, value: &'t Expr) -> Vec<Slot> {
         let ty = self.types.stored(&value.ty);
-        self.note_look(LOOK_SHARED);
+        self.note_look(LOOK_SHARED, value.span);
         let mut slots = vec![self.int(i64::from(LOOK_SHARED))];
         slots.extend(self.expr_as(value, &ty));
         slots
@@ -882,7 +882,7 @@ impl<'t> Lower<'t> {
     /// The look field and value slot for `mark: key`.
     fn mark_value(&mut self, value: &'t Expr) -> Vec<Slot> {
         let ty = self.types.stored(&value.ty);
-        self.note_look(LOOK_MARK);
+        self.note_look(LOOK_MARK, value.span);
         let mut slots = vec![self.int(i64::from(LOOK_MARK))];
         slots.extend(self.expr_as(value, &ty));
         slots
@@ -929,17 +929,17 @@ impl<'t> Lower<'t> {
             if let ExprKind::Case { case: 0, values } = &value.kind
                 && values.len() == 1
             {
-                self.note_look(id);
+                self.note_look(id, value.span);
                 let mut slots = vec![self.int(i64::from(id))];
                 slots.extend(self.expr_as(&values[0], &Type::Int));
                 return slots;
             }
             if let ExprKind::Shader(shader) = &value.kind {
-                self.note_look(LOOK_SHADER_FILL);
+                self.note_look(LOOK_SHADER_FILL, value.span);
                 let spec = self.lower_shader_spec(shader);
                 return vec![self.int(i64::from(LOOK_SHADER_FILL)), spec];
             }
-            self.note_look(LOOK_DYNAMIC_FILL);
+            self.note_look(LOOK_DYNAMIC_FILL, value.span);
             let ty = self.types.stored(&fields[field].ty);
             let Type::Named(id, of) = &ty else {
                 unreachable!("Look.fill is Brush");
@@ -957,7 +957,7 @@ impl<'t> Lower<'t> {
                 open[spec_at],
             ];
         }
-        self.note_look(id);
+        self.note_look(id, value.span);
         let ty = self.types.stored(&fields[field].ty);
         let mut slots = vec![self.int(i64::from(id))];
         let own = match self.with_finger(value, &ty) {
@@ -1288,7 +1288,7 @@ impl<'t> Lower<'t> {
                 }
                 Entry::When(name, entries) => {
                     let bit = when_bit(name).expect("the checker knows the same names");
-                    self.note_when(bit);
+                    self.note_when(bit, self.f.place.span);
                     self.entries(entries, when | 1 << bit);
                 }
             }

@@ -156,12 +156,12 @@ impl Chosen {
         self.func.owner
     }
 
-    pub fn looks(&self) -> &[u16] {
+    pub fn looks(&self) -> &[(u16, Place)] {
         &self.func.looks
     }
 
-    pub fn whens(&self) -> u64 {
-        self.func.whens
+    pub fn whens(&self) -> &[(u8, Place)] {
+        &self.func.whens
     }
 
     /// The functions of the IR that it needs: those that it calls, and those of its states and of what it starts.

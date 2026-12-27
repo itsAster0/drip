@@ -14,6 +14,9 @@ impl fmt::Display for Plan {
             if self.about != About::default() {
                 writeln!(f, "So nothing goes out with this weight or note")?;
             }
+            if self.newer_engine {
+                writeln!(f, "A new app for the store would bring the newer engine")?;
+            }
             return Ok(());
         }
         writeln!(f, "Release {}, version {}", self.number, self.version)?;
@@ -34,11 +37,15 @@ impl fmt::Display for Plan {
             lines(f, &store.why)?;
         }
         if self.new_hosts.is_empty() {
-            writeln!(f, "No new web addresses")
+            writeln!(f, "No new web addresses")?;
         } else {
             writeln!(f, "New web addresses that the app may ask:")?;
-            lines(f, &self.new_hosts)
+            lines(f, &self.new_hosts)?;
         }
+        if self.newer_engine {
+            writeln!(f, "A new app for the store would bring the newer engine")?;
+        }
+        Ok(())
     }
 }
 

@@ -48,6 +48,7 @@ fn gives(result: Type) -> Look {
     Look {
         inputs: vec![],
         result,
+        meaning: 1,
     }
 }
 
@@ -170,8 +171,8 @@ fn each_build_gets_the_release_that_fits() {
     assert_eq!(
         plan.to_string(),
         "Release 4, version 42.1\n\
-         Over the air to builds 40, 41: 3 files, 231 bytes\n\
-         Over the air to build 42: 3 files, 231 bytes\n\
+         Over the air to builds 40, 41: 3 files, 240 bytes\n\
+         Over the air to build 42: 3 files, 240 bytes\n\
          No new web addresses\n"
     );
     // The release for 42 is refused by 41, and the other one has no trace of the camera.
@@ -214,7 +215,7 @@ fn the_store_is_only_for_what_needs_it() {
     assert_eq!(
         message(&http(0), scanner),
         "Release 3, version 41.1\n\
-         Over the air to builds 40, 41: 3 files, 231 bytes\n\
+         Over the air to builds 40, 41: 3 files, 240 bytes\n\
          No new web addresses\n"
     );
     assert_eq!(
@@ -236,12 +237,57 @@ fn the_store_is_only_for_what_needs_it() {
     );
     let mut engine = http(0);
     engine.native.insert("engine".into(), sha256(b"newer"));
-    assert!(message(&engine, unchanged).contains("  the engine changed\n"));
+    let engine_only = plan(&builds, &engine, &[], unchanged).unwrap();
+    assert!(engine_only.store.is_none());
+    assert!(engine_only.newer_engine);
+    assert_eq!(
+        engine_only.to_string(),
+        "Nothing has changed since the last release\n\
+         A new app for the store would bring the newer engine\n"
+    );
+    let engine_ota = plan(&builds, &engine, &[], scanner).unwrap();
+    assert!(engine_ota.store.is_none());
+    assert!(engine_ota.newer_engine);
+    assert_eq!(
+        engine_ota.to_string(),
+        "Release 3, version 41.1\n\
+         Over the air to builds 40, 41: 3 files, 240 bytes\n\
+         No new web addresses\n\
+         A new app for the store would bring the newer engine\n"
+    );
+    // An engine with a new look field still ships over the air when the app does not use it,
+    // and requires a store build when the app does use it.
+    let mut newer_engine = http(0);
+    newer_engine.list.features.insert(
+        Feature {
+            kind: Kind::Look,
+            name: "blur".into(),
+        },
+        Look::versioned(1),
+    );
+    let unused = plan(&builds, &newer_engine, &[], scanner).unwrap();
+    assert!(unused.store.is_none());
+    assert!(unused.newer_engine);
+    let uses_blur = |can: &List| {
+        let mut made = scanner(can)?;
+        made.list.features.insert(
+            Feature {
+                kind: Kind::Look,
+                name: "blur".into(),
+            },
+            Look::versioned(1),
+        );
+        Ok(made)
+    };
+    let used = plan(&builds, &newer_engine, &[], uses_blur).unwrap();
+    assert!(used.store.is_some());
+    assert!(!used.newer_engine);
+    assert!(used.to_string().contains("the look blur is missing"));
     // Both at once.
     assert_eq!(
         message(&with_camera(http(0)), scanner),
         "Release 3, version 42.0\n\
-         Over the air to builds 40, 41: 3 files, 231 bytes\n\
+         Over the air to builds 40, 41: 3 files, 240 bytes\n\
          The store needs build 42:\n  \
            the native half of camera is new\n  \
            the effect Camera.scan is new\n  \
@@ -981,7 +1027,7 @@ fn going_back_is_a_new_release_with_the_old_code() {
     assert_eq!(done.plan.version, "1.3");
     assert_eq!(
         done.to_string(),
-        "Over the air to build 1: 1 file, 77 bytes\n  \
+        "Over the air to build 1: 1 file, 80 bytes\n  \
            again with the effect Http.get\n  \
            again with the web address vtop.vitap.ac.in\n  \
            without the web address b.com\n\
@@ -1033,7 +1079,7 @@ fn a_build_that_cannot_run_the_old_code_says_why() {
     let text = done.to_string();
     assert!(
         text.contains(
-            "to build 1: 1 file, 77 bytes\n  These had release 2 when release 3 was new\n"
+            "to build 1: 1 file, 80 bytes\n  These had release 2 when release 3 was new\n"
         ),
         "{text}"
     );

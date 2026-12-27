@@ -5,7 +5,8 @@ use crate::app;
 use crate::assets;
 use crate::cli::{self, Rollout};
 use crate::lists::{
-    add_own, add_part, add_phone, add_saved, all_names, all_sources, phone_name, saved_names,
+    add_engine_effect, add_look_def, add_op, add_own, add_part, add_phone, add_saved,
+    add_setting_def, add_when_def, all_names, all_sources, phone_name, saved_names,
 };
 use crate::load;
 use crate::native;
@@ -656,8 +657,20 @@ impl<'a> Scripts<'a> {
             ..List::default()
         };
         add_own(&mut list, Kind::Code, drip_code::FORMAT.to_string());
+        for def in drip_code::caps::OP_DEFS {
+            add_op(&mut list, def.name);
+        }
+        for def in drip_code::caps::LOOK_IDS {
+            add_look_def(&mut list, self.typed, def);
+        }
+        for def in drip_code::caps::WHENS_BITS {
+            add_when_def(&mut list, def);
+        }
+        for def in drip_code::caps::SETTING_IDS {
+            add_setting_def(&mut list, def);
+        }
         for name in own_effects() {
-            add_own(&mut list, Kind::Effect, name.into());
+            add_engine_effect(&mut list, self.typed, name);
         }
         let views = phones(self.typed).0.into_iter();
         for view in views.filter(|it| self.views.contains_key(&phone_name(self.typed, it))) {
@@ -716,11 +729,105 @@ impl<'a> Scripts<'a> {
             return Err(nobody.join("\n"));
         }
         let mut list = List::default();
+        let mut lack_notes: BTreeMap<Feature, String> = BTreeMap::new();
+        let spot_at = |spot: Spot| -> String {
+            shown
+                .get(spot.file)
+                .map(|&(file, text)| {
+                    let (line, col) = place(text, spot.span.start);
+                    format!(" ({file}:{line}:{col})")
+                })
+                .unwrap_or_default()
+        };
         add_own(&mut list, Kind::Code, drip_code::FORMAT.to_string());
+        lack_notes.insert(
+            Feature {
+                kind: Kind::Code,
+                name: drip_code::FORMAT.to_string(),
+            },
+            "a newer module format is missing; ship a new app for the store to use it".into(),
+        );
+        for (op, spot) in built.op_places() {
+            let name = drip_code::caps::op_name(op);
+            add_op(&mut list, name);
+            lack_notes
+                .entry(Feature {
+                    kind: Kind::Op,
+                    name: name.into(),
+                })
+                .or_insert_with(|| {
+                    format!(
+                        "the instruction {name} is missing{}; ship a new app for the store to use it",
+                        spot_at(spot)
+                    )
+                });
+        }
+        for (&id, &spot) in built.look_places() {
+            if let Some(def) = drip_code::caps::look_by_id(id) {
+                add_look_def(&mut list, self.typed, def);
+                lack_notes
+                    .entry(Feature {
+                        kind: Kind::Look,
+                        name: def.name.into(),
+                    })
+                    .or_insert_with(|| {
+                        format!(
+                            "the look {} is missing{}; ship a new app for the store to use it",
+                            def.name,
+                            spot_at(spot)
+                        )
+                    });
+            }
+        }
+        for (&bit, &spot) in built.when_places() {
+            if let Some(def) = drip_code::caps::when_by_bit(bit) {
+                add_when_def(&mut list, def);
+                let name = format!("when.{}", def.name);
+                lack_notes
+                    .entry(Feature {
+                        kind: Kind::Look,
+                        name: name.clone(),
+                    })
+                    .or_insert_with(|| {
+                        format!(
+                            "the look {name} is missing{}; ship a new app for the store to use it",
+                            spot_at(spot)
+                        )
+                    });
+            }
+        }
+        for name in built.module.settings.custom_names() {
+            if let Some(def) = drip_code::caps::setting_by_name(name) {
+                add_setting_def(&mut list, def);
+                lack_notes
+                    .entry(Feature {
+                        kind: Kind::Setting,
+                        name: def.name.into(),
+                    })
+                    .or_insert_with(|| {
+                        format!(
+                            "the setting {} is missing; ship a new app for the store to use it",
+                            def.name
+                        )
+                    });
+            }
+        }
         let (mut uses, mut lost) = (vec![], vec![]);
         for ask in built.asks() {
             let Some(part) = ask.of else {
-                add_own(&mut list, Kind::Effect, ask.name);
+                add_engine_effect(&mut list, self.typed, &ask.name);
+                lack_notes
+                    .entry(Feature {
+                        kind: Kind::Effect,
+                        name: ask.name.clone(),
+                    })
+                    .or_insert_with(|| {
+                        format!(
+                            "the effect {} is missing{}; ship a new app for the store to use it",
+                            ask.name,
+                            spot_at(ask.place)
+                        )
+                    });
                 continue;
             };
             if !has(part.0, part.1) {
@@ -786,21 +893,25 @@ impl<'a> Scripts<'a> {
             }
         }
         list.exports.clone_from(&self.typed.exports);
-        let mut lack_notes = BTreeMap::new();
         let mut named_assets = vec![];
         for used in built.assets() {
             match used.name {
                 Some(raw) => {
                     let path = used.kind.path(&raw);
                     add_own(&mut list, Kind::Asset, path.clone());
-                    lack_notes.entry(path.clone()).or_insert_with(|| {
-                        let (file, text) = shown[used.place.file];
-                        let (line, col) = place(text, used.place.span.start);
-                        format!(
-                            "the file {path} is missing ({file}:{line}:{col})\n    Fix: write `if {} {{ .. }} else {{ .. }}` around it",
-                            used.kind.has_example(&raw)
-                        )
-                    });
+                    lack_notes
+                        .entry(Feature {
+                            kind: Kind::Asset,
+                            name: path.clone(),
+                        })
+                        .or_insert_with(|| {
+                            let (file, text) = shown[used.place.file];
+                            let (line, col) = place(text, used.place.span.start);
+                            format!(
+                                "the file {path} is missing ({file}:{line}:{col})\n    Fix: write `if {} {{ .. }} else {{ .. }}` around it",
+                                used.kind.has_example(&raw)
+                            )
+                        });
                     named_assets.push((used.kind, raw, used.place));
                 }
                 None => {

@@ -33,6 +33,7 @@ pub fn sample() -> List {
             .map(|(n, ty)| (n.to_string(), ty.clone()))
             .collect(),
         result,
+        meaning: 1,
     };
     let types = [
         (
@@ -536,6 +537,7 @@ fn wrong_releases_are_refused() {
     let look = Look {
         inputs: vec![],
         result: Type::Text,
+        meaning: 1,
     };
     assert_eq!(
         offer(&|l| _ = l.features.insert(scan.clone(), look.clone())),
@@ -763,6 +765,7 @@ fn a_new_app_build_takes_over() {
         Look {
             inputs: vec![],
             result: Type::Text,
+            meaning: 1,
         },
     );
     build.made_for = build.short_name();

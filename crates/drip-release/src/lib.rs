@@ -18,8 +18,8 @@ use std::path::Path;
 
 use drip_code::{check, decode};
 use drip_engine::release::{
-    File, Key, Kind, Lack, List, MAX_FILE, MAX_NOTE_CHARS, Name, Signer, Type, Verify, Weight,
-    accept, join, lacks, open, saved_changes, sha256,
+    Feature, File, Key, Kind, Lack, List, MAX_FILE, MAX_NOTE_CHARS, Name, Signer, Type, Verify,
+    Weight, accept, join, lacks, open, saved_changes, sha256,
 };
 
 pub use back::{Back, Before, History, Sent, back};
@@ -68,8 +68,8 @@ pub struct Made {
     /// Only what the scripts use. Everything about the release itself is filled in here.
     pub list: List,
     pub modules: Vec<Vec<u8>>,
-    /// Extra detail (file, line and fix) for a missing asset, keyed by its path.
-    pub lack_notes: BTreeMap<String, String>,
+    /// Extra detail (one plain sentence with file:line:col and fix) for a missing or changed feature.
+    pub lack_notes: BTreeMap<Feature, String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -120,6 +120,8 @@ pub struct Plan {
     pub about: About,
     pub groups: Vec<Group>,
     pub store: Option<Store>,
+    /// True when no store build is required, but the engine changed relative to the newest build.
+    pub newer_engine: bool,
     /// Web addresses that some build may ask from now on, and couldn't before.
     pub new_hosts: BTreeSet<String>,
 }
@@ -186,9 +188,13 @@ pub fn plan(
                 lacks
                     .iter()
                     .map(|lack| match lack {
-                        Lack::Missing(feature) if feature.kind == Kind::Asset => lack_notes
-                            .get(&feature.name)
+                        Lack::Missing(feature) => lack_notes
+                            .get(feature)
                             .cloned()
+                            .unwrap_or_else(|| lack.to_string()),
+                        Lack::Changed(feature) => lack_notes
+                            .get(feature)
+                            .map(|note| note.replacen(" is missing", " works differently", 1))
                             .unwrap_or_else(|| lack.to_string()),
                         _ => lack.to_string(),
                     })
@@ -214,7 +220,7 @@ pub fn plan(
     let highest = newest
         .map_or(0, |build| build.number)
         .max(history.highest_build());
-    let why = newest.map_or_else(
+    let mut why = newest.map_or_else(
         || {
             vec![if highest == 0 {
                 "no build is in the store yet".to_string()
@@ -224,6 +230,22 @@ pub fn plan(
         },
         |newest| differences(&newest.app, now),
     );
+    if why.is_empty()
+        && let Some(newest) = newest
+        && let Some(group) = groups.iter().find(|g| g.builds.contains(&newest.number))
+        && let Way::Store(reasons) = &group.way
+    {
+        let has_engine_upgrade = newest.app.native.get("engine") != now.native.get("engine")
+            || lacks(&newest.app.list, &now.list)
+                .iter()
+                .any(|lack| match lack {
+                    Lack::Missing(f) | Lack::Changed(f) => is_engine_feature(f),
+                    Lack::Permission(_) => false,
+                });
+        if has_engine_upgrade {
+            why = reasons.clone();
+        }
+    }
     let mut store = None;
     if !why.is_empty() {
         let (inside, _) = finish(&now.list, "the new build")?;
@@ -246,6 +268,16 @@ pub fn plan(
             .ok_or_else(|| vec!["there is no higher build number left".to_string()])?;
         store = Some(Store { build, why, inside });
     }
+    let newer_engine = store.is_none()
+        && newest.is_some_and(|newest| {
+            newest.app.native.get("engine") != now.native.get("engine")
+                || lacks(&newest.app.list, &now.list)
+                    .iter()
+                    .any(|lack| match lack {
+                        Lack::Missing(f) | Lack::Changed(f) => is_engine_feature(f),
+                        Lack::Permission(_) => false,
+                    })
+        });
     let version = match (&store, newest) {
         (Some(store), _) => format!("{}.0", store.build),
         (None, Some(newest)) => version_with(newest, history, number),
@@ -257,6 +289,7 @@ pub fn plan(
         about: about.clone(),
         groups,
         store,
+        newer_engine,
         new_hosts,
     })
 }
@@ -515,7 +548,16 @@ fn same_content(a: &List, b: &List) -> bool {
         && a.key == b.key
 }
 
-/// Why `new` has to go to the store when `old` is there.
+/// Whether a feature belongs to the Drip engine rather than an app plugin or bundled file.
+fn is_engine_feature(feature: &Feature) -> bool {
+    matches!(
+        feature.kind,
+        Kind::Code | Kind::Op | Kind::Look | Kind::Setting
+    ) || drip_engine::capabilities::is_engine_cap(&feature.name)
+}
+
+/// Why `new` has to go to the store when `old` is there. Engine-only changes do not force a store
+/// build unless the release itself uses a capability that `old` lacks.
 fn differences(old: &App, new: &App) -> Vec<String> {
     let half = |name: &str| match name {
         "engine" => "the engine".to_string(),
@@ -530,6 +572,9 @@ fn differences(old: &App, new: &App) -> Vec<String> {
     };
     let mut out = Vec::new();
     for (name, contents) in &new.native {
+        if name == "engine" {
+            continue;
+        }
         if name == "assets" {
             // Adding or removing a file is already named below; report here only when existing file bytes changed.
             if old
@@ -554,17 +599,24 @@ fn differences(old: &App, new: &App) -> Vec<String> {
     let gone = old
         .native
         .keys()
-        .filter(|name| *name != "assets" && !new.native.contains_key(*name));
+        .filter(|name| *name != "assets" && *name != "engine" && !new.native.contains_key(*name));
     out.extend(gone.map(|name| format!("{} is gone", half(name))));
-    out.extend(lacks(&old.list, &new.list).iter().map(|lack| match lack {
-        Lack::Missing(feature) => format!("{feature} is new"),
-        Lack::Changed(feature) => format!("{feature} looks different"),
-        Lack::Permission(name) => format!("the permission {name} is new"),
-    }));
+    out.extend(
+        lacks(&old.list, &new.list)
+            .iter()
+            .filter_map(|lack| match lack {
+                Lack::Missing(feature) if is_engine_feature(feature) => None,
+                Lack::Changed(feature) if is_engine_feature(feature) => None,
+                Lack::Missing(feature) => Some(format!("{feature} is new")),
+                Lack::Changed(feature) => Some(format!("{feature} looks different")),
+                Lack::Permission(name) => Some(format!("the permission {name} is new")),
+            }),
+    );
     out.extend(
         lacks(&new.list, &old.list)
             .iter()
             .filter_map(|lack| match lack {
+                Lack::Missing(feature) if is_engine_feature(feature) => None,
                 Lack::Missing(feature) => Some(format!("{feature} is gone")),
                 Lack::Changed(_) => None,
                 Lack::Permission(name) => Some(format!("the permission {name} is gone")),

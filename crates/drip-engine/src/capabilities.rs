@@ -113,7 +113,7 @@ impl EngineCaps {
             } else {
                 raw
             };
-            if is_known_engine_cap(cap) && !self.caps.contains_key(cap) {
+            if is_engine_cap(cap) && !self.caps.contains_key(cap) {
                 return Err(format!(
                     "this app does not support `{cap}` that the update uses; install a newer app from the store"
                 ));
@@ -122,7 +122,7 @@ impl EngineCaps {
 
         for start in &module.starts {
             if let Some(event) = heard(&start.name)
-                && is_known_engine_cap(event)
+                && is_engine_cap(event)
                 && !self.caps.contains_key(event)
             {
                 return Err(format!(
@@ -135,7 +135,8 @@ impl EngineCaps {
     }
 }
 
-fn is_known_engine_cap(name: &str) -> bool {
+/// Whether `name` is an engine or built-in language capability from `language.drip`.
+pub fn is_engine_cap(name: &str) -> bool {
     ENGINE_CAPS
         .binary_search_by_key(&name, |&(cap, _)| cap)
         .is_ok()

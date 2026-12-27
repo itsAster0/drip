@@ -1,16 +1,35 @@
 //! From the tree with types to what the list of a release says about it.
 
+use drip_code::caps::{
+    ENGINE_EFFECT_DEPS, LANGUAGE_EFFECT_PROTOS, LookDef, SettingDef, WhenDef, effect_meaning,
+    mini_protocol_version,
+};
 use drip_compiler::SavedType;
 use drip_compiler::native::Phone;
-use drip_compiler::typed::{self, App, DeclKind, EffectKind, Id, Input, opens};
+use drip_compiler::typed::{self, App, DeclKind, EffectKind, From, Id, Input, opens};
 use drip_engine::release::{Feature, Field, Kind, List, Look, Shape, Type};
 use std::iter;
+
+fn combine_meaning(base: u16, protos: &[&str]) -> u16 {
+    let mut meaning = base.max(1);
+    for &proto in protos {
+        let v = mini_protocol_version(proto).unwrap_or(1);
+        meaning = meaning.saturating_add(v.saturating_sub(1));
+    }
+    meaning
+}
 
 /// Adds a part of an effect with what it looks like.
 pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
     let DeclKind::Effect { calls, .. } = &app.decls[effect].kind else {
         return;
     };
+    let name = app.effect_name(effect, part);
+    let protos = LANGUAGE_EFFECT_PROTOS
+        .iter()
+        .find(|&&(k, _)| k == name)
+        .map_or(&[][..], |&(_, p)| p);
+    let meaning = combine_meaning(effect_meaning(&name), protos);
     let (kind, look) = match &calls[part].kind {
         EffectKind::Call {
             inputs,
@@ -33,15 +52,28 @@ pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
             let inputs = inputs.collect();
             let result = ty(list, app, &result);
             let kind = if *told { Kind::Tell } else { Kind::Effect };
-            (kind, Look { inputs, result })
+            (
+                kind,
+                Look {
+                    inputs,
+                    result,
+                    meaning,
+                },
+            )
         }
         EffectKind::Event(sent) => {
             let result = ty(list, app, sent);
             let inputs = vec![];
-            (Kind::Event, Look { inputs, result })
+            (
+                Kind::Event,
+                Look {
+                    inputs,
+                    result,
+                    meaning,
+                },
+            )
         }
     };
-    let name = app.effect_name(effect, part);
     list.features.insert(Feature { kind, name }, look);
 }
 
@@ -54,6 +86,7 @@ pub fn add_phone(list: &mut List, app: &App, phone: &Phone) {
     let look = Look {
         inputs: inputs.chain(holds).collect(),
         result: Type::Nil,
+        meaning: 1,
     };
     let (kind, name) = (Kind::Part, phone_name(app, phone));
     list.features.insert(Feature { kind, name }, look);
@@ -66,11 +99,164 @@ pub fn phone_name(app: &App, phone: &Phone) -> String {
 
 /// Something that only the engine knows about, by its name alone.
 pub fn add_own(list: &mut List, kind: Kind, name: String) {
-    let look = Look {
-        inputs: vec![],
-        result: Type::Nil,
-    };
+    let look = Look::empty();
     list.features.insert(Feature { kind, name }, look);
+}
+
+/// Records one VM instruction by permanent name.
+pub fn add_op(list: &mut List, name: &str) {
+    list.features.insert(
+        Feature {
+            kind: Kind::Op,
+            name: name.into(),
+        },
+        Look::versioned(1),
+    );
+}
+
+/// Records one permanent `Look` field or special look entry with its typed shape and meaning version.
+pub fn add_look_def(list: &mut List, app: &App, def: &LookDef) {
+    let mut inputs = vec![];
+    let mut protos: Vec<&str> = vec![];
+    match def.name {
+        // Plain colour fill is independent of `Brush` / shaders.
+        "fill" => {
+            if let Some(color_id) = lang_decl(app, "Color", |k| matches!(k, DeclKind::New(_))) {
+                inputs.push((
+                    "fill".into(),
+                    engine_ty(list, app, &typed::Type::Named(color_id, [].into())),
+                ));
+            }
+        }
+        "shader_fill" | "dynamic_fill" => {
+            protos.push("shader_spec");
+            if let Some(brush_id) = lang_decl(app, "Brush", |k| matches!(k, DeclKind::Enum { .. }))
+            {
+                inputs.push((
+                    def.name.into(),
+                    engine_ty(list, app, &typed::Type::Named(brush_id, [].into())),
+                ));
+            }
+        }
+        "shared" | "mark" => {}
+        field_name => {
+            if let Some(look_id) = lang_decl(app, "Look", |k| matches!(k, DeclKind::Record { .. }))
+                && let DeclKind::Record { fields, .. } = &app.decls[look_id].kind
+                && let Some(field) = fields.iter().find(|it| it.name == field_name)
+            {
+                inputs.push((field.name.clone(), engine_ty(list, app, &field.ty)));
+            }
+        }
+    }
+    let meaning = combine_meaning(def.meaning, &protos);
+    list.features.insert(
+        Feature {
+            kind: Kind::Look,
+            name: def.name.into(),
+        },
+        Look {
+            inputs,
+            result: Type::Nil,
+            meaning,
+        },
+    );
+}
+
+/// Records one `Whens` bit by permanent name and meaning version.
+pub fn add_when_def(list: &mut List, def: &WhenDef) {
+    list.features.insert(
+        Feature {
+            kind: Kind::Look,
+            name: format!("when.{}", def.name),
+        },
+        Look::versioned(def.meaning),
+    );
+}
+
+/// Records one `Settings` field by permanent name and meaning version.
+pub fn add_setting_def(list: &mut List, def: &SettingDef) {
+    list.features.insert(
+        Feature {
+            kind: Kind::Setting,
+            name: def.name.into(),
+        },
+        Look::versioned(def.meaning),
+    );
+}
+
+/// Records an internal engine effect/part with the real typed shapes of its `language.drip`
+/// declarations and its meaning/mini-protocol version.
+pub fn add_engine_effect(list: &mut List, app: &App, name: &str) {
+    let deps = ENGINE_EFFECT_DEPS
+        .iter()
+        .find(|&&(k, _)| k == name)
+        .map_or(&[][..], |&(_, d)| d);
+    let mut inputs = vec![];
+    let mut result = Type::Nil;
+    let mut protos = vec![];
+    for &dep in deps {
+        if let Some(vname) = dep.strip_prefix("view:") {
+            if let Some(id) = lang_decl(
+                app,
+                vname,
+                |k| matches!(k, DeclKind::View(f) if f.body.is_none()),
+            ) && let DeclKind::View(func) = &app.decls[id].kind
+            {
+                for input in func.inputs.iter() {
+                    inputs.push((input.name.clone(), engine_ty(list, app, &input.ty)));
+                }
+            }
+        } else if let Some(fname) = dep.strip_prefix("fn:") {
+            for (id, decl) in app.decls.iter().enumerate() {
+                if app.files[decl.file].from == From::Language
+                    && decl.name == fname
+                    && let DeclKind::Fn(func) = &decl.kind
+                    && func.body.is_none()
+                {
+                    for input in func.inputs.iter() {
+                        inputs.push((input.name.clone(), engine_ty(list, app, &input.ty)));
+                    }
+                    if func.result != typed::Type::Nil {
+                        result = engine_ty(list, app, &func.result);
+                    }
+                    let _ = id;
+                }
+            }
+        } else if let Some(tname) = dep.strip_prefix("type:") {
+            if let Some(id) = lang_decl(app, tname, |k| {
+                matches!(
+                    k,
+                    DeclKind::Record { .. } | DeclKind::Enum { .. } | DeclKind::New(_)
+                )
+            }) {
+                inputs.push((
+                    tname.into(),
+                    engine_ty(list, app, &typed::Type::Named(id, [].into())),
+                ));
+            }
+        } else if let Some(proto) = dep.strip_prefix("proto:") {
+            protos.push(proto);
+        }
+    }
+    let meaning = combine_meaning(effect_meaning(name), &protos);
+    list.features.insert(
+        Feature {
+            kind: Kind::Effect,
+            name: name.into(),
+        },
+        Look {
+            inputs,
+            result,
+            meaning,
+        },
+    );
+}
+
+fn lang_decl(app: &App, name: &str, pred: impl Fn(&DeclKind) -> bool) -> Option<Id> {
+    app.decls.iter().enumerate().find_map(|(id, decl)| {
+        (app.files[decl.file].from == From::Language && decl.name == name && pred(&decl.kind))
+            .then_some(id)
+    })
 }
 
 /// Adds these `saved` with their types. Their names have all that the phone finds a value by. A name from before is there with the type
@@ -153,6 +339,49 @@ fn key_of(app: &App, of: &typed::Type) -> &'static str {
     }
 }
 
+/// Like `ty`, but represents engine-only view/generic types as described handles so every
+/// `language.drip` declaration encodes into a valid `DREL` `List`.
+fn engine_ty(list: &mut List, app: &App, from: &typed::Type) -> Type {
+    let mut inner = |of: &typed::Type| Box::new(engine_ty(list, app, of));
+    match from {
+        typed::Type::Nil => Type::Nil,
+        typed::Type::Int => Type::Int,
+        typed::Type::Num => Type::Num,
+        typed::Type::Bool => Type::Bool,
+        typed::Type::Text => Type::Text,
+        typed::Type::Duration => Type::Duration,
+        typed::Type::Time => Type::Time,
+        typed::Type::Date => Type::Date,
+        typed::Type::List(of) => Type::List(inner(of)),
+        typed::Type::Maybe(of) => Type::Opt(inner(of)),
+        typed::Type::Private(of) => Type::Private(inner(of)),
+        typed::Type::Map(key, of) => Type::Map(inner(key), inner(of)),
+        typed::Type::OrError(of, error) => {
+            let error = typed::Type::Named(*error, [].into());
+            Type::Fail(inner(of), inner(&error))
+        }
+        typed::Type::Fn(inputs, result) => {
+            let inputs = inputs.iter().map(|it| engine_ty(list, app, it)).collect();
+            Type::Func(inputs, Box::new(engine_ty(list, app, result)))
+        }
+        typed::Type::Named(id, of) => Type::Named(named_with(list, app, *id, of, true)),
+        typed::Type::View => {
+            list.types.entry("@view".into()).or_insert(Shape::Handle);
+            Type::Named("@view".into())
+        }
+        typed::Type::Look(_) => {
+            list.types.entry("@look".into()).or_insert(Shape::Handle);
+            Type::Named("@look".into())
+        }
+        typed::Type::Generic(_, index) => {
+            let name = format!("@T{index}");
+            list.types.entry(name.clone()).or_insert(Shape::Handle);
+            Type::Named(name)
+        }
+        _ => Type::Nil,
+    }
+}
+
 fn ty(list: &mut List, app: &App, from: &typed::Type) -> Type {
     let mut inner = |of: &typed::Type| Box::new(ty(list, app, of));
     match from {
@@ -176,16 +405,23 @@ fn ty(list: &mut List, app: &App, from: &typed::Type) -> Type {
             let inputs = inputs.iter().map(|it| ty(list, app, it)).collect();
             Type::Func(inputs, Box::new(ty(list, app, result)))
         }
-        typed::Type::Named(id, of) => Type::Named(named(list, app, *id, of)),
+        typed::Type::Named(id, of) => Type::Named(named_with(list, app, *id, of, false)),
         // Only what draws has these. The name is described nowhere, so a list with it is refused.
         _ => Type::Named("a view".into()),
     }
 }
 
-fn named(list: &mut List, app: &App, id: Id, of: &[typed::Type]) -> String {
+fn named_with(list: &mut List, app: &App, id: Id, of: &[typed::Type], engine: bool) -> String {
+    let conv = |list: &mut List, t: &typed::Type| {
+        if engine {
+            engine_ty(list, app, t)
+        } else {
+            ty(list, app, t)
+        }
+    };
     let mut name = app.path(id);
     if !of.is_empty() {
-        let of: Vec<Type> = of.iter().map(|it| ty(list, app, it)).collect();
+        let of: Vec<Type> = of.iter().map(|it| conv(list, it)).collect();
         name += &format!("{of:?}");
     }
     if list.types.contains_key(&name) {
@@ -196,7 +432,7 @@ fn named(list: &mut List, app: &App, id: Id, of: &[typed::Type]) -> String {
     let mut fields = |inputs: &[Input]| {
         let field = |it: &Input| Field {
             name: it.name.clone(),
-            ty: ty(list, app, &it.ty.fill(id, of)),
+            ty: conv(list, &it.ty.fill(id, of)),
             default: it.has_default,
         };
         Shape::Record(inputs.iter().map(field).collect())
@@ -204,11 +440,11 @@ fn named(list: &mut List, app: &App, id: Id, of: &[typed::Type]) -> String {
     let shape = match &app.decls[id].kind {
         DeclKind::Record { fields: all, .. } => fields(all),
         DeclKind::Scope { inputs, .. } => fields(inputs),
-        DeclKind::New(inner) => Shape::New(ty(list, app, inner)),
+        DeclKind::New(inner) => Shape::New(conv(list, inner)),
         DeclKind::Enum { cases, .. } => {
             let cases = cases.iter().map(|case| {
                 let values = case.values.iter();
-                let values = values.map(|(_, it)| ty(list, app, &it.fill(id, of)));
+                let values = values.map(|(_, it)| conv(list, &it.fill(id, of)));
                 (case.name.clone(), values.collect())
             });
             Shape::Enum(cases.collect())

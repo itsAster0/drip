@@ -51,10 +51,10 @@ pub struct Func {
     pub results: Vec<u16>,
     /// The type of each slot, as an index in the types of the module.
     pub slots: Vec<u16>,
-    /// Permanent `Look` IDs emitted by this function.
-    pub looks: Vec<u16>,
-    /// Bitmask of `Whens` bits emitted by this function.
-    pub whens: u64,
+    /// Permanent `Look` IDs emitted by this function, with the first source place.
+    pub looks: Vec<(u16, Place)>,
+    /// `Whens` bits emitted by this function, with the first source place.
+    pub whens: Vec<(u8, Place)>,
     /// It starts with the first one.
     pub blocks: Vec<Block>,
 }

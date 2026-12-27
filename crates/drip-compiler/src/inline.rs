@@ -274,12 +274,16 @@ impl Small {
             call: moved(site.call),
             ..*site
         }));
-        for &id in &self.func.looks {
-            if !into.looks.contains(&id) {
-                into.looks.push(id);
+        for &(id, place) in &self.func.looks {
+            if !into.looks.iter().any(|&(k, _)| k == id) {
+                into.looks.push((id, place));
             }
         }
-        into.whens |= self.func.whens;
+        for &(bit, place) in &self.func.whens {
+            if !into.whens.iter().any(|&(b, _)| b == bit) {
+                into.whens.push((bit, place));
+            }
+        }
 
         let mut new_block = |place, again| {
             into.blocks.push(Block {
