@@ -27,6 +27,19 @@ needs something else comes after it:
 The short forms `?.`, `area(w:)` and `let { attended, total } = course` [are there](spec.md#nothing-and-errors). Another one makes the language bigger for
 everybody, so it has to show first what it saves in real code.
 
+### A failure as nothing
+
+Three ideas for turning `T!` into `T?`. None is in the language.
+
+| Possible spelling | What gets lost |
+|---|---|
+| `let day = input.date() else nil` | The kind and message disappear at this call. The fallback is visible, but it treats every kind alike. |
+| `let day = input.date() else err { nil }` | The block could inspect or log the error. A bare `nil` can look like it leaves the function, as today's [handlers](spec.md#nothing-and-errors) must. |
+| `let day = optional { input.date() }` | A block can cover several calls. The reader may miss which ones can fail and which changes have already happened. |
+
+Prefer `else nil` for one call because the loss is visible beside it. A successful `nil` and a failure would look alike for `T?!`.
+Never infer that a write had no effect from a missing answer.
+
 ## Next
 
 The owner took the first three out of the backlog on 25 December 2026, and 4 to 11 later on that day. They come after [the order](#the-order) above, and
