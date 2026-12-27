@@ -204,7 +204,9 @@ class DemoActivity : Activity(), Phone {
                 // What `drip native` wrote for this app.
                 AppEngine({ Engine(all, Plugins(App(all))) }, { Log.w("drip", it); troubles += it }) { engine, phone ->
                     if (all.assets.list(app)!!.isNotEmpty()) {
-                        engine.start(Updates(all, server, channel, app) { Log.i("drip", it); looks += it }, phone)
+                        // A look that ends late belongs to the test that began it.
+                        val own = looks
+                        engine.start(Updates(all, server, channel, app) { Log.i("drip", it); own += it }, phone)
                     } else {
                         val lines = runCatching { all.assets.open("$app.lines").use { it.readBytes() } }.getOrNull()
                         engine.start(all.assets.open(app).use { it.readBytes() }, phone, lines)
@@ -226,8 +228,9 @@ class DemoActivity : Activity(), Phone {
         /** The one of the app build, for a server that has channels. */
         var channel: String? = null
 
-        /** What became of each look. */
-        val looks = java.util.concurrent.CopyOnWriteArrayList<String>()
+        /** What became of each look. Each test has a new one. */
+        @Volatile
+        var looks = java.util.concurrent.CopyOnWriteArrayList<String>()
 
         /** What went wrong since the process began. */
         val troubles = java.util.concurrent.CopyOnWriteArrayList<String>()
