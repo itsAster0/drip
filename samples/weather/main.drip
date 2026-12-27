@@ -51,7 +51,7 @@ look Measures.panel {
   pad: 14
   gap: 6
   width: 206
-  transition: 180ms
+  transition: spring(300, damping: 0.8)
 }
 look Play {
   fill: .pill

@@ -599,8 +599,8 @@ view Slot(name: text, wide: bool) {
 - **`spring(stiffness: num = 300, damping: num = 0.8) -> Transition`**, so `transition: spring()` works without numbers. `stiffness` is how
   hard it pulls, and `damping` is a damping ratio: `1` comes to rest without swinging past, below `1` it swings past and settles softly.
 - **The type of `transition` is `Transition`** (`enum Transition { Time(time: duration), Spring(stiffness: num, damping: num) }`), just as
-  `opacity` and `scale` take `Moving`. In a look or at a part, a plain `duration` becomes `.Time`, so `transition: 300ms` stays as it is and
-  `transition: if fast { 150ms } else { spring() }` fits both branches.
+  `opacity` and `scale` take `Moving`. Wherever a `Transition` is wanted — in a look, at a part, or beside a `spring()` in an `if` — a plain
+  `duration` becomes `.Time`, so `transition: 300ms` stays as it is and `if fast { 150ms } else { spring() }` fits both branches.
 - **Wrong values:** `0`, negative numbers, `NaN` and infinities are refused when written down (`E070`), and wrong types fail type checking.
   When worked out at run time, a bad `stiffness` or `damping` falls back to its default (`300` or `0.8`), and the engine clamps them before
   computing wire damping `2 * damping * sqrt(stiffness)` in `[0.01, 1e6]`.

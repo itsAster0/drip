@@ -78,7 +78,7 @@ own), space between letters `f32`, colour, colour behind the letters, bits `u8` 
 and round ends `bool`. The count of shapes is a `u32` in front.
 
 **Motion**: kind `u8`. 1 is a time in ms `f32` and a curve of 4 × `f32`, as `cubic-bezier` in CSS. 2 is a spring with a mass of 1: stiffness and
-damping `f32`, in units of a second. A new change to the same node starts from where it is now. With "remove animations" on, everything jumps to the
+damping `f32`, in units of a second. A new change to the same node starts from where it is now, and a spring keeps its speed. With "remove animations" on, everything jumps to the
 end.
 
 **Roles**: 0 none, 1 button, 2 switch, 3 checkbox, 4 radio, 5 heading, 6 image, 7 link, 8 slider, 9 tab, 10 progress. State bits: 1 can be on,

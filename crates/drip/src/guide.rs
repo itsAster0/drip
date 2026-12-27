@@ -167,8 +167,8 @@ pub fn topic_of(name: &str, view: bool) -> Option<&'static str> {
             "types"
         }
         "Color" | "Space" | "Corner" | "Font" | "Size" | "Shadow" | "Align" | "Justify"
-        | "Motion" | "Moving" | "Track" | "Along" | "Theme" | "Look" | "Whens" | "steps"
-        | "over" => "looks",
+        | "Motion" | "Transition" | "Moving" | "Track" | "Along" | "Theme" | "Look" | "Whens"
+        | "spring" | "steps" | "over" => "looks",
         "go" | "open" | "ask" | "toast" | "drag" | "Drag" | "scrolled" | "Scrolled" | "Role"
         | "Keyboard" => "screens",
         "Source" | "Change" => "sources",

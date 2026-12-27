@@ -67,7 +67,7 @@ each begins with a design.
 | 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
 | 17 | Values from the environment while building, with a type | [They're there](settings.md#environment-at-build-time) |
 | 18 | More limits as settings, and settings of a plugin | [They're there](settings.md), with `drip settings` for the list. What keeps users safe is never a setting |
-| 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, springs, and numbers that count. Tried on one app with all five, with frame times |
+| 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, and numbers that count. [Springs](views.md#springs) are there. Tried on one app with the rest, with frame times |
 | 20 | [A warning when a script holds up the screen](#a-script-that-holds-up-the-screen), while developing | How an app in development measures it, and a release has nothing of it. Small |
 | 21 | [Cheaper copies for workers](#cheaper-copies-for-workers) | Measure what the copies take. Then one packed block instead of a tree, for every type. Nothing changes in the language |
 | 22 | [`always`, `wait(until:)` and the plugin `flow`](#always-and-flow) | What an app needs to write its own limits, locks and retries in Drip. Before the port of VIT-AP Mate |
@@ -478,8 +478,7 @@ always has a target, so no frame waits for the engine. Given up on purpose: any 
 **Rules**
 
 - No script runs in a frame. Motion changes `opacity`, `move`, `scale`, rotation and colour, so nothing is laid out again.
-- When it's interrupted, it goes on from where the part is now. A spring will keep its speed too: that comes together with a way to write a
-  spring in the language, because nothing in an app can have one before.
+- When it's interrupted, it goes on from where the part is now, and a [spring](views.md#springs) keeps its speed too.
 - "Remove animations" and `less_motion` count without being asked for. What follows a finger still does.
 - Tests count late frames.
 - The renderer runs on the phone's main thread, so what else happens there must be short too. While something moves, a large change of

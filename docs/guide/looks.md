@@ -38,7 +38,7 @@ view Notice(title: text, late: bool) {
 - `says(.Tab, on: at == chosen)` in a part of your own tells a screen reader what it is, and makes it `selected`. With `disabled: true` it takes no taps.
 - `fill: #2B6CFF  gradient: #7A3CFF` runs from the first colour down into the second, and `gradient_angle: 90` to the right. `width` and
   `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around.
-- `enter` and `exit` are `.fade`, `.grow` or `.slide`. `transition: 200ms` is for a part that changes. A `text` can only slide, unless it's in a `box`.
+- `enter` and `exit` are `.fade`, `.grow` or `.slide`. `transition` takes a time such as `200ms` or a `spring()`, also for `enter` and `exit`: `spring(300, damping: 0.8)` sets how hard it pulls and how much it swings (`1` settles without swinging past). A `text` can only slide, unless it's in a `box`.
 - `move` `move_down` `rotate` `scale` and `opacity` also take something that moves: `box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1]))` in percent
   of the time, or `box(rotate: over(600ms, lean))` with a function that gets 0 to 1. `repeat: true` never ends, and `again: count` runs it once more.
 - For what follows scrolling: `let where = scrolled()`, then `list(names, scroll: where) { name => text(name) }` and `box(opacity: where.follow([0: 1, 120: 0]))`.
