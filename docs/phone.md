@@ -19,6 +19,7 @@ Jobs at a moment, notifications, links to a place in the app and files chosen or
 | [`apps`](#other-apps) | Works |
 | [`pick`](#choosing-files) | Works |
 | [`network` and `battery`](#network-and-battery) | Works |
+| [`camera`](camera.md) | Works |
 
 ## Network and battery
 
@@ -101,6 +102,10 @@ Android can reclaim the cache sooner. Don't save the address.
 Android 9 and later apply a JPEG's EXIF rotation. Android 8 can show the same photo sideways.
 Rotation keeps the caller in the template activity. If Android destroys the activity, a waiting call fails. After process death the app starts normally, drops the old reply and bounds
 any leftover partial files with the same cache limit.
+
+## Camera
+
+With [`use camera`](guide/camera.md), an app embeds `camera.preview` in its own screen (with its own size, corners and Drip overlay), calls `camera.scan()` for a ready-made scanning screen (with localizable `camera.Words`), toggles the torch when `Camera.has_torch()` is true, and takes photos with `Camera.photo(facing:, max_side:, max_size:)` in the same `Photo` shape (with a `private Image`) as `Pick.photo()`. It reads QR codes (versions 1–40, L/M/Q/H, all modes; local threshold and finder search adapted from ZXing under Apache-2.0) and EAN-13, EAN-8, UPC-A and Code 128 without Google services or any outside runtime library. See [camera.md](camera.md).
 
 ## Web sockets
 

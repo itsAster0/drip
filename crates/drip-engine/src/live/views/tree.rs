@@ -1176,6 +1176,12 @@ impl Views {
                 any |= self.sleep(tree, of);
                 continue;
             }
+            if matches!(means, Means::Phone | Means::PhoneHolder) {
+                if let Some(native) = self.natives[of as usize].as_mut() {
+                    native.node = NONE;
+                }
+                continue;
+            }
             if means != Means::List {
                 continue;
             }

@@ -1,0 +1,14 @@
+Third-Party Notices
+===================
+
+plugins/camera/native/QrReader.kt
+---------------------------------
+Local 8x8 adaptive thresholding (`binarizeLocal`) and QR finder-pattern
+scanning/cross-checking (`findFinders`, `crossCheckVertical`,
+`crossCheckHorizontal`, `crossCheckDiagonal`) are ported to Kotlin and
+adapted from ZXing (`HybridBinarizer` and `FinderPatternFinder`):
+
+  ZXing (Zebra Crossing) — https://github.com/zxing/zxing
+  Copyright 2007-2009 ZXing authors
+  Licensed under the Apache License, Version 2.0.
+  See `plugins/camera/NOTICE` and `plugins/camera/LICENSE-APACHE-2.0`.

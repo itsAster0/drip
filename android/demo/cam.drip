@@ -1,0 +1,67 @@
+// Live camera preview and code scanner demo for emulator tests.
+use camera
+
+fn main() { open(Scanner()) }
+
+screen Scanner() {
+  state torch = false
+  state paused = false
+  state facing: camera.Facing = .Back
+  state status: camera.State = .Starting
+  state last = "none"
+  state count = 0
+
+  column(width: .fill, height: .fill, pad: 16, gap: 10) {
+    stack(width: .fill, height: 260, corners: 16, clip: true) {
+      camera.preview(
+        facing:,
+        torch:,
+        paused:,
+        kinds: [.Qr, .Ean13, .Ean8, .UpcA, .Code128],
+        on_state: s => { status = s },
+        on_code: seen => {
+          last = "{seen.text}"
+          count += 1
+        }
+      )
+      column(width: .fill, height: .fill, align: .center, justify: .center) {
+        box(width: 160, height: 160, corners: 12, border: 2) { }
+      }
+    }
+    row(gap: 8) {
+      button(if paused { "Resume" } else { "Pause" }) { paused = !paused }
+      button(if torch { "Light off" } else { "Light on" }) { torch = !torch }
+      button("Scan sheet") { go(ScanHost()) }
+    }
+    text("state:{label(status)}")
+    text("code:{last}")
+    text("count:{count}")
+  }
+}
+
+screen ScanHost() {
+  state scanned = "none"
+
+  column(width: .fill, height: .fill, pad: 16, gap: 10) {
+    text("host-screen")
+    text("scanned:{scanned}")
+    button("Open scan") {
+      let c = camera.scan() else { return }
+      if let found = c { scanned = found.text }
+    }
+    button("Back") { back() }
+  }
+}
+
+fn label(s: camera.State) -> text {
+  match s {
+    .Starting => "starting"
+    .Ready => "ready"
+    .Paused => "paused"
+    .Denied => "denied"
+    .Missing => "missing"
+    .Busy => "busy"
+    .Disabled => "disabled"
+    _ => "failed"
+  }
+}

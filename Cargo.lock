@@ -131,6 +131,7 @@ dependencies = [
  "drip-release",
  "drip-server",
  "drip-vm",
+ "qrcode",
 ]
 
 [[package]]
@@ -276,6 +277,12 @@ checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quote"

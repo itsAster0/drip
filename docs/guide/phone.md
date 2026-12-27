@@ -1,26 +1,6 @@
-# Using the camera, clipboard, network, other apps and files
+# Using the clipboard, network, battery, other apps and files
 
-## Scanning a code
-
-```
-use camera
-
-screen Scanner() needs Camera.scan {
-  state found = ""
-  button("Scan") {
-    let code = Camera.scan() else err {
-      found = err.message
-      return
-    }
-    found = code
-  }
-  text(found)
-}
-
-view ScanButton() {
-  if has Camera.scan { button("Scan a code") { go(Scanner()) } }
-}
-```
+See [drip guide camera](camera.md) for the live camera preview, QR/barcode scanning, torch and taking photos.
 
 ## Copying text and opening other apps
 

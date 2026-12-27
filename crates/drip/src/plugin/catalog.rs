@@ -42,6 +42,13 @@ const SPECS: &[Spec] = &[
         notes: &[],
     },
     Spec {
+        name: "camera",
+        about: "Live camera preview, QR/barcode scanning, torch and photos",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "clipboard",
         about: "Copy text and paste it on a tap",
         deps: &[],
@@ -418,7 +425,11 @@ pub fn requirements(plugin: &PluginInfo) -> Requirements {
 
     // Inspect the plugin's Drip file for host-checked effects and `pub settings`.
     let main_drip = format!("{}.drip", plugin.name);
-    if let Some(bytes) = plugin.files.get(&main_drip)
+    let dir_drip = format!("{}/{}.drip", plugin.name, plugin.name);
+    if let Some(bytes) = plugin
+        .files
+        .get(&main_drip)
+        .or_else(|| plugin.files.get(&dir_drip))
         && let Ok(text) = std::str::from_utf8(bytes)
     {
         let parsed = read_once(text);

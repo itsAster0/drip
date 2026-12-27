@@ -2399,8 +2399,11 @@ impl<I: Interpreter + Draws> Live<I> {
             of = put(&mut self.views.natives, &mut self.views.free_natives, new);
             self.views.view_mut(v).parts[at].of = of;
         }
-        let native = self.views.natives[of as usize].as_mut();
-        let functions = &mut native.expect("its part knows it").functions;
+        let native = self.views.natives[of as usize]
+            .as_mut()
+            .expect("its part knows it");
+        native.node = part.node;
+        let functions = &mut native.functions;
         let view = self.views.all[v as usize].as_ref();
         let tale = &view.expect("a view that is there").tale;
         let (mut data, mut reads, mut good) = (Vec::new(), Vec::new(), true);

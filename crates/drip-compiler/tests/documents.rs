@@ -20,7 +20,7 @@ mod live;
 #[path = "../../drip/src/maker.rs"]
 mod maker;
 
-const DOCUMENTS: [(&str, &str); 29] = [
+const DOCUMENTS: [(&str, &str); 30] = [
     ("README.md", include_str!("../../../README.md")),
     ("spec.md", include_str!("../../../docs/spec.md")),
     ("guide.md", include_str!("../../../docs/guide/guide.md")),
@@ -41,6 +41,7 @@ const DOCUMENTS: [(&str, &str); 29] = [
     ("looks.md", include_str!("../../../docs/guide/looks.md")),
     ("plugins.md", include_str!("../../../docs/guide/plugins.md")),
     ("phone.md", include_str!("../../../docs/guide/phone.md")),
+    ("camera.md", include_str!("../../../docs/guide/camera.md")),
     ("extend.md", include_str!("../../../docs/guide/extend.md")),
     (
         "settings.md",
@@ -111,7 +112,11 @@ const OTHERS: [(&str, &str, bool); 23] = [
     ("http", include_str!("plugins/http.drip"), true),
     ("alerts", include_str!("plugins/alerts.drip"), true),
     ("push", include_str!("plugins/push.drip"), true),
-    ("camera", include_str!("plugins/camera.drip"), true),
+    (
+        "camera",
+        include_str!("../../../plugins/camera/camera.drip"),
+        true,
+    ),
     ("captcha", include_str!("plugins/captcha.drip"), true),
     ("background", include_str!("plugins/background.drip"), true),
     ("bus", include_str!("plugins/bus.drip"), false),

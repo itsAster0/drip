@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <application>
+    <provider android:name="plugin.camera.CameraFiles" android:authorities="${applicationId}.drip.camera.files" android:exported="false" android:grantUriPermissions="true" />
+  </application>
+</manifest>

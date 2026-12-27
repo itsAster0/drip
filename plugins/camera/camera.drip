@@ -1,0 +1,164 @@
+/// Which camera lens to open.
+pub enum Facing { Back, Front }
+
+/// Which kinds of codes the reader looks for.
+pub enum Kind { Qr, Ean13, Ean8, UpcA, Code128 }
+
+/// Live state of `camera.preview`, so a screen can show what happened.
+pub enum State { Starting, Ready, Paused, Denied, Missing, Busy, Disabled, Failed }
+
+/// One code that the camera read. Treat `text` as untrusted input from a stranger.
+pub type Code {
+  kind: Kind
+  text: text
+}
+
+/// A private copy in the app's cache, with the same shape as `pick.Chosen`.
+pub type Photo {
+  name: text
+  mime: text
+  size: int
+  image: private Image
+}
+
+/// Words shown by `camera.scan()`, with English defaults so an app in another language can override them.
+pub type Words {
+  title: text = "Scan code"
+  light_on: text = "Light on"
+  light_off: text = "Light off"
+  cancel: text = "Cancel"
+  hint: text = "Point the camera at a code"
+  denied: text = "Camera permission is needed"
+  missing: text = "No camera on this phone"
+  busy: text = "Camera is in use by another app"
+  disabled: text = "Camera is turned off in phone settings"
+  paused: text = "Camera is paused"
+  failed: text = "Camera could not start"
+}
+
+pub effect Camera {
+  /// Asks for camera permission before showing `camera.preview`. Fails with `.Denied` on refusal.
+  allow() -> nil!
+  /// Takes a photo with the phone's camera app. Dismissal gives `nil`.
+  /// `max_side` scales photos so neither side exceeds it in pixels (64–16384); `max_size` lowers JPEG quality to fit within this many bytes (4 KB–20 MB).
+  /// Either one re-encodes as JPEG, applies EXIF rotation and strips all EXIF metadata (including GPS).
+  photo(facing: Facing = .Back, max_side: int = 0, max_size: int = 0) -> Photo?!
+  /// Whether that lens has a flash unit usable as a torch. Needs no permission.
+  has_torch(facing: Facing = .Back) -> bool
+  on code: Code
+  on state: State
+}
+
+answer Camera
+
+fn no_code(code: Code) { }
+
+fn no_state(state: State) { }
+
+/// Live camera picture to place inside your own screen, sized and clipped by the box or stack around it.
+/// Call `Camera.allow()` before showing it, or handle `.Denied` in `on_state`.
+pub view preview(
+  facing: Facing = .Back,
+  torch: bool = false,
+  paused: bool = false,
+  kinds: [Kind] = [.Qr],
+  on_state: (State) -> nil = no_state,
+  on_code: (Code) -> nil = no_code
+) {
+  on Camera.code { seen =>
+    if !paused && kinds.has(seen.kind) { on_code(seen) }
+  }
+  on Camera.state { current => on_state(current) }
+  phone(
+    "CameraPreview",
+    facing:,
+    torch:,
+    paused:,
+    kinds:,
+    on_state:,
+    on_code:,
+    width: .fill,
+    height: .fill
+  )
+}
+
+/// Ready-made scanning screen written in Drip on top of `camera.preview`.
+/// Returns the first matching code, `nil` when dismissed, or fails with `.Denied` on refusal.
+pub fn scan(kinds: [Kind] = [.Qr], words: Words = Words { }) -> Code?! {
+  Camera.allow() else fail
+  return ask(ScanScreen(kinds, words))
+}
+
+screen ScanScreen(kinds: [Kind], words: Words) -> Code {
+  state torch = false
+  state has_light = false
+  state status: State = .Starting
+  state done = false
+
+  on open { has_light = Camera.has_torch() }
+
+  column(width: .fill, height: .fill) {
+    top_bar(words.title) {
+      if has_light {
+        button(if torch { words.light_off } else { words.light_on }) { torch = !torch }
+      }
+      button(words.cancel) {
+        if !done {
+          done = true
+          back()
+        }
+      }
+    }
+    stack(width: .fill, height: .fill) {
+      preview(
+        torch:,
+        paused: done,
+        kinds:,
+        on_state: s => { status = s },
+        on_code: seen => {
+          if !done {
+            done = true
+            back(seen)
+          }
+        }
+      )
+      column(width: .fill, height: .fill, align: .center, justify: .center, gap: 12, pad: 24) {
+        if status == .Ready || status == .Starting {
+          box(width: 220, height: 220, corners: 16, border: 2) { }
+          text(words.hint)
+        } else {
+          text(status_text(status, words))
+        }
+      }
+    }
+  }
+}
+
+fn status_text(status: State, words: Words) -> text {
+  match status {
+    .Denied => words.denied
+    .Missing => words.missing
+    .Busy => words.busy
+    .Disabled => words.disabled
+    .Paused => words.paused
+    _ => words.failed
+  }
+}
+
+test answer Camera {
+  allow() -> nil! { }
+  photo(facing: Facing, max_side: int, max_size: int) -> Photo?! { nil }
+  has_torch(facing: Facing) -> bool { true }
+}
+
+pub fn sim_camera(s: Sim) {
+  s.errors(Camera.allow, [.Denied])
+  s.errors(Camera.photo, [.Denied, .Full, .Failed("No photo was taken")])
+  s.event(Camera.code, Code { kind: .Qr, text: "https://in.example/item/1" })
+  s.event(Camera.code, Code { kind: .Ean13, text: "4006381333931" })
+  s.event(Camera.state, .Ready)
+  s.event(Camera.state, .Denied)
+  s.event(Camera.state, .Busy)
+  s.event(Camera.state, .Disabled)
+  s.event(Camera.state, .Missing)
+}

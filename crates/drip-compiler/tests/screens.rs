@@ -634,6 +634,41 @@ pub view show(words: text, moved: (Town, int?) -> nil, close: () -> nil) {
     assert_eq!(phone.said.0.len(), count);
 }
 
+/// A screen that was covered makes its views again, and a native view there is heard as before.
+#[test]
+fn a_native_view_is_heard_after_coming_back() {
+    let main = r#"
+use maps
+state count = 0
+screen Home() {
+  text("count {count}")
+  maps.show(() => { count += 1 })
+  button("Next") { go(Other()) }
+}
+screen Other() { text("Other") }
+fn main() { go(Home()) }
+"#;
+    let maps = r#"
+pub view show(moved: () -> nil) { phone("Map", moved: moved) }
+"#;
+    let mut phone = Phone::of(app_with(main, Some(("maps", maps))));
+    let (first, _, all) = natives(&phone).remove(0);
+    call(&mut phone, first, &all[0], &[]);
+    phone.draw();
+    assert!(phone.has("count 1"));
+    for turn in 2..5 {
+        phone.press("Next", "");
+        assert_eq!(natives(&phone), []);
+        // Covered, it says nothing, also under the number that it had.
+        call(&mut phone, first, &all[0], &[]);
+        phone.back();
+        let (node, _, all) = natives(&phone).remove(0);
+        call(&mut phone, node, &all[0], &[]);
+        phone.draw();
+        assert!(phone.has(&format!("count {turn}")));
+    }
+}
+
 /// What is inside a native view is like anything else on the screen, and the native view hears nothing of it.
 #[test]
 fn a_native_view_holds_others() {

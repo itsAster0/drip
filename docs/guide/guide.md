@@ -163,7 +163,6 @@ A call pauses when it waits for something outside, such as `Http.get(url)`, `wai
 | `fresh for` and `keep for`, a `let` at the top of a file, inside a `worker fn`, a function kept in a record, a list or a state | No | No |
 
 ## Where a value lives
-
 | Write | It lives |
 |---|---|
 | `state open = false` | In a view: while it's shown. In a file: until the app closes |
