@@ -1040,10 +1040,16 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         if (android.os.Build.VERSION.SDK_INT >= 34) {
             shows("Far row")
             fun list() = renderer.view.parts().filterIsInstance<drip.renderer.ScrollPart>().single()
-            main { list().run { scrollTo(0, getChildAt(0).height - height) } }
+            until("the row has a place") { list().height > 0 && list().getChildAt(0).height > 0 }
+            main {
+                renderer.view.parts().filterIsInstance<TextPart>().single { it.lines?.words == "Far row" }.run {
+                    requestRectangleOnScreen(android.graphics.Rect(0, 0, width, height), true)
+                }
+            }
             settle()
             val offset = main { list().scrollY }
-            check(offset > main { list().height })
+            val height = main { list().height }
+            check(offset > height) { "far row offset=$offset viewport=$height" }
             press("Far row")
             shows("Far page")
             until("detail alone") { "Far row" !in renderer.view.words() && renderer.screen.flights.isEmpty() }
