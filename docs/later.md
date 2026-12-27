@@ -74,7 +74,7 @@ each begins with a design.
 | 23 | [`drip new` and a nicer command line](#drip-new-and-a-nicer-command-line) | [They're there](first-app.md). Only `drip`, nothing in the language |
 | 24 | [Files in folders](spec.md#files) | It's there. `use otp` finds `login/otp.drip` anywhere in the app |
 | 25 | Scroll to a part from a script | To the class that is on now, in a long day. Not the same as hearing that a scroll passes a place |
-| 26 | [What a finger feels](#what-a-finger-feels) | The plugin `feel` is there: `Feel.select()`, `Feel.confirm()` and `Feel.reject()`. The phone's settings decide whether anything is felt. Left: a pager or a drag that ticks in the frame in which it snaps |
+| 26 | [What a finger feels](#what-a-finger-feels) | The plugin `feel` is there: `Feel.select()`, `Feel.confirm()` and `Feel.reject()`. The phone's settings decide whether anything is felt. A pager or a drag can tick when it snaps |
 | 27 | [The order of the fields for "Next" and Tab](field-order.md) | It's there, without a word in the language: "Next" goes from field to field, and Tab also to what can be tapped |
 | 28 | The display size of the whole app, set in Drip | As if the phone were 412 wide, at most 15 % either way. The letter size of the user stays, tablets keep their own size, and later it can be a setting |
 
@@ -647,5 +647,10 @@ Use an optional effect plugin so an app without it ships no code for it.
 On Android 8–10 both use a long press. Android decides what is felt, with no permission.
 Tests count requests with `calls(Feel.select)`, even on a machine without a motor.
 
-Next, let a pager or drag opt into a tick where the renderer commits a new snap.
-Only that code knows the frame and can skip repeats. A script runs too late for that.
+With `tick: true` on a pager or a drag with `rest`, Android asks for the same clock tick
+when the finger lets go and chooses another place, including a tap on a neighbour.
+Android’s [number picker](https://android.googlesource.com/platform/frameworks/base/+/main/core/java/android/widget/NumberPicker.java)
+changes its value as the wheel turns. Here the release speed can still change the choice.
+The renderer knows it that frame, before the script hears. Returning to the same place
+and changes by the script stay quiet. Less motion skips movement, not feedback.
+Omit `tick` for silence. Neither form needs the plugin.
