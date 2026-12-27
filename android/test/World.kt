@@ -43,6 +43,7 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
     16 -> "zoomed ${event.getInt()} ${event.getFloat()}"
     15 -> "arrives ${event.getInt()}"
     17 -> "called ${event.getInt()} ${event.getLong()} ${event.getInt()}"
+    18 -> "passed ${event.getInt()} ${event.getShort()} ${event.get()}"
     else -> "unknown $kind"
 }.also { check(!event.hasRemaining()) { "$it has ${event.remaining()} bytes too many" } }
 

@@ -55,7 +55,7 @@ const fn event(number: u8, name: &'static str, has_node: bool, rest: &'static st
     }
 }
 
-pub const EVENTS: [Shape; 17] = [
+pub const EVENTS: [Shape; 18] = [
     event(TAP, "tap", true, "ff"),
     event(2, "long", true, ""),
     event(DRAG, "drag", true, "bffff"),
@@ -75,6 +75,7 @@ pub const EVENTS: [Shape; 17] = [
     event(16, "zoomed", true, "f"),
     // Which function of a native view, as an `i64`, and the values that it gets.
     event(CALLED, "called", true, ""),
+    event(18, "passed", true, "hb"),
 ];
 
 /// Where the app keeps what is written down.

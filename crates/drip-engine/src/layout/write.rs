@@ -31,6 +31,7 @@ pub(super) mod change {
     pub const ZOOM: u8 = 23;
     pub const TIP: u8 = 24;
     pub const SHARE: u8 = 25;
+    pub const MARKS: u8 = 26;
 }
 
 pub(super) const VERSION: u8 = 1;

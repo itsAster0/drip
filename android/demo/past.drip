@@ -1,0 +1,59 @@
+// `on scroll.past(..)` on a phone: crossing both ways, a moving threshold, shorter content and returning screens.
+
+fn many() -> [text] {
+  var all: [text] = []
+  for n in 1..80 { all.push("Line {n}") }
+  return all
+}
+
+state folded = false
+state crossed = 0
+state limit = 120
+state short = false
+state as_list = false
+state rows = many()
+
+screen Main() {
+  let where = scrolled()
+  on where.past(limit) { up =>
+    folded = up
+    crossed += 1
+  }
+  column(height: .fill, width: .fill, pad: .medium, gap: .small) {
+    row(gap: .small) {
+      text(if folded { "folded" } else { "open" })
+      text("crossed {crossed}")
+    }
+    row(gap: .small) {
+      button("Raise") { limit = 400 }
+      button("Lower") { limit = 120 }
+      button("Shrink") { short = !short }
+      button("List") { as_list = !as_list }
+      button("Other") { go(Other()) }
+    }
+    if as_list {
+      list(if short { ["Only one"] } else { rows }, height: .fill, width: .fill, scroll: where) { item =>
+        box(pad: .small) { text(item) }
+      }
+    } else {
+      scroll(height: .fill, width: .fill, scroll: where) {
+        column(width: .fill, gap: .small) {
+          if short {
+            text("Only one")
+          } else {
+            for n in 1..80 { text("Line {n}") }
+          }
+        }
+      }
+    }
+  }
+}
+
+screen Other() {
+  column(pad: .medium, gap: .medium) {
+    text("Other screen")
+    button("Back") { back() }
+  }
+}
+
+fn main() { open(Main()) }

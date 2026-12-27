@@ -42,7 +42,8 @@ impl Tree {
             | Event::Link { node, .. }
             | Event::Offer { node, .. }
             | Event::Zoomed { node, .. }
-            | Event::Called { node, .. } => node,
+            | Event::Called { node, .. }
+            | Event::Passed { node, .. } => node,
         };
         let Ok(n) = self.known(id) else {
             return Ok(None);
@@ -63,7 +64,7 @@ impl Tree {
             _ => 0,
         };
         let fits = match event {
-            Event::Scrolled { .. } => scrolls,
+            Event::Scrolled { .. } | Event::Passed { .. } => scrolls,
             Event::Rests { .. } => kind.is_some(),
             // A button can have it from a keyboard, and a field in any way.
             Event::Focus { .. } if kind.is_some() => !scrolls,
@@ -96,6 +97,11 @@ impl Tree {
                 Some(at) => *place = at as u16,
                 None => return Ok(None),
             },
+            Event::Passed { which, past, .. } => {
+                if !self.passed(n, *which, *past) {
+                    return Ok(None);
+                }
+            }
             Event::Zoomed { scale, .. } => {
                 // The renderer has it already. Only another one has to hear of it.
                 let zoom = &mut self.paint[n].zoom.now;

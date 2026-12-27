@@ -224,14 +224,66 @@ impl Phone {
 
     fn scroll(&mut self, to: i32) -> usize {
         let mut nodes = self.window.screen.nodes.iter_mut();
-        let (id, node) = nodes.find(|it| it.1.scroll.is_some()).unwrap();
+        let (&id, node) = nodes.find(|it| it.1.scroll.is_some()).unwrap();
+        let (across, inside) = node.scroll.unwrap();
+        let axis = usize::from(!across);
+        let range = (inside[axis] - node.place[2 + axis]).max(0);
+        let clamped = to.clamp(0, range);
         // The renderer has moved already when the engine hears of it.
-        node.scrolled[1] = to;
+        node.scrolled[axis] = clamped;
+        let mut passed = Vec::new();
+        for (which, (place, past)) in node.marks.iter_mut().enumerate() {
+            let now = if *place == 0 {
+                clamped > 0
+            } else {
+                clamped >= *place
+            };
+            if now != *past {
+                *past = now;
+                let mut ev = vec![18];
+                ev.extend(id.to_le_bytes());
+                ev.extend((which as u16).to_le_bytes());
+                ev.push(u8::from(now));
+                passed.push(ev);
+            }
+        }
         let mut bytes = vec![4];
         bytes.extend(id.to_le_bytes());
-        bytes.extend(0i32.to_le_bytes());
-        bytes.extend(to.to_le_bytes());
+        bytes.extend((if across { clamped } else { 0 }).to_le_bytes());
+        bytes.extend((if across { 0 } else { clamped }).to_le_bytes());
         self.live.deliver(&mut self.said, &bytes).unwrap();
+        for ev in passed {
+            self.live.deliver(&mut self.said, &ev).unwrap();
+        }
+        self.draw()
+    }
+
+    /// Simulates `ScrollPart.settle()` checking marks after layout/threshold/return changes.
+    fn settle_marks(&mut self) -> usize {
+        let mut passed = Vec::new();
+        for (&id, node) in &mut self.window.screen.nodes {
+            let Some((across, _)) = node.scroll else {
+                continue;
+            };
+            let pos = node.scrolled[usize::from(!across)];
+            for (which, (place, past)) in node.marks.iter_mut().enumerate() {
+                let now = if *place == 0 { pos > 0 } else { pos >= *place };
+                if now != *past {
+                    *past = now;
+                    let mut ev = vec![18];
+                    ev.extend(id.to_le_bytes());
+                    ev.extend((which as u16).to_le_bytes());
+                    ev.push(u8::from(now));
+                    passed.push(ev);
+                }
+            }
+        }
+        if passed.is_empty() {
+            return 0;
+        }
+        for ev in passed {
+            self.live.deliver(&mut self.said, &ev).unwrap();
+        }
         self.draw()
     }
 }
@@ -5164,4 +5216,108 @@ fn shared_duplicates_less_motion_and_type_checks() {
         plugin: false,
     }]);
     assert!(good_keys.errors.is_empty(), "{:?}", good_keys.errors);
+}
+
+#[test]
+fn on_scroll_past_fires_once_and_handles_threshold_shrink_and_return() {
+    let mut phone = Phone::new(
+        r#"
+        state folded = false
+        state fires = 0
+        state moved = false
+        state mark = 120
+        state tall = 2000
+        screen Other() {
+          column {
+            text("Other screen")
+            button("Back") { back() }
+          }
+        }
+        screen Home() {
+          let where = scrolled()
+          on where.past(mark) { up =>
+            folded = up
+            fires += 1
+          }
+          on where.past(0) { up => moved = up }
+          column(width: .fill, height: .fill) {
+            row {
+              button("Raise") { mark = 200 }
+              button("Lower") { mark = 100 }
+              button("Shrink") { tall = 400 }
+              button("Go") { go(Other()) }
+            }
+            text("folded={folded} fires={fires} moved={moved}")
+            scroll(width: .fill, height: .fill, scroll: where) {
+              box(width: .fill, height: tall) { text("Tall body") }
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    assert!(phone.has("folded=false fires=0 moved=false"));
+    // Scroll below 120: `past(0)` fires once, `past(120)` does not.
+    phone.scroll(50);
+    assert!(phone.has("folded=false fires=0 moved=true"));
+    // Scroll further but still below 120: neither fires again (zero per-frame calls).
+    phone.scroll(119);
+    assert!(phone.has("folded=false fires=0 moved=true"));
+    // Cross 120: fires once!
+    phone.scroll(150);
+    assert!(phone.has("folded=true fires=1 moved=true"));
+    // Scroll further past 120: never fires again!
+    phone.scroll(180);
+    assert!(phone.has("folded=true fires=1 moved=true"));
+
+    // Threshold changes while past it: lowering to 100 stays past (no extra fire).
+    phone.press("Lower", "");
+    phone.settle_marks();
+    assert!(phone.has("folded=true fires=1 moved=true"));
+
+    // Raising threshold to 200 while at 180 crosses back -> fires once with `false`!
+    phone.press("Raise", "");
+    phone.settle_marks();
+    assert!(phone.has("folded=false fires=2 moved=true"));
+
+    // Scroll past 200 -> fires once with `true`.
+    phone.scroll(250);
+    assert!(phone.has("folded=true fires=3 moved=true"));
+
+    // List/content shrinks so scroll clamps to 0 -> settles and fires once with `false`!
+    phone.press("Shrink", "");
+    phone.settle_marks();
+    assert!(phone.has("folded=false fires=4 moved=false"));
+
+    // Now test returning from another screen: scroll past 200 first on tall content.
+    // Re-open fresh at 250 with `go(Other())` then `back()`.
+    let mut phone2 = Phone::new(
+        r#"
+        state folded = false
+        state fires = 0
+        screen Other() { button("Back") { back() } }
+        screen Home() {
+          let where = scrolled()
+          on where.past(120) { up =>
+            folded = up
+            fires += 1
+          }
+          column(width: .fill, height: .fill) {
+            button("Go") { go(Other()) }
+            text("folded={folded} fires={fires}")
+            scroll(width: .fill, height: .fill, scroll: where) {
+              box(width: .fill, height: 2000) { text("Tall") }
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    phone2.scroll(200);
+    assert!(phone2.has("folded=true fires=1"));
+    phone2.press("Go", "");
+    phone2.press("Back", "");
+    // Returning scroll starts at 0 while engine remembered `past = true` -> settles and fires `false` once.
+    phone2.settle_marks();
+    assert!(phone2.has("folded=false fires=2"));
 }

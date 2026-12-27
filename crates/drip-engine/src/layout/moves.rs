@@ -145,9 +145,12 @@ pub struct Rest {
 pub(super) struct Moves {
     pub follows: Vec<Follow>,
     pub rest: Option<Rest>,
+    /// Scroll thresholds in pixels, each with the engine's last known `past` state.
+    pub marks: Vec<(i32, bool)>,
     /// What the renderer has.
     pub follows_sent: Vec<Follow>,
     pub rest_sent: Option<(Vec<f32>, u16)>,
+    pub marks_sent: Vec<(i32, bool)>,
 }
 
 impl Moves {
@@ -155,6 +158,7 @@ impl Moves {
     pub fn forget(&mut self) {
         self.follows_sent.clear();
         self.rest_sent = None;
+        self.marks_sent.clear();
     }
 }
 
@@ -195,6 +199,22 @@ impl Tree {
             return Err(Refused::OtherPart);
         }
         if self.moves(n, rest.is_some(), |moves| moves.rest = rest) {
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    /// Scroll thresholds in pixels, each with whether the engine currently considers it past.
+    pub fn set_marks(&mut self, id: Id, mut marks: Vec<(i32, bool)>) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if !matches!(self.nodes[n].kind, Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        for (place, _) in &mut marks {
+            *place = (*place).clamp(0, super::FAR);
+        }
+        marks.truncate(u16::MAX as usize);
+        if self.moves(n, !marks.is_empty(), |moves| moves.marks = marks) {
             self.shown_or_not(id);
         }
         Ok(())
@@ -302,8 +322,33 @@ impl Tree {
                 at.put(out);
                 moves.rest_sent = rest;
             }
+            if moves.marks != moves.marks_sent {
+                start(out, change::MARKS, id);
+                (moves.marks.len() as u16).put(out);
+                for &(place, past) in &moves.marks {
+                    place.put(out);
+                    past.put(out);
+                }
+                moves.marks_sent = moves.marks.clone();
+            }
         }
         self.movers = movers;
+    }
+
+    /// The renderer crossed a scroll mark. Keeps the engine's sent table in sync.
+    pub(super) fn passed(&mut self, n: usize, which: u16, past: bool) -> bool {
+        let Some(moves) = self.paint[n].moves.as_mut() else {
+            return false;
+        };
+        let at = usize::from(which);
+        let Some(sent) = moves.marks_sent.get_mut(at) else {
+            return false;
+        };
+        sent.1 = past;
+        if let Some(now) = moves.marks.get_mut(at) {
+            now.1 = past;
+        }
+        true
     }
 
     /// The renderer has gone to a place by itself. Gives its number for the script.

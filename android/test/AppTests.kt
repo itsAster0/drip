@@ -1414,6 +1414,67 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Slow")
         Thread.sleep(200)
         same(1, DemoActivity.slows.size, "still one warning: ${DemoActivity.slows}")
+    },
+
+    "past: on scroll.past fires once each way and handles threshold, shrink and return" to {
+        shows("open")
+        shows("crossed 0")
+        fun scroller() = renderer.view.parts().filterIsInstance<ScrollPart>().single()
+        val sent = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        DemoActivity.watch = { what, bytes ->
+            if (what == "event") sent += bytes.duplicate().get(0).toInt()
+        }
+        // Scroll well past 120 units, then further down: one `passed` event, zero per-frame `scrolled`.
+        main { scroller().scrollTo(0, (200 * unit()).roundToInt()) }
+        shows("folded")
+        shows("crossed 1")
+        main { scroller().scrollTo(0, (350 * unit()).roundToInt()) }
+        settle()
+        shows("crossed 1")
+        same(1, sent.count { it == 18 }, "only one passed event going down")
+        same(0, sent.count { it == 4 }, "no scrolled events on scroll")
+        // Scroll back above 120 units.
+        main { scroller().scrollTo(0, (40 * unit()).roundToInt()) }
+        shows("open")
+        shows("crossed 2")
+        same(2, sent.count { it == 18 }, "only one passed event going up")
+        // Go past again, then raise threshold above scroll, then lower it below scroll, then shrink content.
+        main { scroller().scrollTo(0, (250 * unit()).roundToInt()) }
+        shows("folded")
+        shows("crossed 3")
+        press("Raise")
+        shows("open")
+        shows("crossed 4")
+        press("Lower")
+        shows("folded")
+        shows("crossed 5")
+        press("Shrink")
+        shows("open")
+        shows("crossed 6")
+        // Returning to a `scroll` resets it to top (0), so `on scroll.past` syncs back to false (`open`).
+        press("Shrink")
+        shows("Line 1")
+        main { scroller().scrollTo(0, (250 * unit()).roundToInt()) }
+        shows("folded")
+        shows("crossed 7")
+        press("Other")
+        shows("Other screen")
+        press("Back")
+        shows("open")
+        shows("crossed 8")
+        // Returning to a `list` restores its scroll position past 120, so `folded` stays true with no extra fire.
+        press("List")
+        shows("Line 1")
+        main { scroller().scrollTo(0, (250 * unit()).roundToInt()) }
+        shows("folded")
+        shows("crossed 9")
+        settle()
+        press("Other")
+        shows("Other screen")
+        press("Back")
+        shows("folded")
+        settle()
+        shows("crossed 9")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 )

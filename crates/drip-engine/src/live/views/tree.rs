@@ -1284,7 +1284,7 @@ impl Views {
     }
 
     /// The closest list with this number: in this view, or else in one around it and what that holds.
-    fn scroll(&self, mut v: u32, number: u32) -> Option<Id> {
+    pub(super) fn scroll(&self, mut v: u32, number: u32) -> Option<Id> {
         loop {
             if let Some(found) = self.scroll_in(v, number) {
                 return Some(found);

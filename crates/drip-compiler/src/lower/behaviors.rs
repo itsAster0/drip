@@ -191,6 +191,18 @@ impl<'t> Lower<'t> {
         if let Some(of) = self.changing(value) {
             return self.on_change(value, of, body, span);
         }
+        if let Some(scrolled) = self.event_input(value, "past", 0)
+            && let Some(at) = self.event_input(value, "past", 1)
+        {
+            let scroll_ty = Type::maybe(self.ty(&scrolled.ty));
+            let scroll_slots = self.expr_as(scrolled, &scroll_ty);
+            let number = self.call_language("scroll_number", &[], scroll_slots, &Type::Int);
+            let at_slots = self.expr_as(at, &Type::Num);
+            let mut from = vec![self.own_site("past")];
+            from.extend(number);
+            from.extend(at_slots);
+            return self.tell_on("on.past", from, vec![Type::Bool], &[name], body, "");
+        }
         for (which, called) in DRAGS.iter().enumerate() {
             let Some(drag) = self.event_input(value, called, 0) else {
                 continue;

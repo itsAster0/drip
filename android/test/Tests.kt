@@ -1145,6 +1145,39 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         show { drop(1) }
     },
 
+    "scroll marks tell when a scroll passes a place, once each way" to {
+        show {
+            make(1, Writer.SCROLL).put(0, 1, 0).place(1, 0, 200, 1000, 800).scroll(1, false, 1000, 3000)
+            box(1, 2, 0, 0, 0, 1000, 3000, filled(BLUE))
+            marks(1, 200 to false)
+        }
+        fun passed() = events.filter { it.startsWith("passed ") }
+        same(emptyList<String>(), passed(), "at the top")
+        // Drag past 200px, then further down: only one event.
+        drag(500, 800, 500, 450)
+        heard("passed 1 0 1")
+        drag(500, 800, 500, 450)
+        settle()
+        same(listOf("passed 1 0 1"), passed(), "still past")
+        // Drag back above 200px: once in the other direction.
+        drag(500, 300, 500, 950)
+        drag(500, 300, 500, 950)
+        heard("passed 1 0 0")
+        same(listOf("passed 1 0 1", "passed 1 0 0"), passed(), "back above")
+        // Move past again, then raise the mark above where it is, then lower it, then shrink the content.
+        show { scrollTo(1, 0, 350, false) }
+        until("past again") { passed().size == 3 && passed().last() == "passed 1 0 1" }
+        show { marks(1, 500 to true) }
+        until("raised above scroll") { passed().size == 4 && passed().last() == "passed 1 0 0" }
+        show { marks(1, 100 to false) }
+        until("lowered below scroll") { passed().size == 5 && passed().last() == "passed 1 0 1" }
+        show { scroll(1, false, 1000, 800) }
+        until("content shrank") { passed().size == 6 && passed().last() == "passed 1 0 0" }
+        // A non-scroll node or a negative place is refused.
+        check(mistake(Writer.block().marks(2, 100 to false).take()) != null) { "box accepted marks" }
+        check(mistake(Writer.block().marks(1, -1 to false).take()) != null) { "negative mark accepted" }
+    },
+
     "back" to {
         key(KeyEvent.KEYCODE_BACK)
         heard("back")

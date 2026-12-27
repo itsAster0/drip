@@ -24,6 +24,8 @@ pub(super) enum When {
     Sent,
     /// When a finger does something: 0 begins, 1 moves, 2 ends, 3 the part has come to rest.
     Drag,
+    /// When a scroll crosses a threshold in units.
+    Past,
 }
 
 /// Where the inputs of each are. The site is the first.
@@ -33,6 +35,8 @@ const AFTER: usize = 2;
 const EFFECT: usize = 1;
 const DRAG: usize = 1;
 const WHICH: usize = 2;
+const PAST_SCROLL: usize = 1;
+const PAST_AT: usize = 2;
 /// The same place in the line of the `drag` itself.
 const WAY: usize = 2;
 
@@ -53,7 +57,7 @@ impl When {
         match self {
             When::Open => 1,
             When::Every | When::Sent => 2,
-            When::Change | When::Drag => 3,
+            When::Change | When::Drag | When::Past => 3,
         }
     }
 }
@@ -79,6 +83,8 @@ pub(super) struct On {
     due: Option<i64>,
     /// How often the value of an `on change` was another one.
     times: i64,
+    /// For `on scroll.past`: whether the scroll is currently past its threshold.
+    pub past: bool,
 }
 
 impl Views {
@@ -101,6 +107,7 @@ impl Views {
                 waits: first,
                 due: (when == When::Every).then(|| now.saturating_add(time.max(1))),
                 times,
+                past: false,
             };
             let of = put(&mut self.ons, &mut self.free_ons, on);
             self.view_mut(v).parts[at].of = of;
@@ -227,6 +234,59 @@ impl Views {
         }
     }
 
+    /// Gives each scroll its active `on scroll.past` marks, once every scroll is in the tree.
+    pub(super) fn send_marks(&mut self, tree: &mut Tree) {
+        struct Entry {
+            id: u32,
+            px: i32,
+            past: bool,
+        }
+        let mut grouped: Vec<(Id, Vec<Entry>)> = Vec::new();
+        for at in 0..self.ons.len() {
+            let Some(on) = &self.ons[at] else { continue };
+            if on.when != When::Past || self.view(on.view).stale {
+                continue;
+            }
+            let (tale, line) = (&self.view(on.view).tale, on.line as usize);
+            let number = tale.int(line, PAST_SCROLL);
+            let Ok(number) = u32::try_from(number) else {
+                continue;
+            };
+            let Some(node) = self.scroll(on.view, number) else {
+                continue;
+            };
+            let units = match tale.input(line, PAST_AT) {
+                Told::Num(n) if n.is_finite() => n.max(0.0),
+                Told::Int(n) => (n.max(0)) as f64,
+                _ => 0.0,
+            };
+            let px = (units * f64::from(tree.unit()))
+                .round()
+                .clamp(0.0, (1 << 29) as f64) as i32;
+            let entry = Entry {
+                id: at as u32,
+                px,
+                past: on.past,
+            };
+            match grouped.iter_mut().find(|it| it.0 == node) {
+                Some((_, list)) => list.push(entry),
+                None => grouped.push((node, vec![entry])),
+            }
+        }
+        let old = std::mem::take(&mut self.scroll_marks);
+        for (node, _) in old {
+            if !grouped.iter().any(|it| it.0 == node) {
+                let _ = tree.set_marks(node, Vec::new());
+            }
+        }
+        for (node, list) in grouped {
+            let marks: Vec<(i32, bool)> = list.iter().map(|it| (it.px, it.past)).collect();
+            let ids: Vec<u32> = list.iter().map(|it| it.id).collect();
+            let _ = tree.set_marks(node, marks);
+            self.scroll_marks.push((node, ids));
+        }
+    }
+
     /// Each `drag` for a finger on a node.
     fn dragged(&self, node: Id) -> Vec<Dragged> {
         let of_node = self.hears.iter().filter(|it| it.0 == node);
@@ -314,6 +374,24 @@ impl<I: Interpreter + Draws> Live<I> {
             on.when == When::Sent && tale.text(on.line as usize, EFFECT) == effect
         };
         self.views.hears_of(hears, &value, false);
+        self.run_ons(out);
+    }
+
+    /// A scroll crossed one of its `on scroll.past` marks.
+    pub(super) fn passed(&mut self, out: &mut impl Outside, node: Id, which: u16, past: bool) {
+        let on_idx = self
+            .views
+            .scroll_marks
+            .iter()
+            .find(|it| it.0 == node)
+            .and_then(|it| it.1.get(usize::from(which)).copied());
+        let Some(on_idx) = on_idx else { return };
+        if let Some(on) = self.views.ons[on_idx as usize].as_mut() {
+            on.past = past;
+            if on.waits.len() < MOST_WAITING {
+                on.waits.push(vec![Value::Bool(past)]);
+            }
+        }
         self.run_ons(out);
     }
 

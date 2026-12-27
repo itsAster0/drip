@@ -209,6 +209,10 @@ internal class Screen(
                     from.flight?.cancel()
                 }
             }
+            MARKS -> {
+                (view as ScrollPart).marks(change.value as Marks)
+                unsettled += view
+            }
             FOCUS -> {
                 focus = node
                 focusAsked = true

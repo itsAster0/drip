@@ -705,6 +705,12 @@ pub enum Event {
         function: i64,
         inputs: Vec<Value>,
     },
+    /// A scroll crossed one of its marks: `true` when past it, `false` when back before it.
+    Passed {
+        node: u32,
+        which: u16,
+        past: bool,
+    },
 }
 
 impl Event {
@@ -797,6 +803,11 @@ impl Event {
                     inputs,
                 }
             }
+            18 => Event::Passed {
+                node: Wire::get(r)?,
+                which: Wire::get(r)?,
+                past: Wire::get(r)?,
+            },
             _ => return r.wrong(0, "an unknown event"),
         };
         r.done()?;

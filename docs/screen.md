@@ -54,6 +54,7 @@ the end, each a `u8` and its values:
 | 23 | `zoom` | node, most `f32`, now `f32` | How much larger two fingers can make the only child of a `box`, and how much larger it is. Both from 1 to 100, and a most of 1 ends it |
 | 24 | `tip` | node, text | What a `box` is, in Android's [tooltip](#a-tooltip). Empty ends it |
 | 25 | `share` | to node, from node, motion `u16`, along `u8` | Moves `to` from `from`'s live visual bounds, look and content. Emitted after `to` is placed and before `from` is dropped. `along`: 0 own motion, 1 back gesture (reserved for between-screens) |
+| 26 | `marks` | node (`scroll`), count `u16`, that many `(place i32, past bool)` | Thresholds in pixels (`0..=2²⁹`) that the renderer watches for `passed`, each with whether the engine currently considers it past. 0 clears them |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
@@ -137,6 +138,7 @@ One block for each event. It starts with a `u8`:
 | 15 | `arrives` | node. A box that a finger let go of has come all the way to its place |
 | 16 | `zoomed` | node, scale `f32`. What is in a box with `zoom` is so much larger now, and rests |
 | 17 | `called` | node, function `i64`, then [values](../android/README.md) with their count. The view of a plugin calls a function whose number was in its data |
+| 18 | `passed` | node (`scroll`), which `u16`, past `bool`. Sent once each time the scroll crosses mark `which` (`offset > 0` for place 0, `offset >= place` otherwise), never per frame |
 
 ## Lists
 
@@ -173,6 +175,8 @@ the place on the way `f32` and the value there `f32`.
   engine sends the ones that are left.
 - **What follows the scroll that it's in lies over the others there**, for the eye and for a finger. That is a header that stays at the top of a list.
 - With "remove animations" a time is at its last point at once, or stays at the first one when it repeats. What follows a finger goes on.
+
+**Scroll marks (`marks` and `passed`).** A `scroll` with `marks` checks its offset against each mark in pixels (`offset > 0` for place 0, `offset >= place` otherwise) on scroll and after `settle` (once `scroll_to`, `scroll_by` and range clamping have run). Only when the boolean side differs from `past` does it update `past` and send `passed`. Because `marks` carries the engine's last known `past` state and `deliver` updates it when `passed` arrives, a changed threshold, shorter content, or a returning screen fires once if and only if the side actually changed, and never per frame.
 
 **Shared parts (`share`).** When a `shared` box leaves and one with the same key arrives in one block, the engine sends `share` after `make`/`put`/`place`/`look` for `to` and before `drop` for `from`. Both `to` and `from` must be existing child boxes (`box` or `holder`, never the window, and `to != from`), `motion` must be in the table, and `along` is 0 (own motion) or 1 (back gesture, reserved for moving between screens later). The renderer captures `from`'s live window bounds (including scroll or an active flight), look and children before `drop` removes `from`, then starts the flight after `scroll_to`/`scroll_by` settle so both scroll positions count. While flying, `to` draws in the window overlay above neighbours and unclipped by scrolls; touches hitting it go to `to`, and screen readers see only `to`. Zero script or layout work runs per frame. With `motion` 0 or "remove animations" on, it jumps at once.
 

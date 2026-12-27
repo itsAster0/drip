@@ -57,11 +57,32 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     override val followers = ArrayList<BoxPart>(0)
     override fun way(along: Int) = offset.toFloat()
 
-    // The places where it stops, as the pages of a pager.
+    /** The places where it stops, as the pages of a pager. */
     private var places = FloatArray(0)
     private var at = 0
     private var wishes = false
     private val snap = Spring(screen.movers) { move(Math.round(it)) }
+
+    // Scroll thresholds that fire `passed` once in each direction.
+    private var markPlaces = IntArray(0)
+    private var markPast = BooleanArray(0)
+
+    fun marks(new: Marks) {
+        markPlaces = new.places
+        markPast = new.past.copyOf()
+    }
+
+    private fun checkMarks() {
+        val pos = offset
+        for (i in markPlaces.indices) {
+            val place = markPlaces[i]
+            val now = if (place == 0) pos > 0 else pos >= place
+            if (now != markPast[i]) {
+                markPast[i] = now
+                node?.let { screen.events.passed(it, i, now) }
+            }
+        }
+    }
 
     fun rest(new: Rest) {
         // Another width moves all places. The page stays, and at once.
@@ -143,6 +164,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         // The keyboard takes space from the field that opened it.
         if (length < settled) findFocus()?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height)) }
         settled = length
+        checkMarks()
     }
 
     private var settled = 0
@@ -168,6 +190,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         super.onScrollChanged(x, y, oldX, oldY)
         hurry(abs(x - oldX + y - oldY))
         if (heard && this !in screen.scrolled) screen.scrolled += this
+        checkMarks()
         for (i in followers.indices) followers[i].moved()
         if (screen.flights.isNotEmpty()) screen.root.invalidate()
     }
@@ -585,6 +608,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         places = FloatArray(0)
         at = 0
         wishes = false
+        markPlaces = IntArray(0)
+        markPast = BooleanArray(0)
         followers.clear()
         heard = false
         wish = null

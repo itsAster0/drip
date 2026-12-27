@@ -2374,3 +2374,5 @@ fn scroll_number(of: Scrolled?) -> int {
 }
 /// A value for each of these places. Between two of them it's mixed, and outside it stays.
 pub fn follow(self: Scrolled, points: [int: num]) -> Moving { track(scroll_number(self), 0, false, points, 1) }
+/// Fires once each time the scroll crosses `at` units: `true` past it, `false` back before it.
+pub fn past(self: Scrolled, at: num) -> Event<bool> { }

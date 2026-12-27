@@ -281,3 +281,6 @@ internal class Says(val role: Int, val state: Int, val label: String, val value:
 }
 
 internal class PhoneData(val name: String, val data: ByteArray)
+
+/** Scroll thresholds in pixels, each with whether the engine currently considers it past. */
+internal class Marks(val places: IntArray, val past: BooleanArray)

@@ -717,6 +717,26 @@ pub behavior Sheet(closed: () -> nil) {
 
 Shaders and parts that two screens share come [later](later.md#motion).
 
+### Crossing a scroll mark
+
+When a screen only needs to know whether a `scroll` or `list` has passed a threshold (such as folding a header), write `on where.past(120) { up => .. }` with the same `scrolled()` value:
+
+```
+screen Feed() {
+  let where = scrolled()
+  state folded = false
+  on where.past(120) { up => folded = up }
+  scroll(scroll: where) {
+    column {
+      if folded { text("Compact") }
+    }
+  }
+}
+```
+
+- **Once in each direction, never per frame.** The renderer watches the mark and tells the engine only when the scroll crosses it: `true` at or past the threshold (or past 0 for `past(0)`), `false` back before it.
+- **Changing threshold, shorter content, or returning screen.** If the threshold moves across the current scroll position, if content shrinks so the scroll clamps back before the mark, or if the screen returns at a different scroll position, the renderer settles the scroll first and fires once if the side changed.
+
 ## Tests
 
 `open(Stops())` opens the screen in a window of 400 by 800 with letters of a fixed size. The engine lays it out and sends it to the renderer for

@@ -250,6 +250,7 @@ const MEANS: [(&str, Means); 60] = {
         ("on.change", Means::On(When::Change)),
         ("on.sent", Means::On(When::Sent)),
         ("on.drag", Means::On(When::Drag)),
+        ("on.past", Means::On(When::Past)),
         ("draw.list", Means::List),
         ("draw.loop", Means::Loop),
         ("draw.item", Means::Item),
@@ -528,6 +529,8 @@ pub struct Views {
     /// What a finger moves now.
     slid: Option<Slid>,
     trails: Vec<Trails>,
+    /// Active `on scroll.past(..)` handlers per scroll node, in the order sent in `marks`.
+    scroll_marks: Vec<(Id, Vec<u32>)>,
     /// The page that each pager was told last, and the place of a drag. A finger can have gone on to another one since then.
     paged: Vec<(Id, i64)>,
     /// The back gesture that goes on, and whether it came from the right. The screen below can be seen then.
@@ -624,6 +627,7 @@ impl Views {
             tipped: Vec::new(),
             slid: None,
             trails: Vec::new(),
+            scroll_marks: Vec::new(),
             paged: Vec::new(),
             peeks: None,
             spot: [0.0; 4],

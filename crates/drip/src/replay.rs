@@ -1011,6 +1011,7 @@ fn said(name: &str) -> &str {
         "window" => "the window",
         "link" => "a link in",
         "offer" => "another action of",
+        "passed" => "scrolls past",
         name => name,
     }
 }

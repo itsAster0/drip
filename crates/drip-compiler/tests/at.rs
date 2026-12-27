@@ -435,4 +435,11 @@ fn it_offers_shared_at_box_calls() {
     );
     let on_text = ask("view V() { text(\"x\", sh@ared: \"a\") }").unwrap();
     assert!(!on_text.names.iter().any(|it| it.name == "shared"));
+    let past =
+        ask("screen S() { let where = scrolled()\n  on where.pa@st(120) { up => } }").unwrap();
+    assert!(
+        past.names.iter().any(|it| it.name == "past(..)"),
+        "{:?}",
+        past.names.iter().map(|it| &it.name).collect::<Vec<_>>()
+    );
 }

@@ -67,6 +67,7 @@ internal const val OFFERS = 22
 internal const val ZOOM = 23
 internal const val TIP = 24
 internal const val SHARE = 25
+internal const val MARKS = 26
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -245,6 +246,17 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val motion = motionAt()
                 val along = u8(1, "a shared way")
                 changes += Change(kind, to, a = along, motion = motion, other = from)
+            }
+            MARKS -> {
+                val node = node(SCROLL)
+                val count = u16()
+                val places = IntArray(count)
+                val past = BooleanArray(count)
+                for (i in 0 until count) {
+                    places[i] = pixels(0)
+                    past[i] = bool()
+                }
+                changes += Change(kind, node, Marks(places, past))
             }
             FOLLOW -> {
                 val node = child()

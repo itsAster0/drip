@@ -2767,6 +2767,14 @@ fn events() -> Vec<(Vec<u8>, Event)> {
                 inputs: vec![drip_code::border::Value::Bool(true)],
             },
         ),
+        (
+            [&[18][..], &five, &[1, 0], &[1]].concat(),
+            Event::Passed {
+                node: 5,
+                which: 1,
+                past: true,
+            },
+        ),
     ]
 }
 
@@ -3149,6 +3157,9 @@ fn random_blocks(rng: &mut Rng) -> Vec<Vec<u8>> {
         });
         if let Some(id) = list.map(|node| node.id) {
             tree.scroll_to(id, [0, rng.below(90) as i32], true).unwrap();
+            if rng.percent(50) {
+                let _ = tree.set_marks(id, vec![(rng.below(200) as i32, rng.percent(50))]);
+            }
         }
         tree.set_focus(rng.pick(&known)).unwrap();
         let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
@@ -3323,4 +3334,62 @@ fn share_change_pairs_and_validates() {
     0u16.put(&mut bad_along);
     2u8.put(&mut bad_along);
     assert!(screen.apply(&bad_along).is_err());
+}
+
+#[test]
+fn marks_and_passed_validate_and_sync() {
+    let mut tree = window(300, 400);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let scroll = put(&mut tree, WINDOW, DOWN, sized(FILL, FILL));
+    let box_id = put(
+        &mut tree,
+        scroll,
+        Kind::Box,
+        sized(FILL, Size::Fixed(1000.0)),
+    );
+    assert_eq!(
+        tree.set_marks(box_id, vec![(100, false)]),
+        Err(Refused::OtherPart)
+    );
+    tree.set_marks(scroll, vec![(120, false), (0, false)])
+        .unwrap();
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes[&scroll].marks, vec![(120, false), (0, false)]);
+
+    // Delivering `passed` syncs the engine's sent table so the next `present` is empty.
+    let mut passed = vec![18];
+    passed.extend(scroll.to_le_bytes());
+    passed.extend(0u16.to_le_bytes());
+    passed.push(1);
+    assert_eq!(
+        tree.deliver(&passed),
+        Ok(Some(Event::Passed {
+            node: scroll,
+            which: 0,
+            past: true,
+        }))
+    );
+    assert!(tree.present(ruler).unwrap().is_empty());
+
+    // Out-of-range mark index is ignored; non-scroll node is refused.
+    let mut oob = vec![18];
+    oob.extend(scroll.to_le_bytes());
+    oob.extend(5u16.to_le_bytes());
+    oob.push(1);
+    assert_eq!(tree.deliver(&oob), Ok(None));
+
+    let mut wrong_node = vec![18];
+    wrong_node.extend(box_id.to_le_bytes());
+    wrong_node.extend(0u16.to_le_bytes());
+    wrong_node.push(1);
+    assert!(tree.deliver(&wrong_node).is_err());
+
+    // Negative mark place in `marks` wire change is refused.
+    let mut bad_mark = vec![1, change::MARKS];
+    scroll.put(&mut bad_mark);
+    1u16.put(&mut bad_mark);
+    (-1i32).put(&mut bad_mark);
+    false.put(&mut bad_mark);
+    assert!(screen.apply(&bad_mark).is_err());
 }

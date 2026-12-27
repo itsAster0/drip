@@ -34,6 +34,8 @@ pub struct Shown {
     pub follows: Vec<Follow>,
     /// The places where it can rest, and which one it's at.
     pub rest: Option<(Vec<f32>, u16)>,
+    /// Scroll thresholds in pixels, and whether each is currently past.
+    pub marks: Vec<(i32, bool)>,
 }
 
 pub struct Screen {
@@ -371,6 +373,17 @@ impl Screen {
                 }
                 self.shared.push((to, from, motion, along));
             }
+            change::MARKS => {
+                let node = self.node(r, &[6])?;
+                let count = u16::get(r)?;
+                let mut marks = Vec::with_capacity(usize::from(count).min(16));
+                for _ in 0..count {
+                    let place = i32::get_within(r, 0, FAR)?;
+                    let past = bool::get(r)?;
+                    marks.push((place, past));
+                }
+                node.marks = marks;
+            }
             change::COLORS => self.colors = get_short(r)?,
             change::LIGHT => self.light = Some(bool::get(r)?),
             change::MOTIONS => self.motions = get_short(r)?,
@@ -428,6 +441,7 @@ fn new_node(part: u8) -> Shown {
         scrolled: [0; 2],
         follows: Vec::new(),
         rest: None,
+        marks: Vec::new(),
     }
 }
 

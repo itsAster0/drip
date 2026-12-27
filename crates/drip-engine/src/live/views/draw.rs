@@ -420,6 +420,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     list.scrolled(tree, to);
                 }
             }
+            Some(Event::Passed { node, which, past }) => self.passed(out, node, which, past),
             Some(Event::Window(window)) => {
                 let was = self.views.is_wide();
                 let wide = window.width as f32 >= WIDE_FROM * window.unit;
@@ -833,6 +834,7 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.light(tree);
         }
         self.views.send_trails(tree);
+        self.views.send_marks(tree);
         self.views.send_tips(tree);
         let top = self.views.screens.last().expect("a screen").view;
         self.resolve_shared(out, tree, top);
