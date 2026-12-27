@@ -403,6 +403,91 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(listOf(600, 400, 220, 140), seen(40), "final resting bounds after 3 changes")
     },
 
+    "shared: interrupted flight keeps old picture visible in pixels after turn" to {
+        show {
+            look(0, sFilled(S_WHITE))
+            motions(1).timed(1200f, 0f, 0f, 1f, 1f)
+            // Start box 10 has a bright RED child on its left half.
+            sBox(0, 10, 0, 100, 400, 400, 240, sFilled(S_WHITE))
+            sBox(10, 11, 0, 20, 40, 140, 160, sFilled(S_RED))
+        }
+        same(S_RED.toInt(), pixel(190, 520), "initial red child on left half")
+
+        // Flight 1: move down to box 20 whose child is BLUE on the RIGHT half (left half is white).
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(0, 20, 1, 100, 800, 400, 240, sFilled(S_WHITE))
+                    .sBox(20, 21, 0, 220, 40, 140, 160, sFilled(S_BLUE))
+                    .share(20, 10, 1)
+                    .drop(10)
+                    .take(),
+            )
+        }
+        // Wait until roughly halfway (~35-55%): red old content is still strongly visible (~50% alpha).
+        until("halfway through flight 1") {
+            val f = flightOf(20)
+            f != null && f.curTop in 520f..640f
+        }
+
+        // Turn back halfway to box 30 whose child is GREEN on the RIGHT half (left half is white).
+        // The ONLY source of red in the left half is box 10's old RenderNode nested inside flight 2's snapshot!
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(0, 30, 1, 100, 400, 400, 240, sFilled(S_WHITE))
+                    .sBox(30, 31, 0, 220, 40, 140, 160, sFilled(S_GREEN))
+                    .share(30, 20, 1)
+                    .drop(20)
+                    .take(),
+            )
+        }
+        var sampleY = 0
+        until("first frame after turn") {
+            val f = flightOf(30) ?: return@until false
+            sampleY = (f.curTop + 120f).toInt()
+            true
+        }
+        val afterTurn = rawPixels()
+        savePng("shared-mid-turn", afterTurn)
+        val p = afterTurn.getPixel(190, sampleY)
+        val r = (p ushr 16) and 0xFF
+        val g = (p ushr 8) and 0xFF
+        val b = p and 0xFF
+        check(r > 200 && r - g > 30 && r - b > 30) {
+            "old red picture disappeared after mid-flight turn at (190,$sampleY): rgb=($r,$g,$b)"
+        }
+
+        // Turn a second time while still early in flight 2 -> box 40 (no left-half child): old red must STILL survive!
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(0, 40, 1, 100, 800, 400, 240, sFilled(S_WHITE))
+                    .sBox(40, 41, 0, 220, 40, 140, 160, sFilled(S_BLUE))
+                    .share(40, 30, 1)
+                    .drop(30)
+                    .take(),
+            )
+        }
+        var sampleY2 = 0
+        until("first frame after second turn") {
+            val f = flightOf(40) ?: return@until false
+            sampleY2 = (f.curTop + 120f).toInt()
+            true
+        }
+        val afterTurn2 = rawPixels()
+        val p2 = afterTurn2.getPixel(190, sampleY2)
+        val r2 = (p2 ushr 16) and 0xFF
+        val g2 = (p2 ushr 8) and 0xFF
+        val b2 = p2 and 0xFF
+        check(r2 > 200 && r2 - g2 > 15 && r2 - b2 > 15) {
+            "old red picture disappeared after second mid-flight turn at (190,$sampleY2): rgb=($r2,$g2,$b2)"
+        }
+        until("interrupted turns settled") { find(40) != null && flightOf(40) == null }
+        same(S_WHITE.toInt(), pixel(190, 920), "left half is white once settled")
+        same(S_BLUE.toInt(), pixel(390, 920), "right half is blue once settled")
+    },
+
     "shared: tap in the first moment reaches the new part, and screen reader sees one part" to {
         show {
             look(0, sFilled(S_WHITE))

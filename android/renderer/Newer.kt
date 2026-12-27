@@ -59,27 +59,36 @@ internal object From29 {
         view.textCursorDrawable = view.textCursorDrawable?.mutate()?.apply { setTint(ink) }
     }
 
-    fun record(width: Int, height: Int, draw: (Canvas) -> Unit): OldContent {
+    fun record(width: Int, height: Int, held: OldContent? = null, draw: (Canvas) -> Unit): OldContent {
         val node = RenderNode("shared")
         node.setPosition(0, 0, width, height)
         val canvas = node.beginRecording()
         try {
             draw(canvas)
+        } catch (t: Throwable) {
+            held?.release()
+            throw t
         } finally {
             node.endRecording()
         }
+        var frozen = false
         return object : OldContent {
             override val width = width
             override val height = height
 
             override fun draw(canvas: Canvas, alpha: Float) {
                 if (!canvas.isHardwareAccelerated || !node.hasDisplayList()) return
-                node.alpha = alpha
+                if (!frozen) node.alpha = alpha
                 canvas.drawRenderNode(node)
+            }
+
+            override fun freeze() {
+                frozen = true
             }
 
             override fun release() {
                 node.discardDisplayList()
+                held?.release()
             }
         }
     }

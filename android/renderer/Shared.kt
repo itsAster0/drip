@@ -35,6 +35,8 @@ internal interface OldContent {
     val width: Int
     val height: Int
     fun draw(canvas: Canvas, alpha: Float)
+    /** Freezes live properties such as `RenderNode.alpha` after this content is captured into another snapshot. */
+    fun freeze() {}
     fun release()
 }
 
@@ -52,11 +54,15 @@ private class BitmapContent(override val width: Int, override val height: Int, v
     }
 }
 
-private fun recordContent(root: View, width: Int, height: Int, draw: (Canvas) -> Unit): OldContent? {
-    if (width <= 0 || height <= 0) return null
-    if (Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated) {
-        return From29.record(width, height, draw)
+private fun recordContent(root: View, width: Int, height: Int, held: OldContent? = null, draw: (Canvas) -> Unit): OldContent? {
+    if (width <= 0 || height <= 0) {
+        held?.release()
+        return null
     }
+    if (Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated) {
+        return From29.record(width, height, held, draw)
+    }
+    held?.release()
     val maxW = max(1, root.width)
     val maxH = max(1, root.height)
     val w = min(width, maxW)
@@ -142,7 +148,13 @@ internal fun captureShared(screen: Screen, from: BoxPart): CapturedShared? {
         active.sample(System.nanoTime() / 1_000_000L)
         val w = active.curWidth.roundToInt()
         val h = active.curHeight.roundToInt()
-        val content = recordContent(screen.root, w, h) { canvas -> active.drawContents(canvas) }
+        val old = active.peekContent()
+        // On API 29+, recording `active.drawContents` references `old`'s RenderNode rather than copying its pixels,
+        // so the new snapshot must take ownership of `old` and freeze its live `alpha` before `active.cancel()`.
+        val keepOld = Build.VERSION.SDK_INT >= 29 && screen.root.isHardwareAccelerated && w > 0 && h > 0
+        val held = if (keepOld) active.takeContent() else null
+        val content = recordContent(screen.root, w, h, held) { canvas -> active.drawContents(canvas, old) }
+        held?.freeze()
         val captured = CapturedShared(
             left = active.curLeft,
             top = active.curTop,
@@ -215,6 +227,15 @@ internal class SharedFlight(
 ) {
     private var moving: MotionRun? = null
     private var finished = false
+    private var content: OldContent? = from.content
+
+    internal fun peekContent(): OldContent? = content
+
+    internal fun takeContent(): OldContent? {
+        val taken = content
+        content = null
+        return taken
+    }
 
     var curLeft = from.left
         private set
@@ -246,7 +267,8 @@ internal class SharedFlight(
     fun start() {
         target.flight?.cancel()
         if (!windowRect(screen.root, target, goalRect)) {
-            from.content?.release()
+            content?.release()
+            content = null
             return
         }
         target.snapshotLook(toNumbers, toColours)
@@ -297,7 +319,8 @@ internal class SharedFlight(
         screen.flights -= this
         if (target.flight === this) target.flight = null
         if (target.node == null) screen.root.clearTouchFlight(this)
-        from.content?.release()
+        content?.release()
+        content = null
         target.invalidate()
         screen.root.invalidate()
     }
@@ -396,11 +419,10 @@ internal class SharedFlight(
     }
 
     /** Draws only the crossfading children (used both during flight and when interrupted into a new flight). */
-    fun drawContents(canvas: Canvas) {
+    fun drawContents(canvas: Canvas, old: OldContent? = content) {
         val oldAlpha = 1f - mix
         val newAlpha = mix
         val rtl = screen.direction == View.LAYOUT_DIRECTION_RTL
-        val old = from.content
         if (old != null && oldAlpha > 0.004f) {
             val dx = if (rtl) curWidth - old.width else 0f
             val s = canvas.save()
