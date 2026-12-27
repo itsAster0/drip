@@ -573,12 +573,10 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         // A keyboard and a screen reader tap in the middle.
         val (x, y) = if (tapped) tapX to tapY else width / 2f to height / 2f
         tapped = false
-        // What opens next to it has to know where it is.
-        var around = parent
-        while (around is View) {
-            (around as? ScrollPart)?.tell()
-            around = around.parent
-        }
+        // A tap outside a scroll can cover its screen too.
+        for (scroll in screen.moved) scroll.tell()
+        screen.moved.clear()
+        for (scroll in screen.scrolled) scroll.tell()
         node?.let { screen.events.tap(it, x, y) }
         return true
     }

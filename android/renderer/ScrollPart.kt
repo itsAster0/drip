@@ -144,6 +144,11 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     fun goTo(x: Int, y: Int, smooth: Boolean) {
         wish = Wish(x, y, smooth)
+        if (!heard && !smooth) {
+            // The engine knows the request. Report a clamp or a return to zero before the next tap.
+            told = x.toLong() shl 32 or y.toLong()
+            screen.moved.add(this)
+        }
         byX = 0
         byY = 0
     }
@@ -196,7 +201,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) {
         super.onScrollChanged(x, y, oldX, oldY)
         hurry(abs(x - oldX + y - oldY))
-        if (heard && this !in screen.scrolled) screen.scrolled += this
+        if (!heard) screen.moved.add(this)
+        else if (this !in screen.scrolled) screen.scrolled += this
         checkMarks()
         for (i in followers.indices) followers[i].moved()
         if (screen.flights.isNotEmpty()) screen.root.invalidate()

@@ -262,6 +262,9 @@ impl Views {
                 continue;
             }
             let inside = self.dress_part(tree, v, at, worn);
+            if part.means == Means::Pages {
+                self.view_mut(v).parts[at].of = NONE;
+            }
             // A bad module can tell a list without its rows.
             if part.means == Means::List && part.of != NONE {
                 self.lists[part.of as usize]
@@ -553,6 +556,7 @@ impl Views {
         if part.means == Means::Pages {
             // Drawn again with the same page, it stays where the finger has brought it.
             let at = tale.int(line, 2);
+            let saved = part.of;
             let told = self.paged.iter_mut().find(|it| it.0 == part.node);
             let same = told.as_ref().is_some_and(|it| it.1 == at);
             match told {
@@ -565,9 +569,12 @@ impl Views {
                 let rest = Rest {
                     places: Places::Children,
                     tick,
-                    at: old
-                        .filter(|_| same)
-                        .map_or_else(|| usize::try_from(at).unwrap_or(0), |it| it.at),
+                    at: if saved != NONE {
+                        saved as usize
+                    } else {
+                        old.filter(|_| same)
+                            .map_or_else(|| usize::try_from(at).unwrap_or(0), |it| it.at)
+                    },
                 };
                 tree.set_places(part.node, Some(rest))
                     .expect("it's a scroll");
@@ -1012,6 +1019,35 @@ impl Views {
     pub(super) fn tapped(&self, v: u32, at: usize) -> Id {
         let parts = &self.view(v).parts;
         around(parts, at).map_or_else(|| self.holder(v).0, |it| parts[it].node)
+    }
+
+    // Removing the root also removes all its descendants. Read their places first.
+    pub(super) fn remember_scrolls(&mut self, tree: &Tree, v: u32) {
+        for at in 0..self.view(v).parts.len() {
+            let part = self.view(v).parts[at];
+            if part.node == NONE && part.means != Means::View {
+                continue;
+            }
+            match part.means {
+                Means::Holder(Kind::Scroll { .. }) => {
+                    self.view_mut(v).parts[at].of = tree.scroll_offset(part.node).unwrap_or(NONE);
+                }
+                Means::Pages => {
+                    self.view_mut(v).parts[at].of =
+                        tree.rest(part.node).map_or(NONE, |it| it.at as u32);
+                }
+                Means::View if part.of != NONE => self.remember_scrolls(tree, part.of),
+                Means::List if part.of != NONE => {
+                    for row in 0..self.rows(part.of).len() {
+                        let child = self.rows(part.of).view(row);
+                        if child != NONE && self.rows(part.of).is_made(row) {
+                            self.remember_scrolls(tree, child);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Takes a view out of the tree, with those inside it. Their state stays. Says whether there is any.

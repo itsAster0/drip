@@ -313,6 +313,7 @@ struct Part {
     /// In the tree, or `NONE` while it isn't there.
     node: Id,
     /// The view, the list, the `on`, the native view or the `arranged` that it stands for.
+    /// While covered, a scroll offset or page index for a scroll or pager.
     of: u32,
 }
 

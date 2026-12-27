@@ -1342,6 +1342,21 @@ impl Tree {
         Ok(())
     }
 
+    /// Distance from the reading edge, before a covered screen leaves the tree.
+    pub(crate) fn scroll_offset(&self, id: Id) -> Option<u32> {
+        let n = self.known_scroll(id).ok()?;
+        let paint = &self.paint[n];
+        let [x, y] = paint.scrolled?;
+        let offset = match self.nodes[n].kind {
+            Some(Kind::Scroll { across: true }) if self.right_to_left => {
+                paint.furthest.saturating_sub(x)
+            }
+            Some(Kind::Scroll { across: true }) => x,
+            _ => y,
+        };
+        Some(offset.max(0) as u32)
+    }
+
     /// Pixels from the start and the top of what is inside a scroll.
     pub fn scroll_to(&mut self, id: Id, to: [i32; 2], smooth: bool) -> Result<(), Refused> {
         let n = self.known_scroll(id)?;

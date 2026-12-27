@@ -49,6 +49,8 @@ internal class Screen(
 
     val glasses = ArrayList<BoxPart>()
     val scrolled = ArrayList<ScrollPart>()
+    // Plain scrolls report only before a tap, which may open another screen.
+    val moved = LinkedHashSet<ScrollPart>()
     val flying = ArrayList<ScrollPart>()
     val flights = ArrayList<SharedFlight>()
     private val pendingFlights = ArrayList<PendingFlight>()
@@ -248,6 +250,7 @@ internal class Screen(
         part.reset()
         if (view is BoxPart) view.flight?.cancel()
         if (view is ScrollPart) {
+            moved -= view
             scrolled -= view
             flying -= view
         }

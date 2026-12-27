@@ -5450,9 +5450,9 @@ fn on_scroll_past_fires_once_and_handles_threshold_shrink_and_return() {
     assert!(phone2.has("folded=true fires=1"));
     phone2.press("Go", "");
     phone2.press("Back", "");
-    // Returning scroll starts at 0 while engine remembered `past = true` -> settles and fires `false` once.
+    // Returning above the mark must not fire it again.
     phone2.settle_marks();
-    assert!(phone2.has("folded=false fires=2"));
+    assert!(phone2.has("folded=true fires=1"));
 }
 
 #[test]
@@ -5563,4 +5563,81 @@ fn shared_scoped_to_one_screen_works_with_above_and_drops_exiting_parent_ghost()
         !phone.has("Old inner"),
         "old paired child must be dropped from exiting parent even when motion == 0"
     );
+}
+
+#[test]
+fn covered_scrolls_and_pager_return_in_the_first_back_frame() {
+    for mirrored in [false, true] {
+        let mut phone = Phone::new(
+            r#"
+        state short = false
+        screen Home() {
+          column(width: .fill) {
+            button("Go") { go(Other()) }
+            scroll(width: 200, height: 200) {
+              column(width: 200) {
+                Inside()
+                box(height: if short { 160 } else { 1000 }) { text("End") }
+              }
+            }
+            pager([1, 2, 3]) { item => text("Page {item}") }
+          }
+        }
+        view Inside() {
+          scroll(width: 200, height: 100, across: true) {
+            box(width: 1000, height: 100) { text("Wide") }
+          }
+        }
+        screen Other() {
+          button("Shorten") { short = true }
+        }
+        fn main() { open(Home()) }
+        "#,
+        );
+        let mut window = Window::begins();
+        *window.last_mut().unwrap() = u8::from(mirrored);
+        phone.live.deliver(&mut phone.said, &window).unwrap();
+        phone.draw();
+        rests(&mut phone, "Page 1", 2);
+        let scroll = |phone: &Phone, across: bool| {
+            phone
+                .window
+                .screen
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.rest.is_none() && node.scroll.is_some_and(|it| it.0 == across)
+                })
+                .map(|(&id, _)| id)
+                .unwrap()
+        };
+        for (across, x, y) in [(false, 0i32, 350i32), (true, 177, 0)] {
+            let id = scroll(&phone, across);
+            let mut event = vec![4];
+            event.extend(id.to_le_bytes());
+            event.extend(x.to_le_bytes());
+            event.extend(y.to_le_bytes());
+            phone.live.deliver(&mut phone.said, &event).unwrap();
+        }
+        phone.press("Go", "");
+        let check = |phone: &Phone, y| {
+            assert_eq!(
+                phone.window.screen.nodes[&scroll(phone, false)].scrolled[1],
+                y
+            );
+            assert_eq!(
+                phone.window.screen.nodes[&scroll(phone, true)].scrolled[0],
+                177
+            );
+            assert_eq!(around(phone, "Page 1").rest.unwrap().1, 2);
+        };
+        phone.live.deliver(&mut phone.said, &[14, 1, 0]).unwrap();
+        phone.draw();
+        check(&phone, 350);
+        phone.live.deliver(&mut phone.said, &[14, 0, 0]).unwrap();
+        phone.draw();
+        phone.press("Shorten", "");
+        phone.back();
+        check(&phone, 60);
+    }
 }

@@ -738,6 +738,7 @@ impl<I: Interpreter + Draws> Live<I> {
             for at in 0..first {
                 if self.views.screens[at].awake {
                     let screen = self.views.screens[at].view;
+                    self.views.remember_scrolls(tree, screen);
                     self.views.sleep(tree, screen);
                     self.views.screens[at].awake = false;
                 }
@@ -1528,6 +1529,27 @@ impl<I: Interpreter + Draws> Live<I> {
                     .is_some_and(|it| fresh[it.holder as usize].means == Means::Paragraph);
             if part.node == NONE && !is_piece {
                 part.node = self.views.node(tree, means);
+                if part.of != NONE
+                    && let Some(old) = before
+                {
+                    let was = old.line as usize;
+                    let now = line as usize;
+                    match means {
+                        Means::Holder(layout::Kind::Scroll { .. }) => {
+                            let across = self.views.told.is_true(now, 2);
+                            if tale.is_true(was, 2) == across {
+                                let mut to = [0; 2];
+                                to[usize::from(!across)] = part.of as i32;
+                                tree.scroll_to(part.node, to, false).expect("new scroll");
+                            }
+                            part.of = NONE;
+                        }
+                        Means::Pages if tale.int(was, 2) != self.views.told.int(now, 2) => {
+                            part.of = NONE
+                        }
+                        _ => {}
+                    }
+                }
                 if self.views.coming {
                     let _ = tree.comes(part.node);
                 }

@@ -1474,17 +1474,28 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Shrink")
         shows("open")
         shows("crossed 6")
-        // Returning to a `scroll` resets it to top (0), so `on scroll.past` syncs back to false (`open`).
+        // The button is outside the scroll. Its tap must report the last move.
         press("Shrink")
         shows("Line 1")
         main { scroller().scrollTo(0, (250 * unit()).roundToInt()) }
         shows("folded")
         shows("crossed 7")
+        main { scroller().scrollTo(0, 777) }
+        press("Other")
+        shows("Other screen")
+        press("Back")
+        shows("folded")
+        settle()
+        same(777, main { scroller().scrollY }, "plain scroll on return")
+        shows("crossed 7")
+        main { scroller().scrollTo(0, 0) }
+        shows("open")
+        shows("crossed 8")
         press("Other")
         shows("Other screen")
         press("Back")
         shows("open")
-        shows("crossed 8")
+        same(0, main { scroller().scrollY }, "returned to the top")
         // Returning to a `list` restores its scroll position past 120, so `folded` stays true with no extra fire.
         press("List")
         shows("Line 1")
