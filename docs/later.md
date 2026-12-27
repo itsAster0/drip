@@ -56,6 +56,7 @@ each begins with a design.
 | 20 | [A warning when a script holds up the screen](#a-script-that-holds-up-the-screen), while developing | How an app in development measures it, and a release has nothing of it. Small |
 | 21 | [Cheaper copies for workers](#cheaper-copies-for-workers) | Measure what the copies take. Then one packed block instead of a tree, for every type. Nothing changes in the language |
 | 22 | [`always`, `wait(until:)` and the plugin `flow`](#always-and-flow) | What an app needs to write its own limits, locks and retries in Drip. Before the port of VIT-AP Mate |
+| 23 | [`drip new` and a nicer command line](#drip-new-and-a-nicer-command-line) | Starting an app takes one command, and the program explains itself. Only `drip`, nothing in the language |
 
 The owner added 12 to 22 on 26 December 2026. The order from here on: the rest of 7, the first app on the server, 20, 21, 22, 6 with 13, 19, 15, 16.
 All of these come before the backlog.
@@ -410,6 +411,21 @@ at once gave one login, also when an old session ended in the middle. Limit the 
 | Does `single fn` let calls with other inputs run at the same time? | No, it stays [as it is](spec.md#one-run-at-a-time) | "Never twice at once" is a promise that sign-in and sending rely on. One run for each input, joined by all who ask, is a `source` with inputs: `marks(term).get()` |
 | Does what the user waits for go first? | Not in the first version | A function doesn't know who waits. Taken up when a real app shows that it's needed |
 | One plugin, or one for each? | One, `flow` | They are used together, and what isn't called isn't in the app. Not `utils`: that name fits everything, so everything would end up there |
+
+## Drip new and a nicer command line
+
+**`drip new <folder>`** makes an app that runs: `main.drip` with one screen and one test, `app.drip`, the plugins it uses, the Android part, a
+`mise.toml` and a `.gitignore` that keeps keys out. The version of Drip is written in a file, so every computer and the CI of the app build with
+the same one. `mise run drip-update` goes to the newest and says what is new, `mise run test` and `mise run apk` do the rest. It never
+writes into a folder that has files. Its own test makes an app, runs its tests and builds the APK.
+
+**The command line:**
+
+- `drip` alone shows its commands in groups with one line each. `drip help <command>` shows one with its options and an example.
+- A wrong command names the nearest right one, and not all of them.
+- Colours only in a terminal, and none with `NO_COLOR`. What other programs read stays as it is.
+- When `drip` is older than the app or its plugins, it says so. Today it reports a mistake at the first word that it doesn't know.
+- A dependency is fine for this, as long as it stays out of the engine.
 
 ## Motion
 
