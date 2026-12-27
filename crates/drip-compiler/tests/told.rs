@@ -548,24 +548,37 @@ fn main() { Mail.send(Mail.read("one", copy: "two"), copy: "three") }"#,
     assert_eq!(app.said(), ["tell mail.See.name read one"]);
 }
 
-/// A script tells the engine the place of a look's field and of a case as a number. In an app with an older engine the same number
+/// A script tells the engine the place of a look's field, of a case and of a record's field as a number. In an app with an older engine the same number
 /// means something else, and nothing else would stop such a script from going there over the air.
 #[test]
-fn numbers_shared_with_the_engine_change_only_with_the_version() {
+fn what_an_engine_shares_with_a_script_changes_only_with_the_version() {
     let language = include_str!("../src/language.drip");
     let mut shared = drip_code::views::LOOK.join(" ") + "|" + &drip_code::views::WHENS.join(" ");
-    let mut open = false;
+    // Every record and enum, and what is built in: a function or a view without a body. An older engine reads them by their places.
+    let mut item = String::new();
+    let mut is_data = false;
     for line in language.lines().map(str::trim) {
-        open |= line.starts_with("pub enum ") || line.starts_with("enum ");
-        if open && !line.starts_with("//") {
-            shared += "|";
-            shared += line;
+        let word = line.trim_start_matches("pub ").split(' ').next();
+        let begins = matches!(word, Some("enum" | "type" | "fn" | "view"));
+        if line.starts_with("//") || item.is_empty() && !begins {
+            continue;
         }
-        open &= !line.ends_with('}');
+        if item.is_empty() {
+            is_data = matches!(word, Some("enum" | "type"));
+        }
+        item += line;
+        item += " ";
+        if line.ends_with('}') || !is_data && line.ends_with('{') {
+            if is_data || line.ends_with("{ }") {
+                shared += "|";
+                shared += &item;
+            }
+            item.clear();
+        }
     }
     assert_eq!(
         (drip_code::VERSION, drip_code::views::number_of(&shared)),
-        (12, 1_084_532_332_961_541),
+        (13, 634_491_658_064_172),
         "raise `drip_code::VERSION` when it isn't raised since the last release, then write both numbers here"
     );
 }

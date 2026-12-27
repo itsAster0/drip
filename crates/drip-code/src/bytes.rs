@@ -9,7 +9,7 @@ use crate::{
 const START: &[u8; 4] = b"DRIP";
 /// Of the instructions and their bytes, and of the numbers that a script and the engine share, such as the places in `views::LOOK`. An
 /// app with another version gets no script over the air.
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -922,7 +922,7 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x0c\0\0\0",
+            b"DRIP\x0d\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0f\x01\0\0\0\x02\x01\x01\0\0\0\x01\x01\0\0\0\x03\0",
