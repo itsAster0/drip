@@ -6,7 +6,17 @@ type Class { key id: text, day: int, start: int, end: int, name: text, room: tex
 let classes = [
   Class { id: "mon1", day: 0, start: 540, end: 590, name: "Operating Systems", room: "423", tone: #E2DFFF }
   Class { id: "mon2", day: 0, start: 600, end: 650, name: "Data Structures", room: "210", tone: #BEF7D6 }
+  Class { id: "mon4", day: 0, start: 660, end: 705, name: "Linear Algebra", room: "314", tone: #FFE6BF }
+  Class { id: "mon5", day: 0, start: 720, end: 765, name: "Database Systems", room: "315", tone: #D5EBFF }
+  Class { id: "mon6", day: 0, start: 780, end: 825, name: "Graphics", room: "316", tone: #FBDCEF }
   Class { id: "mon3", day: 0, start: 840, end: 940, name: "Computer Networks", room: "305", tone: #B9F3F6 }
+  Class { id: "mon7", day: 0, start: 945, end: 990, name: "Network Lab", room: "317", tone: #CDF1E4 }
+  Class { id: "mon8", day: 0, start: 995, end: 1040, name: "Compilers", room: "318", tone: #FFE6BF }
+  Class { id: "mon9", day: 0, start: 1045, end: 1090, name: "Robotics", room: "319", tone: #D5EBFF }
+  Class { id: "mon10", day: 0, start: 1095, end: 1140, name: "Design Studio", room: "320", tone: #FBDCEF }
+  Class { id: "mon11", day: 0, start: 1145, end: 1190, name: "Project Seminar", room: "321", tone: #CDF1E4 }
+  Class { id: "mon12", day: 0, start: 1195, end: 1240, name: "Open Lab", room: "322", tone: #FFE6BF }
+  Class { id: "mon13", day: 0, start: 1245, end: 1290, name: "Evening Review", room: "323", tone: #D5EBFF }
   Class { id: "tue1", day: 1, start: 600, end: 650, name: "Probability and Statistics", room: "118", tone: #FFDFD1 }
   Class { id: "tue2", day: 1, start: 840, end: 890, name: "Operating Systems", room: "423", tone: #E2DFFF }
   Class { id: "wed1", day: 2, start: 480, end: 580, name: "Computer Networks", room: "305", tone: #B9F3F6 }
@@ -17,8 +27,6 @@ state day = 0
 state week = false
 /// The class on top as a big card, out of its row.
 state on_top = "mon1"
-/// The class whose extra note is open.
-state opened = ""
 state folded = false
 
 screen Main() {
@@ -45,22 +53,46 @@ view Top() {
   for one in classes {
     if one.id == on_top {
       box(shared: one.id, transition: 400ms, width: .fill, height: 180, corners: 36, pad: 20, fill: one.tone) {
-        text(one.name, font: font("Sans", 24, bold: true))
-        text("Room {one.room}")
+        tap { go(Details(one)) }
+        Label(one)
       }
     }
   }
 }
 
-/// One day: keyed rows below each other. A tap opens one where it is.
+fn clock(minutes: int) -> text {
+  let rest = minutes % 60
+  return "{div(minutes, 60)}:{if rest < 10 { "0" } else { "" }}{rest}"
+}
+
+view Label(one: Class) {
+  column(width: .fill, gap: 8) {
+    text(one.name, font: font("Sans", 24, bold: true))
+    text("Room {one.room}")
+    text("{clock(one.start)} – {clock(one.end)}")
+  }
+}
+
+screen Details(one: Class) {
+  column(width: .fill, height: .fill, pad: 16, gap: 16, fill: #FBF9F9) {
+    button("Back") { back() }
+    box(shared: one.id, transition: 400ms, width: .fill, corners: 32, pad: 24, fill: one.tone) {
+      Label(one)
+    }
+    text("Duration: {one.end - one.start} minutes")
+  }
+}
+
+/// One day. Each row opens the class it shows.
 view Day() {
   column(width: .fill, gap: 8) {
     for one in classes.filter(it => it.day == day && it.id != on_top) {
       box(shared: one.id, transition: 400ms, width: .fill, corners: 20, pad: 14, fill: one.tone) {
-        tap { opened = if opened == one.id { "" } else { one.id } }
-        text(one.name)
-        text("Room {one.room}")
-        if opened == one.id { box(enter: .fade, exit: .fade) { text("Slot A1") } }
+        tap { go(Details(one)) }
+        column(width: .fill, gap: 6) {
+          text(one.name, font: font("Sans", 18, bold: true))
+          text("{clock(one.start)} – {clock(one.end)} · Room {one.room}")
+        }
       }
     }
   }
@@ -109,4 +141,20 @@ test "next class and tomorrow change what is shown" {
   check(shows("Data Structures"))
   press("Tomorrow")
   check(shows("Probability and Statistics"))
+}
+
+test "the last class opens its own page and back returns to the day" {
+  main()
+  press("Evening Review")
+  check(!shows("Timetable"))
+  check(shows("Room 323"))
+  check(shows("20:45 – 21:30"))
+  press("Back")
+  check(shows("Timetable"))
+  check(shows("Evening Review"))
+  press("Operating Systems")
+  check(shows("Room 423"))
+  check(shows("Duration: 50 minutes"))
+  press("Back")
+  check(shows("Data Structures"))
 }
