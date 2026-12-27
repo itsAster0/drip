@@ -50,7 +50,7 @@ else
   cp "$second" "$out/project/.keys/second.der"
 fi
 # This fresh project has no upstream or server, even in a checkout with published releases.
-[ "$made" ] || GIT_CEILING_DIRECTORIES="$out" "$drip" release "$app" "$manifest"
+[ "$made" ] || GIT_CEILING_DIRECTORIES="$out" "$drip" release "$app" "$manifest" --yes
 printf 'package drip.weather\ninternal const val TRIAL = %s\n' "$trial" > "$out/Build.kt"
 cp -R "$out/project/release/app" "$out/assets/release"
 "$drip" native "$app" "$out/native"

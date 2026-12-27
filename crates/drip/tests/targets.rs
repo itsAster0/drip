@@ -93,7 +93,7 @@ const MANIFEST: &str = r#"<manifest xmlns:android="http://schemas.android.com/ap
 </manifest>
 "#;
 
-const RELEASE: [&str; 3] = ["release", "app.drip", "AndroidManifest.xml"];
+const RELEASE: [&str; 4] = ["release", "app.drip", "AndroidManifest.xml", "--yes"];
 const BUILT: [&str; 4] = [
     "built",
     "app.drip",

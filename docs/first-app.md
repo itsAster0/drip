@@ -100,7 +100,7 @@ is 2.0 and its first Drip version is 1.0.
 ## Build another APK
 
 A new Drip, another plugin or a permission needs a new APK. Raise `versionCode` in the manifest. On the signing computer, with the history of
-all releases, run this in `samples/weather`. It says why the store is needed and writes the first release of the new build, without sending it:
+all releases, run this in `samples/weather`. It says why the store is needed, asks, and writes the first release of the new build, without sending it:
 
 ```sh
 drip release main.drip AndroidManifest.xml

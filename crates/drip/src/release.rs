@@ -344,10 +344,10 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         if is_new {
             to = make_waiting(project)?;
         }
-    } else if !missing_optional.is_empty() && is_new && !asked.yes {
+    } else if is_new && !asked.yes {
         paint::out(said.trim_end());
         said.clear();
-        ask("Continue with missing optional environment names?")?;
+        ask(&format!("Sign and write release {}?", plan.number))?;
     }
     if !is_new && asked.inside && send.is_none() {
         said += &refresh_inside(&kept, &to, None, &plan.version, &keys)?;

@@ -335,7 +335,7 @@ fn of_two_at_once_the_second_hears_whose_it_is() {
     ann.good(SYNC);
     ann.write("app.drip", &script(4));
     ben.write("app.drip", &script(5));
-    let text = ben.good("release app.drip AndroidManifest.xml");
+    let text = ben.good("release app.drip AndroidManifest.xml --yes");
     assert!(text.contains("It isn't on the server"), "{text}");
     ann.good(SEND);
     for args in [SEND, SYNC] {
@@ -526,7 +526,7 @@ fn an_app_with_a_past_moves_to_the_server() {
     let place = Place::new("past");
     let ann = place.with_login("Ann");
     std::fs::remove_file(ann.0.join("release/settings")).unwrap();
-    let release = "release app.drip AndroidManifest.xml";
+    let release = "release app.drip AndroidManifest.xml --yes";
     for number in 1..=3 {
         ann.write("app.drip", &script(number));
         ann.good(release);
@@ -641,7 +641,7 @@ fn what_the_server_says_is_checked_and_what_it_lost_comes_back() {
     // Without the server a repair can still be made, and is sent later.
     ann.write("release/settings", "server http://127.0.0.1:9\nwait 2s\n");
     ann.write("app.drip", &script(3));
-    let text = ann.good("release app.drip AndroidManifest.xml");
+    let text = ann.good("release app.drip AndroidManifest.xml --yes");
     assert!(text.contains("Nobody else's releases were looked for on the server: http://127.0.0.1:9 can't be reached: "), "{text}");
     assert!(ann.bad(SEND).contains("can't be reached"));
     ann.write("release/settings", &format!("server {}\n", place.address()));
@@ -1104,4 +1104,52 @@ fn sending_next_build_after_removing_the_only_build_succeeds() {
     assert!(next.contains("Sent release 3, version 2.0\n"), "{next}");
     assert!(ann.0.join("release/builds/2.list").exists());
     assert_eq!(ann.read("release/app/version"), b"2.0");
+
+    // `--send` with a missing optional env asks exactly once ("Send it?"), never twice.
+    ann.write("app.drip", &format!("env OPT: text?\n{}", script(3)));
+    let script_py = r#"
+import os, pty, select, subprocess, sys
+cwd, feed, exe = sys.argv[1], sys.argv[2].encode(), sys.argv[3:]
+master, slave = pty.openpty()
+env = dict(os.environ, GIT_CEILING_DIRECTORIES=os.path.dirname(cwd), DRIP_NAME="Ann", NO_COLOR="1")
+env.pop("DRIP_LOGIN", None)
+proc = subprocess.Popen(exe, cwd=cwd, stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+os.close(slave)
+out = bytearray()
+sent = False
+while True:
+    r, _, _ = select.select([master], [], [], 0.05)
+    if r:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out.extend(chunk)
+        if not sent and b"Type `yes`:" in out:
+            os.write(master, feed)
+            sent = True
+    elif proc.poll() is not None:
+        break
+os.close(master)
+sys.stdout.buffer.write(out)
+sys.exit(proc.wait())
+"#;
+    let out = Command::new("python3")
+        .arg("-c")
+        .arg(script_py)
+        .arg(&ann.0)
+        .arg("yes\n")
+        .arg(env!("CARGO_BIN_EXE_drip"))
+        .args(["release", "app.drip", "AndroidManifest.xml", "--send"])
+        .output()
+        .unwrap();
+    let said =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert_eq!(said.matches("Type `yes`:").count(), 1, "{said}");
+    assert!(said.contains("Send it? Type `yes`:"), "{said}");
+    assert!(!said.contains("Sign and write"), "{said}");
+    assert!(said.contains("Sent release 4, version 2.1"), "{said}");
 }

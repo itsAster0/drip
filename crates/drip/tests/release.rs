@@ -84,13 +84,13 @@ impl Project {
     }
 
     fn release(&self) -> String {
-        let (good, text) = self.drip(&["release", "app.drip", "AndroidManifest.xml"]);
+        let (good, text) = self.drip(&["release", "app.drip", "AndroidManifest.xml", "--yes"]);
         assert!(good, "{text}");
         text
     }
 
     fn refused(&self) -> String {
-        let (good, text) = self.drip(&["release", "app.drip", "AndroidManifest.xml"]);
+        let (good, text) = self.drip(&["release", "app.drip", "AndroidManifest.xml", "--yes"]);
         assert!(!good, "{text}");
         text
     }
@@ -373,7 +373,7 @@ fn what_a_build_lacks_does_not_build() {
     assert!(!project.0.join("release/builds/2.list").exists());
     std::fs::remove_file(project.0.join("release/builds/1.list")).unwrap();
     let text = project.release();
-    assert!(text.contains("The store needs build 1"), "{text}");
+    assert!(text.contains("The store needs build 2"), "{text}");
 
     // Nobody does it.
     project.write(
@@ -793,6 +793,7 @@ fn a_lost_key_is_replaced_with_the_second_one() {
         "app.drip",
         "AndroidManifest.xml",
         "elsewhere.pem",
+        "--yes",
     ];
     let (good, text) = project.drip(&args);
     assert!(good && text.contains("  the first key is new\n"), "{text}");
@@ -1002,7 +1003,7 @@ fn a_try_says_the_same_and_writes_nothing() {
         let without = project.tried();
         std::fs::rename(&away, &keys).unwrap();
         let (good, said) = project.tried();
-        let (really, text) = project.drip(&["release", "app.drip", "AndroidManifest.xml"]);
+        let (really, text) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--yes"]);
         assert_eq!(good, really, "{said}");
         if good {
             assert_eq!(said, decided(&text) + end);
@@ -1707,7 +1708,7 @@ fn the_finished_app_can_do_what_its_list_says() {
 
 #[test]
 fn inside_puts_newest_release_into_app_for_same_build() {
-    let project = Project::new("inside");
+    let project = Project::new("inside-flag");
     let inside = || List::decode(&project.read("release/app/release.list")).unwrap();
     let built = || {
         let args = ["built", "app.drip", "AndroidManifest.xml"];
@@ -1777,7 +1778,13 @@ fn inside_puts_newest_release_into_app_for_same_build() {
     // Restoring the key: another script edit with `--inside` makes release 3 and puts it in `release/app`.
     std::fs::write(project.0.join(".keys/release.pem"), pem).unwrap();
     project.write("app.drip", &SCRIPT.replace("\"/\"", "\"/three\""));
-    let (ok, out) = project.drip(&["release", "app.drip", "AndroidManifest.xml", "--inside"]);
+    let (ok, out) = project.drip(&[
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--inside",
+        "--yes",
+    ]);
     assert!(
         ok && out.contains("now has release 3 (Drip build 1, version 1.2)"),
         "{out}"
@@ -1959,6 +1966,7 @@ fn weight_and_notes_through_cli_and_phone() {
         "release",
         "app.drip",
         "AndroidManifest.xml",
+        "--yes",
         "--weight",
         "urgent",
         "--note",
@@ -1973,6 +1981,7 @@ fn weight_and_notes_through_cli_and_phone() {
         "release",
         "app.drip",
         "AndroidManifest.xml",
+        "--yes",
         "--weight",
         "important",
         "--note",
@@ -1984,6 +1993,7 @@ fn weight_and_notes_through_cli_and_phone() {
         "release",
         "app.drip",
         "AndroidManifest.xml",
+        "--yes",
         "--note",
         "Small fix",
     ]);
@@ -2212,6 +2222,7 @@ fn a_phone_goes_back_and_forth_with_its_values() {
         "release",
         "app.drip",
         "AndroidManifest.xml",
+        "--yes",
         "--note",
         "Colours",
     ]);
@@ -2414,7 +2425,7 @@ fn an_app_in_a_folder_of_a_repository_is_released() {
     for old in [&top.join(".git"), &server] {
         let _ = std::fs::remove_dir_all(old);
     }
-    let release = ["release", "app.drip", "AndroidManifest.xml"];
+    let release = ["release", "app.drip", "AndroidManifest.xml", "--yes"];
     app.drip(&release);
     git(top, &["init", "--quiet"]);
     git(top, &["add", "."]);
@@ -2444,7 +2455,7 @@ fn two_developers_never_make_the_same_release() {
         let text = String::from_utf8(out.stderr).unwrap();
         (out.status.success(), text)
     };
-    let release = ["release", "app.drip", "AndroidManifest.xml"];
+    let release = ["release", "app.drip", "AndroidManifest.xml", "--yes"];
     let back = ["rollback", "app.drip", "AndroidManifest.xml", "--yes"];
     assert_eq!(said(&ann, &release), (true, NO_GIT.into()));
     ann.write(".gitignore", "/release/server\n/release/app\n");
@@ -2715,4 +2726,123 @@ fn removing_builds_never_reuses_a_build_number() {
     assert!(b3.contains("The store needs build 3:\n"), "{b3}");
     assert!(p2.0.join("release/builds/3.list").exists());
     assert_eq!(p2.read("release/app/version"), b"3.0");
+}
+
+#[test]
+fn release_asks_before_signing_and_writing() {
+    let p = Project::new("ask-before-write");
+    let before = p.files();
+
+    // Without a terminal and without `--yes`, a new store build prints the plan, writes nothing, and refuses.
+    let (ok, text) = p.drip(&["release", "app.drip", "AndroidManifest.xml"]);
+    assert!(!ok, "{text}");
+    assert!(text.contains("Release 1, version 1.0\n"), "{text}");
+    assert!(
+        text.contains("Nothing was done, because nobody is here to say yes\n  Fix: add `--yes`"),
+        "{text}"
+    );
+    assert_eq!(p.files(), before);
+
+    // `--try` never asks and writes nothing.
+    let (ok, tried) = p.tried();
+    assert!(ok && tried.contains("Release 1, version 1.0\n"), "{tried}");
+
+    // Interactive PTY check: store build asks `Sign and write release 1?`, answering `no` writes nothing,
+    // answering `yes` writes release 1; OTA asks `Sign and write release 2?`; missing optional env asks once.
+    let pty_run = |args: &[&str], input: &str| -> (bool, String) {
+        let script = r#"
+import os, pty, select, subprocess, sys
+cwd, feed, exe = sys.argv[1], sys.argv[2].encode(), sys.argv[3:]
+master, slave = pty.openpty()
+env = dict(os.environ, GIT_CEILING_DIRECTORIES=os.path.dirname(cwd), NO_COLOR="1")
+proc = subprocess.Popen(exe, cwd=cwd, stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+os.close(slave)
+out = bytearray()
+sent = False
+while True:
+    r, _, _ = select.select([master], [], [], 0.05)
+    if r:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out.extend(chunk)
+        if not sent and b"Type `yes`:" in out:
+            os.write(master, feed)
+            sent = True
+    elif proc.poll() is not None:
+        break
+os.close(master)
+sys.stdout.buffer.write(out)
+sys.exit(proc.wait())
+"#;
+        let out = Command::new("python3")
+            .arg("-c")
+            .arg(script)
+            .arg(&p.0)
+            .arg(input)
+            .arg(env!("CARGO_BIN_EXE_drip"))
+            .args(args)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text)
+    };
+
+    // Store build: saying `no` writes nothing.
+    let (ok, text) = pty_run(&["release", "app.drip", "AndroidManifest.xml"], "no\n");
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("Sign and write release 1? Type `yes`:"),
+        "{text}"
+    );
+    assert!(text.contains("Nothing was done"), "{text}");
+    assert_eq!(p.files(), before);
+
+    // Store build: saying `yes` signs and writes release 1.
+    let (ok, text) = pty_run(&["release", "app.drip", "AndroidManifest.xml"], "yes\n");
+    assert!(ok, "{text}");
+    assert_eq!(
+        text.matches("Sign and write release 1? Type `yes`:")
+            .count(),
+        1,
+        "{text}"
+    );
+    assert!(p.0.join("release/builds/1.list").exists());
+
+    // When nothing is new, no question is asked even without `--yes` or a terminal.
+    let (ok, nothing) = p.drip(&["release", "app.drip", "AndroidManifest.xml"]);
+    assert!(
+        ok && nothing == "Nothing has changed since the last release\n",
+        "{nothing}"
+    );
+
+    // OTA release without a terminal refuses and writes nothing.
+    p.write("app.drip", &SCRIPT.replace("\"/\"", "\"/2\""));
+    let before_ota = p.files();
+    let (ok, text) = p.drip(&["release", "app.drip", "AndroidManifest.xml"]);
+    assert!(!ok && text.contains("Release 2, version 1.1\n"), "{text}");
+    assert!(text.contains("add `--yes`"), "{text}");
+    assert_eq!(p.files(), before_ota);
+
+    // OTA release with missing optional env asks exactly ONCE (`Sign and write release 2?`).
+    p.write(
+        "app.drip",
+        &format!(
+            "env OPTIONAL_TAG: text?\n{}",
+            SCRIPT.replace("\"/\"", "\"/2\"")
+        ),
+    );
+    let (ok, text) = pty_run(&["release", "app.drip", "AndroidManifest.xml"], "yes\n");
+    assert!(ok, "{text}");
+    assert!(text.contains("OPTIONAL_TAG"), "{text}");
+    assert_eq!(text.matches("Type `yes`:").count(), 1, "{text}");
+    assert!(
+        text.contains("Sign and write release 2? Type `yes`:"),
+        "{text}"
+    );
+    assert!(p.0.join("release/sent/2.about").exists());
 }

@@ -235,7 +235,7 @@ fn release_tracks_env_changes_omissions_and_newly_missing_without_leaking_values
 
     // Release 1 with both values present.
     let (ok, out, err) = dir.drip(
-        &["release", "app.drip", "AndroidManifest.xml"],
+        &["release", "app.drip", "AndroidManifest.xml", "--yes"],
         &[("API_HOST", host_v1), ("MAPS_ID", maps_v1)],
     );
     assert!(ok, "{out}{err}");
@@ -264,7 +264,7 @@ fn release_tracks_env_changes_omissions_and_newly_missing_without_leaking_values
 
     // Release 2 with API_HOST changed lists changed name using release 1's salt and writes a fresh salt.
     let (ok, out, err) = dir.drip(
-        &["release", "app.drip", "AndroidManifest.xml"],
+        &["release", "app.drip", "AndroidManifest.xml", "--yes"],
         &[("API_HOST", host_v2), ("MAPS_ID", maps_v1)],
     );
     assert!(ok, "{out}{err}");

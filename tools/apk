@@ -115,10 +115,10 @@ release_all() {
   for number in 1 2 3 4 5; do
     cp android/demo/updates/$number.drip out/updates/main.drip
     case $number in
-      2) "$drip" release out/updates/main.drip $manifest --weight important --note "Fixes taps" > out/updates/said || { cat out/updates/said; exit 1; } ;;
-      3) "$drip" release out/updates/main.drip $manifest --weight urgent --note "Security fix" > out/updates/said || { cat out/updates/said; exit 1; } ;;
-      5) "$drip" release out/updates/main.drip $manifest --note "Release five" > out/updates/said || { cat out/updates/said; exit 1; } ;;
-      *) "$drip" release out/updates/main.drip $manifest > out/updates/said || { cat out/updates/said; exit 1; } ;;
+      2) "$drip" release out/updates/main.drip $manifest --yes --weight important --note "Fixes taps" > out/updates/said || { cat out/updates/said; exit 1; } ;;
+      3) "$drip" release out/updates/main.drip $manifest --yes --weight urgent --note "Security fix" > out/updates/said || { cat out/updates/said; exit 1; } ;;
+      5) "$drip" release out/updates/main.drip $manifest --yes --note "Release five" > out/updates/said || { cat out/updates/said; exit 1; } ;;
+      *) "$drip" release out/updates/main.drip $manifest --yes > out/updates/said || { cat out/updates/said; exit 1; } ;;
     esac
     [ $number = 1 ] || cp -r out/updates/release/server out/test-assets/server/$number
   done
@@ -128,11 +128,11 @@ release_all() {
   cp android/demo/switch_app.drip out/switch_build/main.drip
   cp -r plugins/switches* android/demo/plugins/work.drip out/switch_build/plugins
   "$drip" keys out/switch_build/main.drip > /dev/null
-  "$drip" release out/switch_build/main.drip $manifest > out/switch_build/said || { cat out/switch_build/said; exit 1; }
+  "$drip" release out/switch_build/main.drip $manifest --yes > out/switch_build/said || { cat out/switch_build/said; exit 1; }
   cp -r out/switch_build/release/app "out/$kind-assets/switch_app"
   sed -e 's/heading/title/g' -e 's/paused: bool = false/paused: int = 0/' -e 's/alerts.paused()/alerts.paused() > 0/' \
     android/demo/switch_app.drip > out/switch_build/main.drip
-  "$drip" release out/switch_build/main.drip $manifest > out/switch_build/said || { cat out/switch_build/said; exit 1; }
+  "$drip" release out/switch_build/main.drip $manifest --yes > out/switch_build/said || { cat out/switch_build/said; exit 1; }
   cp -r out/switch_build/release/server out/test-assets/switch_server
 }
 [ "$kind" = release ] || release_all

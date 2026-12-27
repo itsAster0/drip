@@ -47,8 +47,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 - Built in: `min` `max` `abs` `round` `floor` `ceil` `div` and `n.is_whole`. `"12.5".num()` and `"12".int()` can fail, as for what people type.
 - `tr("{n} stops", one: "One stop")` is a text in the user's language, and has to stand right there. `drip texts app.drip hi` writes `texts/hi.txt`.
 - For people write `n.show()`, `share.show(.Percent)`, `day.show()` or `t.show()`, as in `1,234`, `76%`, `24 Dec 2026` and `18:45`. A plain `"{n}"` is for servers.
-- `\{` writes a brace, `\"` a quote, `\n` a new line and `\u{915}` a character by its number. `text.len` counts Unicode characters, so some emoji count as more than one. Text has `has`, `find`, `starts`, `ends`, `split`, `slice`, `replace`, `repeat`, `pad`, `lower`, `upper`, `trim` and `codes` (`lower`/`upper` cover Latin with accents, Greek and Cyrillic), and `character(97)` is `"a"`.
-- `"a-b".replace("-", "+")` changes every match from the start; `"ab".repeat(3)` is `"ababab"`; `"7".pad(2, "0")` is `"07"` (without the second text it fills with spaces, and `end: true` fills at the end).
+- `\{` writes a brace, `\"` a quote, `\n` a new line and `\u{915}` a character by its number. `text.len` counts Unicode characters, so some emoji count as more than one. Text has `has`, `find`, `starts`, `ends`, `split`, `slice`, `replace`, `repeat`, `pad`, `lower`, `upper`, `trim` and `codes` (`lower`/`upper` cover Latin with accents, Greek and Cyrillic; `"a-b".replace("-", "+")`, `"ab".repeat(3)`, `"7".pad(2, "0")` or `end: true`), and `character(97)` is `"a"`.
 
 ## Lists and maps
 

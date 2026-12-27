@@ -218,7 +218,7 @@ this, and `drip release` warns when it's missing.
 
 ## `drip release`
 
-`drip release app.drip AndroidManifest.xml` decides, says why, signs and writes files. Nothing is uploaded, except with `--send` to [a server of your own](server.md). `drip keys app.drip` makes the
+`drip release app.drip AndroidManifest.xml` decides, says why, asks before signing and writing (`--yes` skips the question), and writes files. Nothing is uploaded, except with `--send` to [a server of your own](server.md). `drip keys app.drip` makes the
 keys before the first time. The manifest is the finished one, which the build of the app leaves as a text after merging all libraries.
 
 **With `--try` it says the same, needs no key and writes nothing.** So whoever changes a `saved` can see what people would lose, also without

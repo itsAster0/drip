@@ -316,8 +316,9 @@ pub enum Command {
     /// Makes an update for each app build in use, or says why the store is needed
     ///
     /// It stops when git or the server has a release of somebody else that isn't here yet.
+    /// When something new would be signed and written, it shows the plan and asks first (--yes skips the question, --try never asks).
     ///
-    /// With --send it says where the release goes, asks, and brings it to the server that is named in `release/settings`. The options --share,
+    /// With --send it also says where the release goes, asks once, and brings it to the server that is named in `release/settings`. The options --share,
     /// --for, --at and --steps are only for that, and count instead of what the channel usually does.
     ///
     /// After a change of the first key, the file of the second one follows the manifest.
