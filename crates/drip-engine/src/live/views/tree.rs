@@ -805,8 +805,13 @@ impl Views {
                     look.fill = match look.fill {
                         Color::None => Color::Is(alpha << 24),
                         Color::Is(rgb) => Color::Is((alpha << 24) | (rgb & 0x00ff_ffff)),
-                        named => named,
+                        Color::Named(at) => {
+                            let rgb = looks.colors().nth(at as usize).unwrap_or(0);
+                            Color::Is((alpha << 24) | (rgb & 0x00ff_ffff))
+                        }
                     };
+                } else {
+                    look.fill = Color::None;
                 }
             }
             let look = (look != Look::default()).then_some(look);

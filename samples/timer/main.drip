@@ -328,12 +328,12 @@ theme Base {
   colors {
     page: #F5F6F8  card: #FFFFFF  ink: #16181D  muted: #5F6673
     accent: #EA580C  on_accent: #FFFFFF  good: #16A34A  track: #DCE1EB  quiet_bg: #E9ECF2
-    shade: #181410  line: #DCE1EB
+    shade: #181410
   }
   dark {
     page: #0F1115  card: #1A1D24  ink: #F2F3F5  muted: #9AA0AE
     accent: #FB923C  on_accent: #1C0D02  track: #2D3340  quiet_bg: #242A36
-    shade: #080A0F  line: #2E3442
+    shade: #080A0F
   }
   space { small: 8  medium: 12  large: 16 }
   corners { card: 14 }
@@ -348,7 +348,6 @@ look TimerPanel.sheet_card {
   width: .fill
   fill: .card
   corners: 22
-  border: 1
   pad: .large
   gap: .medium
   shadow: 16

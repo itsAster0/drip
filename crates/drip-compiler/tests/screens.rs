@@ -3616,6 +3616,10 @@ fn main() { open(Home()) }
 fn custom_panel_with_own_shade_place_size_look_motion_finger_and_dialog_look_override() {
     let mut phone = Phone::moving(
         r#"
+        theme Base {
+          colors { shade: #102030 }
+          dark { shade: #04080C }
+        }
         state answer = "none"
         behavior PullDown(close: () -> nil) {
           let drag = drag(.Upright, rest: [0, 260])
@@ -3634,7 +3638,7 @@ fn custom_panel_with_own_shade_place_size_look_motion_finger_and_dialog_look_ove
         }
         view CustomPanel(open: bool, close: () -> nil, body: view) {
           if open {
-            above(close, fill: #102030, shade: 0.5, pad: 24, align: .end, justify: .end) {
+            above(close, fill: .shade, shade: 0.5, pad: 24, align: .end, justify: .end) {
               column(.box) {
                 tap { }
                 PullDown(close)
@@ -3690,7 +3694,20 @@ fn custom_panel_with_own_shade_place_size_look_motion_finger_and_dialog_look_ove
     let over = &phone.window.screen.nodes[&over_id];
     assert_eq!(over.says.state, 32);
     assert_eq!(over.look.fill, Color::Is(0x8010_2030));
-    let panel_id = over.kids[0];
+    // Switching to dark mode updates the themed shade tint while preserving alpha.
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(true, true))
+        .unwrap();
+    phone.draw();
+    let over_dark = &phone.window.screen.nodes[&over_id];
+    assert_eq!(over_dark.look.fill, Color::Is(0x8004_080C));
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, true))
+        .unwrap();
+    phone.draw();
+    let panel_id = phone.window.screen.nodes[&over_id].kids[0];
     let panel = &phone.window.screen.nodes[&panel_id];
     assert_eq!(panel.place[2], 240);
     assert_eq!(panel.place[0], 400 - 24 - 240);
