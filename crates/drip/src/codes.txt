@@ -8,7 +8,7 @@ fn f(ok: bool) -> int? { ok ? n : null }
 let n = 1
 fn f(ok: bool) -> int? { if ok { n } else { nil } }
 === E002 No such file or plugin
-`use` takes the name of a file beside this one, without `.drip`, or of a plugin.
+`use` takes the name of a file anywhere in the app, without `.drip`, or of a plugin.
 --- wrong
 use buss
 fn f() -> int { 1 }

@@ -2,7 +2,6 @@
 
 use super::trace::{ALL_CHECKS, ALL_FAULTS, FaultKind, Perturb};
 use crate::app::App;
-use std::path::Path;
 use std::time::Duration;
 
 pub const DEFAULT_RUNS: usize = 200;
@@ -36,7 +35,7 @@ impl Default for Settings {
 
 pub fn read(app: &App) -> Result<Settings, String> {
     let mut settings = Settings::default();
-    let path = Path::new(&app.files[0].path).with_file_name("sim.txt");
+    let path = app.folder.join("sim.txt");
     if let Ok(text) = std::fs::read_to_string(&path) {
         for (number, raw) in (1..).zip(text.lines()) {
             let line = strip_comment(raw).trim();

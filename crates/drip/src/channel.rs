@@ -80,7 +80,7 @@ pub fn counts(file: &str) -> Result<String> {
 }
 
 fn connected(file: &str) -> Result<(Server, Book)> {
-    let project = folder_of(file);
+    let project = &folder_of(file);
     let kept = Kept::read(&project.join("release"))?;
     online(project, &kept)?.ok_or_else(|| {
         one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())

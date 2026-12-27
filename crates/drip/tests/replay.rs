@@ -103,10 +103,17 @@ impl Runs {
     }
 
     fn of(test: &str, app: &str, plugin: &str) -> Runs {
+        Runs::with_files(test, app, plugin, &[])
+    }
+
+    fn with_files(test: &str, app: &str, plugin: &str, files: &[(&str, &str)]) -> Runs {
         let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("replay");
         let folder = folder.join(test);
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(folder.join("plugins")).unwrap();
+        for (name, text) in files {
+            fs::write(folder.join(name), text).unwrap();
+        }
         fs::write(folder.join("app.drip"), app).unwrap();
         fs::write(folder.join("plugins/campus.drip"), plugin).unwrap();
         let (code, said) = drip(&folder, &["build", "app.drip", "out/app"]);
@@ -276,6 +283,27 @@ fn a_bug(test: &str) -> Runs {
     runs.wait(2000);
     runs.press("Last mark");
     runs
+}
+
+#[test]
+fn an_old_recording_follows_a_file_that_moved() {
+    let app = "use detail\nfn main() { open(detail.Detail()) }\n";
+    let detail = "pub screen Detail() { button(\"Last\") { let a = [1]  log(\"{a[2]}\") } }\n";
+    let mut runs = Runs::with_files("moved", app, CAMPUS, &[("detail.drip", detail)]);
+    runs.press("Last");
+    runs.ends();
+    let before = runs.replay(&[]);
+    assert!(before.contains("detail.drip:1:"), "{before}");
+    fs::create_dir(runs.folder.join("screens")).unwrap();
+    fs::rename(
+        runs.folder.join("detail.drip"),
+        runs.folder.join("screens/detail.drip"),
+    )
+    .unwrap();
+    assert_eq!(
+        runs.replay(&[]),
+        before.replace("detail.drip", "screens/detail.drip")
+    );
 }
 
 #[test]

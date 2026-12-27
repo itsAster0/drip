@@ -18,12 +18,12 @@ no crate from outside. This page says how it works and why. How to set up an edi
 
 ## Which files
 
-**The server checks what `drip check *.drip` checks in the folder of the open file.** These are all files of the app, the plugins that it uses, and `texts`.
+**The server checks every [file of the app](spec.md#files)**, including files in folders, the plugins it uses and `texts`.
 What is open in the editor counts instead of what is on the disk. An open plugin is checked as well.
 
 - After each change the files are read from the disk again. That takes about a millisecond for 100 files, and nothing can be old.
 - When something else changes a file, such as a switch to another branch, the editor says so if it can. Otherwise the next letter brings it.
-- Several folders are several apps, and a letter in one leaves the others alone.
+- A letter in one app leaves other apps alone.
 
 ## Fast enough for each letter
 

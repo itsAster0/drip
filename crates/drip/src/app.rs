@@ -1,12 +1,17 @@
 //! Finds the files of an app: the ones that were given, and the ones they use.
 
+mod index;
+
 use drip_compiler::{
-    Checked, Error, IN_TEXTS, Source, Texts, Written, brings_effect, cannot_run, check_and_make,
+    Checked, Edit, Error, IN_TEXTS, Source, Texts, Written, brings_effect, cannot_run,
+    check_and_make,
     environment::{self, DotEnv, DotEnvError, Entry, Inputs, Mode},
     ignored, read_once, targets, translate,
     tree::{self, ItemKind},
     typed,
 };
+use index::Index;
+pub use index::{Problem, home_of};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
@@ -31,13 +36,14 @@ fn text_of(path: &Path, open: &Open) -> io::Result<String> {
 }
 
 fn is_there(path: &Path, open: &Open) -> bool {
-    open.contains_key(path) || path.is_file()
+    open.contains_key(path) || path.symlink_metadata().is_ok_and(|m| m.is_file())
 }
 
-/// Files of one folder belong to one app, and the plugins are in its folder `plugins`.
+/// File names are module names. Paths belong only to the developer.
 #[derive(Default)]
 pub struct App {
     pub folder: PathBuf,
+    pub index: Index,
     pub files: Vec<File>,
     /// So many of them, at the start, were asked for. The others are only used by those.
     pub given: usize,
@@ -130,7 +136,9 @@ impl App {
             check_and_make(&self.sources(), &crate::maker::run)
         });
         let _ = self.made.set(checked.made);
-        (checked.app, checked.errors)
+        let mut errors = checked.errors;
+        self.suggest(&mut errors);
+        (checked.app, errors)
     }
 
     /// The same with its translations.
@@ -149,6 +157,7 @@ impl App {
     pub fn translated(&self, checked: Checked) -> (Option<typed::App>, Vec<Error>) {
         let _ = self.made.set(checked.made);
         let mut all = checked.errors;
+        self.suggest(&mut all);
         let Some(mut app) = checked.app else {
             return (None, all);
         };
@@ -156,6 +165,75 @@ impl App {
         let good = errors.is_empty();
         all.extend(errors);
         (good.then_some(app), all)
+    }
+
+    // An unused file isn't a compiler input. Offer its name without checking its contents.
+    fn close(&self, file: usize, name: &str) -> Option<&str> {
+        let own = &self.files.get(file)?.name;
+        let names = self.index.files.keys().chain(self.index.plugins.keys());
+        drip_compiler::closest(name, names.filter(|it| *it != own).map(String::as_str))
+    }
+
+    fn suggest(&self, errors: &mut [Error]) {
+        for error in errors.iter_mut().filter(|e| e.code == "E002") {
+            let Some(file) = self.files.get(error.file) else {
+                continue;
+            };
+            let read = read_once(&file.text);
+            let mut names = read.file.items.iter().filter_map(used);
+            let Some(name) = names.find(|n| n.span == error.span) else {
+                continue;
+            };
+            if let Some(close) = self.close(error.file, &name.text)
+                && let Some((path, _)) = self.index.find(close)
+            {
+                error.fix = Some(format!("write `use {close}` for `{}`", path.display()));
+                error.edits.push(Edit {
+                    file: error.file,
+                    span: name.span,
+                    text: close.into(),
+                });
+            }
+        }
+    }
+
+    /// A corrected use may reach more files. Let the normal fixes see those too.
+    pub fn fixed(&mut self, open: &Open) -> Result<Vec<String>, String> {
+        let mut originals = vec![];
+        let mut at = 0;
+        while at < self.files.len() {
+            let before = originals.len();
+            while at < self.files.len() {
+                let file = &self.files[at];
+                if !file.plugin {
+                    let read = read_once(&file.text);
+                    let names = read.file.items.iter().rev().filter_map(used);
+                    let mut new = None;
+                    for name in names {
+                        if self.index.find(&name.text).is_none()
+                            && let Some(close) = self.close(at, &name.text)
+                        {
+                            let text = new.get_or_insert_with(|| file.text.clone());
+                            text.replace_range(name.span.start..name.span.end, close);
+                        }
+                    }
+                    if let Some(new) = new {
+                        originals.push((at, std::mem::replace(&mut self.files[at].text, new)));
+                    }
+                }
+                at += 1;
+            }
+            if originals.len() != before {
+                self.add_reached(open)?;
+            }
+        }
+        let texts = environment::with_inputs(self.env_inputs(Mode::Build, false), || {
+            drip_compiler::fix(&self.sources(), &self.ignored, &crate::maker::run)
+        });
+        for (file, text) in originals {
+            self.files[file].text = text;
+        }
+        Ok(texts)
     }
 
     /// What else there is to say when nothing is wrong: what can't run yet, and what plugins warn about.
@@ -173,20 +251,21 @@ impl App {
     }
 
     /// `app.drip` counts also when no file uses it. It isn't checked then.
-    fn add_settings(&mut self, folder: &Path, open: &Open) {
+    fn add_settings(&mut self, open: &Open) {
         let own = self.files.iter().filter(|it| !it.plugin);
         self.ignored = own.clone().flat_map(|it| ignored(&it.text)).collect();
         self.targets = own.flat_map(|it| targets(&it.text)).collect();
         if !self.files.iter().any(|it| it.name == "app")
-            && let Ok(text) = text_of(&folder.join("app.drip"), open)
+            && let Some(path) = self.index.files.get("app")
+            && let Ok(text) = text_of(path, open)
         {
             self.ignored.extend(ignored(&text));
             self.targets.extend(targets(&text));
         }
     }
 
-    fn add_texts(&mut self, folder: &Path, open: &Open) -> Result<(), String> {
-        let Ok(files) = std::fs::read_dir(folder.join("texts")) else {
+    fn add_texts(&mut self, open: &Open) -> Result<(), String> {
+        let Ok(files) = std::fs::read_dir(self.folder.join("texts")) else {
             return Ok(());
         };
         let paths = files.filter_map(|entry| Some(entry.ok()?.path()));
@@ -211,11 +290,16 @@ impl App {
 
     /// Adds what the files use, and the plugins that do the work of the effects in there, which nobody has to name. A plugin that only lies in
     /// the folder stays out: what it does by itself, its code for the phone and its permissions belong to apps that use it.
-    fn add_reached(&mut self, folder: &Path, open: &Open) -> Result<(), String> {
-        let app = folder.join("app.drip");
+    fn add_reached(&mut self, open: &Open) -> Result<(), String> {
+        let app = self.folder.join("app.drip");
+        let settings = self
+            .index
+            .files
+            .get("app")
+            .and_then(|path| text_of(path, open).ok());
         if !self.files.iter().all(|file| file.plugin)
-            && let Ok(text) = text_of(&app, open)
-            && read_once(&text).file.items.iter().any(|i| {
+            && let Some(text) = &settings
+            && read_once(text).file.items.iter().any(|i| {
                 matches!(
                     i.kind,
                     ItemKind::Limit(..)
@@ -227,10 +311,10 @@ impl App {
         {
             self.add(&app, false, open)?;
         }
-        self.add_used(folder, open)?;
-        let doers = doers(folder, open);
-        let app = folder.join("app.drip");
-        let picks_of_app = text_of(&app, open).map_or(vec![], |text| answers(&text));
+        let mut at = 0;
+        self.add_used(&mut at, open)?;
+        let doers = doers(&self.index, open);
+        let picks_of_app = settings.as_deref().map_or_else(Vec::new, answers);
         // One of them can use an effect that another one does.
         loop {
             let before = self.files.len();
@@ -243,7 +327,7 @@ impl App {
             let picks: Vec<(String, String)> = picks.filter(|it| known(&it.0)).collect();
             let mut found: Vec<PathBuf> = picks
                 .iter()
-                .filter_map(|(_, plugin)| plugin_at(folder, plugin, open))
+                .filter_map(|(_, plugin)| self.index.plugins.get(plugin).cloned())
                 .collect();
             let picked = |effect: &String| picks.iter().any(|it| it.0 == *effect);
             let does = |effect: &String| known(effect) && !picked(effect);
@@ -253,10 +337,10 @@ impl App {
                 self.add(path, true, open)?;
             }
             // It picks between them.
-            if (!found.is_empty() || !picks.is_empty()) && is_there(&app, open) {
+            if (!found.is_empty() || !picks.is_empty()) && settings.is_some() {
                 self.add(&app, false, open)?;
             }
-            self.add_used(folder, open)?;
+            self.add_used(&mut at, open)?;
             if self.files.len() == before {
                 return Ok(());
             }
@@ -264,26 +348,36 @@ impl App {
     }
 
     /// Adds every file that is used. One that isn't there is a mistake of the file that uses it, which the check finds.
-    fn add_used(&mut self, folder: &Path, open: &Open) -> Result<(), String> {
-        let mut at = 0;
-        while at < self.files.len() {
-            let read = read_once(&self.files[at].text);
+    fn add_used(&mut self, at: &mut usize, open: &Open) -> Result<(), String> {
+        while *at < self.files.len() {
+            let read = read_once(&self.files[*at].text);
             for item in &read.file.items {
-                let name = match &item.kind {
-                    ItemKind::Use(name) => name,
-                    ItemKind::UseMade(it) => &it.file,
-                    _ => continue,
-                };
-                let beside = folder.join(format!("{}.drip", name.text));
-                if is_there(&beside, open) {
-                    self.add(&beside, false, open)?;
-                } else if let Some(plugin) = plugin_at(folder, &name.text, open) {
-                    self.add(&plugin, true, open)?;
+                if let Some(name) = used(item)
+                    && let Some((path, plugin)) = self.index.find(&name.text)
+                {
+                    let path = path.to_owned();
+                    self.add(&path, plugin, open)?;
                 }
             }
-            at += 1;
+            *at += 1;
         }
         Ok(())
+    }
+
+    fn finish(&mut self, open: &Open) -> Result<(), String> {
+        self.given = self.files.len();
+        self.add_reached(open)?;
+        self.add_texts(open)?;
+        self.add_settings(open);
+        Ok(())
+    }
+}
+
+fn used(item: &tree::Item) -> Option<&tree::Name> {
+    match &item.kind {
+        ItemKind::Use(name) => Some(name),
+        ItemKind::UseMade(it) => Some(&it.file),
+        _ => None,
     }
 }
 
@@ -297,27 +391,6 @@ fn file(path: &Path, plugin: bool, open: &Open) -> Result<File, String> {
         text,
         plugin,
     })
-}
-
-/// A plugin is one file, or a folder with a file of its name and its native half.
-fn plugin_file(path: PathBuf) -> PathBuf {
-    match path.file_name() {
-        Some(name) if path.is_dir() => {
-            let file = format!("{}.drip", name.to_string_lossy());
-            path.join(file)
-        }
-        _ => path,
-    }
-}
-
-/// The plugin with this name, in a folder of its own or not.
-fn plugin_at(folder: &Path, name: &str, open: &Open) -> Option<PathBuf> {
-    let plugins = folder.join("plugins");
-    let all = [
-        plugin_file(plugins.join(name)),
-        plugins.join(format!("{name}.drip")),
-    ];
-    all.into_iter().find(|path| is_there(path, open))
 }
 
 /// The names of the effects that a file brings.
@@ -348,14 +421,8 @@ fn answers(text: &str) -> Vec<(String, Option<String>)> {
 }
 
 /// The plugins of an app that do the work of another file's effects, in order, and which effects.
-fn doers(folder: &Path, open: &Open) -> Vec<(PathBuf, Vec<String>)> {
-    let Ok(plugins) = std::fs::read_dir(folder.join("plugins")) else {
-        return vec![];
-    };
-    let paths = plugins.filter_map(|entry| Some(plugin_file(entry.ok()?.path())));
-    let mut paths: Vec<PathBuf> = paths
-        .filter(|path| path.extension().is_some_and(|it| it == "drip"))
-        .collect();
+fn doers(index: &Index, open: &Open) -> Vec<(PathBuf, Vec<String>)> {
+    let mut paths: Vec<_> = index.plugins.values().cloned().collect();
     paths.sort();
     let all = paths.into_iter().filter_map(|path| {
         let text = text_of(&path, open).ok()?;
@@ -367,40 +434,82 @@ fn doers(folder: &Path, open: &Open) -> Vec<(PathBuf, Vec<String>)> {
     all.collect()
 }
 
-/// The folder of the app that a file belongs to, and whether the file is one of its plugins.
-pub fn home_of(path: &Path) -> (PathBuf, bool) {
-    let folder = path.parent().unwrap_or(Path::new(""));
-    let alone = path.file_stem().is_some_and(|name| folder.ends_with(name));
-    let above = folder
-        .parent()
-        .filter(|it| alone && it.ends_with("plugins"));
-    let folder = above.unwrap_or(folder);
-    let plugin = folder.ends_with("plugins");
-    let home = folder.parent().filter(|_| plugin).unwrap_or(folder);
-    (home.to_path_buf(), plugin)
-}
-
-/// One app for each folder, and what couldn't be read.
+/// One index per app. Keep the order of the arguments, then follow uses in source order.
 pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
-    let paths = paths.iter().map(|path| PathBuf::from(path.as_str()));
-    load_open(&paths.collect::<Vec<_>>(), &Open::new())
+    let open = Open::new();
+    let (mut groups, mut problems) = (BTreeMap::<PathBuf, App>::new(), vec![]);
+    for path in paths {
+        let path = Path::new(path);
+        let (home, plugin) = home_of(path, &open);
+        let app = groups.entry(home).or_default();
+        problems.extend(app.add(path, plugin, &open).err());
+    }
+    let mut apps = vec![];
+    for (folder, mut app) in groups {
+        if app.files.is_empty() {
+            continue;
+        }
+        match Index::read(&folder, &open, app.files.iter().all(|file| file.plugin)) {
+            Ok(index) => app.index = index,
+            Err(problem) => {
+                problems.push(problem.message);
+                continue;
+            }
+        }
+        app.folder = folder;
+        problems.extend(app.finish(&open).err());
+        apps.push(app);
+    }
+    (apps, problems)
 }
 
-/// The same with what is open in an editor.
-pub fn load_open(paths: &[PathBuf], open: &Open) -> (Vec<App>, Vec<String>) {
-    let (mut apps, mut problems) = (BTreeMap::<PathBuf, App>::new(), vec![]);
-    for path in paths {
-        let (home, plugin) = home_of(path);
-        let app = apps.entry(home).or_default();
-        problems.extend(app.add(path, plugin, open).err());
+/// All app files, plus open plugins and whatever these files use.
+pub fn load_open(home: &Path, open: &Open) -> Result<App, Problem> {
+    let plugins = home.join("plugins");
+    let plugin_only = open
+        .keys()
+        .filter(|p| p.starts_with(home))
+        .all(|p| p.starts_with(&plugins));
+    let index = Index::read(home, open, plugin_only)?;
+    let mut app = App {
+        folder: home.to_owned(),
+        ..App::default()
+    };
+    let own = index.files.values().map(|p| (p, false));
+    let plugins = index
+        .plugins
+        .values()
+        .filter(|p| open.contains_key(*p))
+        .map(|p| (p, true));
+    for (path, plugin) in own.chain(plugins) {
+        let source = file(path, plugin, open).map_err(|message| Problem {
+            paths: vec![path.clone()],
+            message,
+        })?;
+        app.files.push(source);
     }
-    for (folder, app) in &mut apps {
-        app.folder = folder.clone();
-        app.given = app.files.len();
-        problems.extend(app.add_reached(folder, open).err());
-        problems.extend(app.add_texts(folder, open).err());
-        app.add_settings(folder, open);
-    }
-    let apps = apps.into_values().filter(|app| !app.files.is_empty());
-    (apps.collect(), problems)
+    app.index = index;
+    app.finish(open).map_err(|message| Problem {
+        paths: vec![home.to_owned()],
+        message,
+    })?;
+    Ok(app)
+}
+
+/// Look up a bare name for `drip docs` just as a `use` here would.
+pub fn named(name: &str) -> Result<Option<App>, String> {
+    let open = Open::new();
+    let folder = home_of(Path::new("main.drip"), &open).0;
+    let index = Index::read(&folder, &open, false).map_err(|problem| problem.message)?;
+    let Some((path, plugin)) = index.find(name) else {
+        return Ok(None);
+    };
+    let mut app = App {
+        folder,
+        ..App::default()
+    };
+    app.add(path, plugin, &open)?;
+    app.index = index;
+    app.finish(&open)?;
+    Ok(Some(app))
 }

@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// `files` are the finished native code: each `libdrip.so`, and each `classes.dex`.
 pub fn built(file: &str, manifest: &str, files: &[&String]) -> bool {
-    say(compare(folder_of(file), Path::new(manifest), files))
+    say(compare(&folder_of(file), Path::new(manifest), files))
 }
 
 fn compare(project: &Path, manifest_path: &Path, files: &[&String]) -> Result<String> {

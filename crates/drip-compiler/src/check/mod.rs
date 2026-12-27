@@ -872,7 +872,7 @@ pub(crate) fn count(number: usize, what: &str) -> String {
 }
 
 /// The one name that is most like this one, when one is close enough.
-pub(crate) fn closest<'n>(name: &str, names: impl IntoIterator<Item = &'n str>) -> Option<&'n str> {
+pub fn closest<'n>(name: &str, names: impl IntoIterator<Item = &'n str>) -> Option<&'n str> {
     let mut best: Option<(usize, &str)> = None;
     let mut twice = false;
     for other in names {

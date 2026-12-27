@@ -2420,3 +2420,52 @@ fn a_larger_heap_reaches_the_existing_build() {
         "{listing}"
     );
 }
+
+#[test]
+fn moving_files_keeps_the_module_release_and_saved_values() {
+    let p = Project::new("folders");
+    p.write("app.drip", "use login\nfn main() { login.start() }\n");
+    p.write("login.drip", "use http\nuse otp\nneeds Http(\"a.com\")\npub fn start() { Http.get(\"/{otp.next()}\") else { return } }\n");
+    let count = "saved visits = 0\npub fn next() -> int { visits += 1  return visits }\n";
+    p.write("otp.drip", count);
+    p.release();
+    let first = p.build(1);
+    assert!(first.saved.contains_key("otp.visits"));
+    let module = format!("release/app/files/{}", first.files[0].name);
+    let bytes = p.read(&module);
+    let list = p.read("release/app/release.list");
+    assert_eq!(p.starts(1), (1, "1".into()));
+
+    std::fs::create_dir_all(p.0.join("login/code")).unwrap();
+    for (from, to) in [
+        ("login.drip", "login/login.drip"),
+        ("otp.drip", "login/code/otp.drip"),
+    ] {
+        std::fs::rename(p.0.join(from), p.0.join(to)).unwrap();
+    }
+    assert_eq!(p.release(), "Nothing has changed since the last release\n");
+    assert!(p.read("release/app/release.list") == list);
+    assert!(p.read(&module) == bytes);
+
+    // Rebuild from scratch with the same keys. Compare at the same release time.
+    std::fs::rename(p.0.join("release"), p.0.join(".flat")).unwrap();
+    p.release();
+    let mut moved = p.build(1);
+    moved.made_at = first.made_at;
+    assert!(moved.encode().unwrap() == list);
+    assert!(p.read(&module) == bytes);
+    let lines = format!("release/sent/1-{}.lines", first.made_for);
+    let lines = drip_compiler::Lines::decode(&p.read(&lines)).unwrap();
+    assert!(
+        lines
+            .files()
+            .iter()
+            .any(|(path, _)| path == "login/code/otp.drip")
+    );
+
+    // A phone with the old build gets a real update and keeps counting.
+    p.write("login/code/otp.drip", &count.replace("+= 1", "+= 10"));
+    assert!(p.release().contains("Over the air"));
+    assert_eq!(p.starts(1), (1, "2".into()));
+    assert_eq!(p.starts(1), (2, "12".into()));
+}

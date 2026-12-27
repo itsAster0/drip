@@ -16,7 +16,7 @@ pub fn command(file: &str, manifest: &str) -> bool {
 }
 
 fn sync(file: &str, manifest_path: &Path) -> Result<String> {
-    let project = folder_of(file);
+    let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let server = Server::of(project, &manifest.app)?.ok_or_else(|| {

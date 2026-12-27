@@ -65,7 +65,15 @@ test "an empty course is 0 percent" {
 
 ## Files
 
-- One file is one module, named after the file. `use vtop` gives `vtop.read_courses()`.
+- One file is one module, named after the file. `use vtop` gives `vtop.read_courses()` whether the file is
+  `vtop.drip` or `login/api/vtop.drip`. Moving it keeps its name in the module, in releases and in saved values.
+- Start at the file and go up to the nearest folder with `main.drip`, `app.drip` or a `plugins` folder. Stop at the
+  repository root or the user's home. Without such an app, use just the file's own folder.
+- Every app file needs a different name, even an unused one. An app file wins over a plugin of the same name,
+  so moving it into a folder can't change what a `use` means. Plugins stay in `plugins/name.drip` or `plugins/name/name.drip`.
+- Drip skips folders beginning with a dot, `plugins`, `texts`, `release`, `native`, links, other repositories and
+  folders with their own `main.drip`, `app.drip` or `plugins` folder. It skips simple folder names in the parent's `.gitignore`
+  so the editor can leave out builds without running Git on every change.
 - Everything is private to its file unless it has `pub`.
 - Modules can't use each other in a circle.
 - A line break ends a statement. A line goes on when it ends with an operator, a comma or an open bracket,

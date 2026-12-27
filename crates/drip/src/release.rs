@@ -39,7 +39,7 @@ const FOR_UPDATES: &str = "android.permission.INTERNET";
 pub type Result<T, E = Vec<String>> = std::result::Result<T, E>;
 
 pub fn keys(file: &str) -> bool {
-    say(Keys::new(folder_of(file)).make_missing().map_err(one))
+    say(Keys::new(&folder_of(file)).make_missing().map_err(one))
 }
 
 /// What follows `drip release` or `drip rollback`.
@@ -205,8 +205,8 @@ pub fn one(why: String) -> Vec<String> {
     vec![why]
 }
 
-pub fn folder_of(file: &str) -> &Path {
-    Path::new(file).parent().unwrap_or(Path::new(""))
+pub fn folder_of(file: &str) -> PathBuf {
+    crate::app::home_of(Path::new(file), &Default::default()).0
 }
 
 fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) -> Result<String> {
@@ -251,7 +251,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let scripts = Scripts::new(app, &typed, &manifest)?;
-    let project = folder_of(file);
+    let project = &app.folder;
     let command = format!("{file} {}", manifest_path.display());
     let (kept, online) = send::begin(project, &manifest.app, &command, asked.send, second)?;
     let send = online.as_ref().filter(|_| asked.send);

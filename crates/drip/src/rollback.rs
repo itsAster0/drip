@@ -28,7 +28,7 @@ pub fn command(args: &[String]) -> Option<bool> {
 
 /// The scripts aren't read, because a mistake in them mustn't keep anybody from going back.
 fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
-    let project = folder_of(file);
+    let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let texts = languages(project);

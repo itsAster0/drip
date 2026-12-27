@@ -173,7 +173,7 @@ function activate(context) {
   const quietly = (...all) => ask(...all).catch(() => undefined);
 
   const { languages, workspace } = vscode;
-  const watcher = workspace.createFileSystemWatcher('**/{*.drip,texts/*.txt}');
+  const watcher = workspace.createFileSystemWatcher('**/{*.drip,texts/*.txt,.gitignore}');
   const changed = () => server?.tell('workspace/didChangeWatchedFiles', { changes: [] });
   const kinds = [vscode.CodeActionKind.QuickFix, vscode.CodeActionKind.SourceFixAll];
   context.subscriptions.push(

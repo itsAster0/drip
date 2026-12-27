@@ -4,7 +4,6 @@ use super::{CHECKS, Check};
 use crate::app::App;
 use drip_compiler::ORIGINAL;
 use drip_engine::window::Window;
-use std::path::Path;
 
 /// A phone with its settings, on which each screen is drawn.
 #[derive(Clone, PartialEq, Debug)]
@@ -71,7 +70,7 @@ pub fn read(app: &App) -> Result<Settings, String> {
         tap: 48,
         contrast: 4.5,
     };
-    let path = Path::new(&app.files[0].path).with_file_name("ui.txt");
+    let path = app.folder.join("ui.txt");
     if let Ok(text) = std::fs::read_to_string(&path) {
         for (number, line) in (1..).zip(text.lines()) {
             let line = line.split("//").next().unwrap_or("").trim();

@@ -9,7 +9,7 @@ use crate::release::Kept;
 use drip_compiler::environment::{self, Mode};
 use drip_compiler::{
     Choice, Edit, Error, Home, IN_TEXTS, NOT_YET, Outline, Renames, Span, check_types, choices,
-    fix, format, meaning, outline, rest, uses,
+    format, meaning, outline, rest, uses,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -197,20 +197,18 @@ impl Server {
     /// Something that the editor tells.
     fn hear(&mut self, method: &str, params: &Json) -> std::io::Result<()> {
         if method == "workspace/didChangeWatchedFiles" {
-            self.changed.extend(self.apps.keys().cloned());
-            return Ok(());
+            return self.refresh();
         }
         let document = params.get("textDocument");
         let uri = document.get("uri").text().unwrap_or("");
         let Some(path) = path_of(uri).filter(|it| !it.starts_with(&self.folder)) else {
             return Ok(());
         };
-        let home = home(&path);
         match method {
             "textDocument/didOpen" => {
                 let text = document.get("text").text().unwrap_or("").to_string();
                 self.uris.insert(path.clone(), uri.to_string());
-                self.open.insert(path, text);
+                self.open.insert(path.clone(), text);
             }
             "textDocument/didChange" => {
                 let Some(text) = self.open.get_mut(&path) else {
@@ -226,31 +224,41 @@ impl Server {
             }
             "textDocument/didClose" => {
                 self.open.remove(&path);
-                if !self.open.keys().any(|it| self::home(it) == home) {
-                    // Nobody looks at this app any more.
-                    self.changed.remove(&home);
-                    self.publish(&home, Messages::new())?;
-                    self.apps.remove(&home);
-                    return Ok(());
-                }
+                self.uris.remove(&path);
+                return self.refresh();
             }
             "textDocument/didSave" => {}
             _ => return Ok(()),
         }
+        if method == "textDocument/didOpen"
+            && (path.ends_with("main.drip") || path.ends_with("app.drip"))
+        {
+            return self.refresh();
+        }
+        let home = home(&path, &self.open);
         self.apps.entry(home.clone()).or_default();
         self.changed.insert(home);
         Ok(())
     }
 
-    /// All files in the folder of the app, those that are open, and what they use.
-    fn load(&self, home: &Path) -> Option<App> {
-        let files = std::fs::read_dir(home).into_iter().flatten();
-        let files = files.filter_map(|it| Some(it.ok()?.path()));
-        let open = self.open.keys().filter(|it| self::home(it) == home);
-        let mut all: BTreeSet<PathBuf> = files.chain(open.cloned()).collect();
-        all.retain(|it| it.extension().is_some_and(|it| it == "drip"));
-        let all: Vec<PathBuf> = all.into_iter().collect();
-        load_open(&all, &self.open).0.into_iter().next()
+    /// Moving an entry file can change which app owns an open document.
+    fn refresh(&mut self) -> std::io::Result<()> {
+        let homes: BTreeSet<_> = self.open.keys().map(|p| home(p, &self.open)).collect();
+        let gone: Vec<_> = self
+            .apps
+            .keys()
+            .filter(|p| !homes.contains(*p))
+            .cloned()
+            .collect();
+        for folder in gone {
+            self.publish(&folder, Messages::new())?;
+            self.apps.remove(&folder);
+        }
+        for folder in &homes {
+            self.apps.entry(folder.clone()).or_default();
+        }
+        self.changed = homes;
+        Ok(())
     }
 
     fn uri(&self, path: &str) -> String {
@@ -274,8 +282,19 @@ impl Server {
 
     /// Says what is wrong in an app. The second half waits when there is something else to do.
     fn check(&mut self, home: &Path, input: &mut Input) -> std::io::Result<()> {
-        let Some(app) = self.load(home) else {
-            return self.publish(home, Messages::new());
+        let app = match load_open(home, &self.open) {
+            Ok(app) if app.files.is_empty() => return self.publish(home, Messages::new()),
+            Ok(app) => app,
+            Err(problem) => {
+                let mut messages = Messages::new();
+                let range = Places::new("").range(Span::default());
+                let why = text(&problem.message);
+                for path in problem.paths {
+                    let uri = self.uri(&path.to_string_lossy());
+                    messages.insert(uri, vec![format!(r#"{{"range":{range},"severity":1,"code":"E001","source":"drip","message":{why}}}"#)]);
+                }
+                return self.publish(home, messages);
+            }
         };
         let sources = app.sources();
         let env_inputs = app.env_inputs(Mode::Build, false);
@@ -382,13 +401,13 @@ impl Server {
             }
             _ => {}
         }
-        let app = self.load(&home(&path))?;
+        let mut app = load_open(&home(&path, &self.open), &self.open).ok()?;
         let file = app
             .files
             .iter()
             .position(|it| Path::new(&it.path) == path)?;
         if method == "textDocument/codeAction" {
-            return Some(Ok(self.fixes(&app, file, params)?));
+            return Some(Ok(self.fixes(&mut app, file, params)?));
         }
         let (sources, files) = (app.sources(), self.files(&app));
         let at = files.all[file].1.byte_of(params.get("position"))?;
@@ -424,12 +443,12 @@ impl Server {
                 }
                 "textDocument/completion" => {
                     let own = &app.files[file].text;
-                    let names = used_names(&path, own, at);
+                    let names = used_names(&app, file, own, at);
                     let all = names.unwrap_or_else(|| choices(&sources, file, at, run));
                     self.items(&all, own, at)
                 }
                 _ => {
-                    let released = match released(&home(&path)) {
+                    let released = match released(&app.folder) {
                         Ok(released) => released,
                         Err(why) => return Some(Err(why)),
                     };
@@ -488,7 +507,7 @@ impl Server {
     }
 
     /// The changes that come with the mistakes in a range, and all of `drip fix` when the user asks for actions.
-    fn fixes(&self, app: &App, file: usize, params: &Json) -> Option<String> {
+    fn fixes(&self, app: &mut App, file: usize, params: &Json) -> Option<String> {
         let (typed, mut errors) = app.check();
         if let Some(typed) = typed {
             errors.extend(app.more(&typed));
@@ -527,9 +546,8 @@ impl Server {
         // An editor also asks by itself, for the lamp beside a line. This is too much work for that.
         let by_itself = context.get("triggerKind").number() == Some(2);
         if wants("source.fixAll") && !by_itself && errors.iter().any(|it| !it.edits.is_empty()) {
-            let fixed = environment::with_inputs(app.env_inputs(Mode::Build, false), || {
-                fix(&app.sources(), &app.ignored, &maker::run)
-            });
+            let fixed = app.fixed(&self.open).ok()?;
+            let files = self.files(app);
             let edits = fixed.into_iter().enumerate().zip(&app.files);
             let edits = edits.filter(|((_, new), old)| *new != old.text);
             let edits = edits.map(|((file, text), old)| {
@@ -643,7 +661,7 @@ impl Files<'_> {
 const CAN: &str = r#"{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":2,"save":true},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{"triggerCharacters":["."]},"documentFormattingProvider":true,"documentSymbolProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix","source.fixAll"]}},"serverInfo":{"name":"drip"}}"#;
 
 /// Asks to be told when something else changes a file.
-const WATCH: &str = r#"{"jsonrpc":"2.0","id":"watch","method":"client/registerCapability","params":{"registrations":[{"id":"files","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":[{"globPattern":"**/*.drip"},{"globPattern":"**/texts/*.txt"},{"globPattern":"**/.env"}]}}]}}"#;
+const WATCH: &str = r#"{"jsonrpc":"2.0","id":"watch","method":"client/registerCapability","params":{"registrations":[{"id":"files","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":[{"globPattern":"**/*.drip"},{"globPattern":"**/texts/*.txt"},{"globPattern":"**/.env"},{"globPattern":"**/.gitignore"}]}}]}}"#;
 
 fn answer(id: &Json, result: &str) -> String {
     format!(
@@ -664,12 +682,12 @@ fn tell(method: &str, params: &str) -> std::io::Result<()> {
 }
 
 /// The folder of the app of a file, which can also be one of its texts.
-fn home(path: &Path) -> PathBuf {
+fn home(path: &Path, open: &Open) -> PathBuf {
     let folder = path.parent().filter(|it| it.ends_with("texts"));
     let texts = folder.filter(|_| path.extension().is_some_and(|it| it == "txt"));
     match texts.and_then(Path::parent) {
         Some(home) => home.to_path_buf(),
-        None => home_of(path).0,
+        None => home_of(path, open).0,
     }
 }
 
@@ -687,34 +705,27 @@ fn released(home: &Path) -> Result<Vec<String>, String> {
 }
 
 /// The files that a `use` can name. Nothing when the place isn't in one.
-fn used_names(path: &Path, own: &str, at: usize) -> Option<Vec<Choice>> {
+fn used_names(app: &App, file: usize, own: &str, at: usize) -> Option<Vec<Choice>> {
     let line = own[..at].rsplit('\n').next()?;
     let begun = line.strip_prefix("use ")?;
     if !begun.chars().all(|c| c.is_alphanumeric() || c == '_') {
         return None;
     }
-    let home = home(path);
-    let names = |folder: PathBuf, what: &'static str| {
-        let all = std::fs::read_dir(folder).into_iter().flatten();
-        let all = all
-            .filter_map(|it| Some(it.ok()?.path()))
-            .filter(move |it| {
-                it != path
-                    && (it.extension().is_some_and(|it| it == "drip")
-                        || what == "a plugin" && it.is_dir())
-            });
-        all.filter_map(move |it| {
-            Some(Choice {
-                name: it.file_stem()?.to_str()?.to_string(),
+    let names = |files: &BTreeMap<String, PathBuf>, what: &str| {
+        files
+            .keys()
+            .filter(|name| **name != app.files[file].name)
+            .map(|name| Choice {
+                name: name.clone(),
                 ty: what.into(),
                 kind: "file",
                 doc: None,
                 fits: true,
             })
-        })
+            .collect::<Vec<_>>()
     };
-    let own = names(home.clone(), "a file of the app");
-    let mut all: Vec<Choice> = own.chain(names(home.join("plugins"), "a plugin")).collect();
+    let mut all = names(&app.index.files, "a file of the app");
+    all.extend(names(&app.index.plugins, "a plugin"));
     all.sort_by(|a, b| a.name.cmp(&b.name));
     Some(all)
 }

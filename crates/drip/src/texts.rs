@@ -3,7 +3,6 @@
 use crate::app::{File, load};
 use crate::count;
 use drip_compiler::{Texts, missing};
-use std::path::Path;
 
 /// Each file in `texts`, and one for each of these languages that has none yet.
 pub fn texts(file: &String, languages: &[&String]) -> bool {
@@ -22,10 +21,7 @@ pub fn texts(file: &String, languages: &[&String]) -> bool {
         }
         return false;
     };
-    let folder = Path::new(file)
-        .parent()
-        .unwrap_or(Path::new(""))
-        .join("texts");
+    let folder = app.folder.join("texts");
     let new = languages
         .iter()
         .filter(|it| app.texts.iter().all(|file| file.name != ***it));

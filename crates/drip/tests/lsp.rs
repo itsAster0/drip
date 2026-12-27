@@ -689,3 +689,62 @@ fn an_answer_is_there_in_time() {
     }
     editor.ends();
 }
+
+#[test]
+fn a_file_in_another_folder_can_move_or_live_only_in_the_editor() {
+    let other = "use otp\nlet n = otp.size\n";
+    let source = "pub let size = 3\n";
+    let mut editor = Editor::new(
+        "folders",
+        &[
+            ("main.drip", ""),
+            ("time/week.drip", other),
+            ("login/otp.drip", source),
+        ],
+    );
+    editor.open("time/week.drip", other);
+    let place = editor.at("time/week.drip", "use otp\nlet n = otp.si@ze", "");
+    let definition = |editor: &mut Editor| {
+        editor
+            .ask("textDocument/definition", &place)
+            .get("uri")
+            .text()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(definition(&mut editor), editor.uri("login/otp.drip"));
+    std::fs::rename(
+        editor.folder.join("login/otp.drip"),
+        editor.folder.join("time/otp.drip"),
+    )
+    .unwrap();
+    editor.tell("workspace/didChangeWatchedFiles", "{}");
+    assert_eq!(definition(&mut editor), editor.uri("time/otp.drip"));
+    std::fs::remove_file(editor.folder.join("time/otp.drip")).unwrap();
+    editor.tell("workspace/didChangeWatchedFiles", "{}");
+    assert!(editor.said("time/week.drip")[0].contains("E002"));
+    let new = "codes/new/otp.drip";
+    editor.open(new, source);
+    assert!(editor.said("time/week.drip").is_empty());
+    assert_eq!(definition(&mut editor), editor.uri(new));
+    let place = editor.at(new, "pub let si@ze = 3", r#","newName":"count""#);
+    let edit = editor.ask("textDocument/rename", &place);
+    assert_eq!(
+        changed(other, &edit, &editor.uri("time/week.drip")),
+        other.replace("size", "count")
+    );
+    editor.change("time/week.drip", None, "use \n");
+    let at = editor.at("time/week.drip", "use @", "");
+    let all = editor.ask("textDocument/completion", &at);
+    assert!(
+        all.list()
+            .iter()
+            .any(|it| it.get("label").text() == Some("otp"))
+    );
+    editor.change(new, None, "let = 1\n");
+    assert!(editor.said(new)[0].contains("E001"));
+    editor.open("spare/otp.drip", source);
+    let said = editor.said(new);
+    assert!(said[0].contains("rename") && said[0].contains("spare/otp.drip"));
+    editor.ends();
+}

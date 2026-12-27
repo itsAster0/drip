@@ -398,9 +398,14 @@ fn fix(files: &[&String]) -> bool {
     let (apps, mut good) = read_apps(files);
     let mut left = 0;
     for mut app in apps {
-        let texts = environment::with_inputs(app.env_inputs(Mode::Build, false), || {
-            drip_compiler::fix(&app.sources(), &app.ignored, &maker::run)
-        });
+        let texts = match app.fixed(&app::Open::new()) {
+            Ok(texts) => texts,
+            Err(why) => {
+                eprintln!("{why}");
+                good = false;
+                continue;
+            }
+        };
         for (file, text) in app.files.iter_mut().zip(texts) {
             if file.text == text {
                 continue;
@@ -454,30 +459,27 @@ fn built_in(name: &str, as_json: bool) -> bool {
 
 /// `drip docs stops.drip`, or `drip docs http` for `http.drip` here or in `plugins`.
 fn docs(name: &str, as_json: bool) -> bool {
-    let file = if name.ends_with(".drip") {
-        name.to_string()
-    } else {
-        let file = format!("{name}.drip");
-        let plugin = format!("plugins/{file}");
-        let own = format!("plugins/{name}/{file}");
-        let found = [file, own, plugin]
-            .into_iter()
-            .find(|path| std::path::Path::new(path).is_file());
-        let Some(found) = found else {
-            return built_in(name, as_json);
+    let app = if name.ends_with(".drip") {
+        let Some(app) = run::only(&name.to_string()) else {
+            return false;
         };
-        found
-    };
-    let (apps, good) = read_apps(&[&file]);
-    let Some(app) = apps.first().filter(|_| good) else {
-        return false;
+        app
+    } else {
+        match app::named(name) {
+            Ok(Some(app)) => app,
+            Ok(None) => return built_in(name, as_json),
+            Err(why) => {
+                eprintln!("{why}");
+                return false;
+            }
+        }
     };
     let docs = match environment::with_inputs(app.env_inputs(Mode::Build, false), || {
         drip_compiler::docs(&app.sources(), 0)
     }) {
         Ok(docs) => docs,
         Err(errors) => {
-            show(&file, &app.files[0].text, &errors);
+            show(&app.files[0].path, &app.files[0].text, &errors);
             return false;
         }
     };

@@ -64,7 +64,7 @@ pub fn command(args: &[String]) -> Option<bool> {
 }
 
 fn run(a: Asked<'_>, setting: bool) -> Result<String> {
-    let project = folder_of(a.file);
+    let project = &folder_of(a.file);
     let kept = Kept::read(&project.join("release"))?;
     let (server, book) = channel::online(project, &kept)?
         .ok_or_else(|| one("No server is named. Set `server` in release/settings".into()))?;
