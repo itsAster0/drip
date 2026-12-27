@@ -10,7 +10,7 @@ use drip_compiler::{
     tree::{self, ItemKind},
     typed,
 };
-use index::Index;
+use index::{Index, Request};
 pub use index::{Problem, home_of};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -449,7 +449,12 @@ pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
         if app.files.is_empty() {
             continue;
         }
-        match Index::read(&folder, &open, app.files.iter().all(|file| file.plugin)) {
+        let request = if app.files.iter().all(|file| file.plugin) {
+            Request::Plugins
+        } else {
+            Request::App
+        };
+        match Index::read(&folder, &open, request) {
             Ok(index) => app.index = index,
             Err(problem) => {
                 problems.push(problem.message);
@@ -470,7 +475,12 @@ pub fn load_open(home: &Path, open: &Open) -> Result<App, Problem> {
         .keys()
         .filter(|p| p.starts_with(home))
         .all(|p| p.starts_with(&plugins));
-    let index = Index::read(home, open, plugin_only)?;
+    let request = if plugin_only {
+        Request::Plugins
+    } else {
+        Request::App
+    };
+    let index = Index::read(home, open, request)?;
     let mut app = App {
         folder: home.to_owned(),
         ..App::default()
@@ -500,7 +510,8 @@ pub fn load_open(home: &Path, open: &Open) -> Result<App, Problem> {
 pub fn named(name: &str) -> Result<Option<App>, String> {
     let open = Open::new();
     let folder = home_of(Path::new("main.drip"), &open).0;
-    let index = Index::read(&folder, &open, false).map_err(|problem| problem.message)?;
+    let index =
+        Index::read(&folder, &open, Request::Docs(name)).map_err(|problem| problem.message)?;
     let Some((path, plugin)) = index.find(name) else {
         return Ok(None);
     };

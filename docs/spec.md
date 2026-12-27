@@ -71,6 +71,8 @@ test "an empty course is 0 percent" {
   repository root or the user's home. Without such an app, use just the file's own folder.
 - Every app file needs a different name, even an unused one. An app file wins over a plugin of the same name,
   so moving it into a folder can't change what a `use` means. Plugins stay in `plugins/name.drip` or `plugins/name/name.drip`.
+- A repository with `plugins/` and no `.drip` file at the top can also be a plugin collection. Checking a plugin
+  alone or reading its docs leaves unrelated examples out, since they can belong to different apps.
 - Drip skips folders beginning with a dot, `plugins`, `texts`, `release`, `native`, links, other repositories and
   folders with their own `main.drip`, `app.drip` or `plugins` folder. It skips simple folder names in the parent's `.gitignore`
   so the editor can leave out builds without running Git on every change.

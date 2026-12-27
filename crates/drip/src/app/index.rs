@@ -102,6 +102,12 @@ pub fn home_of(path: &Path, open: &Open) -> (PathBuf, bool) {
     (shown(&absolute), false)
 }
 
+pub enum Request<'a> {
+    App,
+    Plugins,
+    Docs(&'a str),
+}
+
 #[derive(Default)]
 pub struct Index {
     pub files: BTreeMap<String, PathBuf>,
@@ -121,10 +127,12 @@ impl Index {
             .or_else(|| self.plugins.get(name).map(|p| (p.as_path(), true)))
     }
 
-    pub fn read(home: &Path, open: &Open, plugin_only: bool) -> Result<Self, Problem> {
+    pub fn read(home: &Path, open: &Open, request: Request<'_>) -> Result<Self, Problem> {
         let mut index = Self::default();
         let deep = marker(home, open) || has_plugins(home);
         let mut todo = vec![home.to_owned()];
+        let mut duplicate = None;
+        let mut library = false;
         while let Some(folder) = todo.pop() {
             let here = if folder.as_os_str().is_empty() {
                 Path::new(".")
@@ -173,7 +181,9 @@ impl Index {
             }
             for path in paths {
                 let name = stem(&path);
-                if let Some(other) = index.files.insert(name.clone(), path.clone()) {
+                if let Some(other) = index.files.insert(name.clone(), path.clone())
+                    && duplicate.is_none()
+                {
                     let mut paths = vec![other, path];
                     paths.sort();
                     let message = format!(
@@ -181,12 +191,15 @@ impl Index {
                         paths[0].display(),
                         paths[1].display()
                     );
-                    return Err(Problem { paths, message });
+                    duplicate = Some(Problem { paths, message });
                 }
             }
             // A repository can ship plugins on their own, without any app at its root.
-            if folder == home && plugin_only && index.files.is_empty() {
-                break;
+            if folder == home && index.files.is_empty() {
+                library = true;
+                if matches!(request, Request::Plugins) {
+                    break;
+                }
             }
             if !dirs.is_empty() {
                 // Common build folders, without starting git on each keystroke.
@@ -203,6 +216,16 @@ impl Index {
             }
         }
 
+        // In a plugin repository, docs of a plugin or built-in need no app.
+        // Consult the full index first in case the name belongs to an app file.
+        if library
+            && let Request::Docs(name) = request
+            && !index.files.contains_key(name)
+        {
+            index.files.clear();
+        } else if let Some(problem) = duplicate {
+            return Err(problem);
+        }
         index.read_plugins(home, open);
         Ok(index)
     }

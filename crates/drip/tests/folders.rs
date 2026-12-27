@@ -167,3 +167,17 @@ fn a_plugins_folder_starts_an_app_and_home_stops_the_search() {
     app.run("user/src", &["check", "single.drip"], true);
     app.run("", &["check", "main.drip"], true);
 }
+
+#[test]
+fn docs_in_a_repository_of_standalone_plugins() {
+    let app = Project::new("library");
+    fs::remove_file(app.0.join("main.drip")).unwrap();
+    fs::remove_file(app.0.join("common.drip")).unwrap();
+    app.write("plugins/clock.drip", "pub let hours = 24\n");
+    app.write("fixtures/one/hidden.drip", "");
+    app.write("fixtures/two/hidden.drip", "");
+    app.run("", &["docs", "Error"], true);
+    assert!(app.run("", &["docs", "clock"], true).contains("hours"));
+    app.run("", &["check", "plugins/clock.drip"], true);
+    app.run("", &["check", "timetable/week.drip"], false);
+}
