@@ -289,12 +289,15 @@ private fun Reader.dash(): android.graphics.DashPathEffect? {
     if (count < 2 || count > 32 || count % 2 != 0) fail("a dash pattern needs an even count from 2 to 32", countAt)
     val lengths = FloatArray(count)
     var any = false
+    var total = 0.0
     for (i in 0 until count) {
         val v = f32(0f, 100_000f, "a dash length")
         if (v > 0f) any = true
+        total += v
         lengths[i] = v
     }
     if (!any) fail("a dash pattern needs a length above zero", countAt)
+    if (total < 1.0) return null
     return android.graphics.DashPathEffect(lengths, 0f)
 }
 

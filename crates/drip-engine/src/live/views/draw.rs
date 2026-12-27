@@ -3272,7 +3272,7 @@ fn decode_dash(value: &Value, unit: f64) -> Option<Dash> {
     if lengths.len() > MOST_DASH {
         return None;
     }
-    if !lengths.iter().any(|&v| v > 0.0) {
+    if lengths.iter().map(|&v| f64::from(v)).sum::<f64>() < 1.0 {
         return Some(Dash::default());
     }
     Some(Dash(lengths))

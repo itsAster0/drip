@@ -460,7 +460,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             paint.strokeCap = Paint.Cap.BUTT
             paint.strokeJoin = Paint.Join.MITER
             val dash = if (edgeFallback) 0f else now[Look.BORDER_DASH]
-            if (dash > 0f) {
+            if (dash >= 0.5f) {
                 if (borderDashed != dash) {
                     borderDashed = dash
                     borderDash = DashPathEffect(floatArrayOf(dash, dash), 0f)
@@ -469,7 +469,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             }
             if (edgeFallback && !even) trace(edge, width / 2)
             shape(canvas, edge, width / 2, paint)
-            if (dash > 0f) paint.pathEffect = null
+            if (dash >= 0.5f) paint.pathEffect = null
         }
     }
 

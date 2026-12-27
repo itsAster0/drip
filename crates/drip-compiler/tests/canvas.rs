@@ -1131,6 +1131,51 @@ fn main() { go(Home()) }
 }
 
 #[test]
+fn subpixel_canvas_dash_draws_solid() {
+    let text = r#"
+screen Home() {
+  canvas("Subpixel dashes", width: 100, height: 100) { w, h => [
+    line(0, 10, w, 10, .ink, stroke: 2, dash: [0.001])
+    line(0, 20, w, 20, .ink, stroke: 2, dash: [0.3, 0.4])
+    line(0, 30, w, 30, .ink, stroke: 2, dash: [0.6])
+  ] }
+}
+fn main() { go(Home()) }
+"#;
+    let phone = Phone::with(text, &window(400, 1.0, false, false));
+    let shapes = &phone.canvases()[0].0;
+    assert_eq!(shapes.len(), 3);
+    assert_eq!(shapes[0].dash, Dash::default());
+    assert_eq!(shapes[1].dash, Dash::default());
+    assert_eq!(shapes[2].dash, Dash(vec![0.6, 0.6]));
+}
+
+#[test]
+fn subpixel_box_border_dash_draws_solid() {
+    let text = r#"
+screen Home() {
+  column {
+    box(width: 100, height: 20, border: 2, border_dash: 0.001) { text("Tiny") }
+    box(width: 100, height: 20, border: 2, border_dash: 0.4) { text("Short") }
+    box(width: 100, height: 20, border: 2, border_dash: 0.5) { text("Visible") }
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let phone = Phone::with(text, &window(400, 1.0, false, false));
+    let mut dashes: Vec<f32> = phone
+        .window
+        .screen
+        .nodes
+        .values()
+        .filter(|n| n.look.border > 0.0)
+        .map(|n| n.look.border_dash)
+        .collect();
+    dashes.sort_by(f32::total_cmp);
+    assert_eq!(dashes, vec![0.0, 0.0, 0.5]);
+}
+
+#[test]
 fn undrawable_gradients_and_dashes_never_reach_shapes() {
     let text = r#"
 screen Home() {

@@ -1752,7 +1752,8 @@ fn look(
     }
     if border > 0.0 {
         look.border_color = looks.color_of(theme, set.int("ink").unwrap_or(named("ink")));
-        look.border_dash = set.plain("border_dash").unwrap_or(0.0).max(0.0) * unit;
+        let dash = set.plain("border_dash").unwrap_or(0.0).max(0.0) * unit;
+        look.border_dash = if dash * 2.0 < 1.0 { 0.0 } else { dash };
     }
     if shadow > 0.0 {
         look.shadow_color = Color::Is(0x4000_0000);
