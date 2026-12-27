@@ -555,7 +555,13 @@ fn what_follows_and_where_it_rests() {
         tree.set_hears(card, hears::DRAG_ACROSS).unwrap();
         tree.set_follows(card, vec![fades(Along::FingerAcross(card))])
             .unwrap();
-        let rest = |places, at| Some(Rest { places, at });
+        let rest = |places, at| {
+            Some(Rest {
+                places,
+                at,
+                tick: false,
+            })
+        };
         tree.set_places(card, rest(Places::At(vec![0.0, 80.0]), 1))
             .unwrap();
         tree.set_places(pager, rest(Places::Children, 1)).unwrap();
@@ -1477,7 +1483,14 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
                 Places::At((0..rng.below(4)).map(|_| number(rng)).collect())
             };
             let at = rng.below(4);
-            let _ = tree.set_places(to, rng.percent(80).then_some(Rest { places, at }));
+            let _ = tree.set_places(
+                to,
+                rng.percent(80).then_some(Rest {
+                    places,
+                    at,
+                    tick: false,
+                }),
+            );
         }
         18 => {
             let _ = tree.set_own_size(id, [rng.below(300) as i32, rng.below(300) as i32]);

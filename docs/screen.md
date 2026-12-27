@@ -55,6 +55,7 @@ the end, each a `u8` and its values:
 | 24 | `tip` | node, text | What a `box` is, in Android's [tooltip](#a-tooltip). Empty ends it |
 | 25 | `share` | to node, from node, motion `u16`, along `u8` | Moves `to` from `from`'s live visual bounds, look and content. Emitted after `to` is placed and before `from` is dropped. `along`: 0 own motion, 1 back gesture (reserved for between-screens) |
 | 26 | `marks` | node (`scroll`), count `u16`, that many `(place i32, past bool)` | Thresholds in pixels (`0..=2²⁹`) that the renderer watches for `passed`, each with whether the engine currently considers it past. 0 clears them |
+| 27 | `rest_tick` | Same as `rest` | Also ask for a clock tick when a finger chooses a different place |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it

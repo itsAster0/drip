@@ -1744,6 +1744,24 @@ fn rests(phone: &mut Phone, what: &str, place: u16) {
 }
 
 #[test]
+fn a_tick_travels_with_the_places() {
+    let source = MOVES.replace("at, new => { at = new }", "tick: count == 0");
+    let mut phone = Phone::new(&source);
+    assert!(around(&phone, "Page 10").tick);
+    rests(&mut phone, "Page 10", 1);
+    phone.press("More", "");
+    let pager = around(&phone, "Page 10");
+    assert!(!pager.tick);
+    assert_eq!(pager.rest.unwrap().1, 1);
+
+    assert!(!around(&Phone::new(PULLS), "One").tick);
+    for args in ["tick: true", "at: 1, tick: true"] {
+        let source = PULLS.replace("640])", &format!("640], {args})"));
+        assert!(around(&Phone::new(&source), "One").tick);
+    }
+}
+
+#[test]
 fn a_pager_leaves_room_for_its_neighbours() {
     let source = MOVES.replace(
         "at, new => { at = new })",

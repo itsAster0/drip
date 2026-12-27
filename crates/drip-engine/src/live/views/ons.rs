@@ -491,6 +491,7 @@ impl<I: Interpreter + Draws> Live<I> {
             if let (Some(at), Some(rest)) = (at, tree.rest(node)) {
                 let rest = Rest {
                     places: rest.places.clone(),
+                    tick: rest.tick,
                     at,
                 };
                 let _ = tree.set_places(node, Some(rest));
@@ -546,6 +547,14 @@ impl Views {
             Told::Int(at) => Some(usize::try_from(at).unwrap_or(0)),
             _ => None,
         }
+    }
+
+    pub(super) fn ticks(&self, v: u32, line: u32) -> bool {
+        let tale = &self.view(v).tale;
+        matches!(
+            tale.inputs(line as usize).skip(PLACE).last(),
+            Some(Told::Bool(true))
+        )
     }
 
     pub(super) fn is_drag(&self, v: u32, line: u32, number: u32) -> bool {

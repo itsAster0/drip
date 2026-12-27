@@ -33,6 +33,7 @@ pub struct Shown {
     /// What changes by itself or with a finger.
     pub follows: Vec<Follow>,
     /// The places where it can rest, and which one it's at.
+    pub tick: bool,
     pub rest: Option<(Vec<f32>, u16)>,
     /// Scroll thresholds in pixels, and whether each is currently past.
     pub marks: Vec<(i32, bool)>,
@@ -302,7 +303,7 @@ impl Screen {
                 }
                 self.nodes.get_mut(&id).expect("it was looked up").follows = follows;
             }
-            change::REST => {
+            kind @ (change::REST | change::REST_TICK) => {
                 if self.window_is_next(r) {
                     return r.wrong(r.at, "the window rests nowhere");
                 }
@@ -315,6 +316,7 @@ impl Screen {
                 if usize::from(now) >= places.len().max(1) {
                     return r.wrong(at, "a place that isn't there");
                 }
+                node.tick = kind == change::REST_TICK;
                 node.rest = (!places.is_empty()).then_some((places, now));
             }
             change::SAYS => {
@@ -440,6 +442,7 @@ fn new_node(part: u8) -> Shown {
         scroll: None,
         scrolled: [0; 2],
         follows: Vec::new(),
+        tick: false,
         rest: None,
         marks: Vec::new(),
     }

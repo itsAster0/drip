@@ -137,6 +137,7 @@ pub enum Places {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Rest {
     pub places: Places,
+    pub tick: bool,
     /// The number of the place where it is now.
     pub at: usize,
 }
@@ -149,7 +150,7 @@ pub(super) struct Moves {
     pub marks: Vec<(i32, bool)>,
     /// What the renderer has.
     pub follows_sent: Vec<Follow>,
-    pub rest_sent: Option<(Vec<f32>, u16)>,
+    pub rest_sent: Option<(Vec<f32>, u16, bool)>,
     pub marks_sent: Vec<(i32, bool)>,
 }
 
@@ -313,11 +314,19 @@ impl Tree {
             let rest = rest.map(|rest| {
                 let now = places.iter().position(|it| it.1 == rest.at);
                 let all: Vec<f32> = places.iter().map(|it| it.0).collect();
-                (all, now.unwrap_or(0) as u16)
+                (all, now.unwrap_or(0) as u16, rest.tick)
             });
             if rest != moves.rest_sent {
-                start(out, change::REST, id);
-                let (places, at) = rest.clone().unwrap_or_default();
+                let (places, at, tick) = rest.clone().unwrap_or_default();
+                start(
+                    out,
+                    if tick {
+                        change::REST_TICK
+                    } else {
+                        change::REST
+                    },
+                    id,
+                );
                 put_short(&places, out);
                 at.put(out);
                 moves.rest_sent = rest;

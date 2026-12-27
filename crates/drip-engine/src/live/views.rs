@@ -90,6 +90,7 @@ struct Trails {
 /// A sheet is where it belongs, and a finger can pull it to where nobody sees it.
 const AWAY: Rest = Rest {
     places: Places::Away,
+    tick: false,
     at: 0,
 };
 

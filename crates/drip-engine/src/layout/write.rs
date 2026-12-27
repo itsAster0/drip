@@ -32,6 +32,7 @@ pub(super) mod change {
     pub const TIP: u8 = 24;
     pub const SHARE: u8 = 25;
     pub const MARKS: u8 = 26;
+    pub const REST_TICK: u8 = 27;
 }
 
 pub(super) const VERSION: u8 = 1;

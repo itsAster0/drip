@@ -1297,10 +1297,12 @@ impl<I: Interpreter + Draws> Live<I> {
                     }
                 }
                 let at = at.min(places.len().saturating_sub(1));
-                let same = same && old.is_some_and(|it| it.at == at);
+                let tick = views.ticks(v, part.line);
+                let same = same && old.is_some_and(|it| it.at == at && it.tick == tick);
                 if !same && !(places.is_empty() && old.is_none()) {
                     let rest = Rest {
                         places: Places::At(places),
+                        tick,
                         at,
                     };
                     let _ = tree.set_places(

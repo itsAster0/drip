@@ -147,7 +147,7 @@ fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
         Means::Above => SHADE_ALPHA + 1,
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
-        Means::Pages => 4,
+        Means::Pages => 5,
         Means::Arranged => ARRANGES + 1,
         Means::Canvas => PAINTS + 1,
         Means::Button => 6,
@@ -559,10 +559,15 @@ impl Views {
                 Some(told) => told.1 = at,
                 None => self.paged.push((part.node, at)),
             }
-            if !same {
+            let tick = matches!(tale.input(line, 4), Told::Bool(true));
+            let old = tree.rest(part.node);
+            if !same || old.is_some_and(|it| it.tick != tick) {
                 let rest = Rest {
                     places: Places::Children,
-                    at: usize::try_from(at).unwrap_or(0),
+                    tick,
+                    at: old
+                        .filter(|_| same)
+                        .map_or_else(|| usize::try_from(at).unwrap_or(0), |it| it.at),
                 };
                 tree.set_places(part.node, Some(rest))
                     .expect("it's a scroll");
