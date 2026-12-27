@@ -1,0 +1,22 @@
+/// A private copy. Only the app can read it, until the cache makes room for newer files.
+pub type Chosen {
+  name: text
+  mime: text
+  size: int
+  image: Image
+}
+
+pub effect Pick {
+  /// Closing the picker gives nil.
+  photo() -> Chosen?!
+  /// Up to 10. Closing the picker gives an empty list.
+  photos(limit: int) -> [Chosen]!
+  /// MIME types such as ["application/pdf", "text/*"].
+  file(types: [text]) -> Chosen?!
+}
+
+test answer Pick {
+  photo() -> Chosen?! { nil }
+  photos(limit: int) -> [Chosen]! { [] }
+  file(types: [text]) -> Chosen?! { nil }
+}

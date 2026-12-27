@@ -743,3 +743,38 @@ fn feel_counts_requests_and_ships_only_when_used() {
     assert!(app.read("out/kotlin/files").contains("FeelAnswer.kt"));
     assert!(!app.read("out/AndroidManifest.xml").contains("VIBRATE"));
 }
+
+#[test]
+fn pick_can_be_answered_and_ships_only_when_used() {
+    let app = App::new("pick", &[("main.drip", "")]);
+    let added = drip(&app.0, &["plugin", "add", "pick"]);
+    assert!(added.status.success(), "{added:?}");
+    let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
+    app.write("main.drip", home);
+    assert_eq!(app.good(), "out: 0 effects, 0 native views\n");
+    assert!(!app.read("out/kotlin/files").contains("PickAnswer"));
+    app.write(
+        "main.drip",
+        &format!(
+            "use pick\n{home}
+             test \"closing the picker\" {{
+               let one = Pick.photo() else fail
+               let many = Pick.photos(3) else fail
+               let file = Pick.file([\"application/pdf\"]) else fail
+               check(one == nil)
+               check(many.len == 0)
+               check(file == nil)
+             }}"
+        ),
+    );
+    let tested = drip(&app.0, &["test", "main.drip"]);
+    assert!(tested.status.success(), "{tested:?}");
+    let simulated = drip(&app.0, &["sim", "main.drip", "--runs", "3"]);
+    assert!(simulated.status.success(), "{simulated:?}");
+    assert_eq!(app.good(), "out: 1 effect, 0 native views\n");
+    assert!(app.read("out/kotlin/files").contains("PickAnswer.kt"));
+    assert!(
+        !app.read("out/AndroidManifest.xml")
+            .contains("uses-permission")
+    );
+}

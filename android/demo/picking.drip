@@ -1,0 +1,32 @@
+use pick
+
+screen Picking() {
+  state status = "Ready"
+  state preview: Image? = nil
+
+  column {
+    button("Photo") {
+      let choice = Pick.photo() else err {
+        status = err.message
+        return
+      }
+      if let photo = choice {
+        preview = photo.image
+        status = "{photo.name} {photo.mime} {photo.size}"
+      } else {
+        status = "Closed"
+      }
+    }
+    button("File") {
+      let choice = Pick.file(["image/png", "application/pdf"]) else err {
+        status = err.message
+        return
+      }
+      if let file = choice { status = file.name } else { status = "Closed" }
+    }
+    text(status)
+    if let photo = preview { image(photo, about: "Chosen photo") }
+  }
+}
+
+fn main() { open(Picking()) }

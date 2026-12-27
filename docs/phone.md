@@ -1,6 +1,6 @@
 # Plugins for the phone
 
-Jobs at a moment, notifications, links to a place in the app and downloads that go on in the background. They live in
+Jobs at a moment, notifications, links to a place in the app and files chosen or downloaded. They live in
 [plugins/](../plugins) and use the [public interface](native.md) alone, with what Android has itself and no library.
 
 - **An app that uses none of them has nothing of them**: no class, no permission, no byte in its module. `tools/apk` looks at the finished APK for that.
@@ -17,6 +17,7 @@ Jobs at a moment, notifications, links to a place in the app and downloads that 
 | [`downloads`](#downloads) | Works |
 | [`clipboard`](#clipboard) | Works |
 | [`apps`](#other-apps) | Works |
+| [`pick`](#choosing-files) | Works |
 
 ## Other apps
 
@@ -31,6 +32,19 @@ Read only on a tap. Drip requires a focused window even on Android 8–9. Androi
 notice from 12. Only the first item's text crosses over, without formatting. Missing or non-text gives `nil`. Both ways allow 100,000 UTF-16 units.
 On Android 8–12 show “Copied” when `Clipboard.copy` returns true. Android 13–16 show their own notice and hide the preview with `secret: true`.
 Other apps can still paste it. The test answer keeps the last copy and returns true.
+
+## Choosing files
+
+With [`use pick`](guide/plugins.md#choosing-a-photo), Android 13–16 show the system photo picker. Android 8–12 use Open Document for
+photos too. All versions use Open Document for files. No storage permission is needed. Older choosers can return too many photos,
+so the plugin checks the count again (1–10). Give `Pick.file` 1–16 lowercase MIME types, including wildcards like `image/*`.
+A dismissal is a normal choice to leave the screen alone, so it gives `nil` or an empty list.
+
+The plugin copies up to 20 MiB per selection on a worker. The name is for display only. The size counts bytes read and the MIME type
+is the provider's claim. Use `image(choice.image, about: "Preview")` for pictures. The private cache holds at most three batches.
+A new copy can evict the oldest, even if the new one fails. Android can reclaim the cache sooner. Don't save the address.
+Rotation keeps the caller in the template activity. After process death the app starts normally, drops the old reply and bounds
+any leftover partial files with the same cache limit.
 
 ## Jobs at a moment
 

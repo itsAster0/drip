@@ -143,6 +143,13 @@ const SPECS: &[Spec] = &[
         notes: &[],
     },
     Spec {
+        name: "pick",
+        about: "Choose photos or a file with the system picker",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "pictures",
         about: "Cached remote images over HTTPS (uses http_android)",
         deps: &["http"],

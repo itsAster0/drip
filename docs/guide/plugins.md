@@ -78,3 +78,21 @@ screen Code() {
 `Apps.browser("https://in.example")`, `Apps.mail("hi@in.example", "Hello", "Meet me")` and `Apps.dial("5550100")` also leave the next step to the user.
 
 `drip guide extend` says what a plugin can add, and how to write one.
+
+## Choosing a photo
+
+```
+use pick
+
+screen Album() {
+  state preview: Image? = nil
+  button("Choose") {
+    let choice = Pick.photo() else err { return }
+    if let photo = choice { preview = photo.image }
+  }
+  if let photo = preview { image(photo, about: "Chosen photo") }
+}
+```
+
+Closing the picker gives `nil` for one photo or `Pick.file(["application/pdf"])`, and an empty list for `Pick.photos(4)`.
+Each choice has a name, MIME type (`mime`), size in bytes and a temporary `Image`. See [phone.md](../phone.md).

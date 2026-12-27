@@ -14,12 +14,14 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.accessibility.AccessibilityNodeInfo
 import drip.demo.DemoActivity
@@ -54,6 +56,9 @@ import plugin.downloads_android.Load
 import plugin.downloads_android.Loads
 import plugin.downloads_android.Secrets
 import plugin.downloads_android.fileName
+import plugin.pick.ChosenKind
+import plugin.pick_android.PickAnswer
+import plugin.pick_android.displayName
 import plugin.http.Page
 import plugin.http.PageKind
 import plugin.http.Send
@@ -412,6 +417,77 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         manager.setPrimaryClip(ClipData.newPlainText("", "x".repeat(100_001)))
         same("failed 4 Too much text to paste", read())
         if (Build.VERSION.SDK_INT >= 28) manager.clearPrimaryClip()
+    },
+    "pick_android checks replies and keeps only whole, bounded copies" to {
+        same("file", displayName("../.."))
+        same("file", displayName(""))
+        same(120, displayName("a".repeat(1000)).length)
+        val script = Script(this)
+        val pick = PickAnswer(script.app)
+        val one = Kinds.maybe(ChosenKind)
+        val many = Kinds.list(ChosenKind)
+        check(script.ask(one, pick::photo)!!.startsWith("failed"))
+        script.app.activity = activity
+        check(script.ask(many) { pick.photos(it, 11) }!!.contains("10 photos"))
+        check(script.ask(one) { pick.file(it, listOf("bad")) }!!.contains("MIME"))
+        var reply = ActivityResult(Activity.RESULT_CANCELED, null)
+        val requests = LinkedBlockingQueue<Intent>()
+        val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): ActivityResult {
+                requests += intent
+                return reply
+            }
+        }
+        runner.addMonitor(monitor)
+        try {
+            same("null", script.ask(one, pick::photo))
+            val photo = requests.remove()
+            same(if (Build.VERSION.SDK_INT >= 33) MediaStore.ACTION_PICK_IMAGES else Intent.ACTION_OPEN_DOCUMENT, photo.action)
+            same("image/*", photo.type)
+            same("[]", script.ask(many) { pick.photos(it, 2) })
+            val multi = requests.remove()
+            if (Build.VERSION.SDK_INT >= 33) same(2, multi.getIntExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 0))
+            else check(multi.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+            reply = ActivityResult(Activity.RESULT_OK, Intent().setData(android.net.Uri.parse("file:///bad")))
+            check(script.ask(one) { pick.file(it, listOf("image/png")) }!!.contains("Invalid file"))
+            same(Intent.ACTION_OPEN_DOCUMENT, requests.remove().action)
+            if (Build.VERSION.SDK_INT >= 29) {
+                val resolver = activity.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, "drip-test.png")
+                    put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                })!!
+                try {
+                    val bytes = hills()
+                    resolver.openOutputStream(uri)!!.use { it.write(bytes) }
+                    reply = ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
+                    val answer = script.ask(one, pick::photo)!!
+                    check("image/png" in answer && bytes.size.toString() in answer) { answer }
+                    val root = File(activity.cacheDir, "picked")
+                    check(root.walk().any { it.isFile && it.readBytes().contentEquals(bytes) })
+                    check(script.ask(one) { pick.file(it, listOf("text/plain")) }!!.contains("wrong type"))
+                    val clip = ClipData.newRawUri("a", uri).apply { addItem(ClipData.Item(uri)) }
+                    reply = ActivityResult(Activity.RESULT_OK, Intent().apply { clipData = clip })
+                    check(script.ask(one, pick::photo)!!.contains("at most 1"))
+                    repeat(3) {
+                        check("image/png" in script.ask(many) { pick.photos(it, 2) }!!)
+                    }
+                    same(3, root.listFiles()!!.size)
+                    resolver.openOutputStream(uri, "wt")!!.use { out ->
+                        val block = ByteArray(1024 * 1024)
+                        repeat(21) { out.write(block) }
+                    }
+                    reply = ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
+                    check(script.ask(one, pick::photo)!!.contains("20 MiB"))
+                    check(root.walk().filter { it.isFile }.all { it.length() == bytes.size.toLong() })
+                } finally {
+                    resolver.delete(uri, null, null)
+                }
+            }
+        } finally {
+            runner.removeMonitor(monitor)
+        }
     },
     "plugins: simultaneous activities answer their own caller and skip cancelled calls" to {
         val script = Script(this)
