@@ -66,6 +66,8 @@ internal class Access(private val view: View, private val screen: Screen) {
     fun weigh() {
         val says = says
         view.importantForAccessibility = when {
+            view is BoxPart && view.flight?.source != null && view.flight?.target === view ->
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             says != null && says.has(Says.HIDDEN) -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             says != null && (says.role != 0 || says.label.isNotEmpty()) || view is ScrollPart || tip.isNotEmpty() ||
                 !(view as? TextPart)?.lines?.words.isNullOrEmpty() -> View.IMPORTANT_FOR_ACCESSIBILITY_YES

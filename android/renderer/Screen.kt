@@ -56,7 +56,7 @@ internal class Screen(
     val flights = ArrayList<SharedFlight>()
     private val pendingFlights = ArrayList<PendingFlight>()
     val movers = Movers()
-    val back = BackGesture(movers, events)
+    val back = BackGesture(movers, events, this)
 
     /** True while a view moves to another parent, which looks to Android as if it lost the focus. */
     var quiet = false
@@ -113,7 +113,7 @@ internal class Screen(
         val animate = ValueAnimator.areAnimatorsEnabled()
         for (i in changes.indices) {
             val change = changes[i]
-            if (change.kind != SHARE) continue
+            if (change.kind != SHARE || change.a == 1) continue
             val from = change.other?.view as? BoxPart ?: continue
             if (change.motion != null && animate) {
                 val snap = captureShared(this, from) ?: continue
@@ -205,8 +205,9 @@ internal class Screen(
                 val to = view as BoxPart
                 val from = change.other!!.view as BoxPart
                 if (change.motion != null && ValueAnimator.areAnimatorsEnabled()) {
-                    val captured = preCaptured ?: captureShared(this, from)
-                    if (captured != null) pendingFlights += PendingFlight(to, captured, change.motion, change.a)
+                    val source = if (change.a == 1) from else null
+                    val captured = preCaptured ?: captureShared(this, from, source != null)
+                    if (captured != null) pendingFlights += PendingFlight(to, captured, change.motion, source)
                 } else {
                     preCaptured?.content?.release()
                     from.flight?.cancel()
@@ -397,6 +398,7 @@ internal class Screen(
         for (i in scrolled.indices) scrolled[i].tell()
         for (i in scrolled.indices) fillHole(scrolled[i])
         scrolled.clear()
+        if (back.shared > 0) root.invalidate()
         for (i in glasses.indices) glasses[i].recordGlass()
     }
 
@@ -555,6 +557,7 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
             touchFlight = null
+            if (screen.back.shared > 0) return true
             val flights = screen.flights
             val modal = over?.takeIf { it.isClickable }?.let(::indexOfChild) ?: -1
             for (i in flights.indices.reversed()) {

@@ -77,24 +77,21 @@ private fun recordContent(root: View, width: Int, height: Int, held: OldContent?
 internal fun windowRect(root: WindowPart, view: View, out: FloatArray): Boolean {
     var x = 0f
     var y = 0f
+    var width = view.width.toFloat()
+    var height = view.height.toFloat()
     var cur: View = view
     while (cur !== root) {
         val parent = cur.parent as? ViewGroup ?: return false
-        x += cur.left + cur.translationX - parent.scrollX
-        y += cur.top + cur.translationY - parent.scrollY
+        x = cur.left + cur.translationX - parent.scrollX + x * cur.scaleX + cur.pivotX * (1f - cur.scaleX)
+        y = cur.top + cur.translationY - parent.scrollY + y * cur.scaleY + cur.pivotY * (1f - cur.scaleY)
+        width *= cur.scaleX
+        height *= cur.scaleY
         cur = parent
     }
-    val w = view.width.toFloat()
-    val h = view.height.toFloat()
-    val sx = view.scaleX
-    val sy = view.scaleY
-    val scaledW = w * sx
-    val scaledH = h * sy
-    // Android scales around the centre of the view.
-    out[0] = x + (w - scaledW) / 2f
-    out[1] = y + (h - scaledH) / 2f
-    out[2] = scaledW
-    out[3] = scaledH
+    out[0] = x
+    out[1] = y
+    out[2] = width
+    out[3] = height
     return true
 }
 
@@ -142,7 +139,8 @@ internal fun drawChildrenSnapshot(group: ViewGroup, canvas: Canvas) {
 }
 
 /** Captures [from] before it is dropped: from its active flight if mid-motion, otherwise from the view tree. */
-internal fun captureShared(screen: Screen, from: BoxPart): CapturedShared? {
+internal fun captureShared(screen: Screen, from: BoxPart, live: Boolean = false): CapturedShared? {
+    if (live) from.flight?.cancel()
     val active = from.flight
     if (active != null) {
         active.sample(System.nanoTime() / 1_000_000L)
@@ -177,7 +175,7 @@ internal fun captureShared(screen: Screen, from: BoxPart): CapturedShared? {
     val vel = FloatArray(SharedFlight.MIX)
     val w = rect[2].roundToInt()
     val h = rect[3].roundToInt()
-    val content = recordContent(screen.root, w, h) { canvas ->
+    val content = if (live) null else recordContent(screen.root, w, h) { canvas ->
         if (from.scaleX != 1f || from.scaleY != 1f) canvas.scale(from.scaleX, from.scaleY)
         drawChildrenSnapshot(from, canvas)
     }
@@ -199,14 +197,14 @@ internal class PendingFlight(
     private val target: BoxPart,
     private val captured: CapturedShared,
     private val motion: Motion,
-    private val along: Int,
+    private val source: BoxPart?,
 ) {
     fun start(screen: Screen) {
-        if (target.node == null || target.parent == null) {
+        if (target.node == null || target.parent == null || source != null && source.node == null) {
             captured.content?.release()
             return
         }
-        SharedFlight(screen, target, captured, motion, along).start()
+        SharedFlight(screen, target, captured, motion, source).start()
     }
 
     fun release() {
@@ -223,7 +221,7 @@ internal class SharedFlight(
     val target: BoxPart,
     private val from: CapturedShared,
     private val motion: Motion,
-    @Suppress("unused") private val along: Int,
+    val source: BoxPart?,
 ) {
     private var moving: MotionRun? = null
     private var finished = false
@@ -272,6 +270,19 @@ internal class SharedFlight(
             return
         }
         target.snapshotLook(toNumbers, toColours)
+        target.flight = this
+        screen.flights += this
+        target.invalidate()
+        screen.root.invalidate()
+        if (source != null) {
+            source.flight?.cancel()
+            source.flight = this
+            source.invalidate()
+            target.access.weigh()
+            screen.back.shared++
+            syncLive()
+            return
+        }
         val start = FloatArray(MIX + 1)
         val goal = FloatArray(MIX + 1)
         val speed = FloatArray(MIX + 1)
@@ -290,10 +301,6 @@ internal class SharedFlight(
         goal[MIX] = 1f
         speed[MIX] = 0f
         start.copyInto(raw)
-        target.flight = this
-        screen.flights += this
-        target.invalidate()
-        screen.root.invalidate()
         val run = MotionRun(screen.movers, motion, start, goal, speed, FLIGHT_EPS, ::apply)
         moving = run
         run.start()
@@ -318,6 +325,12 @@ internal class SharedFlight(
     private fun cleanup() {
         screen.flights -= this
         if (target.flight === this) target.flight = null
+        if (source != null) {
+            screen.back.shared--
+            if (source.flight === this) source.flight = null
+            source.invalidate()
+            target.access.weigh()
+        }
         if (target.node == null) screen.root.clearTouchFlight(this)
         content?.release()
         content = null
@@ -365,10 +378,19 @@ internal class SharedFlight(
     fun syncLive() {
         if (!windowRect(screen.root, target, liveRect)) return
         target.snapshotLook(toNumbers, toColours)
-        curLeft = raw[0] + (liveRect[0] - goalRect[0])
-        curTop = raw[1] + (liveRect[1] - goalRect[1])
-        curWidth = max(0f, raw[2] + (liveRect[2] - goalRect[2]))
-        curHeight = max(0f, raw[3] + (liveRect[3] - goalRect[3]))
+        if (source != null) {
+            // Both boxes are still mounted. Sample after layout, scroll and the page's own transforms.
+            if (!windowRect(screen.root, source, goalRect)) return
+            source.snapshotLook(from.numbers, from.colours)
+            val part = screen.back.way(Follow.BACK).coerceIn(0f, 1f)
+            for (i in 0..3) raw[i] = goalRect[i] * (1f - part) + liveRect[i] * part
+            for (i in curNumbers.indices) raw[4 + i] = from.numbers[i] * (1f - part) + toNumbers[i] * part
+            raw[MIX] = part
+        }
+        curLeft = raw[0] + shift(0)
+        curTop = raw[1] + shift(1)
+        curWidth = max(0f, raw[2] + shift(2))
+        curHeight = max(0f, raw[3] + shift(3))
         for (i in curNumbers.indices) {
             val value = raw[4 + i]
             curNumbers[i] = when (i) {
@@ -382,8 +404,10 @@ internal class SharedFlight(
         for (i in curColours.indices) {
             curColours[i] = BoxPart.mix(from.colours[i], toColours[i], mix)
         }
-        curHasSecond = from.hasSecond || target.hasGradient
+        curHasSecond = (source?.hasGradient ?: from.hasSecond) || target.hasGradient
     }
+
+    private fun shift(i: Int) = if (source == null) liveRect[i] - goalRect[i] else 0f
 
     fun hit(x: Float, y: Float): Boolean =
         x >= curLeft && x <= curLeft + curWidth && y >= curTop && y <= curTop + curHeight
@@ -423,6 +447,7 @@ internal class SharedFlight(
         val oldAlpha = 1f - mix
         val newAlpha = mix
         val rtl = screen.direction == View.LAYOUT_DIRECTION_RTL
+        if (source != null) drawLive(canvas, source, oldAlpha, rtl, goalRect)
         if (old != null && oldAlpha > 0.004f) {
             val dx = if (rtl) curWidth - old.width else 0f
             val s = canvas.save()
@@ -430,23 +455,20 @@ internal class SharedFlight(
             old.draw(canvas, oldAlpha)
             canvas.restoreToCount(s)
         }
-        if (newAlpha > 0.004f && target.width > 0 && target.height > 0) {
-            val dx = if (rtl) curWidth - target.width else 0f
-            val s = canvas.save()
-            canvas.translate(dx, 0f)
-            if (newAlpha < 0.996f) {
-                @Suppress("DEPRECATION")
-                canvas.saveLayerAlpha(
-                    0f,
-                    0f,
-                    target.width.toFloat(),
-                    target.height.toFloat(),
-                    (newAlpha * 255f + 0.5f).toInt().coerceIn(0, 255),
-                )
-            }
-            drawChildrenSnapshot(target, canvas)
-            canvas.restoreToCount(s)
+        drawLive(canvas, target, newAlpha, rtl, liveRect)
+    }
+
+    private fun drawLive(canvas: Canvas, box: BoxPart, alpha: Float, rtl: Boolean, rect: FloatArray) {
+        if (alpha <= 0.004f || box.width <= 0 || box.height <= 0) return
+        val saved = canvas.save()
+        if (rtl) canvas.translate(curWidth - rect[2], 0f)
+        canvas.scale(rect[2] / box.width, rect[3] / box.height)
+        if (alpha < 0.996f) {
+            @Suppress("DEPRECATION")
+            canvas.saveLayerAlpha(0f, 0f, box.width.toFloat(), box.height.toFloat(), (alpha * 255f + 0.5f).toInt())
         }
+        drawChildrenSnapshot(box, canvas)
+        canvas.restoreToCount(saved)
     }
 
     private fun drawChrome(canvas: Canvas, w: Float, h: Float) {

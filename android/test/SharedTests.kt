@@ -64,6 +64,69 @@ private fun World.withAnimatorScale(scale: String, work: () -> Unit) {
 }
 
 val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "shared: back gesture tracks live pages, returns and hands off without a jump" to {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val back = renderer.screen.back
+            show {
+                motions(1).timed(1200f, 0f, 0f, 1f, 1f)
+                sBox(0, 1, 0, 0, 0, 1000, 1800, sFilled(S_WHITE))
+                sBox(1, 10, 0, 100, 100, 200, 200, sFilled(S_RED))
+                sText(10, 11, 0, Words("Old", sBlack), 20, 40, 150, 60)
+            }
+            main { back.begin(false) }
+            show {
+                sBox(0, 2, 0, 0, 0, 1000, 1800, sFilled(S_GREEN))
+                sBox(2, 20, 0, 600, 1100, 400, 300, Skin(fill = Ink.of(S_BLUE), corners = List(4) { 60f }))
+                sText(20, 21, 0, Words("New", sBlack), 20, 40, 150, 60)
+                follows(1, 2).follow(1, 4, 0, listOf(0f to 1f, 1f to 0.9f))
+                    .follow(2, 4, 0, listOf(0f to 0f, 1f to 100f))
+                share(20, 10, 1, 1)
+            }
+            val f = main { flightOf(20)!! }
+            main {
+                same(f, flightOf(10))
+                same(100f, f.curLeft)
+                same(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, find(20)!!.importantForAccessibility)
+                back.go(1f)
+                f.syncLive()
+                same(600f, f.curLeft)
+                same(400f, f.curWidth)
+                back.go(0.5f)
+            }
+            settle()
+            val middle = rawPixels()
+            savePng("shared-back", middle)
+            same(0xFF800080.toInt(), middle.getPixel(500, 800), "one blended part")
+            same(S_WHITE.toInt(), middle.getPixel(250, 220), "no source ghost")
+            main {
+                same(385f, f.curLeft)
+                same(295f, f.curWidth)
+                same(30f, f.curNumbers[Look.CORNERS])
+                back.giveUp()
+            }
+            until("returning with the page") { f.curLeft in 101f..384f }
+            main { back.begin(true) }
+            show { place(10, 200, 100, 200, 200).place(20, 700, 1100, 300, 300) }
+            main {
+                same(200f, f.curLeft)
+                back.go(0.5f)
+            }
+            settle()
+            val x = main { back.goThrough(); f.curLeft }
+            var first = -1f
+            main {
+                renderer.view.viewTreeObserver.addOnPreDrawListener {
+                    val next = flightOf(20)
+                    if (first < 0f && next != null && next !== f) first = next.curLeft
+                    true
+                }
+            }
+            show { share(20, 10, 1).drop(1) }
+            same(x, main { first }, "first frame after commit")
+            until("landed") { flightOf(20) == null }
+        }
+    },
+
     "shared: first frame matches old part even when parent moves, then middle and end" to {
         show {
             look(0, sFilled(S_WHITE))

@@ -118,18 +118,28 @@ internal interface Source {
 }
 
 /** The phone's back gesture, from 0 to 1. Android moves nothing by itself for it. */
-internal class BackGesture(movers: Movers, private val events: Events) : Source {
+internal class BackGesture(movers: Movers, private val events: Events, private val screen: Screen) : Source {
+    var shared = 0
     override val followers = ArrayList<BoxPart>(0)
     private var part = 0f
     private var fromRight = false
 
     // A spring counts in pixels, and stops half of one before its end.
-    private val home = Spring(movers, { events.backs(false, fromRight) }) { put(it / STEPS) }
+    private val home = Spring(movers, {
+        if (shared > 0) {
+            for (i in screen.flights.indices.reversed()) {
+                val flight = screen.flights[i]
+                if (flight.source != null) flight.cancel()
+            }
+        }
+        events.backs(false, fromRight)
+    }) { put(it / STEPS) }
 
     override fun way(along: Int) = part
 
     private fun put(new: Float) {
         part = new
+        if (shared > 0) screen.root.invalidate()
         for (i in followers.indices) followers[i].moved()
     }
 
