@@ -44,7 +44,8 @@ The plugin copies up to 20 MiB per selection on a worker. The name is for displa
 is the provider's claim. Use `image(choice.image, about: "Preview")` for pictures. The first copy in a new process clears earlier copies.
 The private cache keeps this run's choices up to 200 MiB (at least 4 KiB per batch), then drops the oldest batches.
 Android can reclaim the cache sooner. Don't save the address.
-Rotation keeps the caller in the template activity. After process death the app starts normally, drops the old reply and bounds
+Android 9 and later apply a JPEG's EXIF rotation. Android 8 can show the same photo sideways.
+Rotation keeps the caller in the template activity. If Android destroys the activity, a waiting call fails. After process death the app starts normally, drops the old reply and bounds
 any leftover partial files with the same cache limit.
 
 ## Jobs at a moment

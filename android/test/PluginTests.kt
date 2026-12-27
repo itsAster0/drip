@@ -419,6 +419,26 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("failed 4 Too much text to paste", read())
         if (Build.VERSION.SDK_INT >= 28) manager.clearPrimaryClip()
     },
+    "pick_android previews a JPEG with an EXIF quarter turn" to {
+        val photo = File(activity.cacheDir, "quarter-turn.jpg")
+        try {
+            val bitmap = android.graphics.Bitmap.createBitmap(48, 24, android.graphics.Bitmap.Config.ARGB_8888)
+            photo.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)) }
+            android.media.ExifInterface(photo.path).apply {
+                setAttribute(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_ROTATE_90.toString())
+                saveAttributes()
+            }
+            val bytes = photo.readBytes()
+            val old = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            same(48 to 24, old.width to old.height)
+            if (Build.VERSION.SDK_INT >= 28) {
+                val preview = drip.renderer.From28.decode(bytes) { _, _ -> 1 }.bitmap
+                same(24 to 48, preview.width to preview.height)
+            }
+        } finally {
+            photo.delete()
+        }
+    },
     "pick_android keeps current choices until the oldest no longer fits" to {
         val cache = File(activity.cacheDir, "test-pick")
         val shelf = PickShelf(4 * 4096L)
