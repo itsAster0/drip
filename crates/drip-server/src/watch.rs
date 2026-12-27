@@ -6,6 +6,10 @@ use std::net::TcpStream;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// So many phones hear of something new in one tick. All of them ask for files right after that, and at once they would take every place that
+/// the server has for requests. With 4 ticks a second, 4096 phones know it after 32 seconds.
+const AT_ONCE: usize = 32;
+
 #[derive(Default)]
 pub struct Watches(Mutex<Vec<Phone>>);
 
@@ -44,12 +48,17 @@ impl Watches {
     }
 
     pub fn tick(&self, keeper: &Keeper) {
-        self.0.lock().unwrap().retain_mut(|p| p.tick(keeper));
+        let mut left = AT_ONCE;
+        self.0
+            .lock()
+            .unwrap()
+            .retain_mut(|p| p.tick(keeper.published(&p.app), &mut left));
     }
 }
 
 impl Phone {
-    fn tick(&mut self, keeper: &Keeper) -> bool {
+    /// `left` is how many more may hear of something new in this tick.
+    fn tick(&mut self, published: Option<u64>, left: &mut usize) -> bool {
         // Only masked control frames come back. Bound work even for a noisy peer.
         let mut buf = [0; 256];
         match self.stream.read(&mut buf) {
@@ -78,9 +87,15 @@ impl Phone {
             }
             self.input.drain(..6 + len);
         }
-        let Some(n) = keeper.published(&self.app) else {
+        let Some(n) = published else {
             return false;
         };
+        if n != self.sent {
+            if *left == 0 {
+                return true;
+            }
+            *left -= 1;
+        }
         if n != self.sent || self.at.elapsed() >= Duration::from_secs(25) {
             let mut frame = [0x82, 8, 0, 0, 0, 0, 0, 0, 0, 0];
             frame[2..].copy_from_slice(&n.to_be_bytes());
@@ -159,4 +174,43 @@ fn accept(key: &str) -> Option<String> {
     out.pop();
     out.push('=');
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn something_new_goes_to_a_few_phones_at_a_time() {
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut phones = Vec::new();
+        let mut ends = Vec::new();
+        for _ in 0..5 {
+            ends.push(TcpStream::connect(door.local_addr().unwrap()).unwrap());
+            let stream = door.accept().unwrap().0;
+            stream.set_nonblocking(true).unwrap();
+            phones.push(Phone {
+                stream,
+                app: "in.example".into(),
+                sent: 0,
+                at: Instant::now(),
+                input: vec![],
+            });
+        }
+        let mut heard = |published| {
+            let mut left = 2;
+            phones.retain_mut(|p| p.tick(Some(published), &mut left));
+            assert_eq!(phones.len(), 5);
+            phones.iter().filter(|p| p.sent == published).count()
+        };
+        assert_eq!([heard(7), heard(7), heard(7), heard(7)], [2, 4, 5, 5]);
+        // One that waited hears only of the newest.
+        assert_eq!([heard(8), heard(9), heard(9), heard(9)], [2, 2, 4, 5]);
+        let mut frame = [0; 10];
+        ends[4].read_exact(&mut frame).unwrap();
+        assert_eq!(frame, [0x82, 8, 0, 0, 0, 0, 0, 0, 0, 7]);
+        ends[4].read_exact(&mut frame).unwrap();
+        assert_eq!(frame[9], 9);
+    }
 }
