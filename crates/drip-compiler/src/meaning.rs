@@ -455,13 +455,13 @@ mod tests {
     }
 
     /// They mean something only where they stand, so elsewhere they can be names.
-    const WORDS: [&str; 55] = [
+    const WORDS: [&str; 56] = [
         "KB", "MB", "_", "always", "answer", "as", "at", "behavior", "by", "cache", "checked",
         "colors", "corners", "dark", "device", "effect", "enum", "fonts", "fresh", "from", "has",
-        "ignore", "keep", "key", "look", "made", "most", "needs", "new", "on", "private", "pub",
-        "rule", "saved", "scope", "screen", "settings", "single", "source", "space", "state",
-        "targets", "test", "theme", "to", "together", "type", "undo", "use", "value", "view",
-        "was", "with", "word", "worker",
+        "ignore", "keep", "key", "look", "made", "most", "needs", "new", "on", "over", "private",
+        "pub", "rule", "saved", "scope", "screen", "settings", "single", "source", "space",
+        "state", "targets", "test", "theme", "to", "together", "type", "undo", "use", "value",
+        "view", "was", "with", "word", "worker",
     ];
 
     const NET: &str = "\
