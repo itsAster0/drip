@@ -10,6 +10,7 @@ class Ink(val kind: Int, val value: Int) {
         val NONE = Ink(0, 0)
         fun of(argb: Long) = Ink(1, argb.toInt())
         fun at(place: Int) = Ink(2, place)
+        fun shader(place: Int) = Ink(3, place)
     }
 }
 
@@ -152,6 +153,25 @@ class Writer {
     }
 
     fun scale(unit: Float, fontScale: Float) = u8(28).f32(unit).f32(fontScale)
+
+    fun shaders(developing: Boolean, vararg sources: String) = apply {
+        u8(29).bool(developing).u16(sources.size)
+        sources.forEach(::text)
+    }
+
+    /** Starts a `paints` change; the caller writes [count] shader fills with [shaderFill]. */
+    fun paints(count: Int) = u8(30).u16(count)
+
+    fun shaderFill(program: Int, fallback: Ink, uniformCount: Int) =
+        u16(program).ink(fallback).u8(uniformCount)
+
+    fun uniformFloat(value: Float) = u8(0).f32(value)
+    fun uniformColor(ink: Ink) = u8(1).ink(ink)
+    fun uniformTrack(along: Int, source: Int, points: List<Pair<Float, Float>>, again: Boolean = false) = apply {
+        u8(2).u8(along).i32(source).bool(again).u16(points.size)
+        for ((way, value) in points) f32(way).f32(value)
+    }
+    fun uniformInt(value: Int) = u8(3).i32(value)
 
     fun zoom(node: Int, most: Float, now: Float = 1f) = u8(23).i32(node).f32(most).f32(now)
 

@@ -16,7 +16,7 @@ use crate::replay;
 use crate::run::{one_of, only, run_looked, show_wrong};
 use drip_compiler::typed::{self, DeclKind};
 use drip_compiler::{Built, place};
-use drip_engine::layout::{Id, Shown};
+use drip_engine::layout::{Id, ShaderFill, Shown};
 use drip_engine::live::{Found, Laid, Live, Placed};
 use drip_engine::window::{Seen, Want, Window};
 use drip_vm::Vm;
@@ -31,6 +31,7 @@ pub struct Sight {
     /// What the renderer has.
     pub nodes: BTreeMap<Id, Shown>,
     pub colors: Vec<u32>,
+    pub paints: Vec<ShaderFill>,
     /// The name of each colour in there.
     pub names: Vec<Option<Placed>>,
     /// The number of the theme that the app has, and what `Theme.use` got.
@@ -66,6 +67,7 @@ impl Sight {
                 .map(|at| views.color_at(at))
                 .collect(),
             colors,
+            paints: window.screen.paints.clone(),
             theme: (theme, words.into()),
             phone: looks.phone(),
             found: found.collect(),

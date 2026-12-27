@@ -98,6 +98,8 @@ pub struct App {
     pub(crate) languages: Vec<Language>,
     /// The function that was made for a function and its types. Filled in by [`crate::check_and_make`].
     pub(crate) made: HashMap<(Id, Vec<Type>), Id>,
+    /// Validated AGSL source for each shader function referenced by `shader(...)`.
+    pub shaders: HashMap<Id, String>,
     /// What looks at the uses of a declaration, for those that are `checked by` a function.
     pub(crate) checked_by: HashMap<Id, Id>,
     /// Functions for any type that call one that is made with a `T` of theirs. So it makes a difference for them whether that is a
@@ -813,6 +815,30 @@ pub enum ExprKind {
     Some(Box<Expr>),
     /// A `T?` as a `T`, after a test such as `x != nil` showed that it's there.
     Open(Box<Expr>),
+    /// `shader(f, ..., else: .card)` compiled to AGSL and evaluated by the renderer.
+    Shader(ShaderCall),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShaderUniformKind {
+    Num,
+    Int,
+    Bool,
+    Color,
+}
+
+pub struct ShaderArg {
+    /// Parameter index on [`ShaderCall::func`].
+    pub input: usize,
+    pub kind: ShaderUniformKind,
+    /// `None` uses the parameter's default on the shader function.
+    pub value: Option<Expr>,
+}
+
+pub struct ShaderCall {
+    pub func: Id,
+    pub args: Vec<ShaderArg>,
+    pub fallback: Box<Expr>,
 }
 
 pub enum Piece {

@@ -373,6 +373,13 @@ impl<'a> Page<'a, '_> {
             Color::None => return None,
             Color::Is(value) => value,
             Color::Named(at) => *self.sight.colors.get(at as usize)?,
+            Color::Shader(at) => {
+                let fb = self.sight.paints.get(at as usize)?.fallback;
+                return match fb {
+                    Color::Shader(_) => None,
+                    other => self.color(other),
+                };
+            }
         };
         Some((rgb(value), (value >> 24) as u8)).filter(|it| it.1 > 0)
     }

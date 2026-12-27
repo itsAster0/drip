@@ -26,7 +26,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** A box: fill, border, corners, shadow, taps and drags. */
-internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
+internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Follower {
     @Suppress("LeakingThis")
     override val access = Access(this, screen)
 
@@ -57,6 +57,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     private var gradient: Shader? = null
     private var gradientColours = -1
     private var glass: Glass? = null
+    private var shaderTracks: ShaderTracks? = null
+    private val visibleRect = Rect()
 
     private var drag: Drag? = null
 
@@ -115,6 +117,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             to[Look.SCALE] = it.scale
             toColours[Look.FILL] = it.fill
         }
+        syncShaderTracks()
         if (motion == null || !ValueAnimator.areAnimatorsEnabled()) {
             handed = 0
             applyLook(to, true)
@@ -187,6 +190,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         val scale = value(Follow.SCALE, Look.SCALE).coerceIn(0f, 1000f)
         scaleX = scale
         scaleY = scale
+        val oldTx = translationX
+        val oldTy = translationY
         translationX = shiftX + value(Follow.ACROSS, Look.RIGHT)
         translationY = shiftY + value(Follow.DOWN, Look.BELOW)
         if (inZoom != 1f || zoomX != 0f || zoomY != 0f) {
@@ -197,6 +202,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             translationY += zoomY + height * (inZoom - 1) / 2
         }
         rotation = value(Follow.TURN, Look.TURN)
+        if (translationX != oldTx || translationY != oldTy) screen.wakeShaders()
     }
 
     // Two fingers
@@ -294,7 +300,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     private var handed = 0
     private val handedFrom = FloatArray(5)
     private var handedBlock = -1
-    override val followers = ArrayList<BoxPart>(0)
+    override val followers = ArrayList<Follower>(0)
 
     override fun way(along: Int) = drag?.let { if (along == Follow.FINGER_ACROSS) it.x else it.y } ?: 0f
 
@@ -326,13 +332,102 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         }
         // A header that stays in a list has to be over the rows that pass. Android draws and touches by this, and there is no shadow.
         translationZ = if (new.any { it.source?.part == SCROLL && it.source.view === parent }) 1f else 0f
-        if (new.any { it.along == Follow.TIME } && ValueAnimator.areAnimatorsEnabled()) screen.movers.add(this) else screen.movers.remove(this)
+        syncShaderTracks()
         moved()
+    }
+
+    fun reshader() {
+        if (Colours.isShader(toColours[Look.FILL]) || shaderTracks != null) {
+            syncShaderTracks()
+            invalidate()
+        }
+    }
+
+    private fun syncShaderTracks() {
+        val fillRaw = toColours[Look.FILL]
+        val list = if (Colours.isShader(fillRaw)) {
+            screen.shaders?.paint(Colours.index(fillRaw))?.uniforms
+                ?.mapNotNull { (it as? ShaderUniform.TrackVal)?.track }
+                .orEmpty()
+        } else {
+            emptyList()
+        }
+        if (list.isEmpty()) {
+            if (shaderTracks != null) {
+                shaderTracks?.clear(this)
+                shaderTracks = null
+            }
+            screen.unregisterShaderView(this)
+        } else {
+            val st = shaderTracks ?: ShaderTracks().also { shaderTracks = it }
+            st.update(this, screen.back, list)
+            if (st.hasTime) screen.registerShaderView(this) else screen.unregisterShaderView(this)
+        }
+        for (it in follows) source(it)?.followers?.let { all -> if (this !in all) all += this }
+        updateMover()
+    }
+
+    private fun onScreen(): Boolean =
+        isAttachedToWindow && windowVisibility == VISIBLE && width > 0 && height > 0 && getLocalVisibleRect(visibleRect)
+
+    fun wakeShader() {
+        val st = shaderTracks ?: return
+        if (!st.hasTime || !st.running) return
+        if (!onScreen()) return
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            st.step(System.nanoTime() / 1_000_000L, screen.back)
+            invalidate()
+            return
+        }
+        val goesOn = st.step(System.nanoTime() / 1_000_000L, screen.back)
+        invalidate()
+        if (goesOn) screen.movers.add(this)
+    }
+
+    private fun updateMover() {
+        val needsFollow = follows.any { it.along == Follow.TIME }
+        val needsShader = shaderTracks?.running == true && onScreen()
+        if ((needsFollow || needsShader) && ValueAnimator.areAnimatorsEnabled()) {
+            screen.movers.add(this)
+        } else {
+            screen.movers.remove(this)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (shaderTracks?.hasTime == true) {
+            screen.registerShaderView(this)
+            wakeShader()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        screen.unregisterShaderView(this)
+        if (shaderTracks != null && !follows.any { it.along == Follow.TIME }) {
+            screen.movers.remove(this)
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        if (shaderTracks?.hasTime == true) wakeShader()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (shaderTracks?.hasTime == true) {
+            if (visibility == VISIBLE) wakeShader() else updateMover()
+        }
     }
 
     override fun step(now: Long): Boolean {
         if (!ValueAnimator.areAnimatorsEnabled()) {
             moved()
+            shaderTracks?.let {
+                it.step(now, screen.back)
+                invalidate()
+            }
             return false
         }
         var goesOn = false
@@ -342,27 +437,46 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             if (now - began[i] < follows[i].end) goesOn = true
             followedTo[follows[i].what] = follows[i].at((now - began[i]).toFloat())
         }
-        arrange()
+        if (follows.isNotEmpty()) arrange()
+        val st = shaderTracks
+        if (st != null && st.hasTime) {
+            val visible = onScreen()
+            val shaderOn = st.step(now, screen.back)
+            if (visible || !shaderOn) invalidate()
+            if (shaderOn && visible) goesOn = true
+        }
         return goesOn
     }
 
     /** Something that it follows is in another place now. */
-    fun moved() {
-        for (i in follows.indices) {
-            val it = follows[i]
-            followedTo[it.what] = when {
-                // Whatever is gone can't be followed, and the engine says so in the same block.
-                it.along != Follow.TIME -> it.at(source(it)?.way(it.along) ?: continue)
-                !ValueAnimator.areAnimatorsEnabled() -> it.still
-                began[i] == NOT_YET -> it.at(0f)
-                else -> continue
+    override fun moved() {
+        if (follows.isNotEmpty()) {
+            for (i in follows.indices) {
+                val it = follows[i]
+                followedTo[it.what] = when {
+                    // Whatever is gone can't be followed, and the engine says so in the same block.
+                    it.along != Follow.TIME -> it.at(source(it)?.way(it.along) ?: continue)
+                    !ValueAnimator.areAnimatorsEnabled() -> it.still
+                    began[i] == NOT_YET -> it.at(0f)
+                    else -> continue
+                }
             }
+            arrange()
         }
-        arrange()
+        val st = shaderTracks
+        if (st != null && st.hasSource) {
+            st.moved(screen.back)
+            invalidate()
+        }
     }
 
     private fun colour(which: Int): Int {
-        val goal = screen.colours.of(toColours[which])
+        val raw = toColours[which]
+        val goal = if (Colours.isShader(raw)) {
+            screen.shaders?.fallback(raw, screen.colours) ?: 0
+        } else {
+            screen.colours.of(raw)
+        }
         return if (animDone) goal else mix(fromColours[which], goal, colourPart.coerceIn(0f, 1f))
     }
 
@@ -371,7 +485,10 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     }
 
     override fun recolour() {
-        if (toColours.any(Colours::inTable)) invalidate()
+        val fillRaw = toColours[Look.FILL]
+        val shaderUsesTable = Colours.isShader(fillRaw) &&
+            screen.shaders?.usesTableColor(Colours.index(fillRaw)) == true
+        if (toColours.any(Colours::inTable) || shaderUsesTable) invalidate()
     }
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
@@ -435,18 +552,48 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             trace(glass.shape, 0f)
             glass.draw(canvas)
         }
-        val fill = colour(Look.FILL)
+        val fillRaw = toColours[Look.FILL]
         val second = toColours[Look.SECOND] != 0L
-        if (fill ushr 24 != 0 || second) {
+        if (Colours.isShader(fillRaw)) {
             val paint = screen.fill
-            paint.color = fill
-            if (second) {
-                if (gradient == null || gradientColours != screen.colours.version) gradient = gradient(fill)
-                paint.alpha = 255
-                paint.shader = gradient
+            val bound = screen.shaders?.bind(
+                fillRaw,
+                0f,
+                0f,
+                width.toFloat(),
+                height.toFloat(),
+                screen.unit,
+                layoutDirection == LAYOUT_DIRECTION_RTL,
+                screen.colours,
+                shaderTracks,
+                screen.back,
+                canvas.isHardwareAccelerated,
+            )
+            if (bound != null) {
+                paint.color = 0xFF000000.toInt()
+                paint.shader = bound
+                shape(canvas, outline, 0f, paint)
+                paint.shader = null
+            } else {
+                val fb = screen.shaders?.fallback(fillRaw, screen.colours) ?: 0
+                if (fb ushr 24 != 0) {
+                    paint.color = fb
+                    shape(canvas, outline, 0f, paint)
+                }
             }
-            shape(canvas, outline, 0f, paint)
-            paint.shader = null
+        } else {
+            val fill = colour(Look.FILL)
+            if (fill ushr 24 != 0 || second) {
+                val paint = screen.fill
+                paint.color = fill
+                if (second) {
+                    if (gradient == null || gradientColours != screen.colours.version) gradient = gradient(fill)
+                    paint.alpha = 255
+                    paint.shader = gradient
+                }
+                shape(canvas, outline, 0f, paint)
+                paint.shader = null
+            }
         }
         val border = now[Look.BORDER]
         val line = colour(Look.EDGE)
@@ -691,6 +838,9 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     override fun reset() {
         flight?.cancel()
         flight = null
+        shaderTracks?.clear(this)
+        shaderTracks = null
+        screen.unregisterShaderView(this)
         super.reset()
         follow(emptyList())
         handed = 0

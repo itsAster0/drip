@@ -1,7 +1,8 @@
 //! From parts to nodes: what each one looks like, and where it goes in the tree.
 
 use super::super::looks::{
-    DARK, DISABLED, FOCUSED, Got, LESS_MOTION, PRESSED, SELECTED, Set, WIDE,
+    DARK, DISABLED, FOCUSED, Got, LESS_MOTION, PRESSED, SELECTED, Set, ShaderSpec, SpecUniform,
+    WIDE,
 };
 use super::super::{Live, Outside};
 use super::draw::Hands;
@@ -9,7 +10,8 @@ use super::*;
 use crate::layout::{
     Align, Along, Changes, Color, Columns, Content, Enter, Fit, Input, InputKind, Justify, Kind,
     Look, Measure, Mistake, Motion, Paragraph, Piece, Places, Plain, Pressed, Purpose, Rest, Role,
-    Saying, Size, Style, TextAlign, Values, Way, Ways, hears,
+    Saying, ShaderFill, ShaderTrack, ShaderUniform, Size, Style, TextAlign, Values, Way, Ways,
+    hears,
 };
 use drip_code::views::{Draws, Told, named, number_of};
 use std::cell::RefCell;
@@ -843,6 +845,30 @@ impl Views {
                     follows,
                 }),
             }
+            let fill_spec = match set.got("fill") {
+                Some(Got::Shader(at)) => Some(looks.spec(at).clone()),
+                _ => None,
+            };
+            let pressed_spec = match pressed.got("fill") {
+                Some(Got::Shader(at)) => Some(looks.spec(at).clone()),
+                _ => None,
+            };
+            let zoom_most = if part.means == Means::Zoom {
+                match tale.input(line, 2) {
+                    Told::Num(most) => Some(most as f32),
+                    _ => Some(1.0),
+                }
+            } else {
+                None
+            };
+            let above_shade = if part.means == Means::Above && !tale.is_true(line, BESIDE) {
+                Some(match tale.input(line, SHADE_ALPHA) {
+                    Told::Num(n) if n.is_finite() => n.clamp(0.0, 1.0),
+                    _ => 0.4,
+                })
+            } else {
+                None
+            };
             let mut look = look(
                 looks,
                 tree.unit(),
@@ -851,30 +877,72 @@ impl Views {
                 &set,
                 &pressed,
             );
+            self.release_paints(part.node);
+            if let Some(spec) = fill_spec {
+                let same_as_pressed = pressed_spec.as_ref() == Some(&spec);
+                let fill_color = self.alloc_paint(part.node, v, worn.theme, spec);
+                look.fill = fill_color;
+                if same_as_pressed {
+                    if let Some(p) = &mut look.pressed {
+                        p.fill = fill_color;
+                    }
+                } else if let Some(pspec) = pressed_spec {
+                    let pfill = self.alloc_paint(part.node, v, worn.theme, pspec);
+                    let press = look.pressed.get_or_insert(Pressed {
+                        opacity: look.opacity,
+                        scale: look.scale,
+                        fill: pfill,
+                    });
+                    press.fill = pfill;
+                } else if set.got("fill") != pressed.got("fill") {
+                    let pfill = self.looks.color(worn.theme, &pressed, "fill");
+                    let press = look.pressed.get_or_insert(Pressed {
+                        opacity: look.opacity,
+                        scale: look.scale,
+                        fill: pfill,
+                    });
+                    press.fill = pfill;
+                }
+            } else if let Some(pspec) = pressed_spec {
+                let pfill = self.alloc_paint(part.node, v, worn.theme, pspec);
+                let press = look.pressed.get_or_insert(Pressed {
+                    opacity: look.opacity,
+                    scale: look.scale,
+                    fill: pfill,
+                });
+                press.fill = pfill;
+            }
+            if let Some(ref press) = look.pressed
+                && (press.opacity, press.scale, press.fill) == (look.opacity, look.scale, look.fill)
+            {
+                look.pressed = None;
+            }
             look.shift[0] *= mirror;
-            if part.means == Means::Zoom {
+            if let Some(most) = zoom_most {
                 look.cut_off = true;
-                let most = match tale.input(line, 2) {
-                    Told::Num(most) => most as f32,
-                    _ => 1.0,
-                };
                 tree.set_zoom(part.node, most).expect("it's a box");
             }
             // The page stays bright below what belongs to one part of it.
-            if part.means == Means::Above && !tale.is_true(line, BESIDE) {
-                let shade = match tale.input(line, SHADE_ALPHA) {
-                    Told::Num(n) if n.is_finite() => n.clamp(0.0, 1.0),
-                    _ => 0.4,
-                };
+            if let Some(shade) = above_shade {
                 if shade > 0.0 {
-                    let alpha = (shade * 255.0).round() as u32;
-                    look.fill = match look.fill {
-                        Color::None => Color::Is(alpha << 24),
-                        Color::Is(rgb) => Color::Is((alpha << 24) | (rgb & 0x00ff_ffff)),
+                    let base_fill = match look.fill {
+                        Color::Shader(_) => self.looks.color(worn.theme, &set, "fill"),
+                        other => other,
+                    };
+                    let scaled = |argb: u32| {
+                        let base_a = (argb >> 24) & 0xff;
+                        let alpha = ((shade * f64::from(base_a)).round() as u32).min(255);
+                        Color::Is((alpha << 24) | (argb & 0x00ff_ffff))
+                    };
+                    let plain_alpha = ((shade * 255.0).round() as u32).min(255);
+                    look.fill = match base_fill {
+                        Color::None => Color::Is(plain_alpha << 24),
+                        Color::Is(argb) => scaled(argb),
                         Color::Named(at) => {
-                            let rgb = looks.colors().nth(at as usize).unwrap_or(0);
-                            Color::Is((alpha << 24) | (rgb & 0x00ff_ffff))
+                            let argb = self.looks.colors().nth(at as usize).unwrap_or(0xff00_0000);
+                            scaled(argb)
                         }
+                        Color::Shader(_) => Color::Is(plain_alpha << 24),
                     };
                 } else {
                     look.fill = Color::None;
@@ -1371,6 +1439,161 @@ impl Views {
         self.trails = trails;
         self.paged.retain(|it| tree.parent(it.0).is_some());
         self.looks.forget_tracks();
+    }
+
+    /// Releases all shader paint slots currently owned by `node`.
+    /// Pushes in reverse order so the immediate LIFO `alloc_paint` calls get the exact same slots in the same order.
+    pub(super) fn release_paints(&mut self, node: Id) {
+        for at in (0..self.live_paints.len()).rev() {
+            if self.live_paints[at]
+                .as_ref()
+                .is_some_and(|it| it.node == node)
+            {
+                self.live_paints[at] = None;
+                self.free_paints.push(at as u32);
+            }
+        }
+    }
+
+    /// Allocates (or reuses) a shader paint slot for `node` and returns `Color::Shader(slot)`.
+    pub(super) fn alloc_paint(
+        &mut self,
+        node: Id,
+        view: u32,
+        theme: i64,
+        spec: ShaderSpec,
+    ) -> Color {
+        if let Some(at) = self.live_paints.iter().position(|it| {
+            it.as_ref()
+                .is_some_and(|p| p.node == node && p.theme == theme && p.spec == spec)
+        }) {
+            return Color::Shader(at as u32);
+        }
+        let paint = LivePaint {
+            node,
+            view,
+            theme,
+            spec,
+        };
+        let at = if let Some(free) = self.free_paints.pop() {
+            self.live_paints[free as usize] = Some(paint);
+            free
+        } else {
+            let at = self.live_paints.len() as u32;
+            self.live_paints.push(Some(paint));
+            at
+        };
+        Color::Shader(at)
+    }
+
+    /// Resolves all live shader paints (colors and scroll/drag tracks) and updates `Tree::paints`.
+    pub(super) fn sync_paints(&mut self, tree: &mut Tree) {
+        if self.looks.shaders.is_empty() {
+            self.live_paints.clear();
+            self.free_paints.clear();
+            tree.set_paints(Vec::new());
+            return;
+        }
+        let mut last = None;
+        for at in 0..self.live_paints.len() {
+            let dead = self.live_paints[at]
+                .as_ref()
+                .is_some_and(|it| tree.parent(it.node).is_none());
+            if dead {
+                self.live_paints[at] = None;
+                self.free_paints.push(at as u32);
+            } else if self.live_paints[at].is_some() {
+                last = Some(at);
+            }
+        }
+        let Some(last) = last else {
+            self.live_paints.clear();
+            self.free_paints.clear();
+            tree.set_paints(Vec::new());
+            return;
+        };
+        self.live_paints.truncate(last + 1);
+        self.free_paints.retain(|&idx| (idx as usize) <= last);
+        let shader_count = self.looks.shaders.len();
+        let unit = tree.unit();
+        let rtl = tree.right_to_left();
+        let mut out = Vec::with_capacity(last + 1);
+        for at in 0..=last {
+            let Some(paint) = self.live_paints[at].as_ref() else {
+                out.push(ShaderFill {
+                    program: 0,
+                    fallback: Color::None,
+                    uniforms: Vec::new(),
+                });
+                continue;
+            };
+            let (node, view, theme) = (paint.node, paint.view, paint.theme);
+            let program = (paint.spec.program as usize).min(shader_count - 1) as u16;
+            let fallback_raw = paint.spec.fallback;
+            let uniforms_spec = paint.spec.uniforms.clone();
+            let fallback = self.looks.color_of(theme, fallback_raw);
+            let mut uniforms = Vec::with_capacity(uniforms_spec.len());
+            for u in uniforms_spec {
+                let resolved = match u {
+                    SpecUniform::Float(v) => {
+                        let f = v as f32;
+                        ShaderUniform::Float(if f.is_finite() { f } else { 0.0 })
+                    }
+                    SpecUniform::Int(v) => {
+                        ShaderUniform::Int(v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+                    }
+                    SpecUniform::Color(c) => ShaderUniform::Color(self.looks.color_of(theme, c)),
+                    SpecUniform::Track(track) => {
+                        let resolved_along = match track.along {
+                            Trail::Time => Some((Along::Time(track.run), 1.0f32)),
+                            Trail::List(number) => self
+                                .scroll(view, number)
+                                .map(|id| (Along::Scroll(id), unit)),
+                            Trail::Finger(number, axis) => {
+                                self.finger(tree, node, number).map(|(of, upright)| {
+                                    if axis == 2 || axis == 0 && upright {
+                                        (Along::FingerDown(of), unit)
+                                    } else {
+                                        (
+                                            Along::FingerAcross(of),
+                                            unit * if rtl { -1.0 } else { 1.0 },
+                                        )
+                                    }
+                                })
+                            }
+                        };
+                        match resolved_along {
+                            Some((along, way)) => {
+                                let mut points: Vec<[f32; 2]> =
+                                    track.points.iter().map(|&[x, y]| [x * way, y]).collect();
+                                layout::normalize_points(&mut points);
+                                if matches!(along, Along::Time(_)) && points.is_empty() {
+                                    ShaderUniform::Float(0.0)
+                                } else {
+                                    ShaderUniform::Track(ShaderTrack {
+                                        along,
+                                        again: track.again,
+                                        points,
+                                    })
+                                }
+                            }
+                            None => {
+                                let mut points = track.points.clone();
+                                layout::normalize_points(&mut points);
+                                ShaderUniform::Float(points.first().map_or(0.0, |p| p[1]))
+                            }
+                        }
+                    }
+                };
+                uniforms.push(resolved);
+            }
+            out.push(ShaderFill {
+                program,
+                fallback,
+                uniforms,
+            });
+        }
+        tree.set_paints(out);
     }
 
     /// The closest list with this number: in this view, or else in one around it and what that holds.

@@ -3840,3 +3840,112 @@ fn canvas_gradients_dashes_and_border_dash_round_trip_and_validate() {
     [4.0f32, 2.0, 4.0].put(&mut bad_dash);
     assert!(screen.apply(&bad_dash).is_err());
 }
+
+#[test]
+fn shaders_and_paints_wire_roundtrip_and_validation() {
+    use super::wire::{ShaderFill, ShaderTrack, ShaderUniform};
+
+    let mut tree = window(300, 400);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+
+    // Without shaders, neither SHADERS nor PAINTS is emitted.
+    let initial = tree.present(ruler).unwrap();
+    screen.apply(&initial).unwrap();
+    assert!(screen.shaders.is_empty());
+    assert!(screen.paints.is_empty());
+
+    let scroll = tree.add(Kind::Scroll { across: false });
+    tree.set_values(scroll, sized(FILL, Size::Fixed(200.0)))
+        .unwrap();
+    tree.insert(WINDOW, 0, scroll).unwrap();
+    let card = tree.add(Kind::Box);
+    tree.set_values(card, sized(FILL, Size::Fixed(100.0)))
+        .unwrap();
+    tree.insert(scroll, 0, card).unwrap();
+
+    tree.set_colors(vec![0xff11_2233, 0xff44_5566]);
+    tree.set_shaders(vec!["half4 main(float2 p){return half4(1);}".into()], true);
+    tree.set_paints(vec![ShaderFill {
+        program: 0,
+        fallback: Color::Named(0),
+        uniforms: vec![
+            ShaderUniform::Float(0.5),
+            ShaderUniform::Color(Color::Named(1)),
+            ShaderUniform::Track(ShaderTrack {
+                along: Along::Scroll(scroll),
+                again: false,
+                points: vec![[0.0, 0.0], [100.0, 1.0]],
+            }),
+            ShaderUniform::Int(7),
+        ],
+    }]);
+    tree.set_look(
+        card,
+        Some(Look {
+            fill: Color::Shader(0),
+            ..Look::default()
+        }),
+    )
+    .unwrap();
+
+    let block = tree.present(ruler).unwrap();
+    screen.apply(&block).unwrap();
+    assert_eq!(screen.shaders.len(), 1);
+    assert!(screen.shaders_dev);
+    assert_eq!(screen.paints.len(), 1);
+    assert_eq!(screen.nodes[&card].look.fill, Color::Shader(0));
+
+    // Replays cleanly after begin_again().
+    tree.begin_again();
+    let mut fresh = Screen::new();
+    fresh.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(fresh.shaders.len(), 1);
+    assert_eq!(fresh.paints.len(), 1);
+
+    // Out-of-range program index is refused.
+    let mut bad_prog = vec![1, change::PAINTS];
+    1u16.put(&mut bad_prog);
+    ShaderFill {
+        program: 5,
+        fallback: Color::Is(0xff00_0000),
+        uniforms: vec![],
+    }
+    .put(&mut bad_prog);
+    assert!(screen.apply(&bad_prog).is_err());
+
+    // Shader track referencing a non-scroll node with Along::Scroll is refused.
+    let mut bad_track = vec![1, change::PAINTS];
+    1u16.put(&mut bad_track);
+    ShaderFill {
+        program: 0,
+        fallback: Color::Is(0xff00_0000),
+        uniforms: vec![ShaderUniform::Track(ShaderTrack {
+            along: Along::Scroll(card),
+            again: false,
+            points: vec![[0.0, 0.0], [10.0, 1.0]],
+        })],
+    }
+    .put(&mut bad_track);
+    assert!(screen.apply(&bad_track).is_err());
+
+    // Color::Shader(99) out of paints bounds is refused.
+    let mut bad_paint_ref = vec![1, change::LOOK];
+    card.put(&mut bad_paint_ref);
+    Look {
+        fill: Color::Shader(99),
+        ..Look::default()
+    }
+    .put(&mut bad_paint_ref);
+    0u16.put(&mut bad_paint_ref);
+    assert!(screen.apply(&bad_paint_ref).is_err());
+
+    // Nested Color::Shader inside ShaderFill fallback is refused.
+    let mut bad_nested = vec![1, change::PAINTS];
+    1u16.put(&mut bad_nested);
+    0u16.put(&mut bad_nested); // program 0
+    3u8.put(&mut bad_nested); // Color kind 3 (Shader) in fallback!
+    0u32.put(&mut bad_nested);
+    0u8.put(&mut bad_nested); // 0 uniforms
+    assert!(screen.apply(&bad_nested).is_err());
+}

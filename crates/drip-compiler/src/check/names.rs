@@ -781,6 +781,7 @@ impl<'a> Checker<'a> {
             screen: id("Screen"),
             color: id("Color"),
             brush: id("Brush"),
+            moving: id("Moving"),
             space: id("Space"),
             corner: id("Corner"),
             font: id("Font"),

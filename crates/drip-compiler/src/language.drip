@@ -385,6 +385,78 @@ pub fn cos(x: num) -> num {
   return trig(x, 1)
 }
 
+/// Square root of `x`. Returns `NaN` for negative numbers. Pure and identical on every phone.
+pub fn sqrt(x: num) -> num {
+  if x - x != 0 || x < 0 { return 0.0 / 0 }
+  if x == 0 { return x }
+  var v = x
+  var scale = 1.0
+  while v >= 18446744073709551616.0 { v *= 0.00000000000000000005421010862427522  scale *= 4294967296.0 }
+  while v >= 65536.0 { v *= 0.0000152587890625  scale *= 256.0 }
+  while v >= 4.0 { v *= 0.25  scale *= 2.0 }
+  while v < 0.00000000000000000005421010862427522 { v *= 18446744073709551616.0  scale *= 0.00000000023283064365386963 }
+  while v < 0.0000152587890625 { v *= 65536.0  scale *= 0.00390625 }
+  while v < 0.25 { v *= 4.0  scale *= 0.5 }
+  var g = 0.5 * (v + 1.0)
+  for _ in 0..8 { g = 0.5 * (g + v / g) }
+  return g * scale
+}
+
+/// Keeps `x` between `low` and `high`.
+pub fn clamp(x: num, low: num, high: num) -> num {
+  let a = min(low, high)
+  let b = max(low, high)
+  if x != x { return a }
+  if x < a { return a }
+  if x > b { return b }
+  return x
+}
+
+/// Mixes between `a` and `b` by `by` (0 gives `a`, 1 gives `b`).
+pub fn mix(a: num, b: num, by: num) -> num { a + (b - a) * by }
+
+/// Smooth Hermite transition from 0 at `from` to 1 at `to`.
+pub fn smoothstep(from: num, to: num, x: num) -> num {
+  if from == to { return if x < from { 0.0 } else { 1.0 } }
+  let t = clamp((x - from) / (to - from), 0.0, 1.0)
+  return t * t * (3.0 - 2.0 * t)
+}
+
+/// Fractional part `x - floor(x)`, always in `[0, 1)`.
+pub fn fract(x: num) -> num {
+  if x - x != 0 { return 0.0 / 0 }
+  return x - floor(x)
+}
+
+fn atan_unit(z: num) -> num {
+  let s = z * z
+  let p = 0.9999993329 + s * (
+    -0.3332985605 + s * (
+      0.1994653599 + s * (
+        -0.1390853351 + s * (
+          0.0964200441 + s * (
+            -0.0559098861 + s * (0.0218612288 - s * 0.0040540580)
+          )
+        )
+      )
+    )
+  )
+  return z * p
+}
+
+/// Angle in radians of `(x, y)` in `[-pi, pi]`. Returns `0` for `(0, 0)`.
+pub fn atan2(y: num, x: num) -> num {
+  if x - x != 0 || y - y != 0 { return 0.0 / 0 }
+  if x == 0 && y == 0 { return 0.0 }
+  let pi = 3.141592653589793
+  let half = 1.5707963267948966
+  let ax = abs(x)
+  let ay = abs(y)
+  let base = if ax >= ay { atan_unit(ay / ax) } else { half - atan_unit(ax / ay) }
+  let out = if x < 0 { pi - base } else { base }
+  return if y < 0 { -out } else { out }
+}
+
 fn range(from: int, to: int) -> [int] {
   var all: [int] = []
   for i in from..to { all.push(i) }
@@ -1547,6 +1619,55 @@ pub fn older<T: Save>(name: text, value: T) { touched += 1 }
 // Looks and themes.
 
 pub type Color = new int
+
+fn color_byte(x: num) -> int {
+  if x != x || x <= 0 { return 0 }
+  if x >= 1 { return 255 }
+  return round(x * 255)
+}
+
+/// A colour from red, green, blue and opacity in `0..1`.
+pub fn rgba(r: num, g: num, b: num, a: num = 1) -> Color {
+  let rb = color_byte(r)
+  let gb = color_byte(g)
+  let bb = color_byte(b)
+  let ab = color_byte(a)
+  return Color((255 - ab) * 16777216 + rb * 65536 + gb * 256 + bb)
+}
+
+/// An opaque colour from red, green and blue in `0..1`.
+pub fn rgb(r: num, g: num, b: num) -> Color { rgba(r, g, b, 1) }
+
+/// Red channel of a colour, in `0..1`.
+pub fn red(color: Color) -> num { (div(color.raw, 65536) % 256) / 255.0 }
+
+/// Green channel of a colour, in `0..1`.
+pub fn green(color: Color) -> num { (div(color.raw, 256) % 256) / 255.0 }
+
+/// Blue channel of a colour, in `0..1`.
+pub fn blue(color: Color) -> num { (color.raw % 256) / 255.0 }
+
+/// Opacity of a colour, in `0..1`.
+pub fn alpha(color: Color) -> num { (255 - (div(color.raw, 16777216) % 256)) / 255.0 }
+
+/// The same colour with opacity `a` in `0..1`.
+pub fn with_alpha(color: Color, a: num) -> Color {
+  let ab = color_byte(a)
+  let rgb_part = color.raw % 16777216
+  return Color((255 - ab) * 16777216 + rgb_part)
+}
+
+/// Mixes two colours by `by` in `0..1`.
+pub fn blend(a: Color, b: Color, by: num) -> Color {
+  let t = clamp(by, 0.0, 1.0)
+  return rgba(
+    mix(red(a), red(b), t),
+    mix(green(a), green(b), t),
+    mix(blue(a), blue(b), t),
+    mix(alpha(a), alpha(b), t),
+  )
+}
+
 pub type Space = new num
 pub type Corner = new num
 pub type Font { family: text, size: num, bold: bool = false }
@@ -1579,8 +1700,9 @@ fn track(along: int, again: int, repeat: bool, points: [int: num], unit: num) ->
 pub fn steps(time: duration, points: [int: num], repeat: bool = false, again: int = 0) -> Moving {
   track(0, again, repeat, points, time / 1ms / 100)
 }
+fn same_num(t: num) -> num { t }
 /// Changes by a function, which gets a number from 0 to 1. It is worked out at 64 places before it moves.
-pub fn over(time: duration, of: (num) -> num, repeat: bool = false, again: int = 0) -> Moving {
+pub fn over(time: duration, of: (num) -> num = same_num, repeat: bool = false, again: int = 0) -> Moving {
   var points: [int: num] = [:]
   for at in 0..65 { points[at] = of(at / 64) }
   return track(0, again, repeat, points, time / 1ms / 64)
@@ -1599,7 +1721,7 @@ type Look {
   height: Size
   align: Align
   justify: Justify
-  fill: Color
+  fill: Brush
   gradient: Color
   gradient_angle: num
   opacity: Moving
@@ -1797,13 +1919,14 @@ enum FigureForm {
   Arc(x: num, y: num, radius: num, from: num, by: num)
   Path(steps: [PathStep]?)
 }
-/// A colour or a gradient for a `canvas` figure's `fill` or `line`.
+/// A colour, gradient or shader for a box `fill` or a `canvas` figure's `fill` or `line`.
 /// A plain `Color` (including theme colours such as `.accent`) fits wherever a `Brush` is wanted.
 pub enum Brush {
   Solid(color: Color)
   Linear(x1: num, y1: num, x2: num, y2: num, colors: [Color]?, stops: [num]?)
   Radial(x: num, y: num, radius: num, colors: [Color]?, stops: [num]?)
   Sweep(x: num, y: num, from: num, by: num, colors: [Color]?, stops: [num]?)
+  Shader(spec: text)
 }
 /// A gradient from `(x1, y1)` to `(x2, y2)` on a `canvas`. `stops` are positions from 0 to 1 (empty or `nil` spaces `colors` evenly).
 pub fn gradient(x1: num, y1: num, x2: num, y2: num, colors: [Color], stops: [num]? = nil) -> Brush {

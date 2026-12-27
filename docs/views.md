@@ -808,7 +808,87 @@ pub behavior Sheet(closed: () -> nil) {
 - **A part with `rest` begins at the first place in the list, and a list in it goes first**, as in a `sheet`. A drag without `rest` goes back to 0 and takes
   the finger at once, as a slider has to. Drawn again, it stays where the finger brought it.
 
-Shaders come [later](later.md#motion).
+### Shaders
+
+An ordinary pure function that returns a `Color` can paint a box or a `canvas` figure on the graphics chip. The compiler translates it
+from its typed tree to AGSL on the developer's computer, so no compiler ships on the phone and no source text of the app ever enters a
+shader.
+
+```
+fn shimmer(u: num, v: num, t: num, base: Color, glow: Color) -> Color {
+  let wave = smoothstep(0.0, 0.25, 0.25 - abs(u - (t * 1.6 - 0.3)))
+  return blend(base, glow, wave * 0.65)
+}
+
+look card.loading {
+  fill: shader(shimmer, t: over(1200ms, repeat: true), base: .card, glow: .line, else: .card)
+}
+
+view Ring() {
+  card(.loading) {
+    canvas("Loading ring", width: 96, height: 96) { w, h =>
+      [arc(w / 2, h / 2, min(w, h) / 2 - 6, from: -90, by: 270,
+           line: shader(shimmer, t: over(1400ms, repeat: true), base: .accent, glow: .on_accent, else: .accent),
+           stroke: 8, round: true)]
+    }
+  }
+}
+```
+
+- **Where it may stand:** `fill` of a box (in a view, a `look`, or a `theme`'s `look`) and `fill` or `line` (and `line`'s `color`) of a
+  `canvas` figure. All of these share the single `Brush` type, and any `Color` or theme colour (`.card`, `.accent`) fits as a `Brush`
+  automatically. `fill` of a look takes a colour or a shader (box gradients keep using `gradient:` and `gradient_angle:`); `canvas`
+  figures accept colours, gradients, or shaders. `ink`, `gradient`, `theme { colors }`, and `Theme.with` stay plain `Color`, so a
+  user-made theme can never bring code.
+- **Inputs:** coordinate and size parameters are filled in per pixel by the renderer and are not passed to `shader(...)`:
+  `x`, `y` (place in units from top-start), `u`, `v` (place as parts of the size, `0..1`), and `width`, `height` (size in units of the
+  box or the canvas figure's bounds). All mirror horizontally in right-to-left layouts. Any other parameter is passed by name at
+  `shader(...)` (or uses its default): `num` (accepting a number or any [track](#tracks) from `over`, `steps`, `scroll.follow` or
+  `drag`), `int`, `bool`, or `Color` (including symbolic theme colours like `.card` and `.accent` that stay in the colour table and
+  update with dark mode or a new palette without running any script). `else: Color` is always required.
+- **What the function may use:** `num`, `int`, `bool`, `Color`, `let`, `var`, arithmetic and comparisons, `if`/`else`, `return`,
+  calls to other pure functions (no recursion), fixed-count loops (`for i in a..b` where `a` and `b` are constant integers with
+  `0 <= b - a <= 64`), and pure math and colour helpers (`min`, `max`, `abs`, `floor`, `ceil`, `round`, `sqrt`, `clamp`, `mix`,
+  `smoothstep`, `fract`, `sin`, `cos`, `atan2`, `rgba`, `rgb`, `blend`, `with_alpha`, `red`, `green`, `blue`, `alpha`). The build
+  refuses anything else with a direct message: lists, maps, texts, records, enums, optionals, functions-as-values, `while` or
+  non-constant loops, recursion, `state`/`saved`/`source`, effects, `private` values (both inside the function and passed to
+  `shader(...)`), a missing `else:`, or going over the step limit.
+- **Step counting:** at build time the compiler sums worst-case per-pixel work: `1` for each operator, binding, assignment, branch
+  check, `return`, or simple helper (`min`, `max`, `abs`, `floor`, `ceil`, `round`, `clamp`, `fract`, `mix`, `rgba`, `rgb`,
+  `with_alpha`, `red`, `green`, `blue`, `alpha`); `2` for `smoothstep` and `blend`; `4` for `sqrt`, `sin`, `cos` and `atan2`;
+  `max(then, else)` for `if`; `(b - a) * (1 + body)` for `for i in a..b`; and `1 + callee` for each helper call. The limit is
+  **512 steps per pixel**, max helper depth 8, and max 16 KB of generated AGSL per shader.
+- **Odd numbers and accuracy:** integer division and modulo guard against `0` and overflow; `clamp`, `smoothstep`, `sqrt` and `atan2`
+  guard out-of-domain inputs; and the final RGBA channels turn `NaN` to `0`, clamp to `[0, 1]`, and premultiply alpha for AGSL.
+  Because graphics chips use 32-bit or 16-bit floats, rendered pixels may differ slightly from the interpreter (up to 2/255 per channel).
+- **"Remove animations" and visibility:** with "Remove animations" on, a repeating time track holds at its first point, a one-shot
+  track jumps to its last point, and no frames tick; finger and scroll tracks keep following. When a view is off screen, detached, or
+  the app is in the background, animated shaders stop ticking.
+- **Fallback and refusal:** on Android 8–12 (below API 33), on a software `Canvas`, or if Android refuses a shader at runtime, the
+  renderer draws the `else:` colour. A refused shader logs one warning line while developing and stays silent in a release.
+- **Isolation:** a shader has no access to `state`, `saved`, `private` values, effects, other apps, or screen pixels (no `uniform shader`
+  inputs are ever emitted). Generated AGSL uses only synthetic names (`_f0`, `_v0`, `_u0`) and travels inside the signed module.
+- **Measured first** on an Android 14 emulator (API 34, 1080×2201, SwiftShader software GPU): `RuntimeShader(src)` takes **4.35 ms**
+  cold (first shader in the process), **0.11 ms** warm for a tiny shader, **0.30 ms** for a 16-iteration loop (~350 steps), and
+  **0.23 ms** on a background thread. The first draw pays **10.9–21.4 ms** in `RenderThread` command issue (pipeline compilation), then
+  drops to **0.6–1.0 ms** on every steady-state frame; `onDraw` on the UI thread stays **0.02–0.09 ms**. Full-page steady-state swap
+  time scales linearly with work on SwiftShader (**14.8 ms** solid, **18.7 ms** tiny, **62.0 ms** 16-iter, **114.5 ms** 32-iter),
+  and software `Bitmap` `Canvas` throws `IllegalArgumentException`. An offscreen `HardwareRenderer` 1×1 warm-up took **83.5 ms** and
+  did not warm the window's pipeline (still **10.2 ms** `cmd` on screen). **What this tells and can't tell:** it proves SkSL parsing
+  is cheap and thread-safe off the main thread, pipeline compilation happens once in `RenderThread` on first window draw (blocking only
+  that first draw's render submission, never the UI thread or screens without shaders), and offscreen `HardwareRenderer` pre-warming
+  wastes time without warming the window. Because SwiftShader compiles to CPU and shades 2.38M pixels on the processor, these swap
+  times do not reflect real phone GPU frame times, driver compile times, or battery use.
+
+| Decision | Reason |
+|---|---|
+| `Brush` with `Color` coercion on `Look.fill` and `canvas` figures | Matches `Moving`, `Transition` and `canvas` gradients; enforces at compile time that shaders only appear in fills/lines and never in `ink`, `gradient` or `Theme.with` |
+| Automatic coordinate params by name (`x`, `y`, `u`, `v`, `width`, `height`) | Lets authors pick units or `0..1` fractions (or both) while keeping the function directly callable in Drip tests with plain numbers |
+| AGSL emitted strictly from typed AST with synthetic identifiers | Zero app text can ever enter AGSL; one compiler pass produces deterministic, signed code with no compiler on the phone |
+| Parse `RuntimeShader` once on the engine thread (`Tree.read`), compile pipeline on first draw | Keeps cold 4.35 ms SkSL parse off the main thread, caches one `RuntimeShader` per program (uniforms snapshot per draw), and avoids delaying first paint for unused shaders or wasted offscreen contexts |
+| Wire `Color` kind 3 indexing shader fills + `shaders` program table | Keeps wire `Color` at 5 bytes, leaves kinds 4+ free, keeps theme colours symbolic, and emits 0 bytes and loads 0 shader classes when an app uses no shader |
+| 512-step static limit with fixed-bound `0..N` loops (`N <= 64`) | Matches SkSL loop rules, prevents runaway per-pixel loops at build time, and still fits multi-layer backgrounds, shimmers and glows |
+| Translucent `Color` values kept in theme colour tables (`colors`, `dark`, `Theme.with`) | `rgba`/`with_alpha` colours belong in themes for tints, scrims and shader highlights; status-bar lightness blends translucent fills over the page, `above` scales alpha by shade, and contrast checks already composite alpha |
 
 ### Crossing a scroll mark
 

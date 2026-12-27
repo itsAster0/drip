@@ -324,6 +324,7 @@ impl App {
         {
             live.views.warn_shared = true;
             live.views.warn_scroll = true;
+            live.views.warn_shaders = true;
         }
         live.tick(&mut said, now.clock);
         let hears = hears.numbers(&mut live.vm);

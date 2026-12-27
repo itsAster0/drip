@@ -2,7 +2,8 @@
 
 use super::moves::{Along, Follow};
 use super::wire::{
-    Input, Limited, Look, Mistake, Motion, Paragraph, Reader, Says, Wire, get_short,
+    Input, Limited, Look, Mistake, Motion, Paragraph, Reader, Says, ShaderFill, ShaderUniform,
+    Wire, get_short,
 };
 use super::write::{VERSION, change};
 use super::{Content, FAR, Id, MAX_DEPTH, WINDOW, hears};
@@ -44,6 +45,9 @@ pub struct Screen {
     pub nodes: BTreeMap<Id, Shown>,
     pub colors: Vec<u32>,
     pub motions: Vec<Motion>,
+    pub shaders: Vec<String>,
+    pub shaders_dev: bool,
+    pub paints: Vec<ShaderFill>,
     pub focus: Id,
     /// Whether the page is light.
     pub light: Option<bool>,
@@ -73,6 +77,9 @@ impl Screen {
             nodes,
             colors: Vec::new(),
             motions: Vec::new(),
+            shaders: Vec::new(),
+            shaders_dev: false,
+            paints: Vec::new(),
             focus: WINDOW,
             light: None,
             scale: None,
@@ -122,6 +129,11 @@ impl Screen {
             && place as usize >= self.colors.len()
         {
             return r.wrong(at, "a place that isn't in the table of colours");
+        }
+        if let Some((place, at)) = r.highest_paint
+            && place as usize >= self.paints.len()
+        {
+            return r.wrong(at, "a place that isn't in the table of shaders");
         }
         // Only now, because a scroll can move before or after what is inside changes its size.
         for node in self.nodes.values_mut() {
@@ -420,6 +432,36 @@ impl Screen {
                 self.scale = Some([unit, font_scale]);
             }
             change::MOTIONS => self.motions = get_short(r)?,
+            change::SHADERS => {
+                self.shaders_dev = bool::get(r)?;
+                self.shaders = get_short(r)?;
+            }
+            change::PAINTS => {
+                let at = r.at;
+                let paints: Vec<ShaderFill> = get_short(r)?;
+                for paint in &paints {
+                    if usize::from(paint.program) >= self.shaders.len() {
+                        return r.wrong(at, "a shader that isn't in the table");
+                    }
+                    for uniform in &paint.uniforms {
+                        if let ShaderUniform::Track(track) = uniform {
+                            let (source, parts): (_, &[u8]) = match track.along {
+                                Along::Time(_) | Along::Back => continue,
+                                Along::FingerAcross(id) | Along::FingerDown(id) => (id, &[1, 8]),
+                                Along::Scroll(id) => (id, &[6]),
+                            };
+                            if self
+                                .nodes
+                                .get(&source)
+                                .is_none_or(|it| !parts.contains(&it.part))
+                            {
+                                return r.wrong(at, "nothing there that a shader track can follow");
+                            }
+                        }
+                    }
+                }
+                self.paints = paints;
+            }
             change::FOCUS => {
                 self.node(r, &[])?;
                 r.at -= 4;

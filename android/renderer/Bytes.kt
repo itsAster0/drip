@@ -26,6 +26,12 @@ internal class Reader(block: ByteBuffer) {
     var highestColourAt = 0
         private set
 
+    /** The highest place in the table of shaders that was asked for, and where. */
+    var highestPaint = -1
+        private set
+    var highestPaintAt = 0
+        private set
+
     fun fail(why: String, position: Int = at): Nothing = throw BadBytes(position, why)
 
     private fun take(size: Int): Int {
@@ -108,6 +114,27 @@ internal class Reader(block: ByteBuffer) {
         return (kind.toLong() shl 32) or (value.toLong() and 0xFFFFFFFFL)
     }
 
+    /** A colour or a shader fill (kind 3) for box fill and canvas shapes. */
+    fun brush(): Long {
+        val kind = u8(3, "the kind of a colour")
+        val value = i32()
+        if (kind == 0) return 0
+        if (kind == 2) {
+            if (value !in 0..0xFFFF) fail("the table of colours has no place ${value.toUInt()}", at - 4)
+            if (value > highestColour) {
+                highestColour = value
+                highestColourAt = at - 4
+            }
+        } else if (kind == 3) {
+            if (value !in 0..0xFFFF) fail("the table of shaders has no place ${value.toUInt()}", at - 4)
+            if (value > highestPaint) {
+                highestPaint = value
+                highestPaintAt = at - 4
+            }
+        }
+        return (kind.toLong() shl 32) or (value.toLong() and 0xFFFFFFFFL)
+    }
+
     companion object {
         const val FAR = 1 shl 29
     }
@@ -134,5 +161,7 @@ internal class Colours {
 
     companion object {
         fun inTable(colour: Long) = (colour ushr 32).toInt() == 2
+        fun isShader(colour: Long) = (colour ushr 32).toInt() == 3
+        fun index(colour: Long) = colour.toInt()
     }
 }

@@ -34,6 +34,8 @@ pub(super) mod change {
     pub const MARKS: u8 = 26;
     pub const REST_TICK: u8 = 27;
     pub const SCALE: u8 = 28;
+    pub const SHADERS: u8 = 29;
+    pub const PAINTS: u8 = 30;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -77,6 +79,11 @@ impl Tree {
         if self.motions.take_changed() || bare && !self.motions.now.is_empty() {
             change::MOTIONS.put(&mut out);
             put_short(&self.motions.now, &mut out);
+        }
+        if self.shaders.take_changed() || bare && !self.shaders.now.is_empty() {
+            change::SHADERS.put(&mut out);
+            self.shaders_dev.put(&mut out);
+            put_short(&self.shaders.now, &mut out);
         }
         if let Some(light) = self.light.now
             && (self.light.take_changed() || bare)
@@ -149,6 +156,12 @@ impl Tree {
         }
         self.room.left_over = left_over;
         self.write_moves(&mut out);
+        if self.paints.take_changed() || bare && !self.paints.now.is_empty() {
+            let used = self.paints.now.iter().map(Wire::colors).max().unwrap_or(0);
+            self.colors_used = self.colors_used.max(used);
+            change::PAINTS.put(&mut out);
+            put_short(&self.paints.now, &mut out);
+        }
         let scroll_to = std::mem::take(&mut self.scroll_to);
         for &(id, to, way) in &scroll_to {
             let n = slot(id);

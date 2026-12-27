@@ -26,6 +26,7 @@ mod read;
 mod rename;
 mod screens_asked;
 pub mod settings;
+pub mod shader;
 mod show;
 #[cfg(test)]
 mod tests;

@@ -15,6 +15,8 @@ pub(super) struct Reader<'a> {
     pub at: usize,
     /// The highest place in the table of colours that was read, and where.
     pub highest_color: Option<(u32, usize)>,
+    /// The highest place in the table of shader fills (`paints`) that was read, and where.
+    pub highest_paint: Option<(u32, usize)>,
 }
 
 impl<'a> Reader<'a> {
@@ -23,6 +25,7 @@ impl<'a> Reader<'a> {
             bytes,
             at: 0,
             highest_color: None,
+            highest_paint: None,
         }
     }
 
@@ -285,10 +288,24 @@ pub enum Color {
     Is(u32),
     /// A place in the table of colours. One that nothing is in can't be seen.
     Named(u32),
+    /// A place in the table of shader fills (`paints`).
+    Shader(u32),
 }
 
 /// The last place that a table with a `u16` as its count can have.
 const MOST_COLORS: u32 = u16::MAX as u32 - 1;
+
+impl Color {
+    /// Reads a plain colour (never a shader fill) for shader fallbacks and colour uniforms.
+    pub(super) fn get_plain(r: &mut Reader) -> Result<Self, Mistake> {
+        let at = r.at;
+        let color = Color::get(r)?;
+        if matches!(color, Color::Shader(_)) {
+            return r.wrong(at, "a shader can't be inside another shader");
+        }
+        Ok(color)
+    }
+}
 
 impl Wire for Color {
     fn put(&self, out: &mut Vec<u8>) {
@@ -296,7 +313,8 @@ impl Wire for Color {
             Color::None => (0u8, 0),
             Color::Is(value) => (1, value),
             Color::Named(place) if place <= MOST_COLORS => (2, place),
-            Color::Named(_) => (0, 0),
+            Color::Shader(place) if place <= MOST_COLORS => (3, place),
+            Color::Named(_) | Color::Shader(_) => (0, 0),
         };
         kind.put(out);
         value.put(out);
@@ -314,6 +332,13 @@ impl Wire for Color {
                 Ok(Color::Named(value))
             }
             2 => r.wrong(at, "a place that no table of colours has"),
+            3 if value <= MOST_COLORS => {
+                if r.highest_paint.is_none_or(|(highest, _)| value > highest) {
+                    r.highest_paint = Some((value, at));
+                }
+                Ok(Color::Shader(value))
+            }
+            3 => r.wrong(at, "a place that no table of shaders has"),
             _ => r.wrong(at, "an unknown kind of colour"),
         }
     }
@@ -322,6 +347,125 @@ impl Wire for Color {
             Color::Named(place) if place <= MOST_COLORS => place as usize + 1,
             _ => 0,
         }
+    }
+}
+
+/// A track driving a `num` uniform of a shader.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ShaderTrack {
+    pub along: super::moves::Along,
+    pub again: bool,
+    pub points: Vec<[f32; 2]>,
+}
+
+/// One uniform value of a shader fill.
+#[derive(Clone, PartialEq, Debug)]
+pub enum ShaderUniform {
+    Float(f32),
+    Color(Color),
+    Track(ShaderTrack),
+    Int(i32),
+}
+
+/// A shader fill in the `paints` table, referenced by `Color::Shader(index)`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ShaderFill {
+    pub program: u16,
+    pub fallback: Color,
+    pub uniforms: Vec<ShaderUniform>,
+}
+
+/// Maximum number of uniforms on a single shader fill.
+pub const MAX_SHADER_UNIFORMS: usize = 32;
+
+impl Wire for ShaderUniform {
+    fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            ShaderUniform::Float(v) => {
+                0u8.put(out);
+                v.put(out);
+            }
+            ShaderUniform::Color(c) => {
+                1u8.put(out);
+                let plain = if matches!(c, Color::Shader(_)) {
+                    Color::None
+                } else {
+                    *c
+                };
+                plain.put(out);
+            }
+            ShaderUniform::Track(t) => {
+                2u8.put(out);
+                super::moves::put_track(t.along, t.again, &t.points, out);
+            }
+            ShaderUniform::Int(v) => {
+                3u8.put(out);
+                v.put(out);
+            }
+        }
+    }
+    fn get(r: &mut Reader) -> Result<Self, Mistake> {
+        let at = r.at;
+        match u8::get(r)? {
+            0 => Ok(ShaderUniform::Float(f32::get(r)?)),
+            1 => Ok(ShaderUniform::Color(Color::get_plain(r)?)),
+            2 => {
+                let (along, again, points) = super::moves::get_track(r)?;
+                Ok(ShaderUniform::Track(ShaderTrack {
+                    along,
+                    again,
+                    points,
+                }))
+            }
+            3 => Ok(ShaderUniform::Int(i32::get(r)?)),
+            _ => r.wrong(at, "an unknown kind of shader uniform"),
+        }
+    }
+    fn colors(&self) -> usize {
+        match self {
+            ShaderUniform::Color(c) => c.colors(),
+            _ => 0,
+        }
+    }
+}
+
+impl Wire for ShaderFill {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.program.put(out);
+        let fallback = if matches!(self.fallback, Color::Shader(_)) {
+            Color::None
+        } else {
+            self.fallback
+        };
+        fallback.put(out);
+        let count = self.uniforms.len().min(MAX_SHADER_UNIFORMS);
+        (count as u8).put(out);
+        for u in &self.uniforms[..count] {
+            u.put(out);
+        }
+    }
+    fn get(r: &mut Reader) -> Result<Self, Mistake> {
+        let program = u16::get(r)?;
+        let fallback = Color::get_plain(r)?;
+        let at = r.at;
+        let count = usize::from(u8::get(r)?);
+        if count > MAX_SHADER_UNIFORMS {
+            return r.wrong(at, "too many shader uniforms");
+        }
+        let mut uniforms = Vec::with_capacity(count);
+        for _ in 0..count {
+            uniforms.push(ShaderUniform::get(r)?);
+        }
+        Ok(ShaderFill {
+            program,
+            fallback,
+            uniforms,
+        })
+    }
+    fn colors(&self) -> usize {
+        self.fallback
+            .colors()
+            .max(self.uniforms.iter().map(Wire::colors).max().unwrap_or(0))
     }
 }
 

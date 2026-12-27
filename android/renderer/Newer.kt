@@ -5,6 +5,8 @@ import android.app.Activity
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.RenderNode
+import android.graphics.RuntimeShader
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
@@ -135,6 +137,69 @@ internal object From33 {
         val back = if (Build.VERSION.SDK_INT >= 34) Gesture(screen.back) else OnBackInvokedCallback { screen.events.back() }
         activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
         return { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back) }
+    }
+
+    @Volatile
+    var shadersInitialized = false
+        private set
+
+    /** Isolated nested object so apps without shaders never initialize `RuntimeShader`. */
+    @TargetApi(33)
+    object Shaders {
+        init {
+            shadersInitialized = true
+        }
+
+        private val UNIFORM_NAMES = Array(32) { "_u$it" }
+
+        fun compile(agsl: String): Shader = RuntimeShader(agsl)
+
+        fun bind(
+            program: Shader,
+            fill: ShaderFill,
+            orgX: Float,
+            orgY: Float,
+            width: Float,
+            height: Float,
+            unit: Float,
+            rtl: Boolean,
+            colours: Colours,
+            tracks: ShaderTracks?,
+            back: BackGesture,
+        ): Shader? {
+            val shader = program as? RuntimeShader ?: return null
+            return try {
+                shader.setFloatUniform("_sz", width, height)
+                shader.setFloatUniform("_org", orgX, orgY)
+                shader.setFloatUniform("_unit", unit)
+                shader.setFloatUniform("_rtl", if (rtl) 1f else 0f)
+                val uniforms = fill.uniforms
+                for (i in uniforms.indices) {
+                    val name = if (i < UNIFORM_NAMES.size) UNIFORM_NAMES[i] else "_u$i"
+                    when (val u = uniforms[i]) {
+                        is ShaderUniform.FloatVal -> shader.setFloatUniform(name, u.value)
+                        is ShaderUniform.IntVal -> shader.setIntUniform(name, u.value)
+                        is ShaderUniform.ColorVal -> {
+                            val argb = colours.of(u.colour)
+                            shader.setFloatUniform(
+                                name,
+                                ((argb ushr 16) and 0xFF) / 255f,
+                                ((argb ushr 8) and 0xFF) / 255f,
+                                (argb and 0xFF) / 255f,
+                                ((argb ushr 24) and 0xFF) / 255f,
+                            )
+                        }
+                        is ShaderUniform.TrackVal -> {
+                            val v = tracks?.valueOf(u.track, back) ?: u.track.still
+                            shader.setFloatUniform(name, v)
+                        }
+                    }
+                }
+                shader
+            } catch (_: Throwable) {
+                null
+            }
+        }
     }
 }
 

@@ -1242,6 +1242,15 @@ impl<'a> Checker<'a> {
             }
             return wrong(span);
         };
+        if id == self.known.brush && at == 4 && self.ctx.file != self.language {
+            self.error(
+                "E092",
+                span,
+                "`Brush.Shader` is made only by `shader(..)`",
+                "write `shader(fn_name, .., else: .card)` instead",
+            );
+            return wrong(span);
+        }
         self.mark(name.span, || Means::Case(id, at));
         let of = match want {
             Type::Named(_, of) => of.clone(),

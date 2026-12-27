@@ -411,6 +411,10 @@ impl<I: Interpreter + Draws> Live<I> {
         };
         let less_motion = self.views.less_motion();
         let mut tree = self.views.tree.take().expect("drawing gave it back");
+        if std::mem::take(&mut self.views.shaders_dirty) {
+            tree.set_shaders(self.views.looks.shaders.clone(), self.views.warn_shaders);
+        }
+        self.views.sync_paints(&mut tree);
         tree.set_colors(self.views.looks.colors());
         tree.set_light(self.views.looks.is_light(tree.behind_bars()));
         tree.set_now(self.sources.now);
@@ -1593,8 +1597,19 @@ impl<I: Interpreter + Draws> Live<I> {
         if self.views.dressed == Some(version) || self.views.screens.is_empty() {
             return;
         }
+        let was_dressed = self.views.dressed.is_some();
         self.views.dressed = Some(version);
         self.views.looks.clear();
+        self.views.live_paints.clear();
+        self.views.free_paints.clear();
+        if was_dressed {
+            for view in self.views.all.iter_mut().flatten() {
+                view.stale = true;
+            }
+            for canvas in self.views.canvases.iter_mut().flatten() {
+                canvas.stale = true;
+            }
+        }
         for at in 0.. {
             let start = self.vm.name(&format!("look {at}"));
             if self.versions[0].start(start).is_none()
@@ -1611,6 +1626,20 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.looks = looks;
             self.views.told = told;
         }
+        let shaders_start = self.vm.name("shaders");
+        if self.versions[0].start(shaders_start).is_some()
+            && self.run_told(out, version, shaders_start, APP, &[])
+        {
+            let told = std::mem::take(&mut self.views.told);
+            let mut looks = std::mem::take(&mut self.views.looks);
+            looks.learn(&told, |effect| match self.views.means(&self.vm, effect) {
+                Means::Look(kind) => Some(kind),
+                _ => None,
+            });
+            self.views.looks = looks;
+            self.views.told = told;
+        }
+        self.views.shaders_dirty = true;
         self.views.told.clear();
         self.find_built();
         self.views.looks.choose();
@@ -2720,6 +2749,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 (one.stale, one.size, one.unit, one.right_to_left) = (false, size, unit, rtl);
             }
             if size[0] <= 0 || size[1] <= 0 {
+                self.views.release_paints(node);
                 let _ = tree.set_content(node, Content::Canvas(Vec::new()));
                 continue;
             }
@@ -2753,11 +2783,14 @@ impl<I: Interpreter + Draws> Live<I> {
                 watch.canvas_script += t0.elapsed();
             }
             let shapes_start = self.views.watch.is_some().then(std::time::Instant::now);
+            self.views.release_paints(node);
             let (shapes, skipped) = copied
                 .and_then(|value| {
                     canvas_shapes(
                         &value,
-                        &mut self.views.looks,
+                        &mut self.views,
+                        node,
+                        view,
                         theme,
                         unit,
                         size[0] as f32,
@@ -2949,9 +2982,12 @@ fn ok_x(x: f64, unit: f64, width_px: f64, rtl: bool) -> Option<f32> {
 /// Turns `[Figure]` from the VM into shapes in pixels, mirroring across `width_px` when reading goes from right to left.
 /// Any figure with a non-finite or out-of-range coordinate, radius, dimension or stroke is skipped so nothing undrawable reaches the renderer,
 /// and the number of skipped figures is returned alongside the shapes.
+#[allow(clippy::too_many_arguments)]
 fn canvas_shapes(
     value: &Value,
-    looks: &mut Looks,
+    views: &mut Views,
+    node: Id,
+    view: u32,
     theme: i64,
     unit: f32,
     width_px: f32,
@@ -3104,13 +3140,13 @@ fn canvas_shapes(
             _ => return None,
         };
         let Some((fill, fill_gradient)) =
-            decode_brush(fill_brush, looks, theme, unit, width_px, rtl)
+            decode_brush(fill_brush, views, node, view, theme, unit, width_px, rtl)
         else {
             skipped += 1;
             continue;
         };
         let Some((line, line_gradient)) =
-            decode_brush(line_brush, looks, theme, unit, width_px, rtl)
+            decode_brush(line_brush, views, node, view, theme, unit, width_px, rtl)
         else {
             skipped += 1;
             continue;
@@ -3129,10 +3165,13 @@ fn canvas_shapes(
     Some((out, skipped))
 }
 
-/// Decodes a `Brush?` into either a solid `Color` or a `Gradient` in pixels (mirrored for RTL). Returns `None` when undrawable.
+/// Decodes a `Brush?` into a solid `Color`, a `Color::Shader`, or a `Gradient` in pixels (mirrored for RTL). Returns `None` when undrawable.
+#[allow(clippy::too_many_arguments)]
 fn decode_brush(
     brush: &Value,
-    looks: &mut Looks,
+    views: &mut Views,
+    node: Id,
+    view: u32,
     theme: i64,
     unit: f64,
     width_px: f64,
@@ -3150,13 +3189,24 @@ fn decode_brush(
         Value::Num(d),
         colors_val,
         stops_val,
+        spec_val,
     ] = &fields[..]
     else {
         return None;
     };
     if *tag == 0 {
-        return Some((looks.color_of(theme, *color), Gradient::None));
+        return Some((views.looks.color_of(theme, *color), Gradient::None));
     }
+    if *tag == 4 {
+        let Value::Text(spec) = spec_val else {
+            return None;
+        };
+        return match super::super::looks::ShaderSpec::read(spec) {
+            Some(spec) => Some((views.alloc_paint(node, view, theme, spec), Gradient::None)),
+            None => Some((Color::None, Gradient::None)),
+        };
+    }
+    let looks = &mut views.looks;
     let Value::List(raw_colors) = colors_val else {
         return Some((Color::None, Gradient::None));
     };

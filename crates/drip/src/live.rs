@@ -821,6 +821,7 @@ fn once(
     live.views.warn_canvas = true;
     live.views.warn_shared = true;
     live.views.warn_scroll = true;
+    live.views.warn_shaders = true;
     let start = live.vm.name(start);
     let mut meter = Meter {
         on: seen.costs.is_some(),

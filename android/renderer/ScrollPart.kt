@@ -54,7 +54,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private var startY = 0f
     private var speed: VelocityTracker? = null
 
-    override val followers = ArrayList<BoxPart>(0)
+    override val followers = ArrayList<Follower>(0)
     override fun way(along: Int) = offset.toFloat()
 
     /** The places where it stops, as the pages of a pager. */
@@ -226,6 +226,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         else if (this !in screen.scrolled) screen.scrolled += this
         checkMarks()
         for (i in followers.indices) followers[i].moved()
+        screen.wakeShaders()
         if (screen.flights.isNotEmpty()) screen.root.invalidate()
     }
 

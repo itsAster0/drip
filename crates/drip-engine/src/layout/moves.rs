@@ -66,20 +66,59 @@ fn limited(number: f32) -> f32 {
     }
 }
 
+/// Limits track points to `[-MOST, MOST]`, sorts by place, and keeps at most `u16::MAX`.
+pub(crate) fn normalize_points(points: &mut Vec<[f32; 2]>) {
+    for number in points.iter_mut().flatten() {
+        *number = limited(*number);
+    }
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    points.truncate(u16::MAX as usize);
+}
+
+pub(super) fn put_track(along: Along, again: bool, points: &[[f32; 2]], out: &mut Vec<u8>) {
+    let (kind, source) = match along {
+        Along::Time(run) => (0u8, run),
+        Along::FingerAcross(id) => (1, id),
+        Along::FingerDown(id) => (2, id),
+        Along::Scroll(id) => (3, id),
+        Along::Back => (4, 0),
+    };
+    kind.put(out);
+    source.put(out);
+    again.put(out);
+    put_short(points, out);
+}
+
+pub(super) fn get_track(r: &mut Reader) -> Result<(Along, bool, Vec<[f32; 2]>), Mistake> {
+    let at = r.at;
+    let (kind, source) = (u8::get(r)?, u32::get(r)?);
+    let along = match kind {
+        0 => Along::Time(source),
+        1 => Along::FingerAcross(source),
+        2 => Along::FingerDown(source),
+        3 => Along::Scroll(source),
+        4 => Along::Back,
+        _ => return r.wrong(at, "an unknown way of a track"),
+    };
+    let again = bool::get(r)?;
+    let at = r.at;
+    let points: Vec<[f32; 2]> = get_short(r)?;
+    if points.iter().flatten().any(|it| it.abs() > MOST) {
+        return r.wrong(at, "a number outside its limits");
+    }
+    if points.windows(2).any(|it| it[0][0] > it[1][0]) {
+        return r.wrong(at, "points that aren't in order");
+    }
+    if kind == 0 && points.is_empty() {
+        return r.wrong(at, "a time without points");
+    }
+    Ok((along, again, points))
+}
+
 impl Wire for Follow {
     fn put(&self, out: &mut Vec<u8>) {
         (self.what as u8).put(out);
-        let (kind, source) = match self.along {
-            Along::Time(run) => (0u8, run),
-            Along::FingerAcross(id) => (1, id),
-            Along::FingerDown(id) => (2, id),
-            Along::Scroll(id) => (3, id),
-            Along::Back => (4, 0),
-        };
-        kind.put(out);
-        source.put(out);
-        self.again.put(out);
-        put_short(&self.points, out);
+        put_track(self.along, self.again, &self.points, out);
     }
 
     fn get(r: &mut Reader) -> Result<Self, Mistake> {
@@ -92,28 +131,7 @@ impl Wire for Follow {
             4 => Changes::Turn,
             _ => return r.wrong(at, "an unknown value that follows"),
         };
-        let at = r.at;
-        let (kind, source) = (u8::get(r)?, u32::get(r)?);
-        let along = match kind {
-            0 => Along::Time(source),
-            1 => Along::FingerAcross(source),
-            2 => Along::FingerDown(source),
-            3 => Along::Scroll(source),
-            4 => Along::Back,
-            _ => return r.wrong(at, "an unknown way of a track"),
-        };
-        let again = bool::get(r)?;
-        let at = r.at;
-        let points: Vec<[f32; 2]> = get_short(r)?;
-        if points.iter().flatten().any(|it| it.abs() > MOST) {
-            return r.wrong(at, "a number outside its limits");
-        }
-        if points.windows(2).any(|it| it[0][0] > it[1][0]) {
-            return r.wrong(at, "points that aren't in order");
-        }
-        if kind == 0 && points.is_empty() {
-            return r.wrong(at, "a time without points");
-        }
+        let (along, again, points) = get_track(r)?;
         Ok(Follow {
             what,
             along,
@@ -173,11 +191,7 @@ impl Tree {
             return Err(Refused::OtherPart);
         }
         for follow in &mut follows {
-            for number in follow.points.iter_mut().flatten() {
-                *number = limited(*number);
-            }
-            follow.points.sort_by(|a, b| a[0].total_cmp(&b[0]));
-            follow.points.truncate(u16::MAX as usize);
+            normalize_points(&mut follow.points);
         }
         follows.retain(|it| !matches!(it.along, Along::Time(_)) || !it.points.is_empty());
         follows.truncate(u8::MAX as usize);

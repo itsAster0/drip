@@ -2506,6 +2506,11 @@ fn a_theme_can_be_changed_and_saved() {
         let color = |color: Color| match color {
             Color::Is(color) => color & 0xff_ffff,
             Color::Named(at) => screen.colors[at as usize] & 0xff_ffff,
+            Color::Shader(idx) => match screen.paints[idx as usize].fallback {
+                Color::Is(color) => color & 0xff_ffff,
+                Color::Named(at) => screen.colors[at as usize] & 0xff_ffff,
+                _ => 0,
+            },
             Color::None => 0,
         };
         let mut all = vec![];

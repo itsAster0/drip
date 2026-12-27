@@ -62,6 +62,28 @@ internal class Screen(
     private val pendingFlights = ArrayList<PendingFlight>()
     val movers = Movers()
     val back = BackGesture(movers, events, this)
+    /** Created lazily on the first `SHADERS` or `PAINTS` change. */
+    var shaders: Shaders? = null
+        private set
+    private val shaderViews = ArrayList<View>(0)
+
+    fun registerShaderView(view: View) {
+        if (view !in shaderViews) shaderViews += view
+    }
+
+    fun unregisterShaderView(view: View) {
+        shaderViews -= view
+    }
+
+    fun wakeShaders() {
+        if (shaderViews.isEmpty()) return
+        for (i in shaderViews.indices) {
+            when (val v = shaderViews[i]) {
+                is BoxPart -> v.wakeShader()
+                is CanvasPart -> v.wakeShader()
+            }
+        }
+    }
 
     /** Monotonic counter for each [show] block, used to hand off cleared `follow` values into a `look` motion in the same block. */
     var blockId = 0
@@ -148,6 +170,7 @@ internal class Screen(
         for (i in changes.indices) show(changes[i], preCaptured?.get(i))
         for (view in unsettled) if (view is ScrollPart) view.settle() else (view as ImagePart).settle()
         unsettled.clear()
+        wakeShaders()
         if (pendingFlights.isNotEmpty()) {
             for (i in pendingFlights.indices) pendingFlights[i].start(this)
             pendingFlights.clear()
@@ -216,6 +239,18 @@ internal class Screen(
                 colours.swap(change.value as IntArray)
                 recolour(root)
             }
+            SHADERS -> {
+                @Suppress("UNCHECKED_CAST")
+                val list = change.value as Array<android.graphics.Shader?>
+                (shaders ?: Shaders().also { shaders = it }).swapPrograms(list)
+                reshader(root)
+            }
+            PAINTS -> {
+                @Suppress("UNCHECKED_CAST")
+                val list = change.value as List<ShaderFill>
+                (shaders ?: Shaders().also { shaders = it }).swapPaints(list)
+                reshader(root)
+            }
             LIGHT -> light(change.flag)
             SCALE -> (change.value as FloatArray).let { scale(it[0], it[1]) }
             ZOOM -> (change.value as FloatArray).let { (view as BoxPart).zooms(it[0], it[1]) }
@@ -268,6 +303,7 @@ internal class Screen(
         }
         part.node = null
         unsettled -= view
+        unregisterShaderView(view)
         if (view is Group) {
             for (i in 0 until view.childCount) drop(view.getChildAt(i))
             view.removeAllViewsInLayout()
@@ -348,6 +384,14 @@ internal class Screen(
     fun recolour(view: View) {
         (view as? Part)?.recolour()
         if (view is Group) for (i in 0 until view.childCount) recolour(view.getChildAt(i))
+    }
+
+    fun reshader(view: View) {
+        when (view) {
+            is BoxPart -> view.reshader()
+            is CanvasPart -> view.reshader()
+        }
+        if (view is Group) for (i in 0 until view.childCount) reshader(view.getChildAt(i))
     }
 
     /** Context with effective display density and font scale for native plugin views. */

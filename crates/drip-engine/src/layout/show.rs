@@ -188,6 +188,7 @@ fn show_color(name: &str, color: Color, f: &mut Formatter) -> Result {
         Color::None => Ok(()),
         Color::Is(value) => write!(f, " {name}=#{value:08x}"),
         Color::Named(place) => write!(f, " {name}={place}"),
+        Color::Shader(place) => write!(f, " {name}=shader({place})"),
     }
 }
 

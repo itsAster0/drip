@@ -1,0 +1,140 @@
+// Verification app for Android emulator pixel accuracy (interpreter vs RuntimeShader) and odd numbers.
+
+fn grad_uv(u: num, v: num, a: Color, b: Color) -> Color {
+  let w = smoothstep(0.05, 0.95, u * 0.65 + v * 0.35)
+  let c = blend(a, b, w)
+  return rgba(red(c), clamp(green(c) + fract(u * 3.0) * 0.15, 0.0, 1.0), blue(c), 1.0)
+}
+
+fn helper_wave(x: num, y: num) -> num {
+  return 0.5 + 0.5 * sin(x * 0.08 + cos(y * 0.06))
+}
+
+fn helper_order(a: num, b: num) -> num {
+  return a * 0.6 + b * 0.4
+}
+
+fn math_ops(x: num, y: num, u: num, v: num, width: num, height: num, k: int) -> Color {
+  var acc = 0.0
+  for i in 0..4 {
+    acc = acc + helper_wave(x + i * 7.0, y - i * 5.0) * 0.25
+  }
+  // Exercise left-to-right evaluation order and short-circuiting when RHS `if` emits statements.
+  let skip_ret = false && if v >= 0.0 { return #000000 } else { true }
+  let order_add = u + if v > 0.3 { 0.1 } else { 0.02 }
+  let order_call = helper_order(v, if u > 0.3 { 0.15 } else { 0.05 })
+  let bonus = if skip_ret { 0.5 } else { 0.0 }
+  let dx = x - width * 0.5
+  let dy = y - height * 0.5
+  let dist = sqrt(dx * dx + dy * dy) / max(width, 1.0)
+  let ang = atan2(dy, dx) / 6.2831853 + 0.5
+  let r = if k > 1 { clamp(acc * 0.5 + order_add * 0.5 + bonus, 0.0, 1.0) } else { 0.0 }
+  let g = clamp(mix(order_call, dist, 0.5), 0.0, 1.0)
+  let b = clamp(abs(ang - v) + (floor(u * 3.7) + ceil(v * 2.3) + round(0.4) + div(k, 2)) * 0.05, 0.0, 1.0)
+  return rgb(r, g, b)
+}
+
+fn alpha_mix(u: num, v: num, c1: Color, c2: Color) -> Color {
+  let a = clamp(0.25 + 0.65 * u, 0.0, 1.0)
+  let fg = with_alpha(blend(c1, c2, v), a)
+  return fg
+}
+
+fn odd_numbers(u: num, v: num) -> Color {
+  let inf = 1.0 / 0.0
+  let nan = 0.0 / 0.0
+  let huge = 10000000000000000000.0 * 10000000000000000000.0
+  let neg_sqrt = sqrt(-1.0)
+  let zero_atan = atan2(0.0, 0.0)
+  let inv_clamp = clamp(u, 0.85, 0.15)
+  let inv_smooth = smoothstep(0.85, 0.15, v)
+  let bad = clamp(nan, 0.0, 1.0)
+  return rgba(
+    clamp(inv_clamp + neg_sqrt + bad, 0.0, 1.0),
+    clamp(inv_smooth + zero_atan, 0.0, 1.0),
+    clamp(inf / huge, 0.0, 1.0),
+    1.0
+  )
+}
+
+fn rgb_hex(c: Color) -> text {
+  let r = round(red(c) * 255.0)
+  let g = round(green(c) * 255.0)
+  let b = round(blue(c) * 255.0)
+  return "{r},{g},{b}"
+}
+
+fn over_white(fg: Color) -> Color {
+  let a = alpha(fg)
+  return rgb(
+    red(fg) * a + 1.0 - a,
+    green(fg) * a + 1.0 - a,
+    blue(fg) * a + 1.0 - a
+  )
+}
+
+fn sample_grid(which: int) -> text {
+  var out = ""
+  for j in 0..10 {
+    let v = (j + 0.5) / 10.0
+    for i in 0..10 {
+      let u = (i + 0.5) / 10.0
+      let x = u * 80.0
+      let y = v * 80.0
+      let c = if which == 0 {
+        grad_uv(u, v, #1D4ED8, #10B981)
+      } else if which == 1 {
+        math_ops(x, y, u, v, 80.0, 80.0, 3)
+      } else if which == 2 {
+        over_white(alpha_mix(u, v, #DC2626, #2563EB))
+      } else {
+        odd_numbers(u, v)
+      }
+      out = if out == "" { rgb_hex(c) } else { "{out};{rgb_hex(c)}" }
+    }
+  }
+  return out
+}
+
+screen Home() {
+  column(width: .fill, height: .fill, fill: #FFFFFF, pad: 8, gap: 8) {
+    row(gap: 8) {
+      box(
+        width: 80
+        height: 80
+        fill: shader(grad_uv, a: #1D4ED8, b: #10B981, else: #000000)
+      ) { says(.Image, "s0") }
+      box(
+        width: 80
+        height: 80
+        fill: shader(math_ops, k: 3, else: #000000)
+      ) { says(.Image, "s1") }
+    }
+    row(gap: 8) {
+      box(width: 80, height: 80, fill: #FFFFFF) {
+        box(
+          width: 80
+          height: 80
+          fill: shader(alpha_mix, c1: #DC2626, c2: #2563EB, else: #000000)
+        ) { says(.Image, "s2") }
+      }
+      box(
+        width: 80
+        height: 80
+        fill: shader(odd_numbers, else: #000000)
+      ) { says(.Image, "s3") }
+    }
+    canvas("c0", width: 168, height: 80) { w, h =>
+      [
+        rect(0, 0, 80, 80, fill: shader(grad_uv, a: #1D4ED8, b: #10B981, else: #000000)),
+        circle(128, 40, 40, fill: shader(math_ops, k: 3, else: #000000)),
+      ]
+    }
+    text("G0:{sample_grid(0)}")
+    text("G1:{sample_grid(1)}")
+    text("G2:{sample_grid(2)}")
+    text("G3:{sample_grid(3)}")
+  }
+}
+
+fn main() { open(Home()) }

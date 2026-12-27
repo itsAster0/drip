@@ -115,6 +115,14 @@ macro_rules! walk {
                         f($part::Expr(value));
                     }
                 }
+                ExprKind::Shader(shader) => {
+                    for arg in &$($m)? shader.args {
+                        if let Some(value) = &$($m)? arg.value {
+                            f($part::Expr(value));
+                        }
+                    }
+                    f($part::Expr(&$($m)? shader.fallback));
+                }
                 ExprKind::Small { body, .. } => f($part::Block(body)),
                 ExprKind::If { branches, otherwise } => {
                     for branch in branches {

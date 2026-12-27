@@ -161,6 +161,11 @@ impl Phone {
             Color::None => 0,
             Color::Is(argb) => argb,
             Color::Named(at) => self.window.screen.colors[at as usize],
+            Color::Shader(idx) => match self.window.screen.paints[idx as usize].fallback {
+                Color::Is(argb) => argb,
+                Color::Named(at) => self.window.screen.colors[at as usize],
+                _ => 0,
+            },
         }
     }
 }

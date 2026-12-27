@@ -15,14 +15,15 @@ mod wire;
 mod write;
 
 pub use list::List;
+pub(crate) use moves::normalize_points;
 pub use moves::{Along, Changes, Follow, Places, Rest};
 pub use own::{Area, LabelAnchor, Piece as OwnPiece, Placed};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
     Color, Dash, DragState, Enter, Event, Fit, Form, Gradient, Input, InputKind, Look, Mistake,
-    Motion, Paragraph, Piece, Pressed, Purpose, Role, Says, Shape, Step, Stop, Style, TextAlign,
-    Window,
+    Motion, Paragraph, Piece, Pressed, Purpose, Role, Says, ShaderFill, ShaderTrack, ShaderUniform,
+    Shape, Step, Stop, Style, TextAlign, Window,
 };
 pub(crate) use write::longest_rising;
 
@@ -437,6 +438,10 @@ pub struct Tree {
     colors_used: usize,
     colors_sent: usize,
     motions: Field<Vec<Motion>>,
+    shaders: Field<Vec<String>>,
+    /// Whether shader refusals log a warning on the phone (true while developing, false in releases).
+    shaders_dev: bool,
+    paints: Field<Vec<ShaderFill>>,
     /// Whether the page is light, for the letters of the phone's own bars. Not known before the first theme.
     light: Field<Option<bool>>,
     /// Effective `(unit, font_scale)` sent to the renderer when display scaling is active.
@@ -600,6 +605,9 @@ impl Tree {
             colors_used: 0,
             colors_sent: 0,
             motions: Field::new(Vec::new()),
+            shaders: Field::new(Vec::new()),
+            shaders_dev: false,
+            paints: Field::new(Vec::new()),
             light: Field::new(None),
             scale: Field::new(None),
             bare: false,
@@ -1379,13 +1387,46 @@ impl Tree {
         }
     }
 
+    /// Sets the AGSL shader program table (empty for apps without shaders).
+    pub fn set_shaders(&mut self, shaders: Vec<String>, developing: bool) {
+        self.shaders_dev = developing;
+        self.shaders.set(shaders);
+    }
+
+    /// Replaces the shader fills table (empty for apps without shaders).
+    pub fn set_paints(&mut self, mut paints: Vec<ShaderFill>) {
+        for paint in &mut paints {
+            for uniform in &mut paint.uniforms {
+                if let ShaderUniform::Track(track) = uniform {
+                    normalize_points(&mut track.points);
+                    if matches!(track.along, Along::Time(_)) && track.points.is_empty() {
+                        *uniform = ShaderUniform::Float(0.0);
+                    }
+                }
+            }
+        }
+        self.paints.set(paints);
+    }
+
+    /// Fallback colour of a shader fill, or the colour itself when plain.
+    pub fn fallback_of(&self, color: Color) -> Color {
+        match color {
+            Color::Shader(at) => self
+                .paints
+                .now
+                .get(at as usize)
+                .map_or(Color::None, |p| p.fallback),
+            other => other,
+        }
+    }
+
     /// The colour behind the phone's bar at the top, when a part of the page that is in front gives it.
     pub fn behind_bars(&self) -> Option<Color> {
         let mut pages = self.nodes[0].kids.iter().rev();
         pages.find_map(|&page| {
             let n = slot(*self.nodes[slot(page)].kids.first()?);
             let look = self.paint[n].look.now.as_deref()?;
-            self.nodes[n].clear.then_some(look.fill)
+            self.nodes[n].clear.then_some(self.fallback_of(look.fill))
         })
     }
 

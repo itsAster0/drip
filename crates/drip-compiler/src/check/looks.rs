@@ -676,6 +676,104 @@ impl<'a> Checker<'a> {
         value
     }
 
+    /// Rejects canvas gradients on `Look.fill`, and `fill: shader(...)` on text-only built-in views.
+    pub fn check_shader_fill(&mut self, part: Option<Id>, name: &tree::Name, value: &Expr) {
+        if name.text != "fill" {
+            return;
+        }
+        if self.has_canvas_gradient(value) {
+            self.error(
+                "E070",
+                value.span,
+                "`fill` in a look takes a colour or a shader, not a canvas gradient",
+                "set `fill` and `gradient` (with `gradient_angle`) for a box gradient",
+            );
+            return;
+        }
+        if !self.has_shader(value) {
+            return;
+        }
+        let Some(part) = part else { return };
+        if self.decls[part].file == self.language
+            && matches!(
+                self.decls[part].name.as_str(),
+                "text" | "link" | "paragraph"
+            )
+        {
+            self.error(
+                "E070",
+                value.span,
+                format!("`{}` can't use a shader as `fill`", self.decls[part].name),
+                "put the shader on a `box` behind the text, or use a colour",
+            );
+        }
+    }
+
+    fn has_shader(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Shader(_) => true,
+            ExprKind::Case { case: 4, .. } if matches!(self.known(&expr.ty), Type::Named(id, _) if id == self.known.brush) => {
+                true
+            }
+            ExprKind::If {
+                branches,
+                otherwise,
+            } => {
+                branches
+                    .iter()
+                    .any(|b| b.body.value.as_ref().is_some_and(|e| self.has_shader(e)))
+                    || otherwise
+                        .as_ref()
+                        .and_then(|b| b.value.as_ref())
+                        .is_some_and(|e| self.has_shader(e))
+            }
+            ExprKind::Match { arms, .. } => arms
+                .iter()
+                .any(|a| a.body.value.as_ref().is_some_and(|e| self.has_shader(e))),
+            _ => false,
+        }
+    }
+
+    fn has_canvas_gradient(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Case { case: 1..=3, .. } if matches!(self.known(&expr.ty), Type::Named(id, _) if id == self.known.brush) => {
+                true
+            }
+            ExprKind::Call(call) => {
+                if let Target::Decl(id) = call.to {
+                    self.decls[id].file == self.language
+                        && matches!(
+                            self.decls[id].name.as_str(),
+                            "gradient" | "gradient_around" | "gradient_arc"
+                        )
+                } else {
+                    false
+                }
+            }
+            ExprKind::If {
+                branches,
+                otherwise,
+            } => {
+                branches.iter().any(|b| {
+                    b.body
+                        .value
+                        .as_ref()
+                        .is_some_and(|e| self.has_canvas_gradient(e))
+                }) || otherwise
+                    .as_ref()
+                    .and_then(|b| b.value.as_ref())
+                    .is_some_and(|e| self.has_canvas_gradient(e))
+            }
+            ExprKind::Match { arms, .. } => arms.iter().any(|a| {
+                a.body
+                    .value
+                    .as_ref()
+                    .is_some_and(|e| self.has_canvas_gradient(e))
+            }),
+            _ => false,
+        }
+    }
+
     pub(super) fn look(&mut self, it: &'a tree::Look) -> Look {
         let found = it.of.as_ref().and_then(|path| self.look_part(path, true));
         let (part, name, screen, is_screen) = match found {
@@ -684,7 +782,7 @@ impl<'a> Checker<'a> {
             Some(LookTarget::Screen(part)) => (Some(part), None, false, true),
             None => (None, None, false, false),
         };
-        let entries = self.look_entries(&it.entries, is_screen);
+        let entries = self.look_entries(&it.entries, is_screen, part);
         Look {
             part,
             name,
@@ -693,7 +791,12 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn look_entries(&mut self, trees: &'a [tree::Entry], screen: bool) -> Vec<Entry> {
+    fn look_entries(
+        &mut self,
+        trees: &'a [tree::Entry],
+        screen: bool,
+        part: Option<Id>,
+    ) -> Vec<Entry> {
         let mut entries = vec![];
         let mut seen: HashMap<&str, Span> = HashMap::new();
         for tree in trees {
@@ -743,6 +846,7 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     if let Some((at, value)) = self.look_input(name, value) {
+                        self.check_shader_fill(part, name, &value);
                         entries.push(Entry::Value(at, value));
                     }
                 }
@@ -766,7 +870,7 @@ impl<'a> Checker<'a> {
                     if let Some(at) = fields.iter().position(|it| it.name == name.text) {
                         self.mark(name.span, || Means::Field(whens, at));
                     }
-                    let inner = self.look_entries(inner, screen);
+                    let inner = self.look_entries(inner, screen, part);
                     entries.push(Entry::When(name.text.clone(), inner));
                 }
                 value => {
@@ -844,13 +948,17 @@ impl<'a> Checker<'a> {
             let Some(part) = look.part else { continue };
             let name = |wanted: &str| {
                 look.entries.iter().find_map(|entry| match entry {
-                    Entry::Value(
-                        at,
-                        Expr {
-                            kind: ExprKind::ThemeValue(_, name),
-                            ..
-                        },
-                    ) if self.look_field(wanted) == Some(*at) => Some(name.clone()),
+                    Entry::Value(at, value) if self.look_field(wanted) == Some(*at) => {
+                        let inner = match &value.kind {
+                            ExprKind::Case { case: 0, values } if values.len() == 1 => &values[0],
+                            ExprKind::Shader(s) => &s.fallback,
+                            _ => value,
+                        };
+                        match &inner.kind {
+                            ExprKind::ThemeValue(_, name) => Some(name.clone()),
+                            _ => None,
+                        }
+                    }
                     _ => None,
                 })
             };

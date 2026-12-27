@@ -150,6 +150,7 @@ pub(crate) struct Known {
     pub screen: Id,
     pub color: Id,
     pub brush: Id,
+    pub moving: Id,
     pub space: Id,
     pub corner: Id,
     pub font: Id,
@@ -295,6 +296,8 @@ pub(crate) struct Checker<'a> {
     /// See [`App::plain`].
     pub plain: HashSet<(usize, Span)>,
     pub acts: does::Acts,
+    pub shader_uses: Vec<(Id, usize, Span)>,
+    pub shaders: HashMap<Id, String>,
     pub probe: Option<crate::at::Probe>,
     /// What each name in the source means, when somebody asks for that.
     pub marks: Option<marks::Marks<'a>>,
@@ -664,6 +667,8 @@ impl<'a> Checker<'a> {
             plain: HashSet::new(),
             fills: false,
             acts: does::Acts::default(),
+            shader_uses: vec![],
+            shaders: HashMap::new(),
             probe: None,
             marks: None,
         }
@@ -688,6 +693,7 @@ impl<'a> Checker<'a> {
         self.unused_looks();
         self.hard_to_read();
         self.what_it_does();
+        self.check_shaders();
         self.answer_circles();
         self.old_values();
         self.copies_in_loops();
@@ -762,7 +768,22 @@ impl<'a> Checker<'a> {
             exact: HashSet::new(),
             lets: HashMap::new(),
             in_views: HashMap::new(),
+            shaders: self.shaders,
         }
+    }
+
+    fn check_shaders(&mut self) {
+        if self.shader_uses.is_empty() {
+            return;
+        }
+        let (shaders, errors) = crate::shader::compile_all(
+            &self.decls,
+            self.language,
+            self.known.color,
+            &self.shader_uses,
+        );
+        self.shaders = shaders;
+        self.errors.extend(errors);
     }
 
     // Errors.

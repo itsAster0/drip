@@ -18,7 +18,29 @@ pub const LESS_MOTION: i64 = 1 << 6;
 const _: () = assert!(WHENS.len() == 7);
 
 /// A colour of a script has no opacity, and the renderer wants one in front.
-const OPAQUE: u32 = 0xff00_0000;
+/// Decodes a Drip `Color` integer (inverted alpha in bits 24..31: `0` = opaque, `255` = clear)
+/// into wire `0xAARRGGBB`.
+pub(super) fn decode_argb(value: i64) -> u32 {
+    let inv_a = ((value >> 24) & 0xff) as u32;
+    let a = 255 - inv_a;
+    (a << 24) | ((value as u32) & 0x00ff_ffff)
+}
+
+/// Alpha-composites `fg` over opaque `bg` (`0xAARRGGBB`).
+fn blend_over(fg: u32, bg: u32) -> u32 {
+    let a = fg >> 24;
+    if a == 255 {
+        return fg;
+    }
+    if a == 0 {
+        return bg;
+    }
+    let inv = 255 - a;
+    let r = (((fg >> 16) & 0xff) * a + ((bg >> 16) & 0xff) * inv + 127) / 255;
+    let g = (((fg >> 8) & 0xff) * a + ((bg >> 8) & 0xff) * inv + 127) / 255;
+    let b = ((fg & 0xff) * a + (bg & 0xff) * inv + 127) / 255;
+    0xff00_0000 | (r << 16) | (g << 8) | b
+}
 
 /// The value of one field. A name of the theme is still a negative number in it.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -34,6 +56,57 @@ pub enum Got {
     Track(u32),
     /// A spring transition: stiffness and damping ratio.
     Spring(f64, f64),
+    /// The place of a shader spec in `Looks::specs`.
+    Shader(u32),
+}
+
+/// One uniform value parsed from a lowered `Brush.Shader(spec)` string.
+#[derive(Clone, PartialEq, Debug)]
+pub enum SpecUniform {
+    Float(f64),
+    Int(i64),
+    Color(i64),
+    Track(Track),
+}
+
+/// A shader invocation parsed from `Brush.Shader(spec)`, before resolving theme colors and scroll/drag nodes.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ShaderSpec {
+    pub program: u32,
+    pub fallback: i64,
+    pub uniforms: Vec<SpecUniform>,
+}
+
+impl ShaderSpec {
+    /// Parses `"{program}\n{fallback}\n{uniforms...}"`.
+    pub fn read(text: &str) -> Option<ShaderSpec> {
+        let mut lines = text.split('\n');
+        let program = lines.next()?.parse::<u32>().ok()?;
+        let fallback = lines.next()?.parse::<i64>().ok()?;
+        let mut uniforms = Vec::new();
+        for line in lines {
+            if let Some(rest) = line.strip_prefix("f:") {
+                let v = rest.parse::<f64>().unwrap_or(0.0);
+                uniforms.push(SpecUniform::Float(v));
+            } else if let Some(rest) = line.strip_prefix("i:") {
+                let v = rest.parse::<i64>().ok()?;
+                uniforms.push(SpecUniform::Int(v));
+            } else if let Some(rest) = line.strip_prefix("c:") {
+                let v = rest.parse::<i64>().ok()?;
+                uniforms.push(SpecUniform::Color(v));
+            } else if let Some(rest) = line.strip_prefix("t:") {
+                let track = Track::read(rest)?;
+                uniforms.push(SpecUniform::Track(track));
+            } else if !line.is_empty() {
+                return None;
+            }
+        }
+        Some(ShaderSpec {
+            program,
+            fallback,
+            uniforms,
+        })
+    }
 }
 
 /// What a track runs along, with the numbers that the compiler gave.
@@ -46,7 +119,7 @@ pub enum Trail {
 }
 
 /// Points that a value goes along.
-#[derive(PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Track {
     pub along: Trail,
     /// Another number begins it again.
@@ -262,6 +335,12 @@ pub struct Looks {
     tracks: Vec<Track>,
     /// How many of those belong to looks, and so stay.
     learnt: usize,
+    /// AGSL source for each shader program in the current version.
+    pub shaders: Vec<String>,
+    /// Shader specs referenced by `Got::Shader`.
+    specs: Vec<ShaderSpec>,
+    /// How many specs belong to looks, and so stay.
+    learnt_specs: usize,
     places: Vec<Place>,
     /// Views that a theme builds in another way: the theme, the path of the view and that of its own
     pub told: Vec<(i64, String, String)>,
@@ -289,6 +368,7 @@ pub enum Kind {
     View,
     Look,
     Set,
+    ShaderDef,
 }
 
 impl Looks {
@@ -298,9 +378,12 @@ impl Looks {
         self.themes.clear();
         self.places.clear();
         self.tracks.clear();
+        self.shaders.clear();
+        self.specs.clear();
         self.built.clear();
         self.made.clear();
         self.learnt = 0;
+        self.learnt_specs = 0;
     }
 
     /// Reads all that one start told, which `kind` knows the lines of.
@@ -313,6 +396,16 @@ impl Looks {
                 let theme = self.themes.last().map_or(0, |it| it.number);
                 let [view, own] = [0, 1].map(|at| tale.text(line, at).to_owned());
                 self.told.push((theme, view, own));
+                continue;
+            }
+            if kind == Kind::ShaderDef {
+                if let Ok(idx) = usize::try_from(tale.int(line, 0)) {
+                    let src = tale.text(line, 1).to_owned();
+                    if self.shaders.len() <= idx {
+                        self.shaders.resize(idx + 1, String::new());
+                    }
+                    self.shaders[idx] = src;
+                }
                 continue;
             }
             let number = tale.int(line, 0);
@@ -358,15 +451,21 @@ impl Looks {
             }
         }
         self.learnt = self.tracks.len();
+        self.learnt_specs = self.specs.len();
     }
 
     pub fn track(&self, place: u32) -> &Track {
         &self.tracks[place as usize]
     }
 
-    /// Forgets the tracks that views had in this frame. The tree has them now.
+    pub fn spec(&self, place: u32) -> &ShaderSpec {
+        &self.specs[place as usize]
+    }
+
+    /// Forgets the tracks and shader specs that views had in this frame. The tree has them now.
     pub fn forget_tracks(&mut self) {
         self.tracks.truncate(self.learnt);
+        self.specs.truncate(self.learnt_specs);
     }
 
     /// What `Theme.use` told. Before the first screen, no theme is known yet.
@@ -421,7 +520,7 @@ impl Looks {
             let Some(value) = value.parse::<f64>().ok().filter(|it| it.is_finite()) else {
                 continue;
             };
-            let color = (name.split_once(' ')).filter(|_| (0.0..=16_777_215.0).contains(&value));
+            let color = (name.split_once(' ')).filter(|_| (0.0..=4_294_967_295.0).contains(&value));
             match (name, color) {
                 (_, Some(("light", name))) => theme.values.push((Group::Color, named(name), value)),
                 (_, Some(("dark", name))) => theme.values.push((Group::Dark, named(name), value)),
@@ -490,6 +589,44 @@ impl Looks {
                     }
                     _ => return (shared, mark),
                 }
+                continue;
+            }
+            if field == -3 || field == -4 {
+                let fill_at = LOOK
+                    .iter()
+                    .position(|it| *it == "fill")
+                    .expect("a field of `Look`");
+                let got = if field == -3 {
+                    match inputs.next() {
+                        Some(Told::Text(spec)) => ShaderSpec::read(spec).map(|spec| {
+                            self.specs.push(spec);
+                            Got::Shader(self.specs.len() as u32 - 1)
+                        }),
+                        _ => None,
+                    }
+                } else {
+                    match (inputs.next(), inputs.next(), inputs.next()) {
+                        (Some(Told::Int(0)), Some(Told::Int(color)), Some(Told::Text(_))) => {
+                            Some(Got::Int(color))
+                        }
+                        (Some(Told::Int(4)), Some(Told::Int(_)), Some(Told::Text(spec))) => {
+                            ShaderSpec::read(spec).map(|spec| {
+                                self.specs.push(spec);
+                                Got::Shader(self.specs.len() as u32 - 1)
+                            })
+                        }
+                        (Some(Told::Int(1..=3)), Some(Told::Int(_)), Some(Told::Text(_))) => {
+                            continue;
+                        }
+                        _ => None,
+                    }
+                };
+                if got.is_none() {
+                    set.expand_pad();
+                    set.expand_corners();
+                    return (shared, mark);
+                }
+                set.0[fill_at] = got;
                 continue;
             }
             let Some((at, &name)) = usize::try_from(field)
@@ -625,14 +762,21 @@ impl Looks {
     }
 
     /// The colour that was set, as itself or as its place in the table.
+    /// For a shader fill on a part that only takes a plain colour, returns the shader's fallback colour.
     pub fn color(&mut self, theme: i64, set: &Set, field: &str) -> Color {
-        set.int(field)
-            .map_or(Color::None, |value| self.color_of(theme, value))
+        match set.got(field) {
+            Some(Got::Int(value) | Got::Case(value, _)) => self.color_of(theme, value),
+            Some(Got::Shader(at)) => {
+                let fallback = self.specs[at as usize].fallback;
+                self.color_of(theme, fallback)
+            }
+            _ => Color::None,
+        }
     }
 
     pub fn color_of(&mut self, theme: i64, value: i64) -> Color {
         if value >= 0 {
-            return Color::Is(OPAQUE | value as u32);
+            return Color::Is(decode_argb(value));
         }
         // The app's own theme can change, and then only the table does.
         let theme = if theme == self.theme { 0 } else { theme };
@@ -654,7 +798,7 @@ impl Looks {
             let of = |group| self.value(place.theme, place.name, group);
             // A dark one is only there when it's another one.
             let value = dark.then(|| of(Group::Dark)).flatten();
-            OPAQUE | value.or_else(|| of(Group::Color)).unwrap_or(0.0) as u32
+            decode_argb(value.or_else(|| of(Group::Color)).unwrap_or(0.0) as i64)
         };
         self.places.iter().map(color)
     }
@@ -662,12 +806,23 @@ impl Looks {
     /// Whether the page of the app is light, as an eye sees it.
     /// What is behind the bars is in `color`, or else it's the page of the theme.
     pub fn is_light(&self, color: Option<Color>) -> bool {
+        let dark = self.now & DARK != 0;
         let of = |group| self.value(0, named("page"), group);
-        let dark = (self.now & DARK != 0).then(|| of(Group::Dark)).flatten();
-        let page = || dark.or_else(|| of(Group::Color)).unwrap_or(0.0) as u32;
+        let page = || {
+            let v = dark
+                .then(|| of(Group::Dark))
+                .flatten()
+                .or_else(|| of(Group::Color))
+                .unwrap_or(0.0) as i64;
+            let backdrop = if dark { 0xff00_0000 } else { 0xffff_ffff };
+            blend_over(decode_argb(v), backdrop)
+        };
         let color = match color {
-            Some(Color::Is(color)) => color,
-            Some(Color::Named(place)) => self.colors().nth(place as usize).unwrap_or_else(page),
+            Some(Color::Is(argb)) => blend_over(argb, page()),
+            Some(Color::Named(place)) => {
+                let argb = self.colors().nth(place as usize).unwrap_or_else(page);
+                blend_over(argb, page())
+            }
             _ => page(),
         };
         let [_, red, green, blue] = color.to_be_bytes().map(u32::from);

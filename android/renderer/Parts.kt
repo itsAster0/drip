@@ -1,9 +1,12 @@
 package drip.renderer
 
+import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import kotlin.math.max
+import kotlin.math.min
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -200,22 +203,191 @@ internal class TextPart(screen: Screen) : Leaf(screen) {
 }
 
 /** Lines and shapes, such as an icon or a chart. */
-internal class CanvasPart(screen: Screen) : Leaf(screen) {
+internal class CanvasPart(screen: Screen) : Leaf(screen), Mover, Follower {
     private val dashLine = android.graphics.Path()
+    private var shaderTracks: ShaderTracks? = null
+    private val visibleRect = Rect()
 
     var shapes: List<Shape> = emptyList()
         set(value) {
             field = value
+            syncShaderTracks()
             invalidate()
         }
 
-    override fun recolour() {
-        if (shapes.any(Shape::usesTable)) invalidate()
+    fun reshader() {
+        val usesShader = shapes.any { Colours.isShader(it.fill) || Colours.isShader(it.line) }
+        if (usesShader || shaderTracks != null) {
+            syncShaderTracks()
+            invalidate()
+        }
     }
 
+    private fun syncShaderTracks() {
+        val shaders = screen.shaders
+        var list: ArrayList<ShaderTrack>? = null
+        if (shaders != null) {
+            for (i in shapes.indices) {
+                val shape = shapes[i]
+                for (c in 0..1) {
+                    val raw = if (c == 0) shape.fill else shape.line
+                    if (!Colours.isShader(raw)) continue
+                    val paint = shaders.paint(Colours.index(raw)) ?: continue
+                    if (!paint.hasTracks) continue
+                    for (u in paint.uniforms) {
+                        if (u is ShaderUniform.TrackVal) {
+                            (list ?: ArrayList<ShaderTrack>().also { list = it }) += u.track
+                        }
+                    }
+                }
+            }
+        }
+        val tracks = list
+        if (tracks.isNullOrEmpty()) {
+            shaderTracks?.clear(this)
+            shaderTracks = null
+            screen.unregisterShaderView(this)
+            screen.movers.remove(this)
+        } else {
+            val st = shaderTracks ?: ShaderTracks().also { shaderTracks = it }
+            st.update(this, screen.back, tracks)
+            if (st.hasTime) screen.registerShaderView(this) else screen.unregisterShaderView(this)
+            if (st.running && onScreen() && ValueAnimator.areAnimatorsEnabled()) {
+                screen.movers.add(this)
+            } else {
+                screen.movers.remove(this)
+            }
+        }
+    }
+
+    private fun onScreen(): Boolean =
+        isAttachedToWindow && windowVisibility == VISIBLE && width > 0 && height > 0 && getLocalVisibleRect(visibleRect)
+
+    fun wakeShader() {
+        val st = shaderTracks ?: return
+        if (!st.hasTime || !st.running) return
+        if (!onScreen()) return
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            st.step(System.nanoTime() / 1_000_000L, screen.back)
+            invalidate()
+            return
+        }
+        val goesOn = st.step(System.nanoTime() / 1_000_000L, screen.back)
+        invalidate()
+        if (goesOn) screen.movers.add(this)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (shaderTracks?.hasTime == true) {
+            screen.registerShaderView(this)
+            wakeShader()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        screen.unregisterShaderView(this)
+        if (shaderTracks != null) screen.movers.remove(this)
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        if (shaderTracks?.hasTime == true) wakeShader()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (shaderTracks?.hasTime == true) {
+            if (visibility == VISIBLE) wakeShader() else screen.movers.remove(this)
+        }
+    }
+
+    override fun step(now: Long): Boolean {
+        val st = shaderTracks ?: return false
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            st.step(now, screen.back)
+            invalidate()
+            return false
+        }
+        val visible = onScreen()
+        val goesOn = st.step(now, screen.back)
+        if (visible || !goesOn) invalidate()
+        return goesOn && visible
+    }
+
+    override fun moved() {
+        val st = shaderTracks ?: return
+        if (st.hasSource) {
+            st.moved(screen.back)
+            invalidate()
+        }
+    }
+
+    override fun recolour() {
+        val shaders = screen.shaders
+        val needs = shapes.any { s ->
+            s.usesTable() ||
+                (shaders != null && Colours.isShader(s.fill) && shaders.usesTableColor(Colours.index(s.fill))) ||
+                (shaders != null && Colours.isShader(s.line) && shaders.usesTableColor(Colours.index(s.line)))
+        }
+        if (needs) invalidate()
+    }
+
+    private fun shapeBounds(shape: Shape, out: FloatArray) {
+        val n = shape.numbers
+        when (shape.kind) {
+            1 -> {
+                val pad = shape.width * 0.5f
+                val minX = min(n[0], n[2]) - pad
+                val minY = min(n[1], n[3]) - pad
+                val maxX = max(n[0], n[2]) + pad
+                val maxY = max(n[1], n[3]) + pad
+                out[0] = minX
+                out[1] = minY
+                out[2] = max(1f, maxX - minX)
+                out[3] = max(1f, maxY - minY)
+            }
+            2 -> {
+                out[0] = n[0]
+                out[1] = n[1]
+                out[2] = n[2]
+                out[3] = n[3]
+            }
+            3 -> {
+                val r = n[2]
+                out[0] = n[0] - r
+                out[1] = n[1] - r
+                out[2] = r * 2f
+                out[3] = r * 2f
+            }
+            else -> {
+                val b = shape.bounds
+                if (b != null) {
+                    out[0] = b.left
+                    out[1] = b.top
+                    out[2] = max(1f, b.width())
+                    out[3] = max(1f, b.height())
+                } else {
+                    out[0] = 0f
+                    out[1] = 0f
+                    out[2] = width.toFloat()
+                    out[3] = height.toFloat()
+                }
+            }
+        }
+    }
+
+    private val tmpBounds = FloatArray(4)
+
     override fun onDraw(canvas: Canvas) {
+        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        val hw = canvas.isHardwareAccelerated
+        val shaders = screen.shaders
         for (i in shapes.indices) {
             val shape = shapes[i]
+            val fillShader = Colours.isShader(shape.fill)
+            val lineShader = Colours.isShader(shape.line)
+            if (fillShader || lineShader) shapeBounds(shape, tmpBounds)
             if (shape.kind != 1) {
                 val fg = shape.fillGradient
                 if (fg != null) {
@@ -233,6 +405,32 @@ internal class CanvasPart(screen: Screen) : Leaf(screen) {
                             shape.draw(canvas, paint)
                         }
                     }
+                } else if (fillShader) {
+                    val bound = shaders?.bind(
+                        shape.fill,
+                        tmpBounds[0],
+                        tmpBounds[1],
+                        tmpBounds[2],
+                        tmpBounds[3],
+                        screen.unit,
+                        rtl,
+                        screen.colours,
+                        shaderTracks,
+                        screen.back,
+                        hw,
+                    )
+                    if (bound != null) {
+                        screen.fill.color = 0xFF000000.toInt()
+                        screen.fill.shader = bound
+                        shape.draw(canvas, screen.fill)
+                        screen.fill.shader = null
+                    } else {
+                        val fb = shaders?.fallback(shape.fill, screen.colours) ?: 0
+                        if (fb ushr 24 != 0) {
+                            screen.fill.color = fb
+                            shape.draw(canvas, screen.fill)
+                        }
+                    }
                 } else {
                     val fill = screen.colours.of(shape.fill)
                     if (fill ushr 24 != 0) {
@@ -243,40 +441,59 @@ internal class CanvasPart(screen: Screen) : Leaf(screen) {
             }
             if (shape.width > 0) {
                 val lg = shape.lineGradient
-                val line = if (lg == null) screen.colours.of(shape.line) else 0
-                if (lg != null || line ushr 24 != 0) {
-                    val paint = screen.line
-                    val shader = lg?.shader(screen.colours)
-                    var drawStroke = true
-                    if (lg != null) {
-                        if (shader != null) {
-                            paint.color = 0xFF000000.toInt()
-                            paint.shader = shader
-                        } else {
-                            val fallback = lg.fallback(screen.colours)
-                            if (fallback ushr 24 != 0) paint.color = fallback else drawStroke = false
-                        }
+                val paint = screen.line
+                var drawStroke = true
+                if (lg != null) {
+                    val shader = lg.shader(screen.colours)
+                    if (shader != null) {
+                        paint.color = 0xFF000000.toInt()
+                        paint.shader = shader
                     } else {
-                        paint.color = line
+                        val fallback = lg.fallback(screen.colours)
+                        if (fallback ushr 24 != 0) paint.color = fallback else drawStroke = false
                     }
-                    if (drawStroke) {
-                        paint.strokeWidth = shape.width
-                        paint.strokeCap = if (shape.round) Paint.Cap.ROUND else Paint.Cap.BUTT
-                        paint.strokeJoin = if (shape.round) Paint.Join.ROUND else Paint.Join.MITER
-                        paint.pathEffect = shape.dash
-                        if (shape.kind == 1 && shape.dash != null) {
-                            val n = shape.numbers
-                            dashLine.rewind()
-                            dashLine.moveTo(n[0], n[1])
-                            dashLine.lineTo(n[2], n[3])
-                            canvas.drawPath(dashLine, paint)
-                        } else {
-                            shape.draw(canvas, paint)
-                        }
-                        paint.pathEffect = null
+                } else if (lineShader) {
+                    val bound = shaders?.bind(
+                        shape.line,
+                        tmpBounds[0],
+                        tmpBounds[1],
+                        tmpBounds[2],
+                        tmpBounds[3],
+                        screen.unit,
+                        rtl,
+                        screen.colours,
+                        shaderTracks,
+                        screen.back,
+                        hw,
+                    )
+                    if (bound != null) {
+                        paint.color = 0xFF000000.toInt()
+                        paint.shader = bound
+                    } else {
+                        val fb = shaders?.fallback(shape.line, screen.colours) ?: 0
+                        if (fb ushr 24 != 0) paint.color = fb else drawStroke = false
                     }
-                    paint.shader = null
+                } else {
+                    val line = screen.colours.of(shape.line)
+                    if (line ushr 24 != 0) paint.color = line else drawStroke = false
                 }
+                if (drawStroke) {
+                    paint.strokeWidth = shape.width
+                    paint.strokeCap = if (shape.round) Paint.Cap.ROUND else Paint.Cap.BUTT
+                    paint.strokeJoin = if (shape.round) Paint.Join.ROUND else Paint.Join.MITER
+                    paint.pathEffect = shape.dash
+                    if (shape.kind == 1 && shape.dash != null) {
+                        val n = shape.numbers
+                        dashLine.rewind()
+                        dashLine.moveTo(n[0], n[1])
+                        dashLine.lineTo(n[2], n[3])
+                        canvas.drawPath(dashLine, paint)
+                    } else {
+                        shape.draw(canvas, paint)
+                    }
+                    paint.pathEffect = null
+                }
+                paint.shader = null
             }
         }
     }
@@ -293,6 +510,10 @@ internal class CanvasPart(screen: Screen) : Leaf(screen) {
 
     override fun reset() {
         super.reset()
+        shaderTracks?.clear(this)
+        shaderTracks = null
+        screen.unregisterShaderView(this)
+        screen.movers.remove(this)
         shapes = emptyList()
     }
 }

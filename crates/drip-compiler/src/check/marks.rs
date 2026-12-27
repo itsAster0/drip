@@ -73,6 +73,8 @@ pub(crate) const AFTER: &str = "How long the answer takes, on the clock of the t
 pub(crate) const CALLS: &str = "How often this was called in this test";
 pub(crate) const HAPPEN: &str =
     "Makes the event of an effect happen in this test, as when a plugin sends it";
+pub(crate) const SHADER: &str =
+    "Paints a box or a canvas figure on the graphics chip using a pure function";
 pub(crate) const ON_OPEN: &str = "Happens once, when this is shown for the first time";
 pub(crate) const SHARED: &str = "Pairs this part with one of the same key that leaves in the same redraw, so it moves from there";
 pub(crate) const MARK: &str = "Names this part so `scroll.show(key)` can scroll to it";

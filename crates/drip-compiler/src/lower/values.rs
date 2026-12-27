@@ -343,6 +343,7 @@ impl<'t> Lower<'t> {
             ExprKind::ScopeInput(id, at, scope) => {
                 self.scope_input(*id, *at, scope.as_deref(), &ty)
             }
+            ExprKind::Shader(shader) => self.lower_shader(shader, &ty),
         }
     }
 

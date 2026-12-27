@@ -109,9 +109,14 @@ internal fun FloatArray.next(from: Float, speed: Float, slowest: Float): Int {
     return indices.minByOrNull { abs(this[it] - from) } ?: 0
 }
 
+/** Something that follows a [Source]. */
+internal interface Follower {
+    fun moved()
+}
+
 /** Something that others follow, on the main thread. */
 internal interface Source {
-    val followers: ArrayList<BoxPart>
+    val followers: ArrayList<Follower>
 
     /** How far it is, in the way of a track. */
     fun way(along: Int): Float
@@ -120,7 +125,7 @@ internal interface Source {
 /** The phone's back gesture, from 0 to 1. Android moves nothing by itself for it. */
 internal class BackGesture(movers: Movers, private val events: Events, private val screen: Screen) : Source {
     var shared = 0
-    override val followers = ArrayList<BoxPart>(0)
+    override val followers = ArrayList<Follower>(0)
     private var part = 0f
     private var fromRight = false
 
@@ -176,6 +181,8 @@ internal fun interface Mover {
 internal class Movers : Choreographer.FrameCallback {
     private val all = ArrayList<Mover>()
     private var asked = false
+
+    val active get() = all.isNotEmpty()
 
     var seen = false
         set(value) {

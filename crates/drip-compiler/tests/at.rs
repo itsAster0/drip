@@ -251,7 +251,7 @@ fn it_offers_what_a_look_sets() {
             "{code}"
         );
         let fits = fits(code);
-        for want in ["fill: Color", "pad: Space", "pressed: { .. }"] {
+        for want in ["fill: Brush", "pad: Space", "pressed: { .. }"] {
             assert!(fits.iter().any(|fit| fit == want), "{code}: {fits:?}");
         }
     }
@@ -260,22 +260,26 @@ fn it_offers_what_a_look_sets() {
 #[test]
 fn it_offers_the_values_of_a_theme() {
     let theme = "theme Base { colors { soon: #C0322B }  space { tiny: 2 } }\n";
-    for (code, ty, value, other) in [
-        ("look card { fill: .@ }", "Color", ".soon", ".tiny"),
-        ("look card { fill: @ }", "Color", ".soon", ".tiny"),
+    for (code, want_ty, item_ty, value, other) in [
+        ("look card { fill: .@ }", "Brush", "Color", ".soon", ".tiny"),
+        ("look card { fill: @ }", "Brush", "Color", ".soon", ".tiny"),
         (
             "view V() { card(pad: .@) { text(\"a\") } }",
+            "Space",
             "Space",
             ".tiny",
             ".soon",
         ),
     ] {
         let code = format!("{theme}{code}\n");
-        assert_eq!(wants(&code).as_deref(), Some(ty), "{code}");
+        assert_eq!(wants(&code).as_deref(), Some(want_ty), "{code}");
         let fits = fits(&code);
-        assert!(fits.contains(&format!("{value}: {ty}")), "{code}: {fits:?}");
         assert!(
-            !fits.contains(&format!("{other}: {ty}")),
+            fits.contains(&format!("{value}: {item_ty}")),
+            "{code}: {fits:?}"
+        );
+        assert!(
+            !fits.contains(&format!("{other}: {item_ty}")),
             "{code}: {fits:?}"
         );
     }

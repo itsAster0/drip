@@ -1,0 +1,1208 @@
+// 100 randomly generated shader functions to verify compiler -> AGSL -> Android RuntimeShader acceptance.
+
+fn h_mix(a: num, b: num, t: num) -> num { mix(a, b, clamp(t, 0.0, 1.0)) }
+fn h_wave(x: num, k: int) -> num { 0.5 + 0.5 * sin(x * (k + 1)) }
+fn h_tint(c: Color, k: num) -> Color { with_alpha(blend(c, rgba(k, 1.0 - k, 0.5, 1.0), 0.4), 1.0) }
+
+fn rf_0(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  var b = cos(v * 6.283 - t)
+  for j in 1..2 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_1(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  var b = min(max(u, 0.1), max(v, 0.2))
+  a = abs(-a + 0.5)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_2(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  for j in 2..6 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_3(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_mix(u, v, t)
+  var b = h_mix(u, v, t)
+  for j in 2..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_4(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = smoothstep(0.1, 0.9, fract(u + v + t))
+  for j in 1..3 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_5(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  var b = cos(v * 6.283 - t)
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_6(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sqrt(abs(u - v))
+  var b = h_wave(u + v, k)
+  a = abs(-a + 0.5)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_7(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = min(max(u, 0.1), max(v, 0.2))
+  var b = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  for j in 0..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_8(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_wave(u + v, k)
+  var b = sqrt(abs(u - v))
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_9(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_mix(u, v, t)
+  var b = h_mix(u, v, t)
+  a = abs(-a + 0.5)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_10(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_mix(u, v, t)
+  var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_11(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = min(max(u, 0.1), max(v, 0.2))
+  var b = sin(u * 6.283 + t)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_12(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  var b = h_mix(u, v, t)
+  a = abs(-a + 0.5)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_13(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = cos(v * 6.283 - t)
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_14(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = min(max(u, 0.1), max(v, 0.2))
+  var b = sqrt(abs(u - v))
+  a = abs(-a + 0.5)
+  for j in 2..6 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_15(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_16(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  var b = smoothstep(0.1, 0.9, fract(u + v + t))
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_17(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = cos(v * 6.283 - t)
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  a = abs(-a + 0.5)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_18(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sqrt(abs(u - v))
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  for j in 1..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_19(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = h_wave(u + v, k)
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_20(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = smoothstep(0.1, 0.9, fract(u + v + t))
+  for j in 0..2 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_21(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_22(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  var b = sin(u * 6.283 + t)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_23(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  a = abs(-a + 0.5)
+  for j in 0..5 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_24(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_wave(u + v, k)
+  var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  for j in 0..2 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_25(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  var b = sin(u * 6.283 + t)
+  a = abs(-a + 0.5)
+  for j in 0..2 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_26(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = min(max(u, 0.1), max(v, 0.2))
+  a = abs(-a + 0.5)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_27(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = min(max(u, 0.1), max(v, 0.2))
+  for j in 0..5 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_28(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = cos(v * 6.283 - t)
+  a = abs(-a + 0.5)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_29(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  a = abs(-a + 0.5)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_30(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = cos(v * 6.283 - t)
+  a = abs(-a + 0.5)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_31(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sqrt(abs(u - v))
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_32(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  var b = h_mix(u, v, t)
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_33(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  var b = sin(u * 6.283 + t)
+  for j in 2..5 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_34(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sin(u * 6.283 + t)
+  var b = sin(u * 6.283 + t)
+  a = abs(-a + 0.5)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_35(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_36(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = min(max(u, 0.1), max(v, 0.2))
+  var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_37(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  a = abs(-a + 0.5)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_38(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sin(u * 6.283 + t)
+  var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  a = abs(-a + 0.5)
+  for j in 2..5 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_39(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = min(max(u, 0.1), max(v, 0.2))
+  var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  a = abs(-a + 0.5)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_40(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  a = abs(-a + 0.5)
+  for j in 1..6 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_41(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = smoothstep(0.1, 0.9, fract(u + v + t))
+  for j in 0..2 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_42(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  a = abs(-a + 0.5)
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_43(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = min(max(u, 0.1), max(v, 0.2))
+  var b = sqrt(abs(u - v))
+  a = abs(-a + 0.5)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_44(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = min(max(u, 0.1), max(v, 0.2))
+  var b = cos(v * 6.283 - t)
+  for j in 1..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_45(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sqrt(abs(u - v))
+  var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_46(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = cos(v * 6.283 - t)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_47(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  a = abs(-a + 0.5)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_48(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  a = abs(-a + 0.5)
+  for j in 0..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_49(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_mix(u, v, t)
+  var b = smoothstep(0.1, 0.9, fract(u + v + t))
+  for j in 2..3 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_50(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  var b = min(max(u, 0.1), max(v, 0.2))
+  a = abs(-a + 0.5)
+  for j in 0..2 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_51(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  for j in 2..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_52(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_mix(u, v, t)
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_53(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = min(max(u, 0.1), max(v, 0.2))
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  a = abs(-a + 0.5)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_54(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sin(u * 6.283 + t)
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_55(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_mix(u, v, t)
+  var b = cos(v * 6.283 - t)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_56(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  a = abs(-a + 0.5)
+  for j in 2..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_57(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_mix(u, v, t)
+  var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_58(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = min(max(u, 0.1), max(v, 0.2))
+  var b = h_mix(u, v, t)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_59(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sin(u * 6.283 + t)
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  for j in 0..2 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_60(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  var b = h_wave(u + v, k)
+  for j in 2..5 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_61(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_wave(u + v, k)
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  for j in 2..3 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_62(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  var b = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_63(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = sin(u * 6.283 + t)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_64(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = cos(v * 6.283 - t)
+  var b = h_wave(u + v, k)
+  for j in 1..2 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_65(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  var b = smoothstep(0.1, 0.9, fract(u + v + t))
+  a = abs(-a + 0.5)
+  for j in 1..5 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_66(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  var b = sqrt(abs(u - v))
+  a = abs(-a + 0.5)
+  for j in 2..6 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_67(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sqrt(abs(u - v))
+  var b = min(max(u, 0.1), max(v, 0.2))
+  a = abs(-a + 0.5)
+  for j in 1..2 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_68(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_wave(u + v, k)
+  var b = cos(v * 6.283 - t)
+  for j in 0..3 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_69(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_70(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = cos(v * 6.283 - t)
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_71(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_72(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  var b = h_wave(u + v, k)
+  for j in 2..5 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_73(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_74(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sin(u * 6.283 + t)
+  var b = sqrt(abs(u - v))
+  for j in 2..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_75(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  a = abs(-a + 0.5)
+  for j in 1..5 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_76(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sin(u * 6.283 + t)
+  var b = smoothstep(0.1, 0.9, fract(u + v + t))
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_77(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sin(u * 6.283 + t)
+  var b = sin(u * 6.283 + t)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_78(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = sqrt(abs(u - v))
+  a = abs(-a + 0.5)
+  for j in 2..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_79(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sin(u * 6.283 + t)
+  var b = sqrt(abs(u - v))
+  a = abs(-a + 0.5)
+  for j in 2..6 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_80(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_81(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sqrt(abs(u - v))
+  var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  for j in 1..5 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_82(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_mix(u, v, t)
+  var b = cos(v * 6.283 - t)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_83(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  a = abs(-a + 0.5)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_84(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = cos(v * 6.283 - t)
+  var b = min(max(u, 0.1), max(v, 0.2))
+  for j in 0..1 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_85(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = min(max(u, 0.1), max(v, 0.2))
+  var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_86(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = if flag && (u > v || k != 0) { u * 0.7 + 0.15 } else { 1.0 - v * 0.7 }
+  var b = h_mix(u, v, t)
+  for j in 0..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_87(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = smoothstep(0.1, 0.9, fract(u + v + t))
+  var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  a = abs(-a + 0.5)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_88(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_mix(u, v, t)
+  var b = cos(v * 6.283 - t)
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  let odd = clamp((1.0 / 0.0) * 0.0 + sqrt(-1.0) + div(5, 0), 0.0, 1.0)
+  a = clamp(a + odd, 0.0, 1.0)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_89(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_mix(u, v, t)
+  var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  a = abs(-a + 0.5)
+  for j in 0..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_90(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = h_mix(u, v, t)
+  var b = clamp(x / max(width, 1.0) + y / max(height, 1.0), 0.0, 1.0)
+  for j in 0..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_91(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sin(u * 6.283 + t)
+  var b = sin(u * 6.283 + t)
+  for j in 2..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_92(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  var b = cos(v * 6.283 - t)
+  a = abs(-a + 0.5)
+  for j in 0..4 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_93(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = min(max(u, 0.1), max(v, 0.2))
+  a = abs(-a + 0.5)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_94(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  var b = atan2(v - 0.5, u - 0.5) * 0.16 + 0.5
+  a = abs(-a + 0.5)
+  for j in 0..3 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_95(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sin(u * 6.283 + t)
+  var b = min(max(u, 0.1), max(v, 0.2))
+  for j in 2..3 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_96(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  a = abs(-a + 0.5)
+  for j in 2..6 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_97(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = (round(u * 5.0) + div(k, 2) + (k % 3)) * 0.1
+  var b = h_wave(u + v, k)
+  for j in 0..1 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  if !flag {
+    b = 1.0 - b
+  } else if a > b {
+    b = (a + b) * 0.5
+  } else {
+    a = clamp(a + 0.1, 0.0, 1.0)
+  }
+  return h_tint(rgba(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), blue(c), alpha(c)), clamp(red(c) * 0.5 + green(c) * 0.5, 0.0, 1.0))
+}
+fn rf_98(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = sin(u * 6.283 + t)
+  var b = abs(floor(u * 4.0) - ceil(v * 3.0)) * 0.25
+  for j in 1..2 {
+    a = mix(a, fract(b + j * 0.17), 0.3)
+  }
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+fn rf_99(x: num, y: num, u: num, v: num, width: num, height: num, t: num, k: int, flag: bool, c: Color) -> Color {
+  var a = cos(v * 6.283 - t)
+  var b = h_wave(u + v, k)
+  a = abs(-a + 0.5)
+  return blend(c, rgb(clamp(a, 0.0, 1.0), clamp(b, 0.0, 1.0), fract(a + b)), 0.5)
+}
+
+screen Home() {
+  column(width: .fill, height: .fill, pad: 4) {
+    text("Fuzz 100 shaders")
+    grid(10) {
+      box(width: 6, height: 6, fill: shader(rf_0, t: 0.661, k: 1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_1, t: 0.77, k: 4, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_2, t: 0.828, k: -1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_3, t: 0.033, k: -1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_4, t: 0.286, k: -3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_5, t: 0.785, k: 3, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_6, t: 0.754, k: -2, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_7, t: 0.363, k: -3, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_8, t: 0.547, k: 5, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_9, t: 0.308, k: 1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_10, t: 0.69, k: 5, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_11, t: 0.563, k: 0, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_12, t: 0.44, k: 4, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_13, t: 0.73, k: 2, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_14, t: 0.125, k: 3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_15, t: 0.102, k: 3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_16, t: 0.229, k: 2, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_17, t: 0.054, k: 1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_18, t: 0.292, k: 2, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_19, t: 0.8, k: 5, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_20, t: 0.802, k: 4, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_21, t: 0.983, k: -2, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_22, t: 0.529, k: 0, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_23, t: 0.128, k: 5, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_24, t: 0.422, k: 5, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_25, t: 0.778, k: 0, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_26, t: 0.083, k: 5, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_27, t: 0.703, k: 5, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_28, t: 0.165, k: 5, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_29, t: 0.44, k: 1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_30, t: 0.253, k: -3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_31, t: 0.27, k: -3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_32, t: 0.833, k: 1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_33, t: 0.418, k: -1, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_34, t: 0.266, k: 3, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_35, t: 0.362, k: 2, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_36, t: 0.477, k: -3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_37, t: 0.392, k: 0, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_38, t: 0.214, k: 3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_39, t: 0.245, k: -3, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_40, t: 0.179, k: 1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_41, t: 0.195, k: 2, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_42, t: 0.9, k: 5, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_43, t: 0.506, k: 0, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_44, t: 0.905, k: 3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_45, t: 0.406, k: 3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_46, t: 0.825, k: 0, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_47, t: 0.852, k: 1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_48, t: 0.121, k: 0, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_49, t: 0.44, k: 2, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_50, t: 0.224, k: -1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_51, t: 0.701, k: 3, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_52, t: 0.464, k: 1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_53, t: 0.43, k: 4, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_54, t: 0.274, k: 3, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_55, t: 0.773, k: 2, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_56, t: 0.881, k: -2, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_57, t: 0.798, k: 2, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_58, t: 0.883, k: 2, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_59, t: 0.825, k: -1, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_60, t: 0.693, k: 2, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_61, t: 0.317, k: -1, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_62, t: 0.568, k: 0, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_63, t: 0.943, k: 1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_64, t: 0.095, k: 1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_65, t: 0.693, k: 0, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_66, t: 0.986, k: 2, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_67, t: 0.168, k: 1, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_68, t: 0.386, k: -2, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_69, t: 0.598, k: 0, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_70, t: 0.773, k: 5, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_71, t: 0.301, k: 0, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_72, t: 0.061, k: 0, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_73, t: 0.818, k: -3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_74, t: 0.759, k: 4, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_75, t: 0.038, k: 5, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_76, t: 0.114, k: 0, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_77, t: 0.298, k: -2, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_78, t: 0.024, k: 1, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_79, t: 0.19, k: -1, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_80, t: 0.901, k: -2, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_81, t: 0.255, k: 0, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_82, t: 0.078, k: 5, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_83, t: 0.277, k: -1, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_84, t: 0.485, k: 0, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_85, t: 0.533, k: 4, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_86, t: 0.57, k: 5, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_87, t: 0.083, k: -2, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_88, t: 0.131, k: 2, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_89, t: 0.717, k: 2, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_90, t: 0.265, k: 2, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_91, t: 0.155, k: 3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_92, t: 0.737, k: 5, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_93, t: 0.314, k: 2, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_94, t: 0.769, k: 5, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_95, t: 0.063, k: -1, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_96, t: 0.386, k: 3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_97, t: 0.851, k: -1, flag: false, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_98, t: 0.342, k: -3, flag: true, c: #336699, else: #336699)) { }
+      box(width: 6, height: 6, fill: shader(rf_99, t: 0.191, k: -2, flag: true, c: #336699, else: #336699)) { }
+    }
+  }
+}
+fn main() { open(Home()) }

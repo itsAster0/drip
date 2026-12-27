@@ -99,6 +99,14 @@ struct Trails {
     follows: Vec<(Trail, Follow)>,
 }
 
+/// One live shader paint slot in `Tree::paints`, owned by a box or canvas node.
+struct LivePaint {
+    node: Id,
+    view: u32,
+    theme: i64,
+    spec: super::looks::ShaderSpec,
+}
+
 /// A sheet is where it belongs, and a finger can pull it to where nobody sees it.
 const AWAY: Rest = Rest {
     places: Places::Away,
@@ -231,7 +239,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 65] = {
+const MEANS: [(&str, Means); 66] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -287,6 +295,7 @@ const MEANS: [(&str, Means); 65] = {
         ("theme.view", Means::Look(LookKind::View)),
         ("look", Means::Look(LookKind::Look)),
         ("look.set", Means::Look(LookKind::Set)),
+        ("shader.def", Means::Look(LookKind::ShaderDef)),
         ("theme.use", Means::Theme),
         ("draw.themed", Means::Themed),
         ("screen.go", Means::Go),
@@ -499,6 +508,8 @@ pub struct Views {
     pub warn_shared: bool,
     /// Log once per missing key when `scroll.show` finds no matching part or scroll. Off in release on a phone.
     pub warn_scroll: bool,
+    /// Log once per refused shader on the renderer. Off in release on a phone.
+    pub warn_shaders: bool,
     /// Keys that already logged a duplicate-shared warning on their screen.
     warned_shared: std::collections::HashSet<(u64, String)>,
     /// Missing-key messages already logged by `scroll.show`.
@@ -559,6 +570,11 @@ pub struct Views {
     looks: Looks,
     /// The version that `looks` come from.
     dressed: Option<u64>,
+    /// Shaders changed since the last frame and must be pushed to `Tree`.
+    shaders_dirty: bool,
+    /// Active shader fills indexed by their wire paint slot.
+    live_paints: Vec<Option<LivePaint>>,
+    free_paints: Vec<u32>,
     /// Everything gets its look again before the next frame.
     dress: bool,
     /// Some theme builds a view in its own way, or did in an older version
@@ -647,6 +663,7 @@ impl Views {
             warn_canvas: false,
             warn_shared: false,
             warn_scroll: false,
+            warn_shaders: false,
             warned_shared: std::collections::HashSet::new(),
             warned_scroll: std::collections::HashSet::new(),
             part_marks: std::collections::HashMap::new(),
@@ -683,6 +700,9 @@ impl Views {
             drawing: NONE,
             looks: Looks::default(),
             dressed: None,
+            shaders_dirty: false,
+            live_paints: Vec::new(),
+            free_paints: Vec::new(),
             dress: false,
             built: false,
             font_scale: 1.0,

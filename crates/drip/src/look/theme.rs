@@ -129,7 +129,13 @@ struct Row {
 }
 
 pub fn hex(value: u32) -> String {
-    format!("#{:06X}", value & 0xff_ffff)
+    let inv_a = (value >> 24) & 0xff;
+    if inv_a == 0 {
+        format!("#{:06X}", value & 0xff_ffff)
+    } else {
+        let pct = ((255 - inv_a) * 100 + 127) / 255;
+        format!("#{:06X} ({pct}%)", value & 0xff_ffff)
+    }
 }
 
 fn rows(look: &Look, sight: &Sight) -> Vec<Row> {

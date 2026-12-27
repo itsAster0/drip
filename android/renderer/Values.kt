@@ -2,6 +2,7 @@ package drip.renderer
 
 import android.animation.TimeInterpolator
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.animation.PathInterpolator
 import kotlin.math.cos
@@ -92,7 +93,7 @@ internal fun Reader.look(): Look {
     val numbers = Look.PLAIN.numbers.copyOf()
     val colours = LongArray(4)
     fun length(place: Int, what: String) { numbers[place] = f32(0f, 100_000f, what) }
-    colours[Look.FILL] = colour()
+    colours[Look.FILL] = brush()
     colours[Look.SECOND] = colour()
     numbers[Look.ANGLE] = f32()
     for (corner in 0..3) length(Look.CORNERS + corner, "a corner")
@@ -108,7 +109,7 @@ internal fun Reader.look(): Look {
     length(Look.BEHIND, "a blur")
     val cutOff = bool()
     val pressed = if (bool()) {
-        Look.Pressed(f32(0f, 1f, "an opacity"), f32(0f, 1000f, "a scale"), colour())
+        Look.Pressed(f32(0f, 1f, "an opacity"), f32(0f, 1000f, "a scale"), brush())
     } else {
         null
     }
@@ -217,6 +218,7 @@ internal class Shape(
     val fillGradient: Gradient?,
     val lineGradient: Gradient?,
     val dash: android.graphics.DashPathEffect?,
+    val bounds: RectF? = null,
 ) {
     fun usesTable() = Colours.inTable(fill) || Colours.inTable(line) ||
         fillGradient?.usesTable() == true || lineGradient?.usesTable() == true
@@ -237,9 +239,21 @@ internal fun Reader.shapes(): List<Shape> {
             4 -> FloatArray(0).also { path = path() }
             else -> fail("there is no shape $kind", at - 1)
         }
+        val fill = brush()
+        val line = brush()
+        val width = f32(0f, 100_000f, "a line width")
+        val round = bool()
+        val fillGradient = gradient()
+        val lineGradient = gradient()
+        val dash = dash()
+        val bounds = if (path != null && (Colours.isShader(fill) || Colours.isShader(line))) {
+            RectF().also { path!!.computeBounds(it, true) }
+        } else {
+            null
+        }
         shapes += Shape(
-            kind, numbers, path, colour(), colour(), f32(0f, 100_000f, "a line width"), bool(),
-            gradient(), gradient(), dash(),
+            kind, numbers, path, fill, line, width, round,
+            fillGradient, lineGradient, dash, bounds,
         )
         read++
     }

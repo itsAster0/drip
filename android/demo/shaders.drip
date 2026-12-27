@@ -1,0 +1,168 @@
+// Shaders demo: soft moving background, shimmer loading cards, and glowing canvas ring, in light and dark modes.
+
+theme ShadersTheme {
+  colors {
+    page: #F4F6FB
+    card: #FFFFFF
+    ink: #141824
+    accent: #2563EB
+    on_accent: #FFFFFF
+    hint: #5B6478
+    line: #DDE3F0
+    good: #15803D
+    bad: #DC2626
+  }
+  dark {
+    page: #0D111A
+    card: #161C2A
+    ink: #F1F5F9
+    accent: #60A5FA
+    on_accent: #0B1220
+    hint: #94A3B8
+    line: #2B354B
+    good: #4ADE80
+    bad: #F87171
+  }
+  space { small: 8  medium: 14  large: 20 }
+  corners { card: 18  button: 12 }
+  fonts {
+    body: font("Sans", 15)
+    title: font("Sans", 22, bold: true)
+    small: font("Sans", 13)
+  }
+}
+
+fn soft_backdrop(u: num, v: num, t: num, base: Color, glow_a: Color, glow_b: Color) -> Color {
+  let angle = t * 6.2831853
+  let ax = 0.25 + 0.14 * cos(angle)
+  let ay = 0.22 + 0.10 * sin(angle)
+  let bx = 0.78 + 0.12 * sin(angle)
+  let by = 0.72 + 0.10 * cos(angle)
+  let da = sqrt((u - ax) * (u - ax) + (v - ay) * (v - ay))
+  let db = sqrt((u - bx) * (u - bx) + (v - by) * (v - by))
+  let wa = (1.0 - smoothstep(0.0, 0.78, da)) * 0.18
+  let wb = (1.0 - smoothstep(0.0, 0.82, db)) * 0.14
+  let mid = blend(base, glow_a, wa)
+  return blend(mid, glow_b, wb)
+}
+
+fn shimmer(u: num, v: num, t: num, base: Color, sheen: Color) -> Color {
+  let sweep = t * 1.8 - 0.4
+  let diag = u * 0.85 + v * 0.15
+  let band = 1.0 - smoothstep(0.0, 0.26, abs(diag - sweep))
+  return blend(base, sheen, band * 0.78)
+}
+
+fn glow_ring(u: num, v: num, t: num, core: Color, tip: Color) -> Color {
+  let dx = u - 0.5
+  let dy = v - 0.5
+  let ang = atan2(dy, dx) / 6.2831853 + 0.5
+  let phase = fract(ang - t)
+  let tail = smoothstep(0.15, 0.95, phase)
+  let spark = smoothstep(0.84, 1.0, phase)
+  let base = blend(with_alpha(core, 0.35), core, tail)
+  return blend(base, tip, spark * 0.9)
+}
+
+look card.loading {
+  fill: shader(shimmer, t: over(1400ms, repeat: true), base: .card, sheen: .line, else: .card)
+  corners: .card
+  pad: .large
+  gap: .small
+}
+
+look box.shimmer_bar {
+  fill: shader(shimmer, t: over(1400ms, repeat: true), base: .line, sheen: .card, else: .line)
+  corners: 8
+}
+
+state loading = true
+
+view ShimmerCard(title: text, wide: num) {
+  card(.loading, width: .fill) {
+    box(.shimmer_bar, width: wide, height: 14) { }
+    box(.shimmer_bar, width: .fill, height: 11) { }
+    text(title, .small)
+  }
+}
+
+screen Home() {
+  box(
+    width: .fill
+    height: .fill
+    fill: shader(
+      soft_backdrop
+      t: over(8s, repeat: true)
+      base: .page
+      glow_a: .accent
+      glow_b: .good
+      else: .page
+    )
+  ) {
+    scroll(width: .fill, height: .fill) {
+      column(width: .fill, pad: .large, gap: .medium) {
+        row(width: .fill, justify: .between, align: .center) {
+          column(gap: 4) {
+            text("Shaders", .title)
+            text("Soft backdrop, shimmer cards, and glowing ring", .small)
+          }
+          button(if loading { "Loaded" } else { "Loading" }) { loading = !loading }
+        }
+
+        card(width: .fill, pad: .large, gap: .medium, align: .center) {
+          text("Glowing ring", .small)
+          stack(width: 144, height: 144, align: .center, justify: .center) {
+            canvas("Glowing progress ring", width: 144, height: 144) { w, h =>
+              let cx = w / 2
+              let cy = h / 2
+              let r = min(w, h) / 2 - 12
+              return [
+                circle(cx, cy, r, line: .line, stroke: 10),
+                arc(
+                  cx, cy, r, from: -90, by: 285
+                  line: shader(
+                    glow_ring
+                    t: over(1800ms, repeat: true)
+                    core: .accent
+                    tip: #FFFFFF
+                    else: .accent
+                  )
+                  stroke: 10
+                  round: true
+                ),
+              ]
+            }
+            column(align: .center, gap: 2) {
+              text("79%", .title)
+              text("Syncing", .small)
+            }
+          }
+        }
+
+        text(if loading { "Loading feed" } else { "Feed ready" }, .small)
+        if loading {
+          ShimmerCard("Fetching updates", 160)
+          ShimmerCard("Preparing preview", 120)
+        } else {
+          card(width: .fill) {
+            text("Everything is up to date")
+            text("Tap Loading to preview shimmer cards again", .small)
+          }
+        }
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }
+
+test "shaders demo opens and toggles" {
+  open(Home())
+  check(shows("Shaders"))
+  check(shows("Glowing ring"))
+  check(shows("Fetching updates"))
+  press("Loaded")
+  check(shows("Everything is up to date"))
+  press("Loading")
+  check(shows("Preparing preview"))
+}

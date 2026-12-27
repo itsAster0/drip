@@ -132,6 +132,8 @@ pub(crate) enum Key {
     Anchors(Type, Id, Span),
     /// Tells a look or a theme.
     Dress(Id),
+    /// Tells the AGSL source of each shader used by the app.
+    Shaders,
     /// `refresh()` of a source, for the button of a `page`.
     Again(Id),
     /// Tells what a word made.
@@ -501,6 +503,8 @@ pub(crate) struct Lower<'t> {
     language_ons: Vec<Id>,
     /// Keys already lowered in an earlier `cannot_run` pass that do not need to be lowered again.
     skip: Option<&'t HashSet<Key>>,
+    /// Reachable shaders `(fn_id, agsl)` in index order.
+    shaders: Vec<(Id, String)>,
     f: Frame<'t>,
 }
 
@@ -579,6 +583,14 @@ fn lower_with<'t>(
     lower.uses.iter_mut().for_each(Vec::clear);
     while let Some((id, job)) = lower.jobs.pop_front() {
         lower.make(id, job);
+    }
+    if !lower.shaders.is_empty() {
+        let func = lower.function(Key::Shaders);
+        lower.start_of(func, "shaders".into());
+        lower.others.push(func);
+        while let Some((id, job)) = lower.jobs.pop_front() {
+            lower.make(id, job);
+        }
     }
     // Only the engine calls it.
     lower.others.extend(lower.known.get(&Key::Event));
@@ -745,6 +757,7 @@ impl<'t> Lower<'t> {
             word_messages,
             language_ons,
             skip,
+            shaders: vec![],
             f: Frame::new(0, Place::default(), code),
         }
     }
@@ -960,6 +973,10 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Dress(decl)) => {
                 self.start(id, code(decl, [].into(), &[]), app.decls[decl].span);
                 self.dress_body(decl);
+            }
+            Job::Key(Key::Shaders) => {
+                self.start_own(id);
+                self.shaders_body();
             }
             Job::Key(Key::Again(source)) => {
                 self.start_own(id);

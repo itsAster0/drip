@@ -57,13 +57,15 @@ the end, each a `u8` and its values:
 | 26 | `marks` | node (`scroll`), count `u16`, that many `(place i32, past bool)` | Thresholds in pixels (`0..=2²⁹`) that the renderer watches for `passed`, each with whether the engine currently considers it past. 0 clears them |
 | 27 | `rest_tick` | Same as `rest` | Also ask for a clock tick when a finger chooses a different place |
 | 28 | `scale` | pixels for one unit `f32`, font scale `f32` | Effective display density and font scale (`0.001..=100`) chosen by the engine for the screen and native plugin views. Emitted before `make` on frame 1 and whenever display size changes |
+| 29 | `shaders` | developing `bool`, count `u16`, that many AGSL texts | The whole table of shader programs, omitted when the app uses none. Compiled once off the UI thread; refused programs fall back to each paint's `else` colour and log one line when `developing` is true |
+| 30 | `paints` | count `u16`, that many shader fills | The whole table of live shader fills referenced by colour kind 3, omitted when none are live. Each fill is `program u16`, fallback colour (kind 0–2), count `u8` of uniforms (0 float `f32`, 1 colour kind 0–2, 2 track: `along` + `again bool` + `u16` points of 2 × `f32`, 3 int `i32`) |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
 gets with `phone`.
 A box doesn't cut off its children unless its look says so. A scroll always does.
 
-**Colour**: a kind `u8` and a `u32`. Kind 0 is none, 1 is `0xAARRGGBB`, 2 is a place in the table from `colors`.
+**Colour**: a kind `u8` and a `u32`. Kind 0 is none, 1 is `0xAARRGGBB`, 2 is a place in the table from `colors`, 3 is a place in the table from `paints` (only on box fill, pressed fill, and canvas figure fill or line).
 
 **Look**: fill colour, second colour `gradient` and its angle `f32` in degrees as in CSS (180 goes down), corners 4 × `f32` (top left, top right, bottom right, bottom
 left), border width `f32`, colour and dash length `f32` (0 is solid), shadow blur `f32`, down `f32` and colour, opacity `f32`, scale `f32`, to the right and down from its place 2 × `f32`, turned clockwise in degrees `f32`, blur behind `f32`, cut
@@ -403,7 +405,7 @@ The renderer supports Android 8 (API 26) and newer. Where an older version lacks
 | Android 11 (API 30) | `NumberFormatter` minimum grouping digits | Four-digit numbers in Spanish get a grouping sign (`331` instead of `332`) |
 | Android 11 (API 30) | `WindowInsets.Type` and `WindowInsetsController` | `systemWindowInset*`, `stableInsetBottom`, and `systemUiVisibility` |
 | Android 12 (API 31) | Blur behind (`RenderEffect`), stretch overscroll, bold text setting | Blur behind omitted; glow `EdgeEffect`; normal font weight |
-| Android 13 (API 33) | Per-app language (`LocaleManager`) and `OnBackInvokedCallback` | App keeps picked language in `SharedPreferences`; `onBackPressed` handles back |
+| Android 13 (API 33) | Per-app language (`LocaleManager`), `OnBackInvokedCallback`, and `RuntimeShader` | App keeps picked language in `SharedPreferences`; `onBackPressed` handles back; shaders draw their `else` colour |
 | Android 14 (API 34) | Predictive back gesture (`OnBackAnimationCallback`) and `LocaleConfig` | Plain back on release; app language list not exposed to system settings |
 
 ### Tested on emulators

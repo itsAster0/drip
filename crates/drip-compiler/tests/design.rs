@@ -43,6 +43,11 @@ fn behind(phone: &Phone, what: &str) -> u32 {
             Color::None => at = screen.nodes[&id].parent,
             Color::Is(color) => return color & 0xff_ffff,
             Color::Named(at) => return screen.colors[at as usize] & 0xff_ffff,
+            Color::Shader(idx) => match screen.paints[idx as usize].fallback {
+                Color::Is(color) => return color & 0xff_ffff,
+                Color::Named(at) => return screen.colors[at as usize] & 0xff_ffff,
+                _ => at = screen.nodes[&id].parent,
+            },
         }
     }
     panic!("nothing is behind {what}");

@@ -1,7 +1,7 @@
 //! Calls: which declaration is meant, and which value goes to which input.
 
 use super::marks::{
-    ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, HAPPEN, MARK, Means, OPEN, SHARED,
+    ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, HAPPEN, MARK, Means, OPEN, SHADER, SHARED,
 };
 use super::names::Found;
 use super::values::{Head, Role, a, capital, expr, wrong};
@@ -121,6 +121,10 @@ impl<'a> Checker<'a> {
                 None if name == "happen" => {
                     self.mark(of.span, || Means::Word(HAPPEN));
                     self.happen(args, span)
+                }
+                None if name == "shader" => {
+                    self.mark(of.span, || Means::Word(SHADER));
+                    self.shader_call(args, block, span)
                 }
                 None if name == "together" => {
                     self.error(
@@ -1499,6 +1503,7 @@ impl<'a> Checker<'a> {
                     }
                     None if sig.view.is_some() && self.look_field(&name.text).is_some() => {
                         if let Some((at, value)) = self.look_input(name, &arg.value) {
+                            self.check_shader_fill(sig.view, name, &value);
                             looks.push((at, value));
                         }
                     }
@@ -2938,6 +2943,346 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         self.rows.extend(found);
+    }
+
+    /// `shader(fn_name, arg: val, ..., else: .card)` -> `Brush`.
+    fn shader_call(
+        &mut self,
+        args: &'a [tree::Arg],
+        block: Option<&'a tree::Block>,
+        span: Span,
+    ) -> Expr {
+        if block.is_some() {
+            self.error(
+                "E092",
+                span,
+                "`shader` takes no block",
+                "pass a top-level pure function and `else: ..` inside `shader(...)`",
+            );
+            self.look_at(args, block);
+            return wrong(span);
+        }
+        let Some(first) = args.first() else {
+            self.error(
+                "E092",
+                span,
+                "`shader` needs a function and an `else:` fallback colour",
+                "write `shader(shimmer, t: over(1.2s, repeat: true), else: .card)`",
+            );
+            return wrong(span);
+        };
+        if first.name.is_some() {
+            self.error(
+                "E092",
+                first.value.span,
+                "The first argument to `shader` must be the shader function name",
+                "write `shader(my_shader, ..., else: .card)`",
+            );
+            self.look_at(&args[1..], None);
+            return wrong(span);
+        }
+
+        // Resolve the target function declaration without calling it.
+        let fn_id = match &first.value.kind {
+            Tree::Name(name) => match self.find(name, first.value.span) {
+                Some(Found::Decl(id)) => Some(id),
+                Some(_) => {
+                    self.error(
+                        "E092",
+                        first.value.span,
+                        format!("`{name}` isn't a top-level function"),
+                        "define a top-level pure `fn` that returns `Color`",
+                    );
+                    None
+                }
+                None => {
+                    self.unknown(name, first.value.span, "function");
+                    None
+                }
+            },
+            Tree::Member { of, name } => match self.head(of) {
+                Some(Head::File(file)) => self.find_in(file, &name.text, name.span),
+                _ => {
+                    self.error(
+                        "E092",
+                        first.value.span,
+                        "A shader must be a plain top-level function",
+                        "pass a top-level `fn` name, not an expression or method",
+                    );
+                    None
+                }
+            },
+            _ => {
+                self.error(
+                    "E092",
+                    first.value.span,
+                    "A shader must be a plain top-level function",
+                    "pass a top-level `fn` name, not a closure or expression",
+                );
+                None
+            }
+        };
+
+        let Some(fn_id) = fn_id else {
+            self.look_at(&args[1..], None);
+            return wrong(span);
+        };
+        self.mark(first.value.span, || Means::Decl(fn_id));
+
+        let color_ty = Type::named(self.known.color, &[]);
+        let brush_ty = Type::named(self.known.brush, &[]);
+        let moving_ty = Type::named(self.known.moving, &[]);
+
+        let (inputs, result, generics_empty, fn_kind, has_scope, shown) = {
+            let decl = &self.decls[fn_id];
+            let shown = self.path_of(fn_id);
+            match &decl.kind {
+                DeclKind::Fn(f) => (
+                    f.inputs.clone(),
+                    f.result.clone(),
+                    f.generics.is_empty(),
+                    f.kind,
+                    decl.scope.is_some(),
+                    shown,
+                ),
+                _ => {
+                    let what = self.what(fn_id);
+                    self.error(
+                        "E092",
+                        first.value.span,
+                        format!("`{shown}` is {what}, not a function"),
+                        "pass a pure `fn` that returns `Color`",
+                    );
+                    self.look_at(&args[1..], None);
+                    return wrong(span);
+                }
+            }
+        };
+
+        if !generics_empty || has_scope || fn_kind != tree::FnKind::Plain {
+            self.error(
+                "E092",
+                first.value.span,
+                format!("`{shown}` can't be used as a shader"),
+                "use a plain top-level `fn` without generics, `single`, `worker`, or `in Scope`",
+            );
+            self.look_at(&args[1..], None);
+            return wrong(span);
+        }
+        if result != color_ty {
+            let got = self.show(&result);
+            self.error(
+                "E092",
+                first.value.span,
+                format!("Shader `{shown}` returns `{got}`, but a shader must return `Color`"),
+                "change its return type to `-> Color`",
+            );
+        }
+
+        // Validate parameter list of the shader function.
+        let mut uniforms: Vec<(usize, String, ShaderUniformKind, bool)> = Vec::new();
+        for (idx, input) in inputs.iter().enumerate() {
+            if crate::shader::is_auto_param(&input.name) {
+                if input.ty != Type::Num {
+                    self.error(
+                        "E092",
+                        input.span,
+                        format!(
+                            "Shader coordinate `{}` of `{shown}` must have type `num`",
+                            input.name
+                        ),
+                        format!("write `{}: num`", input.name),
+                    );
+                }
+                continue;
+            }
+            let kind = match &input.ty {
+                Type::Num => Some(ShaderUniformKind::Num),
+                Type::Int => Some(ShaderUniformKind::Int),
+                Type::Bool => Some(ShaderUniformKind::Bool),
+                Type::Named(id, of) if *id == self.known.color && of.is_empty() => {
+                    Some(ShaderUniformKind::Color)
+                }
+                _ => None,
+            };
+            match kind {
+                Some(kind) => uniforms.push((idx, input.name.clone(), kind, input.has_default)),
+                None => {
+                    let got = self.show(&input.ty);
+                    self.error(
+                        "E092",
+                        input.span,
+                        format!(
+                            "Shader input `{}` of `{shown}` has type `{got}`, which shaders don't support",
+                            input.name
+                        ),
+                        "shader inputs can be `num`, `int`, `bool` or `Color`",
+                    );
+                }
+            }
+        }
+
+        if uniforms.len() > crate::shader::MAX_UNIFORMS {
+            self.error(
+                "E092",
+                first.value.span,
+                format!(
+                    "Shader `{shown}` has {} inputs besides coordinates; at most {} are allowed",
+                    uniforms.len(),
+                    crate::shader::MAX_UNIFORMS
+                ),
+                "pass fewer inputs to the shader function",
+            );
+        }
+
+        // Check named arguments passed to `shader(...)`.
+        let mut given: Vec<Option<Expr>> = (0..uniforms.len()).map(|_| None).collect();
+        let mut seen_names: std::collections::HashMap<String, Span> =
+            std::collections::HashMap::new();
+        let mut fallback: Option<Expr> = None;
+
+        for arg in &args[1..] {
+            let Some(name) = &arg.name else {
+                self.error(
+                    "E092",
+                    arg.value.span,
+                    "Arguments to `shader` after the function must be named",
+                    "write `name: value`, and include `else: .card`",
+                );
+                continue;
+            };
+            if let Some(&prev) = seen_names.get(&name.text) {
+                let file = self.ctx.file;
+                self.error(
+                    "E005",
+                    name.span,
+                    format!("`{}` is given twice", name.text),
+                    "leave out one of them",
+                )
+                .note(file, prev, "the first one is here");
+                continue;
+            }
+            seen_names.insert(name.text.clone(), name.span);
+
+            if name.text == "else" {
+                let val = self.value(
+                    &arg.value,
+                    &color_ty,
+                    Role::Other("`else` of `shader` takes"),
+                );
+                if matches!(val.ty, Type::Private(_)) {
+                    self.error(
+                        "E092",
+                        arg.value.span,
+                        "A shader's `else:` fallback can't be `private`",
+                        "pass a non-private colour",
+                    );
+                }
+                fallback = Some(val);
+                continue;
+            }
+            if crate::shader::is_auto_param(&name.text) {
+                self.error(
+                    "E092",
+                    name.span,
+                    format!(
+                        "`{}` is filled in per pixel by the renderer, so don't pass it to `shader`",
+                        name.text
+                    ),
+                    "leave it out of `shader(...)`",
+                );
+                continue;
+            }
+            let Some(pos) = uniforms.iter().position(|u| u.1 == name.text) else {
+                let names: Vec<String> = uniforms.iter().map(|u| u.1.clone()).collect();
+                let fix = match closest(&name.text, names.iter().map(String::as_str)) {
+                    Some(close) => format!("write `{close}:`"),
+                    None if names.is_empty() => "this shader takes only `else:`".into(),
+                    None => format!("it takes {} and `else`", all_of(&names)),
+                };
+                self.error(
+                    "E092",
+                    name.span,
+                    format!("Shader `{shown}` has no input called `{}`", name.text),
+                    fix,
+                );
+                continue;
+            };
+            let (_, _, kind, _) = &uniforms[pos];
+            let val = match kind {
+                ShaderUniformKind::Num => {
+                    // Accept `num` (or `int` coerced to `num`) OR a `Moving` track.
+                    let raw = self.infer_in(
+                        &arg.value,
+                        super::signs::Choice::Look(&moving_ty, &name.text),
+                    );
+                    let raw = self.handled(raw);
+                    let raw = self.look_number(raw, &moving_ty);
+                    self.fit(raw, &moving_ty, Role::Field(&name.text, &shown))
+                }
+                ShaderUniformKind::Int => {
+                    self.value(&arg.value, &Type::Int, Role::Field(&name.text, &shown))
+                }
+                ShaderUniformKind::Bool => {
+                    self.value(&arg.value, &Type::Bool, Role::Field(&name.text, &shown))
+                }
+                ShaderUniformKind::Color => {
+                    self.value(&arg.value, &color_ty, Role::Field(&name.text, &shown))
+                }
+            };
+            if matches!(val.ty, Type::Private(_)) {
+                self.error(
+                    "E092",
+                    arg.value.span,
+                    format!("Shader input `{}` can't be `private`", name.text),
+                    "keep private values out of shaders",
+                );
+            }
+            given[pos] = Some(val);
+        }
+
+        // Check missing required uniforms.
+        for (pos, (_, uname, _, has_default)) in uniforms.iter().enumerate() {
+            if given[pos].is_none() && !has_default {
+                self.error(
+                    "E092",
+                    span,
+                    format!("Shader `{shown}` needs `{uname}:`"),
+                    format!("pass `{uname}: ..` inside `shader(...)`"),
+                );
+            }
+        }
+
+        let fallback = match fallback {
+            Some(fb) => fb,
+            None => {
+                self.error(
+                    "E092",
+                    span,
+                    "`shader` requires an `else:` fallback colour",
+                    "add `else: .card` for phones below Android 13 or if a shader is refused",
+                );
+                wrong(span)
+            }
+        };
+
+        self.shader_uses.push((fn_id, self.ctx.file, span));
+
+        let shader_args = uniforms
+            .into_iter()
+            .zip(given)
+            .map(|((input, _, kind, _), value)| ShaderArg { input, kind, value })
+            .collect();
+
+        expr(
+            ExprKind::Shader(ShaderCall {
+                func: fn_id,
+                args: shader_args,
+                fallback: Box::new(fallback),
+            }),
+            brush_ty,
+            span,
+        )
     }
 }
 

@@ -344,7 +344,7 @@ impl Checker<'_> {
             Some(Type::Nil) | None => None,
             Some(want) => {
                 let ty = self.show(&want);
-                // `.accent` where a colour or canvas brush goes.
+                // `.accent` where a colour or brush goes.
                 if let Some(group) = self.theme_group(&want) {
                     let of_theme = self.theme_names(group).into_iter().map(String::from);
                     names.splice(0..0, named(of_theme.collect(), &ty, "theme"));

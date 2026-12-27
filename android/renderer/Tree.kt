@@ -70,6 +70,8 @@ internal const val SHARE = 25
 internal const val MARKS = 26
 internal const val REST_TICK = 27
 internal const val SCALE = 28
+internal const val SHADERS = 29
+internal const val PAINTS = 30
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -87,6 +89,9 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
     private val nodes = HashMap<Int, Node>().also { it[0] = window }
     private var motions = emptyList<Motion>()
     private var colours = 0
+    private var shaders = 0
+    private var paints = 0
+    private var shaderCompiler: ShaderCompiler? = null
     private var mirrored = false
 
     /** Texts whose words or width have changed in this block. */
@@ -106,6 +111,9 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             while (!reader.ended) reader.change(changes)
             if (reader.highestColour >= colours) {
                 reader.fail("the table of colours has no place ${reader.highestColour}", reader.highestColourAt)
+            }
+            if (reader.highestPaint >= paints) {
+                reader.fail("the table of shaders has no place ${reader.highestPaint}", reader.highestPaintAt)
             }
         } catch (mistake: BadBytes) {
             failed(mistake)
@@ -215,6 +223,24 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 changes += Change(kind, null, table)
             }
             MOTIONS -> motions = List(u16()) { motion() }
+            SHADERS -> {
+                val developing = bool()
+                val count = u16()
+                val sources = ArrayList<String>(count)
+                repeat(count) { sources += text() }
+                shaders = count
+                val compiler = shaderCompiler ?: ShaderCompiler().also { shaderCompiler = it }
+                changes += Change(kind, null, compiler.compileAll(sources, developing))
+            }
+            PAINTS -> {
+                val count = u16()
+                val list = ArrayList<ShaderFill>(count)
+                repeat(count) {
+                    list += shaderFill(shaders) { nodes[it] ?: fail("there is no node ${it.toUInt()}") }
+                }
+                paints = count
+                changes += Change(kind, null, list)
+            }
             FOCUS -> changes += Change(kind, node().takeIf { it !== window })
             SHOW_PHONE -> {
                 val node = node(PHONE, HOLDER)

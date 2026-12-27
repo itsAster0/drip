@@ -292,10 +292,19 @@ impl<'a, 'b> Tree<'a, 'b> {
         };
         let look = &node.look;
         let moves = look.shift != [0.0; 2] || look.turn != 0.0 || look.scale < 1.0;
-        let color = match look.fill {
+        let resolve = |c: Color| match c {
             Color::None => 0,
             Color::Is(color) => color,
             Color::Named(at) => self.sight.colors.get(at as usize).copied().unwrap_or(0),
+            Color::Shader(_) => 0,
+        };
+        let color = match look.fill {
+            Color::Shader(at) => self
+                .sight
+                .paints
+                .get(at as usize)
+                .map_or(0, |p| resolve(p.fallback)),
+            other => resolve(other),
         };
         let clear = |it: usize| self.node(it).is_some_and(|it| it.look.opacity < 1.0);
         color >> 24 == 0xff && !moves && !self.holders(i).any(clear)
