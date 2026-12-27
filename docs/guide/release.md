@@ -39,8 +39,8 @@ test "people keep what they chose" {
 `drip release app.drip AndroidManifest.xml --try` says all that a real release says. It needs no key and writes nothing:
 
 - which saved names are gone, and what people would lose,
-- for how long a `was`, or an old line that another value starts with, has to stay: as long as people may have the release that still used the old name,
-- which phones get the release over the air, and which need a new app from the store.
+- how long a `was` has to stay: as long as phones may still run a release that used the old name,
+- which phones get the release over the air, and which need a new app from the store. Engine-only updates go over the air unless the app uses a new engine feature; guard optional ones with `if has canvas { chart() } else { summary() }`.
 
 Without `--try` it shows the plan, asks before signing and writing (`--yes` skips the question), and signs the release with the key that `drip keys app.drip` makes once. With `--inside`, it also puts the newest release for the current native build into `release/app`, so a fresh APK starts on it without a new store build.
 

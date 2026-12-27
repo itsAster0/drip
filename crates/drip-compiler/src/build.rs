@@ -321,7 +321,8 @@ fn build_all<'t>(
     }
     let mut module = emit::module(funcs, &numbers, &made.types, &made.tables, &lent, consts);
     module.settings = app.settings;
-    let (needs, look_places, when_places) = collect_needs(&module, &numbers, &chosen);
+    let language = app.files.len().saturating_sub(1);
+    let (needs, look_places, when_places) = collect_needs(&module, &numbers, &chosen, language);
     module.needs = needs;
     let module = drip_code::check(module).map_err(|refused| {
         let place = places
@@ -609,12 +610,60 @@ impl<'t> Built<'t> {
         asks
     }
 
-    /// Every VM instruction present in the emitted module, with its first source place.
+    /// Every VM instruction present in the emitted module, with its first source place
+    /// (resolved out of `language.drip` to the user call site when inlined or called from user code).
     pub fn op_places(&self) -> Vec<(Op, Place)> {
-        let mut first: BTreeMap<u8, (Op, Place)> = BTreeMap::new();
-        for (func, places) in self.module.funcs.iter().zip(&self.places) {
+        let language = self.app.files.len().saturating_sub(1);
+        let unwind = |func_idx: usize, mut place: Place| -> Place {
+            let sites = &self.sites[func_idx];
+            while place.file == language && place.site > 0 {
+                let Some(site) = sites.get(place.site as usize - 1) else {
+                    break;
+                };
+                place = site.call;
+            }
+            place
+        };
+        // First user-file call site for each function, in case a language helper was not inlined.
+        let mut caller_of: HashMap<usize, Place> = HashMap::new();
+        for (func_idx, (func, places)) in self.module.funcs.iter().zip(&self.places).enumerate() {
             for (ins, &place) in func.code.iter().zip(places) {
-                first.entry(ins.op as u8).or_insert((ins.op, place));
+                if ins.op == Op::Call {
+                    let target = ins.k as usize;
+                    let resolved = unwind(func_idx, place);
+                    if resolved.file != language {
+                        caller_of.entry(target).or_insert(resolved);
+                    }
+                }
+            }
+        }
+        // Propagate one hop in case a language helper calls another language helper.
+        for _ in 0..4 {
+            let snapshot = caller_of.clone();
+            for (func_idx, func) in self.module.funcs.iter().enumerate() {
+                let Some(&call_place) = snapshot.get(&func_idx) else {
+                    continue;
+                };
+                for ins in &func.code {
+                    if ins.op == Op::Call {
+                        caller_of.entry(ins.k as usize).or_insert(call_place);
+                    }
+                }
+            }
+        }
+        let mut first: BTreeMap<u8, (Op, Place)> = BTreeMap::new();
+        for (func_idx, (func, places)) in self.module.funcs.iter().zip(&self.places).enumerate() {
+            for (ins, &place) in func.code.iter().zip(places) {
+                let mut resolved = unwind(func_idx, place);
+                if resolved.file == language
+                    && let Some(&call_place) = caller_of.get(&func_idx)
+                {
+                    resolved = call_place;
+                }
+                let entry = first.entry(ins.op as u8).or_insert((ins.op, resolved));
+                if entry.1.file == language && resolved.file != language {
+                    entry.1 = resolved;
+                }
             }
         }
         first.into_values().collect()
@@ -813,20 +862,27 @@ fn collect_needs(
     module: &drip_code::Module,
     numbers: &HashMap<FuncId, usize>,
     chosen: &HashMap<FuncId, emit::Chosen>,
+    language: usize,
 ) -> (ModuleNeeds, BTreeMap<u16, Place>, BTreeMap<u8, Place>) {
     let mut whens = 0u64;
-    let mut look_places = BTreeMap::new();
-    let mut when_places = BTreeMap::new();
+    let mut look_places: BTreeMap<u16, Place> = BTreeMap::new();
+    let mut when_places: BTreeMap<u8, Place> = BTreeMap::new();
     let mut ordered_ids: Vec<(usize, FuncId)> = numbers.iter().map(|(&id, &at)| (at, id)).collect();
     ordered_ids.sort_unstable();
     for (_, id) in ordered_ids {
         let func = &chosen[&id];
         for &(look_id, place) in func.looks() {
-            look_places.entry(look_id).or_insert(place);
+            let entry = look_places.entry(look_id).or_insert(place);
+            if entry.file == language && place.file != language {
+                *entry = place;
+            }
         }
         for &(bit, place) in func.whens() {
             whens |= 1u64 << bit;
-            when_places.entry(bit).or_insert(place);
+            let entry = when_places.entry(bit).or_insert(place);
+            if entry.file == language && place.file != language {
+                *entry = place;
+            }
         }
     }
     let looks: Vec<u16> = look_places.keys().copied().collect();
@@ -854,18 +910,18 @@ fn collect_needs(
     }
     for &id in &looks {
         if let Some(def) = drip_code::caps::look_by_id(id) {
-            add_cap(&format!("look.{}", def.name));
+            add_cap(&format!("look:{}", def.name));
         }
     }
     for bit in 0..64u8 {
         if (whens & (1u64 << bit)) != 0
             && let Some(def) = drip_code::caps::when_by_bit(bit)
         {
-            add_cap(&format!("when.{}", def.name));
+            add_cap(&format!("when:{}", def.name));
         }
     }
     for name in module.settings.custom_names() {
-        add_cap(&format!("setting.{name}"));
+        add_cap(&format!("setting:{name}"));
     }
 
     (

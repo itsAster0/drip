@@ -9,7 +9,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 
 | Part | Bytes |
 |---|---|
-| Start | `DRIP`, then the version as `u32`, now 17 |
+| Start | `DRIP`, then the container format (`FORMAT`) as `u32`, now 18 |
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8, `Func` 9), then two `u16`. What a case doesn't use is 0 |
 | `records` | A list. Each is its `name`, and `fields` as a list of `u16`. One that the compiler made has no name. No script changes those, so two are the same when their fields are |
 | `values` | A list of the types of functions that are values. Each is its `name`, `inputs` as a list of `u16`, `lent` as a list of `u8`, `results` as a list of `u16`, and `cases` as a list. Each of those is its `func` as `u32`, and `takes` as 0 or as 1 and the record as `u16` |
@@ -25,10 +25,10 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `nums` | A list of the 64 bits of each |
 | `texts` | A list of texts |
 | `funcs` | A list. Each has the parts below |
-| `settings` | One byte, 0 for defaults or 1 followed by eleven `u32` values |
+| `settings` | A list of non-default `(id: u16, value: u32)` pairs in strictly increasing `id` order |
+| Trailing sections | Zero or more tagged sections: `tag` as `u8`, byte length as `u32`, then payload. Tag `1` (`needs`) carries `whens` as `u64`, sorted `looks` as a list of `u16`, and sorted `caps` as a list of `(name, digest: u64)`. Unknown or duplicate tags are refused |
 
-[Limits](settings.md) in order are heap bytes, warning percent, lower (0 or 1), saved bytes, bytes each, trim bytes,
-threads (0 for automatic), worker bytes, waiting calls, steps and idle inputs. The reader checks bounds and relationships.
+[Limits](settings.md) have permanent IDs in `drip-code/src/caps.rs` (`memory` 0 through `display limit` 12). The reader checks bounds and relationships.
 Values belong to the release and never enter the short name of a build.
 
 | Case of a shape | Bytes |
@@ -48,7 +48,7 @@ Values belong to the release and never enter the short name of a build.
 | `regs` | A list of `u16` |
 | `code` | A list of 8 bytes each: the number of `op`, then `a` `b` `c`, and `k` as `i32` |
 
-A text, such as a name, is a list of UTF-8 bytes. What is yes or no is 1 or 0. Nothing may follow. Bytes that break a rule are refused, never a crash.
+A text, such as a name, is a list of UTF-8 bytes. What is yes or no is 1 or 0. Unknown trailing sections or extra bytes inside a section are refused, never a crash.
 
 **Addresses of an effect.** What a file says with `needs Http("a.com")` is in the name of the effects that it asks for:
 `http.Http.get a.com *.b.com`, in order and with spaces between them. Its first input is then the address, and

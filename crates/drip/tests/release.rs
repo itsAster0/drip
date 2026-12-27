@@ -3204,8 +3204,8 @@ fn main() { open(Home()) }
         "draw.shapes",
         "shader.def",
         "display.size",
-        "look.blur",
-        "look.shader_fill",
+        "look:blur",
+        "look:shader_fill",
     ] {
         reduced.caps.remove(cap);
     }

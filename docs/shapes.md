@@ -86,7 +86,7 @@ Baselines measured in this repository: shipped sample modules are **27–124 kB*
 
 | Area | Estimate | Basis |
 |---|---|---|
-| **Module bytes (`.dripm`)** | **+200 to +400 B** (~0.3%–1.5%) | `needs` trailer: `u64` `whens` (8 B) + 15–30 `LOOK` IDs (30–60 B) + 20–40 used engine effect digests × 8 B (160–320 B). Default `Settings` stays 1 B; 1 custom limit *shrinks* from 53 B to 7 B. Fixed `u16` look IDs add **0 B** (`Ins::Int` is already `i32`) |
+| **Module bytes (`.dripm`)** | **+200 to +400 B** (~0.3%–1.5%) | `needs` trailer: `u64` `whens` (8 B) + 15–30 `LOOK` IDs (30–60 B) + 20–40 used engine effect digests × 8 B (160–320 B). Default `Settings` is 4 B; 1 custom limit *shrinks* from 53 B to 10 B. Fixed `u16` look IDs add **0 B** (`Ins::Int` is already `i32`) |
 | **Release `List` bytes** | **+2 to +4 kB** (build), **+1 to +2 kB** (release) | ~40–80 engine features + built-in `Shape`s; well under the 256 kB `MAX_LIST` limit |
 | **Start time (phone)** | **< 10 µs** per start | Check ~20–40 sorted `(name, u64)` digests and ~20–30 `u16` look IDs at load; tagged `Settings` parse < 1 µs; **0 ns** added per frame (`u16` ID maps via dense `const` lookup table) |
 | **APK size** | **+6 to +12 kB** in `libdrip.so` (~0.4%), **0 B** in `classes.dex` | ~2–4 kB `.rodata` for static capability table (~78 effects + 41 looks + 13 settings) + ~4–8 kB stripped Rust loader/mapper code; no Kotlin changes |

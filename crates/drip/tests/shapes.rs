@@ -1,0 +1,561 @@
+//! Older-engine compatibility sweep: simulates an older build by removing capabilities from both
+//! the build `List` and `EngineCaps`, verifying that compatible scripts ship over the air,
+//! incompatible scripts are refused at both `List` (`lacks`/`accept`) and module load (`check_module`),
+//! and `has` fallbacks strip dead branches cleanly.
+
+use drip_code::caps::{LOOK_SHADER_FILL, look_id, when_bit};
+use drip_code::{Op, check, decode};
+use drip_engine::capabilities::EngineCaps;
+use drip_engine::release::{Feature, Kind, Lack, List, Shape, Signer, accept, lacks};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const NO_GIT: &str = "Nobody else's releases were looked for, because this folder isn't in git\n";
+
+struct Sweep(PathBuf);
+
+impl Sweep {
+    fn new(name: &str) -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("shapes-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Sweep(dir);
+        s.write(
+            "AndroidManifest.xml",
+            "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"in.shapes\">\n  \
+             <uses-sdk android:minSdkVersion=\"26\" />\n  \
+             <uses-permission android:name=\"android.permission.INTERNET\" />\n\
+             </manifest>\n",
+        );
+        s.write(
+            "main.drip",
+            "screen Home() { text(\"v1\") }\nfn main() { open(Home()) }\n",
+        );
+        assert!(s.drip(&["keys", "main.drip"]).0);
+        s
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let full = self.0.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, text).unwrap();
+    }
+
+    fn read(&self, path: &str) -> Vec<u8> {
+        std::fs::read(self.0.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
+    fn drip(&self, args: &[&str]) -> (bool, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_drip"))
+            .env("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"))
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap();
+        let text = [out.stdout, out.stderr].map(|it| String::from_utf8(it).unwrap());
+        (out.status.success(), text.concat().replace(NO_GIT, ""))
+    }
+
+    fn release(&self) -> String {
+        let (ok, text) = self.drip(&["release", "main.drip", "AndroidManifest.xml", "--yes"]);
+        assert!(ok, "{text}");
+        text
+    }
+
+    fn build_list(&self, number: u32) -> List {
+        List::decode(&self.read(&format!("release/builds/{number}.list"))).unwrap()
+    }
+
+    fn write_build_list(&self, number: u32, list: &List) {
+        std::fs::write(
+            self.0.join(format!("release/builds/{number}.list")),
+            list.encode().unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+fn strip_file_locs(line: &str) -> String {
+    // Strip `(file.drip:12:5)` so we can assert no raw IDs, opcodes, or digests appear in the sentence.
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(open) = rest.find(" (") {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 2..];
+        if let Some(close) = after.find(')')
+            && after[..close].contains(".drip:")
+        {
+            rest = &after[close + 1..];
+            continue;
+        }
+        out.push_str(" (");
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn compatible_apps_ship_over_the_air_to_older_engine() {
+    let s = Sweep::new("compat");
+    s.release();
+
+    // Simulate an older engine build missing several newer capabilities + older engine native hash.
+    let mut old_list = s.build_list(1);
+    let mut old_caps = EngineCaps::current();
+    for feat in [
+        Feature {
+            kind: Kind::Op,
+            name: "SortL".into(),
+        },
+        Feature {
+            kind: Kind::Look,
+            name: "blur".into(),
+        },
+        Feature {
+            kind: Kind::Look,
+            name: "when.less_motion".into(),
+        },
+        Feature {
+            kind: Kind::Setting,
+            name: "display width".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "draw.canvas".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "draw.shapes".into(),
+        },
+    ] {
+        old_list.features.remove(&feat);
+    }
+    s.write_build_list(1, &old_list);
+    s.write(
+        "release/builds/1.native",
+        &format!("engine {}\n", "0".repeat(64)),
+    );
+
+    old_caps.ops[Op::SortL as usize] = false;
+    old_caps.looks.remove(&look_id("blur").unwrap());
+    old_caps.whens &= !(1u64 << when_bit("less_motion").unwrap());
+    old_caps.settings.remove(&11);
+    for cap in [
+        "look:blur",
+        "when:less_motion",
+        "setting:display width",
+        "draw.canvas",
+        "draw.shapes",
+    ] {
+        old_caps.caps.remove(cap);
+    }
+
+    // Update the app without using any of those removed capabilities.
+    s.write(
+        "main.drip",
+        "screen Home() {\n  column(pad: 12) {\n    text(\"v2\")\n  }\n}\nfn main() { open(Home()) }\n",
+    );
+    let out = s.release();
+    assert!(
+        out.contains("Over the air to build 1:")
+            && !out.contains("The store needs")
+            && out.contains("A new app for the store would bring the newer engine"),
+        "{out}"
+    );
+
+    let short = old_list.short_name();
+    let sent = List::decode(&s.read(&format!("release/sent/2-{short}.list"))).unwrap();
+    assert!(lacks(&old_list, &sent).is_empty());
+    let mut old_phone_build = old_list.clone();
+    old_phone_build.made_for = short;
+    assert_eq!(
+        accept(
+            &old_phone_build,
+            &old_phone_build,
+            &old_phone_build.key,
+            Signer::First,
+            &sent,
+        ),
+        Ok(())
+    );
+    let bytes = s.read(&format!("release/server/files/{}", sent.files[0].name));
+    let checked = check(decode(&bytes).unwrap()).unwrap();
+    assert!(old_caps.check_module(&checked).is_ok());
+}
+
+#[test]
+fn incompatible_scripts_refused_by_list_and_by_module_load() {
+    struct Case {
+        name: &'static str,
+        app_drip: Option<&'static str>,
+        main_drip: &'static str,
+        expect_reason: &'static str,
+        expect_loc: bool,
+        mutate_list: fn(&mut List),
+        mutate_caps: fn(&mut EngineCaps),
+    }
+
+    let cases = [
+        Case {
+            name: "missing-op",
+            app_drip: None,
+            main_drip: "screen Home() {\n  let items = [3, 1, 2].sort()\n  text(\"{items.len}\")\n}\nfn main() { open(Home()) }\n",
+            expect_reason: "the instruction SortL is missing",
+            expect_loc: true,
+            mutate_list: |l| {
+                l.features.remove(&Feature {
+                    kind: Kind::Op,
+                    name: "SortL".into(),
+                });
+            },
+            mutate_caps: |c| {
+                c.ops[Op::SortL as usize] = false;
+            },
+        },
+        Case {
+            name: "missing-look",
+            app_drip: None,
+            main_drip: "screen Home() {\n  box(blur: 8) { text(\"v2\") }\n}\nfn main() { open(Home()) }\n",
+            expect_reason: "the look blur is missing",
+            expect_loc: true,
+            mutate_list: |l| {
+                l.features.remove(&Feature {
+                    kind: Kind::Look,
+                    name: "blur".into(),
+                });
+            },
+            mutate_caps: |c| {
+                c.looks.remove(&look_id("blur").unwrap());
+                c.caps.remove("look:blur");
+            },
+        },
+        Case {
+            name: "missing-when",
+            app_drip: None,
+            main_drip: "look box {\n  less_motion { opacity: 0.5 }\n}\nscreen Home() { box { text(\"v2\") } }\nfn main() { open(Home()) }\n",
+            expect_reason: "the look when.less_motion is missing",
+            expect_loc: true,
+            mutate_list: |l| {
+                l.features.remove(&Feature {
+                    kind: Kind::Look,
+                    name: "when.less_motion".into(),
+                });
+            },
+            mutate_caps: |c| {
+                c.whens &= !(1u64 << when_bit("less_motion").unwrap());
+                c.caps.remove("when:less_motion");
+            },
+        },
+        Case {
+            name: "missing-setting",
+            app_drip: Some("display width 412\n"),
+            main_drip: "screen Home() { text(\"v2\") }\nfn main() { open(Home()) }\n",
+            expect_reason: "the setting display width is missing",
+            expect_loc: false,
+            mutate_list: |l| {
+                l.features.remove(&Feature {
+                    kind: Kind::Setting,
+                    name: "display width".into(),
+                });
+            },
+            mutate_caps: |c| {
+                c.settings.remove(&11);
+                c.caps.remove("setting:display width");
+            },
+        },
+        Case {
+            name: "missing-effect",
+            app_drip: None,
+            main_drip: "screen Home() {\n  canvas(\"Dot\", width: 40, height: 40) { w, h => [circle(w / 2, h / 2, 10, fill: #2563EB)] }\n}\nfn main() { open(Home()) }\n",
+            expect_reason: "the effect draw.canvas is missing",
+            expect_loc: true,
+            mutate_list: |l| {
+                l.features.remove(&Feature {
+                    kind: Kind::Effect,
+                    name: "draw.canvas".into(),
+                });
+            },
+            mutate_caps: |c| {
+                c.caps.remove("draw.canvas");
+            },
+        },
+        Case {
+            name: "bumped-meaning",
+            app_drip: None,
+            main_drip: "screen Home() {\n  box(pad: 12) { text(\"v2\") }\n}\nfn main() { open(Home()) }\n",
+            expect_reason: "the look pad works differently",
+            expect_loc: true,
+            mutate_list: |l| {
+                l.features
+                    .get_mut(&Feature {
+                        kind: Kind::Look,
+                        name: "pad".into(),
+                    })
+                    .unwrap()
+                    .meaning = 2;
+            },
+            mutate_caps: |c| {
+                *c.caps.get_mut("look:pad").unwrap() ^= 1;
+            },
+        },
+        Case {
+            name: "changed-record-shape",
+            app_drip: None,
+            main_drip: "screen Home() {\n  box(font: font(\"Sans\", 16)) { text(\"v2\") }\n}\nfn main() { open(Home()) }\n",
+            expect_reason: "the look font works differently",
+            expect_loc: true,
+            mutate_list: |l| {
+                let font = l
+                    .types
+                    .iter_mut()
+                    .find(|(k, _)| k.as_str() == "Font" || k.ends_with(".Font"))
+                    .expect("Font type in build list");
+                if let Shape::Record(fields) = font.1 {
+                    fields.pop();
+                } else {
+                    panic!("Font should be a Record");
+                }
+            },
+            mutate_caps: |c| {
+                *c.caps.get_mut("look:font").unwrap() ^= 1;
+            },
+        },
+    ];
+
+    for case in cases {
+        let s = Sweep::new(case.name);
+        s.release();
+        let mut old_list = s.build_list(1);
+        (case.mutate_list)(&mut old_list);
+        s.write_build_list(1, &old_list);
+
+        if let Some(app_drip) = case.app_drip {
+            s.write("app.drip", app_drip);
+        }
+        s.write("main.drip", case.main_drip);
+        let out = s.release();
+        assert!(
+            out.contains("Only with an app from the store for build 1:")
+                && out.contains(case.expect_reason)
+                && out.contains("The store needs build 2:"),
+            "{}: {out}",
+            case.name
+        );
+
+        let reason_line = out
+            .lines()
+            .find(|line| line.contains(case.expect_reason))
+            .unwrap_or_else(|| panic!("{}: missing reason line in {out}", case.name));
+        if case.expect_loc {
+            assert!(
+                reason_line.contains("(main.drip:"),
+                "{}: expected file:line:col in {reason_line}",
+                case.name
+            );
+        }
+        let cleaned = strip_file_locs(reason_line);
+        assert!(
+            !cleaned.chars().any(|c| c.is_ascii_digit()),
+            "{}: error must not contain raw numbers or digests: {reason_line}",
+            case.name
+        );
+
+        // Phone `lacks` + `accept` refuse the new build's release list on the older build.
+        let new_rel = List::decode(&s.read("release/app/release.list")).unwrap();
+        let found_lacks = lacks(&old_list, &new_rel);
+        assert!(
+            found_lacks
+                .iter()
+                .any(|it| matches!(it, Lack::Missing(_) | Lack::Changed(_))),
+            "{}: expected Lack, got {found_lacks:?}",
+            case.name
+        );
+        let mut forged = new_rel.clone();
+        forged.made_for = old_list.short_name();
+        let mut old_phone_build = old_list.clone();
+        old_phone_build.made_for = old_list.short_name();
+        assert!(
+            accept(
+                &old_phone_build,
+                &old_phone_build,
+                &old_phone_build.key,
+                Signer::First,
+                &forged,
+            )
+            .is_err(),
+            "{}: accept should refuse forged list",
+            case.name
+        );
+
+        // Even bypassing `List`, module load (`check_module`) refuses the new module on the older engine.
+        let mod_bytes = s.read(&format!("release/app/files/{}", new_rel.files[0].name));
+        let checked = check(decode(&mod_bytes).unwrap()).unwrap();
+        let mut old_caps = EngineCaps::current();
+        (case.mutate_caps)(&mut old_caps);
+        let err = old_caps
+            .check_module(&checked)
+            .expect_err(&format!("{}: check_module must refuse", case.name));
+        assert!(
+            !err.chars().any(|c| c.is_ascii_digit()),
+            "{}: load error must contain no numbers/digests: {err}",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
+    let s = Sweep::new("has-all");
+    s.release();
+
+    // Remove all 8 `has`-guardable engine capabilities from build 1 and `EngineCaps`.
+    let mut old_list = s.build_list(1);
+    let mut old_caps = EngineCaps::current();
+    for feat in [
+        Feature {
+            kind: Kind::Effect,
+            name: "draw.canvas".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "draw.shapes".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "draw.labels".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "draw.anchors".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "draw.arranged".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "draw.placed".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "shader.def".into(),
+        },
+        Feature {
+            kind: Kind::Look,
+            name: "shader_fill".into(),
+        },
+        Feature {
+            kind: Kind::Look,
+            name: "blur".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "display.size".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "on.past".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "scroll.show".into(),
+        },
+    ] {
+        old_list.features.remove(&feat);
+    }
+    s.write_build_list(1, &old_list);
+
+    old_caps.looks.remove(&look_id("blur").unwrap());
+    old_caps.looks.remove(&LOOK_SHADER_FILL);
+    for cap in [
+        "draw.canvas",
+        "draw.shapes",
+        "draw.labels",
+        "draw.anchors",
+        "draw.arranged",
+        "draw.placed",
+        "shader.def",
+        "look:shader_fill",
+        "look:blur",
+        "display.size",
+        "on.past",
+        "scroll.show",
+    ] {
+        old_caps.caps.remove(cap);
+    }
+
+    let script = "\
+fn tint(u: num, v: num, base: Color) -> Color { base }
+fn pack(area: Area) -> Placed { Placed { size: area.room ?? 0.0, parts: [] } }
+
+view PastWatcher(s: Scrolled) {
+  on s.past(100) { _ => toast(\"past\") }
+}
+
+screen Home() {
+  let scroller = scrolled()
+  column {
+    if has scroll.past {
+      PastWatcher(scroller)
+    } else {
+      text(\"fallback past\")
+    }
+    if has canvas {
+      canvas(\"Dot\", width: 40, height: 40) { w, h => [circle(w / 2, h / 2, 10, fill: #2563EB)] }
+    } else {
+      text(\"fallback canvas\")
+    }
+    if has labels {
+      labels(at: (w, h) => [anchor(w / 2, h / 2, across: .Center, down: .Center)]) { text(\"L\") }
+    } else {
+      text(\"fallback labels\")
+    }
+    if has arranged {
+      arranged(pack, pack) { text(\"A\") }
+    } else {
+      text(\"fallback arranged\")
+    }
+    if has shader {
+      box(fill: shader(tint, base: #2563EB, else: #2563EB)) { text(\"S\") }
+    } else {
+      box(fill: #2563EB) { text(\"fallback shader\") }
+    }
+    if has look.blur {
+      box(blur: 6) { text(\"B\") }
+    } else {
+      box(pad: 6) { text(\"fallback blur\") }
+    }
+    if has Display.use {
+      button(\"Compact\") { Display.use(.Compact) }
+    } else {
+      text(\"fallback display\")
+    }
+    if has scroll.show {
+      button(\"Jump\") { scroller.show(\"top\", at: .Start) }
+    } else {
+      text(\"fallback show\")
+    }
+  }
+}
+fn main() { open(Home()) }
+";
+    s.write("main.drip", script);
+    let out = s.release();
+    assert!(
+        out.contains("Over the air to build 1:")
+            && !out.contains("The store needs")
+            && out.contains("A new app for the store would bring the newer engine"),
+        "{out}"
+    );
+
+    let short = old_list.short_name();
+    let sent = List::decode(&s.read(&format!("release/sent/2-{short}.list"))).unwrap();
+    assert!(lacks(&old_list, &sent).is_empty());
+    let mod_bytes = s.read(&format!("release/server/files/{}", sent.files[0].name));
+    let checked = check(decode(&mod_bytes).unwrap()).unwrap();
+    assert!(old_caps.check_module(&checked).is_ok());
+    // Every `else` text must be in the module, and none of the guarded capabilities.
+    assert!(checked.texts.iter().any(|t| t == "fallback canvas"));
+    assert!(checked.texts.iter().any(|t| t == "fallback blur"));
+    assert!(checked.texts.iter().any(|t| t == "fallback show"));
+}
