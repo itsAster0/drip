@@ -64,15 +64,16 @@ internal class Look(
         const val ANGLE = 0
         const val CORNERS = 1 // and the next three
         const val BORDER = 5
-        const val BLUR = 6
-        const val DOWN = 7
-        const val OPACITY = 8
-        const val SCALE = 9
-        const val BEHIND = 10
-        const val RIGHT = 11
-        const val BELOW = 12
-        const val TURN = 13
-        const val COUNT = 14
+        const val BORDER_DASH = 6
+        const val BLUR = 7
+        const val DOWN = 8
+        const val OPACITY = 9
+        const val SCALE = 10
+        const val BEHIND = 11
+        const val RIGHT = 12
+        const val BELOW = 13
+        const val TURN = 14
+        const val COUNT = 15
 
         const val FILL = 0
         const val SECOND = 1
@@ -97,6 +98,7 @@ internal fun Reader.look(): Look {
     for (corner in 0..3) length(Look.CORNERS + corner, "a corner")
     length(Look.BORDER, "a border")
     colours[Look.EDGE] = colour()
+    length(Look.BORDER_DASH, "a border dash")
     length(Look.BLUR, "a shadow")
     numbers[Look.DOWN] = f32()
     colours[Look.SHADOW] = colour()
@@ -113,7 +115,97 @@ internal fun Reader.look(): Look {
     return Look(numbers, colours, cutOff, pressed)
 }
 
-/** One shape of a canvas. A path is made once, when it is read. */
+/** A canvas gradient whose stops stay symbolic in the colour table. */
+internal class Gradient(
+    val kind: Int,
+    val numbers: FloatArray,
+    val positions: FloatArray,
+    val colours: LongArray,
+) {
+    private var cached: android.graphics.Shader? = null
+    private var cachedVersion = -1
+    private var cachedFallback = 0
+
+    fun usesTable() = colours.any(Colours::inTable)
+
+    /** Resolves into an Android [android.graphics.Shader], or null with [fallback] colour if degenerate. */
+    fun shader(table: Colours): android.graphics.Shader? {
+        if (cachedVersion == table.version) return cached
+        cachedVersion = table.version
+        val resolved = IntArray(colours.size) { table.of(colours[it]) }
+        cachedFallback = resolved.last()
+        cached = when (kind) {
+            1 -> {
+                val dx = numbers[2] - numbers[0]
+                val dy = numbers[3] - numbers[1]
+                if (dx * dx + dy * dy < 1e-6f) null
+                else android.graphics.LinearGradient(
+                    numbers[0], numbers[1], numbers[2], numbers[3],
+                    resolved, positions, android.graphics.Shader.TileMode.CLAMP,
+                )
+            }
+            2 -> android.graphics.RadialGradient(
+                numbers[0], numbers[1], numbers[2],
+                resolved, positions, android.graphics.Shader.TileMode.CLAMP,
+            )
+            else -> sweepShader(numbers[0], numbers[1], numbers[2], numbers[3], resolved, positions)
+        }
+        return cached
+    }
+
+    fun fallback(table: Colours): Int {
+        if (cachedVersion != table.version) shader(table)
+        return cachedFallback
+    }
+
+    companion object {
+        private fun sweepShader(
+            cx: Float,
+            cy: Float,
+            fromDeg: Float,
+            byDeg: Float,
+            resolved: IntArray,
+            positions: FloatArray,
+        ): android.graphics.Shader {
+            val cw = byDeg >= 0f
+            val startDeg = if (cw) fromDeg else fromDeg + byDeg
+            val span = (kotlin.math.abs(byDeg) / 360f).coerceIn(0.0001f, 1f)
+            val n = resolved.size
+            val colors: IntArray
+            val pos: FloatArray
+            if (span >= 0.9999f) {
+                colors = IntArray(n) { i -> if (cw) resolved[i] else resolved[n - 1 - i] }
+                pos = FloatArray(n) { i -> if (cw) positions[i] else 1f - positions[n - 1 - i] }
+            } else {
+                // Split the unused gap in half so round caps at both ends keep their true end colour.
+                val mid = (span + 1f) / 2f
+                colors = IntArray(n + 3)
+                pos = FloatArray(n + 3)
+                for (i in 0 until n) {
+                    val idx = if (cw) i else n - 1 - i
+                    val p = if (cw) positions[i] else 1f - positions[n - 1 - i]
+                    colors[i] = resolved[idx]
+                    pos[i] = p * span
+                }
+                colors[n] = colors[n - 1]
+                pos[n] = mid
+                colors[n + 1] = colors[0]
+                pos[n + 1] = mid
+                colors[n + 2] = colors[0]
+                pos[n + 2] = 1f
+            }
+            val shader = android.graphics.SweepGradient(cx, cy, colors, pos)
+            if (startDeg != 0f) {
+                val matrix = android.graphics.Matrix()
+                matrix.setRotate(startDeg, cx, cy)
+                shader.setLocalMatrix(matrix)
+            }
+            return shader
+        }
+    }
+}
+
+/** One shape of a canvas. A path and dash effect are made once, when read. */
 internal class Shape(
     val kind: Int,
     val numbers: FloatArray,
@@ -122,7 +214,13 @@ internal class Shape(
     val line: Long,
     val width: Float,
     val round: Boolean,
-)
+    val fillGradient: Gradient?,
+    val lineGradient: Gradient?,
+    val dash: android.graphics.DashPathEffect?,
+) {
+    fun usesTable() = Colours.inTable(fill) || Colours.inTable(line) ||
+        fillGradient?.usesTable() == true || lineGradient?.usesTable() == true
+}
 
 internal fun Reader.shapes(): List<Shape> {
     val count = i32()
@@ -139,10 +237,65 @@ internal fun Reader.shapes(): List<Shape> {
             4 -> FloatArray(0).also { path = path() }
             else -> fail("there is no shape $kind", at - 1)
         }
-        shapes += Shape(kind, numbers, path, colour(), colour(), f32(0f, 100_000f, "a line width"), bool())
+        shapes += Shape(
+            kind, numbers, path, colour(), colour(), f32(0f, 100_000f, "a line width"), bool(),
+            gradient(), gradient(), dash(),
+        )
         read++
     }
     return shapes
+}
+
+private fun Reader.gradient(): Gradient? {
+    val kind = u8(3, "a kind of gradient")
+    if (kind == 0) return null
+    val numbers = when (kind) {
+        1 -> FloatArray(4) { f32(-100_000f, 100_000f, "a gradient point") }
+        2 -> floatArrayOf(
+            f32(-100_000f, 100_000f, "a gradient centre"),
+            f32(-100_000f, 100_000f, "a gradient centre"),
+            f32(0.001f, 100_000f, "a gradient radius"),
+        )
+        else -> {
+            val cx = f32(-100_000f, 100_000f, "a gradient centre")
+            val cy = f32(-100_000f, 100_000f, "a gradient centre")
+            val from = f32(-1_000_000f, 1_000_000f, "a gradient angle")
+            val by = f32(-360f, 360f, "a gradient sweep")
+            if (kotlin.math.abs(by) < 0.001f) fail("a sweep gradient needs a non-zero sweep", at - 4)
+            floatArrayOf(cx, cy, from, by)
+        }
+    }
+    val countAt = at
+    val count = u8()
+    if (count !in 2..32) fail("a gradient needs 2 to 32 stops", countAt)
+    val positions = FloatArray(count)
+    val colours = LongArray(count)
+    var prev = 0f
+    for (i in 0 until count) {
+        val posAt = at
+        val pos = f32(0f, 1f, "a gradient stop")
+        if (pos < prev) fail("gradient stops must not go backwards", posAt)
+        prev = pos
+        positions[i] = pos
+        colours[i] = colour()
+    }
+    return Gradient(kind, numbers, positions, colours)
+}
+
+private fun Reader.dash(): android.graphics.DashPathEffect? {
+    val countAt = at
+    val count = u8()
+    if (count == 0) return null
+    if (count < 2 || count > 32 || count % 2 != 0) fail("a dash pattern needs an even count from 2 to 32", countAt)
+    val lengths = FloatArray(count)
+    var any = false
+    for (i in 0 until count) {
+        val v = f32(0f, 100_000f, "a dash length")
+        if (v > 0f) any = true
+        lengths[i] = v
+    }
+    if (!any) fail("a dash pattern needs a length above zero", countAt)
+    return android.graphics.DashPathEffect(lengths, 0f)
 }
 
 private fun Reader.path(): Path {

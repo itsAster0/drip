@@ -166,6 +166,7 @@ internal class TextPart(screen: Screen) : Leaf(screen) {
 
     override fun onDraw(canvas: Canvas) {
         val lines = lines ?: return
+        if (width <= 0 || height <= 0) return
         lines.layout.paint.color = screen.colours.of(lines.ink)
         val shift = lines.shift(width)
         canvas.translate(shift, 0f)
@@ -200,6 +201,8 @@ internal class TextPart(screen: Screen) : Leaf(screen) {
 
 /** Lines and shapes, such as an icon or a chart. */
 internal class CanvasPart(screen: Screen) : Leaf(screen) {
+    private val dashLine = android.graphics.Path()
+
     var shapes: List<Shape> = emptyList()
         set(value) {
             field = value
@@ -207,25 +210,73 @@ internal class CanvasPart(screen: Screen) : Leaf(screen) {
         }
 
     override fun recolour() {
-        if (shapes.any { Colours.inTable(it.fill) || Colours.inTable(it.line) }) invalidate()
+        if (shapes.any(Shape::usesTable)) invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         for (i in shapes.indices) {
             val shape = shapes[i]
-            val fill = screen.colours.of(shape.fill)
-            if (fill ushr 24 != 0 && shape.kind != 1) {
-                screen.fill.color = fill
-                shape.draw(canvas, screen.fill)
+            if (shape.kind != 1) {
+                val fg = shape.fillGradient
+                if (fg != null) {
+                    val paint = screen.fill
+                    val shader = fg.shader(screen.colours)
+                    if (shader != null) {
+                        paint.color = 0xFF000000.toInt()
+                        paint.shader = shader
+                        shape.draw(canvas, paint)
+                        paint.shader = null
+                    } else {
+                        val fallback = fg.fallback(screen.colours)
+                        if (fallback ushr 24 != 0) {
+                            paint.color = fallback
+                            shape.draw(canvas, paint)
+                        }
+                    }
+                } else {
+                    val fill = screen.colours.of(shape.fill)
+                    if (fill ushr 24 != 0) {
+                        screen.fill.color = fill
+                        shape.draw(canvas, screen.fill)
+                    }
+                }
             }
-            val line = screen.colours.of(shape.line)
-            if (line ushr 24 != 0 && shape.width > 0) {
-                val paint = screen.line
-                paint.color = line
-                paint.strokeWidth = shape.width
-                paint.strokeCap = if (shape.round) Paint.Cap.ROUND else Paint.Cap.BUTT
-                paint.strokeJoin = if (shape.round) Paint.Join.ROUND else Paint.Join.MITER
-                shape.draw(canvas, paint)
+            if (shape.width > 0) {
+                val lg = shape.lineGradient
+                val line = if (lg == null) screen.colours.of(shape.line) else 0
+                if (lg != null || line ushr 24 != 0) {
+                    val paint = screen.line
+                    val shader = lg?.shader(screen.colours)
+                    var drawStroke = true
+                    if (lg != null) {
+                        if (shader != null) {
+                            paint.color = 0xFF000000.toInt()
+                            paint.shader = shader
+                        } else {
+                            val fallback = lg.fallback(screen.colours)
+                            if (fallback ushr 24 != 0) paint.color = fallback else drawStroke = false
+                        }
+                    } else {
+                        paint.color = line
+                    }
+                    if (drawStroke) {
+                        paint.strokeWidth = shape.width
+                        paint.strokeCap = if (shape.round) Paint.Cap.ROUND else Paint.Cap.BUTT
+                        paint.strokeJoin = if (shape.round) Paint.Join.ROUND else Paint.Join.MITER
+                        paint.pathEffect = shape.dash
+                        if (shape.kind == 1 && shape.dash != null) {
+                            val n = shape.numbers
+                            dashLine.rewind()
+                            dashLine.moveTo(n[0], n[1])
+                            dashLine.lineTo(n[2], n[3])
+                            canvas.drawPath(dashLine, paint)
+                        } else {
+                            shape.draw(canvas, paint)
+                        }
+                        paint.pathEffect = null
+                    }
+                    paint.shader = null
+                }
             }
         }
     }

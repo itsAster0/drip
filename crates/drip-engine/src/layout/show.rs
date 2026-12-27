@@ -161,6 +161,7 @@ fn show_look(look: &Look, f: &mut Formatter) -> Result {
     }
     for (name, value, usual) in [
         ("border", look.border, usual.border),
+        ("border_dash", look.border_dash, usual.border_dash),
         ("shadow", look.shadow, usual.shadow),
         ("opacity", look.opacity, usual.opacity),
         ("scale", look.scale, usual.scale),

@@ -3,9 +3,11 @@ package drip.renderer
 import android.animation.ValueAnimator
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathEffect
 import android.graphics.Rect
 import android.graphics.Shader
 import android.os.Build
@@ -50,6 +52,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     private val radii = FloatArray(8)
     private var blur: BlurMaskFilter? = null
     private var blurred = 0f
+    private var borderDash: PathEffect? = null
+    private var borderDashed = 0f
     private var gradient: Shader? = null
     private var gradientColours = -1
     private var glass: Glass? = null
@@ -455,8 +459,17 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             paint.strokeWidth = width
             paint.strokeCap = Paint.Cap.BUTT
             paint.strokeJoin = Paint.Join.MITER
+            val dash = if (edgeFallback) 0f else now[Look.BORDER_DASH]
+            if (dash > 0f) {
+                if (borderDashed != dash) {
+                    borderDashed = dash
+                    borderDash = DashPathEffect(floatArrayOf(dash, dash), 0f)
+                }
+                paint.pathEffect = borderDash
+            }
             if (edgeFallback && !even) trace(edge, width / 2)
             shape(canvas, edge, width / 2, paint)
+            if (dash > 0f) paint.pathEffect = null
         }
     }
 
@@ -700,6 +713,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             0.05f, // angle
             0.5f, 0.5f, 0.5f, 0.5f, // corners
             0.5f, // border
+            0.5f, // border dash
             0.5f, // blur
             0.5f, // down
             0.001f, // opacity

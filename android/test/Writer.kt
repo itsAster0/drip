@@ -36,6 +36,7 @@ class Skin(
     val corners: List<Float> = listOf(0f, 0f, 0f, 0f),
     val border: Float = 0f,
     val edge: Ink = Ink.NONE,
+    val borderDash: Float = 0f,
     val blur: Float = 0f,
     val down: Float = 0f,
     val shadow: Ink = Ink.NONE,
@@ -89,7 +90,7 @@ class Writer {
     fun look(node: Int, skin: Skin, motion: Int = 0) = apply {
         u8(5).i32(node).ink(skin.fill).ink(skin.second).f32(skin.angle)
         skin.corners.forEach(::f32)
-        f32(skin.border).ink(skin.edge).f32(skin.blur).f32(skin.down).ink(skin.shadow)
+        f32(skin.border).ink(skin.edge).f32(skin.borderDash).f32(skin.blur).f32(skin.down).ink(skin.shadow)
         f32(skin.opacity).f32(skin.scale).f32(skin.right).f32(skin.below).f32(skin.turn).f32(skin.behind).bool(skin.cutOff).bool(skin.pressed != null)
         skin.pressed?.let { f32(it.opacity).f32(it.scale).ink(it.fill) }
         u16(motion)
@@ -102,7 +103,8 @@ class Writer {
 
     /** The caller writes the shapes. */
     fun canvas(node: Int, shapes: Int) = u8(8).i32(node).i32(shapes)
-    fun ends(fill: Ink, line: Ink, width: Float, round: Boolean) = ink(fill).ink(line).f32(width).bool(round)
+    fun ends(fill: Ink, line: Ink, width: Float, round: Boolean) =
+        ink(fill).ink(line).f32(width).bool(round).u8(0).u8(0).u8(0)
 
     fun input(
         node: Int, run: Int, value: String, hint: String, font: Font, hintInk: Ink, kind: Int = 0, lines: Int = 1, on: Boolean = true,

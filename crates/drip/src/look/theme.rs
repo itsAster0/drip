@@ -215,7 +215,12 @@ fn parts_with(look: &Look, sight: &Sight, name: i64) -> Vec<String> {
             Some(Content::Input(input)) => all.extend([input.style.color, input.hint_color]),
             Some(Content::Image { tint, .. }) => all.push(*tint),
             Some(Content::Canvas(shapes)) => {
-                all.extend(shapes.iter().flat_map(|it| [it.fill, it.line]));
+                for shape in shapes {
+                    all.push(shape.fill);
+                    all.push(shape.line);
+                    all.extend(shape.fill_gradient.stops().iter().map(|s| s.color));
+                    all.extend(shape.line_gradient.stops().iter().map(|s| s.color));
+                }
             }
             _ => {}
         }

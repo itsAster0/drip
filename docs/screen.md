@@ -66,7 +66,7 @@ A box doesn't cut off its children unless its look says so. A scroll always does
 **Colour**: a kind `u8` and a `u32`. Kind 0 is none, 1 is `0xAARRGGBB`, 2 is a place in the table from `colors`.
 
 **Look**: fill colour, second colour `gradient` and its angle `f32` in degrees as in CSS (180 goes down), corners 4 × `f32` (top left, top right, bottom right, bottom
-left), border width `f32` and colour, shadow blur `f32`, down `f32` and colour, opacity `f32`, scale `f32`, to the right and down from its place 2 × `f32`, turned clockwise in degrees `f32`, blur behind `f32`, cut
+left), border width `f32`, colour and dash length `f32` (0 is solid), shadow blur `f32`, down `f32` and colour, opacity `f32`, scale `f32`, to the right and down from its place 2 × `f32`, turned clockwise in degrees `f32`, blur behind `f32`, cut
 off `bool`. Then `pressed` `bool`: when 1, the opacity, scale and fill while a finger is on it follow. So a press shows at once,
 without asking the engine.
 
@@ -78,8 +78,12 @@ with the same number are one link. The first style is for an empty text.
 own), space between letters `f32`, colour, colour behind the letters, bits `u8` (1 underline, 2 strike through).
 
 **Shape**: 1 line (4 × `f32`), 2 rectangle (4 × `f32`, corner `f32`), 3 circle (3 × `f32`), 4 path (a count `u32` of steps: 0 move
-2 × `f32`, 1 line 2, 2 curve 6, 3 close). Each starts with its kind `u8` and ends with fill colour, line colour, line width `f32`
-and round ends `bool`. The count of shapes is a `u32` in front.
+2 × `f32`, 1 line 2, 2 curve 6, 3 close). Each starts with its kind `u8` and ends with fill colour, line colour, line width `f32`,
+round ends `bool`, optional fill gradient, optional line gradient, and dashes: a count `u8` (0 for solid, or an even number from 2 to
+32) followed by that many non-negative lengths `f32` in pixels (at most 100,000, sum > 0). A gradient starts with its kind `u8`: 0 is
+none, 1 linear (`x1, y1, x2, y2` `f32`), 2 radial (`cx, cy` `f32`, `radius` `f32` in 0.001..100,000), 3 sweep (`cx, cy` `f32`, `from`
+`f32`, `by` `f32` in -360..360 with `|by| >= 0.001`), followed by a stop count `u8` (2 to 32) and that many non-decreasing `(at f32 in 0..1, colour)` pairs.
+The count of shapes is a `u32` in front.
 
 **Motion**: kind `u8`. 1 is a time in ms `f32` and a curve of 4 × `f32`, as `cubic-bezier` in CSS. 2 is a spring with a mass of 1: stiffness and
 damping `f32`, in units of a second. A new change to the same node starts from where it is now, and a spring keeps its speed. With "remove animations" on, everything jumps to the

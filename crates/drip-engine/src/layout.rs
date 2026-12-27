@@ -20,8 +20,9 @@ pub use own::{Area, Piece as OwnPiece, Placed};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
-    Color, DragState, Enter, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph,
-    Piece, Pressed, Purpose, Role, Says, Shape, Step, Style, TextAlign, Window,
+    Color, Dash, DragState, Enter, Event, Fit, Form, Gradient, Input, InputKind, Look, Mistake,
+    Motion, Paragraph, Piece, Pressed, Purpose, Role, Says, Shape, Step, Stop, Style, TextAlign,
+    Window,
 };
 pub(crate) use write::longest_rising;
 

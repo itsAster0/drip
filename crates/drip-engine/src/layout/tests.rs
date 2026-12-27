@@ -2620,7 +2620,7 @@ fn the_bytes_of_present_are_those_of_the_docs() {
         &[0; 5],
         &[0; 4],
         &[0; 16],
-        &[0; 9],
+        &[0; 13],
         &[0; 13],
     ]);
     add(&[
@@ -3706,4 +3706,132 @@ fn scale_change_validates_and_replays_on_bare() {
         font.put(&mut bad);
         assert!(screen.apply(&bad).is_err(), "accepted ({unit}, {font})");
     }
+}
+
+#[test]
+fn canvas_gradients_dashes_and_border_dash_round_trip_and_validate() {
+    let mut tree = window(300, 400);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    tree.set_colors([0xff1f_5ae0, 0xff1b_7f4b, 0xffc0_322b]);
+    let box_id = put(&mut tree, WINDOW, Kind::Box, sized(FILL, Size::Fixed(80.0)));
+    tree.set_look(
+        box_id,
+        Some(Look {
+            border: 2.0,
+            border_color: Color::Named(0),
+            border_dash: 6.0,
+            ..Look::default()
+        }),
+    )
+    .unwrap();
+    let shapes = vec![
+        Shape {
+            form: Form::Rectangle([0.0, 0.0, 100.0, 60.0, 8.0]),
+            fill: Color::None,
+            line: Color::None,
+            width: 2.0,
+            round: false,
+            fill_gradient: Gradient::Linear {
+                points: [0.0, 0.0, 100.0, 60.0],
+                stops: vec![
+                    Stop {
+                        at: 0.0,
+                        color: Color::Named(0),
+                    },
+                    Stop {
+                        at: 1.0,
+                        color: Color::Named(1),
+                    },
+                ],
+            },
+            line_gradient: Gradient::None,
+            dash: Dash(vec![6.0, 4.0]),
+        },
+        Shape {
+            form: Form::Circle([50.0, 50.0, 30.0]),
+            fill: Color::None,
+            line: Color::None,
+            width: 4.0,
+            round: true,
+            fill_gradient: Gradient::Radial {
+                center: [50.0, 50.0],
+                radius: 30.0,
+                stops: vec![
+                    Stop {
+                        at: 0.0,
+                        color: Color::Is(0xffff_ffff),
+                    },
+                    Stop {
+                        at: 1.0,
+                        color: Color::Named(0),
+                    },
+                ],
+            },
+            line_gradient: Gradient::Sweep {
+                center: [50.0, 50.0],
+                from: 150.0,
+                by: 240.0,
+                stops: vec![
+                    Stop {
+                        at: 0.0,
+                        color: Color::Named(1),
+                    },
+                    Stop {
+                        at: 0.5,
+                        color: Color::Named(0),
+                    },
+                    Stop {
+                        at: 1.0,
+                        color: Color::Named(2),
+                    },
+                ],
+            },
+            dash: Dash::default(),
+        },
+    ];
+    let canvas_id = put_leaf(&mut tree, WINDOW, Content::Canvas(shapes.clone()), Values::default());
+    let mut screen = Screen::new();
+    let block = tree.present(ruler).unwrap();
+    screen.apply(&block).unwrap();
+    assert_eq!(screen.nodes[&box_id].look.border_dash, 6.0);
+    assert_eq!(
+        screen.nodes[&canvas_id].content,
+        Some(Content::Canvas(shapes))
+    );
+
+    // Invalid gradient and dash bytes are refused.
+    let mut bad_grad = vec![1, change::CANVAS];
+    canvas_id.put(&mut bad_grad);
+    1u32.put(&mut bad_grad);
+    Form::Line([0.0, 0.0, 10.0, 10.0]).put(&mut bad_grad);
+    Color::None.put(&mut bad_grad);
+    Color::None.put(&mut bad_grad);
+    1.0f32.put(&mut bad_grad);
+    false.put(&mut bad_grad);
+    // Radial with radius 0
+    2u8.put(&mut bad_grad);
+    [0.0f32, 0.0, 0.0].put(&mut bad_grad);
+    2u8.put(&mut bad_grad);
+    0.0f32.put(&mut bad_grad);
+    Color::Is(0xffff_0000).put(&mut bad_grad);
+    1.0f32.put(&mut bad_grad);
+    Color::Is(0xff00_00ff).put(&mut bad_grad);
+    0u8.put(&mut bad_grad);
+    0u8.put(&mut bad_grad);
+    assert!(screen.apply(&bad_grad).is_err());
+
+    let mut bad_dash = vec![1, change::CANVAS];
+    canvas_id.put(&mut bad_dash);
+    1u32.put(&mut bad_dash);
+    Form::Line([0.0, 0.0, 10.0, 10.0]).put(&mut bad_dash);
+    Color::None.put(&mut bad_dash);
+    Color::Is(0xff00_0000).put(&mut bad_dash);
+    1.0f32.put(&mut bad_dash);
+    false.put(&mut bad_dash);
+    0u8.put(&mut bad_dash);
+    0u8.put(&mut bad_dash);
+    // Odd dash count 3
+    3u8.put(&mut bad_dash);
+    [4.0f32, 2.0, 4.0].put(&mut bad_dash);
+    assert!(screen.apply(&bad_dash).is_err());
 }

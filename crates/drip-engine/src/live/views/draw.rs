@@ -5,8 +5,8 @@ use super::list::Seek;
 use super::tree::{LEAVES, SUBMITS};
 use super::*;
 use crate::layout::{
-    Along, Area, Changes, Color, Content, Event, Form, Look, Measure, Mistake, Placed, ScrollWay,
-    Shape, Step,
+    Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, Look, Measure, Mistake,
+    Placed, ScrollWay, Shape, Step,
 };
 use crate::values;
 use drip_code::border::{Engine, Kept, More, Rest as Left, Row};
@@ -2998,6 +2998,9 @@ fn canvas_shapes(
             line,
             width,
             round: *round,
+            fill_gradient: Gradient::None,
+            line_gradient: Gradient::None,
+            dash: Dash::default(),
         });
     }
     Some((out, skipped))

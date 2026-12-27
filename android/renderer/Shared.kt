@@ -573,8 +573,11 @@ internal class SharedFlight(
             paint.strokeWidth = stroke
             paint.strokeCap = Paint.Cap.BUTT
             paint.strokeJoin = Paint.Join.MITER
+            val dash = if (edgeFallback) 0f else curNumbers[Look.BORDER_DASH]
+            if (dash > 0f) paint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(dash, dash), 0f)
             if (edgeFallback && !even) trace(edge, w, h, stroke / 2f)
             shape(canvas, edge, w, h, stroke / 2f, even, paint)
+            if (dash > 0f) paint.pathEffect = null
         }
     }
 

@@ -367,6 +367,7 @@ records! {
         corners: [f32; 4] = 0.0 to 100_000.0,
         border: f32 = 0.0 to 100_000.0,
         border_color: Color,
+        border_dash: f32 = 0.0 to 100_000.0,
         shadow: f32 = 0.0 to 100_000.0,
         shadow_down: f32,
         shadow_color: Color,
@@ -419,6 +420,9 @@ records! {
         line: Color,
         width: f32 = 0.0 to 100_000.0,
         round: bool,
+        fill_gradient: Gradient,
+        line_gradient: Gradient,
+        dash: Dash,
     }
 
     /// What the phone tells about its window. Lengths are pixels.
@@ -479,6 +483,7 @@ impl Default for Look {
             corners: [0.0; 4],
             border: 0.0,
             border_color: Color::None,
+            border_dash: 0.0,
             shadow: 0.0,
             shadow_down: 0.0,
             shadow_color: Color::None,
@@ -579,6 +584,217 @@ impl Wire for Step {
             3 => Step::Close,
             _ => return r.wrong(at, "an unknown step of a path"),
         })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stop {
+    pub at: f32,
+    pub color: Color,
+}
+
+/// The most stops in a canvas gradient, and the most intervals in a dash pattern.
+pub const MOST_STOPS: usize = 32;
+pub const MOST_DASH: usize = 32;
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub enum Gradient {
+    #[default]
+    None,
+    Linear {
+        points: [f32; 4],
+        stops: Vec<Stop>,
+    },
+    Radial {
+        center: [f32; 2],
+        radius: f32,
+        stops: Vec<Stop>,
+    },
+    Sweep {
+        center: [f32; 2],
+        from: f32,
+        by: f32,
+        stops: Vec<Stop>,
+    },
+}
+
+impl Gradient {
+    fn put_stops(stops: &[Stop], out: &mut Vec<u8>) {
+        let count = stops.len().min(MOST_STOPS);
+        (count as u8).put(out);
+        let mut prev = 0.0f32;
+        for stop in &stops[..count] {
+            let at = stop.at.within(0.0, 1.0).max(prev);
+            prev = at;
+            at.put(out);
+            stop.color.put(out);
+        }
+    }
+
+    fn get_stops(r: &mut Reader) -> Result<Vec<Stop>, Mistake> {
+        let at = r.at;
+        let count = u8::get(r)? as usize;
+        if !(2..=MOST_STOPS).contains(&count) {
+            return r.wrong(at, "a gradient needs 2 to 32 stops");
+        }
+        let mut stops = Vec::with_capacity(count);
+        let mut prev = 0.0f32;
+        for _ in 0..count {
+            let pos_at = r.at;
+            let pos: f32 = Limited::get_within(r, 0.0, 1.0)?;
+            if pos < prev {
+                return r.wrong(pos_at, "gradient stops must not go backwards");
+            }
+            prev = pos;
+            stops.push(Stop {
+                at: pos,
+                color: Color::get(r)?,
+            });
+        }
+        Ok(stops)
+    }
+
+    pub fn stops(&self) -> &[Stop] {
+        match self {
+            Gradient::None => &[],
+            Gradient::Linear { stops, .. }
+            | Gradient::Radial { stops, .. }
+            | Gradient::Sweep { stops, .. } => stops,
+        }
+    }
+}
+
+impl Wire for Gradient {
+    fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            Gradient::None => 0u8.put(out),
+            Gradient::Linear { points, stops } if stops.len() >= 2 => {
+                1u8.put(out);
+                points.within(-100_000.0, 100_000.0).put(out);
+                Self::put_stops(stops, out);
+            }
+            Gradient::Radial {
+                center,
+                radius,
+                stops,
+            } if stops.len() >= 2 => {
+                2u8.put(out);
+                center.within(-100_000.0, 100_000.0).put(out);
+                radius.within(0.001, 100_000.0).put(out);
+                Self::put_stops(stops, out);
+            }
+            Gradient::Sweep {
+                center,
+                from,
+                by,
+                stops,
+            } if stops.len() >= 2 && by.is_finite() && by.abs() >= 0.001 => {
+                3u8.put(out);
+                center.within(-100_000.0, 100_000.0).put(out);
+                from.within(-1_000_000.0, 1_000_000.0).put(out);
+                by.within(-360.0, 360.0).put(out);
+                Self::put_stops(stops, out);
+            }
+            _ => 0u8.put(out),
+        }
+    }
+
+    fn get(r: &mut Reader) -> Result<Self, Mistake> {
+        let at = r.at;
+        Ok(match u8::get(r)? {
+            0 => Gradient::None,
+            1 => Gradient::Linear {
+                points: [
+                    Limited::get_within(r, -100_000.0, 100_000.0)?,
+                    Limited::get_within(r, -100_000.0, 100_000.0)?,
+                    Limited::get_within(r, -100_000.0, 100_000.0)?,
+                    Limited::get_within(r, -100_000.0, 100_000.0)?,
+                ],
+                stops: Self::get_stops(r)?,
+            },
+            2 => Gradient::Radial {
+                center: [
+                    Limited::get_within(r, -100_000.0, 100_000.0)?,
+                    Limited::get_within(r, -100_000.0, 100_000.0)?,
+                ],
+                radius: Limited::get_within(r, 0.001, 100_000.0)?,
+                stops: Self::get_stops(r)?,
+            },
+            3 => {
+                let center = [
+                    Limited::get_within(r, -100_000.0, 100_000.0)?,
+                    Limited::get_within(r, -100_000.0, 100_000.0)?,
+                ];
+                let from = Limited::get_within(r, -1_000_000.0, 1_000_000.0)?;
+                let by_at = r.at;
+                let by: f32 = Limited::get_within(r, -360.0, 360.0)?;
+                if by.abs() < 0.001 {
+                    return r.wrong(by_at, "a sweep gradient needs a non-zero sweep");
+                }
+                Gradient::Sweep {
+                    center,
+                    from,
+                    by,
+                    stops: Self::get_stops(r)?,
+                }
+            }
+            _ => return r.wrong(at, "an unknown kind of gradient"),
+        })
+    }
+
+    fn colors(&self) -> usize {
+        self.stops()
+            .iter()
+            .map(|stop| stop.color.colors())
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// Alternating dash and gap lengths in pixels for a canvas shape stroke. Empty is solid.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Dash(pub Vec<f32>);
+
+impl Wire for Dash {
+    fn put(&self, out: &mut Vec<u8>) {
+        let len = self.0.len().min(MOST_DASH) & !1;
+        let valid = len >= 2
+            && self.0[..len]
+                .iter()
+                .all(|&v| v.is_finite() && (0.0..=100_000.0).contains(&v))
+            && self.0[..len].iter().any(|&v| v > 0.0);
+        if !valid {
+            0u8.put(out);
+            return;
+        }
+        (len as u8).put(out);
+        for &v in &self.0[..len] {
+            v.put(out);
+        }
+    }
+
+    fn get(r: &mut Reader) -> Result<Self, Mistake> {
+        let at = r.at;
+        let count = u8::get(r)? as usize;
+        if count == 0 {
+            return Ok(Dash(Vec::new()));
+        }
+        if !(2..=MOST_DASH).contains(&count) || !count.is_multiple_of(2) {
+            return r.wrong(at, "a dash pattern needs an even count from 2 to 32");
+        }
+        let mut out = Vec::with_capacity(count);
+        let mut any = false;
+        for _ in 0..count {
+            let v: f32 = Limited::get_within(r, 0.0, 100_000.0)?;
+            if v > 0.0 {
+                any = true;
+            }
+            out.push(v);
+        }
+        if !any {
+            return r.wrong(at, "a dash pattern needs a length above zero");
+        }
+        Ok(Dash(out))
     }
 }
 
