@@ -197,12 +197,30 @@ impl Tree {
         true
     }
 
-    /// How long a motion of the table takes. The engine has no springs for this.
+    /// How long a motion of the table takes, in milliseconds.
     fn length(&self, motion: u16) -> i64 {
         let at = usize::from(motion).checked_sub(1);
         match at.and_then(|at| self.motions.now.get(at)) {
             Some(Motion::Time { ms, .. }) => (ms.ceil() as i64).clamp(0, LONGEST),
-            _ => 0,
+            Some(Motion::Spring { stiffness, damping }) => spring_ms(*stiffness, *damping),
+            None => 0,
         }
     }
+}
+
+/// How long a spring of mass 1 takes to settle within a thousandth of the way, capped at 10 seconds. Matches the renderer.
+pub fn spring_ms(stiffness: f32, damping: f32) -> i64 {
+    let pull = stiffness.sqrt();
+    let ratio = damping / (2.0 * pull);
+    let slowest = if ratio <= 1.0 {
+        ratio * pull
+    } else {
+        stiffness / (ratio * pull + pull * (ratio * ratio - 1.0).sqrt())
+    };
+    let seconds = if slowest > 0.0 && slowest.is_finite() {
+        (7.0 / slowest).min(10.0)
+    } else {
+        10.0
+    };
+    ((seconds * 1000.0).ceil() as i64).clamp(1, LONGEST)
 }

@@ -155,6 +155,8 @@ pub(crate) struct Known {
     pub theme: Id,
     pub look: Id,
     pub whens: Id,
+    pub transition: Id,
+    pub spring: Id,
     pub change: Id,
     /// The function, not the type of what `on` waits for
     pub own_event: Id,

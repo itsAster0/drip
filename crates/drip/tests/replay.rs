@@ -989,3 +989,35 @@ fn what_a_phone_wrote_down_can_still_be_read() {
         assert!(same.is_err(), "without{gone}");
     }
 }
+
+#[test]
+fn spring_exit_replays_cleanly() {
+    let source = r#"
+look card.note { enter: .Fade  exit: .Grow  transition: spring(300, damping: 0.8) }
+state shown = true
+screen Home() {
+  column {
+    button("Hide") { shown = false }
+    if shown { card(.note) { text("Leaving") } }
+  }
+}
+fn main() { open(Home()) }
+"#;
+    let mut runs = Runs::of("spring_replay", source, CAMPUS);
+    // Turn motion on, as on a real phone, so `exit` uses the spring and waits until rest.
+    runs.deliver(&[Window::event(false, true)]);
+    runs.press("Hide");
+    assert!(runs.screen.window.shows("Leaving"));
+    // Advance past the spring's settling time (506ms) so the wake drops the exiting node.
+    runs.wait(600);
+    assert!(!runs.screen.window.shows("Leaving"));
+    let text = runs.ends();
+    let said = runs.replay(&[]);
+    assert!(!said.contains("isn't the same"), "{said}\n{text}");
+    let look = drip(
+        &runs.folder,
+        &["look", "screen", "app.drip", "--from", "report.txt"],
+    );
+    assert_eq!(look.0, 0, "{}", look.1);
+    assert!(!look.1.contains("Leaving"), "{}", look.1);
+}

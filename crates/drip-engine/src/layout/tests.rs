@@ -1835,6 +1835,61 @@ fn a_part_comes_and_goes_as_its_ways_say() {
 }
 
 #[test]
+fn a_spring_exit_ends_at_rest() {
+    use super::ways::spring_ms;
+
+    // Underdamped (ratio 0.8), critically damped (1.0), overdamped (2.0), and very slow (capped at 10s).
+    let k = 300.0f32;
+    let under = 2.0 * 0.8 * k.sqrt();
+    let crit = 2.0 * 1.0 * k.sqrt();
+    let over = 2.0 * 2.0 * k.sqrt();
+    assert_eq!(spring_ms(k, under), 506);
+    assert_eq!(spring_ms(k, crit), 405);
+    assert_eq!(spring_ms(k, over), 1509);
+    assert_eq!(spring_ms(0.01, 0.01), 10_000);
+
+    let mut tree = window(100, 200);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+    let motion = tree.motion_for(Motion::Spring {
+        stiffness: k,
+        damping: under,
+    });
+    let fixed = Values {
+        size: [Size::Fixed(50.0), Size::Fixed(20.0)],
+        ..Values::default()
+    };
+    let card = put(&mut tree, WINDOW, Kind::Box, fixed);
+    tree.set_ways(
+        card,
+        Ways {
+            enter: Way::Fade,
+            exit: Way::Grow,
+            motion,
+        },
+    )
+    .unwrap();
+    tree.comes(card).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.motions.len(), 1);
+
+    tree.goes(card).unwrap();
+    tree.remove(card).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert!(screen.nodes.contains_key(&card));
+    assert_eq!(tree.next_end(), Some(506));
+
+    tree.set_now(505);
+    assert!(tree.present(ruler).unwrap().is_empty());
+    assert!(screen.nodes.contains_key(&card));
+
+    tree.set_now(506);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert!(!screen.nodes.contains_key(&card));
+    assert_eq!(tree.next_end(), None);
+}
+
+#[test]
 fn a_row_can_stand_on_one_line_of_writing() {
     // Letters of this size are as tall, and three quarters of that are above the line.
     let ruler = &mut |block: &[u8]| {

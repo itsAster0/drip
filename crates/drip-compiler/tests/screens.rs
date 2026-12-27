@@ -4202,3 +4202,148 @@ fn image_takes_corners_from_input_and_theme() {
     assert_eq!(corner_of(&phone, "pictures/logo.png"), 12.0);
     assert_eq!(corner_of(&phone, "pictures/badge.png"), 32.0);
 }
+
+#[test]
+fn spring_transitions_work_in_looks_parts_themes_if_and_exit() {
+    use drip_engine::layout::Motion;
+
+    let mut phone = Phone::moving(
+        r#"
+        theme Base {
+          colors { page: #FFFFFF  card: #EEEEEE  ink: #111111  accent: #1F5AE0 }
+          look card.slot { transition: spring(240, damping: 0.75) }
+        }
+        theme Bouncy from Base {
+          look card.slot { transition: spring(400, damping: 0.6) }
+        }
+        look card.note { enter: .Fade  exit: .Grow  transition: spring() }
+        look box.cond {
+          transition: spring(300, damping: 1)
+          less_motion { transition: 0ms }
+        }
+        state shown = true
+        state fast = false
+        state bad_k = 0.0
+        state bad_d = -2.0
+        state rows = ["A", "B", "C"]
+        screen Home() {
+          let chosen = if fast { 150ms } else { spring(250, damping: 0.9) }
+          let flip = if fast { spring(250, damping: 0.9) } else { 150ms }
+          button("Toggle") { shown = !shown }
+          button("Fast") { fast = !fast }
+          button("Theme") { Theme.use(Bouncy.with(colors: ["accent": #112233])) }
+          button("NaN") {
+            bad_k = 0.0 / 0.0
+            bad_d = 1.0 / 0.0
+          }
+          button("Swap") { rows = ["C", "A", "B"] }
+          if shown { card(.note) { text("Note") } }
+          card(.slot) { text("Slot") }
+          box(.cond, transition: chosen) { text("Cond") }
+          box(transition: flip) { text("Flip") }
+          box(transition: spring(bad_k, damping: bad_d)) { text("Safe") }
+          list(rows) { name => box(transition: spring()) { text(name) } }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let motions = &phone.window.screen.motions;
+    let has_spring = |motions: &[Motion], k: f32, ratio: f32| {
+        let want_c = 2.0 * ratio * k.sqrt();
+        motions.iter().any(|m| match *m {
+            Motion::Spring { stiffness, damping } => {
+                (stiffness - k).abs() < 0.01 && (damping - want_c).abs() < 0.01
+            }
+            _ => false,
+        })
+    };
+    // Default spring (300, 0.8), theme Base spring (240, 0.75), part `if` spring (250, 0.9), and safe fallback for bad_k/bad_d (300, 0.8).
+    assert!(has_spring(motions, 300.0, 0.8), "{motions:?}");
+    assert!(has_spring(motions, 240.0, 0.75), "{motions:?}");
+    assert!(has_spring(motions, 250.0, 0.9), "{motions:?}");
+
+    // Switching to a user theme (`Bouncy.with(..)`) inherits Bouncy's spring (400, 0.6).
+    phone.press("Theme", "");
+    assert!(
+        has_spring(&phone.window.screen.motions, 400.0, 0.6),
+        "{:?}",
+        phone.window.screen.motions
+    );
+
+    // Toggling `if` switches to timed 150ms.
+    phone.press("Fast", "");
+    assert!(
+        phone
+            .window
+            .screen
+            .motions
+            .iter()
+            .any(|m| matches!(*m, Motion::Time { ms, .. } if (ms - 150.0).abs() < 0.1)),
+        "{:?}",
+        phone.window.screen.motions
+    );
+
+    // Runtime NaN / Inf fall back to safe defaults without error.
+    phone.press("NaN", "");
+    assert!(phone.has("Safe"));
+
+    // List rows can move with a spring.
+    phone.press("Swap", "");
+    assert!(phone.has("C"));
+
+    // Exit with default spring stays until settling time (506ms from t=1000), then is removed.
+    assert!(phone.has("Note"));
+    phone.press("Toggle", "");
+    assert!(phone.has("Note"));
+    assert_eq!(phone.live.next_tick(), Some(1_506));
+    phone.live.tick(&mut phone.said, 1_505);
+    phone.draw();
+    assert!(phone.has("Note"));
+    phone.live.tick(&mut phone.said, 1_506);
+    phone.draw();
+    assert!(!phone.has("Note"));
+    assert_eq!(phone.live.next_tick(), None);
+
+    // With `less_motion`, `enter` and `exit` happen at once.
+    let still = Window::event(false, false);
+    phone.live.deliver(&mut phone.said, &still).unwrap();
+    phone.draw();
+    phone.press("Toggle", "");
+    assert!(phone.has("Note"));
+    phone.press("Toggle", "");
+    assert!(!phone.has("Note"));
+    assert_eq!(phone.live.next_tick(), None);
+}
+
+#[test]
+fn bad_spring_values_fail_at_build_time() {
+    for (code, want) in [
+        ("look card { transition: spring(0) }", "E070"),
+        ("look card { transition: spring(-100) }", "E070"),
+        ("look card { transition: spring(300, damping: 0) }", "E070"),
+        (
+            "look card { transition: spring(300, damping: -0.5) }",
+            "E070",
+        ),
+        ("look card { transition: spring(0.0 / 0.0) }", "E070"),
+        ("look card { transition: spring(1.0 / 0.0) }", "E070"),
+        ("look card { transition: .Spring(0, 0.8) }", "E070"),
+        ("look card { transition: spring(\"fast\") }", "E010"),
+        (
+            "look card { transition: spring(300, damping: true) }",
+            "E010",
+        ),
+        ("look card { transition: 300 }", "E010"),
+    ] {
+        let checked = drip_compiler::check(&[Source {
+            name: "app",
+            text: code,
+            plugin: false,
+        }]);
+        assert!(
+            checked.errors.iter().any(|e| e.code == want),
+            "{code}: expected {want}, got {:?}",
+            checked.errors
+        );
+    }
+}

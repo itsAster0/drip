@@ -405,3 +405,39 @@ fn no_app_has_the_window_of_a_test() {
         look_at(&crates.join(one).join("src"));
     }
 }
+
+#[test]
+fn springs_work_in_test_look_and_ui_check() {
+    let app = r#"
+theme Base {
+  colors { page: #FFFFFF  card: #F2F4F8  ink: #111111  accent: #1F5AE0  on_accent: #FFFFFF }
+  look card.slot { fill: .card  pad: 12  transition: spring(300, damping: 0.8)  enter: .Fade  exit: .Grow }
+}
+state shown = true
+state wide = false
+screen Home() {
+  column(pad: 16, gap: 8) {
+    button("Toggle") { shown = !shown }
+    button("Size") { wide = !wide }
+    if shown { card(.slot, width: if wide { 240 } else { 180 }) { text("Slot") } }
+  }
+}
+test "spring toggles" {
+  open(Home())
+  check(shows("Slot"))
+  press("Size")
+  press("Toggle")
+  check(!shows("Slot"))
+}
+"#;
+    let files = [("a.drip", app)];
+    let (code, out) = drip("spring_test", &files, &["test", "a.drip"]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = drip("spring_ui", &files, &["check", "--ui", "a.drip"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("nothing found"), "{out}");
+    let screen = look("spring_screen", app, &["screen", "spring toggles"]);
+    assert!(screen.contains("Toggle"), "{screen}");
+    let theme = look("spring_theme", app, &["theme", "spring toggles"]);
+    assert!(theme.contains("Base"), "{theme}");
+}

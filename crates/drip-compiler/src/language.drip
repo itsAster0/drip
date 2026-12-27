@@ -1503,6 +1503,12 @@ pub enum Shadow { Depth(depth: num), None }
 pub enum Align { Start, Center, End, Stretch, Baseline }
 pub enum Justify { Start, Center, End, Between, Around }
 pub enum Motion { None, Fade, Slide, Grow }
+/// How a part moves from one place or look to another: in a fixed time such as `300ms`, or by a [`spring`](spring).
+pub enum Transition { Time(time: duration), Spring(stiffness: num, damping: num) }
+/// Moves by a spring. `stiffness` is how hard it pulls, and `damping` is a ratio: `1` comes to rest without swinging past, below `1` it swings.
+pub fn spring(stiffness: num = 300, damping: num = 0.8) -> Transition {
+  Transition.Spring(stiffness, damping)
+}
 /// A number, or one that moves along a track. The words of a track are for the engine: which list it follows or 0 for the time, what begins it
 /// again, whether it repeats, and then places and values in turns.
 pub enum Moving { Is(is: num), On(track: text) }
@@ -1550,7 +1556,7 @@ type Look {
   lines: int
   enter: Motion
   exit: Motion
-  transition: duration
+  transition: Transition
   scale: Moving
   move: Moving
   move_down: Moving

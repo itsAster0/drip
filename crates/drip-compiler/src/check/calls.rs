@@ -262,6 +262,9 @@ impl<'a> Checker<'a> {
                     }
                 }
                 self.known_colors(id, &given.inputs);
+                if id == self.known.spring {
+                    self.check_spring(&given.inputs);
+                }
                 self.fills |= id == self.known.fill_language;
                 if [self.known.use_language, self.known.fill_language].contains(&id)
                     && let Some(Some(to)) = given.inputs.first()
@@ -583,6 +586,55 @@ impl<'a> Checker<'a> {
             }
         }
         None
+    }
+
+    /// A number known at build time, for checking values written into `spring(..)`.
+    fn constant_num(&self, value: &Expr) -> Option<f64> {
+        let mut expr = value;
+        for _ in 0..32 {
+            match &expr.kind {
+                ExprKind::Int(n) => return Some(*n as f64),
+                ExprKind::Num(n) => return Some(*n),
+                ExprKind::ToNum(inner) => expr = inner,
+                ExprKind::Unary(tree::Unary::Minus, inner) => {
+                    return self.constant_num(inner).map(|n| -n);
+                }
+                ExprKind::Binary(tree::Binary::Div, left, right) => {
+                    return Some(self.constant_num(left)? / self.constant_num(right)?);
+                }
+                ExprKind::Decl(id, None) => {
+                    let DeclKind::Let(it) = &self.decls[*id].kind else {
+                        return None;
+                    };
+                    expr = it.body.block.value.as_deref()?;
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Refuses 0, negative numbers and non-finite numbers written into `spring(..)` or `Transition.Spring(..)`.
+    pub(super) fn check_spring(&mut self, inputs: &[Option<Expr>]) {
+        for (at, (name, example)) in [("stiffness", "300"), ("damping", "0.8")]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(Some(value)) = inputs.get(at) else {
+                continue;
+            };
+            if self
+                .constant_num(value)
+                .is_some_and(|n| !(n > 0.0 && n.is_finite()))
+            {
+                self.error(
+                    "E070",
+                    value.span,
+                    format!("A spring's `{name}` has to be a number above 0"),
+                    format!("write a number above 0, such as `{example}`"),
+                );
+            }
+        }
     }
 
     fn call_static(

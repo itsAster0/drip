@@ -407,3 +407,20 @@ fn it_offers_panel_views_after_over() {
         "non-panel view offered: {names:?}"
     );
 }
+
+#[test]
+fn it_offers_spring_for_transition() {
+    assert!(fits("look card { @ }").contains(&"transition: Transition".into()));
+    for code in [
+        "look card { transition: @ }",
+        "view V() { box(transition: @) { } }",
+        "view V(fast: bool) { box(transition: if fast { 150ms } else { @ }) { } }",
+    ] {
+        assert_eq!(wants(code).as_deref(), Some("Transition"), "{code}");
+        assert!(
+            offered(code).contains(&"spring(..)*".into()),
+            "{code}: {:?}",
+            offered(code)
+        );
+    }
+}

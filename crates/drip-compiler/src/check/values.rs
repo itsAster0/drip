@@ -244,6 +244,21 @@ impl<'a> Checker<'a> {
                 self.convert(value, &of)
                     .map(|value| expr(ExprKind::Some(Box::new(value)), want.clone(), span))
             }
+            (Type::Duration, Type::Named(id, _)) if *id == self.known.transition => {
+                let case = self
+                    .cases(*id)
+                    .iter()
+                    .position(|case| matches!(case.values.as_slice(), [(_, Type::Duration)]))
+                    .expect("`Transition` has `Time`");
+                Ok(expr(
+                    ExprKind::Case {
+                        case,
+                        values: vec![value],
+                    },
+                    want.clone(),
+                    span,
+                ))
+            }
             // In a look, a number stands for the one case that holds a number, or for a size.
             _ => Err(value),
         }
@@ -255,6 +270,7 @@ impl<'a> Checker<'a> {
             (Type::Open(_), _) | (_, Type::Open(_)) => true,
             (got, want) if got.is_wrong() || want.is_wrong() => true,
             (Type::Int, Type::Num) | (Type::Nil, Type::Maybe(_)) => true,
+            (Type::Duration, Type::Named(id, _)) if *id == self.known.transition => true,
             (Type::List(a), Type::List(b)) | (Type::Maybe(a), Type::Maybe(b)) => {
                 self.could_be(a, b)
             }
@@ -362,6 +378,23 @@ impl<'a> Checker<'a> {
                 );
                 return;
             }
+            (Type::Int, Type::Named(id, _)) if *id == self.known.transition => {
+                let fix = if matches!(value.kind, ExprKind::Int(_)) {
+                    format!("say which unit, as in `{source}ms`, or write `spring()`")
+                } else {
+                    "say which unit, as in `300ms`, or write `spring()`".to_string()
+                };
+                self.error(
+                    "E010",
+                    span,
+                    format!(
+                        "{} is a number, but {role} a `duration` or `spring(..)`",
+                        capital(&named)
+                    ),
+                    fix,
+                );
+                return;
+            }
             _ => {}
         }
         let mut fits = self.names_that_fit(want);
@@ -464,7 +497,10 @@ impl<'a> Checker<'a> {
                         };
                         (self.type_so_far(id), kind)
                     }
-                    Node::Fn(_) | Node::Screen(_) if self.decls[id].file != self.language => {
+                    Node::Fn(_) | Node::Screen(_)
+                        if self.decls[id].file != self.language
+                            || matches!(want.open().0, Type::Named(..)) =>
+                    {
                         if let Some(ty) = self.gives(id)
                             && fits(self, &ty)
                         {
@@ -1239,6 +1275,9 @@ impl<'a> Checker<'a> {
                 self.repair_both(before, name, &value.value);
             }
         }
+        if id == self.known.transition && at == 1 {
+            self.check_spring(&given);
+        }
         let values = given.into_iter().flatten().collect();
         expr(ExprKind::Case { case: at, values }, want.clone(), span)
     }
@@ -2009,6 +2048,9 @@ impl<'a> Checker<'a> {
                 (_, ty) if ty.is_wrong() => {}
                 (Type::Never, ty) => want = ty.clone(),
                 (Type::Int, Type::Num) => want = Type::Num,
+                (Type::Duration, Type::Named(id, _)) if *id == self.known.transition => {
+                    want = ty.clone();
+                }
                 (Type::Maybe(of), Type::Num) if **of == Type::Int => want = Type::maybe(Type::Num),
                 (of, Type::Maybe(ty)) if **ty == *of || **ty == Type::Num && *of == Type::Int => {
                     want = Type::Maybe(ty.clone());

@@ -32,6 +32,8 @@ pub enum Got {
     Font(u32, f64, bool),
     /// The place of a track in `Looks::tracks`.
     Track(u32),
+    /// A spring transition: stiffness and damping ratio.
+    Spring(f64, f64),
 }
 
 /// What a track runs along, with the numbers that the compiler gave.
@@ -450,6 +452,7 @@ impl Looks {
             let got = match name {
                 "font" => self.font(inputs),
                 "width" | "height" | "shadow" => case(inputs),
+                "transition" => transition(inputs),
                 "opacity" | "scale" | "move" | "move_down" | "rotate" => {
                     let is = case(inputs);
                     match (is, inputs.next()) {
@@ -647,6 +650,21 @@ impl Looks {
 fn case<'t>(inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
     match (inputs.next()?, inputs.next()?) {
         (Told::Int(case), Told::Num(value)) => Some(Got::Case(case, value)),
+        _ => None,
+    }
+}
+
+fn transition<'t>(inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
+    match (
+        inputs.next()?,
+        inputs.next()?,
+        inputs.next()?,
+        inputs.next()?,
+    ) {
+        (Told::Int(0), Told::Int(ms), Told::Num(_), Told::Num(_)) => Some(Got::Int(ms)),
+        (Told::Int(1), Told::Int(_), Told::Num(stiffness), Told::Num(damping)) => {
+            Some(Got::Spring(stiffness, damping))
+        }
         _ => None,
     }
 }

@@ -529,8 +529,7 @@ impl Views {
             values.size = [Size::Fixed(size as f32); 2];
         }
         tree.set_values(part.node, values).expect("it's there");
-        let time = set.int("transition").unwrap_or(0);
-        let motion = motion(tree, time);
+        let motion = transition_motion(tree, set.got("transition"));
         tree.set_motion(part.node, motion).expect("it's there");
         let way = |name| match set.int(name) {
             Some(1) if now & LESS_MOTION == 0 => Way::Fade,
@@ -1482,6 +1481,31 @@ fn says_among(view: &View, mut at: usize, end: usize) -> Option<usize> {
         at = part.end as usize;
     }
     None
+}
+
+/// The place in the table of a `transition`: a time in milliseconds, or a spring with stiffness and damping ratio.
+fn transition_motion(tree: &mut Tree, got: Option<Got>) -> u16 {
+    match got {
+        Some(Got::Int(ms)) => motion(tree, ms),
+        Some(Got::Spring(stiffness, ratio)) => {
+            let k = if stiffness.is_finite() && stiffness > 0.0 {
+                (stiffness as f32).clamp(0.01, 1e6)
+            } else {
+                300.0
+            };
+            let r = if ratio.is_finite() && ratio > 0.0 {
+                (ratio as f32).clamp(0.01, 100.0)
+            } else {
+                0.8
+            };
+            let damping = (2.0 * r * k.sqrt()).clamp(0.01, 1e6);
+            tree.motion_for(Motion::Spring {
+                stiffness: k,
+                damping,
+            })
+        }
+        _ => 0,
+    }
 }
 
 /// The place in the table of a motion that takes so many milliseconds.

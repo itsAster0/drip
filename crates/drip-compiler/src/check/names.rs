@@ -786,6 +786,8 @@ impl<'a> Checker<'a> {
             theme: id("Theme"),
             look: id("Look"),
             whens: id("Whens"),
+            transition: id("Transition"),
+            spring: id("spring"),
             change: id("change"),
             own_event: id("event"),
             earlier: id("earlier"),
