@@ -2102,6 +2102,7 @@ fn stays_words<T>(items: [T], stays: (T) -> bool) -> text {
 }
 fn no_page(at: int) { return }
 /// Pages next to each other, one at a time. A finger moves them, and `set` hears which one it is then. Another `at` goes there.
+/// `peek` shows that much of each neighbour beyond the `gap` between pages. Tap its edge to turn to it.
 pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, peek: num = 0, gap: num = 0, body: (T) -> view) {
   let edge = if items.len > 1 { max(peek, 0) + max(gap, 0) } else { 0 }
   pages(at, set, pad_x: edge, gap: max(gap, 0)) {
