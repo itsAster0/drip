@@ -4329,6 +4329,8 @@ fn image_takes_corners_from_input_and_theme() {
           button("Grow") { Base.with(corner_scale: 2).use() }
           image(picture("logo.png"), corners: 12, width: 64, height: 64)
           image(picture("badge.png"), .thumb, width: 64, height: 64)
+          image(picture("card.png"), corners_top: 12, corners_bottom_start: 8)
+          icon("star", corners_end: 4)
         }
         fn main() { open(Home()) }
         "#,
@@ -4340,16 +4342,32 @@ fn image_takes_corners_from_input_and_theme() {
             .nodes
             .values()
             .find_map(|node| match &node.content {
-                Some(Content::Image { source, corner, .. }) if source == path => Some(*corner),
+                Some(Content::Image {
+                    source, corners, ..
+                }) if source == path => Some(*corners),
                 _ => None,
             })
             .expect(path)
     };
-    assert_eq!(corner_of(&phone, "pictures/logo.png"), 12.0);
-    assert_eq!(corner_of(&phone, "pictures/badge.png"), 16.0);
+    assert_eq!(corner_of(&phone, "pictures/logo.png"), [12.0; 4]);
+    assert_eq!(corner_of(&phone, "pictures/badge.png"), [16.0; 4]);
     phone.press("Grow", "");
-    assert_eq!(corner_of(&phone, "pictures/logo.png"), 12.0);
-    assert_eq!(corner_of(&phone, "pictures/badge.png"), 32.0);
+    assert_eq!(corner_of(&phone, "pictures/logo.png"), [12.0; 4]);
+    assert_eq!(corner_of(&phone, "pictures/badge.png"), [32.0; 4]);
+    assert_eq!(
+        corner_of(&phone, "pictures/card.png"),
+        [12.0, 12.0, 0.0, 8.0]
+    );
+    assert_eq!(corner_of(&phone, "icons/star.png"), [0.0, 4.0, 4.0, 0.0]);
+    let mut rtl = Window::begins();
+    rtl[39] = 1;
+    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    phone.draw();
+    assert_eq!(
+        corner_of(&phone, "pictures/card.png"),
+        [12.0, 12.0, 8.0, 0.0]
+    );
+    assert_eq!(corner_of(&phone, "icons/star.png"), [4.0, 0.0, 0.0, 4.0]);
 }
 
 #[test]

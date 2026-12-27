@@ -240,7 +240,7 @@ impl Screen {
                     source: Wire::get(r)?,
                     fit: Wire::get(r)?,
                     tint: Wire::get(r)?,
-                    corner: Limited::get_within(r, 0.0, 100_000.0)?,
+                    corners: Limited::get_within(r, 0.0, 100_000.0)?,
                 });
             }
             change::CANVAS => {

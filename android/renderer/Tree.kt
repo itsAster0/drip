@@ -170,7 +170,9 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 node.paragraph = paragraph()
                 unsettled += node
             }
-            SHOW_IMAGE -> changes += Change(kind, node(IMAGE), Picture(text(), u8(2, "a fit"), colour(), f32(0f, 100_000f, "a corner")))
+            SHOW_IMAGE -> changes += Change(kind, node(IMAGE), Picture(
+                text(), u8(2, "a fit"), colour(), FloatArray(4) { f32(0f, 100_000f, "a corner") },
+            ))
             SHOW_CANVAS -> changes += Change(kind, node(CANVAS), shapes())
             SHOW_INPUT -> {
                 val node = node(INPUT)

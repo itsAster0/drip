@@ -277,13 +277,13 @@ impl Tree {
                     source,
                     fit,
                     tint,
-                    corner,
+                    corners,
                 }) => {
                     start(out, change::IMAGE, id);
                     source.put(out);
                     fit.put(out);
                     tint.put(out);
-                    corner.within(0.0, 100_000.0).put(out);
+                    corners.within(0.0, 100_000.0).put(out);
                 }
                 Some(Content::Canvas(shapes)) => {
                     start(out, change::CANVAS, id);

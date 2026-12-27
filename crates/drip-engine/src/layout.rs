@@ -175,7 +175,7 @@ pub enum Content {
         source: String,
         fit: Fit,
         tint: Color,
-        corner: f32,
+        corners: [f32; 4],
     },
     Canvas(Vec<Shape>),
     Input(Input),

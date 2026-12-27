@@ -69,11 +69,14 @@ fn show_content(content: &Content, f: &mut Formatter) -> Result {
             source,
             fit,
             tint,
-            corner,
+            corners,
         } => {
             write!(f, " {source:?} {}", format!("{fit:?}").to_lowercase())?;
-            if *corner > 0.0 {
-                write!(f, " corners {corner}")?;
+            let [a, b, c, d] = *corners;
+            if *corners != [a; 4] {
+                write!(f, " corners {a},{b},{c},{d}")?;
+            } else if a > 0.0 {
+                write!(f, " corners {a}")?;
             }
             show_color("tint", *tint, f)
         }

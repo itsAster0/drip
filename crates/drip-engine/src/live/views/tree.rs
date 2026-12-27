@@ -208,7 +208,7 @@ impl Views {
                 source: String::new(),
                 fit: Fit::Fit,
                 tint: Color::None,
-                corner: 0.0,
+                corners: [0.0; 4],
             }),
             Means::Phone => tree.add_leaf(Content::Phone {
                 name: String::new(),
@@ -705,12 +705,13 @@ impl Views {
         }
         if matches!(part.means, Means::Icon | Means::Image) {
             let name = tale.text(line, 2);
+            let corners = corners(looks, tree.unit(), tree.right_to_left(), worn.theme, &set);
             let picture = if part.means == Means::Icon {
                 Content::Image {
                     source: format!("icons/{name}.png"),
                     fit: Fit::Fit,
                     tint: looks.color_of(worn.theme, inside.ink),
-                    corner: 0.0,
+                    corners,
                 }
             } else {
                 Content::Image {
@@ -718,7 +719,7 @@ impl Views {
                     // The same as `Fit` while it has its own shape.
                     fit: Fit::Fill,
                     tint: Color::None,
-                    corner: looks.corner(worn.theme, &set, "corners_top_start") * tree.unit(),
+                    corners,
                 }
             };
             tree.set_content(part.node, picture)
@@ -1547,6 +1548,21 @@ fn motion(tree: &mut Tree, ms: i64) -> u16 {
     })
 }
 
+fn corners(looks: &Looks, unit: f32, right_to_left: bool, theme: i64, set: &Set) -> [f32; 4] {
+    let [ts, te, bs, be] = [
+        "corners_top_start",
+        "corners_top_end",
+        "corners_bottom_start",
+        "corners_bottom_end",
+    ]
+    .map(|it| looks.corner(theme, set, it) * unit);
+    if right_to_left {
+        [te, ts, bs, be]
+    } else {
+        [ts, te, be, bs]
+    }
+}
+
 /// How a box is drawn, also while a finger is on it.
 fn look(
     looks: &mut Looks,
@@ -1561,22 +1577,10 @@ fn look(
         Some(Got::Case(0, depth)) => depth as f32 * unit,
         _ => 0.0,
     };
-    let [ts, te, bs, be] = [
-        "corners_top_start",
-        "corners_top_end",
-        "corners_bottom_start",
-        "corners_bottom_end",
-    ]
-    .map(|it| looks.corner(theme, set, it) * unit);
-    let corners = if right_to_left {
-        [te, ts, bs, be]
-    } else {
-        [ts, te, be, bs]
-    };
     let mut look = Look {
         fill: looks.color(theme, set, "fill"),
         gradient: looks.color(theme, set, "gradient"),
-        corners,
+        corners: corners(looks, unit, right_to_left, theme, set),
         border,
         shadow,
         shadow_down: shadow / 2.0,

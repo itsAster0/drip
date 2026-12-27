@@ -381,7 +381,7 @@ fn stack_grid_space_and_pictures() {
         source: "a.png".into(),
         fit: Fit::Fit,
         tint: Color::None,
-        corner: 0.0,
+        corners: [0.0; 4],
     };
     let photo = put_leaf(&mut tree, column, source(), Values::default());
     let small = put_leaf(
@@ -1332,7 +1332,7 @@ fn random_content(rng: &mut Rng) -> Content {
             source: "a".into(),
             fit: Fit::Fit,
             tint: Color::Is(rng.below(3) as u32),
-            corner: (rng.below(5) * 4) as f32,
+            corners: std::array::from_fn(|_| (rng.below(5) * 4) as f32),
         },
         1 => Content::Input(Input {
             run: rng.below(9) as u32,
@@ -3013,7 +3013,7 @@ fn what_the_renderer_knows_already_is_taken_over() {
         source: "a".into(),
         fit: Fit::Fit,
         tint: Color::None,
-        corner: 0.0,
+        corners: [0.0; 4],
     };
     let values = Values {
         align: Some(Align::Start),

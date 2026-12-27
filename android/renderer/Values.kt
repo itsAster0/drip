@@ -262,7 +262,9 @@ internal data class Form(
         enter == other.enter && purpose == other.purpose
 }
 
-internal class Picture(val source: String, val fit: Int, val tint: Long, val corner: Float = 0f)
+internal class Picture(val source: String, val fit: Int, val tint: Long, val corners: FloatArray) {
+    val uniform = corners.all { it == corners[0] }
+}
 
 internal class Says(val role: Int, val state: Int, val label: String, val value: String) {
     fun has(bit: Int) = state and bit != 0

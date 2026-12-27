@@ -1064,6 +1064,27 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(RED.toInt(), pixel(110, 410), "sharp corner")
     },
 
+    "pictures take four different corners" to {
+        show {
+            look(0, filled(0xFFFFFFFF))
+            make(1, Writer.IMAGE).put(0, 1, 0).place(1, 100, 400, 320, 320)
+        }
+        for (fit in 0..2) {
+            show { image(1, "hills.png", fit, Ink.of(RED), corners = floatArrayOf(0f, 40f, 80f, 900f)) }
+            if (fit == 0) heard("pictured 1 320 240")
+            val shot = pixels()
+            val gap = if (fit == 0) 40 else 0
+            // Along a diagonal the arc starts about 29% of the radius from the corner.
+            for ((step, d) in listOf(5, 16, 28, if (fit == 0) 40 else 52).withIndex()) {
+                for (corner in 0..3) {
+                    val x = if (corner == 0 || corner == 3) 100 + d else 419 - d
+                    val y = if (corner < 2) 400 + gap + d else 719 - gap - d
+                    same(if (step < corner) -1 else RED.toInt(), shot.getPixel(x, y), "fit $fit corner $corner at $d")
+                }
+            }
+        }
+    },
+
     "a view from a plugin gets its bytes" to {
         show { make(1, Writer.PHONE).put(0, 1, 0).place(1, 100, 400, 600, 200).phone(1, "words", "one".toByteArray()) }
         show { phone(1, "words", "two two two".toByteArray()) }

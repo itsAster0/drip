@@ -6,6 +6,7 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
@@ -37,6 +38,8 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
     private val wholeF = RectF()
     private val target = RectF()
     private val clipRect = RectF()
+    private var outline: Path? = null
+    private val radii = FloatArray(8)
 
     /** How much larger it is seen than it is, in a box that zooms. */
     private var larger = 1f
@@ -99,7 +102,7 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
         whole.set(0, 0, bitmap.width, bitmap.height)
         target.set(width / 2f - halfWidth, height / 2f - halfHeight, width / 2f + halfWidth, height / 2f + halfHeight)
         // What `fill` leaves outside isn't shown.
-        if (picture.corner > 0f) {
+        if (!picture.uniform || picture.corners[0] > 0f) {
             val active = if (shaderBitmap === bitmap) {
                 shader!!
             } else {
@@ -119,8 +122,17 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
                 min(width.toFloat(), target.right),
                 min(height.toFloat(), target.bottom),
             )
-            val radius = min(picture.corner, min(clipRect.width(), clipRect.height()) / 2f)
-            canvas.drawRoundRect(clipRect, radius, radius, roundPaint)
+            val limit = min(clipRect.width(), clipRect.height()) / 2f
+            if (picture.uniform) {
+                val radius = min(picture.corners[0], limit)
+                canvas.drawRoundRect(clipRect, radius, radius, roundPaint)
+            } else {
+                val path = outline ?: Path().also { outline = it }
+                for (i in radii.indices) radii[i] = min(picture.corners[i / 2], limit)
+                path.rewind()
+                path.addRoundRect(clipRect, radii, Path.Direction.CW)
+                canvas.drawPath(path, roundPaint)
+            }
         } else {
             val saved = canvas.save()
             canvas.clipRect(0, 0, width, height)
