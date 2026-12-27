@@ -1036,6 +1036,42 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList(), "week troubles")
     },
 
+    "flights: shared back gesture restores a far row and releases taps after both endings" to {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            shows("Far row")
+            fun list() = renderer.view.parts().filterIsInstance<drip.renderer.ScrollPart>().single()
+            main { list().run { scrollTo(0, getChildAt(0).height - height) } }
+            settle()
+            val offset = main { list().scrollY }
+            check(offset > main { list().height })
+            press("Far row")
+            shows("Far page")
+            until("detail alone") { "Far row" !in renderer.view.words() && renderer.screen.flights.isEmpty() }
+
+            val gesture = drip.renderer.Gesture(renderer.screen.back)
+            fun at(part: Float) = android.window.BackEvent(40f, 900f, part, android.window.BackEvent.EDGE_LEFT)
+            fun begin() {
+                main { gesture.onBackStarted(at(0f)) }
+                until("one shared part following the finger") { renderer.screen.back.shared == 1 }
+                same(offset, main { list().scrollY }, "restored scroll position")
+                main { gesture.onBackProgressed(at(0.6f)) }
+            }
+            begin()
+            main { gesture.onBackCancelled() }
+            until("preview gone") { "Far row" !in renderer.view.words() && renderer.screen.back.shared == 0 }
+            press("FarHit")
+            shows("far hits=1")
+
+            begin()
+            main { gesture.onBackInvoked() }
+            until("row landed") { "Far page" !in renderer.view.words() && renderer.screen.flights.isEmpty() }
+            same(offset, main { list().scrollY })
+            press("HomeHit")
+            shows("home=1 detail=1")
+            same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList())
+        }
+    },
+
     "flights: go, back, first frame, mid-flight, touch in first moment, accessibility, remove animations" to {
         shows("Operating Systems")
         shows("Data Structures")

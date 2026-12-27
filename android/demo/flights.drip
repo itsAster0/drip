@@ -48,6 +48,7 @@ screen Home() {
         }
         box(width: .fill, height: 2200) { text("Spacer") }
         box(shared: "far", transition: 600ms, width: .fill, height: 60, corners: 12, pad: 12, fill: #FFDFD1) {
+          tap { go(FarDetail()) }
           text("Far row")
         }
       }
@@ -114,6 +115,8 @@ screen FarDetail() {
     box(shared: "far", transition: 600ms, width: .fill, height: 180, corners: 28, pad: 16, fill: #FFDFD1) {
       text("Far page")
     }
+    button("FarHit") { detail_taps += 1 }
+    text("far hits={detail_taps}")
   }
 }
 
