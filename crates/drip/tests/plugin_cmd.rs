@@ -491,6 +491,13 @@ fn drip_new_uses_plugin_system_and_completions_and_colours_work() {
     );
     assert_eq!(anstream::adapter::strip_str(&coloured).to_string(), plain);
 
+    // Help works for `plugin` and every nested subcommand.
+    for sub in ["add", "status", "sync"] {
+        let help = good(&app, &["plugin", sub, "--help"]);
+        assert!(help.contains(&format!("Usage: drip plugin {sub}")), "{help}");
+        assert_eq!(good(&app, &["plugin", sub, "-h"]), help);
+    }
+
     // Tab completion offers subcommands, catalog plugins, and installed plugins.
     let subs = good(&app, &["__complete", "fish", "drip plugin "]);
     for sub in ["add", "status", "sync"] {

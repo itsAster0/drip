@@ -862,33 +862,36 @@ pub fn commands_of_drip() -> clap::Command {
             it
         });
     }
-    all.mut_subcommands(|it| {
-        // `-h`, `--help` and `drip help` all show the same: every word about the command, and its options close together.
-        let about = it.get_long_about().or(it.get_about()).cloned();
-        let examples = it.get_after_help().map(ToString::to_string);
-        let it = it
-            .mut_args(|arg| {
-                let names = arg.get_value_names().unwrap_or_default();
-                let names: Vec<String> = names.iter().map(|it| it.to_lowercase()).collect();
-                match arg.get_action().takes_values() && !names.is_empty() {
-                    true => arg.value_names(names),
-                    false => arg,
-                }
-            })
-            .about(about.unwrap_or_default())
-            .disable_help_flag(true)
-            .arg(
-                clap::Arg::new("help")
-                    .long("help")
-                    .short('h')
-                    .action(ArgAction::HelpShort)
-                    .hide(true),
-            );
-        match examples.as_deref().and_then(|it| it.split_once(":\n")) {
-            Some((head, lines)) => it.after_help(format!("{}\n{lines}", paint::head(head))),
-            None => it,
-        }
-    })
+    all.mut_subcommands(style_command)
+}
+
+fn style_command(it: clap::Command) -> clap::Command {
+    // `-h`, `--help` and `drip help` all show the same: every word about the command, and its options close together.
+    let about = it.get_long_about().or(it.get_about()).cloned();
+    let examples = it.get_after_help().map(ToString::to_string);
+    let it = it
+        .mut_args(|arg| {
+            let names = arg.get_value_names().unwrap_or_default();
+            let names: Vec<String> = names.iter().map(|it| it.to_lowercase()).collect();
+            match arg.get_action().takes_values() && !names.is_empty() {
+                true => arg.value_names(names),
+                false => arg,
+            }
+        })
+        .about(about.unwrap_or_default())
+        .disable_help_flag(true)
+        .arg(
+            clap::Arg::new("help")
+                .long("help")
+                .short('h')
+                .action(ArgAction::HelpShort)
+                .hide(true),
+        )
+        .mut_subcommands(style_command);
+    match examples.as_deref().and_then(|it| it.split_once(":\n")) {
+        Some((head, lines)) => it.after_help(format!("{}\n{lines}", paint::head(head))),
+        None => it,
+    }
 }
 
 /// What was asked for. A question that can't be read ends the program with 2, after it was said what is wrong with it.
