@@ -620,7 +620,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(EditorInfo.IME_ACTION_DONE, action(5))
         show { focus(1) }
         key(KeyEvent.KEYCODE_TAB)
-        until("Tab reaches Show") { main { find(2)!!.isFocused } }
+        until("Tab reaches Show") { find(2)!!.isFocused }
     },
 
     "Next, mirrored: fields in a dialog go right to left and stop there" to {
