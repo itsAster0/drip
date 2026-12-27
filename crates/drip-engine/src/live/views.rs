@@ -880,9 +880,7 @@ impl Views {
         let view = self.view(v);
         view.parts.iter().any(|part| {
             (part.node != NONE && tree.parent(part.node).is_some())
-                || (part.means == Means::View
-                    && part.of != NONE
-                    && self.has_nodes(part.of, tree))
+                || (part.means == Means::View && part.of != NONE && self.has_nodes(part.of, tree))
         })
     }
 

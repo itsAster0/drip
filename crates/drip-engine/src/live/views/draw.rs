@@ -781,10 +781,8 @@ impl<I: Interpreter + Draws> Live<I> {
                     if now_over != screen.over {
                         self.views.screens[at].over = now_over;
                         if now_over {
-                            let root = std::mem::replace(
-                                &mut self.views.view_mut(screen.view).root,
-                                NONE,
-                            );
+                            let root =
+                                std::mem::replace(&mut self.views.view_mut(screen.view).root, NONE);
                             let _ = tree.remove(root);
                         } else {
                             self.views.view_mut(screen.view).stale = true;
@@ -793,8 +791,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     }
                 }
                 if let Some(toast) = toast {
-                    self.views.coming =
-                        base_made || tree.is_made(self.views.view(toast).root);
+                    self.views.coming = base_made || tree.is_made(self.views.view(toast).root);
                     self.redraw(out, tree, toast, false);
                 }
                 self.views.dress_those_again(tree);
@@ -902,12 +899,7 @@ impl<I: Interpreter + Draws> Live<I> {
     }
 
     /// Runs the function of a screen, and gives the types of what its view takes and whether it told `screen.over`.
-    fn find_screen(
-        &mut self,
-        out: &mut impl Outside,
-        v: u32,
-        version: u64,
-    ) -> Option<(u32, bool)> {
+    fn find_screen(&mut self, out: &mut impl Outside, v: u32, version: u64) -> Option<(u32, bool)> {
         let (call, inputs) = (self.views.view(v).start, self.views.view(v).inputs.clone());
         if !self.run_told(out, version, call, APP, &inputs) || self.views.told.len() == 0 {
             return None;

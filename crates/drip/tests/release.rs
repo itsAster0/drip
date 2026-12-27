@@ -2507,8 +2507,9 @@ fn release_refuses_screen_over_for_an_engine_without_it() {
 
     // Simulate an older shipped build whose engine did not have `screen.over`.
     let mut old = p.build(1);
-    old.features
-        .retain(|it, _| !(it.kind == drip_engine::release::Kind::Effect && it.name == "screen.over"));
+    old.features.retain(|it, _| {
+        !(it.kind == drip_engine::release::Kind::Effect && it.name == "screen.over")
+    });
     std::fs::write(p.0.join("release/builds/1.list"), old.encode().unwrap()).unwrap();
 
     // Switching `Sure` to `over dialog` must be refused for build 1 and require a new store build.

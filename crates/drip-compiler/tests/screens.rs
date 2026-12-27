@@ -3587,11 +3587,13 @@ fn main() { open(Home()) }
     assert!(phone.has("Draft first 0"));
     phone.press("Bump", "");
     assert!(phone.has("Draft next 1"));
-    assert!(phone
-        .said
-        .0
-        .iter()
-        .any(|out| matches!(out, Out::Log { text } if text == "changed next")));
+    assert!(
+        phone
+            .said
+            .0
+            .iter()
+            .any(|out| matches!(out, Out::Log { text } if text == "changed next"))
+    );
     phone.press("Done", "");
     assert!(phone.has("Home next 1"));
     assert!(!phone.has("Choose"));
@@ -4050,7 +4052,10 @@ fn over_requires_screen_over_capability_only_when_used() {
         fn main() { open(Home()) }
         "#,
     );
-    assert!(!page_only.iter().any(|n| n == "screen.over"), "{page_only:?}");
+    assert!(
+        !page_only.iter().any(|n| n == "screen.over"),
+        "{page_only:?}"
+    );
 
     let with_over = asks_of(
         r#"
@@ -4059,5 +4064,8 @@ fn over_requires_screen_over_capability_only_when_used() {
         fn main() { open(Home()) }
         "#,
     );
-    assert!(with_over.iter().any(|n| n == "screen.over"), "{with_over:?}");
+    assert!(
+        with_over.iter().any(|n| n == "screen.over"),
+        "{with_over:?}"
+    );
 }

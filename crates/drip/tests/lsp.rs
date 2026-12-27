@@ -761,7 +761,10 @@ fn lsp_supports_over_panels() {
         "",
     );
     let def = editor.ask("textDocument/definition", &at_paper);
-    assert_eq!(def.get("uri").text(), Some(editor.uri("main.drip").as_str()));
+    assert_eq!(
+        def.get("uri").text(),
+        Some(editor.uri("main.drip").as_str())
+    );
     assert_eq!(def.get("range").get("start").get("line").number(), Some(0));
 
     let hover = editor.ask("textDocument/hover", &at_paper);
