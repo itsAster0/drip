@@ -459,6 +459,29 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("another angle") { bell.rotation != before }
     },
 
+    "moves: tap a neighbour and swipe the list on its page" to {
+        press("Days")
+        shows("Day 0")
+        val pager = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { it.sideways } }
+        val (x, y) = main { IntArray(2).also(pager::getLocationInWindow) }
+        val width = main { pager.width }
+        val dp = main { unit() }
+        val step = width - 2 * Math.round(36 * dp) + Math.round(12 * dp)
+        tap(x + width - Math.round(12 * dp), y + Math.round(36 * dp))
+        until("Tuesday in the middle") { pager.scrollX == step }
+        shows("Day 1")
+        val listY = y + main { pager.height } - Math.round(50 * dp)
+        drag(x + width * 3 / 4, listY, x + width / 5, listY)
+        until("Wednesday in the middle") { pager.scrollX == 2 * step }
+        shows("Day 2")
+        main { check(pager.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null)) }
+        until("one page back") { pager.scrollX == step }
+        shows("Day 1")
+        turn(true)
+        until("Tuesday after a turn") { pager.width > width && pager.scrollX == pager.width - width + step }
+        turn(false)
+    },
+
     "moves: a pager stops at a page and tells which" to {
         val pager = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { it.sideways } }
         val at = main { IntArray(2).also(pager::getLocationInWindow)[1] + pager.height / 2 }

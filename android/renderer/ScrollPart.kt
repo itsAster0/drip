@@ -95,10 +95,14 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     /** Goes to one of its places. Says whether it has any. */
     private fun rests(speed: Float): Boolean {
         if (places.isEmpty()) return false
-        at = places.next(offset.toFloat(), speed, slowest.toFloat())
+        turnTo(places.next(offset.toFloat(), speed, slowest.toFloat()), speed)
+        return true
+    }
+
+    private fun turnTo(page: Int, speed: Float) {
+        at = page
         node?.let { screen.events.rests(it, at) }
         glide(speed)
-        return true
     }
 
     private fun glide(speed: Float) {
@@ -277,6 +281,32 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     /** Something inside wants this direction. With nothing to scroll, this box takes no part in that, but leaves the finger to it. */
     private var asked = false
 
+    // Plain boxes can disappear from the view tree. Match each visible part to the nearest page centre.
+    private fun pageOf(child: View) = places.next((child.left + child.right - width) / 2f, 0f, 0f)
+
+    override fun addChildrenForAccessibility(children: ArrayList<View>) {
+        val first = children.size
+        super.addChildrenForAccessibility(children)
+        if (!across || places.size < 2 || places[1] >= width) return
+        for (i in children.lastIndex downTo first) {
+            var part = children[i]
+            while (part.parent !== this) part = part.parent as? View ?: break
+            if (pageOf(part) != at) children.removeAt(i)
+        }
+    }
+
+    private var neighbour = -1
+
+    private fun edge(event: MotionEvent): Int {
+        if (!across || places.size < 2 || places[1] >= width) return -1
+        val x = event.x + scrollX
+        for (i in childCount - 1 downTo 0) {
+            val child = getChildAt(i)
+            if (x >= child.left && x < child.right) return pageOf(child).takeUnless { it == at } ?: -1
+        }
+        return -1
+    }
+
     private fun down(event: MotionEvent) {
         letGo = false
         asked = false
@@ -289,6 +319,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         speed?.addOnScreen(event)
         // A finger on something that moves stops it, and isn't a tap on what is under it.
         dragging = moves() || snap.on || held(before) || held(after)
+        neighbour = if (dragging) -1 else edge(event)
         snap.stop()
         if (dragging) parent?.requestDisallowInterceptTouchEvent(true)
         scroller.abortAnimation()
@@ -339,12 +370,12 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             MotionEvent.ACTION_POINTER_UP -> otherFinger(event)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> end()
         }
-        return dragging
+        return dragging || neighbour >= 0
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> if (!dragging) down(event)
+            MotionEvent.ACTION_DOWN -> if (!dragging && neighbour < 0) down(event)
             MotionEvent.ACTION_MOVE -> {
                 speed?.addOnScreen(event)
                 if (!dragging && !letGo && passed(event)) begin(event)
@@ -355,12 +386,16 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
                 }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                neighbour = -1
                 finger = event.getPointerId(event.actionIndex)
                 last = position(event)
             }
             MotionEvent.ACTION_POINTER_UP -> otherFinger(event)
             MotionEvent.ACTION_UP -> {
-                if (dragging && !letGo) {
+                if (!dragging && !letGo && neighbour >= 0 && abs(event.screenX(finger) - startX) <= slop &&
+                    abs(event.screenY(finger) - startY) <= slop && edge(event) == neighbour) {
+                    turnTo(neighbour, 0f)
+                } else if (dragging && !letGo) {
                     speed?.addOnScreen(event)
                     speed?.computeCurrentVelocity(1000, screen.fastest)
                     val velocity = -((if (across) speed?.getXVelocity(finger) else speed?.getYVelocity(finger)) ?: 0f).toInt()
