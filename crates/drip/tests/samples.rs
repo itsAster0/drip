@@ -24,10 +24,10 @@ fn run(app: &str, args: &[&str]) -> (bool, String) {
 #[test]
 fn five_sample_apps_check_test_and_show() {
     let apps = [
-        ("expenses", "4 tests: 4 passed\n", "heading \"Expenses\""),
+        ("expenses", "5 tests: 5 passed\n", "heading \"Expenses\""),
         ("news", "5 tests: 5 passed\n", "heading \"News\""),
         ("habits", "4 tests: 4 passed\n", "heading \"Habits\""),
-        ("timer", "4 tests: 4 passed\n", "heading \"Round timer\""),
+        ("timer", "5 tests: 5 passed\n", "heading \"Round timer\""),
         ("shop", "3 tests: 3 passed\n", "heading \"Roastery Shop\""),
     ];
     for (app, tests_end, shown_part) in apps {
