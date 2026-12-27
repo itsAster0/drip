@@ -6,6 +6,9 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import drip.renderer.Motion
+import drip.renderer.Movers
+import drip.renderer.Spring
 import drip.renderer.TextPart
 import java.nio.ByteBuffer
 import java.util.Random
@@ -332,6 +335,45 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(5050, main { find(1)!!.scrollY })
         show { scrollBy(1, 0, 99_999) }
         heard("scrolled 1 0 8000")
+    },
+
+    "pager and sheet motions keep release speed and pause under a finger" to {
+        var x = 0f
+        val run = Spring(Movers()) { x = it }
+        val timed = Motion.Timed(250L, android.view.animation.LinearInterpolator())
+        run.go(40f, 140f, 4000f, timed)
+        check(run.step(0) && x == 40f)
+        check(run.step(1) && x in 43.8f..44f)
+        run.hold()
+        val held = x
+        run.resume()
+        check(run.step(501) && x == held)
+        check(run.step(625) && x in 130f..140f)
+        check(!run.step(750) && x == 140f)
+        run.go(40f, 140f, 4000f, Motion.Spring(300f, 30f))
+        check(run.step(0) && x == 40f)
+        check(run.step(1) && x in 43.9f..44f)
+        check(!run.step(2000) && x == 140f)
+    },
+
+    "a pager takes its time from rest and a sheet takes its spring" to {
+        show {
+            motions(2).timed(0f, 0f, 0f, 1f, 1f).spring(300f, 32f)
+            make(50, Writer.SCROLL).put(0, 50, 0).place(50, 0, 0, 1000, 400)
+                .scroll(50, true, 2000, 400).rest(50, listOf(0f, 1000f), 0)
+            box(0, 1, 1, 0, 400, 1000, 1200).hears(1, 8).rest(1, listOf(0f, 500f), 0)
+            follows(1, 1).follow(3, 2, 1, emptyList())
+            box(1, 2, 0, 0, 0, 1000, 1200).hears(2, 1)
+        }
+        show {
+            rest(50, listOf(0f, 1000f), 1, settle = 1)
+            rest(1, listOf(0f, 500f), 1, settle = 2)
+        }
+        same(1000, main { find(50)!!.scrollX })
+        check(main { find(1)!!.translationY < 500f })
+        tap(500, 1100)
+        heard("tap 2")
+        until("the sheet at its place") { find(1)!!.translationY == 500f }
     },
 
     "a pager settling inside a list gives only the arriving page a tap" to {

@@ -61,6 +61,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private var places = FloatArray(0)
     private var at = 0
     private var tick = false
+    private var settling: Motion? = null
     private var wishes = false
     private val snap = Spring(screen.movers, epsilon = 1.5f) { move(Math.round(it)) }
 
@@ -87,8 +88,11 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     fun rest(new: Rest) {
         // Another width moves all places. The page stays, and at once.
-        wishes = at != new.at && places.contentEquals(new.places) && settled != 0
+        settling = new.settle
         tick = new.tick
+        val same = places.contentEquals(new.places)
+        if (same && at == new.at) return
+        wishes = same && settled != 0
         places = new.places
         at = new.at
         if (!dragging && !wishes) snap.stop()
@@ -110,7 +114,10 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     private fun glide(speed: Float) {
         val to = places[at]
-        if (ValueAnimator.areAnimatorsEnabled()) snap.go(offset.toFloat(), to, speed) else move(Math.round(to))
+        if (ValueAnimator.areAnimatorsEnabled()) snap.go(offset.toFloat(), to, speed, settling) else {
+            snap.stop()
+            move(Math.round(to))
+        }
     }
 
     private val offset get() = if (across) scrollX else scrollY

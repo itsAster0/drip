@@ -1894,6 +1894,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     .iter()
                     .map(|it| *it as f32 * tree.unit())
                     .collect();
+                let (tick, settle) = views.rest_options(tree, v, part.line);
                 let old = tree.rest(node);
                 let same =
                     matches!(old, Some(Rest { places: Places::At(old), .. }) if *old == places);
@@ -1910,11 +1911,12 @@ impl<I: Interpreter + Draws> Live<I> {
                     }
                 }
                 let at = at.min(places.len().saturating_sub(1));
-                let tick = views.ticks(v, part.line);
-                let same = same && old.is_some_and(|it| it.at == at && it.tick == tick);
+                let same = same
+                    && old.is_some_and(|it| it.at == at && it.tick == tick && it.settle == settle);
                 if !same && !(places.is_empty() && old.is_none()) {
                     let rest = Rest {
                         places: Places::At(places),
+                        settle,
                         tick,
                         at,
                     };

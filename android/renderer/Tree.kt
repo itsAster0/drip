@@ -276,7 +276,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             REST, REST_TICK -> {
                 val node = child()
                 if (!node.isBox && node.part != SCROLL) fail("a part ${node.part} rests nowhere", start + 1)
-                changes += Change(REST, node, rest(kind == REST_TICK))
+                changes += Change(REST, node, rest(kind == REST_TICK) { motionAt() })
             }
             SCROLL_BY -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels())
             else -> fail("there is no change $kind", start)

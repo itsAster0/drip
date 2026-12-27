@@ -129,10 +129,10 @@ class Writer {
         for ((way, value) in points) f32(way).f32(value)
     }
 
-    fun rest(node: Int, places: List<Float>, at: Int, tick: Boolean = false) = apply {
+    fun rest(node: Int, places: List<Float>, at: Int, tick: Boolean = false, settle: Int = 0) = apply {
         u8(if (tick) 27 else 20).i32(node).u16(places.size)
         places.forEach(::f32)
-        u16(at)
+        u16(at).u16(settle)
     }
 
     fun offers(node: Int, vararg names: String) = apply {

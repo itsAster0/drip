@@ -91,6 +91,7 @@ struct Trails {
 const AWAY: Rest = Rest {
     places: Places::Away,
     tick: false,
+    settle: 0,
     at: 0,
 };
 

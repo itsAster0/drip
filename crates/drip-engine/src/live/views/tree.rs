@@ -149,7 +149,7 @@ fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
         Means::Above => SHADE_ALPHA + 1,
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
-        Means::Pages => 5,
+        Means::Pages => 10,
         Means::Arranged => ARRANGES + 1,
         Means::Canvas => PAINTS + 1,
         Means::Button => 6,
@@ -591,10 +591,12 @@ impl Views {
                 None => self.paged.push((part.node, at)),
             }
             let tick = matches!(tale.input(line, 4), Told::Bool(true));
+            let settle = settle_motion(tree, tale.inputs(line).skip(5));
             let old = tree.rest(part.node);
-            if !same || old.is_some_and(|it| it.tick != tick) {
+            if !same || old.is_some_and(|it| it.tick != tick || it.settle != settle) {
                 let rest = Rest {
                     places: Places::Children,
+                    settle,
                     tick,
                     at: if saved != NONE {
                         saved as usize
@@ -1662,6 +1664,24 @@ fn transition_motion(tree: &mut Tree, got: Option<Got>) -> u16 {
             })
         }
         _ => 0,
+    }
+}
+
+/// Zero selects the usual spring. An explicit zero duration needs its own entry.
+pub(super) fn settle_motion<'t>(
+    tree: &mut Tree,
+    mut inputs: impl Iterator<Item = Told<'t>>,
+) -> u16 {
+    if !matches!(inputs.next(), Some(Told::Bool(true))) {
+        return 0;
+    }
+    let got = super::super::looks::transition(&mut inputs);
+    match got {
+        Some(Got::Int(ms)) if ms <= 0 => tree.motion_for(Motion::Time {
+            ms: 0.0,
+            curve: [0.25, 0.1, 0.25, 1.0],
+        }),
+        _ => transition_motion(tree, got),
     }
 }
 

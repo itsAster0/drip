@@ -34,6 +34,7 @@ pub struct Shown {
     pub follows: Vec<Follow>,
     /// The places where it can rest, and which one it's at.
     pub tick: bool,
+    pub settle: u16,
     pub rest: Option<(Vec<f32>, u16)>,
     /// Scroll thresholds in pixels, and whether each is currently past.
     pub marks: Vec<(i32, bool)>,
@@ -327,6 +328,7 @@ impl Screen {
                 if self.window_is_next(r) {
                     return r.wrong(r.at, "the window rests nowhere");
                 }
+                let count = self.motions.len();
                 let node = self.node(r, &[1, 6, 8])?;
                 let at = r.at;
                 let (places, now): (Vec<f32>, u16) = (get_short(r)?, u16::get(r)?);
@@ -335,6 +337,10 @@ impl Screen {
                 }
                 if usize::from(now) >= places.len().max(1) {
                     return r.wrong(at, "a place that isn't there");
+                }
+                node.settle = u16::get(r)?;
+                if usize::from(node.settle) > count {
+                    return r.wrong(r.at - 2, "a motion that isn't in the table");
                 }
                 node.tick = kind == change::REST_TICK;
                 node.rest = (!places.is_empty()).then_some((places, now));
@@ -468,6 +474,7 @@ fn new_node(part: u8) -> Shown {
         scrolled: [0; 2],
         follows: Vec::new(),
         tick: false,
+        settle: 0,
         rest: None,
         marks: Vec::new(),
     }

@@ -80,8 +80,14 @@ impl<'t> Lower<'t> {
             from.extend(self.expr_as(at, &Type::Int));
         }
         // A trailing bool is distinct from an optional integer place.
-        if let (Some(Some(_)), Some(Some(tick))) = (call.inputs.get(1), call.inputs.get(3)) {
-            from.extend(self.expr_as(tick, &Type::Bool));
+        if let Some(Some(_)) = call.inputs.get(1) {
+            match call.inputs.get(3) {
+                Some(Some(tick)) => from.extend(self.expr_as(tick, &Type::Bool)),
+                _ => from.push(self.bool(false)),
+            }
+            if let Some(Some(settle)) = call.inputs.get(4) {
+                from.extend(self.expr(settle));
+            }
         }
         self.tell("draw.drag", from, vec![]);
     }

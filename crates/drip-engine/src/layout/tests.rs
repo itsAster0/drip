@@ -560,6 +560,7 @@ fn what_follows_and_where_it_rests() {
                 places,
                 at,
                 tick: false,
+                settle: 0,
             })
         };
         tree.set_places(card, rest(Places::At(vec![0.0, 80.0]), 1))
@@ -1489,6 +1490,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
                     places,
                     at,
                     tick: false,
+                    settle: 0,
                 }),
             );
         }

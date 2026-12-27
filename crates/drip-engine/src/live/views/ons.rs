@@ -492,6 +492,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 let rest = Rest {
                     places: rest.places.clone(),
                     tick: rest.tick,
+                    settle: rest.settle,
                     at,
                 };
                 let _ = tree.set_places(node, Some(rest));
@@ -549,11 +550,12 @@ impl Views {
         }
     }
 
-    pub(super) fn ticks(&self, v: u32, line: u32) -> bool {
-        let tale = &self.view(v).tale;
-        matches!(
-            tale.inputs(line as usize).skip(PLACE).last(),
-            Some(Told::Bool(true))
+    pub(super) fn rest_options(&self, tree: &mut Tree, v: u32, line: u32) -> (bool, u16) {
+        let mut inputs = self.view(v).tale.inputs(line as usize).skip(PLACE);
+        let tick = inputs.find(|it| matches!(it, Told::Bool(_)));
+        (
+            matches!(tick, Some(Told::Bool(true))),
+            super::tree::settle_motion(tree, inputs),
         )
     }
 

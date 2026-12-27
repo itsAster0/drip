@@ -729,7 +729,7 @@ pub behavior Sheet(closed: () -> nil) {
 | `at: if busy { 1 } else { 0 }` | For a `drag` with `rest`: at which of these places the script wants it. Another number goes there. After a finger, it goes back there when the block of `on drag.end` is over, as a field shows its `value` again |
 | `rest: [0, 320, 640]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which |
 | `on drag.rested { place => }` | The part has come all the way to its place. `on drag.end` runs before that, when the finger lets go, so most need only that one |
-| `pager(items, at, next => { at = next }) { item => .. }` | Pages next to each other. The block hears where a finger brought it, and another `at` goes there |
+| `pager(items, at, next => { at = next }) { item => .. }` | Pages next to each other. The block hears where a finger brought it, and another `at` goes there. On a pager or a drag with resting places, set `settle: 250ms` or `settle: spring(300, damping: 0.9)` to change how it gets there |
 
 - **[The renderer does the rest](screen.md#what-moves-without-the-engine)**, so nothing runs in a frame, and a test on the emulator counts that. `less_motion` leaves out
   all but what follows a finger.

@@ -1762,6 +1762,33 @@ fn a_tick_travels_with_the_places() {
 }
 
 #[test]
+fn pagers_and_drags_share_the_motion_table() {
+    use drip_engine::layout::Motion;
+    assert_eq!(around(&Phone::new(MOVES), "Page 10").settle, 0);
+    for value in ["250ms", "spring(300, damping: 0.9)", "0ms"] {
+        let pager = MOVES.replace(
+            "at, new => { at = new })",
+            &format!("at, new => {{ at = new }}, settle: {value})"),
+        );
+        let drag = PULLS.replace("640])", &format!("640], tick: true, settle: {value})"));
+        for (source, label) in [(pager, "Page 10"), (drag, "One")] {
+            let phone = Phone::new(&source);
+            let node = around(&phone, label);
+            assert_eq!(node.tick, label == "One");
+            let motion = &phone.window.screen.motions[usize::from(node.settle) - 1];
+            match motion {
+                Motion::Time { ms, .. } => assert_eq!(format!("{ms}ms"), value),
+                Motion::Spring { stiffness, damping } => {
+                    assert!(value.starts_with("spring"));
+                    assert_eq!(*stiffness, 300.0);
+                    assert!((*damping - 1.8 * 300f32.sqrt()).abs() < 0.001);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_pager_leaves_room_for_its_neighbours() {
     let source = MOVES.replace(
         "at, new => { at = new })",

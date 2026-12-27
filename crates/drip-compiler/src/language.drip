@@ -2107,14 +2107,14 @@ fn stays_words<T>(items: [T], stays: (T) -> bool) -> text {
 fn no_page(at: int) { return }
 /// Pages next to each other, one at a time. A finger moves them, and `set` hears which one it is then. Another `at` goes there.
 /// `peek` shows that much of each neighbour beyond the `gap` between pages. Tap its edge to turn to it.
-pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, peek: num = 0, gap: num = 0, tick: bool = false, body: (T) -> view) {
+pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, peek: num = 0, gap: num = 0, tick: bool = false, settle: Transition? = nil, body: (T) -> view) {
   let edge = if items.len > 1 { max(peek, 0) + max(gap, 0) } else { 0 }
-  pages(at, set, tick, pad_x: edge, gap: max(gap, 0)) {
+  pages(at, set, tick, settle, pad_x: edge, gap: max(gap, 0)) {
     for one in items { box(width: .Part(1)) { body(one) } }
   }
 }
 // Rests at each of its children.
-view pages(at: int, set: (int) -> nil, tick: bool, body: view) { }
+view pages(at: int, set: (int) -> nil, tick: bool, settle: Transition?, body: view) { }
 /// Two fingers make what is in it up to `most` times as large, and so do two quick taps. Then one finger moves it. It takes the room that is there, so
 /// put it into a `box` with a size when that is too much.
 pub view zoom(most: num = 4, body: view) {
@@ -2414,7 +2414,7 @@ pub type Drag { x: num, y: num, width: num, height: num }
 /// A finger on the part around it, which moves with `look { move: drag.x }`. When it lets go, the part comes to rest at one of the places in
 /// `rest`, or goes back. It begins at the first one, and what scrolls inside goes first. With `at` the script says at which of them it is: another
 /// number goes there, and when the block of `on drag.end` is over, it is there again.
-pub fn drag(way: Way, rest: [num] = [], at: int = 0, tick: bool = false) -> Drag { }
+pub fn drag(way: Way, rest: [num] = [], at: int = 0, tick: bool = false, settle: Transition? = nil) -> Drag { }
 pub fn began(self: Drag) -> Event<nil> { }
 /// Each time the finger moved. Something else can take it away, and then it's back where it began.
 pub fn moved(self: Drag) -> Event<nil> { }

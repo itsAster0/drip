@@ -88,18 +88,18 @@ internal fun Reader.follow(find: (Int) -> Node): Follow {
 }
 
 /** Where a part comes to rest, from the smallest place, and which one it's at. */
-internal class Rest(val places: FloatArray, val at: Int, val tick: Boolean)
+internal class Rest(val places: FloatArray, val at: Int, val tick: Boolean, val settle: Motion?)
 
 internal fun View.selectionTick() {
     (rootView.findFocus() ?: this).performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
 }
 
-internal fun Reader.rest(tick: Boolean): Rest {
+internal fun Reader.rest(tick: Boolean, motion: () -> Motion?): Rest {
     val places = FloatArray(u16()) { f32() }
     for (i in 1 until places.size) if (places[i] < places[i - 1]) fail("the places aren't in order")
     val at = u16()
     if (at >= maxOf(1, places.size)) fail("there is no place $at")
-    return Rest(places, at, tick)
+    return Rest(places, at, tick, motion())
 }
 
 /** The place for a part that a finger lets go of: the next one in its way, or the closest one when it's slow. */
@@ -211,10 +211,11 @@ internal class Movers : Choreographer.FrameCallback {
 }
 
 /**
- * Brings a number to its place, with the speed that a finger gave it. It is damped just enough to never go too far, so nothing behind a sheet is
- * seen.
+ * Brings a number to its place. Without a motion the usual spring never goes past its goal.
  */
 internal class Spring(private val movers: Movers, private val ended: () -> Unit = {}, private val epsilon: Float = 0.5f, private val put: (Float) -> Unit) : Mover {
+    private var motion: Motion? = null
+    private val basis by lazy { FloatArray(4) }
     private var goal = 0f
     private var away = 0f
     private var speed = 0f
@@ -235,13 +236,19 @@ internal class Spring(private val movers: Movers, private val ended: () -> Unit 
         movers.add(this)
     }
 
-    fun go(from: Float, to: Float, speed: Float) {
+    fun go(from: Float, to: Float, speed: Float, motion: Motion? = null) {
+        if (motion is Motion.Timed && (motion.time == 0L || from == to)) {
+            stop()
+            put(to)
+            return
+        }
+        this.motion = motion
         elapsed = 0
         goal = to
         away = from - to
         // Faster than this it would come out on the other side.
         val most = PULL * abs(away)
-        this.speed = if (speed * away < 0) speed.coerceIn(-most, most) else speed
+        this.speed = if (motion == null && speed * away < 0) speed.coerceIn(-most, most) else speed
         began = -1
         on = true
         movers.add(this)
@@ -256,8 +263,31 @@ internal class Spring(private val movers: Movers, private val ended: () -> Unit 
         if (began < 0) began = now - elapsed
         elapsed = now - began
         val time = elapsed / 1000f
-        val left = (away + (speed + PULL * away) * time) * exp(-PULL * time)
-        on = time < LONGEST && (abs(left) >= epsilon || time < 0.05f)
+        val left = when (val move = motion) {
+            null -> {
+                val dx = (away + (speed + PULL * away) * time) * exp(-PULL * time)
+                on = time < LONGEST && (abs(dx) >= epsilon || time < 0.05f)
+                dx
+            }
+            is Motion.Spring -> {
+                move.basis(time, basis)
+                val dx = basis[0] * away + basis[1] * speed
+                val dv = basis[2] * away + basis[3] * speed
+                on = time < MAX_SECONDS && (abs(dx) >= epsilon || abs(dv) >= epsilon * move.pull)
+                dx
+            }
+            is Motion.Timed -> {
+                on = elapsed < move.time
+                // A fling starts at its own speed. The fraction left falls to zero with zero slope,
+                // even when the finger would cover the distance many times in the allotted time.
+                val v = -speed * (move.time / 1000f) / away
+                if (v <= 0f) away * (1f - move.at(elapsed)) else {
+                    val u = (elapsed.toFloat() / move.time).coerceAtMost(1f)
+                    val rest = 1f - u
+                    away * rest * rest / (rest * rest + v * u + u * u)
+                }
+            }
+        }
         put(if (on) goal + left else goal)
         if (!on) ended()
         return on
@@ -373,8 +403,6 @@ internal class MotionRun(
         apply(this.now, false)
         return true
     }
-
-    private companion object {
-        const val MAX_SECONDS = 10f
-    }
 }
+
+private const val MAX_SECONDS = 10f

@@ -706,7 +706,7 @@ fn case<'t>(inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
     }
 }
 
-fn transition<'t>(inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
+pub(super) fn transition<'t>(inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
     match (
         inputs.next()?,
         inputs.next()?,

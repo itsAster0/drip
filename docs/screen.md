@@ -48,7 +48,7 @@ the end, each a `u8` and its values:
 | 17 | `phone` | node, name text, data | Of a `phone` or a `holder`: a view from a plugin, such as `maps.Map`. `data` is a `u32` with its size, and bytes that the renderer only passes on: the values of its inputs, as effects get theirs. A function is a number for `called` |
 | 18 | `scroll_by` | node, x, y `i32` | Moves from where it is now, at once. A finger or a fling goes on from there. See [lists](#lists) |
 | 19 | `follow` | node, count `u8`, that many follows | Values of a `box` that change by themselves or with a finger. All of them, so 0 ends it. See [what moves without the engine](#what-moves-without-the-engine) |
-| 20 | `rest` | node, count `u16`, that many places `f32`, place `u16` | Where a `box` that hears a drag, or a `scroll`, comes to rest, and the number of the place where it is |
+| 20 | `rest` | node, count `u16`, that many places `f32`, place `u16`, motion `u16` | Where a `box` that hears a drag, or a `scroll`, comes to rest, and the number of the place where it is |
 | 21 | `light` | light `bool` | Whether the page is light. The letters in the phone's own bars are dark then. It has nothing to do with one node |
 | 22 | `offers` | node, count `u8`, that many names | What else can be done with a `box`, for whoever can't swipe. See [another way](#another-way-than-a-swipe) |
 | 23 | `zoom` | node, most `f32`, now `f32` | How much larger two fingers can make the only child of a `box`, and how much larger it is. Both from 1 to 100, and a most of 1 ends it |
@@ -183,11 +183,10 @@ the place on the way `f32` and the value there `f32`.
 
 **Shared parts (`share`).** When a `shared` box leaves and one with the same key arrives in one block — on one screen, or between two pages that change places on `go`, `back` or `open` — the engine sends `share` after `make`/`put`/`place`/`look` for `to` and before `drop` for `from`. Both `to` and `from` must be existing child boxes (`box` or `holder`, never the window, and `to != from`), `motion` must be in the table, and `along` is 0 (own motion) or 1 (back gesture). For `along` 0, `from` is dropped in the same block (even if its departing page fades out over 200 ms with `says` hidden and disabled so fingers and screen readers pass straight to the new page). The renderer captures `from`'s live window bounds (including scroll or an active flight), look and children before `drop` removes `from`, then starts the flight after `scroll_to`/`scroll_by` settle so both scroll positions count. For `along` 1 (back gesture), `to` is on the newly woken page below and `from` stays live on the top page (not dropped): one overlay copy interpolates from `from` to `to` along the gesture progress (0 to 1), with zero engine traffic per frame. While flying, `to` draws in the window overlay above neighbours and unclipped by scrolls; touches hitting it go to `to`, and screen readers see only one screen and one copy. With `motion` 0 or "remove animations" on, it jumps at once.
 
-**Coming to rest.** When the finger lets go, the renderer takes the next place in its way, or the closest one when it's slow. It goes there by a spring
-that never goes too far, and sends `rests` at once, so the script can begin while the part still moves. A box without places goes back to 0. The
+**Coming to rest.** When the finger lets go, the renderer takes the next place in its way, or the closest one when it's slow. It uses the given motion (0 means the usual spring that never goes too far) and sends `rests` at once, so the script can begin while the part still moves. A box without places goes back to 0. The
 finger can't pull it past the first or the last one.
 
-- A new `place` in `rest` goes there by the same spring. New places, as in a wider window, count at once.
+- A new `place` in `rest` goes there by the same motion. New places, as in a wider window, count at once.
 - `place` is the one that the engine knew last. It takes over what `rests` says, so nothing is sent back.
 - **With 32 in `hears`** a list in a sheet goes first: pulled down, it scrolls to its start, and what is left moves the sheet. Pulled up, a sheet that
   isn't all the way open goes there first.

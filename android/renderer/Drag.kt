@@ -22,6 +22,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     /** It only gets what a scroll inside doesn't need. */
     var afterScrolls = false
     private var tick = false
+    private var settling: Motion? = null
 
     // Where the box is, to the right and down. A box with places to rest hears one way.
 
@@ -65,6 +66,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     }
 
     fun rest(new: Rest) {
+        settling = new.settle
         tick = new.tick
         val same = places.contentEquals(new.places)
         if (same && at == new.at) return
@@ -86,9 +88,11 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         val toX = if (across) place else 0f
         val toY = if (across) 0f else place
         // Nobody sees it without anything that follows.
+        backX.stop()
+        backY.stop()
         if (box.followers.isEmpty() || !ValueAnimator.areAnimatorsEnabled()) put(toX, toY)
-        if (x != toX) backX.go(x, toX, speedX)
-        if (y != toY) backY.go(y, toY, speedY)
+        if (x != toX) backX.go(x, toX, speedX, settling)
+        if (y != toY) backY.go(y, toY, speedY, settling)
         arrive()
     }
 
