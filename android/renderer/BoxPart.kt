@@ -245,6 +245,11 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         super.addFocusables(views, direction, mode)
     }
 
+    override fun requestDisallowInterceptTouchEvent(disallow: Boolean) {
+        if (disallow) drag?.taken()
+        super.requestDisallowInterceptTouchEvent(disallow)
+    }
+
     private fun passOn(event: MotionEvent): Boolean {
         val zoom = zoom ?: return super.dispatchTouchEvent(event)
         if (!zoom.watch(event)) {

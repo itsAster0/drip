@@ -383,6 +383,12 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         return taken
     }
 
+    /** Something inside has taken the finger, such as a list on the arriving page. The page goes on to its place meanwhile. */
+    override fun requestDisallowInterceptTouchEvent(disallow: Boolean) {
+        if (disallow && !dragging) snap.resume()
+        super.requestDisallowInterceptTouchEvent(disallow)
+    }
+
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> down(event)

@@ -378,6 +378,40 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(listOf("tap 52"), events.filter { it.startsWith("tap") })
     },
 
+    "a page and a sheet arrive while a list in them already scrolls" to {
+        show {
+            make(50, Writer.SCROLL).put(0, 50, 0).place(50, 0, 0, 1000, 600)
+                .scroll(50, true, 2000, 600).rest(50, listOf(0f, 1000f), 0)
+            box(50, 51, 0, 0, 0, 1000, 600)
+            make(52, Writer.SCROLL).put(50, 52, 1).place(52, 1000, 0, 1000, 600).scroll(52, false, 1000, 4000)
+            box(52, 53, 0, 0, 0, 1000, 4000)
+        }
+        down(900, 300)
+        move(900, 300, 250, 300)
+        up(250, 300)
+        down(850, 500)
+        check(main { find(50)!!.scrollX in 500..999 })
+        move(850, 500, 850, 300)
+        until("the page at its place under the finger") { find(50)!!.scrollX == 1000 }
+        check(main { find(52)!!.scrollY } > 100)
+        up(850, 300)
+
+        show {
+            drop(50)
+            box(0, 1, 0, 0, 400, 1000, 1200).hears(1, 8).rest(1, listOf(0f, 500f), 0)
+            follows(1, 1).follow(3, 2, 1, emptyList())
+            make(2, Writer.SCROLL).put(1, 2, 0).place(2, 0, 0, 1000, 600).scroll(2, true, 3000, 600)
+            box(2, 3, 0, 0, 0, 3000, 600)
+        }
+        show { rest(1, listOf(0f, 500f), 1) }
+        down(800, 960)
+        check(main { find(1)!!.translationY } < 500f)
+        move(800, 960, 500, 960)
+        until("the sheet at its place under the finger") { find(1)!!.translationY == 500f }
+        check(main { find(2)!!.scrollX } > 100)
+        up(500, 960)
+    },
+
     "a tap inside a settling sheet leaves its destination alone" to {
         show {
             box(0, 1, 0, 0, 400, 1000, 1200).hears(1, 8).rest(1, listOf(0f, 500f), 0)

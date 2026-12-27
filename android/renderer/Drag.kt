@@ -198,6 +198,13 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         box.stopNestedScroll()
     }
 
+    /** Something inside has taken the finger. This box goes on to its place meanwhile. */
+    fun taken() {
+        if (on) return
+        backX.resume()
+        backY.resume()
+    }
+
     /** The finger is gone. When something inside took it, this one hasn't seen that. */
     fun gone(event: MotionEvent) {
         if (speed != null) end(3, event)
