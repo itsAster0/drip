@@ -836,8 +836,7 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.send_trails(tree);
         self.views.send_marks(tree);
         self.views.send_tips(tree);
-        let top = self.views.screens.last().expect("a screen").view;
-        self.resolve_shared(out, tree, top);
+        self.resolve_shared(out, tree);
         // What a layout read counts for the sources too, so it's asked before those are looked at.
         self.layout(out, tree, measure)?;
         self.paint_canvases(out, tree);
@@ -845,29 +844,33 @@ impl<I: Interpreter + Draws> Live<I> {
         self.lift_toast(out, tree, measure)
     }
 
-    /// Resolves duplicate `shared` keys on the top screen in drawing order: the first one counts,
-    /// later ones stay normal parts and log once in dev mode.
-    fn resolve_shared(&mut self, out: &mut impl Outside, tree: &mut Tree, top: u32) {
+    /// Resolves duplicate `shared` keys per screen in drawing order (including `above` panels and `over` screens):
+    /// the first one counts, later ones stay normal parts and log once in dev mode.
+    fn resolve_shared(&mut self, out: &mut impl Outside, tree: &mut Tree) {
         if !tree.has_shared() {
             self.views.warned_shared.clear();
             return;
         }
-        let root = self.views.view(top).root;
-        if root == NONE {
-            return;
-        }
+        let toast_root = self.views.toast.map(|it| self.views.view(it.0.view).root);
         let mut seen = std::collections::HashSet::new();
         let mut dups = std::collections::HashSet::new();
-        let mut stack = vec![root];
+        let mut stack: Vec<Id> = tree
+            .kids(WINDOW)
+            .iter()
+            .rev()
+            .copied()
+            .filter(|&kid| Some(kid) != toast_root)
+            .collect();
         while let Some(node) = stack.pop() {
-            if let Some(key) = tree.shared_key(node).map(str::to_owned) {
-                if seen.insert(key.clone()) {
+            if let Some((scope, key)) = tree.shared_scope(node).map(|(s, k)| (s, k.to_owned())) {
+                let entry = (scope, key);
+                if seen.insert(entry.clone()) {
                     tree.set_shared_dup(node, false);
                 } else {
                     tree.set_shared_dup(node, true);
-                    dups.insert(key.clone());
-                    if self.views.warn_shared && self.views.warned_shared.insert(key.clone()) {
-                        let shown = key.get(2..).unwrap_or(&key);
+                    dups.insert(entry.clone());
+                    if self.views.warn_shared && self.views.warned_shared.insert(entry.clone()) {
+                        let shown = entry.1.get(2..).unwrap_or(&entry.1);
                         out.say(Out::Log {
                             text: format!(
                                 "Two parts on this screen share the key {shown:?}; only the first one counts"
@@ -880,7 +883,9 @@ impl<I: Interpreter + Draws> Live<I> {
                 stack.push(kid);
             }
         }
-        self.views.warned_shared.retain(|key| dups.contains(key));
+        self.views
+            .warned_shared
+            .retain(|entry| dups.contains(entry));
     }
 
     /// Finds the view of each screen that was asked for. In a new version, everything is drawn again, and a screen that isn't there any

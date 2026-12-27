@@ -5321,3 +5321,113 @@ fn on_scroll_past_fires_once_and_handles_threshold_shrink_and_return() {
     phone2.settle_marks();
     assert!(phone2.has("folded=false fires=2"));
 }
+
+#[test]
+fn shared_scoped_to_one_screen_works_with_above_and_drops_exiting_parent_ghost() {
+    // 1. Page <-> above panel on the same screen pairs; duplicate across page + above warns once.
+    // 2. Navigating to another screen with the same key does NOT pair across screens yet.
+    // 3. A paired child inside a parent with `exit: .fade` is dropped even when `motion == 0`.
+    let mut phone = Phone::new(
+        r#"
+        state open_panel = false
+        state dup_panel = false
+        state move_child = false
+        screen Home() {
+          column {
+            button("Panel") { open_panel = !open_panel }
+            button("Dup") { dup_panel = !dup_panel }
+            button("Child") { move_child = !move_child }
+            button("Other") { go(Other()) }
+            if !open_panel {
+              box(shared: "card", transition: 300ms, width: 100, height: 40) { text("In page") }
+            }
+            if !move_child {
+              box(exit: .fade, transition: 300ms) {
+                box(shared: "inner", transition: 0ms, width: 80, height: 30) { text("Old inner") }
+              }
+            } else {
+              box(shared: "inner", transition: 0ms, width: 120, height: 40) { text("New inner") }
+            }
+          }
+          if open_panel || dup_panel {
+            above(() => {
+              open_panel = false
+              dup_panel = false
+            }, shade: 0.4) {
+              column {
+                box(shared: "card", transition: 300ms, width: 200, height: 120) { text("In panel") }
+                button("Close") {
+                  open_panel = false
+                  dup_panel = false
+                }
+              }
+            }
+          }
+        }
+        screen Other() {
+          column {
+            box(shared: "card", transition: 300ms, width: 220, height: 100) { text("On other") }
+            button("Back") { back() }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    phone.live.views.warn_shared = true;
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, true))
+        .unwrap();
+    phone.draw();
+
+    // Duplicate across page + above panel logs once.
+    phone.press("Dup", "");
+    let warnings = phone
+        .said
+        .0
+        .iter()
+        .filter(|out| matches!(out, Out::Log { text } if text.contains("share the key")))
+        .count();
+    assert_eq!(
+        warnings, 1,
+        "duplicate across page and above panel must warn"
+    );
+    phone.press("Close", "");
+
+    // Page -> above panel pairs, and above panel -> page pairs back.
+    phone.press("Panel", "");
+    assert_eq!(
+        phone.window.screen.shared.len(),
+        1,
+        "page -> above must pair"
+    );
+    assert!(phone.has("In panel"));
+    phone.press("Close", "");
+    assert_eq!(
+        phone.window.screen.shared.len(),
+        1,
+        "above -> page must pair"
+    );
+    assert!(phone.has("In page"));
+
+    // Navigating to Other() with the same `shared: "card"` key must NOT pair across screens.
+    phone.press("Other", "");
+    assert_eq!(
+        phone.window.screen.shared.len(),
+        0,
+        "different screens must not pair yet"
+    );
+    assert!(phone.has("On other"));
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.shared.len(), 0);
+    assert!(phone.has("In page"));
+
+    // Paired child with `transition: 0ms` inside a parent with `exit: .fade` must leave no old ghost!
+    phone.press("Child", "");
+    assert_eq!(phone.window.screen.shared.len(), 0);
+    assert!(phone.has("New inner"));
+    assert!(
+        !phone.has("Old inner"),
+        "old paired child must be dropped from exiting parent even when motion == 0"
+    );
+}

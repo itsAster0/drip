@@ -459,8 +459,8 @@ pub struct Views {
     pub warn_canvas: bool,
     /// Log once per key when two parts on the same screen use the same `shared` key. Off in release on a phone.
     pub warn_shared: bool,
-    /// Keys that already logged a duplicate-shared warning on the current screen.
-    warned_shared: std::collections::HashSet<String>,
+    /// Keys that already logged a duplicate-shared warning on their screen.
+    warned_shared: std::collections::HashSet<(u64, String)>,
     /// What tasks changed, for a recording of what a user did. Nothing when nobody writes that down.
     pub set: Option<Vec<Cell>>,
     /// Nobody calls `present`.

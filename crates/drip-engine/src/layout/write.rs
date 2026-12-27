@@ -83,12 +83,12 @@ impl Tree {
             light.put(&mut out);
         }
         // Pair departing and arriving shared parts before writing, so paired parts suppress enter/exit.
-        let shares = self.pair_shared();
+        let paired = self.pair_shared();
         // Everything that stays is in its new place before the old ones go. So nothing goes that is still needed.
         let mut left_over = std::mem::take(&mut self.room.left_over);
         self.write(0, 0, [0; 2], &mut left_over, &mut out);
         // Emit `share` after `to` exists and before `from` is dropped, so the renderer can capture `from`.
-        for &(to, from, motion, along) in &shares {
+        for &(to, from, motion, along) in &paired.shares {
             if self.paint[slot(to)].made && self.paint[slot(from)].made {
                 start(&mut out, change::SHARE, to);
                 from.put(&mut out);
@@ -101,8 +101,8 @@ impl Tree {
         for id in left_over.drain(..) {
             self.write_drop(slot(id), &mut out);
         }
-        // If a paired `from` sat inside an ancestor kept alive by `exit`, drop `from` now so no ghost remains.
-        for &(_, from, _, _) in &shares {
+        // If a paired `from` sat inside an ancestor kept alive by `exit`, drop `from` now so no ghost remains (even when motion is 0).
+        for from in paired.from {
             if self.paint[slot(from)].made {
                 self.drop_now(slot(from), &mut out);
             }
@@ -499,10 +499,10 @@ impl Tree {
         }
     }
 
-    /// Pairs departing `shared` nodes (made, leaving screen) with arriving ones (not yet made, on screen).
-    fn pair_shared(&mut self) -> Vec<(Id, Id, u16, u8)> {
+    /// Pairs departing `shared` nodes (made, leaving screen) with arriving ones (not yet made, on screen) within the same screen scope.
+    fn pair_shared(&mut self) -> PairedShared {
         if self.shared_nodes.is_empty() {
-            return Vec::new();
+            return PairedShared::default();
         }
         self.shared_nodes.retain(|&id| {
             let n = slot(id);
@@ -519,22 +519,22 @@ impl Tree {
             }
             let on_screen = self.is_on_screen(n);
             if self.paint[n].made && !on_screen {
-                if let Some((key, _)) = &self.paint[n].shared {
-                    departing.entry(key.clone()).or_insert(id);
+                if let Some((scope, key, _)) = &self.paint[n].shared {
+                    departing.entry((*scope, key.clone())).or_insert(id);
                 }
             } else if !self.paint[n].made && on_screen {
                 arriving.push(id);
             }
         }
         if departing.is_empty() || arriving.is_empty() {
-            return Vec::new();
+            return PairedShared::default();
         }
-        let mut pairs = Vec::new();
+        let mut out = PairedShared::default();
         for to in arriving {
-            let Some((key, motion)) = self.paint[slot(to)].shared.clone() else {
+            let Some((scope, key, motion)) = self.paint[slot(to)].shared.clone() else {
                 continue;
             };
-            let Some(from) = departing.remove(&key) else {
+            let Some(from) = departing.remove(&(scope, key)) else {
                 continue;
             };
             // Paired parts move from their partner instead of playing enter/exit.
@@ -544,12 +544,13 @@ impl Tree {
             if std::mem::take(&mut self.paint[slot(from)].leaving) {
                 self.leaving.retain(|it| it.0 != from);
             }
+            out.from.push(from);
             let motion = self.in_table(motion);
             if motion != 0 {
-                pairs.push((to, from, motion, 0));
+                out.shares.push((to, from, motion, 0));
             }
         }
-        pairs
+        out
     }
 
     fn is_on_screen(&self, n: usize) -> bool {
@@ -562,6 +563,12 @@ impl Tree {
         }
         false
     }
+}
+
+#[derive(Default)]
+struct PairedShared {
+    shares: Vec<(Id, Id, u16, u8)>,
+    from: Vec<Id>,
 }
 
 /// Marks the most items that are already in the right order. The others have to move.

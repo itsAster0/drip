@@ -827,6 +827,7 @@ impl Views {
             }
             let look = (look != Look::default()).then_some(look);
             tree.set_look(part.node, look).expect("it holds others");
+            let screen = self.screen_of(v);
             let shared = shared_key.map(|key| {
                 let shared_motion = if now & LESS_MOTION != 0 {
                     0
@@ -835,9 +836,9 @@ impl Views {
                 } else {
                     motion
                 };
-                (key, shared_motion)
+                (screen, key, shared_motion)
             });
-            let _ = tree.set_shared(part.node, shared);
+            let _ = tree.set_shared_in(part.node, shared);
         }
         inside
     }

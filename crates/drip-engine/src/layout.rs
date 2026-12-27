@@ -364,8 +364,8 @@ struct Paint {
     shift: [i32; 2],
     /// How far a scroll across can go.
     furthest: i32,
-    /// `shared: key` and its motion for pairing a leaving node with an arriving one.
-    shared: Option<(String, u16)>,
+    /// Owning screen scope, `shared: key` and its motion for pairing a leaving node with an arriving one.
+    shared: Option<(u64, String, u16)>,
     /// True when another node earlier on the same screen already owns this key.
     shared_dup: bool,
 }
@@ -1202,6 +1202,15 @@ impl Tree {
 
     /// Sets the `shared` key and motion for pairing a leaving box with an arriving one.
     pub fn set_shared(&mut self, id: Id, shared: Option<(String, u16)>) -> Result<(), Refused> {
+        self.set_shared_in(id, shared.map(|(key, motion)| (0, key, motion)))
+    }
+
+    /// Sets the `shared` key, owning screen scope and motion for pairing within that screen.
+    pub fn set_shared_in(
+        &mut self,
+        id: Id,
+        shared: Option<(u64, String, u16)>,
+    ) -> Result<(), Refused> {
         let n = self.known(id)?;
         if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
             return Err(Refused::OtherPart);
@@ -1229,7 +1238,15 @@ impl Tree {
 
     pub fn shared_key(&self, id: Id) -> Option<&str> {
         let n = self.known(id).ok()?;
-        self.paint[n].shared.as_ref().map(|it| it.0.as_str())
+        self.paint[n].shared.as_ref().map(|it| it.1.as_str())
+    }
+
+    pub fn shared_scope(&self, id: Id) -> Option<(u64, &str)> {
+        let n = self.known(id).ok()?;
+        self.paint[n]
+            .shared
+            .as_ref()
+            .map(|it| (it.0, it.1.as_str()))
     }
 
     pub fn has_shared(&self) -> bool {
