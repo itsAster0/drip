@@ -96,8 +96,16 @@ impl Interpreter for Fields {
         Vec::new()
     }
 
+    fn asked_packed(&self, _: u64, _: usize) -> Result<drip_code::pack::Packed, drip_code::Bug> {
+        unreachable!()
+    }
+
     fn answer(&mut self, _: u64, _: Vec<Value>) -> bool {
         true
+    }
+
+    fn answer_packed(&mut self, _: u64, _: drip_code::pack::Packed) -> bool {
+        unreachable!()
     }
 
     // The engine asks for the names it knows itself when it starts. There are none here.

@@ -248,8 +248,82 @@ impl Heap {
             Type::List(item) => {
                 let items = &self.lists[at()].items;
                 take(items.len())?;
-                for &value in items {
-                    self.measure(value, item, records, depth + 1, left)?;
+                if items.is_empty() {
+                    return Ok(());
+                }
+                if depth + 1 > Value::DEEPEST {
+                    return Err(Bug::Depth);
+                }
+                match self.types[usize::from(item)] {
+                    Type::Int | Type::Num | Type::Bool | Type::Scope(_) | Type::Func(_) => {}
+                    Type::Text => {
+                        let mut sum = 0u64;
+                        for &v in items {
+                            sum = sum.saturating_add((self.texts[place(v)].len() / 8) as u64);
+                        }
+                        *left = left.checked_sub(sum).ok_or(Bug::Time)?;
+                    }
+                    Type::Record(record) if records == Records::Copied => {
+                        let table = &self.tables[usize::from(record)];
+                        let flat = (0..table.width).all(|f| {
+                            let mut fty = self.field_types[table.first + f];
+                            loop {
+                                match self.types[usize::from(fty)] {
+                                    Type::Int
+                                    | Type::Num
+                                    | Type::Bool
+                                    | Type::Text
+                                    | Type::Scope(_)
+                                    | Type::Func(_) => break true,
+                                    Type::Opt(inner) => fty = inner,
+                                    Type::List(_) | Type::Map(..) | Type::Record(_) => break false,
+                                }
+                            }
+                        });
+                        if flat {
+                            let non_zero = items.iter().filter(|&&r| r != 0).count();
+                            if non_zero == 0 {
+                                return Ok(());
+                            }
+                            if table.width > 0 && depth + 2 > Value::DEEPEST {
+                                take(1)?;
+                                return Err(Bug::Depth);
+                            }
+                            take(non_zero)?;
+                            let mut text_cost = 0u64;
+                            for f in 0..table.width {
+                                let mut fty = self.field_types[table.first + f];
+                                let mut is_opt = false;
+                                while let Type::Opt(inner) = self.types[usize::from(fty)] {
+                                    is_opt = true;
+                                    fty = inner;
+                                }
+                                if self.types[usize::from(fty)] == Type::Text {
+                                    let col = &self.columns[table.first + f];
+                                    for &r in items {
+                                        if r != 0 {
+                                            let v = col[place(r)];
+                                            if v != 0 && (!is_opt || v != SOME_ZERO) {
+                                                text_cost = text_cost.saturating_add(
+                                                    (self.texts[place(v)].len() / 8) as u64,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            *left = left.checked_sub(text_cost).ok_or(Bug::Time)?;
+                        } else {
+                            for &value in items {
+                                self.measure(value, item, records, depth + 1, left)?;
+                            }
+                        }
+                    }
+                    _ => {
+                        for &value in items {
+                            self.measure(value, item, records, depth + 1, left)?;
+                        }
+                    }
                 }
             }
             Type::Map(key, item) => {
@@ -269,27 +343,6 @@ impl Heap {
             }
         }
         Ok(())
-    }
-
-    /// How many bytes the copy of a value that went through `measure` has outside, besides its own `Value`.
-    /// What is shared inside counts each time, so it can be more than fits in 32 bits.
-    pub(crate) fn size_outside(&self, value: u64, ty: u16) -> u64 {
-        let at = || place(value);
-        let size = |value, ty| size_of::<Value>() as u64 + self.size_outside(value, ty);
-        match self.types[usize::from(ty)] {
-            Type::Text => self.texts[at()].len() as u64,
-            Type::Opt(_) | Type::Record(_) if value == 0 => 0,
-            Type::Opt(inner) => self.size_outside(some(value), inner),
-            Type::List(item) => (self.lists[at()].items.iter().map(|&it| size(it, item))).sum(),
-            Type::Map(key, item) => {
-                let map = &self.maps[at()];
-                let both = map.keys.iter().zip(&map.values);
-                both.map(|(&k, &v)| size(k, key) + size(v, item)).sum()
-            }
-            Type::Record(record) => (self.fields(record, at()).map(|(it, ty)| size(it, ty))).sum(),
-            // Of a function only counts outside that there is one.
-            Type::Int | Type::Num | Type::Bool | Type::Scope(_) | Type::Func(_) => 0,
-        }
     }
 
     /// The fields of a record, with their types.

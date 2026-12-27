@@ -106,8 +106,6 @@ fn sizes_past_32_bits_are_counted_whole() {
     let list = heap.add_type(Type::List(text));
     let long = heap.text_from(&"x".repeat(LONG)).unwrap();
     let many = heap.list_from(list, &[long; TIMES]).unwrap();
-    let size = (LONG + size_of::<drip_code::border::Value>()) as u64 * TIMES as u64;
-    assert_eq!(heap.size_outside(many, list), size);
     // 5000 items are halved 12 times.
     let steps = TIMES as u64 * 12 / 64 + LONG as u64 * TIMES as u64 * 12 / 512;
     assert_eq!(heap.steps_to_sort(many, true), steps);

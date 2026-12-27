@@ -841,6 +841,14 @@ impl Interpreter for Toy {
         vec![as_number(input).map_or(Value::Record(Vec::new()), Value::Int)]
     }
 
+    fn asked_packed(
+        &self,
+        _: u64,
+        _: usize,
+    ) -> std::result::Result<drip_code::pack::Packed, drip_code::Bug> {
+        unreachable!("the model has no workers")
+    }
+
     fn answer(&mut self, task: u64, results: Vec<Value>) -> bool {
         let is_screen = self.frames[&task].wanted[0].0 == ANSWERS;
         let value = match results[..] {
@@ -851,6 +859,10 @@ impl Interpreter for Toy {
         };
         self.frame(task).got(value);
         true
+    }
+
+    fn answer_packed(&mut self, _: u64, _: drip_code::pack::Packed) -> bool {
+        unreachable!("the model has no workers")
     }
 
     fn answer_held(&mut self, task: u64, answer: Held) -> bool {
@@ -1330,7 +1342,7 @@ impl App {
             Out::BadTurn { scope, state } => format!("bad turn {scope} {state}"),
             Out::Leave => "leave".into(),
             Out::Tell { effect, .. } => format!("tell {effect}"),
-            Out::Log { .. } | Out::SpanBegan { .. } | Out::SpanEnded { .. } => {
+            Out::Log { .. } | Out::SpanBegan { .. } | Out::SpanEnded { .. } | Out::Work { .. } => {
                 unreachable!("no toy app says anything")
             }
         };

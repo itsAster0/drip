@@ -6,9 +6,10 @@
 //! Tasks, scopes and versions get their numbers from the engine, starting at 1 and never twice. Names, kinds of scopes and states
 //! get theirs from the interpreter, and equal ones have the same number in every version.
 
-use crate::Checked;
 pub use crate::more::More;
+use crate::pack::Packed;
 use crate::views::{Hears, Held};
+use crate::{Bug, Checked};
 
 /// The scope of the whole app. Its kind is 0.
 pub const APP: u64 = 1;
@@ -257,8 +258,12 @@ pub trait Interpreter {
     // What a task waits for
     /// The inputs of the `Ask` that it waits at.
     fn asked(&self, task: u64) -> Vec<Value>;
+    /// The inputs of a worker `Ask`, packed into column and text blocks.
+    fn asked_packed(&self, task: u64, limit: usize) -> Result<Packed, Bug>;
     /// The results of that `Ask`. When they don't have its types, gives `false` and changes nothing.
     fn answer(&mut self, task: u64, results: Vec<Value>) -> bool;
+    /// The packed results of a worker `Ask`. Gives `false` and changes nothing when damaged or wrong types.
+    fn answer_packed(&mut self, task: u64, results: Packed) -> bool;
     /// The same for one result that the engine kept: what a screen answered.
     fn answer_held(&mut self, task: u64, held: Held) -> bool;
     /// The result of its `Open`, which is a scope of that kind.

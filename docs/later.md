@@ -69,7 +69,7 @@ each begins with a design.
 | 18 | More limits as settings, and settings of a plugin | [They're there](settings.md), with `drip settings` for the list. What keeps users safe is never a setting |
 | 19 | [Motion between screens](#motion) | Keyed `for`, `shared: key` (same-screen and between screens, with the back gesture), `on scroll.past`, [springs](views.md#springs) and [whole-screen transitions](views.md#screens-coming-and-going) are there. Left: a pager that shows its neighbours, and numbers that count. Tried on one app with the rest, with frame times |
 | 20 | [A warning when a script holds up the screen](slow.md), while developing | [It's there](slow.md): thread CPU timing excluding GC, cheap sampling, phone log, `tools/android-edit`, `drip profile` and [the guide](guide/slow.md). Nothing in a release |
-| 21 | [Cheaper copies for workers](#cheaper-copies-for-workers) | Measure what the copies take. Then one packed block instead of a tree, for every type. Nothing changes in the language |
+| 21 | [Cheaper copies for workers](#cheaper-copies-for-workers) | [It's there](#cheaper-copies-for-workers): column and text blocks instead of a `Value` tree, with no `unsafe` and nothing changed in the language. Step 3 wasn't needed |
 | 22 | [`always`, `wait(until:)` and the plugin `flow`](#always-and-flow) | What an app needs to write its own limits, locks and retries in Drip. Before the port of VIT-AP Mate |
 | 23 | [`drip new` and a nicer command line](#drip-new-and-a-nicer-command-line) | [They're there](first-app.md). Only `drip`, nothing in the language |
 | 24 | [Files in folders](spec.md#files) | It's there. `use otp` finds `login/otp.drip` anywhere in the app |
@@ -349,17 +349,77 @@ one more duty: its native half sends them even when no script runs any more.
 
 The owner's idea was to copy nothing when a value can't change: large texts, `bytes`, and lists of a `value type`.
 
-**Where the time likely goes:** each value is copied twice on each way. The heap becomes a tree, with a block of its own for each text and each record, and the tree becomes the
-other heap. Then the tree is freed, piece by piece. Reading the code says so, and no measurement yet.
+**Where the time goes:** measured on [workers.drip](../trials/speed/workers.drip) with 10,000 `Expense` records (6 fields, 2 of them texts),
+15 rounds after 1 warmup, median (min–max) in ms. Cloud is a release build on an 8-core AMD EPYC (Linux glibc); emulator is the Android 14
+x86_64 emulator built as the phone library (`opt-level = s`, `drip-vm` at `3`, bionic and Scudo) run via `adb shell` with the same headless
+screen:
+
+| Part (10,000 records), ms | Cloud: sort beside | Cloud: search beside | Cloud: json beside | Emulator: sort beside | Emulator: search beside | Emulator: json beside |
+|---|---:|---:|---:|---:|---:|---:|
+| **Press total** | **4.25** (3.08–5.60) | **6.44** (4.45–8.56) | **0.14** (0.11–0.15) | **4.18** (3.79–6.62) | **6.03** (4.15–11.87) | **0.73** (0.42–0.89) |
+| — measure (`Ask`) | 0.40 (0.30–0.60) | 0.58 (0.37–1.08) | 0.00 (0.00–0.00) | 0.40 (0.35–0.98) | 0.65 (0.47–1.01) | 0.00 (0.00–0.00) |
+| — make tree | 3.53 (2.62–4.96) | 5.47 (3.74–7.09) | 0.10 (0.09–0.12) | 3.25 (2.94–5.00) | 4.61 (3.36–10.16) | 0.65 (0.37–0.81) |
+| — size + queue | 0.17 (0.13–0.30) | 0.25 (0.17–0.41) | 0.01 (0.01–0.02) | 0.47 (0.29–0.97) | 0.64 (0.28–0.91) | 0.04 (0.03–0.05) |
+| — draw | 0.01 (0.01–0.02) | 0.02 (0.01–0.02) | 0.00 (0.00–0.00) | 0.01 (0.01–0.02) | 0.02 (0.01–0.02) | 0.01 (0.00–0.01) |
+| **Answer total** | **1.04** (0.85–1.21) | **0.21** (0.15–0.29) | **8.69** (5.13–10.35) | **0.55** (0.42–0.97) | **0.27** (0.23–0.50) | **12.04** (6.97–13.51) |
+| — check tree | 0.07 (0.04–0.10) | 0.01 (0.00–0.01) | 0.72 (0.35–1.18) | 0.05 (0.04–0.21) | 0.01 (0.00–0.01) | 1.14 (0.75–1.38) |
+| — fill heap | 0.26 (0.19–0.39) | 0.02 (0.01–0.05) | 4.88 (2.35–5.19) | 0.27 (0.19–0.43) | 0.03 (0.02–0.04) | 7.89 (4.37–9.45) |
+| — free tree | 0.53 (0.40–0.74) | 0.00 (0.00–0.00) | 2.94 (1.87–3.79) | 0.05 (0.05–0.08) | 0.00 (0.00–0.00) | 2.85 (1.69–3.27) |
+| — draw | 0.11 (0.08–0.14) | 0.12 (0.09–0.21) | 0.13 (0.08–0.16) | 0.12 (0.10–0.42) | 0.18 (0.16–0.42) | 0.18 (0.11–0.31) |
+| **Until it shows** | **17.85** (13.38–20.64) | **15.91** (13.30–18.80) | **91.40** (83.97–93.58) | **18.66** (17.03–28.74) | **17.26** (15.72–22.47) | **110.88** (103.39–148.01) |
+
+Across three cloud runs, `sort beside` press medians ranged 3.96–7.24 ms (`search beside` 3.88–8.04 ms) and `json beside` answer medians
+8.69–11.41 ms (freeing the tree up to 5.80 ms); across two emulator runs, `json beside` answer medians were 11.39 and 12.04 ms. On the
+worker thread, unpacking and freeing the 10,000 input records took 8.3–11.5 ms on cloud (9.0–13.5 ms on the emulator)—more than the sort
+(2.8–3.3 ms) or search (0.6–1.1 ms) itself.
+
+**What the emulator can't tell:** it runs on the host's x86_64 processor via KVM, not on a phone's ARM cores, caches, memory bandwidth or
+thermal limits; and the headless screen skips Android `View` drawing and GPU work (the emulator has no GPU either). It does test Android's
+bionic/Scudo allocator, the `opt-level = s` library build and Android threads, so it shows which parts dominate and whether a change helps,
+not phone frame times.
+
+**How the numbers refine the plan:** the guess that making, filling and freeing the tree dominate is right (drawing is 0.01–0.18 ms here),
+but two more costs stood out:
+
+- **Extra full-tree walks** take 0.6–1.3 ms on press (`measure` at `Ask` plus `size` in the queue) and 0.7–1.2 ms on answer (`all_fit`
+  type-checking). With a packed block, `size` is O(1) from the block lengths, type-checking validates compact headers and slices instead of
+  walking 70,000 `Value` nodes, and `measure` should walk flat record lists column by column so it doesn't become the press bottleneck.
+- **Filling the heap** is the largest single cost on Android (7.9 ms, two thirds of the `json beside` answer), because `make` allocates two
+  temporary `Vec`s per record and inserts rows and texts one by one through `new_row`, `store` and `text_from`. Bulk column appends and
+  batched text/place allocation in step 2 attack both `fill heap` and `free tree` (cross-thread `free` of 30,000 blocks drops to a handful).
 
 **The plan, each step only when the one before is measured:**
 
-1. **Measure** the parts of a press and an answer: making the tree, filling the heap, freeing the tree, and drawing. Also on the emulator.
-2. **One packed block instead of the tree.** The numbers go into one block, column by column, and all texts into a second one. The other side adds whole columns at once. It
-   still copies, but with a few large blocks. It works for every type, also for a `type` that changes, so nobody has to rewrite a record for it.
-3. **An answer that is still long is unpacked in pieces between frames.** The event begins when all of it is there, so nobody sees half of a list.
+1. **Measure** the parts of a press and an answer: making the tree, filling the heap, freeing the tree, and drawing. Also on the emulator. *(Done above.)*
+2. **One packed block instead of the tree.** The numbers go into one block, column by column, and all texts into a second one. The other side adds whole columns at once, batches text and place allocation, checks the packed block directly without walking a `Value` tree, and `measure` scans flat record lists by column. It
+   still copies, but with a few large blocks. It works for every type, also for a `type` that changes, so nobody has to rewrite a record for it. *(Done below.)*
+3. **An answer that is still long is unpacked in pieces between frames** (only if `json beside` answer is still over a third of a frame at 10,000 records after step 2). The event begins when all of it is there, so nobody sees half of a list. *(Not needed after step 2; see below.)*
 4. **`bytes` can go there and back without a copy**, when [they're built](#bytes). They're a new type that never changes, so a large one can be shared between threads from
    its first day, and no other value gets slower.
+
+**After step 2 (packed column and text blocks):** measured the same way on [workers.drip](../trials/speed/workers.drip) with 10,000 `Expense` records
+(15 rounds after 1 warmup, median (min–max) in ms; three cloud runs and two emulator runs):
+
+| 10,000 records, ms | Cloud before | Cloud after | Emulator before | Emulator after |
+|---|---:|---:|---:|---:|
+| `sort beside` press | 4.25 (3.08–5.60) | **1.61** (0.28–1.88) | 4.18 (3.79–6.62) | **1.53** (1.32–2.07) |
+| `sort beside` answer | 1.04 (0.85–1.21) | **0.32** (0.07–0.50) | 0.55 (0.42–0.97) | **0.29** (0.25–0.56) |
+| `sort beside` shown | 17.85 (13.38–20.64) | **8.28** (6.17–10.13) | 18.66 (17.03–28.74) | **6.94** (6.57–9.97) |
+| `search beside` press | 6.44 (4.45–8.56) | **0.40** (0.23–0.53) | 6.03 (4.15–11.87) | **1.39** (1.17–2.18) |
+| `search beside` answer | 0.21 (0.15–0.29) | **0.10** (0.05–0.20) | 0.27 (0.23–0.50) | **0.19** (0.12–0.33) |
+| `search beside` shown | 15.91 (13.30–18.80) | **3.02** (2.67–3.73) | 17.26 (15.72–22.47) | **4.54** (3.97–5.39) |
+| `json beside` press | 0.14 (0.11–0.15) | **0.14** (0.11–0.16) | 0.73 (0.42–0.89) | **0.80** (0.49–2.41) |
+| `json beside` answer | 8.69 (5.13–10.35) | **3.80** (2.29–8.32) | 12.04 (6.97–13.51) | **4.63** (1.37–21.36) |
+| `json beside` shown | 91.40 (83.97–93.58) | **83.98** (76.75–89.59) | 110.88 (103.39–148.01) | **106.07** (96.09–128.20) |
+
+Across three cloud runs, medians were 1.61–2.00 ms for `sort beside` press, 0.38–0.49 ms for `search beside` press and 3.42–4.08 ms for `json beside` answer
+(down from 3.96–7.24, 3.88–8.04 and 8.69–11.41 ms). Across two emulator runs, medians were 1.53 and 2.75 ms for `sort beside` press, 1.39 and 1.97 ms for
+`search beside` press, and 4.25 and 4.63 ms for `json beside` answer (down from 11.39 and 12.04 ms). Both press and answer beat the 2× gate at 10,000 records.
+No interpreter hot path changed, and `scripts` kept the same ratios against Rust (1.0× `total`, 1.7–1.8× `still_open`, 1.4× `by_day`, 1.2× `by_amount`, 0.9× `by_name`).
+
+**Step 3 left out for now:** `json beside` answer medians are 3.42–4.08 ms on cloud and 4.25–4.63 ms on the emulator, below a third of a 16.7 ms frame (5.56 ms),
+so unpacking in pieces between frames isn't needed now. Individual emulator rounds still spiked over 5.56 ms and a real phone is slower than KVM, so step 3 stays
+the next step if a real app misses frames on a phone.
 
 | Question | Decision | Why |
 |---|---|---|

@@ -911,11 +911,32 @@ impl Interpreter for Vm {
             .collect()
     }
 
+    fn asked_packed(&self, task: u64, limit: usize) -> Result<drip_code::pack::Packed, Bug> {
+        let task = self.world.task(task);
+        assert_eq!(task.wait, Wait::Answer, "it doesn't wait for an effect");
+        let row = self.row(task);
+        let values = &task.stack[row.inputs..][..row.takes.len()];
+        self.pack_values(values, &row.takes, limit)
+    }
+
     fn answer(&mut self, task: u64, results: Vec<Value>) -> bool {
         let waits = self.world.task(task);
         assert_eq!(waits.wait, Wait::Answer, "it doesn't wait for an effect");
         let row = self.row(waits);
         let Some(values) = self.values(results, &row.gives) else {
+            return false;
+        };
+        let mut task = self.take(task);
+        task.stack[row.results..][..values.len()].copy_from_slice(&values);
+        self.goes_on(task);
+        true
+    }
+
+    fn answer_packed(&mut self, task: u64, results: drip_code::pack::Packed) -> bool {
+        let waits = self.world.task(task);
+        assert_eq!(waits.wait, Wait::Answer, "it doesn't wait for an effect");
+        let row = self.row(waits);
+        let Some(values) = self.unpack_values(&results, &row.gives) else {
             return false;
         };
         let mut task = self.take(task);
@@ -1022,13 +1043,40 @@ impl Interpreter for Vm {
 }
 
 impl Vm {
-    /// How many bytes [`Interpreter::asked`] would take.
-    pub(crate) fn asked_size(&self, task: u64) -> u64 {
-        let task = self.world.task(task);
-        let row = self.row(task);
-        let inputs = row.takes.iter().zip(&task.stack[row.inputs..]);
-        let sizes = inputs.map(|(&ty, &value)| self.heap.size_outside(value, ty));
-        sizes.sum()
+    /// Starts a worker task from a [`Packed`](drip_code::pack::Packed) block.
+    pub(crate) fn begin_packed(
+        &mut self,
+        number: u64,
+        version: u64,
+        start: u32,
+        inputs: &drip_code::pack::Packed,
+    ) -> bool {
+        let at = self.world.version(version);
+        let of = &self.world.versions[at];
+        let Some(k) = of.starts.iter().position(|&name| name == start) else {
+            return false;
+        };
+        let func = of.module.starts[k].func as usize;
+        let code = &of.module.funcs[func];
+        if code.inside {
+            return false;
+        }
+        let types = code.regs[..usize::from(code.inputs)].iter();
+        let types = types.map(|&ty| of.types[usize::from(ty)]);
+        let mut room = std::mem::take(&mut self.types);
+        room.clear();
+        room.extend(types);
+        let types = room;
+        let Some(values) = self.unpack_values(inputs, &types) else {
+            self.types = types;
+            return false;
+        };
+        let mut task = self.new_task(number, at, func);
+        task.stack[FIRST..][..values.len()].copy_from_slice(&values);
+        self.keep_inputs(&mut task, &types);
+        self.types = types;
+        self.ready(task);
+        true
     }
 
     /// [`Interpreter::run`] for about `most` steps. It gives nothing when the task isn't over by then, and can go on.

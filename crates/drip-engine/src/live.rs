@@ -23,9 +23,10 @@ pub use drip_code::border::APP;
 use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, More, Rest, Row, Start, State, Value,
 };
-use drip_code::needs::{ANSWER, has_block};
+use drip_code::needs::{ANSWER, WORKER, has_block};
+use drip_code::pack::Packed;
 use drip_code::views::{Draws, Hears, Held, PLACE, Told, open_in};
-use drip_code::{Checked, Of, Was};
+use drip_code::{Bug, Checked, Of, Was};
 use notes::{Did, Last, Notes};
 pub use room::take_older;
 use scopes::{Scope, Scopes, Stage, Stay};
@@ -65,6 +66,12 @@ pub enum Out {
         call: u64,
         effect: u32,
         inputs: Vec<Value>,
+    },
+    /// A `worker fn` call, with its inputs packed for another thread.
+    Work {
+        call: u64,
+        effect: u32,
+        inputs: Result<Box<Packed>, Bug>,
     },
     /// For an effect that nobody waits for. After a bug in the event it never comes.
     Tell {
@@ -598,6 +605,21 @@ impl<I: Interpreter> Live<I> {
             results.push(Value::Int(call as i64));
         }
         if self.vm.answer(task.number, results) {
+            self.go(out, task);
+        } else {
+            self.end(out, task, End::Bug);
+        }
+        self.settle(out);
+    }
+
+    /// The packed results of a `worker fn` call.
+    pub fn answer_packed(&mut self, out: &mut impl Outside, call: u64, results: Packed) {
+        let Some(at) = self.waits_for(call) else {
+            out.say(Out::Dropped { call });
+            return;
+        };
+        let task = self.tasks.remove(at);
+        if self.vm.answer_packed(task.number, results) {
             self.go(out, task);
         } else {
             self.end(out, task, End::Bug);
@@ -1150,19 +1172,29 @@ impl<I: Interpreter> Live<I> {
                 } else if self.vm.text(effect) == LOCK {
                     self.lock(out, task);
                 } else if self.pause(out, task, Wait::Call(call)) {
-                    let inputs = self.vm.asked(number);
-                    if has_block(self.vm.text(effect)) {
-                        self.open.push(Open {
-                            task: number,
+                    if self.vm.text(effect).starts_with(WORKER) {
+                        let limit = self.settings.pool as usize;
+                        let inputs = self.vm.asked_packed(number, limit).map(Box::new);
+                        out.say(Out::Work {
                             call,
-                            there: false,
+                            effect,
+                            inputs,
+                        });
+                    } else {
+                        let inputs = self.vm.asked(number);
+                        if has_block(self.vm.text(effect)) {
+                            self.open.push(Open {
+                                task: number,
+                                call,
+                                there: false,
+                            });
+                        }
+                        out.say(Out::Start {
+                            call,
+                            effect,
+                            inputs,
                         });
                     }
-                    out.say(Out::Start {
-                        call,
-                        effect,
-                        inputs,
-                    });
                 }
             }
             Rest::Single { start, scope } => self.single(out, task, scope, start),

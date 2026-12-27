@@ -487,6 +487,106 @@ impl Places {
         Some(place)
     }
 
+    /// Marks bits in `start..end` as used (epoch 0) and protects them from any active GC cycle.
+    fn mark_used(&mut self, start: usize, end: usize) {
+        let mut at = start;
+        while at < end {
+            let w = at / 64;
+            let bit = at % 64;
+            let take = (64 - bit).min(end - at);
+            let mask = if take == 64 {
+                u64::MAX
+            } else {
+                ((1u64 << take) - 1) << bit
+            };
+            let word = &mut self.words[w];
+            word.used |= mask;
+            word.fresh &= !mask;
+            if w < self.unswept {
+                let waits = word.found != word.read;
+                word.found |= mask;
+                if self.reads && !waits && word.found != word.read {
+                    word.next = NONE;
+                    let idx = fits!(w, u32);
+                    if self.head == NONE {
+                        self.head = idx;
+                    } else {
+                        self.words[self.tail as usize].next = idx;
+                    }
+                    self.tail = idx;
+                }
+            }
+            at += take;
+        }
+    }
+
+    /// Finds a contiguous run of `count` free places starting at the first free slot, without mutating.
+    fn find_contiguous_free(&mut self, count: usize) -> Option<usize> {
+        if count == 0 || self.free < count {
+            return None;
+        }
+        while self.from < self.words.len() && self.words[self.from].used == u64::MAX {
+            self.from += 1;
+        }
+        let w0 = self.from;
+        let word0 = *self.words.get(w0)?;
+        let b0 = word0.used.trailing_ones() as usize;
+        let start = w0 * 64 + b0;
+        let end = start.checked_add(count)?;
+        if end > self.len {
+            return None;
+        }
+        let mut at = start;
+        while at < end {
+            let w = at / 64;
+            let bit = at % 64;
+            let take = (64 - bit).min(end - at);
+            let mask = if take == 64 {
+                u64::MAX
+            } else {
+                ((1u64 << take) - 1) << bit
+            };
+            if self.words[w].used & mask != 0 {
+                return None;
+            }
+            at += take;
+        }
+        Some(start)
+    }
+
+    /// Claims `count` contiguous free places previously verified by [`Self::find_contiguous_free`].
+    fn claim_contiguous(&mut self, start: usize, count: usize) -> usize {
+        self.mark_used(start, start + count);
+        self.free -= count;
+        self.first + start
+    }
+
+    /// Reserves `count` new contiguous places at the end of the table (used when `self.free == 0`).
+    /// Marks every new place as used, clears `fresh` (epoch 0), and protects them from any active GC cycle.
+    fn add_many(&mut self, count: usize, budget: &mut Budget) -> Result<usize, Bug> {
+        if count == 0 {
+            return Ok(self.first + self.len);
+        }
+        let end = self
+            .first
+            .checked_add(self.len)
+            .and_then(|it| it.checked_add(count))
+            .filter(|&end| end <= u32::MAX as usize)
+            .ok_or(Bug::Memory)?;
+        let _ = end;
+        let start = self.len;
+        let new_len = start + count;
+        let need_words = new_len.div_ceil(64);
+        if need_words > self.words.len() {
+            let more = need_words - self.words.len();
+            budget.fit(&mut self.words, more)?;
+            self.words.resize(need_words, Word::default());
+        }
+        self.mark_used(start, new_len);
+        self.len = new_len;
+        Ok(self.first + start)
+    }
+
     fn add(&mut self, budget: &mut Budget) -> Result<(), Bug> {
         // `copied` and the index of a map hold places in 32 bits.
         if self.first + self.len >= u32::MAX as usize {
@@ -958,6 +1058,191 @@ impl Heap {
         self.set_map_type(to, ty);
         for &(key, value) in items {
             self.set_key(to as u64, key, value, ty)?;
+        }
+        Ok(to as u64)
+    }
+
+    /// Maps 1-based packed handles (`1..=count`) into heap handles.
+    /// Contiguous when there were no free slots to reuse, saving a lookup table.
+    /// Every packed text in `ends` must be non-empty (`ends[i] < ends[i + 1]`).
+    pub(crate) fn alloc_texts(&mut self, texts: &[u8], ends: &[u32]) -> Result<HandleMap, Bug> {
+        let count = ends.len().saturating_sub(1);
+        if count == 0 {
+            return Ok(HandleMap::Contiguous(0));
+        }
+        if self.marks.texts.free == 0 {
+            self.budget.fit(&mut self.texts, count)?;
+            let before = self.texts.len();
+            for w in ends.windows(2) {
+                let slice = &texts[w[0] as usize..w[1] as usize];
+                let mut block = match self.budget.block(false, slice.len()) {
+                    Ok(block) => block,
+                    Err(bug) => {
+                        for mut old in self.texts.drain(before..) {
+                            self.budget.free(&mut old);
+                        }
+                        return Err(bug);
+                    }
+                };
+                block.extend_from_slice(slice);
+                self.texts.push(block);
+            }
+            let base = match self.marks.texts.add_many(count, &mut self.budget) {
+                Ok(base) => base,
+                Err(bug) => {
+                    for mut old in self.texts.drain(before..) {
+                        self.budget.free(&mut old);
+                    }
+                    return Err(bug);
+                }
+            };
+            debug_assert_eq!(base, before);
+            return Ok(HandleMap::Contiguous(base as u64));
+        }
+        if let Some(start) = self.marks.texts.find_contiguous_free(count) {
+            let base = self.marks.texts.first + start;
+            for (i, w) in ends.windows(2).enumerate() {
+                let slice = &texts[w[0] as usize..w[1] as usize];
+                let mut block = match self.budget.block(false, slice.len()) {
+                    Ok(block) => block,
+                    Err(bug) => {
+                        for j in 0..i {
+                            self.budget.free(&mut self.texts[base + j]);
+                        }
+                        return Err(bug);
+                    }
+                };
+                block.extend_from_slice(slice);
+                self.texts[base + i] = block;
+            }
+            let claimed = self.marks.texts.claim_contiguous(start, count);
+            debug_assert_eq!(claimed, base);
+            return Ok(HandleMap::Contiguous(base as u64));
+        }
+        let mut out = Vec::with_capacity(count);
+        let need_new = count.saturating_sub(self.marks.texts.free);
+        if need_new > 0 {
+            self.budget.fit(&mut self.texts, need_new)?;
+        }
+        for w in ends.windows(2) {
+            let slice = &texts[w[0] as usize..w[1] as usize];
+            let to = self.place_text(false)?;
+            let mut block = self.budget.block(false, slice.len())?;
+            block.extend_from_slice(slice);
+            self.texts[to] = block;
+            out.push(to as u64);
+        }
+        Ok(HandleMap::Scatter(out))
+    }
+
+    /// Reserves `count` lasting rows for `record` (epoch 0) and returns where they live.
+    /// When `HandleMap::Contiguous(base)` is returned, each column of `record` has room reserved
+    /// for `count` more items so the caller can append whole columns directly; otherwise existing
+    /// reused slots are already in place and any tail slots have been pushed as zeros.
+    pub(crate) fn alloc_rows(&mut self, record: usize, count: usize) -> Result<HandleMap, Bug> {
+        if count == 0 {
+            return Ok(HandleMap::Contiguous(0));
+        }
+        let table = &self.tables[record];
+        let (first, width) = (table.first, table.width);
+        let places = &mut self.marks.rows[record];
+        if places.free == 0 {
+            for col in &mut self.columns[first..][..width] {
+                self.budget.fit(col, count)?;
+            }
+            let base = places.add_many(count, &mut self.budget)?;
+            return Ok(HandleMap::Contiguous(base as u64));
+        }
+        if let Some(start) = places.find_contiguous_free(count) {
+            let base = places.claim_contiguous(start, count);
+            return Ok(HandleMap::Contiguous(base as u64));
+        }
+        let mut out = Vec::with_capacity(count);
+        let reuse = count.min(places.free);
+        for _ in 0..reuse {
+            let row = places.reuse().expect("free > 0");
+            places.made_in(row, 0);
+            out.push(row as u64);
+        }
+        let more = count - reuse;
+        if more > 0 {
+            for col in &mut self.columns[first..][..width] {
+                self.budget.fit(col, more)?;
+            }
+            let base = places.add_many(more, &mut self.budget)?;
+            for col in &mut self.columns[first..][..width] {
+                col.resize(col.len() + more, 0);
+            }
+            for i in 0..more {
+                out.push((base + i) as u64);
+            }
+        }
+        Ok(HandleMap::Scatter(out))
+    }
+
+    /// Call after all columns of `record` have been filled following [`Heap::alloc_rows`].
+    pub(crate) fn finish_rows(&mut self, record: usize) {
+        self.marks.wait(fits!(record, u16));
+    }
+
+    /// Allocates a lasting list whose items are already lasting heap handles of the right type.
+    pub(crate) fn alloc_list_raw(
+        &mut self,
+        ty: u16,
+        items: &[u64],
+        shared: bool,
+    ) -> Result<u64, Bug> {
+        if items.is_empty() {
+            return Ok(0);
+        }
+        let to = self.place_list(false)?;
+        let mut block = self.budget.block(false, items.len())?;
+        block.extend_from_slice(items);
+        self.lists[to].items = block;
+        self.set_type(to, ty);
+        self.lists[to].shared = shared;
+        Ok(to as u64)
+    }
+
+    /// Allocates a lasting map whose keys and values are already lasting, validated unique handles.
+    pub(crate) fn alloc_map_raw(
+        &mut self,
+        ty: u16,
+        keys: &[u64],
+        values: &[u64],
+        shared: bool,
+    ) -> Result<u64, Bug> {
+        if keys.is_empty() {
+            return Ok(0);
+        }
+        let empty = Map::new(&self.budget);
+        let to = new_place(
+            &mut self.budget,
+            &mut self.marks.maps,
+            &mut self.maps,
+            empty,
+        )?;
+        self.set_map_type(to, ty);
+        let len = keys.len();
+        let mut kblock = self.budget.block(false, len)?;
+        kblock.extend_from_slice(keys);
+        let mut vblock = self.budget.block(false, len)?;
+        vblock.extend_from_slice(values);
+        self.maps[to].keys = kblock;
+        self.maps[to].values = vblock;
+        self.maps[to].shared = shared;
+        if len > FEW {
+            if len >= GONE as usize - 1 {
+                return Err(Bug::Memory);
+            }
+            let size = (len * 4).next_power_of_two();
+            let mut index = self.budget.block(false, size)?;
+            index.resize(size, 0);
+            self.maps[to].index = index;
+            self.maps[to].used = 0;
+            for entry in 0..len {
+                self.index_key(to as u64, entry);
+            }
         }
         Ok(to as u64)
     }
@@ -2292,6 +2577,27 @@ fn byte_of(text: &str, place: u64) -> Option<usize> {
     }
     let mut starts = text.char_indices().map(|(at, _)| at).chain([text.len()]);
     starts.nth(fits!(place, usize))
+}
+
+/// Mapping from 1-based packed handles (`1..=n`) to heap handles.
+pub(crate) enum HandleMap {
+    /// Packed handle `h >= 1` maps to `base + (h - 1)`.
+    Contiguous(u64),
+    /// Packed handle `h >= 1` maps to `handles[h - 1]`.
+    Scatter(Vec<u64>),
+}
+
+impl HandleMap {
+    #[inline]
+    pub(crate) fn map(&self, handle: u64) -> u64 {
+        if handle == 0 || handle == SOME_ZERO {
+            return handle;
+        }
+        match self {
+            HandleMap::Contiguous(base) => base + (handle - 1),
+            HandleMap::Scatter(all) => all[place(handle) - 1],
+        }
+    }
 }
 
 impl List {

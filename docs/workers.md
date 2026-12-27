@@ -57,8 +57,10 @@ calls, with the copy that goes there. `Answer` is the event that gets the result
 
 - **Nothing new in the module.** The build makes a start with the name `worker:main.parse(text)`, which asks for `worker.gave` with the result. The
   call is an effect of the same name. An app build that has no workers refuses such a release, as for each effect that it doesn't know.
-- **An interpreter for each thread.** Its values never leave their thread. The app and the thread give each other a `Value`, which has nothing shared.
-  The pool is in [drip-vm/src/workers.rs](../crates/drip-vm/src/workers.rs), without `unsafe`. The phone, `drip run` and `drip test` all use it.
+- **An interpreter for each thread.** Its values never leave their thread. The app and the thread give each other a packed block (`Packed`),
+  with numbers and record columns in one `Vec<u64>` and all texts in one `Vec<u8>`, so nothing is shared.
+  The pool is in [drip-vm/src/workers.rs](../crates/drip-vm/src/workers.rs) and the packing in [drip-vm/src/pack.rs](../crates/drip-vm/src/pack.rs),
+  both without `unsafe`. The phone, `drip run` and `drip test` all use it.
 - **Threads start with the first call**, at most one less than there are cores, and never more than 4. One without work ends after 30 s. On a phone they
   have the priority of background work, so drawing goes first. An app without workers has no thread and no copy of its module.
 - **Each call finds every `let` as the app began.** What a call changes in one is gone after it, or the answer would depend on the thread that has the time.
@@ -108,5 +110,6 @@ memory and too many calls depend on what else ran on the phone, so of these the 
 | It never ends, or nobody waits any more | `a_long_instruction_doesnt_hold_up_a_cancel`, `cancelled_infinite_loop_stops_quickly_and_worker_stays_reusable` |
 | Too many, or too large | `too_many_and_too_much_are_bugs`, `a_result_that_is_too_large_outside_is_a_bug`, `worker_shared_budget_reached_by_two_workers_at_once` |
 | A replay goes another way | `a_replay_has_the_same_bug_without_the_crowd` |
-| A new version comes meanwhile | `new_release_and_edit_while_worker_runs` |
+| A new version comes meanwhile | `new_release_and_edit_while_worker_runs`, `new_release_with_new_record_while_worker_with_records_runs` |
+| Packed copy differs from `Value`, is damaged, or runs during cleanup | `random_values_match_old_value_tree_exactly_including_shifted_record_ids`, `damaged_packed_blocks_are_refused_without_panic_or_heap_change`, `damaged_worker_block_ends_only_its_event`, `unpacking_during_active_gc_mark_and_sweep_preserves_all_values_and_counts` |
 | The real threads on Android | `works: taps go on while a worker does its part, and its bug ends one event`, in the emulator |

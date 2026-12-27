@@ -384,6 +384,13 @@ impl Interpreter for Recorder {
     fn asked(&self, task: u64) -> Vec<Value> {
         self.vm.asked(task)
     }
+    fn asked_packed(
+        &self,
+        task: u64,
+        limit: usize,
+    ) -> Result<drip_code::pack::Packed, drip_code::Bug> {
+        self.vm.asked_packed(task, limit)
+    }
     fn answer_held(&mut self, _: u64, _: Held) -> bool {
         unreachable!("these apps have no screens")
     }
@@ -396,6 +403,9 @@ impl Interpreter for Recorder {
         let good = self.vm.answer(task, results);
         self.show(format_args!("{inside:?} asked {asked}, answer {good}"));
         good
+    }
+    fn answer_packed(&mut self, task: u64, results: drip_code::pack::Packed) -> bool {
+        self.vm.answer_packed(task, results)
     }
     fn opened(&mut self, task: u64, scope: u64) {
         self.call(13, &[task, scope]);

@@ -1,10 +1,11 @@
-//! Runs each call of a `worker fn` on another thread, in an interpreter of its own. What goes there and comes back is a [`Value`], which is
-//! a copy, so no thread ever sees a record of another one. docs/workers.md has the reasons.
+//! Runs each call of a `worker fn` on another thread, in an interpreter of its own. What goes there and comes back is a [`Packed`]
+//! block (numbers by column in one block, texts in a second), so no thread ever sees a record of another one. docs/workers.md has the reasons.
 #![forbid(unsafe_code)]
 
 use crate::{Failure, Limits, Vm};
-use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, More, Rest, Row, Value};
+use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, More, Rest, Row};
 use drip_code::needs::{WORKER, WORKER_GAVE};
+use drip_code::pack::Packed;
 use drip_code::views::{Hears, Told};
 use drip_code::{Bug, Checked};
 use std::collections::VecDeque;
@@ -129,7 +130,7 @@ pub struct Call {
     pub module: Arc<Checked>,
     /// The start that has the name of the effect.
     pub start: String,
-    pub inputs: Vec<Value>,
+    pub inputs: Result<Box<Packed>, Bug>,
 }
 
 pub enum Line {
@@ -141,7 +142,7 @@ pub enum Line {
 pub struct Done {
     pub call: u64,
     /// Its places are those in the worker. There are none when it never ran.
-    pub result: Result<Vec<Value>, Failure>,
+    pub result: Result<Box<Packed>, Failure>,
     pub lines: Vec<Line>,
     /// How many more lines there were.
     pub left_out: usize,
@@ -150,7 +151,7 @@ pub struct Done {
 }
 
 impl Done {
-    fn new(call: u64, result: Result<Vec<Value>, Failure>) -> Self {
+    fn new(call: u64, result: Result<Box<Packed>, Failure>) -> Self {
         Self {
             call,
             result,
@@ -163,6 +164,12 @@ impl Done {
     /// One that a replay doesn't run.
     pub fn failed(call: u64, failure: Failure) -> Self {
         Self::new(call, Err(failure))
+    }
+
+    /// For tests: a done result carrying a packed block without pool accounting.
+    #[doc(hidden)]
+    pub fn from_packed(call: u64, packed: Packed) -> Self {
+        Self::new(call, Ok(Box::new(packed)))
     }
 }
 
@@ -229,7 +236,8 @@ impl Workers {
 
     fn add(&self, call: Call) -> Result<(), Bug> {
         let inner = &self.0;
-        let room = Room::new(&inner.shared, size(&call.inputs))?;
+        let bytes = call.inputs.as_ref().map_err(|&bug| bug)?.bytes();
+        let room = Room::new(&inner.shared, bytes)?;
         let mut state = inner.lock();
         if state.queue.len() >= inner.config.waiting {
             return Err(Bug::Time);
@@ -350,7 +358,7 @@ fn work(inner: &Inner) {
         drop(state);
         if let (Some(_), Some(mut done)) = (at, done) {
             if let Ok(results) = &done.result {
-                match Room::new(&inner.shared, size(results)) {
+                match Room::new(&inner.shared, results.bytes()) {
                     Ok(room) => done._room = Some(room),
                     Err(bug) => done.result = Err(without_place(bug)),
                 }
@@ -412,7 +420,12 @@ impl Ready {
         let (start, gave) = (vm.name(&call.start), vm.name(WORKER_GAVE));
         // The copy in the interpreter counts from now on.
         drop(room);
-        let result = if vm.begin(TASK, call.version, start, APP, call.inputs) {
+        let inputs = match call.inputs {
+            Ok(inputs) => inputs,
+            Err(bug) => return Some(Done::failed(call.call, without_place(bug))),
+        };
+        let result = if vm.begin_packed(TASK, call.version, start, &inputs) {
+            drop(inputs);
             let mut used = 0;
             let rest = loop {
                 if !is_wanted() {
@@ -424,12 +437,12 @@ impl Ready {
             };
             let result = match rest {
                 Some(Rest::Ask { effect }) if effect == gave => {
-                    // Records that are shared inside are many outside.
-                    if vm.asked_size(TASK) <= self.shared.limit as u64 {
-                        Some(Ok(vm.asked(TASK)))
-                    } else {
-                        Some(Err(without_place(Bug::Memory)))
-                    }
+                    // Records that are shared inside are many outside; `asked_packed` stops at `self.shared.limit`.
+                    Some(
+                        vm.asked_packed(TASK, self.shared.limit)
+                            .map(Box::new)
+                            .map_err(without_place),
+                    )
                 }
                 Some(_) => Some(Err(match vm.failures().pop() {
                     Some((_, failure)) => failure,
@@ -456,23 +469,6 @@ impl Ready {
 fn without_place(bug: Bug) -> Failure {
     let places = Vec::new();
     Failure { bug, places }
-}
-
-/// About how many bytes these take.
-fn size(values: &[Value]) -> usize {
-    let one = |it: &Value| match it {
-        Value::Text(text) => text.len(),
-        Value::List(items) | Value::Record(items) => size(items),
-        Value::Map(items) => {
-            let mut all = 0;
-            for (key, item) in items {
-                all += size(std::slice::from_ref(key)) + size(std::slice::from_ref(item));
-            }
-            all
-        }
-        _ => 0,
-    };
-    size_of_val(values) + values.iter().map(one).sum::<usize>()
 }
 
 /// The engine of a worker: it has no state, and only `log` and `span` get out.

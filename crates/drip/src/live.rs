@@ -5,7 +5,8 @@
 pub mod pressure;
 
 use drip_code::border::{self, APP, Cell, Interpreter, Value};
-use drip_code::needs::{TELL, WORKER, heard, without_hosts};
+use drip_code::needs::{TELL, heard, without_hosts};
+use drip_code::pack::Packed;
 use drip_code::{Bug, Checked};
 use drip_compiler::{ANSWERED, CAME, EVENT, GAVE, HAPPEN, OLDER, ORIGINAL, duration, quoted};
 use drip_engine::live::{
@@ -734,7 +735,7 @@ impl Beside {
         }
     }
 
-    fn start(&mut self, call: u64, start: &str, inputs: Vec<Value>) {
+    fn start(&mut self, call: u64, start: &str, inputs: Result<Box<Packed>, Bug>) {
         self.waits.insert(call);
         self.workers.start(Call {
             call,
@@ -1143,10 +1144,6 @@ fn once(
                         live.happened(&mut said, &event, &starts, inputs);
                         timers.quiet(call, *now);
                     }
-                    (name, _) if name.starts_with(WORKER) => {
-                        let beside = beside.as_mut().expect("its start is in the module");
-                        beside.start(call, without_hosts(name).0, inputs);
-                    }
                     (name, _) if seen.want == Want::Start => {
                         let name = without_hosts(name).0.to_string();
                         if seen.looks {
@@ -1162,6 +1159,15 @@ fn once(
                     }
                     (name, _) => return Outcome::Needs(without_hosts(name).0.into()),
                 },
+                Out::Work {
+                    call,
+                    effect,
+                    inputs,
+                } => {
+                    let name = live.vm.text(effect);
+                    let beside = beside.as_mut().expect("its start is in the module");
+                    beside.start(call, without_hosts(name).0, inputs);
+                }
                 _ => {}
             }
         }
@@ -1180,7 +1186,7 @@ fn once(
                 eprintln!("{} more lines of `log` and `span`", done.left_out);
             }
             match done.result {
-                Ok(results) => live.answer(&mut said, done.call, results),
+                Ok(results) => live.answer_packed(&mut said, done.call, *results),
                 Err(failure) => {
                     if let Some((task, _)) = live.asker(done.call) {
                         live.vm.failed_beside(task, failure);

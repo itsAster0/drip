@@ -4,12 +4,9 @@
 
 ```
 use camera
-use http
-needs Http("bus.example.com")
 
 screen Scanner() needs Camera.scan {
   state found = ""
-
   button("Scan") {
     let code = Camera.scan() else err {
       found = err.message
@@ -34,7 +31,6 @@ use clipboard
 
 screen Code() {
   state note = ""
-
   button("Copy") {
     let tell = Clipboard.copy("123", secret: true) else { return }
     if tell { note = "Copied" }

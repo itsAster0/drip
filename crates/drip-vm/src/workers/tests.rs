@@ -1,4 +1,6 @@
 use super::*;
+use drip_code::border::Value;
+use drip_code::pack::{ListSpan, Packed, PackedType};
 use drip_code::{Effect, Func, Ins, Module, Op, Start, Type, check};
 use std::sync::mpsc::{Receiver, channel};
 
@@ -92,14 +94,47 @@ fn works() -> Arc<Checked> {
     Arc::new(check(module).unwrap())
 }
 
+fn pack_texts(inputs: &[&str]) -> Packed {
+    let mut texts = Vec::new();
+    let mut text_ends = vec![0u32];
+    let mut words = vec![0u64];
+    let mut lists = Vec::new();
+    if !inputs.is_empty() {
+        words[0] = 1;
+        lists.push(ListSpan {
+            start: 1,
+            len: inputs.len() as u32,
+        });
+        for &s in inputs {
+            if s.is_empty() {
+                words.push(0);
+            } else {
+                texts.extend_from_slice(s.as_bytes());
+                text_ends.push(texts.len() as u32);
+                words.push((text_ends.len() - 1) as u64);
+            }
+        }
+    }
+    Packed {
+        words,
+        texts,
+        text_ends,
+        lists,
+        maps: Vec::new(),
+        tables: Vec::new(),
+        types: vec![PackedType::List(1), PackedType::Text],
+        field_types: Vec::new(),
+        roots: vec![0],
+    }
+}
+
 fn call(call: u64, start: &str, inputs: &[&str]) -> Call {
-    let texts = inputs.iter().map(|&it| Value::Text(it.into()));
     Call {
         call,
         version: 0,
         module: works(),
         start: format!("{WORKER}{start}"),
-        inputs: vec![Value::List(texts.collect())],
+        inputs: Ok(Box::new(pack_texts(inputs))),
     }
 }
 
@@ -139,10 +174,10 @@ fn what_goes_there_comes_back_and_nothing_stays() {
     let mut came: Vec<u64> = Vec::new();
     for done in hears.iter().take(6) {
         came.push(done.call);
-        let sent = call(0, "same", &["one", &"two ".repeat(700)]).inputs;
-        assert_eq!(done.result.as_ref().unwrap(), &sent);
+        let sent = pack_texts(&["one", &"two ".repeat(700)]);
+        assert_eq!(done.result.as_deref().unwrap(), &sent);
         assert!(
-            workers.held() >= size(&sent),
+            workers.held() >= sent.bytes(),
             "the copy counts until the app has it"
         );
     }
@@ -289,7 +324,8 @@ fn two_tasks_take_turns_in_pieces() {
     let start = vm.name(&first.start);
     let mut waits = Vec::new();
     for call in [first, second] {
-        assert!(vm.begin(call.call, 0, start, APP, call.inputs));
+        let inputs = call.inputs.unwrap();
+        assert!(vm.begin_packed(call.call, 0, start, &inputs));
         waits.push((call.call, 0));
     }
     while !waits.is_empty() {

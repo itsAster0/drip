@@ -9,8 +9,11 @@ use crate::replay::{Recorder, Replays};
 use crate::slow::SlowWatch;
 use crate::values::{News, Say};
 use drip_code::border::{APP, Interpreter, Value};
-use drip_code::needs::{ANSWER, WORKER, allow, for_plugin, heard, without_hosts};
-use drip_code::{Checked, Refused, Type};
+#[cfg(any(test, feature = "edits"))]
+use drip_code::needs::WORKER;
+use drip_code::needs::{ANSWER, allow, for_plugin, heard, without_hosts};
+use drip_code::pack::Packed;
+use drip_code::{Bug, Checked, Refused, Type};
 use drip_engine::layout::Mistake;
 use drip_engine::live::{End, Live, Out, Outside, Views};
 use drip_engine::saved::{Reads, Saved};
@@ -595,7 +598,7 @@ impl App {
         }
         self.said.left_out += done.left_out;
         match done.result {
-            Ok(results) => self.live.answer(&mut self.said, done.call, results),
+            Ok(results) => self.live.answer_packed(&mut self.said, done.call, *results),
             Err(failure) => {
                 if let Some((task, _)) = self.live.asker(done.call) {
                     self.live.vm.failed_beside(task, failure);
@@ -691,6 +694,11 @@ impl App {
                         effect,
                         inputs,
                     } => self.start(call, effect, inputs, phone),
+                    Out::Work {
+                        call,
+                        effect,
+                        inputs,
+                    } => self.start_work(call, effect, inputs),
                     Out::Cancel { call } => {
                         self.calls.retain(|it| *it != call);
                         #[cfg(any(test, feature = "edits"))]
@@ -762,36 +770,37 @@ impl App {
         }
     }
 
+    fn start_work(&mut self, call: u64, effect: u32, inputs: Result<Box<Packed>, Bug>) {
+        let name = self.live.vm.text(effect).to_string();
+        if let Some(recorder) = &mut self.replays.recorder {
+            recorder.asks(call, &name);
+        }
+        #[cfg(any(test, feature = "edits"))]
+        {
+            let short = without_hosts(&name).0.strip_prefix(WORKER).unwrap_or(&name);
+            let short = short.split('(').next().unwrap_or(short);
+            let short = short.rsplit_once('.').map_or(short, |(_, s)| s);
+            self.slow.note_call(call, format!("worker {short}"));
+        }
+        self.asked.insert(call, None);
+        // Nobody when the task was stopped right after it asked. Then the call is cancelled next.
+        if let Some((_, version)) = self.live.asker(call)
+            && let Some((_, module)) = self.works.iter().find(|it| it.0 == version)
+        {
+            self.beside(Call {
+                call,
+                version,
+                module: module.clone(),
+                start: without_hosts(&name).0.into(),
+                inputs,
+            });
+        }
+    }
+
     fn start(&mut self, call: u64, effect: u32, mut inputs: Vec<Value>, phone: &mut dyn Phone) {
         let name = self.live.vm.text(effect).to_string();
         if self.jobs.hear(&name, &inputs) {
             return self.live.answer(&mut self.said, call, Vec::new());
-        }
-        if name.starts_with(WORKER) {
-            if let Some(recorder) = &mut self.replays.recorder {
-                recorder.asks(call, &name);
-            }
-            #[cfg(any(test, feature = "edits"))]
-            {
-                let short = without_hosts(&name).0.strip_prefix(WORKER).unwrap_or(&name);
-                let short = short.split('(').next().unwrap_or(short);
-                let short = short.rsplit_once('.').map_or(short, |(_, s)| s);
-                self.slow.note_call(call, format!("worker {short}"));
-            }
-            self.asked.insert(call, None);
-            // Nobody when the task was stopped right after it asked. Then the call is cancelled next.
-            if let Some((_, version)) = self.live.asker(call)
-                && let Some((_, module)) = self.works.iter().find(|it| it.0 == version)
-            {
-                self.beside(Call {
-                    call,
-                    version,
-                    module: module.clone(),
-                    start: without_hosts(&name).0.into(),
-                    inputs,
-                });
-            }
-            return;
         }
         let own = match (&*name, &*inputs) {
             ("Bounds.number" | "Bounds.string", _) => {
@@ -2065,6 +2074,104 @@ pub mod tests {
     }
 
     #[test]
+    fn new_release_with_new_record_while_worker_with_records_runs() {
+        let v0 = r#"
+            type Item { name: text, n: int }
+            state out = ""
+            worker fn build(k: int) -> [Item] {
+              [Item { name: "v0-{k}", n: k }, Item { name: "v0-b", n: k + 1 }]
+            }
+            screen Home() {
+              button("Go") {
+                let items = build(7)
+                out = "{items.len}:{items[0].name}:{items[1].n}"
+              }
+              text("out:{out}")
+            }
+            fn main() { open(Home()) }
+        "#;
+        let v1 = r#"
+            type Extra { tag: text }
+            type Item { name: text, n: int }
+            state out = ""
+            state extra: Extra? = nil
+            worker fn build(k: int) -> [Item] {
+              [Item { name: "v1-{k}", n: k * 2 }]
+            }
+            screen Home() {
+              button("Go") {
+                extra = Extra { tag: "new" }
+                let items = build(9)
+                out = "{items.len}:{items[0].name}:{items[0].n}"
+              }
+              text("out:{out}")
+            }
+            fn main() { open(Home()) }
+        "#;
+        let mut runs = Runs::new(v0);
+        let rx = enable_test_workers(&mut runs, Config::new(LIMITS));
+
+        runs.press("Go");
+        runs.app.load(load(&module(v1)).unwrap(), false);
+        runs.app.settle(&mut runs.phone);
+        runs.app.present(&mut runs.phone).unwrap();
+        recv_worker(&mut runs, &rx);
+        assert!(runs.shows("out:2:v0-7:8"), "{}", runs.phone.window.screen);
+
+        runs.press("Go");
+        recv_worker(&mut runs, &rx);
+        assert!(runs.shows("out:1:v1-9:18"), "{}", runs.phone.window.screen);
+        assert!(runs.phone.troubles.is_empty(), "{:?}", runs.phone.troubles);
+    }
+
+    #[test]
+    fn damaged_worker_block_ends_only_its_event() {
+        let code = r#"
+            state out = "clean"
+            state taps = 0
+            worker fn fetch(n: int) -> [text] { ["ok-{n}"] }
+            screen Home() {
+              button("Go") { out = fetch(1)[0] }
+              button("Tap") { taps += 1 }
+              text("out:{out} taps:{taps}")
+            }
+            fn main() { open(Home()) }
+        "#;
+        let mut runs = Runs::new(code);
+        let _rx = enable_test_workers(&mut runs, Config::new(LIMITS));
+        runs.press("Go");
+        let call = *runs.app.asked.keys().next().unwrap();
+        // Hand back a damaged packed block (invalid UTF-8 and out-of-bounds span).
+        let damaged = Packed {
+            words: vec![1, 999],
+            texts: vec![0xff, 0xfe],
+            text_ends: vec![0, 2],
+            lists: vec![drip_code::pack::ListSpan { start: 1, len: 1 }],
+            types: vec![
+                drip_code::pack::PackedType::List(1),
+                drip_code::pack::PackedType::Text,
+            ],
+            roots: vec![0],
+            ..Packed::default()
+        };
+        runs.app
+            .worked(Done::from_packed(call, damaged), &mut runs.phone);
+        runs.app.present(&mut runs.phone).unwrap();
+        assert!(
+            runs.shows("out:clean taps:0"),
+            "{}",
+            runs.phone.window.screen
+        );
+        // The app keeps working after the damaged block is refused.
+        runs.press("Tap");
+        assert!(
+            runs.shows("out:clean taps:1"),
+            "{}",
+            runs.phone.window.screen
+        );
+    }
+
+    #[test]
     fn worker_queue_full_is_bug_at_call_line() {
         let code = r#"
             state done = 0
@@ -2386,7 +2493,7 @@ pub mod tests {
                         version: 0,
                         module: spinner.clone(),
                         start: start.clone(),
-                        inputs: vec![],
+                        inputs: Ok(Box::new(Packed::empty())),
                     });
                 }
                 // Let all 4 busy workers start spinning.

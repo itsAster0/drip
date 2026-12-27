@@ -6,9 +6,10 @@ use super::trace::{
     CallChoice, CallOutcome, Fault, FaultKind, Injected, Perturb, Schedule, Stats, Step,
 };
 use crate::live::{Asker, in_file, pressure::Pressure, settle_pressure};
-use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
-use drip_code::needs::{TELL, WORKER, heard, without_hosts};
+use drip_code::needs::{TELL, heard, without_hosts};
+use drip_code::pack::Packed;
+use drip_code::{Bug, Checked};
 use drip_compiler::{
     ANSWERED, CAME, EVENT, GAVE, HAPPEN, Lines, OLDER, ORIGINAL, SIM_ERROR, SIM_EVENT, SIM_MISSING,
     Spot,
@@ -321,7 +322,7 @@ impl Beside {
         }
     }
 
-    fn start(&mut self, call: u64, start: &str, inputs: Vec<Value>) {
+    fn start(&mut self, call: u64, start: &str, inputs: Result<Box<Packed>, Bug>) {
         self.waits.insert(call);
         self.workers.start(Call {
             call,
@@ -980,16 +981,21 @@ fn run_with_probe(
                             });
                             sim.timers.quiet(call, sim.now);
                         }
-                        (name, _) if name.starts_with(WORKER) => {
-                            let beside = sim.beside.as_mut().expect("its start is in the module");
-                            beside.start(call, without_hosts(name).0, inputs);
-                        }
                         (_, _) => {
                             // Unmocked built-in/native effect that wasn't wrapped in `asked_body`.
                             stats.stopped_unanswered += 1;
                             return RunResult { fault: None, stats };
                         }
                     }
+                }
+                Out::Work {
+                    call,
+                    effect,
+                    inputs,
+                } => {
+                    let name = sim.live.vm.text(effect);
+                    let beside = sim.beside.as_mut().expect("its start is in the module");
+                    beside.start(call, without_hosts(name).0, inputs);
                 }
                 _ => {}
             }
@@ -1001,7 +1007,7 @@ fn run_with_probe(
         // 2. Finish any ready workers.
         if let Some(done) = sim.beside.as_mut().and_then(Beside::next) {
             match done.result {
-                Ok(results) => sim.live.answer(&mut sim.said, done.call, results),
+                Ok(results) => sim.live.answer_packed(&mut sim.said, done.call, *results),
                 Err(failure) => {
                     if let Some((task, _)) = sim.live.asker(done.call) {
                         sim.live.vm.failed_beside(task, failure);

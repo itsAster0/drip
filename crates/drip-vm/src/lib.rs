@@ -11,6 +11,7 @@ mod functions;
 mod heap;
 mod load;
 mod many;
+mod pack;
 #[cfg(feature = "profile")]
 pub mod profile;
 mod run;
