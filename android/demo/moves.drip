@@ -7,6 +7,12 @@ state runs = 0
 fn lean(t: num) -> num { 60 * t * (1 - t) }
 
 state rests = 0
+state card_open = false
+state show_blocks = false
+state week = false
+state use_spring = true
+
+look card.spring_note { enter: .Fade  exit: .Grow  transition: spring(300, damping: 0.7) }
 
 behavior Pull() {
   let drag = drag(.Sideways, rest: [0, 100])
@@ -14,30 +20,72 @@ behavior Pull() {
   on drag.end { place => rests = round(place) }
 }
 
+view Timetable() {
+  let motion = if use_spring { spring(300, damping: 0.8) } else { 300ms }
+  column(gap: .small) {
+    row(gap: .small) {
+      button("Fly time") {
+        use_spring = false
+        week = !week
+      }
+      button("Fly spring") {
+        use_spring = true
+        week = !week
+      }
+    }
+    stack(width: .fill, height: 320) {
+      for i in 0..30 {
+        let col = i % 5
+        let row_at = div(i, 5)
+        let x = if week { col * 62 } else { (i % 2) * 150 }
+        let y = if week { row_at * 48 } else { div(i, 2) * 18 }
+        box(
+          fill: .accent
+          corners: 6
+          width: if week { 54 } else { 140 }
+          height: if week { 40 } else { 14 }
+          move: x
+          move_down: y
+          transition: motion
+        ) { says(.None) }
+      }
+    }
+  }
+}
+
 screen Moves() {
   let where = scrolled()
   column(height: .fill, width: .fill, pad: .medium, gap: .medium) {
-    row(gap: .medium) {
-      box(opacity: where.follow([0: 1, 200: 0]), move_down: where.follow([0: 0, 200: -20])) { text("Fades", .title) }
-      box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1], again: runs)) { badge("{runs}") }
-      box(rotate: over(600ms, lean, repeat: true)) { icon("bell", about: "Bell") }
-      button("Again") { runs += 1 }
-      button("Sheet") { asks = true }
-    }
-    pager(["One", "Two", "Three"], page, at => { page = at }) { name =>
-      card { text("Page {name}") }
-    }
-    row(gap: .small) {
-      card(width: 140) {
-        Pull()
-        text("Pull me")
+    if show_blocks {
+      Timetable()
+    } else {
+      row(gap: .medium) {
+        box(opacity: where.follow([0: 1, 200: 0]), move_down: where.follow([0: 0, 200: -20])) { text("Fades", .title) }
+        box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1], again: runs)) { badge("{runs}") }
+        box(rotate: over(600ms, lean, repeat: true)) { icon("bell", about: "Bell") }
+        button("Again") { runs += 1 }
+        button("Sheet") { asks = true }
       }
-      text("rests at {rests}")
-      text("page {page}")
-      button("Last") { page = 2 }
-    }
-    scroll(scroll: where) {
-      for n in 1..80 { text("Line {n}") }
+      row(gap: .small) {
+        button("Card") { card_open = !card_open }
+        button("Blocks") { show_blocks = !show_blocks }
+      }
+      if card_open { card(.spring_note) { text("Spring card") } }
+      pager(["One", "Two", "Three"], page, at => { page = at }) { name =>
+        card { text("Page {name}") }
+      }
+      row(gap: .small) {
+        card(width: 140) {
+          Pull()
+          text("Pull me")
+        }
+        text("rests at {rests}")
+        text("page {page}")
+        button("Last") { page = 2 }
+      }
+      scroll(scroll: where) {
+        for n in 1..80 { text("Line {n}") }
+      }
     }
   }
   sheet(asks, () => { asks = false }) {

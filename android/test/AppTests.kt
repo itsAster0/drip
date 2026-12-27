@@ -1300,4 +1300,98 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
             until("animators restored") { old == "0" || android.animation.ValueAnimator.areAnimatorsEnabled() }
         }
     },
+
+    "moves: spring exit removes the view, and remove animations jumps springs" to {
+        fun card() = showing("Spring card")!!.parent as BoxPart
+        fun tapWord(text: String) {
+            until("\"$text\"") { showing(text)?.isShown == true }
+            val (x, y) = main {
+                val view = showing(text)!!
+                IntArray(2).also(view::getLocationOnScreen).let { it[0] + view.width / 2 to it[1] + view.height / 2 }
+            }
+            down(x, y)
+            SystemClock.sleep(30)
+            up(x, y)
+        }
+        tapWord("Card")
+        shows("Spring card")
+        until("card entered") { card().alpha == 1f }
+        tapWord("Card")
+        // Engine drops the exiting card after the spring settles (~578ms for k=300, damping=0.7).
+        until("card removed after spring exit") {
+            renderer.view.parts().none { it is TextPart && it.lines?.words == "Spring card" }
+        }
+        // With remove animations, a spring jumps straight to its end.
+        fun scale(value: String) = runner.uiAutomation.executeShellCommand("settings put global animator_duration_scale $value").close()
+        val old = runner.uiAutomation.executeShellCommand("settings get global animator_duration_scale").let { fd ->
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText().trim() }
+        }.takeIf { it.isNotEmpty() && it != "null" } ?: "1"
+        try {
+            scale("0")
+            until("animators disabled") { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+            tapWord("Card")
+            shows("Spring card")
+            same(1f, main { card().alpha }, "card entered immediately with remove animations")
+            tapWord("Card")
+            until("card removed immediately") {
+                renderer.view.parts().none { it is TextPart && it.lines?.words == "Spring card" }
+            }
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        } finally {
+            scale(old)
+            until("animators restored") { old == "0" || android.animation.ValueAnimator.areAnimatorsEnabled() }
+        }
+    },
+
+    "moves: 30 flying parts run without scripts or layout, with time and spring" to {
+        fun centerOf(text: String): Pair<Int, Int> {
+            until("\"$text\"") { showing(text)?.isShown == true }
+            return main {
+                val view = showing(text)!!
+                IntArray(2).also(view::getLocationOnScreen).let { it[0] + view.width / 2 to it[1] + view.height / 2 }
+            }
+        }
+        val (bx, by) = centerOf("Blocks")
+        down(bx, by)
+        SystemClock.sleep(30)
+        up(bx, by)
+        shows("Fly spring")
+        SystemClock.sleep(200)
+        fun measure(button: String): Triple<Int, Int, Int> {
+            val (x, y) = centerOf(button)
+            val blocks = AtomicInteger()
+            DemoActivity.watch = { what, _ -> if (what == "block") blocks.incrementAndGet() }
+            val gaps = java.util.Collections.synchronizedList(ArrayList<Long>())
+            var active = true
+            var last = 0L
+            val cb = object : android.view.Choreographer.FrameCallback {
+                override fun doFrame(now: Long) {
+                    if (last != 0L) gaps += (now - last) / 1_000_000L
+                    last = now
+                    if (active) android.view.Choreographer.getInstance().postFrameCallback(this)
+                }
+            }
+            main { android.view.Choreographer.getInstance().postFrameCallback(cb) }
+            val rounds = 3
+            repeat(rounds) {
+                down(x, y)
+                SystemClock.sleep(30)
+                up(x, y)
+                SystemClock.sleep(600)
+            }
+            main { active = false }
+            DemoActivity.watch = null
+            val all = gaps.toList()
+            val late = all.count { it > 20L }
+            val worst = all.maxOrNull()?.toInt() ?: 0
+            // Exactly 1 engine block per tap: zero script runs and zero engine layouts during the frames of motion.
+            check(blocks.get() == rounds) { "$button: expected $rounds engine blocks, got ${blocks.get()}" }
+            android.util.Log.i("drip", "fly30 $button: ${all.size} frames, $late late (>20ms), worst ${worst}ms, ${blocks.get()} blocks")
+            return Triple(all.size, late, worst)
+        }
+        val timed = measure("Fly time")
+        val spring = measure("Fly spring")
+        check(timed.first > 30 && spring.first > 30) { "too few frames: timed=$timed spring=$spring" }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
 )

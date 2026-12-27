@@ -1,5 +1,6 @@
 package drip.renderer
 
+import android.animation.ValueAnimator
 import android.view.Choreographer
 import kotlin.math.abs
 import kotlin.math.exp
@@ -235,5 +236,110 @@ internal class Spring(private val movers: Movers, private val ended: () -> Unit 
         /** It has gone nine tenths of the way after a fifth of a second. */
         const val PULL = 20f
         const val LONGEST = 1f
+    }
+}
+
+/**
+ * Moves a set of float channels along a [Motion] on [Movers], keeping each channel's place and speed so a change in the
+ * middle carries its speed into a spring.
+ */
+internal class MotionRun(
+    private val movers: Movers,
+    private val motion: Motion,
+    private val from: FloatArray,
+    private val to: FloatArray,
+    private val speed: FloatArray,
+    private val eps: FloatArray,
+    private val apply: (now: FloatArray, done: Boolean) -> Unit,
+) : Mover {
+    val now = from.copyOf()
+    val vel = speed.copyOf()
+    private val x0 = FloatArray(from.size) { from[it] - to[it] }
+    private val basis = FloatArray(4)
+    private var began = -1L
+    var done = false
+        private set
+
+    fun start(): MotionRun {
+        if (!ValueAnimator.areAnimatorsEnabled() || atRest()) {
+            finish()
+            return this
+        }
+        apply(now, false)
+        movers.add(this)
+        return this
+    }
+
+    fun stop() {
+        movers.remove(this)
+    }
+
+    /** Brings [now] and [vel] up to date at [at] ms (same clock as Choreographer) before reading them on interruption. */
+    fun sample(at: Long) {
+        if (done || began < 0L) return
+        evaluate((at - began).coerceAtLeast(0L))
+    }
+
+    private fun atRest(): Boolean = when (motion) {
+        is Motion.Timed -> motion.time <= 0L || from.indices.all { from[it] == to[it] }
+        is Motion.Spring -> from.indices.all { abs(x0[it]) < eps[it] && abs(speed[it]) < eps[it] * motion.pull }
+    }
+
+    private fun evaluate(elapsedMs: Long): Boolean = when (motion) {
+        is Motion.Timed -> {
+            val p = motion.at(elapsedMs)
+            val slope = motion.slope(elapsedMs)
+            val ended = elapsedMs >= motion.time
+            for (i in now.indices) {
+                val diff = to[i] - from[i]
+                now[i] = if (ended) to[i] else from[i] + diff * p
+                vel[i] = if (ended) 0f else diff * slope
+            }
+            ended
+        }
+        is Motion.Spring -> {
+            val t = elapsedMs / 1000f
+            motion.basis(t, basis)
+            val a = basis[0]
+            val b = basis[1]
+            val ap = basis[2]
+            val bp = basis[3]
+            var settled = true
+            for (i in now.indices) {
+                val dx = a * x0[i] + b * speed[i]
+                val dv = ap * x0[i] + bp * speed[i]
+                now[i] = to[i] + dx
+                vel[i] = dv
+                if (abs(dx) >= eps[i] || abs(dv) >= eps[i] * motion.pull) settled = false
+            }
+            t >= MAX_SECONDS || settled
+        }
+    }
+
+    private fun finish() {
+        done = true
+        to.copyInto(now)
+        vel.fill(0f)
+        movers.remove(this)
+        apply(now, true)
+    }
+
+    override fun step(now: Long): Boolean {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            finish()
+            return false
+        }
+        if (began < 0L) began = now
+        val ended = evaluate((now - began).coerceAtLeast(0L))
+        if (ended) {
+            finish()
+            return false
+        }
+        apply(this.now, false)
+        return true
+    }
+
+    private companion object {
+        const val MAX_SECONDS = 10f
     }
 }

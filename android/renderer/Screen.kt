@@ -195,7 +195,7 @@ internal class Screen(
     fun drop(view: View) {
         val part = view as Part
         part.node?.let {
-            it.place?.moving?.cancel()
+            it.place?.moving?.stop()
             it.view = null
             if (focus === it) focus = null
         }
@@ -218,7 +218,11 @@ internal class Screen(
 
     private fun place(node: Node, view: View, change: Change) {
         val old = node.place
-        old?.moving?.cancel()
+        val prev = old?.moving
+        if (prev != null) {
+            prev.sample(System.nanoTime() / 1_000_000L)
+            prev.stop()
+        }
         val place = Placing(change.a, change.b, change.c, change.d)
         node.place = place
         if (view is ScrollPart || view is ImagePart) unsettled += view
@@ -228,21 +232,41 @@ internal class Screen(
             return
         }
         // The view gets its new place now and is moved back to where it was seen. Only its size needs a layout on the way.
-        val fromX = view.left + if (view is BoxPart) view.shiftX else view.translationX
-        val fromY = view.top + if (view is BoxPart) view.shiftY else view.translationY
-        val fromWidth = view.width
-        val fromHeight = view.height
-        val step = { part: Float ->
-            view.shift((fromX - place.x) * (1 - part), (fromY - place.y) * (1 - part))
-            val width = maxOf(0, Math.round(fromWidth + (place.width - fromWidth) * part))
-            val height = maxOf(0, Math.round(fromHeight + (place.height - fromHeight) * part))
-            if (view.left != place.x || view.top != place.y || view.width != width || view.height != height) {
-                view.fill(place.x, place.y, width, height)
-                if (view is ScrollPart) view.settle()
-            }
+        val from = if (prev != null && !prev.done) {
+            floatArrayOf(prev.now[0], prev.now[1], maxOf(0f, prev.now[2]), maxOf(0f, prev.now[3]))
+        } else {
+            val fromX = view.left + if (view is BoxPart) view.shiftX else view.translationX
+            val fromY = view.top + if (view is BoxPart) view.shiftY else view.translationY
+            floatArrayOf(fromX, fromY, view.width.toFloat(), view.height.toFloat())
         }
-        step(0f)
-        place.moving = change.motion.start(step)
+        val speed = if (prev != null && !prev.done) {
+            floatArrayOf(
+                prev.vel[0],
+                prev.vel[1],
+                if (prev.now[2] < 0f) 0f else prev.vel[2],
+                if (prev.now[3] < 0f) 0f else prev.vel[3],
+            )
+        } else {
+            FloatArray(4)
+        }
+        val to = floatArrayOf(place.x.toFloat(), place.y.toFloat(), place.width.toFloat(), place.height.toFloat())
+        place.moving = MotionRun(movers, change.motion, from, to, speed, PLACE_EPS) { cur, done ->
+            if (done) {
+                view.shift(0f, 0f)
+                if (view.left != place.x || view.top != place.y || view.width != place.width || view.height != place.height) {
+                    view.fill(place.x, place.y, place.width, place.height)
+                    if (view is ScrollPart) view.settle()
+                }
+            } else {
+                view.shift(cur[0] - place.x, cur[1] - place.y)
+                val width = maxOf(0, Math.round(cur[2]))
+                val height = maxOf(0, Math.round(cur[3]))
+                if (view.left != place.x || view.top != place.y || view.width != width || view.height != height) {
+                    view.fill(place.x, place.y, width, height)
+                    if (view is ScrollPart) view.settle()
+                }
+            }
+        }.start()
     }
 
     /** A box can be moved by its look too. */
@@ -366,12 +390,14 @@ internal class Screen(
 
         /** Milliseconds. One frame of most phones. */
         const val PATIENCE = 16L
+
+        val PLACE_EPS = floatArrayOf(0.5f, 0.5f, 0.5f, 0.5f)
     }
 }
 
 /** Where a node belongs, and what brings it there. */
 internal class Placing(val x: Int, val y: Int, val width: Int, val height: Int) {
-    var moving: ValueAnimator? = null
+    var moving: MotionRun? = null
 }
 
 internal fun View.fill(x: Int, y: Int, width: Int, height: Int) {
@@ -383,13 +409,6 @@ internal fun View.fill(x: Int, y: Int, width: Int, height: Int) {
         )
     }
     layout(x, y, x + width, y + height)
-}
-
-internal fun Motion.start(step: (Float) -> Unit): ValueAnimator = ValueAnimator.ofFloat(0f, 1f).also {
-    it.duration = time
-    it.interpolator = curve
-    it.addUpdateListener { now -> step(now.animatedFraction) }
-    it.start()
 }
 
 /** Node 0. The only view that Android lays out itself. */
@@ -462,6 +481,7 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         viewTreeObserver.addOnPreDrawListener(this)
+        screen.movers.seen = windowVisibility == VISIBLE
         screen.windowChanged(resources.configuration)
         requestApplyInsets()
     }

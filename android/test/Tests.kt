@@ -736,6 +736,73 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the look") { find(1)!!.alpha == 0.5f }
     },
 
+    "a spring keeps its speed when changed in the middle, and clamps overshoot" to {
+        show {
+            // Gentle bouncy spring (ratio ~0.52) for reversal so the mid-flight window is ~200ms wide; very bouncy (~0.29) for overshoot clamping.
+            motions(2).spring(60f, 8f).spring(300f, 10f)
+            box(0, 1, 0, 0, 400, 200, 100, Skin(fill = Ink.of(RED), corners = List(4) { 40f }, opacity = 1f))
+        }
+        onEngine { renderer.present(Writer.block().place(1, 800, 400, 200, 100, 1).take()) }
+        until("moving right fast") { val x = find(1)!!.let { it.left + it.translationX }; x in 100f..650f }
+        val seen = java.util.Collections.synchronizedList(ArrayList<Float>())
+        val turned = main {
+            val view = find(1)!!
+            view.viewTreeObserver.addOnPreDrawListener { seen += view.left + view.translationX; true }
+            view.left + view.translationX
+        }
+        onEngine { renderer.present(Writer.block().place(1, 0, 400, 200, 100, 1).take()) }
+        until("settled back at 0") {
+            val view = find(1)!!
+            val x = view.left + view.translationX
+            x == 0f && seen.size > 6
+        }
+        val peak = seen.maxOrNull() ?: 0f
+        check(peak > turned + 10f) { "expected momentum past $turned, peak was $peak (first 6: ${seen.take(6)})" }
+
+        // Overshoot clamping: shrink width/height to 0, opacity to 0, corners to 0, colour RED -> BLUE.
+        val bad = java.util.Collections.synchronizedList(ArrayList<String>())
+        main {
+            val view = find(1)!!
+            view.viewTreeObserver.addOnPreDrawListener {
+                if (view.width < 0 || view.height < 0) bad += "size ${view.width}x${view.height}"
+                if (view.alpha !in 0f..1f) bad += "alpha ${view.alpha}"
+                true
+            }
+        }
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .place(1, 0, 400, 0, 0, 2)
+                    .look(1, Skin(fill = Ink.of(BLUE), corners = List(4) { 0f }, opacity = 0f), 2)
+                    .take(),
+            )
+        }
+        until("settled at 0 size and opacity") {
+            val view = find(1)!!
+            view.width == 0 && view.height == 0 && view.alpha == 0f
+        }
+        same(emptyList<String>(), bad.toList(), "clamping violations")
+    },
+
+    "a look spring keeps its speed when changed in the middle" to {
+        show {
+            motions(1).spring(60f, 8f)
+            box(0, 1, 0, 100, 400, 120, 120, Skin(fill = Ink.of(RED), right = 0f))
+        }
+        onEngine { renderer.present(Writer.block().look(1, Skin(fill = Ink.of(RED), right = 600f), 1).take()) }
+        until("moving right fast") { find(1)!!.translationX in 80f..480f }
+        val seen = java.util.Collections.synchronizedList(ArrayList<Float>())
+        val turned = main {
+            val view = find(1)!!
+            view.viewTreeObserver.addOnPreDrawListener { seen += view.translationX; true }
+            view.translationX
+        }
+        onEngine { renderer.present(Writer.block().look(1, Skin(fill = Ink.of(RED), right = 0f), 1).take()) }
+        until("settled back at 0") { find(1)!!.translationX == 0f && seen.size > 6 }
+        val peak = seen.maxOrNull() ?: 0f
+        check(peak > turned + 5f) { "expected look momentum past $turned, peak was $peak (first 6: ${seen.take(6)})" }
+    },
+
     "boxes look as told" to {
         show {
             look(0, filled(0xFFFFFFFF))

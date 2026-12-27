@@ -31,14 +31,14 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     private var look = Look.PLAIN
     private var motion: Motion? = null
 
-    /** What is drawn now, and where it goes: the look, or how that is while pressed. [part] of the way from [from] is done. */
+    /** What is drawn now, and where it goes: the look, or how that is while pressed. */
     private val now = Look.PLAIN.numbers.copyOf()
-    private val from = FloatArray(now.size)
     private val to = Look.PLAIN.numbers.copyOf()
     private val fromColours = IntArray(4)
     private val toColours = LongArray(4)
-    private var part = 1f
-    private var moving: ValueAnimator? = null
+    private var colourPart = 1f
+    private var animDone = true
+    private var moving: MotionRun? = null
 
     // Made from the look and the size when they change, so that drawing makes nothing.
     private var stale = true
@@ -72,7 +72,13 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     /** Goes to the look from whatever is shown now, also from the middle of another motion. */
     private fun go(motion: Motion?) {
-        now.copyInto(from)
+        val prev = moving
+        if (prev != null) {
+            prev.sample(System.nanoTime() / 1_000_000L)
+            prev.stop()
+            if (!prev.done) applyLook(prev.now, false)
+        }
+        moving = null
         for (i in fromColours.indices) fromColours[i] = colour(i)
         look.numbers.copyInto(to)
         look.colours.copyInto(toColours)
@@ -81,25 +87,41 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             to[Look.SCALE] = it.scale
             toColours[Look.FILL] = it.fill
         }
-        moving?.cancel()
-        moving = null
-        if (motion == null || !ValueAnimator.areAnimatorsEnabled()) return step(1f)
-        step(0f)
-        moving = motion.start(::step)
+        if (motion == null || !ValueAnimator.areAnimatorsEnabled()) {
+            applyLook(to, true)
+            return
+        }
+        val coloursChanged = (0..3).any { fromColours[it] != screen.colours.of(toColours[it]) }
+        val start = FloatArray(now.size + 1) { if (it < now.size) now[it] else if (coloursChanged) 0f else 1f }
+        val goal = FloatArray(now.size + 1) { if (it < now.size) to[it] else 1f }
+        val speed = FloatArray(now.size + 1) {
+            if (prev != null && !prev.done && it < now.size && prev.now[it] == now[it]) prev.vel[it] else 0f
+        }
+        moving = MotionRun(screen.movers, motion, start, goal, speed, LOOK_EPS, ::applyLook).start()
     }
 
-    private fun step(new: Float) {
-        part = new
+    private fun applyLook(cur: FloatArray, done: Boolean) {
+        animDone = done
+        colourPart = if (done) 1f else cur[now.size]
         for (i in now.indices) {
-            // A spring goes too far before it comes back, and only these may be below zero.
-            val value = if (new == 1f) to[i] else from[i] + (to[i] - from[i]) * new
-            now[i] = if (i == Look.ANGLE || i == Look.DOWN || i >= Look.RIGHT) value else max(0f, value)
+            // A spring goes too far before it comes back; each value stays in its own range.
+            val value = if (done) to[i] else cur[i]
+            now[i] = when (i) {
+                Look.OPACITY -> value.coerceIn(0f, 1f)
+                Look.SCALE -> value.coerceIn(0f, 1000f)
+                Look.ANGLE, Look.DOWN, Look.RIGHT, Look.BELOW, Look.TURN -> value
+                else -> max(0f, value)
+            }
         }
         arrange()
-        stale = true
-        gradient = null
-        setWillNotDraw(new == 1f && glass == null && toColours.all { it == 0L })
-        invalidate()
+        val wasBlank = willNotDraw()
+        val blank = done && glass == null && toColours.all { it == 0L }
+        setWillNotDraw(blank)
+        if (!blank || !wasBlank) {
+            stale = true
+            gradient = null
+            invalidate()
+        }
     }
 
     // Where it is besides its place: from a motion of the place, and from the look or what it follows.
@@ -259,7 +281,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     private fun colour(which: Int): Int {
         val goal = screen.colours.of(toColours[which])
-        return if (part == 1f) goal else mix(fromColours[which], goal, part.coerceIn(0f, 1f))
+        return if (animDone) goal else mix(fromColours[which], goal, colourPart.coerceIn(0f, 1f))
     }
 
     fun recordGlass() {
@@ -306,6 +328,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     private fun shape(canvas: Canvas, path: Path, inset: Float, paint: Paint) {
         if (even) {
+            if (width <= 2f * inset || height <= 2f * inset) return
             val radius = max(0f, min(now[Look.CORNERS], min(width, height) / 2f) - inset)
             canvas.drawRoundRect(inset, inset, width - inset, height - inset, radius, radius, paint)
         } else {
@@ -590,6 +613,21 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     private companion object {
         const val NOT_YET = -1L
+
+        val LOOK_EPS = floatArrayOf(
+            0.05f, // angle
+            0.5f, 0.5f, 0.5f, 0.5f, // corners
+            0.5f, // border
+            0.5f, // blur
+            0.5f, // down
+            0.001f, // opacity
+            0.001f, // scale
+            0.5f, // behind
+            0.5f, // right
+            0.5f, // below
+            0.05f, // turn
+            0.001f, // colour mix
+        )
 
         fun mix(from: Int, to: Int, part: Float): Int {
             // What can't be seen has no colour, so only the other one counts.

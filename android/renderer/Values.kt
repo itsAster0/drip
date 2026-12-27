@@ -163,7 +163,64 @@ private fun Reader.path(): Path {
 }
 
 /** How long a change takes and how it goes. */
-internal class Motion(val time: Long, val curve: TimeInterpolator)
+internal sealed class Motion {
+    class Timed(val time: Long, val curve: TimeInterpolator) : Motion() {
+        fun at(elapsedMs: Long): Float {
+            if (time <= 0L || elapsedMs >= time) return 1f
+            if (elapsedMs <= 0L) return 0f
+            return curve.getInterpolation(elapsedMs.toFloat() / time)
+        }
+
+        /** Progress per second at [elapsedMs], so a spring that interrupts it keeps its speed. */
+        fun slope(elapsedMs: Long): Float {
+            if (time <= 0L || elapsedMs <= 0L || elapsedMs >= time) return 0f
+            val u = elapsedMs.toFloat() / time
+            val eps = 0.001f
+            val a = maxOf(0f, u - eps)
+            val b = minOf(1f, u + eps)
+            if (b <= a) return 0f
+            return (curve.getInterpolation(b) - curve.getInterpolation(a)) / ((b - a) * time / 1000f)
+        }
+    }
+
+    /** A weight of 1 on a spring. The formula gives place and speed at any time, so late frames don't change the way. */
+    class Spring(val stiffness: Float, val damping: Float) : Motion() {
+        val pull = sqrt(stiffness)
+        val ratio = damping / (2f * pull)
+
+        /** Writes [a, b, a', b'] at [t] seconds into [out]: x(t) = a*x0 + b*v0, v(t) = a'*x0 + b'*v0. */
+        fun basis(t: Float, out: FloatArray) {
+            val b: Float
+            val bp: Float
+            if (ratio < 1f) {
+                val swing = pull * sqrt(1f - ratio * ratio)
+                val e = exp(-ratio * pull * t)
+                val c = cos(swing * t)
+                val s = sin(swing * t)
+                b = e * s / swing
+                bp = e * (c - ratio * pull / swing * s)
+            } else {
+                val spread = pull * sqrt(ratio * ratio - 1f)
+                if (spread < 0.001f * pull) {
+                    val e = exp(-pull * t)
+                    b = t * e
+                    bp = (1f - pull * t) * e
+                } else {
+                    val slow = -stiffness / (ratio * pull + spread)
+                    val fast = -ratio * pull - spread
+                    val e1 = exp(slow * t)
+                    val e2 = exp(fast * t)
+                    b = (e1 - e2) / (2f * spread)
+                    bp = (slow * e1 - fast * e2) / (2f * spread)
+                }
+            }
+            out[0] = bp + damping * b
+            out[1] = b
+            out[2] = -stiffness * b
+            out[3] = bp
+        }
+    }
+}
 
 internal fun Reader.motion(): Motion = when (val kind = u8()) {
     1 -> {
@@ -173,38 +230,10 @@ internal fun Reader.motion(): Motion = when (val kind = u8()) {
         val y1 = f32(-10f, 10f, "y in a curve")
         val x2 = f32(0f, 1f, "x in a curve")
         val y2 = f32(-10f, 10f, "y in a curve")
-        Motion(time.toLong(), PathInterpolator(x1, y1, x2, y2))
+        Motion.Timed(time.toLong(), PathInterpolator(x1, y1, x2, y2))
     }
-    2 -> spring(f32(0.01f, 1e6f, "stiffness"), f32(0.01f, 1e6f, "damping"))
+    2 -> Motion.Spring(f32(0.01f, 1e6f, "stiffness"), f32(0.01f, 1e6f, "damping"))
     else -> fail("there is no motion $kind", at - 1)
-}
-
-/** A weight of 1 on a spring, from 0 to 1. The formula gives its place at any time, so late frames don't change the way. */
-private fun spring(stiffness: Float, damping: Float): Motion {
-    val pull = sqrt(stiffness)
-    val ratio = damping / (2 * pull)
-    // It ends when a thousandth of the way is left, and after 10 seconds at the latest.
-    val slowest = if (ratio <= 1) ratio * pull else pull * (ratio - sqrt(ratio * ratio - 1))
-    val seconds = minOf(7f / slowest, 10f)
-    val curve = TimeInterpolator { part ->
-        val t = part * seconds
-        when {
-            part >= 1f -> 1f
-            ratio < 1 -> {
-                val swing = pull * sqrt(1 - ratio * ratio)
-                1 - exp(-ratio * pull * t) * (cos(swing * t) + ratio * pull / swing * sin(swing * t))
-            }
-            else -> {
-                val spread = pull * sqrt(ratio * ratio - 1)
-                val slow = -ratio * pull + spread
-                val fast = -ratio * pull - spread
-                // Both ways out are the same when it is damped exactly enough.
-                if (spread < 0.001f) 1 - exp(-pull * t) * (1 + pull * t)
-                else 1 - (fast * exp(slow * t) - slow * exp(fast * t)) / (fast - slow)
-            }
-        }
-    }
-    return Motion((seconds * 1000).toLong(), curve)
 }
 
 /** What the engine gives a field. The value stays apart from the rest, which the field keeps: it can be a password. */
