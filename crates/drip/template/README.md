@@ -8,8 +8,9 @@ An app for phones, written in [Drip](https://github.com/itsAster0/drip).
 | `mise run test` | Finds mistakes, runs the tests, and looks at the screens on other phones |
 | `mise run apk` | Builds `app.apk`, to try on a phone |
 | `mise run drip-update` | Goes to the newest Drip and says what is new |
+| `drip plugin` | Lists, adds (`add`), checks (`status`) and updates (`sync`) Drip's plugins |
 
-`main.drip` is the app, `plugins` what it can use of the phone, and `android` the window that Android opens for it. `drip.commit` names the
+`main.drip` is the app, `plugins` what it can use of the phone (tracked in `drip.plugins`), and `android` the window that Android opens for it. `drip.commit` names the
 Drip that it's built with, so every computer builds the same.
 
 This needs [mise](https://mise.jdx.dev), [Rust](https://rustup.rs), and for the APK the Android SDK with its NDK, in `ANDROID_HOME` or where

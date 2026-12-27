@@ -32,7 +32,9 @@ The APK has a trial key that is made on this computer, in `.keys`, where git nev
 Android then refuses the new APK until the old app is removed. The file for GitHub Actions says how to give it yours.
 
 `drip.commit` keeps the app and the program at one version. When they differ, `drip` says so, and `mise run drip-update` goes to
-the newest. The files in `plugins` are copies that belong to the app, so an update leaves them as they are.
+the newest. The files in `plugins` are copies that belong to the app, tracked in `drip.plugins`. Run `drip plugin` to see what Drip
+ships, `drip plugin add <name>` to add one, and `drip plugin status` or `drip plugin sync` to review and apply updates without losing
+app edits. See [plugins.md](plugins.md).
 
 # On the release server
 

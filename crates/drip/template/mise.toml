@@ -42,7 +42,7 @@ new=$(git ls-remote https://github.com/itsAster0/drip.git refs/heads/main | cut 
 [ -n "$new" ] || { echo "GitHub gave no answer"; exit 1; }
 echo "$new" > drip.commit
 mise run drip-install || { echo "$old" > drip.commit; echo "Not updated: the app stays on $old"; exit 1; }
-[ "$old" = "$new" ] || { echo "New since the last time:"; git -C .drip log --no-merges --format='  %s' "$old..$new"; }
+[ "$old" = "$new" ] || { echo "New since the last time:"; git -C .drip log --no-merges --format='  %s' "$old..$new"; echo "Run \`drip plugin status\` to check whether your plugins have updates."; }
 '''
 
 [tasks.test]

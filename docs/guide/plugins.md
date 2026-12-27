@@ -30,6 +30,8 @@ view ScanButton() {
 ```
 
 - An app's plugins live in `plugins/` at the top of the app, such as `plugins/http.drip` or `plugins/json.drip`. `use json` gives `json.decode` and `json.encode` (`let items: [Item] = json.decode(body) else fail`).
+- `drip plugin` lists the plugins shipped with Drip and what this app has. `drip plugin add http` copies a plugin, its native part and what it uses, and says which hosts, permissions and APK rebuild the app needs.
+- `drip plugin status` shows whether each plugin matches this Drip, is older, or was changed by the app, using `drip.plugins` at the app root. `drip plugin sync` previews updates (`--try` only previews, `--yes` applies clean updates) and never overwrites app edits unasked. See [plugins.md](../plugins.md).
 - With the sample `html` plugin, use `page.rows("#marks")` for a selector or `page.rows_of(table)` for a part from `page.all("table")`.
   `page.fields("id")` gives named input values in order, including empty ones. It skips disabled inputs, unchecked boxes and radios, buttons and files.
   `page.field("id")` gives the first nonempty value, `""` if all are empty, or `nil` if none qualify.

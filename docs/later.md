@@ -63,7 +63,7 @@ each begins with a design.
 | 12 | The memory limit as a setting in `app.drip`, and a soft one before it | [They're there](settings.md#memory-in-order). [Counts](guide/counts.md) shows warnings, stops and peak bands |
 | 13 | More for the `canvas`, together with 6 | Labels that follow the drawing, still grow with the user's letters and are found by a screen reader. Then gradients and dashes. Tried on a chart with an axis, a gauge and a timeline |
 | 14 | `bytes`, for pictures, files and protocols | In the [backlog](#bytes) since 26 December 2026, until an app or a plugin needs it |
-| 15 | One place for the plugins that come with Drip | `drip plugin add`, `status` and `sync`: they copy a plugin with its native parts and what it needs, in the version of the project's Drip. Copies that are there already count, changes are shown first, and nothing that the app changed itself is overwritten unasked. After 28 |
+| 15 | One place for the plugins that come with Drip | [It's there](plugins.md): all shipped plugins live in `plugins/`, embedded in `drip`, with `drip plugin`, `add`, `status` and `sync`, `drip.plugins`, `drip new` integration and sample-parity checks |
 | 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
 | 17 | Values from the environment while building, with a type | [They're there](settings.md#environment-at-build-time) |
 | 18 | More limits as settings, and settings of a plugin | [They're there](settings.md), with `drip settings` for the list. What keeps users safe is never a setting |
