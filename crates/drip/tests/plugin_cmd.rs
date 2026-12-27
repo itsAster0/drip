@@ -156,6 +156,11 @@ fn list_add_dependencies_requirements_and_status() {
     assert!(st.contains("http") && st.contains("same"), "{st}");
     assert!(st.contains("custom") && st.contains("own"), "{st}");
 
+    // Running from a subdirectory finds the app root cleanly.
+    fs::create_dir_all(dir.join("screens")).unwrap();
+    let sub_st = good(&dir.join("screens"), &["plugin", "status", "http"]);
+    assert!(sub_st.contains("http") && sub_st.contains("same"), "{sub_st}");
+
     // Editing a plugin file flips its status to `changed`, and `sync --yes` leaves it untouched.
     let edited = format!(
         "{}// app tweak\n",
