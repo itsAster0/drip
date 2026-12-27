@@ -313,6 +313,9 @@ impl App {
         }
         let mut at = 0;
         self.add_used(&mut at, open)?;
+        if self.index.plugins.is_empty() && settings.is_none() {
+            return Ok(());
+        }
         let doers = doers(&self.index, open);
         let picks_of_app = settings.as_deref().map_or_else(Vec::new, answers);
         // One of them can use an effect that another one does.
