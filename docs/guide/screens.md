@@ -57,10 +57,7 @@ fn clear() {
 }
 ```
 
-`ask` opens the screen and waits. It gives `nil` when the user leaves without an answer, or when no screen is open.
-Without `over`, the screen is a whole page. With `over dialog`, `over sheet`, `over menu`, or a view of your own taking
-`(open: bool, close: () -> nil, body: view)`, it lies over the page. Use `above(close)` to build a panel of your own, and
-`look dialog.panel { }` to change how one looks.
+`ask` opens the screen and waits. It gives `nil` when the user leaves without an answer, or when no screen is open. Without `over`, it's a whole page; `over dialog`, `sheet`, `menu` or a view like `view Panel(open: bool, close: () -> nil, body: view) { }` puts it over the page, styled with `look dialog.panel { }` or built with `above(close) { }`.
 `back()` closes the screen that it's in, also after a pause. `toast("Saved")` shows a few words over the screen for 4 seconds.
 
 ## Views inside views
