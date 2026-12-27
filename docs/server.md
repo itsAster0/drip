@@ -89,6 +89,7 @@ is made at the next start, and every minute. Each start also reads all of the lo
 | Each change has its own SHA-256 and that of the one before | A file that somebody edited by hand is found, and the last one proves all the others |
 | When both `state` and the log are damaged, that app is closed for changes | Nobody guesses. Phones keep what they get, other apps go on, and the message names the file |
 | Papers belong to an app, modules to all | A module is known to everybody who has the app. A list says who made it and what people save |
+| A module of an older version of Drip is taken without a look into it | One server has apps of several versions. Their `drip` checked it, and the phone does it again. One of a newer version is refused, so the server is updated first |
 | No release is removed by itself | [Going back](release.md#going-back) needs the old modules. `drip channel` says how much room an app takes |
 
 ## A bucket

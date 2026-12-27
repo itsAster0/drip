@@ -2196,3 +2196,27 @@ fn steps_hours_respect_weekends_after_hours_recovery_and_always_allow_stop_and_a
         .unwrap();
     assert_eq!(shown(&keeper, "main", "next"), None);
 }
+
+/// A server is newer than some of its apps. What an older `drip` made can still be sent, and gone back to.
+#[test]
+fn an_app_made_with_an_older_drip_still_gets_releases() {
+    let temp = Temp::new("older");
+    let keeper = with_releases(&temp.0, 2);
+    let dev = quick_dev("Ann");
+    let with_version = |version: u32| {
+        let mut bytes = module(3);
+        bytes[4..8].copy_from_slice(&version.to_le_bytes());
+        let file = File {
+            name: sha256(&bytes),
+            size: bytes.len() as u32,
+        };
+        let now = state(&keeper);
+        let mut parcel = dev.changed(&now, 3, 3, |it| it.files[0] = file, |_| {});
+        parcel.parts.insert(Part::File(file.name), bytes);
+        dev.send(&keeper, &parcel)
+    };
+    let why = with_version(drip_code::VERSION + 1).unwrap_err();
+    assert!(why.to_string().contains("the version is unknown"), "{why}");
+    with_version(drip_code::VERSION - 1).unwrap();
+    assert_eq!(main_has(&keeper), Some(3));
+}

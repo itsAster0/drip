@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 
-use drip_code::{check, decode};
+use drip_code::{check, decode, is_older};
 use drip_engine::release::{
     Key, List, MAX_SIGNATURE, Name, Signer, Verify, accept, lacks, open, saved_changes, sha256,
 };
@@ -413,6 +413,10 @@ pub fn take(
     for (_, list) in &lists {
         for it in &list.files {
             let bytes = back::whole(it, file(it.name)).map_err(Refused::Wrong)?;
+            // One server has apps of several versions of Drip. The `drip` that made it has checked it, and the phone does it again.
+            if is_older(&bytes) {
+                continue;
+            }
             let checked = decode(&bytes).and_then(check);
             checked.map_err(|why| Refused::Wrong(format!("The file {}: {}", it.name, why.why)))?;
         }

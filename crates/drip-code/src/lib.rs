@@ -163,7 +163,7 @@ pub mod settings;
 mod states;
 pub mod views;
 
-pub use bytes::{OPS, VERSION, decode, encode};
+pub use bytes::{OPS, VERSION, decode, encode, is_older};
 pub use check::{Checked, Refused, check};
 pub use states::State;
 

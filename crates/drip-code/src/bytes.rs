@@ -309,6 +309,12 @@ fn list<T>(out: &mut Vec<u8>, items: &[T], mut item: impl FnMut(&mut Vec<u8>, &T
     }
 }
 
+/// Whether this is a module of an older version. Nothing here can read more of it, and only an engine of its time runs it.
+pub fn is_older(bytes: &[u8]) -> bool {
+    let version = bytes.strip_prefix(START).and_then(|it| it.first_chunk());
+    version.is_some_and(|it| u32::from_le_bytes(*it) < VERSION)
+}
+
 /// Reads what `encode` wrote. It only looks at the bytes; `check` looks at what they mean.
 pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
     let mut r = Reader { bytes, at: 0 };
