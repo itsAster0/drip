@@ -52,6 +52,8 @@ pub struct Screen {
     pub changes: usize,
     /// Shared-element flights seen in the last applied block: `(to, from, motion, along)`.
     pub shared: Vec<(Id, Id, u16, u8)>,
+    /// Scroll commands seen in the last applied block: `(node, [x, y], way)`.
+    pub scroll_to: Vec<(Id, [i32; 2], u8)>,
 }
 
 impl Default for Screen {
@@ -73,12 +75,14 @@ impl Screen {
             phones: None,
             changes: 0,
             shared: Vec::new(),
+            scroll_to: Vec::new(),
         }
     }
 
     /// Reads one block of `present`. Nothing at all is fine, too.
     pub fn apply(&mut self, bytes: &[u8]) -> Result<(), Mistake> {
         self.shared.clear();
+        self.scroll_to.clear();
         if bytes.is_empty() {
             return Ok(());
         }
@@ -263,11 +267,16 @@ impl Screen {
             }
             change::SCROLL_TO => {
                 let node = self.node(r, &[6])?;
-                node.scrolled = far(r)?;
+                r.at -= 4;
+                let node_id = Id::get(r)?;
+                let to = far(r)?;
+                node.scrolled = to;
                 let at = r.at;
-                if u8::get(r)? > 2 {
+                let way = u8::get(r)?;
+                if way > 2 {
                     return r.wrong(at, "an unknown scroll way");
                 }
+                self.scroll_to.push((node_id, to, way));
             }
             change::SCROLL_BY => {
                 let node = self.node(r, &[6])?;

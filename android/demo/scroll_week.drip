@@ -1,0 +1,20 @@
+// Sideways week row that opens directly on Thursday at the left with no glide.
+
+screen Main() {
+  let where = scrolled()
+  on open { where.show("thu", at: .Start) }
+
+  scroll(across: true, scroll: where) {
+    row {
+      column(width: 240, mark: "mon") { text("Monday") }
+      column(width: 240, mark: "tue") { text("Tuesday") }
+      column(width: 240, mark: "wed") { text("Wednesday") }
+      column(width: 240, mark: "thu") { text("Thursday") }
+      column(width: 240, mark: "fri") { text("Friday") }
+      column(width: 240, mark: "sat") { text("Saturday") }
+      column(width: 240, mark: "sun") { text("Sunday") }
+    }
+  }
+}
+
+fn main() { open(Main()) }

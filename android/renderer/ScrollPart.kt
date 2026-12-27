@@ -220,7 +220,6 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         checkMarks()
         for (i in followers.indices) followers[i].moved()
         if (screen.flights.isNotEmpty()) screen.root.invalidate()
-        if (screen.spoken && (x != oldX || y != oldY)) sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SCROLLED)
     }
 
     private var scrolledAt = 0L

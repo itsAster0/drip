@@ -406,6 +406,9 @@ impl<I: Interpreter + Draws> Live<I> {
         tree.begin_again();
         self.views.hidden = false;
         self.views.peeks = None;
+        for rows in self.views.lists.iter_mut().flatten() {
+            rows.seeking = None;
+        }
     }
 
     /// The user has left, and nobody draws the screens until [`begin_again`](Self::begin_again). They stay as they are, but what they show
@@ -491,6 +494,13 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             Some(Event::Passed { node, which, past }) => self.passed(out, node, which, past),
             Some(Event::Window(window)) => {
+                let size = [window.width, window.height];
+                if size != self.views.last_window {
+                    self.views.last_window = size;
+                    for rows in self.views.lists.iter_mut().flatten() {
+                        rows.seeking = None;
+                    }
+                }
                 let was = self.views.is_wide();
                 let wide = window.width as f32 >= WIDE_FROM * window.unit;
                 self.views.set_now(window.dark, wide, window.less_motion);

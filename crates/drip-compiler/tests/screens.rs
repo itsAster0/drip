@@ -6146,7 +6146,8 @@ fn scroll_show_list_unbuilt_varying_heights_and_first_draw() {
 fn scroll_show_nested_sideways_rtl_keyboard_and_undo() {
     let mut phone = Phone::new(
         r#"
-        fn fail_after(where: Scrolled) -> nil! {
+        fn fail_after(where: Scrolled) -> int! {
+          wait(1s)
           where.show(40)
           fail("boom")
         }
@@ -6189,6 +6190,7 @@ fn scroll_show_nested_sideways_rtl_keyboard_and_undo() {
 
     // Undo cancels `scroll.show`.
     phone.press("Undo", "");
+    phone.goes_on();
     assert!(phone.window.visible("Item 0"));
     assert!(!phone.window.visible("Row 40"));
 
@@ -6265,4 +6267,288 @@ fn scroll_show_private_key_and_type_checks() {
     phone.live.views.warn_scroll = true;
     phone.press("Go", "");
     assert!(phone.said.0.iter().any(|out| matches!(out, Out::Log { text } if text.contains("private key") && !text.contains("top-secret-42"))));
+}
+
+#[test]
+fn scroll_show_clears_list_seek_on_begin_again_and_resize() {
+    let mut phone = Phone::new(
+        r#"
+        type Class { key id: text, title: text, tall: int }
+        fn classes() -> [Class] {
+          var out: [Class] = []
+          for i in 0..80 {
+            let tall = if i % 3 == 0 { 160 } else if i % 3 == 1 { 48 } else { 96 }
+            out.push(Class { id: "c{i}", title: "Class {i}", tall })
+          }
+          return out
+        }
+        state day = classes()
+        screen Day() {
+          let where = scrolled()
+          column(width: .fill, height: .fill) {
+            button("Last") { where.show("c79", at: .End) }
+            list(day, width: .fill, height: .fill, scroll: where) { c =>
+              box(width: .fill, height: c.tall) { text(c.title) }
+            }
+          }
+        }
+        fn main() { open(Day()) }
+        "#,
+    );
+    let scroll_node = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find_map(|(&id, node)| node.scroll.is_some().then_some(id))
+        .unwrap();
+
+    // 1. Show unbuilt target -> finger stops mid-glide -> begin_again + rotated window -> no Refine, list stays.
+    phone.press("Last", "");
+    assert!(
+        phone
+            .window
+            .screen
+            .scroll_to
+            .iter()
+            .any(|&(id, _, way)| id == scroll_node && way == 1),
+        "expected smooth scroll_to, got {:?}",
+        phone.window.screen.scroll_to
+    );
+    let mut finger = vec![4u8];
+    finger.extend(scroll_node.to_le_bytes());
+    finger.extend(0i32.to_le_bytes());
+    finger.extend(1200i32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &finger).unwrap();
+    phone.live.begin_again();
+    let mut rotated = Window::event(false, false);
+    rotated[1..5].copy_from_slice(&800i32.to_le_bytes());
+    rotated[5..9].copy_from_slice(&400i32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &rotated).unwrap();
+    phone.window = Window {
+        screen: drip_engine::layout::Screen::default(),
+        height: 400,
+    };
+    phone.draw();
+    assert!(
+        phone
+            .window
+            .screen
+            .scroll_to
+            .iter()
+            .all(|&(_, _, way)| way == 0),
+        "no smooth or refine scroll after rotation: {:?}",
+        phone.window.screen.scroll_to
+    );
+    assert_eq!(phone.window.screen.nodes[&scroll_node].scrolled[1], 1200);
+    phone.draw();
+    assert!(phone.window.screen.scroll_to.is_empty());
+    assert_eq!(phone.window.screen.nodes[&scroll_node].scrolled[1], 1200);
+
+    // 2. Show unbuilt target -> finger stops -> window size changes in place (no begin_again) -> no Refine.
+    phone.press("Last", "");
+    assert!(
+        phone
+            .window
+            .screen
+            .scroll_to
+            .iter()
+            .any(|&(id, _, way)| id == scroll_node && way == 1)
+    );
+    let mut finger2 = vec![4u8];
+    finger2.extend(scroll_node.to_le_bytes());
+    finger2.extend(0i32.to_le_bytes());
+    finger2.extend(1500i32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &finger2).unwrap();
+    let mut resized = Window::event(false, false);
+    resized[1..5].copy_from_slice(&400i32.to_le_bytes());
+    resized[5..9].copy_from_slice(&500i32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &resized).unwrap();
+    phone.window.height = 500;
+    phone.draw();
+    assert!(
+        phone
+            .window
+            .screen
+            .scroll_to
+            .iter()
+            .all(|&(_, _, way)| way != 2),
+        "resize must end seek without refine: {:?}",
+        phone.window.screen.scroll_to
+    );
+
+    // 3. Show unbuilt target -> finger stops -> begin_again with same window size -> no Refine, stays at 900.
+    phone.press("Last", "");
+    assert!(
+        phone
+            .window
+            .screen
+            .scroll_to
+            .iter()
+            .any(|&(id, _, way)| id == scroll_node && way == 1)
+    );
+    let mut finger3 = vec![4u8];
+    finger3.extend(scroll_node.to_le_bytes());
+    finger3.extend(0i32.to_le_bytes());
+    finger3.extend(900i32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &finger3).unwrap();
+    phone.live.begin_again();
+    phone.live.deliver(&mut phone.said, &resized).unwrap();
+    phone.window = Window {
+        screen: drip_engine::layout::Screen::default(),
+        height: 500,
+    };
+    phone.draw();
+    assert!(
+        phone
+            .window
+            .screen
+            .scroll_to
+            .iter()
+            .all(|&(_, _, way)| way == 0),
+        "begin_again must end seek without refine: {:?}",
+        phone.window.screen.scroll_to
+    );
+    assert_eq!(phone.window.screen.nodes[&scroll_node].scrolled[1], 900);
+}
+
+#[test]
+fn scroll_show_sideways_week_opens_on_first_block_ltr_rtl_and_nested() {
+    fn open_first_block(text: &str, rtl: bool) -> Phone {
+        let app = app(text);
+        let main = app.decls.iter().position(|decl| decl.name == "main");
+        let built = build_to_run(&app, &[main.unwrap()]).unwrap_or_else(|e| panic!("{e:?}"));
+        if let Err(errors) = &built.runs[0].func {
+            panic!("{errors:?}");
+        }
+        let mut said = Said::default();
+        let vm = Vm::empty(LIMITS);
+        let mut live = Live::new(vm, built.module.clone(), None, &mut said);
+        live.tick(&mut said, 1_000);
+        let mut ev = Window::event(false, false);
+        if rtl {
+            *ev.last_mut().unwrap() = 1;
+        }
+        live.deliver(&mut said, &ev).unwrap();
+        let start = live.vm.name(&built.runs[0].start);
+        live.event(&mut said, APP, start, vec![]);
+        let call = said.0.iter().find_map(|out| match out {
+            Out::Start { call, .. } => Some(*call),
+            _ => None,
+        });
+        live.answer(&mut said, call.unwrap(), vec![]);
+        let mut phone = Phone {
+            live,
+            window: Window::default(),
+            said,
+        };
+        phone.draw();
+        phone
+    }
+
+    let plain = r#"
+        screen Week() {
+          let where = scrolled()
+          on open { where.show("thu", at: .Start) }
+          scroll(across: true, scroll: where) {
+            row {
+              column(width: 240, mark: "mon") { text("Mon") }
+              column(width: 240, mark: "tue") { text("Tue") }
+              column(width: 240, mark: "wed") { text("Wed") }
+              column(width: 240, mark: "thu") { text("Thu") }
+              column(width: 240, mark: "fri") { text("Fri") }
+              column(width: 240, mark: "sat") { text("Sat") }
+              column(width: 240, mark: "sun") { text("Sun") }
+            }
+          }
+        }
+        fn main() { open(Week()) }
+    "#;
+
+    let nested = r#"
+        screen WeekNested() {
+          let where = scrolled()
+          on open { where.show("thu", at: .Start) }
+          scroll(width: .fill, height: .fill) {
+            column(width: .fill) {
+              box(width: .fill, height: 80) { text("Header") }
+              scroll(across: true, scroll: where) {
+                row {
+                  column(width: 240, mark: "mon") { text("Mon") }
+                  column(width: 240, mark: "tue") { text("Tue") }
+                  column(width: 240, mark: "wed") { text("Wed") }
+                  column(width: 240, mark: "thu") { text("Thu") }
+                  column(width: 240, mark: "fri") { text("Fri") }
+                  column(width: 240, mark: "sat") { text("Sat") }
+                  column(width: 240, mark: "sun") { text("Sun") }
+                }
+              }
+              box(width: .fill, height: 900) { text("Footer") }
+            }
+          }
+        }
+        fn main() { open(WeekNested()) }
+    "#;
+
+    for (label, source, rtl) in [
+        ("plain LTR", plain, false),
+        ("plain RTL", plain, true),
+        ("nested LTR", nested, false),
+        ("nested RTL", nested, true),
+    ] {
+        let phone = open_first_block(source, rtl);
+        let side_scroll = phone
+            .window
+            .screen
+            .nodes
+            .iter()
+            .find_map(|(&id, n)| matches!(n.scroll, Some((true, _))).then_some(id))
+            .unwrap_or_else(|| panic!("{label}: sideways scroll missing"));
+        let cmds: Vec<_> = phone
+            .window
+            .screen
+            .scroll_to
+            .iter()
+            .copied()
+            .filter(|&(id, ..)| id == side_scroll)
+            .collect();
+        assert_eq!(
+            cmds.len(),
+            1,
+            "{label}: expected one SCROLL_TO in the very first block, got {cmds:?}"
+        );
+        let (_, to, way) = cmds[0];
+        assert_eq!(
+            way, 0,
+            "{label}: first block must use way 0 (jump), got {way}"
+        );
+        let want_x = if rtl { 1680 - 400 - 720 } else { 720 };
+        assert_eq!(to, [want_x, 0], "{label}: wrong first-block scroll offset");
+        assert!(phone.window.visible("Thu"), "{label}: Thu must be visible");
+        assert!(
+            !phone.window.visible("Mon"),
+            "{label}: Mon must be scrolled off"
+        );
+        let parts = phone.window.parts();
+        let sc = parts.iter().find(|p| p.node == side_scroll).unwrap();
+        let thu = parts
+            .iter()
+            .find(|p| p.text.as_ref().is_some_and(|t| t.1 == "Thu"))
+            .unwrap();
+        if rtl {
+            assert_eq!(
+                thu.place[0] + thu.place[2],
+                sc.place[0] + sc.place[2],
+                "{label}: Thu should align at right edge in RTL: thu={:?} sc={:?}",
+                thu.place,
+                sc.place
+            );
+        } else {
+            assert_eq!(
+                thu.place[0], sc.place[0],
+                "{label}: Thu should align at left edge in LTR: thu={:?} sc={:?}",
+                thu.place, sc.place
+            );
+        }
+    }
 }

@@ -1536,7 +1536,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         settle()
         shows("Class 79")
 
-        // Tap Top, then immediately grab with finger mid-glide -> finger wins and stays where finger leaves it.
+        // Tap Top, then immediately grab with finger mid-glide -> finger wins and stays where finger leaves it, even across rotation.
         press("Top")
         Thread.sleep(40)
         val (cx, cy) = main {
@@ -1552,15 +1552,27 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         settle()
         val after = main { list.scrollY }
         check(abs(after - held) < 200) { "finger won: stayed near $held, got $after" }
+        recreate()
+        turn(true)
+        Thread.sleep(450)
+        settle()
+        val rotated = main { scrollers().single().scrollY }
+        check(rotated > 500) { "after recreate and rotation list must stay where finger left it, not glide to top: $rotated" }
+        turn(false)
+        Thread.sleep(300)
+        settle()
+        val back = main { scrollers().single().scrollY }
+        check(back > 500) { "after rotating back list must stay where finger left it: $back" }
 
         // Tap Now -> centers Class 45 in the list viewport.
         press("Now")
         until("Class 45 centered") {
+            val sc = scrollers().single()
             val part = showing("Class 45") ?: return@until false
             val loc = IntArray(2).also(part::getLocationOnScreen)
-            val sLoc = IntArray(2).also(list::getLocationOnScreen)
+            val sLoc = IntArray(2).also(sc::getLocationOnScreen)
             val mid = loc[1] + part.height / 2
-            val sMid = sLoc[1] + list.height / 2
+            val sMid = sLoc[1] + sc.height / 2
             abs(mid - sMid) < (80 * unit()).roundToInt()
         }
 
@@ -1602,6 +1614,30 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
             scale(oldScale)
             until("animators restored") { oldScale == "0" || android.animation.ValueAnimator.areAnimatorsEnabled() }
         }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "scroll_week: first frame shows Thursday at the left with no glide" to {
+        val blocks = AtomicInteger()
+        restart {
+            DemoActivity.watch = { what, _ -> if (what == "block") blocks.incrementAndGet() }
+        }
+        val (scLeft, thuLeft, monRight, startX) = main {
+            val sc = renderer.view.parts().filterIsInstance<ScrollPart>().single()
+            val thu = showing("Thursday")!!
+            val mon = showing("Monday")!!
+            val sLoc = IntArray(2).also(sc::getLocationOnScreen)
+            val tLoc = IntArray(2).also(thu::getLocationOnScreen)
+            val mLoc = IntArray(2).also(mon::getLocationOnScreen)
+            listOf(sLoc[0], tLoc[0], mLoc[0] + mon.width, sc.scrollX)
+        }
+        check(blocks.get() == 1) { "expected first block alone to bring Thursday to left, got ${blocks.get()} blocks" }
+        check(startX > 0) { "expected sideways scroll offset > 0 on first frame, got $startX" }
+        check(abs(thuLeft - scLeft) <= 2) { "Thursday left ($thuLeft) must align with scroll left ($scLeft) on first frame" }
+        check(monRight <= scLeft) { "Monday ($monRight) must be scrolled off to the left of $scLeft" }
+        Thread.sleep(300)
+        val afterX = main { renderer.view.parts().filterIsInstance<ScrollPart>().single().scrollX }
+        same(startX, afterX, "first-frame open must jump (way 0), not glide")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 )

@@ -539,6 +539,8 @@ pub struct Views {
     /// Some theme builds a view in its own way, or did in an older version
     built: bool,
     font_scale: f32,
+    /// Last window width and height seen in `Event::Window`, to end list seeks on resize.
+    last_window: [i32; 2],
     /// By the number of an effect, once it was asked for.
     meanings: Vec<Option<Means>>,
     /// Which nodes hear something: the view and its line.
@@ -649,6 +651,7 @@ impl Views {
             dress: false,
             built: false,
             font_scale: 1.0,
+            last_window: [0, 0],
             meanings: Vec::new(),
             hears: Vec::new(),
             says: Vec::new(),
