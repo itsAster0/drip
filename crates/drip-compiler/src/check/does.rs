@@ -115,7 +115,7 @@ impl Place {
             }
             (Place::Draw, _) => "do it in an event, such as `button(..) { }` or `on open { }`",
             (Place::First, _) => {
-                "start with a plain value, and set it in an event such as `on open { }`"
+                "pass the value into the screen when opening it, or start with `nil` and set it in `on open { }`"
             }
             // Nothing of the app is there yet when it runs.
             (Place::Turn, _) => {

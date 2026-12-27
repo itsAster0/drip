@@ -2987,7 +2987,7 @@ app:2:11: E051: `one` may pause, so it can't be used in the first value of a sta
   app:1:11: `one` is a `single fn`, so whoever calls it waits for its run
   1 | single fn one() -> int { 3 }
     |           ^^^
-  Fix: start with a plain value, and set it in an event such as `on open { }`
+  Fix: pass the value into the screen when opening it, or start with `nil` and set it in `on open { }`
 === Any type: a `T` can be compared only with `Equal`
 --- good
 fn same<T: Equal>(a: T, b: T) -> bool { a == b }
@@ -4878,7 +4878,7 @@ app:7:17: E051: `seats` may pause, so it can't be used in the first value of a s
   bus:15:14: `fetch_seats` pauses here, at `Http.get`
   15 |   let page = Http.get("/seats/{id}") else fail
      |              ^^^^^^^^^^^^^^^^^^^^^^^
-  Fix: start with a plain value, and set it in an event such as `on open { }`
+  Fix: pass the value into the screen when opening it, or start with `nil` and set it in `on open { }`
 === Functions: a first value gives none that changes state to another one
 --- good
 fn twice(f: () -> int) -> int { f() + f() }
@@ -4898,7 +4898,7 @@ app:7:23: E053: `next` changes state, so it can't be used in the first value of 
   app:3:3: `next` changes state here, at `last`
   3 |   last += 1
     |   ^^^^
-  Fix: start with a plain value, and set it in an event such as `on open { }`
+  Fix: pass the value into the screen when opening it, or start with `nil` and set it in `on open { }`
 === Functions: a default gives none that changes state to another one
 --- good
 fn twice(f: () -> int) -> int { f() + f() }
@@ -4979,7 +4979,7 @@ app:6:31: E053: `place` changes state, so it can't be used in the first value of
   app:3:3: `place` changes state here, at `asked`
   3 |   asked += 1
     |   ^^^^^
-  Fix: start with a plain value, and set it in an event such as `on open { }`
+  Fix: pass the value into the screen when opening it, or start with `nil` and set it in `on open { }`
 === Functions: sorting while drawing asks none that changes state
 --- good
 state all = [3, 1, 2]
@@ -5114,3 +5114,22 @@ app:8:28: E060: `Paper` works only in the scope `Account`
   8 | screen Sure() -> bool over Paper { text("Hi") }
     |                            ^^^^^
   Fix: write `in Account` before the `{` of `Sure`
+=== State: `Clock.now()` is an effect and can't start a state
+--- good
+screen Home(at: time) {
+  state day = at.date(in: Clock.zone())
+  state later: time? = nil
+  on open { later = Clock.now() }
+  text("{day.show()}")
+}
+fn main() { open(Home(Clock.now())) }
+--- bad
+screen Home() {
+  state started = Clock.now()
+  text("{started.date(in: Clock.zone()).show()}")
+}
+--- says
+app:2:19: E051: `Clock.now` may pause, so it can't be used in the first value of a state
+  2 |   state started = Clock.now()
+    |                   ^^^^^^^^^^^
+  Fix: pass the value into the screen when opening it, or start with `nil` and set it in `on open { }`

@@ -69,7 +69,7 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `answer(..)`, `calls(..)` in a test | Only the compiler: in a test build an effect is a function that reads and counts in hidden states of the app, and pauses before it gives the answer. Without an answer it is `Stop` |
 | `event { }` in a test | A hidden state with the block, and the effect `event`. Whoever runs the test starts `event`, which runs the block, and answers |
 | `happen(Push.opened, note)` in a test | The effect `happen push.Push.opened`. Whoever runs the test starts each `on` for it, as an engine does when a plugin sends something |
-| `Clock.now`, `Clock.move`, `wait` in a test | Effects. The time belongs to whoever runs the test |
+| `Clock.now`, `Clock.move`, `wait` in a test | Effects. The time belongs to whoever runs the test. Because `Clock.now()` is an effect, a `state` first value can't call it (those run without pausing, before `main` or while drawing); pass `Clock.now()` into the screen when opening it, or start with `nil` and set it in `on open { }` |
 
 
 `docs/examples/signin.drip` needs nothing else, but its `screen`.
