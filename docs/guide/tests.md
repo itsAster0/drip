@@ -41,7 +41,7 @@ test "a failure keeps its kind" {
 | Call | What it does |
 |---|---|
 | `check(a == b)` | Fails the test when it's false. A private check like `check(code.codes().count(n => n == 45) == 1)` hides both values |
-| `answer(f, value)` | What `f` gives back in this test. Only in the `test` itself, not in a function it calls. For effects, and for any function that may pause. With `fail("why")` it fails. A function with the same inputs works it out each time: `answer(Http.get, server)`. `answer(Confirm, true)` does the same for a screen in an `ask`, which doesn't open then |
+| `answer(f, value)` | What `f` gives back in this test. Only in the `test` itself, not in a function it calls. For effects, and for any function that may pause. With `fail("why")` it fails. A function with the same inputs works it out each time. For effects, `answer(Http.get, url => page(url))` keeps the names in order and leaves off trailing inputs with defaults. `answer(Confirm, true)` does the same for a screen in an `ask`, which doesn't open then |
 | `answer(f, value, after: 2s)` | Answers later. Calls that wait already keep the answer they had |
 | `event { like(card) }` | Runs the block as a tap does, as an event of its own. Gives `true` when it came to its end |
 | `happen(Push.opened, note)` | What a plugin sends: each `on Push.opened` runs, and the test waits for that. `happen(Lens.closed)` when nothing comes with it |

@@ -5022,3 +5022,29 @@ app:1:34: E028: `+` doesn't work on a `date` and a `duration`
   1 | fn tomorrow(day: date) -> date { day + 1d }
     |                                  ^^^^^^^^
   Fix: write `day.plus(days: 1)` for a calendar day. `1d` means 24 hours
+=== Answer: never take a different input with the same type
+--- good
+effect Mail { read(name: text, copy: text = "") -> text }
+fn read(name: text) -> text { name }
+test "mail" { answer(Mail.read, read) }
+--- bad
+effect Mail { read(name: text, copy: text = "") -> text }
+fn read(copy: text) -> text { copy }
+test "mail" { answer(Mail.read, read) }
+--- says
+app:3:33: E010: The inputs of `Mail.read` are `name, copy`, in that order
+  3 | test "mail" { answer(Mail.read, read) }
+    |                                 ^^^^
+  Fix: keep their names and types. Only inputs at the end with defaults may be left out
+=== Answer: only a default may be omitted
+--- good
+effect Mail { read(name: text, copy: text = "") -> text }
+test "mail" { answer(Mail.read, name => name) }
+--- bad
+effect Mail { read(name: text, copy: text) -> text }
+test "mail" { answer(Mail.read, name => name) }
+--- says
+app:2:33: E010: The inputs of `Mail.read` are `name, copy`, in that order
+  2 | test "mail" { answer(Mail.read, name => name) }
+    |                                 ^^^^^^^^^^^^
+  Fix: keep their names and types. Only inputs at the end with defaults may be left out

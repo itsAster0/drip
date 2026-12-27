@@ -2235,12 +2235,31 @@ impl<'a> Checker<'a> {
             Type::OrError(of, _) => (**of).clone(),
             ty => ty.clone(),
         };
+        // A shortened answer keeps the names in order, so two texts cannot trade places.
+        let effect = match &subject.kind {
+            ExprKind::Fn(Target::Effect(id, at)) => {
+                let DeclKind::Effect { calls, .. } = &self.decls[*id].kind else {
+                    return wrong(span);
+                };
+                let EffectKind::Call { inputs, .. } = &calls[*at].kind else {
+                    return wrong(span);
+                };
+                Some(inputs.clone())
+            }
+            _ => None,
+        };
         // `fail` stands for the answer here, not for the end of the test.
         let before = self.ctx.result.replace(result.clone());
         // `question => ..` gets the inputs of what is asked.
-        let small = matches!(with.value.kind, Tree::Small { .. });
-        let hint = if small && !matches!(of, Type::Fn(..)) {
-            Type::Fn(inputs.clone(), result.clone().into())
+        let hint = if let Tree::Small { names, .. } = &with.value.kind
+            && !matches!(of, Type::Fn(..))
+        {
+            let takes = if effect.is_some() && names.len() < inputs.len() {
+                inputs[..names.len()].into()
+            } else {
+                inputs.clone()
+            };
+            Type::Fn(takes, result.clone().into())
         } else {
             of.clone()
         };
@@ -2251,7 +2270,44 @@ impl<'a> Checker<'a> {
         let value = match &value.ty {
             // A function that works out the answer from the inputs.
             Type::Fn(given, gives) if !matches!(of, Type::Fn(..)) => {
-                let same = given == &inputs && (**gives == of || **gives == result);
+                let mut same = given == &inputs;
+                if let Some(effect) = &effect {
+                    // The block of an open effect isn't part of its answer.
+                    let expected = &effect[..inputs.len()];
+                    let labels = match &value.kind {
+                        ExprKind::Fn(Target::Decl(id)) => match &self.decls[*id].kind {
+                            DeclKind::Fn(f) => f
+                                .inputs
+                                .iter()
+                                .zip(expected)
+                                .all(|(it, want)| it.name == want.name),
+                            _ => same,
+                        },
+                        ExprKind::Small { inputs, .. } => {
+                            inputs.iter().zip(expected).all(|(id, want)| {
+                                id.is_none_or(|id| self.ctx.locals[id].name == want.name)
+                            })
+                        }
+                        // A function value keeps its types but no input names.
+                        _ => same,
+                    };
+                    let optional = expected
+                        .get(given.len()..)
+                        .is_some_and(|rest| rest.iter().all(|it| it.has_default));
+                    same = inputs.starts_with(given) && optional && labels;
+                    if !labels || !optional {
+                        let list = expected
+                            .iter()
+                            .map(|it| it.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        self.error("E010", with.value.span,
+                            format!("The inputs of `{shown}` are `{list}`, in that order"),
+                            "keep their names and types. Only inputs at the end with defaults may be left out");
+                        return wrong(span);
+                    }
+                }
+                let same = same && (**gives == of || **gives == result);
                 if !same {
                     let (got, want) = (
                         self.show(&value.ty),

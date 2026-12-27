@@ -1134,7 +1134,13 @@ impl<'t> Lower<'t> {
             self.cannot(span, format!("`{name}` works only in a test"), "");
         }
         let answer = self.app.answer_of(id, at);
-        let answer = answer.map(|it| (it, self.function(Key::Decl(it, [].into()))));
+        let answer = answer.map(|it| {
+            // All the arguments have run, including any the answer leaves out.
+            if let DeclKind::Fn(f) = &self.app.decls[it].kind {
+                given.truncate(f.inputs.len());
+            }
+            (it, self.function(Key::Decl(it, [].into())))
+        });
         if self.is_told(id, at) {
             let (name, starts) = match answer {
                 Some((decl, function)) => {
@@ -1774,6 +1780,14 @@ impl<'t> Lower<'t> {
                     self.add_to(&Hidden::Count(asked.clone()), one);
                 }
                 let function = self.function(Key::Decl(part, [].into()));
+                let mut inputs = inputs;
+                if let DeclKind::Fn(f) = &self.app.decls[part].kind {
+                    let count = types[..f.inputs.len()]
+                        .iter()
+                        .map(|ty| self.slots(ty).len())
+                        .sum();
+                    inputs.truncate(count);
+                }
                 let slots = self.call_function(function, inputs, result);
                 if self.app.sim
                     && !told
@@ -2083,12 +2097,13 @@ impl<'t> Lower<'t> {
         };
         self.gives(result);
         let taken = self.input(from.unwrap_or(result));
-        let inputs: Vec<Slot> = inputs.iter().flat_map(|ty| self.input(ty)).collect();
-        let Some(Type::Fn(_, gives)) = from else {
+        let mut slots: Vec<Slot> = inputs.iter().flat_map(|ty| self.input(ty)).collect();
+        let Some(Type::Fn(takes, gives)) = from else {
             return self.give(taken);
         };
         let at = self.types.function(from.expect("it was just there"));
-        let slots = self.call_value_of(at, [taken, inputs].concat(), gives);
+        slots.truncate(takes.iter().map(|ty| self.slots(ty).len()).sum());
+        let slots = self.call_value_of(at, [taken, slots].concat(), gives);
         let slots = self.adapt(slots, gives, result);
         self.give(slots);
     }

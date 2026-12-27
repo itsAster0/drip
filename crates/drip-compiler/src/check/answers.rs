@@ -252,7 +252,9 @@ impl<'a> Checker<'a> {
             };
             let fits = function.generics.is_empty()
                 && self.decls[part].scope.is_none()
-                && function.inputs.len() == inputs.len()
+                && inputs
+                    .get(function.inputs.len()..)
+                    .is_some_and(|rest| rest.iter().all(|input| input.has_default))
                 && function.inputs.iter().zip(&**inputs).all(same)
                 && function.result == *result
                 && *told == self.gives_no_result(part);

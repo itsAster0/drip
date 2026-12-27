@@ -338,3 +338,34 @@ fn each_file_reaches_only_its_own_hosts() {
     let asks = uses(text, &["http.Http.get"]).0;
     assert_eq!(asks, ["http.Http.get a.com b.com", "wait"]);
 }
+
+#[test]
+fn answers_can_ignore_trailing_defaults() {
+    let text = r#"use http
+needs Http("a.com")
+fn page(url: text) -> http.Page { http.Page { body: url, status: 200 } }
+test "answers" {
+  answer(Http.get, page)
+  let first = Http.get("/one", cookies: "kept", redirects: 1) else fail
+  check(first.body == "/one")
+  answer(Http.get, url => page("got {url}"))
+  let second = Http.get("/two") else fail
+  check(second.body == "got /two")
+  check(calls(Http.get) == 2)
+}
+"#;
+    assert_eq!(outcome(text, "answers"), "passed");
+}
+
+#[test]
+fn a_plugin_stand_in_takes_only_the_first_inputs() {
+    let text = r#"
+effect Fetch { read(key: int?, retry: int = 2) -> int }
+test answer Fetch { read(key: int?) -> int { key ?? -1 } }
+test "read" {
+  check(Fetch.read(12, retry: 4) == 12)
+  check(Fetch.read(nil) == -1)
+}
+"#;
+    assert_eq!(outcome(text, "read"), "passed");
+}

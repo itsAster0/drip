@@ -526,3 +526,24 @@ pub fn worked() -> bool {{ sent > 0 }}
         assert_eq!(app.answer(), ["ask main.Turn.next well"], "{sync}");
     }
 }
+
+#[test]
+fn answers_in_drip_receive_only_the_prefix_they_name() {
+    let plugin = r#"
+pub effect Mail {
+  send(name: text, copy: text = "")
+  read(name: text, copy: text = "") -> text
+}
+effect See { name(value: text) }
+answer Mail {
+  send(name: text) { See.name(name) }
+  read(name: text) -> text { "read {name}" }
+}
+"#;
+    let mut app = App::new(
+        r#"use mail
+fn main() { Mail.send(Mail.read("one", copy: "two"), copy: "three") }"#,
+        &[("mail", plugin)],
+    );
+    assert_eq!(app.said(), ["tell mail.See.name read one"]);
+}

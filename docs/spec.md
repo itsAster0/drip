@@ -1045,6 +1045,9 @@ test answer Jobs { plan(name: text, at: time?) { Clock.wake(name, at) } }
 
 - **It answers each function of the effect in every test of an app** that says no other `answer(..)` for it. So whoever uses the plugin tests what comes of a call, and not only that there
   was one. The plugin can have functions for tests to ask it, such as which notifications are there.
+- A function in `answer Effect { .. }`, `test answer Effect { .. }` or directly in `answer(Effect.call, f)` keeps the input names, order and types.
+  It can leave off trailing inputs with defaults. Checking names prevents two inputs of the same type from trading places.
+  A small function can use `_` for an ignored input. A stored function value has no input names, so it must take the full list.
 - It stands in the file of the effect, has every function, and may use state. Each test begins with new state.
 - **Only `drip test` and the other commands of the computer have it.** It's in no module for a phone, and neither is a state that nothing else uses.
 - What the language waits for inside of it, such as `wait`, isn't possible where nobody waits for the function.
@@ -1251,6 +1254,8 @@ test "old courses are fetched again" {
   check(calls(fetch_courses) == 2)
 }
 ```
+
+`answer(Http.get, url => page(url))` can [leave off inputs with defaults](#a-stand-in-for-tests).
 
 `answer` works for effects, and for any function that may pause. Effects without an answer fail the test. Time and random numbers are effects too, so a test always gives
 the same result.
