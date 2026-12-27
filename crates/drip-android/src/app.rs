@@ -834,7 +834,7 @@ impl App {
             if self.said.all.is_empty() {
                 break;
             }
-            let ended = |it: &Out| matches!(it, Out::Ended { end: End::Bug, .. });
+            let ended = |it: &Heard| matches!(it, Heard::Out(Out::Ended { end: End::Bug, .. }));
             let in_view = self.said.all.iter().any(ended);
             self.settle(phone);
             if in_view {
