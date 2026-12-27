@@ -4,6 +4,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import drip.renderer.TextPart
 import java.nio.ByteBuffer
@@ -594,6 +595,50 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(true, field.isPassword)
         same("Password", field.hintText.toString())
         check(spoken().none { "s3cret" in "${it.text} ${it.contentDescription}" }) { "it is" }
+    },
+
+    "Next skips buttons and unavailable fields while Tab reaches the button" to {
+        show {
+            field(1, 100)
+            box(0, 2, 1, 100, 250, 300, 100).hears(2, 1).says(2, 1, 0, "Show")
+            field(3, 400).input(3, 0, "", "", black, Ink.of(RED), on = false)
+            field(4, 550)
+            field(5, 700, bits = 1, enter = 1)
+            focus(1)
+        }
+        heard("focus 1 1")
+        fun action(node: Int) = main {
+            val info = EditorInfo()
+            (find(node) as EditText).onCreateInputConnection(info)
+            info.imeOptions and EditorInfo.IME_MASK_ACTION
+        }
+        same(EditorInfo.IME_ACTION_NEXT, action(1))
+        // Validation replaces a field with an error while the keyboard is open.
+        show { drop(4).text(0, 6, 0, Words("Try again", black), 100, 550, 500, 100) }
+        main { (find(1) as EditText).onEditorAction(EditorInfo.IME_ACTION_NEXT) }
+        heard("focus 5 1")
+        same(EditorInfo.IME_ACTION_DONE, action(5))
+        show { focus(1) }
+        key(KeyEvent.KEYCODE_TAB)
+        until("Tab reaches Show") { main { find(2)!!.isFocused } }
+    },
+
+    "Next, mirrored: fields in a dialog go right to left and stop there" to {
+        show {
+            field(1, 700)
+            box(0, 2, 1, 0, 0, 1080, 2000).hears(2, 1).says(2, 0, 32)
+            for (id in 3..4) {
+                make(id, Writer.INPUT).put(2, id, id - 3).place(id, if (id == 3) 600 else 100, 300, 300, 120)
+                    .input(id, 0, "", "", black, Ink.of(RED))
+            }
+            focus(3)
+        }
+        heard("focus 3 1")
+        main { (find(3) as EditText).onEditorAction(EditorInfo.IME_ACTION_NEXT) }
+        heard("focus 4 1")
+        val info = EditorInfo()
+        main { (find(4) as EditText).onCreateInputConnection(info) }
+        same(EditorInfo.IME_ACTION_DONE, info.imeOptions and EditorInfo.IME_MASK_ACTION)
     },
 
     "a field tells the phone what it is for" to {
