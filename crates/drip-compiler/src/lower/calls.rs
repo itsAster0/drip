@@ -660,7 +660,7 @@ impl<'t> Lower<'t> {
                     no: bad,
                 });
                 // One side being private makes the answer private, and then neither is shown.
-                let private = matches!(half.value.ty, Type::Private(_));
+                let private = super::views::is_private(self.app, self.f.place.file, half.value);
                 let types = [left, right].map(|side| {
                     let ty = self.filled(&side.ty);
                     if private { Type::private(ty) } else { ty }

@@ -1110,6 +1110,10 @@ impl<'a> Checker<'a> {
         };
         let (mut inputs, result) = (function.inputs.clone(), function.result.clone());
         let mut private = private;
+        let named = |of: &Input, ty| Input {
+            name: of.name.clone(),
+            ..unnamed(ty)
+        };
         if let ([list, key], Type::List(item)) = (&*inputs, inner)
             && self.decls[id].name == "find"
             && key.name == "key"
@@ -1127,11 +1131,17 @@ impl<'a> Checker<'a> {
             };
             // Whether something is found says what the key is.
             private |= self.compares_private(&ty);
-            let named = |of: &Input, ty| Input {
-                name: of.name.clone(),
-                ..unnamed(ty)
-            };
             inputs = [named(list, list.ty.clone()), named(key, ty)].into();
+        }
+        // A comparison on a private item gives a private bool. The count stays private too.
+        if let ([list, by], Type::List(item)) = (&*inputs, inner)
+            && name.text == "count"
+            && (private || item.open().1)
+            && let Type::Fn(args, _) = &by.ty
+        {
+            let predicate = Type::Fn(args.clone(), Rc::new(Type::private(Type::Bool)));
+            inputs = [named(list, list.ty.clone()), named(by, predicate)].into();
+            private = true;
         }
         // Without a result it changes the list itself.
         if result == Type::Nil && matches!(inner, Type::List(_) | Type::Map(..)) {
@@ -1350,7 +1360,14 @@ impl<'a> Checker<'a> {
         let (shown, first) = (&sig.shown, self.errors.len());
         let opens = sig.owner.map_or(vec![], |id| self.open_for(id));
         let fill = |ty: &Type| sig.owner.map_or(ty.clone(), |id| ty.fill(id, &opens));
-        let types: Vec<Type> = sig.inputs.iter().map(|input| fill(&input.ty)).collect();
+        let mut types: Vec<Type> = sig.inputs.iter().map(|input| fill(&input.ty)).collect();
+        if self.ctx.test
+            && let Of::Decl(id) = sig.of
+            && self.decls[id].file == self.language
+            && self.decls[id].name == "check"
+        {
+            types[0] = Type::private(Type::Bool);
+        }
         let mut given: Vec<Option<Expr>> = sig.inputs.iter().map(|_| None).collect();
         let mut slots: Vec<Option<Arg>> = vec![None; sig.inputs.len()];
         let skip = usize::from(me.is_some());

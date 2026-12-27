@@ -62,7 +62,7 @@ pub(super) fn drawn(app: &App, id: Id) -> Option<&Function> {
 }
 
 /// Whether nobody may see this value in a file. One can have a private type only because of what is around it.
-fn is_private(app: &App, file: usize, value: &Expr) -> bool {
+pub(super) fn is_private(app: &App, file: usize, value: &Expr) -> bool {
     matches!(value.ty, Type::Private(_)) && !app.plain.contains(&(file, value.span))
 }
 

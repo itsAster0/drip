@@ -1275,6 +1275,8 @@ test "a like without network goes back" {
   `every` or `at`, or that a [stand-in](#a-stand-in-for-tests) planned with `Clock.wake`. One that fails is tried again after 30 seconds, and then after twice as long each time, as Android does it.
   An `at` is a time of day, and the days of a test are in UTC.
 - `after:` says how long an answer takes. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.
+- In a test, `check` accepts a `private bool`. When a comparison is private the report keeps neither side, since even the other side can identify the value.
+  A list of private items can count with a private condition. The count stays private.
 - **A test ends at its first false `check`, and the message says what was there:** both sides of a comparison, which half of an `&&` was false, and
   after a look at the screen all of its texts, each with the line that drew it, and the one that is most like the text that was looked for. A `press` that finds nothing
   says what can be pressed. Private texts are only named as that.

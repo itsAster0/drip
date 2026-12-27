@@ -506,6 +506,43 @@ fn bug_shows_the_lines_of_a_release() {
 }
 
 #[test]
+fn a_failed_private_check_shows_neither_side() {
+    let files = [
+        (
+            "app.drip",
+            r#"use codes
+test "a private result" {
+  check(codes.is_code("1234"))
+  check(codes.secret().codes().count(n => n == 55) == 2)
+}
+test "no values" { check(codes.secret() == codes.guess() || 3 == 4) }
+"#,
+        ),
+        (
+            "codes.drip",
+            r#"pub fn secret() -> private text { "7317" }
+pub fn guess() -> text { "9086" }
+pub fn is_code(code: private text) -> private bool {
+  code.codes().count(n => n >= 48 && n <= 57) == 4
+}
+"#,
+        ),
+    ];
+    let (_, code, text) = drip("private-check", &files, &["test", "app.drip"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("passed: a private result"), "{text}");
+    assert!(
+        text.contains("Left:  private") && text.contains("Right: private"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Left:  3") && text.contains("Right: 4"),
+        "{text}"
+    );
+    assert!(!text.contains("7317") && !text.contains("9086"), "{text}");
+}
+
+#[test]
 fn test_shows_the_line_and_both_sides() {
     let files = [("sums.drip", SUMS), ("other.drip", OTHER)];
     let (_, code, text) = drip("test", &files, &["test", "sums.drip"]);
