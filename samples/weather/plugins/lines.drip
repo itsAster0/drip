@@ -13,7 +13,13 @@ pub type Line { }
 /// Server-sent events, which every web server can send: `data: ..` and an empty line after each message.
 pub effect Lines(host: text) {
   /// Connects, and stays connected until the block is over. `cookies` are as for `Http.get`.
-  open<T>(url: text, cookies: private text = "", quiet: duration = settings.quiet, event: int = settings.event, run: (Line) -> T!) -> T!
+  open<T>(
+    url: text,
+    cookies: private text = "",
+    quiet: duration = settings.quiet,
+    event: int = settings.event,
+    run: (Line) -> T!
+  ) -> T!
   /// All messages that came since the last time, in their order. Waits when there are none. Fails when the connection is gone, but only after the
   /// last message. None is ever left out: when 1 MB waits, the server has to wait too.
   next(line: Line) -> [text]!
