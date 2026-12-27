@@ -88,7 +88,10 @@ impl<'t> Lower<'t> {
         let Some(body) = &function.body else {
             return false;
         };
-        if !is_on(Improvement::Kept) || decl.file == self.language || !function.generics.is_empty()
+        if !is_on(Improvement::Kept)
+            || decl.file == self.language
+            || !function.generics.is_empty()
+            || function.over.is_some()
         {
             return false;
         }

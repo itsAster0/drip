@@ -81,6 +81,9 @@ impl<'t> Lower<'t> {
         let Some(function) = drawn(self.app, id) else {
             unreachable!("only a screen or a view is drawn");
         };
+        if let Some((panel, _)) = function.over {
+            return self.over_view_body(id, function, panel);
+        }
         let keeps = self.may_keep(id);
         let state = keeps || self.has_state(id);
         let kind = if state {
@@ -106,6 +109,88 @@ impl<'t> Lower<'t> {
             }
             None => self.cannot(self.f.place.span, "This view can't run yet", ""),
         }
+        self.give(vec![]);
+    }
+
+    /// A screen that opens `over` a panel tells `screen.over` and calls that panel with `true`, a close function and its body.
+    fn over_view_body(&mut self, id: Id, function: &'t Function, panel: Id) {
+        let state = self.has_state(id);
+        let kind = if state {
+            Some(self.own_kind())
+        } else {
+            self.app.decls[id].scope
+        };
+        self.runs_in(kind);
+        self.f.view = true;
+        self.gives(&Type::Nil);
+        let inputs: Vec<Type> = function.inputs.iter().map(|it| self.ty(&it.ty)).collect();
+        let mut captures = Vec::new();
+        if let Some((_, slot)) = self.f.code.scope {
+            captures.push(slot);
+        }
+        for (at, ty) in inputs.iter().enumerate() {
+            let slots = self.input(ty);
+            captures.extend(&slots);
+            self.f.code.slots.insert(at, slots);
+        }
+        self.tell("screen.over", vec![], vec![]);
+        let open = self.bool(true);
+        let nothing = Type::Fn([].into(), Type::Nil.into());
+        let close_fn = self.function(Key::CloseScreen);
+        let close = self.closure(close_fn, &nothing, vec![], "close screen".into());
+        let body_fn = self.function(Key::OverBody(id));
+        let called = format!("over {}", self.types.path(id));
+        let body = self.closure(body_fn, &nothing, captures, called);
+        let site = self.int(1);
+        let dressed = self.has_look(panel);
+        if dressed {
+            let part = self.types.path(panel);
+            let from = vec![site, self.int(-1), self.int(number_of(&part))];
+            self.tell("draw.dressed", from, vec![]);
+        }
+        let (starts, name) = self.view_start(panel, &[].into());
+        self.tell(name, vec![site, open, close, body], starts);
+        if dressed {
+            self.tell("draw.end", vec![], vec![]);
+        }
+        self.give(vec![]);
+    }
+
+    /// The body of an `over` screen, run inside its panel view with the screen's own scope and inputs.
+    pub(super) fn over_body(&mut self, id: Id) {
+        let Some(function) = drawn(self.app, id) else {
+            unreachable!("only a screen has an over body");
+        };
+        let state = self.has_state(id);
+        let kind = if state {
+            Some(self.own_kind())
+        } else {
+            self.app.decls[id].scope
+        };
+        self.runs_in(kind);
+        self.f.view = true;
+        self.gives(&Type::Nil);
+        let inputs: Vec<Type> = function.inputs.iter().map(|it| self.ty(&it.ty)).collect();
+        for (at, ty) in inputs.iter().enumerate() {
+            let slots = self.input(ty);
+            self.f.code.slots.insert(at, slots);
+        }
+        match &function.body {
+            Some(body) => {
+                self.statements(&body.block);
+                if let Some(value) = &body.block.value {
+                    self.expr(value);
+                }
+            }
+            None => self.cannot(self.f.place.span, "This view can't run yet", ""),
+        }
+        self.give(vec![]);
+    }
+
+    /// Passed as `close` to the panel of an `over` screen.
+    pub(super) fn close_screen_body(&mut self) {
+        self.gives(&Type::Nil);
+        self.tell("screen.back", vec![], vec![]);
         self.give(vec![]);
     }
 
@@ -908,6 +993,9 @@ impl<'t> Lower<'t> {
         let site = self.int(0);
         let from = std::iter::once(site).chain(given).collect();
         self.tell(name, from, starts);
+        if function.over.is_some() {
+            self.tell("screen.over", vec![], vec![]);
+        }
         self.give(vec![]);
     }
 

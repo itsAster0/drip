@@ -844,15 +844,38 @@ impl Views {
             if part.means.holds() && part.node != NONE {
                 self.put_inside(tree, part.node, v, at + 1, part.end);
                 if part.means == Means::Above && tree.parent(part.node).is_none() {
-                    // The last one is on top, and only a toast is above that.
-                    let toast = self.toast.map(|it| self.view(it.0.view).root);
-                    let kids = tree.kids(WINDOW);
-                    let place = kids.iter().position(|it| Some(*it) == toast);
+                    let place = self.above_place(tree, v);
                     // One that is too deep can't be seen, as anywhere else.
-                    let _ = tree.insert(WINDOW, place.unwrap_or(usize::MAX), part.node);
+                    let _ = tree.insert(WINDOW, place, part.node);
                 }
             }
         }
+    }
+
+    /// Where a new `above` node goes in the window: after earlier screens, and before any higher screen or toast.
+    fn above_place(&self, tree: &Tree, v: u32) -> usize {
+        let toast = self.toast.map(|it| self.view(it.0.view).root);
+        let kids = tree.kids(WINDOW);
+        let own = self.screen_of(v);
+        let own_idx = self.screens.iter().position(|it| it.number == own);
+        let higher = own_idx
+            .filter(|&at| at + 1 < self.screens.len())
+            .map(|at| &self.screens[at + 1..]);
+        kids.iter()
+            .position(|&kid| {
+                if Some(kid) == toast {
+                    return true;
+                }
+                let Some(higher) = higher else {
+                    return false;
+                };
+                higher.iter().any(|s| self.view(s.view).root == kid)
+                    || self.heard_by(kid).is_some_and(|(owner, _, _)| {
+                        let screen = self.screen_of(owner);
+                        higher.iter().any(|s| s.number == screen)
+                    })
+            })
+            .unwrap_or(usize::MAX)
     }
 
     /// The same for the holder around it, when only the view was drawn.
@@ -1289,13 +1312,20 @@ impl<I: Interpreter + Draws> Live<I> {
         tree: &mut Tree,
         measure: &mut dyn Measure,
     ) -> Result<(), Mistake> {
-        let (Some((toast, _)), Some(screen)) =
-            (self.views.toast, self.views.screens.last().copied())
-        else {
+        let Some((toast, _)) = self.views.toast else {
             return Ok(());
         };
+        if self.views.screens.is_empty() {
+            return Ok(());
+        }
         self.layout(out, tree, measure)?;
-        let bar = tree.bar(self.views.view(screen.view).root) - tree.covered()[3];
+        let base = self.views.screens.iter().rev().find(|it| !it.over);
+        let root = base.map_or(NONE, |it| self.views.view(it.view).root);
+        let bar = if root != NONE {
+            tree.bar(root) - tree.covered()[3]
+        } else {
+            0
+        };
         let above = if bar > 0 {
             bar as f32 / tree.unit() + 16.0
         } else {

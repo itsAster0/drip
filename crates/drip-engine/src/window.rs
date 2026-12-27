@@ -332,6 +332,9 @@ impl Window {
             matches!(content, Some(Content::Input(input)) if input.on)
         };
         let mut found = self.reading(|id| {
+            if !self.reachable(id) {
+                return None;
+            }
             let node = &self.screen.nodes[&id];
             let is = if types {
                 is_field(id)
@@ -347,7 +350,9 @@ impl Window {
         if !types {
             let mut others = vec![];
             self.reading(|id| {
-                others.extend(self.others(id).into_iter().map(|it| (id, it.0)));
+                if self.reachable(id) {
+                    others.extend(self.others(id).into_iter().map(|it| (id, it.0)));
+                }
                 None
             });
             found.append(&mut others);
@@ -412,14 +417,14 @@ impl Window {
         by: &str,
         parent: impl Fn(Id) -> Option<Id>,
     ) -> Option<Vec<u8>> {
-        let mut found = self.showing(what);
+        let mut found = self.showing_reachable(what);
         found = found.into_iter().filter_map(|id| self.hears(id)).collect();
         found.dedup();
         let other = |id: &Id| {
             let mut others = self.others(*id).into_iter();
             Some(others.find(|it| it.0 == what)?.1)
         };
-        let others = self.in_order(|id| other(id).is_some());
+        let others = self.in_order(|id| self.reachable(*id) && other(id).is_some());
         let taps = found.len();
         found.extend(others);
         let node = self.closest(&found, by, parent)?;
@@ -442,10 +447,11 @@ impl Window {
             Some(Content::Input(input)) => Some(input),
             _ => None,
         };
-        let named = self.showing(by);
+        let named = self.showing_reachable(by);
         let named = named.into_iter().find(|&id| input(id).is_some());
         let node = named.or_else(|| {
-            let fields = self.in_order(|&id| input(id).is_some_and(|it| it.on));
+            let fields =
+                self.in_order(|&id| self.reachable(id) && input(id).is_some_and(|it| it.on));
             self.closest(&fields, by, parent)
         })?;
         input(node)?.on.then_some(node)
@@ -536,6 +542,35 @@ impl Window {
         let mut found: Vec<Id> = self.screen.nodes.keys().copied().filter(is).collect();
         found.sort_by_key(|&id| self.middle(id).map(|it| it[1]));
         found
+    }
+
+    /// The topmost child of the window that lies over the screen, such as a dialog or sheet.
+    fn top_over(&self) -> Option<Id> {
+        let kids = &self.screen.nodes[&WINDOW].kids;
+        kids.iter()
+            .rev()
+            .copied()
+            .find(|id| self.screen.nodes[id].says.state & 32 != 0)
+    }
+
+    /// Whether a user can reach this node: not behind a panel that lies over the screen.
+    fn reachable(&self, id: Id) -> bool {
+        let Some(over) = self.top_over() else {
+            return true;
+        };
+        self.around(id).any(|it| it == over)
+    }
+
+    /// What shows exactly this text, or says it to a screen reader, and can be reached now.
+    fn showing_reachable(&self, what: &str) -> Vec<Id> {
+        self.in_order(|id| {
+            if !self.reachable(*id) {
+                return false;
+            }
+            let node = &self.screen.nodes[id];
+            let named = node.says.label.is_empty() && node.tip == what;
+            text(node).is_some_and(|text| text == what) || node.says.label == what || named
+        })
     }
 
     /// What shows exactly this text, or says it to a screen reader.

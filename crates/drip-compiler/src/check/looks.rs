@@ -548,6 +548,7 @@ impl<'a> Checker<'a> {
                 inputs,
                 result: Type::View,
                 body: None,
+                over: None,
                 needs: None,
                 does: Does::default(),
             });

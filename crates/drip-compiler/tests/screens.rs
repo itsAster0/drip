@@ -3509,3 +3509,32 @@ fn two_fingers_make_it_larger_and_it_stays_so() {
     phone.draw();
     assert_eq!(zoomed(&phone).1, [5.0, 3.0]);
 }
+
+#[test]
+fn screen_over_dialog_keeps_page_below_and_answers() {
+    let mut phone = Phone::new(
+        r#"
+        state answer = "none"
+        screen Sure() -> bool over dialog {
+          text("Remove all?")
+          button("Yes") { back(true) }
+          button("No") { back(false) }
+        }
+        screen Home() {
+          text("Page {answer}")
+          button("Ask") {
+            let yes = ask(Sure()) else { return }
+            answer = if yes { "yes" } else { "no" }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    assert!(phone.has("Page none"));
+    phone.press("Ask", "");
+    assert!(phone.has("Page none"));
+    assert!(phone.has("Remove all?"));
+    phone.press("Yes", "");
+    assert!(phone.has("Page yes"));
+    assert!(!phone.has("Remove all?"));
+}

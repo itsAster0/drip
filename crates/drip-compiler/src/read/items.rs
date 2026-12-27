@@ -1241,6 +1241,12 @@ impl Reader<'_> {
         let head = self.attempt(|r| {
             let (name, inputs) = (r.capital("a screen")?, r.inputs(false)?);
             let (result, within) = (r.result()?, r.within()?);
+            let over = if r.is("over") {
+                r.bump();
+                Some(r.path("a view")?)
+            } else {
+                None
+            };
             let needs = if r.is("needs") {
                 r.bump();
                 Some(r.path("something that the phone does")?)
@@ -1248,15 +1254,16 @@ impl Reader<'_> {
                 None
             };
             r.checked_by()?;
-            Ok((name, inputs, result, within, needs))
+            Ok((name, inputs, result, within, over, needs))
         })?;
         let body = self.block(Place::View, false)?;
-        let (name, inputs, result, within, needs) = head.ok_or(Stop)?;
+        let (name, inputs, result, within, over, needs) = head.ok_or(Stop)?;
         Ok(ItemKind::Screen(Screen {
             name,
             inputs,
             result,
             within,
+            over,
             needs,
             body,
         }))

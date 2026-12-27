@@ -151,6 +151,8 @@ impl<I: Interpreter> Live<I> {
             view,
             is: Is::Asked(version),
             call: None,
+            over: false,
+            awake: false,
         })
     }
 
@@ -357,9 +359,13 @@ impl<I: Interpreter + Draws> Live<I> {
     pub fn shows_something(&self) -> bool {
         let screen = self.views.screens.last().filter(|it| it.view != NONE);
         let tree = self.views.tree.as_ref();
-        screen
-            .zip(tree)
-            .is_some_and(|(it, tree)| !tree.kids(self.views.view(it.view).root).is_empty())
+        screen.zip(tree).is_some_and(|(it, tree)| {
+            if it.over {
+                self.views.has_nodes(it.view, tree)
+            } else {
+                !tree.kids(self.views.view(it.view).root).is_empty()
+            }
+        })
     }
 
     /// Something from the renderer, as the bytes of `deliver`.
@@ -702,49 +708,121 @@ impl<I: Interpreter + Draws> Live<I> {
         if std::mem::take(&mut self.views.dress) {
             self.views.dress_all(tree);
         }
-        let Some((top, others)) = self.views.screens.split_last() else {
+        if self.views.screens.is_empty() {
             return Ok(());
-        };
-        let (top, others) = (top.view, others.len());
-        if others == 0 {
-            self.views.peeks = None;
         }
-        let below = self
-            .views
-            .peeks
-            .map(|_| self.views.screens[others - 1].view);
-        for at in 0..others {
-            let screen = self.views.screens[at].view;
-            if Some(screen) != below {
-                self.views.sleep(tree, screen);
-            }
-        }
-        for screen in below.into_iter().chain([top]) {
-            if self.views.view(screen).root == NONE {
-                let page = self.views.page(tree);
-                self.views.view_mut(screen).root = page;
-            }
-        }
-        self.views.follow_back(tree, top, below);
-        self.views.coming = tree.is_made(self.views.view(top).root);
         let toast = self.views.toast.map(|it| it.0.view);
         if let Some(toast) = toast {
             self.views.place_toast(tree, toast);
         }
-        for _ in 0..ROUNDS {
-            self.mark(tree);
-            for v in [Some(top), below, toast].into_iter().flatten() {
-                self.redraw(out, tree, v, false);
+        for _ in 0..2 {
+            let len = self.views.screens.len();
+            let top_idx = len - 1;
+            if top_idx == 0 || self.views.screens[top_idx].over {
+                self.views.peeks = None;
             }
-            self.views.dress_those_again(tree);
-            self.views.close_up();
-            // A row can have a list of its own, which comes after this one.
-            let mut at = 0;
-            while at < self.views.lists.len() {
-                self.draw_list(out, tree, at as u32, measure)?;
-                at += 1;
+            let first = if self.views.screens[top_idx].over || self.views.peeks.is_some() {
+                (0..top_idx)
+                    .rev()
+                    .find(|&at| !self.views.screens[at].over)
+                    .unwrap_or(0)
+            } else {
+                top_idx
+            };
+            for at in 0..first {
+                if self.views.screens[at].awake {
+                    let screen = self.views.screens[at].view;
+                    self.views.sleep(tree, screen);
+                    self.views.screens[at].awake = false;
+                }
             }
-            if self.views.changed.is_empty() {
+            let mut base_made = false;
+            for at in first..len {
+                let screen = self.views.screens[at];
+                if !screen.over {
+                    if self.views.view(screen.view).root == NONE {
+                        let page = self.views.page(tree);
+                        self.views.view_mut(screen.view).root = page;
+                    }
+                    if at == first {
+                        base_made = tree.is_made(self.views.view(screen.view).root);
+                    }
+                }
+                self.views.screens[at].awake = true;
+            }
+            let top = self.views.screens[top_idx];
+            if !top.over {
+                let below = self
+                    .views
+                    .peeks
+                    .map(|_| self.views.screens[first].view)
+                    .filter(|&v| !self.views.screens[first].over && v != top.view);
+                self.views.follow_back(tree, top.view, below);
+            } else if !self.views.screens[first].over {
+                self.views
+                    .follow_back(tree, self.views.screens[first].view, None);
+            }
+            let mut flipped = false;
+            for _ in 0..ROUNDS {
+                self.mark(tree);
+                for at in first..len {
+                    let screen = self.views.screens[at];
+                    self.views.coming = if screen.over {
+                        if first < at && !self.views.screens[first].over {
+                            base_made
+                        } else {
+                            self.views.view(screen.view).version != u64::MAX
+                        }
+                    } else {
+                        tree.is_made(self.views.view(screen.view).root)
+                    };
+                    self.redraw(out, tree, screen.view, false);
+                    let now_over = self.views.view(screen.view).over;
+                    if now_over != screen.over {
+                        self.views.screens[at].over = now_over;
+                        if now_over {
+                            let root = std::mem::replace(
+                                &mut self.views.view_mut(screen.view).root,
+                                NONE,
+                            );
+                            let _ = tree.remove(root);
+                        } else {
+                            self.views.view_mut(screen.view).stale = true;
+                        }
+                        flipped = true;
+                    }
+                }
+                if let Some(toast) = toast {
+                    self.views.coming =
+                        base_made || tree.is_made(self.views.view(toast).root);
+                    self.redraw(out, tree, toast, false);
+                }
+                self.views.dress_those_again(tree);
+                self.views.close_up();
+                // A row can have a list of its own, which comes after this one.
+                let mut at = 0;
+                while at < self.views.lists.len() {
+                    self.draw_list(out, tree, at as u32, measure)?;
+                    at += 1;
+                }
+                if flipped || self.views.changed.is_empty() {
+                    break;
+                }
+            }
+            if self.views.peeks.is_some() && !self.views.screens[top_idx].over {
+                let root = self.views.view(self.views.screens[top_idx].view).root;
+                let toast_root = toast.map(|it| self.views.view(it).root);
+                let kids = tree.kids(WINDOW);
+                let place = kids
+                    .iter()
+                    .position(|it| Some(*it) == toast_root)
+                    .unwrap_or(kids.len());
+                let at = kids.iter().position(|&it| it == root);
+                if at.is_some_and(|at| at + 1 < place) {
+                    let _ = tree.insert(WINDOW, place - 1, root);
+                }
+            }
+            if !flipped {
                 break;
             }
         }
@@ -779,9 +857,12 @@ impl<I: Interpreter + Draws> Live<I> {
             let waits = |t: &Task, call: u64| matches!(t.wait, Wait::Call(n) if n == call);
             let asked = |call: u64| self.tasks.iter().any(|t| waits(t, call));
             if screen.call.is_none_or(asked)
-                && let Some(is) = self.found(out, screen, other)
+                && let Some((is, over)) = self.found(out, screen, other)
             {
                 self.views.screens[at].is = is;
+                if let Some(over) = over {
+                    self.views.screens[at].over = over;
+                }
             } else {
                 answered |= screen.call.is_some();
                 self.close_screen(out, at, None);
@@ -789,7 +870,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         if let Some((toast, end)) = self.views.toast {
             match self.found(out, toast, other) {
-                Some(is) => self.views.toast = Some((Screen { is, ..toast }, end)),
+                Some((is, _)) => self.views.toast = Some((Screen { is, ..toast }, end)),
                 None => self.end_toast(out),
             }
         }
@@ -799,33 +880,46 @@ impl<I: Interpreter + Draws> Live<I> {
         answered
     }
 
-    /// Whether the newest version has the view of this screen.
-    fn found(&mut self, out: &mut impl Outside, screen: Screen, other: bool) -> Option<Is> {
-        let types = match screen.is {
-            Is::Found(_) if !other => return Some(screen.is),
-            Is::Found(types) => types,
+    /// Whether the newest version has the view of this screen, and whether a newly found screen opens over the page.
+    fn found(
+        &mut self,
+        out: &mut impl Outside,
+        screen: Screen,
+        other: bool,
+    ) -> Option<(Is, Option<bool>)> {
+        let (types, over) = match screen.is {
+            Is::Found(_) if !other => return Some((screen.is, None)),
+            Is::Found(types) => (types, None),
             Is::Asked(version) => {
                 // The version may have stayed only for this.
                 self.views.left = true;
-                self.find_screen(out, screen.view, version)?
+                let (types, over) = self.find_screen(out, screen.view, version)?;
+                (types, Some(over))
             }
         };
         let start = self.versions[0].start(self.views.view(screen.view).start)?;
-        (start.inputs == types).then_some(Is::Found(types))
+        (start.inputs == types).then_some((Is::Found(types), over))
     }
 
-    /// Runs the function of a screen, and gives the types of what its view takes.
-    fn find_screen(&mut self, out: &mut impl Outside, v: u32, version: u64) -> Option<u32> {
+    /// Runs the function of a screen, and gives the types of what its view takes and whether it told `screen.over`.
+    fn find_screen(
+        &mut self,
+        out: &mut impl Outside,
+        v: u32,
+        version: u64,
+    ) -> Option<(u32, bool)> {
         let (call, inputs) = (self.views.view(v).start, self.views.view(v).inputs.clone());
         if !self.run_told(out, version, call, APP, &inputs) || self.views.told.len() == 0 {
             return None;
         }
         let start = self.views.told.effect(0);
         let inputs = self.views.told.passed(0).collect();
+        let over = self.views.told.len() > 1
+            && self.views.means(&self.vm, self.views.told.effect(1)) == Means::Over;
         let view = self.views.view_mut(v);
-        (view.start, view.inputs) = (start, inputs);
+        (view.start, view.inputs, view.over) = (start, inputs, over);
         let version = self.versions.iter().find(|it| it.number == version)?;
-        Some(version.start(start)?.inputs)
+        Some((version.start(start)?.inputs, over))
     }
 
     /// Runs the looks and themes of a new version once.
@@ -1264,6 +1358,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let old = std::mem::take(&mut self.views.view_mut(v).parts);
         let mut open = std::mem::take(&mut self.views.open);
         let mut gone = std::mem::take(&mut self.views.gone);
+        let mut over = false;
         open.push((NONE, 0, old.len() as u32));
         for line in 0..self.views.told.len() as u32 {
             let effect = self.views.told.effect(line as usize);
@@ -1277,6 +1372,10 @@ impl<I: Interpreter + Draws> Live<I> {
                         holder.end = at;
                         gone.push((from, to));
                     }
+                    continue;
+                }
+                Means::Over => {
+                    over = true;
                     continue;
                 }
                 Means::Look(_)
@@ -1378,6 +1477,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let view = self.views.view_mut(v);
         std::mem::swap(&mut told, &mut view.tale);
         view.parts = fresh;
+        view.over = over;
         self.views.lines += self.views.view(v).tale.len();
         self.views.lines -= told.len();
         told.clear();

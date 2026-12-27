@@ -1628,6 +1628,47 @@ impl<'a> Checker<'a> {
         None
     }
 
+    pub(super) fn over_path(&mut self, path: &'a tree::Path) -> Option<(Id, Span)> {
+        let id = self.path(path, "view")?;
+        let DeclKind::View(view) = &self.decls[id].kind else {
+            let (shown, what) = (self.source(path.span), self.what(id));
+            self.error(
+                "E071",
+                path.span,
+                format!("`{shown}` is {what}, not a view"),
+                "write `dialog`, `sheet`, `menu`, or a view with `(open: bool, close: () -> nil, body: view)`",
+            );
+            return None;
+        };
+        if !view.generics.is_empty() {
+            let shown = self.source(path.span);
+            self.error(
+                "E071",
+                path.span,
+                format!("`{shown}` takes a type, so it can't stand after `over`"),
+                "write a view without `<T>`",
+            );
+            return None;
+        }
+        let close = Type::Fn([].into(), Type::Nil.into());
+        let any_wrong = view.inputs.iter().any(|it| it.ty == Type::Wrong);
+        let fits = view.inputs.len() == 3
+            && view.inputs[0].ty == Type::Bool
+            && view.inputs[1].ty == close
+            && view.inputs[2].ty == Type::View;
+        if !any_wrong && !fits {
+            let shown = self.source(path.span);
+            self.error(
+                "E071",
+                path.span,
+                format!("`{shown}` doesn't have the inputs of a panel"),
+                "a view after `over` has to take `(open: bool, close: () -> nil, body: view)`",
+            );
+            return None;
+        }
+        Some((id, path.span))
+    }
+
     fn two_keys(&mut self, name: &str, first: &tree::Field, second: &tree::Field) {
         let file = self.ctx.file;
         let before = first.name.span;
@@ -1882,6 +1923,7 @@ impl<'a> Checker<'a> {
             inputs: self.inputs(inputs),
             result,
             body: None,
+            over: None,
             needs: None,
             does: Does::default(),
         }

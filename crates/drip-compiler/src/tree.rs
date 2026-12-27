@@ -330,6 +330,7 @@ pub struct Screen {
     pub inputs: Vec<Field>,
     pub result: Option<Ty>,
     pub within: Option<Path>,
+    pub over: Option<Path>,
     pub needs: Option<Path>,
     pub body: Block,
 }

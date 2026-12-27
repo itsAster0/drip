@@ -112,6 +112,10 @@ pub(crate) enum Key {
     Always(Type),
     /// Draws a screen or a view.
     View(Id, Rc<[Type]>),
+    /// The body of a screen that opens `over` a panel, passed as its `body: view`.
+    OverBody(Id),
+    /// Calls `screen.back` with no answer, passed as `close` to the panel of an `over` screen.
+    CloseScreen,
     /// Tells the view of a screen, which is what a screen as a value does.
     Shows(Id, Rc<[Type]>),
     /// Calls a function of this type that the engine kept.
@@ -905,6 +909,17 @@ impl<'t> Lower<'t> {
                 let locals = body.map_or(&[][..], |body| &body.locals);
                 self.start(id, code(decl, of, locals), app.decls[decl].span);
                 self.view_body(decl);
+            }
+            Job::Key(Key::OverBody(decl)) => {
+                let function = views::drawn(app, decl);
+                let body = function.and_then(|it| it.body.as_ref());
+                let locals = body.map_or(&[][..], |body| &body.locals);
+                self.start(id, code(decl, [].into(), locals), app.decls[decl].span);
+                self.over_body(decl);
+            }
+            Job::Key(Key::CloseScreen) => {
+                self.start_own(id);
+                self.close_screen_body();
             }
             Job::Key(Key::Shows(decl, of)) => {
                 self.start(id, code(decl, of.clone(), &[]), app.decls[decl].span);

@@ -173,6 +173,8 @@ enum Means {
     Ask,
     Back,
     Toast,
+    /// Keeps the page below drawn when this screen opens.
+    Over,
     /// The block of something open is over.
     Close,
     /// The block of an `exclusive` is over.
@@ -200,7 +202,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 57] = {
+const MEANS: [(&str, Means); 58] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -258,6 +260,7 @@ const MEANS: [(&str, Means); 57] = {
         ("screen.ask", Means::Ask),
         ("screen.back", Means::Back),
         ("screen.toast", Means::Toast),
+        ("screen.over", Means::Over),
         ("close", Means::Close),
         ("lock.give", Means::Unlock),
     ]
@@ -360,6 +363,8 @@ struct View {
     version: u64,
     /// Has to be drawn again.
     stale: bool,
+    /// Told `screen.over` the last time it drew.
+    over: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -370,6 +375,10 @@ struct Screen {
     is: Is,
     /// The call that waits for its answer.
     call: Option<u64>,
+    /// Lies over the page below instead of hiding it.
+    over: bool,
+    /// Has parts in the tree right now.
+    awake: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -866,6 +875,17 @@ impl Views {
         self.all[v as usize].as_mut().expect("a view that is there")
     }
 
+    /// Whether this view or anything inside it has a node in the tree.
+    pub(super) fn has_nodes(&self, v: u32, tree: &Tree) -> bool {
+        let view = self.view(v);
+        view.parts.iter().any(|part| {
+            (part.node != NONE && tree.parent(part.node).is_some())
+                || (part.means == Means::View
+                    && part.of != NONE
+                    && self.has_nodes(part.of, tree))
+        })
+    }
+
     /// Takes out the places of lists that are gone, when those are most of them. The others stay in their order.
     fn close_up(&mut self) {
         let there = self.lists.iter().flatten().count();
@@ -930,6 +950,7 @@ impl Views {
             worn: Worn::of(0),
             version: u64::MAX,
             stale: true,
+            over: false,
         };
         Some(put(&mut self.all, &mut self.free, view))
     }

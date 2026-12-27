@@ -895,6 +895,9 @@ impl<'t> Scan<'_, '_, 't> {
             DeclKind::Screen(function)
             | DeclKind::View(function)
             | DeclKind::Behavior(function) => {
+                if let Some((panel, span)) = function.over {
+                    self.step(None, Some(panel), span, Place::Draw);
+                }
                 self.defaults(&function.inputs);
                 one(self, &function.body, Place::Draw);
             }
