@@ -693,7 +693,7 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             val folder = File(activity.cacheDir, "looks")
             val note = File(folder.path + ".looked").apply { writeText("${System.currentTimeMillis()}") }
             val kept = File(folder.path + ".channel").apply { delete() }
-            val updates = Updates(folder, byteArrayOf(), byteArrayOf(), byteArrayOf(), DemoActivity.server!!, "main", said::put)
+            val updates = Updates(folder, byteArrayOf(), byteArrayOf(), byteArrayOf(), DemoActivity.server!!, "main", told = said::put)
             updates.server!!.join("beta", false)
             same(null, said.poll(500, TimeUnit.MILLISECONDS), "a look in a job")
             same("beta false", "${kept.readText()} ${note.exists()}", "what is kept")

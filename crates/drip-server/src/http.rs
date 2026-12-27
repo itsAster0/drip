@@ -30,6 +30,7 @@ pub struct Head {
     pub site: Option<String>,
     /// It waits for a word before it sends the rest.
     waits: bool,
+    pub watch: Option<String>,
 }
 
 pub struct Answer {
@@ -82,7 +83,9 @@ fn parse(head: &[u8]) -> Option<Head> {
         origin: None,
         site: None,
         waits: false,
+        watch: None,
     };
+    let (mut upgrade, mut connection, mut ws_version, mut host) = (None, None, None, None);
     let (mut length, mut range) = (None, None);
     for (at, line) in lines.enumerate() {
         let (name, value) = line.split_once(':')?;
@@ -95,6 +98,11 @@ fn parse(head: &[u8]) -> Option<Head> {
             return None;
         }
         let one = match name.to_ascii_lowercase().as_str() {
+            "upgrade" => &mut upgrade,
+            "connection" => &mut connection,
+            "host" => &mut host,
+            "sec-websocket-version" => &mut ws_version,
+            "sec-websocket-key" => &mut head.watch,
             "content-length" => &mut length,
             "range" => &mut range,
             "authorization" => &mut head.permission,
@@ -123,6 +131,20 @@ fn parse(head: &[u8]) -> Option<Head> {
     let from = range.as_deref().and_then(|it| it.strip_prefix("bytes="));
     let from = from.and_then(|it| number(it.strip_suffix('-')?));
     head.from = from.unwrap_or(0);
+    if method != "GET"
+        || version != "HTTP/1.1"
+        || head.length != 0
+        || head.waits
+        || host.is_none_or(|s| s.is_empty())
+        || ws_version.as_deref() != Some("13")
+        || !upgrade.is_some_and(|s| s.eq_ignore_ascii_case("websocket"))
+        || !connection.is_some_and(|s| {
+            s.split(',')
+                .any(|v| v.trim().eq_ignore_ascii_case("upgrade"))
+        })
+    {
+        head.watch = None;
+    }
     Some(head)
 }
 
@@ -139,6 +161,10 @@ impl Connection {
             stream,
             early: vec![],
         }
+    }
+
+    pub fn upgrade(self) -> Option<TcpStream> {
+        self.early.is_empty().then_some(self.stream)
     }
 
     fn read(&mut self, into: &mut [u8], end: Instant) -> io::Result<usize> {

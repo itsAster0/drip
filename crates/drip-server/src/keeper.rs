@@ -114,6 +114,7 @@ pub struct Seen {
     book: Book,
     /// `state` was right when it had this many changes.
     state: u64,
+    published: u64,
 }
 
 fn state_path(app: &str) -> String {
@@ -189,7 +190,15 @@ impl Keeper {
         let mut seen = self.seen();
         let state = seen.get(&app).map_or(0, |it| it.state);
         let now = book.clone();
-        seen.insert(app, Seen { book: now, state });
+        let published = seen.get(&app).map_or(0, |it| it.published);
+        seen.insert(
+            app,
+            Seen {
+                book: now,
+                state,
+                published,
+            },
+        );
         Ok(Some(book))
     }
 
@@ -335,6 +344,13 @@ impl Keeper {
         Done { book, late }
     }
 
+    pub(crate) fn published(&self, app: &str) -> Option<u64> {
+        self.seen()
+            .get(app)
+            .map(|it| it.published)
+            .filter(|n| *n != 0)
+    }
+
     /// Makes the files that phones ask for what they have to be.
     pub fn show(&self, app: &str) -> Result<()> {
         for _ in 0..TRIES {
@@ -379,6 +395,11 @@ impl Keeper {
             }
             // Another program may have written something older over it meanwhile, or this one over something newer.
             if self.book(app)?.count() == book.count() {
+                if trouble.is_none()
+                    && let Some(seen) = self.seen().get_mut(app)
+                {
+                    seen.published = seen.published.max(book.count());
+                }
                 return trouble.map_or(Ok(()), Err);
             }
         }

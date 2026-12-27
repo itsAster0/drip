@@ -169,6 +169,8 @@ val switchTests: List<Pair<String, World.() -> Unit>> = listOf(
             answer.onShown(info)
             repeat(3) { answer.onSync(info) }
             same(looks, asked.get(), "every $every ms, status $status")
+            answer.onSync(AppInfo(info.id, server = info.server, published = true))
+            same(looks + 1, asked.get(), "a publication bypasses the interval")
         }
     },
     "switches: all kinds, limits, random and cut bytes" to {

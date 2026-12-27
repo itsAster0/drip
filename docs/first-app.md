@@ -75,7 +75,8 @@ drip switch main.drip fps_button off
 drip counts main.drip
 ```
 
-The app checks after drawing and normally waits 30 minutes between checks.
+The app listens for [changes over WebSocket](server.md#live-checks) by default. A live notice can change while the app is open.
+Timed checks still run, normally 30 minutes apart. Set `delivery = Updates.Delivery.POLL` in Weather.kt for timed checks alone.
 After download, **close it with Back or swipe it away from Recents, then reopen**.
 Home only puts it in the background. Check the release in FPS before hiding the button.
 Normal counts can take a day.

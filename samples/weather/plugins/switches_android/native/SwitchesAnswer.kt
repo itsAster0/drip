@@ -41,32 +41,36 @@ class SwitchesAnswer(private val app: App) : Switches, AppObserver {
     override fun onSync(info: AppInfo) {
         synchronized(this) {
             source = info.server
-            due = info.takeIf { it.hasScreen }
+            if (due?.published != true || info.published || !info.hasScreen) due = info.takeIf { it.hasScreen }
         }
         fetch()
     }
 
     private fun fetch() {
-        val address: String
-        val info: AppInfo
-        synchronized(this) {
-            if (!active || !shown || busy) return
-            info = due ?: return
-            due = null
-            address = source ?: return
-            if (SystemClock.elapsedRealtime() < next) return
-            busy = true
-        }
-        try {
-            val bytes = get(address.trimEnd('/') + "/" + info.id + "/switches") ?: return
-            val answer = readSwitches(bytes, app::fits) ?: return
-            synchronized(this) {
-                // After a failed look, the next one doesn't have to wait.
-                next = SystemClock.elapsedRealtime() + pause
-                if (address == source) events.changed(answer)
+        do {
+            val info = synchronized(this) {
+                if (!active || !shown || busy) return
+                val info = due ?: return
+                due = null
+                if (!info.published && SystemClock.elapsedRealtime() < next) return
+                busy = true
+                info
             }
-        } finally {
-            synchronized(this) { busy = false }
+            try {
+                download(info)
+            } finally {
+                synchronized(this) { busy = false }
+            }
+        } while (synchronized(this) { due?.published == true })
+    }
+
+    private fun download(info: AppInfo) {
+        val address = info.server ?: return
+        val bytes = get(address.trimEnd('/') + "/" + info.id + "/switches") ?: return
+        val answer = readSwitches(bytes, app::fits) ?: return
+        synchronized(this) {
+            next = SystemClock.elapsedRealtime() + pause
+            if (address == source) events.changed(answer)
         }
     }
 }

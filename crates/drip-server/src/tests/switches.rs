@@ -289,3 +289,56 @@ fn switches_say_equal_releases_in_one_line() {
         "{status}"
     );
 }
+
+#[test]
+fn watch_follows_published_releases_and_switches() {
+    use std::io::{BufRead, BufReader};
+    let real = real("watch", |_| {});
+    real.add();
+    let request = b"GET /in.example/watch HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    assert_ne!(real.ask("GET /in.example/watch", "", b"").0, 101);
+    let mut socket = TcpStream::connect(real.running.address).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    socket.write_all(request).unwrap();
+    let mut reader = BufReader::new(socket);
+    let headers: Vec<_> = reader
+        .by_ref()
+        .lines()
+        .map(Result::unwrap)
+        .take_while(|s| !s.is_empty())
+        .collect();
+    assert!(headers[0].starts_with("HTTP/1.1 101"));
+    assert!(
+        headers
+            .iter()
+            .any(|s| s == "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+    );
+    let mut revision = || {
+        let mut frame = [0; 10];
+        reader.read_exact(&mut frame).unwrap();
+        assert_eq!(&frame[..2], &[0x82, 8]);
+        u64::from_be_bytes(frame[2..].try_into().unwrap())
+    };
+    assert_eq!(revision(), 1);
+    let parcel = real.dev.changed(
+        &real.state(),
+        1,
+        1,
+        |list| list.exports.push(flag("new_list", Constant::Bool(false))),
+        |_| {},
+    );
+    assert_eq!(real.send(&parcel).0, 200);
+    assert_eq!(revision(), 2);
+    assert_eq!(
+        real.ask(
+            "POST /api/in.example/changes",
+            &real.owner(),
+            format!("seen 2\n{}", set("100")).as_bytes()
+        )
+        .0,
+        200
+    );
+    assert_eq!(revision(), 3);
+}

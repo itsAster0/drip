@@ -55,8 +55,25 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
     private var seen = false
-    private var busy = false
     private val waiting = ArrayList<(UpdateState) -> Unit>()
+    private var busy = false
+    private var pending = false
+    private val watch = updates.appId?.takeIf { updates.delivery == Updates.Delivery.WS && updates.channels != null }?.let {
+        Watch(URL("${this.address}$it/watch"), ::onPublished)
+    }
+
+    /** Coalesce changes during a download, including one that just read the previous list. */
+    private fun onPublished() {
+        lock.withLock {
+            if (!visible || over) return
+            if (busy) {
+                pending = true
+                return
+            }
+            busy = true
+        }
+        thread { now(asked = false, published = true) }
+    }
 
     private val channels = updates.channels
 
@@ -83,7 +100,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
 
     /** Runs on this background thread right after each look finishes. */
     @Volatile
-    var onLooked: (() -> Unit)? = null
+    var onLooked: ((Boolean) -> Unit)? = null
 
     /** What the next start will show. */
     @Volatile
@@ -119,6 +136,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     /** The user sees the first screen. */
     fun drawn() = lock.withLock {
         seen = true
+        if (visible && !over) watch?.start()
         changed.signalAll()
     }
 
@@ -132,12 +150,18 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
 
     /** The engine is over. A look goes on. */
     fun ends() {
-        over = true
+        lock.withLock {
+            over = true
+            watch?.stop()
+        }
         main.removeCallbacks(again)
     }
 
     fun active() {
-        visible = true
+        lock.withLock {
+            visible = true
+            if (seen && !over) watch?.start()
+        }
         if (!begun) return
         note.delete()
         // Often the activity only starts after the engine, so the first screen may still be to come.
@@ -146,7 +170,10 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     }
 
     fun background() {
-        visible = false
+        lock.withLock {
+            visible = false
+            watch?.stop()
+        }
         main.removeCallbacks(again)
         val last = looked
         try {
@@ -272,7 +299,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
     }, "updates").apply { isDaemon = true }.start()
 
     /** Whoever calls it has set [busy]. The script hears of a mistake only when it [asked]: nobody can do anything about any other one. */
-    private fun now(asked: Boolean) {
+    private fun now(asked: Boolean, published: Boolean = false) {
         val now = System.currentTimeMillis()
         last.began = now
         val asks = channels?.asks
@@ -304,7 +331,9 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
         if (state !is UpdateState.Failed || asked || all.isNotEmpty()) tell(state) else if (heard is UpdateState.Loading) tell(UpdateState.Nothing)
         for (done in all) done(state)
         told(line)
-        onLooked?.invoke()
+        onLooked?.invoke(published)
+        val more = lock.withLock { pending.also { pending = false } }
+        if (more) onPublished()
         if (isElsewhere()) {
             look()
             plan()

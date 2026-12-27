@@ -158,7 +158,9 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         this.updates = updates
         server = updates?.server?.also {
             it.hears = ::tellUpdate
-            it.onLooked = { plugins?.app?.let { a -> if (a.hasObservers) a.syncNow(appInfo()) } }
+            it.onLooked = { published ->
+                plugins?.app?.let { a -> if (a.hasObservers) a.syncNow(currentInfo(published)) }
+            }
         }
         synchronized(this) { newest = phone }
         // Laying out calls itself for each node inside another, up to 200 times.
@@ -470,10 +472,17 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         else -> "Runtime"
     }
 
-    override fun appInfo(): AppInfo =
-        infoNow(synchronized(this) { val p = newest; if (p != null) p !== nobody else ::phone.isInitialized && phone !== nobody })
+    override fun appInfo(): AppInfo = currentInfo(false)
 
-    private fun infoNow(hasScreen: Boolean): AppInfo {
+    private fun currentInfo(published: Boolean): AppInfo {
+        val attached = synchronized(this) {
+            val p = newest
+            if (p != null) p !== nobody else ::phone.isInitialized && phone !== nobody
+        }
+        return infoNow(attached, published)
+    }
+
+    private fun infoNow(hasScreen: Boolean, published: Boolean = false): AppInfo {
         val r = release
         val u = updates
         return AppInfo(
@@ -484,6 +493,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             server = u?.serverUrl,
             undone = r?.undone ?: emptyList(),
             hasScreen = hasScreen,
+            published = published,
         )
     }
 

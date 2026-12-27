@@ -79,6 +79,8 @@ class AppInfo(
     val server: String? = null,
     val undone: List<Long> = emptyList(),
     val hasScreen: Boolean = true,
+    /** This sync follows a release server notification. */
+    val published: Boolean = false,
 )
 
 /**

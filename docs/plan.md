@@ -271,6 +271,7 @@ is measured from the first build on, so that a jump is seen.
 - [x] Two tries before a release counts as bad, going back after crashes, and a [second key](release.md#the-two-keys) for the day
       when the first one is lost
 - [x] The start of the engine calls `hold`, `shown`, `let_go` and `went_well` in the [right order](release.md#what-the-start-of-the-engine-calls)
+- [x] [WebSocket notifications](server.md#live-checks) for updates and notices, with polling as an option
 - [x] [Looking for updates](release.md#the-download) from native code, so that a broken script can't stop the repair
 - [x] The build compares the [list of an app build](release.md#whether-the-list-of-an-app-build-is-true) with its native code
 - [x] The [download](release.md#the-download) without the network, and `drip release` as a command

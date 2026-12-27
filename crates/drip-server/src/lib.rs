@@ -11,6 +11,7 @@ mod settings;
 mod state;
 mod store;
 pub mod switches;
+mod watch;
 #[cfg(test)]
 extern crate self as drip_server;
 #[cfg(test)]
@@ -84,6 +85,7 @@ impl Drop for Running {
 }
 
 struct Server {
+    watches: watch::Watches,
     counts: counts::Counts,
     keeper: Keeper,
     logins: Logins,
@@ -145,6 +147,7 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
     let ends = Arc::new(AtomicBool::new(false));
     let checks = Gate::new(settings.checks, QUEUE);
     let server = Arc::new(Server {
+        watches: watch::Watches::default(),
         counts: counts::Counts::default(),
         keeper,
         logins,
@@ -184,6 +187,15 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
             }
         })
     };
+    let watches = {
+        let (server, ends) = (server.clone(), ends.clone());
+        thread::spawn(move || {
+            while !ends.load(Ordering::SeqCst) {
+                server.watches.tick(&server.keeper);
+                thread::park_timeout(Duration::from_millis(250));
+            }
+        })
+    };
     let door = {
         let ends = ends.clone();
         thread::spawn(move || {
@@ -202,7 +214,7 @@ pub fn start(keeper: Keeper, logins: Logins, settings: Settings) -> Result<Runni
     Ok(Running {
         address,
         ends,
-        threads: vec![clock, door, flush],
+        threads: vec![clock, door, flush, watches],
     })
 }
 
@@ -295,6 +307,17 @@ impl Server {
                 return;
             }
         };
+        if let [app, path] = &head.path[..]
+            && path == "watch"
+            && is_app(app)
+            && let Some(key) = &head.watch
+            && self.keeper.published(app).is_some()
+        {
+            if let Some(stream) = connection.upgrade() {
+                self.watches.open(stream, app, key);
+            }
+            return;
+        }
         let answer = match &head.path[..] {
             [first, rest @ ..] if first == dashboard::PATH && self.settings.dashboard => {
                 self.dashboard(&head, rest, &mut connection)

@@ -1,0 +1,162 @@
+//! One bounded set of nonblocking sockets, separate from ordinary HTTP slots.
+//! Send the published revision on connect, on change and as a heartbeat.
+use crate::keeper::Keeper;
+use std::io::{ErrorKind, Read, Write};
+use std::net::TcpStream;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub struct Watches(Mutex<Vec<Phone>>);
+
+struct Phone {
+    stream: TcpStream,
+    app: String,
+    sent: u64,
+    at: Instant,
+    input: Vec<u8>,
+}
+
+impl Watches {
+    pub fn open(&self, mut stream: TcpStream, app: &str, key: &str) {
+        let Some(accept) = accept(key) else { return };
+        if stream.set_nonblocking(true).is_err() {
+            return;
+        }
+        let mut phones = self.0.lock().unwrap();
+        if phones.len() >= 4096 {
+            let _ =
+                stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+            return;
+        }
+        let reply = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        if stream.write_all(reply.as_bytes()).is_ok() {
+            phones.push(Phone {
+                stream,
+                app: app.into(),
+                sent: 0,
+                at: Instant::now(),
+                input: vec![],
+            });
+        }
+    }
+
+    pub fn tick(&self, keeper: &Keeper) {
+        self.0.lock().unwrap().retain_mut(|p| p.tick(keeper));
+    }
+}
+
+impl Phone {
+    fn tick(&mut self, keeper: &Keeper) -> bool {
+        // Only masked control frames come back. Bound work even for a noisy peer.
+        let mut buf = [0; 256];
+        match self.stream.read(&mut buf) {
+            Ok(0) => return false,
+            Ok(n) => self.input.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => (),
+            Err(_) => return false,
+        }
+        while self.input.len() >= 2 {
+            let op = self.input[0];
+            let len = (self.input[1] & 127) as usize;
+            if !matches!(op, 0x88..=0x8a) || self.input[1] < 128 || len > 125 {
+                return false;
+            }
+            if self.input.len() < 6 + len {
+                break;
+            }
+            if op != 0x8a {
+                let mut reply = vec![if op == 0x89 { 0x8a } else { 0x88 }, len as u8];
+                for i in 0..len {
+                    reply.push(self.input[6 + i] ^ self.input[2 + i % 4]);
+                }
+                if self.stream.write_all(&reply).is_err() || op == 0x88 {
+                    return false;
+                }
+            }
+            self.input.drain(..6 + len);
+        }
+        let Some(n) = keeper.published(&self.app) else {
+            return false;
+        };
+        if n != self.sent || self.at.elapsed() >= Duration::from_secs(25) {
+            let mut frame = [0x82, 8, 0, 0, 0, 0, 0, 0, 0, 0];
+            frame[2..].copy_from_slice(&n.to_be_bytes());
+            if self.stream.write_all(&frame).is_err() {
+                return false;
+            }
+            self.sent = n;
+            self.at = Instant::now();
+        }
+        true
+    }
+}
+
+// RFC 6455 handshake only. SHA-1 always has exactly two blocks here.
+fn accept(key: &str) -> Option<String> {
+    const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes = key.as_bytes();
+    if bytes.len() != 24
+        || !bytes.ends_with(b"==")
+        || !bytes[..22].iter().all(|c| ABC.contains(c))
+        || !b"AQgw".contains(&bytes[21])
+    {
+        return None;
+    }
+    let mut data = [0u8; 128];
+    data[..24].copy_from_slice(bytes);
+    data[24..60].copy_from_slice(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    data[60] = 128;
+    data[126..].copy_from_slice(&480u16.to_be_bytes());
+    let mut h = [
+        0x67452301u32,
+        0xefcdab89,
+        0x98badcfe,
+        0x10325476,
+        0xc3d2e1f0,
+    ];
+    for block in data.as_chunks::<64>().0 {
+        let mut w = [0u32; 80];
+        for (word, bytes) in w.iter_mut().zip(block.as_chunks::<4>().0) {
+            *word = u32::from_be_bytes(*bytes);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, word) in w.into_iter().enumerate() {
+            let (f, k) = match i {
+                0..20 => ((b & c) | (!b & d), 0x5a827999),
+                20..40 => (b ^ c ^ d, 0x6ed9eba1),
+                40..60 => ((b & c) | (b & d) | (c & d), 0x8f1bbcdc),
+                _ => (b ^ c ^ d, 0xca62c1d6),
+            };
+            let next = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(word);
+            [a, b, c, d, e] = [next, a, b.rotate_left(30), c, d];
+        }
+        for (v, x) in h.iter_mut().zip([a, b, c, d, e]) {
+            *v = v.wrapping_add(x);
+        }
+    }
+    let mut out = String::new();
+    let mut bits = 0u32;
+    let mut left = 0;
+    for byte in h.into_iter().flat_map(u32::to_be_bytes).chain([0]) {
+        bits = (bits << 8) | byte as u32;
+        left += 8;
+        while left >= 6 {
+            left -= 6;
+            out.push(ABC[((bits >> left) & 63) as usize] as char);
+        }
+    }
+    out.pop();
+    out.push('=');
+    Some(out)
+}

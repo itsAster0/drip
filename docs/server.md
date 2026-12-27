@@ -34,6 +34,22 @@ Sent release 2, version 1.1
 
 The app gets the address and its channel: [`Updates(context, "https://releases.example.com", channel = "main")`](release.md#the-download).
 
+## Live checks
+
+A channel build uses one WebSocket for releases and switches, including notices. To use only timed checks, choose `POLL` when building the app.
+
+```kotlin
+Updates(context, server, channel = "main") // WS by default
+Updates(context, server, channel = "main", delivery = Updates.Delivery.POLL)
+```
+
+Forward HTTP/1.1 upgrades for `/<app>/watch` through the HTTPS proxy. The app opens WSS after drawing and disconnects in the background.
+The server sends one binary message with the published log number (eight bytes, big endian) on connection, after changes and every 25 seconds.
+A new number triggers the usual HTTP checks. Repeated numbers do nothing. Signing checks, channels, shares and restart rules stay the same.
+
+The server accepts up to 4096 watches separately from HTTP requests. If a socket fails, the app reconnects with backoff.
+Timed checks continue in either mode, including on older servers. Plain folders without a channel use only timed checks.
+
 ## What is where
 
 | Part | Does | Without it |

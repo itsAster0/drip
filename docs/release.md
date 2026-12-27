@@ -198,7 +198,8 @@ The turn is in the name, so that a plain server still has the release with a new
 
 | Decision | Reason |
 |---|---|
-| It looks **at the start, each time the user comes back, and while the app stays open**, but not within 30 minutes of the last look that went through | A repair arrives soon, and a user who changes between two apps doesn't ask each time. A look costs one small file |
+| With a channel, [WebSocket notifications](server.md#live-checks) also trigger a look after drawing and when the published revision changes | Updates and notices can arrive while the app is open |
+| For timed checks it looks **at the start, each time the user comes back, and while the app stays open**, but not within 30 minutes of the last look that went through | A repair arrives soon, and a user who changes between two apps doesn't ask each time. A look costs one small file |
 | **After a crash, the next start looks at once.** The time of the last look is only on the disk while the app is in the background | That is when a repair is needed most |
 | An engine that can't go on makes it look at once too | The user sees a page with "Try again", and that can already be the repaired release |
 | After a look that didn't go through, a minute passes before the next one | Being offline costs nothing, and a server that is broken gets some rest |

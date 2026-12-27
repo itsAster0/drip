@@ -51,10 +51,21 @@ class Updates(
     private val second: ByteArray,
     server: String? = null,
     channel: String? = null,
+    internal val delivery: Delivery = Delivery.WS,
+    internal val appId: String? = null,
     told: (String) -> Unit = {},
 ) {
+    enum class Delivery { WS, POLL }
+
     /** With what `drip release` left in `release/app`, which is in the folder [assets] of the app's assets. */
-    constructor(context: Context, server: String? = null, channel: String? = null, assets: String = "release", told: (String) -> Unit = {}) : this(
+    constructor(
+        context: Context,
+        server: String? = null,
+        channel: String? = null,
+        assets: String = "release",
+        delivery: Delivery = Delivery.WS,
+        told: (String) -> Unit = {},
+    ) : this(
         // Not in backups: another phone may have another build.
         File(context.noBackupFilesDir, "releases"),
         "$assets/files".let { files -> context.asset("$files/${context.assets.list(files)!!.single()}") },
@@ -62,6 +73,8 @@ class Updates(
         context.asset("$assets/second.der"),
         server,
         channel,
+        delivery,
+        context.packageName,
         told,
     ) {
         this.appContext = context.applicationContext ?: context
