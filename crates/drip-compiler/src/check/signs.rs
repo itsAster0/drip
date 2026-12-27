@@ -99,12 +99,12 @@ impl<'a> Checker<'a> {
         self.fit(value, &Type::Bool, Role::Condition)
     }
 
-    pub fn binary(
+    pub(super) fn binary(
         &mut self,
         with: Binary,
         left: &'a tree::Expr,
         right: &'a tree::Expr,
-        hint: Option<&Type>,
+        choice: Choice<'_>,
         span: Span,
     ) -> Expr {
         match with {
@@ -131,7 +131,7 @@ impl<'a> Checker<'a> {
                 }
                 return self.sign(with, left, right, Type::list(Type::Int), false, span);
             }
-            Binary::OrElse => return self.or_else(left, right, hint, span),
+            Binary::OrElse => return self.or_else(left, right, choice, span),
             _ => {}
         }
         // `.Failed == err`: the side that says the type goes first.
@@ -445,10 +445,10 @@ impl<'a> Checker<'a> {
         &mut self,
         left: &'a tree::Expr,
         right: &'a tree::Expr,
-        hint: Option<&Type>,
+        choice: Choice<'_>,
         span: Span,
     ) -> Expr {
-        let left_hint = hint.map(|ty| Type::maybe(ty.clone()));
+        let left_hint = choice.hint().map(|ty| Type::maybe(ty.clone()));
         let left = self.plain(left, left_hint.as_ref());
         if !self.gives_value(&left, "??") {
             return wrong(span);
@@ -479,7 +479,14 @@ impl<'a> Checker<'a> {
                 return wrong(span);
             }
         };
-        let right = self.plain(right, Some(&of));
+        let right = match choice {
+            Choice::Look(ty, _) if *ty == of => {
+                let value = self.infer_in(right, choice);
+                let value = self.handled(value);
+                self.look_number(value, ty)
+            }
+            _ => self.plain(right, Some(&of)),
+        };
         if !self.gives_value(&right, "??") {
             return wrong(span);
         }

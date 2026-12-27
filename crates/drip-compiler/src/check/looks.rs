@@ -582,6 +582,13 @@ impl<'a> Checker<'a> {
     pub(super) fn look_value(&mut self, tree: &'a tree::Expr, ty: &Type, name: &str) -> Expr {
         let value = self.infer_in(tree, super::signs::Choice::Look(ty, name));
         let value = self.handled(value);
+        let value = self.look_number(value, ty);
+        let role = format!("`{name}` takes");
+        self.fit(value, ty, Role::Other(&role))
+    }
+
+    /// A number where a look takes a type or enum case made from one (such as `Space`, `Size` or `Moving`).
+    pub(super) fn look_number(&self, value: Expr, ty: &Type) -> Expr {
         let ty_here = self.known(&value.ty);
         if let (Type::Int | Type::Num, Type::Named(id, _)) = (&ty_here, ty) {
             let span = value.span;
@@ -600,8 +607,7 @@ impl<'a> Checker<'a> {
                 return expr(ExprKind::Case { case, values }, ty.clone(), span);
             }
         }
-        let role = format!("`{name}` takes");
-        self.fit(value, ty, Role::Other(&role))
+        value
     }
 
     pub(super) fn look(&mut self, it: &'a tree::Look) -> Look {

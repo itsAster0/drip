@@ -5003,8 +5003,20 @@ app:7:44: E052: `place` changes state, so it can't be used while drawing
 === Choices: a text can explain a failure, a number can give a size
 --- good
 enum Why { Bad "Bad", Other(Error) }
+enum Pose { Flat, Tilted, Spin }
 fn f(a: bool) -> int!Why { fail(if a { "empty" } else { .Bad }) }
-screen Main(big: bool) { text("Hi", pad: if big { 12 } else { 6 }) }
+screen Main(big: bool, pose: Pose, custom: Moving?) {
+  box(
+    pad: if big { 12 } else { 6 },
+    opacity: if big { 0.6 } else { 1 },
+    scale: if big { 0.9 } else { 1 },
+    move: if big { -12 } else { 0 },
+    move_down: custom ?? 0,
+    rotate: match pose { .Flat => 0, .Tilted => 45.5, .Spin => steps(200ms, [0: 0, 100: 90]) },
+  ) {
+    text("Hi")
+  }
+}
 --- bad
 fn f(a: bool, key: private text) -> int! { fail(if a { "empty" } else { key }) }
 --- says

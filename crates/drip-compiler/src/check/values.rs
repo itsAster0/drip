@@ -670,7 +670,7 @@ impl<'a> Checker<'a> {
             Tree::List(items) => self.list(items, inner, span),
             Tree::Map(items) => self.map(items, inner, span),
             Tree::Unary(with, of) => self.unary(*with, of, inner, span),
-            Tree::Binary(with, left, right) => self.binary(*with, left, right, hint.as_ref(), span),
+            Tree::Binary(with, left, right) => self.binary(*with, left, right, choice, span),
             Tree::Small { names, body } => {
                 let (inputs, result) = match inner {
                     Some(Type::Fn(inputs, result)) => (inputs.to_vec(), (**result).clone()),

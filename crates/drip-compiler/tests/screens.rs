@@ -4487,3 +4487,63 @@ fn clip_cuts_off_children_in_look_state_roller_and_width_transition() {
     let zoom_box = parent_of(&phone, zoom_inner);
     assert!(phone.window.screen.nodes[&zoom_box].look.cut_off);
 }
+
+#[test]
+fn moving_look_fields_take_plain_numbers_in_if_match_and_or_else() {
+    let mut phone = Phone::new(
+        r#"
+enum Pose { Flat, Tilted, Spin }
+state dim = true
+state pose = Pose.Flat
+state custom: Moving? = nil
+
+screen Home() {
+  column {
+    box(
+      opacity: if dim { 0.6 } else { 1 },
+      scale: if dim { 0.9 } else { 1 },
+      move: if dim { -12 } else { 0 },
+      move_down: custom ?? if dim { 8.5 } else { 0 },
+      rotate: match pose { .Flat => 0, .Tilted => 45.5, .Spin => steps(200ms, [0: 0, 100: 90]) },
+    ) {
+      text("target")
+    }
+    button("Flip") { dim = !dim }
+    button("Tilt") { pose = .Tilted }
+    button("Custom") { custom = .Is(24) }
+  }
+}
+
+fn main() { go(Home()) }
+"#,
+    );
+
+    let target = |phone: &Phone| {
+        let text_id = phone
+            .window
+            .texts()
+            .into_iter()
+            .find_map(|(id, text)| (text == "target").then_some(id))
+            .expect("target text");
+        let box_id = phone.window.screen.nodes[&text_id].parent.expect("parent");
+        phone.window.screen.nodes[&box_id].look.clone()
+    };
+
+    let look = target(&phone);
+    assert!((look.opacity - 0.6).abs() < 0.001, "{}", look.opacity);
+    assert!((look.scale - 0.9).abs() < 0.001, "{}", look.scale);
+    assert_eq!(look.shift, [-12.0, 8.5]);
+    assert_eq!(look.turn, 0.0);
+
+    phone.press("Flip", "");
+    phone.press("Tilt", "");
+    let look = target(&phone);
+    assert!((look.opacity - 1.0).abs() < 0.001, "{}", look.opacity);
+    assert!((look.scale - 1.0).abs() < 0.001, "{}", look.scale);
+    assert_eq!(look.shift, [0.0, 0.0]);
+    assert!((look.turn - 45.5).abs() < 0.001, "{}", look.turn);
+
+    phone.press("Custom", "");
+    let look = target(&phone);
+    assert_eq!(look.shift, [0.0, 24.0]);
+}
