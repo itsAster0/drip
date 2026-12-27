@@ -547,3 +547,25 @@ fn main() { Mail.send(Mail.read("one", copy: "two"), copy: "three") }"#,
     );
     assert_eq!(app.said(), ["tell mail.See.name read one"]);
 }
+
+/// A script tells the engine the place of a look's field and of a case as a number. In an app with an older engine the same number
+/// means something else, and nothing else would stop such a script from going there over the air.
+#[test]
+fn numbers_shared_with_the_engine_change_only_with_the_version() {
+    let language = include_str!("../src/language.drip");
+    let mut shared = drip_code::views::LOOK.join(" ") + "|" + &drip_code::views::WHENS.join(" ");
+    let mut open = false;
+    for line in language.lines().map(str::trim) {
+        open |= line.starts_with("pub enum ") || line.starts_with("enum ");
+        if open && !line.starts_with("//") {
+            shared += "|";
+            shared += line;
+        }
+        open &= !line.ends_with('}');
+    }
+    assert_eq!(
+        (drip_code::VERSION, drip_code::views::number_of(&shared)),
+        (12, 3_076_092_638_793_991),
+        "raise `drip_code::VERSION` when it isn't raised since the last release, then write both numbers here"
+    );
+}

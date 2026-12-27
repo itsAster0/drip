@@ -7,8 +7,9 @@ use crate::{
 };
 
 const START: &[u8; 4] = b"DRIP";
-/// Of the instructions and their bytes.
-pub const VERSION: u32 = 11;
+/// Of the instructions and their bytes, and of the numbers that a script and the engine share, such as the places in `views::LOOK`. An
+/// app with another version gets no script over the air.
+pub const VERSION: u32 = 12;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
