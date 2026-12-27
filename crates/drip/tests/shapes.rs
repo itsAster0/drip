@@ -571,7 +571,10 @@ fn every_capability_digest_refuses_list_iff_load_refuses() {
         "pub view text(value: private text, bold: bool = true) { }",
         1,
     );
-    assert_ne!(lang, mutated_lang, "expected view text signature in language.drip");
+    assert_ne!(
+        lang, mutated_lang,
+        "expected view text signature in language.drip"
+    );
     let mutated_caps = parse_language_caps(&mutated_lang);
     assert_ne!(
         base_caps.digests["draw.text"], mutated_caps.digests["draw.text"],
@@ -588,7 +591,10 @@ fn every_capability_digest_refuses_list_iff_load_refuses() {
     // Build a clean map from `ENGINE_CAPS` key -> `List` Feature, asserting exact digest equality.
     let mut mapped_features = std::collections::BTreeSet::new();
     for (cap_key, &digest) in &current_caps.caps {
-        assert_ne!(digest, 0, "engine capability `{cap_key}` digest must be non-zero");
+        assert_ne!(
+            digest, 0,
+            "engine capability `{cap_key}` digest must be non-zero"
+        );
         let feature = if let Some(look) = cap_key.strip_prefix("look:") {
             Feature {
                 kind: Kind::Look,
@@ -609,8 +615,7 @@ fn every_capability_digest_refuses_list_iff_load_refuses() {
                 .features
                 .keys()
                 .filter(|f| {
-                    f.name == *cap_key
-                        && matches!(f.kind, Kind::Effect | Kind::Tell | Kind::Event)
+                    f.name == *cap_key && matches!(f.kind, Kind::Effect | Kind::Tell | Kind::Event)
                 })
                 .collect();
             assert_eq!(
@@ -653,7 +658,14 @@ fn every_capability_digest_refuses_list_iff_load_refuses() {
         let checked_used = check(mod_used).unwrap();
 
         let list_refuses_old = !lacks(&old_list, &rel_used).is_empty()
-            || accept(&old_list, &old_list, &old_list.key, Signer::First, &rel_used).is_err();
+            || accept(
+                &old_list,
+                &old_list,
+                &old_list.key,
+                Signer::First,
+                &rel_used,
+            )
+            .is_err();
         let load_refuses_old = old_caps.check_module(&checked_used).is_err();
         assert!(
             list_refuses_old && load_refuses_old,
@@ -665,7 +677,14 @@ fn every_capability_digest_refuses_list_iff_load_refuses() {
         let mut cur_build = build_list.clone();
         cur_build.made_for = cur_build.short_name();
         let list_refuses_cur = !lacks(&cur_build, &rel_used_cur).is_empty()
-            || accept(&cur_build, &cur_build, &cur_build.key, Signer::First, &rel_used_cur).is_err();
+            || accept(
+                &cur_build,
+                &cur_build,
+                &cur_build.key,
+                Signer::First,
+                &rel_used_cur,
+            )
+            .is_err();
         let load_refuses_cur = current_caps.check_module(&checked_used).is_err();
         assert!(
             !list_refuses_cur && !load_refuses_cur,
@@ -682,7 +701,14 @@ fn every_capability_digest_refuses_list_iff_load_refuses() {
         };
         let checked_unused = check(Module::default()).unwrap();
         let list_refuses_unused = !lacks(&old_list, &rel_unused).is_empty()
-            || accept(&old_list, &old_list, &old_list.key, Signer::First, &rel_unused).is_err();
+            || accept(
+                &old_list,
+                &old_list,
+                &old_list.key,
+                Signer::First,
+                &rel_unused,
+            )
+            .is_err();
         let load_refuses_unused = old_caps.check_module(&checked_unused).is_err();
         assert!(
             !list_refuses_unused && !load_refuses_unused,
@@ -721,12 +747,9 @@ fn project_with_drel_v1_releases_continues_cleanly() {
     let v2_b1 = s.build_list(1);
     let old_v2_short = v2_b1.short_name();
     let mut v1_b1 = v2_b1.clone();
-    v1_b1.features.retain(|f, _| {
-        !matches!(
-            f.kind,
-            Kind::Code | Kind::Op | Kind::Look | Kind::Setting
-        )
-    });
+    v1_b1
+        .features
+        .retain(|f, _| !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting));
     for look in v1_b1.features.values_mut() {
         look.digest = 0;
     }
@@ -744,12 +767,9 @@ fn project_with_drel_v1_releases_continues_cleanly() {
 
     let mut v1_sent1 =
         List::decode(&s.read(&format!("release/sent/1-{old_v2_short}.list"))).unwrap();
-    v1_sent1.features.retain(|f, _| {
-        !matches!(
-            f.kind,
-            Kind::Code | Kind::Op | Kind::Look | Kind::Setting
-        )
-    });
+    v1_sent1
+        .features
+        .retain(|f, _| !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting));
     for look in v1_sent1.features.values_mut() {
         look.digest = 0;
     }

@@ -817,7 +817,9 @@ pub fn parse_language_caps(language_drip: &str) -> LanguageCaps {
         expand_types(&types, &mut ref_types);
         for t in ref_types {
             let def = types.get(&t).unwrap_or_else(|| {
-                panic!("ENGINE_EFFECT_DEPS[{name}]: referenced type `{t}` missing from language.drip")
+                panic!(
+                    "ENGINE_EFFECT_DEPS[{name}]: referenced type `{t}` missing from language.drip"
+                )
             });
             parts.push(def.clone());
         }
@@ -880,7 +882,10 @@ pub fn parse_language_caps(language_drip: &str) -> LanguageCaps {
         match def.id {
             // Plain `fill` on the wire carries only `Color` (`Int`), not `Brush`.
             12 => {
-                assert!(types.contains_key("Color"), "type `Color` missing from language.drip");
+                assert!(
+                    types.contains_key("Color"),
+                    "type `Color` missing from language.drip"
+                );
                 parts.push("wire:Color".into());
                 ref_types.insert("Color".into());
             }
@@ -895,13 +900,19 @@ pub fn parse_language_caps(language_drip: &str) -> LanguageCaps {
             LOOK_DYNAMIC_FILL => {
                 let ver = mini_protocol_version("shader_spec")
                     .expect("mini-protocol `shader_spec` missing from MINI_PROTOCOLS");
-                assert!(types.contains_key("Brush"), "type `Brush` missing from language.drip");
+                assert!(
+                    types.contains_key("Brush"),
+                    "type `Brush` missing from language.drip"
+                );
                 parts.push(format!("proto:shader_spec#{ver}"));
                 ref_types.insert("Brush".into());
             }
             _ => {
                 let &ty_text = look_map.get(def.name).unwrap_or_else(|| {
-                    panic!("LOOK_IDS: field `{}` not found in `type Look` of language.drip", def.name)
+                    panic!(
+                        "LOOK_IDS: field `{}` not found in `type Look` of language.drip",
+                        def.name
+                    )
                 });
                 parts.push(format!("wire:{ty_text}"));
                 collect_type_refs(ty_text, &types, &mut ref_types);
@@ -915,7 +926,10 @@ pub fn parse_language_caps(language_drip: &str) -> LanguageCaps {
         expand_types(&types, &mut ref_types);
         for t in ref_types {
             let tdef = types.get(&t).unwrap_or_else(|| {
-                panic!("LOOK_IDS[{}]: referenced type `{t}` missing from language.drip", def.name)
+                panic!(
+                    "LOOK_IDS[{}]: referenced type `{t}` missing from language.drip",
+                    def.name
+                )
             });
             parts.push(tdef.clone());
         }

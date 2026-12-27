@@ -26,8 +26,13 @@ pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
             EffectKind::Call { told: false, .. } => Kind::Effect,
             EffectKind::Event(_) => Kind::Event,
         };
-        list.features
-            .insert(Feature { kind, name: name.clone() }, Look::with_digest(cap_digest(&name)));
+        list.features.insert(
+            Feature {
+                kind,
+                name: name.clone(),
+            },
+            Look::with_digest(cap_digest(&name)),
+        );
         return;
     }
     let (kind, look) = match &calls[part].kind {

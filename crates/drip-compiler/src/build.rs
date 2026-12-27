@@ -884,6 +884,8 @@ fn is_synthetic_effect(raw_without_tell: &str) -> bool {
         || raw_without_tell.starts_with(crate::OLDER)
 }
 
+type CollectedNeeds = (ModuleNeeds, BTreeMap<u16, Place>, BTreeMap<u8, Place>);
+
 /// Collects the engine capabilities, look IDs, and `Whens` bits referenced by the final emitted module.
 /// Returns a compiler error if any engine capability used by the module has no shape digest.
 fn collect_needs(
@@ -892,7 +894,7 @@ fn collect_needs(
     numbers: &HashMap<FuncId, usize>,
     chosen: &HashMap<FuncId, emit::Chosen>,
     language: usize,
-) -> Result<(ModuleNeeds, BTreeMap<u16, Place>, BTreeMap<u8, Place>), Vec<Error>> {
+) -> Result<CollectedNeeds, Vec<Error>> {
     let mut whens = 0u64;
     let mut look_places: BTreeMap<u16, Place> = BTreeMap::new();
     let mut when_places: BTreeMap<u8, Place> = BTreeMap::new();

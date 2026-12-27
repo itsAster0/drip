@@ -1070,7 +1070,9 @@ fn main() {
         ("draw.anchors", &["tell([Anchor{num,num,int,int}])->()"]),
         (
             "draw.arranged",
-            &["tell(int,int,fn(Area{bool,num,num,[Piece{num,num,num,bool,num,bool,num,num,num}]})->(),fn(Area{bool,num,num,[Piece{num,num,num,bool,num,bool,num,num,num}]})->(),text)->()"],
+            &[
+                "tell(int,int,fn(Area{bool,num,num,[Piece{num,num,num,bool,num,bool,num,num,num}]})->(),fn(Area{bool,num,num,[Piece{num,num,num,bool,num,bool,num,num,num}]})->(),text)->()",
+            ],
         ),
         (
             "draw.box",
@@ -1107,7 +1109,9 @@ fn main() {
         ("draw.image", &["tell(int,int,text,text)->()"]),
         (
             "draw.input",
-            &["tell(int,int,text,int,text,bool,int,int,bool,bool,int,bool,bool,text,fn()->(),fn()->(),fn(text)->(),bool,bool)->()"],
+            &[
+                "tell(int,int,text,int,text,bool,int,int,bool,bool,int,bool,bool,text,fn()->(),fn()->(),fn(text)->(),bool,bool)->()",
+            ],
         ),
         ("draw.item", &["tell(text)->()"]),
         ("draw.labels", &["tell(int,int,fn(num,num)->(),text)->()"]),
@@ -1132,7 +1136,9 @@ fn main() {
         ("draw.scroll", &["tell(int,int,bool,int)->()"]),
         (
             "draw.shapes",
-            &["tell([Figure{int,num,num,num,num,num,[{int,num,num,num,num,num,num}]?,Brush{int,int,num,num,num,num,[int]?,[num]?,text}?,Brush{int,int,num,num,num,num,[int]?,[num]?,text}?,num,bool,[num]?}])->()"],
+            &[
+                "tell([Figure{int,num,num,num,num,num,[{int,num,num,num,num,num,num}]?,Brush{int,int,num,num,num,num,[int]?,[num]?,text}?,Brush{int,int,num,num,num,num,[int]?,[num]?,text}?,num,bool,[num]?}])->()",
+            ],
         ),
         ("draw.space", &["tell(int,int,num)->()"]),
         (
@@ -1151,10 +1157,7 @@ fn main() {
         ("draw.text", &["tell(int,int,text,bool)->()"]),
         ("draw.themed", &["tell(int,int,text)->()"]),
         ("draw.tip", &["tell(int,int,text)->()"]),
-        (
-            "draw.wears",
-            &["tell(int,int,int,int,num,text)->()"],
-        ),
+        ("draw.wears", &["tell(int,int,int,int,num,text)->()"]),
         (
             "draw.zooms",
             &["tell(int,int,num,int,int,num,int,int,num)->()"],
@@ -1189,10 +1192,7 @@ fn main() {
         ("on.sent", &["tell(int,text,text,fn(text)->())->()"]),
         ("screen.answer", &["ask()->({bool,bool})"]),
         ("screen.ask", &["tell(fn()->())->()"]),
-        (
-            "screen.back",
-            &["tell()->()", "tell({bool,bool})->()"],
-        ),
+        ("screen.back", &["tell()->()", "tell({bool,bool})->()"]),
         ("screen.go", &["tell(fn()->())->()"]),
         ("screen.open", &["tell(fn()->())->()"]),
         ("screen.over", &["tell()->()"]),

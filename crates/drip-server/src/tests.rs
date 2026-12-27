@@ -2272,7 +2272,8 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
     let b1_bytes = b1_list.encode_v1().unwrap();
     assert_eq!(&b1_bytes[..8], b"DREL\x01\0\0\0");
     let b1_name = sha256(&b1_bytes);
-    let nat1 = b"engine 0000000000000000000000000000000000000000000000000000000000000000\n".to_vec();
+    let nat1 =
+        b"engine 0000000000000000000000000000000000000000000000000000000000000000\n".to_vec();
     let nat1_name = sha256(&nat1);
     let slip1 = Slip {
         app: APP.into(),
@@ -2323,7 +2324,9 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
         ..Slip::default()
     };
     keeper.put(APP, Part::File(f2.name), &m2).unwrap();
-    keeper.put(APP, Part::Paper(r2_signed_name), &r2_signed).unwrap();
+    keeper
+        .put(APP, Part::Paper(r2_signed_name), &r2_signed)
+        .unwrap();
     keeper
         .take(APP, &(dev.sign)(slip2.encode().as_bytes()))
         .unwrap();
@@ -2371,7 +2374,8 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
     let b2_bytes = b2_list.encode().unwrap();
     assert_eq!(&b2_bytes[..8], b"DREL\x02\0\0\0");
     let b2_name = sha256(&b2_bytes);
-    let nat2 = b"engine 1111111111111111111111111111111111111111111111111111111111111111\n".to_vec();
+    let nat2 =
+        b"engine 1111111111111111111111111111111111111111111111111111111111111111\n".to_vec();
     let nat2_name = sha256(&nat2);
     let after2 = state(&keeper).slips.last_key_value().unwrap().1.0;
     let slip3 = Slip {
@@ -2423,7 +2427,9 @@ fn server_accepts_v2_on_top_of_v1_history_and_keeps_serving_v1_lists_to_old_phon
         ..Slip::default()
     };
     keeper.put(APP, Part::File(f4.name), &m4).unwrap();
-    keeper.put(APP, Part::Paper(r4_signed_name), &r4_signed).unwrap();
+    keeper
+        .put(APP, Part::Paper(r4_signed_name), &r4_signed)
+        .unwrap();
     keeper
         .take(APP, &(dev.sign)(slip4.encode().as_bytes()))
         .unwrap();

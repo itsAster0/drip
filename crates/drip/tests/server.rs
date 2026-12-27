@@ -1164,9 +1164,9 @@ fn drel_v1_releases_send_and_sync_between_developers() {
     let v2_b1 = List::decode(&ann.read("release/builds/1.list")).unwrap();
     let old_short = v2_b1.short_name();
     let mut v1_b1 = v2_b1.clone();
-    v1_b1.features.retain(|f, _| {
-        !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting)
-    });
+    v1_b1
+        .features
+        .retain(|f, _| !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting));
     for look in v1_b1.features.values_mut() {
         look.digest = 0;
     }
@@ -1184,9 +1184,9 @@ fn drel_v1_releases_send_and_sync_between_developers() {
 
     let mut v1_sent1 =
         List::decode(&ann.read(&format!("release/sent/1-{old_short}.list"))).unwrap();
-    v1_sent1.features.retain(|f, _| {
-        !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting)
-    });
+    v1_sent1
+        .features
+        .retain(|f, _| !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting));
     for look in v1_sent1.features.values_mut() {
         look.digest = 0;
     }
@@ -1213,15 +1213,25 @@ fn drel_v1_releases_send_and_sync_between_developers() {
     let sent = ann.good(SEND);
     assert!(
         sent.contains("Release 2, version 2.0")
-            && sent.contains("this build uses an older module format; ship a new app for the store to use it")
+            && sent.contains(
+                "this build uses an older module format; ship a new app for the store to use it"
+            )
             && sent.contains("Sent release 2, version 2.0"),
         "{sent}"
     );
 
     // Ben (fresh checkout with same keys) syncs both releases and keeps v1 bytes verbatim.
     let ben = place.with_login("Ben");
-    std::fs::copy(ann.0.join(".keys/release.pem"), ben.0.join(".keys/release.pem")).unwrap();
-    std::fs::copy(ann.0.join(".keys/second.der"), ben.0.join(".keys/second.der")).unwrap();
+    std::fs::copy(
+        ann.0.join(".keys/release.pem"),
+        ben.0.join(".keys/release.pem"),
+    )
+    .unwrap();
+    std::fs::copy(
+        ann.0.join(".keys/second.der"),
+        ben.0.join(".keys/second.der"),
+    )
+    .unwrap();
     let synced = ben.good(SYNC);
     assert!(
         synced.contains("Gets release 1, version 1.0")
