@@ -714,7 +714,9 @@ fn feel_counts_requests_and_ships_only_when_used() {
         "plugins/feel_android/feel_android.drip",
         "plugins/feel_android/native/FeelAnswer.kt",
     ] {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(file);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(file);
         app.write(file, &fs::read_to_string(path).unwrap());
     }
     let home = "screen Home() { text(\"Hi\") }\nfn main() { open(Home()) }\n";
