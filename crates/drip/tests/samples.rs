@@ -29,6 +29,7 @@ fn five_sample_apps_check_test_and_show() {
         ("habits", "4 tests: 4 passed\n", "heading \"Habits\""),
         ("timer", "5 tests: 5 passed\n", "heading \"Round timer\""),
         ("shop", "3 tests: 3 passed\n", "heading \"Roastery Shop\""),
+        ("timetable", "2 tests: 2 passed\n", "\"Timetable\""),
     ];
     for (app, tests_end, shown_part) in apps {
         let (ok, check) = run(app, &["check", "main.drip"]);
@@ -62,7 +63,14 @@ fn every_sample_can_be_released() {
     );
     fs::write(&own, text).unwrap();
     for app in [
-        "expenses", "habits", "news", "phone", "shop", "timer", "weather",
+        "expenses",
+        "habits",
+        "news",
+        "phone",
+        "shop",
+        "timer",
+        "timetable",
+        "weather",
     ] {
         // With what the plugins need.
         let native = folder.join(app);

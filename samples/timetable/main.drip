@@ -1,0 +1,112 @@
+// A small timetable: keyed rows in a day, shared parts that fly into a week and back,
+// and a header that reacts once when the page scrolls past 120 units.
+
+type Class { key id: text, day: int, start: int, end: int, name: text, room: text, tone: Color }
+
+let classes = [
+  Class { id: "mon1", day: 0, start: 540, end: 590, name: "Operating Systems", room: "423", tone: #E2DFFF }
+  Class { id: "mon2", day: 0, start: 600, end: 650, name: "Data Structures", room: "210", tone: #BEF7D6 }
+  Class { id: "mon3", day: 0, start: 840, end: 940, name: "Computer Networks", room: "305", tone: #B9F3F6 }
+  Class { id: "tue1", day: 1, start: 600, end: 650, name: "Probability and Statistics", room: "118", tone: #FFDFD1 }
+  Class { id: "tue2", day: 1, start: 840, end: 890, name: "Operating Systems", room: "423", tone: #E2DFFF }
+  Class { id: "wed1", day: 2, start: 480, end: 580, name: "Computer Networks", room: "305", tone: #B9F3F6 }
+  Class { id: "thu1", day: 3, start: 540, end: 590, name: "Data Structures", room: "210", tone: #BEF7D6 }
+]
+
+state day = 0
+state week = false
+/// The class on top as a big card, out of its row.
+state on_top = "mon1"
+/// The class whose extra note is open.
+state opened = ""
+state folded = false
+
+screen Main() {
+  let where = scrolled()
+  on where.past(120) { up => folded = up }
+
+  scroll(width: .fill, height: .fill, fill: #FBF9F9, scroll: where) {
+    column(width: .fill, pad: 16, gap: 12) {
+      text("Timetable", font: font("Sans", 22, bold: true))
+      row(gap: 8) {
+        button("Week") { week = !week }
+        button("Tomorrow") { day = (day + 1) % 4 }
+        button("Next class") { on_top = if on_top == "mon1" { "mon2" } else { "mon1" } }
+      }
+      if folded { text("folded") }
+      if !week { Top() }
+      if week { Week() } else { Day() }
+    }
+  }
+}
+
+/// The big card. Its class comes out of its row.
+view Top() {
+  for one in classes {
+    if one.id == on_top {
+      box(shared: one.id, transition: 400ms, width: .fill, height: 180, corners: 36, pad: 20, fill: one.tone) {
+        text(one.name, font: font("Sans", 24, bold: true))
+        text("Room {one.room}")
+      }
+    }
+  }
+}
+
+/// One day: keyed rows below each other. A tap opens one where it is.
+view Day() {
+  column(width: .fill, gap: 8) {
+    for one in classes.filter(it => it.day == day && it.id != on_top) {
+      box(shared: one.id, transition: 400ms, width: .fill, corners: 20, pad: 14, fill: one.tone) {
+        tap { opened = if opened == one.id { "" } else { one.id } }
+        text(one.name)
+        text("Room {one.room}")
+        if opened == one.id { box(enter: .fade, exit: .fade) { text("Slot A1") } }
+      }
+    }
+  }
+}
+
+/// The week: columns by day, and each class at its time.
+view Week() {
+  arranged(across, down) {
+    for one in classes {
+      box(shared: one.id, transition: 400ms, corners: 12, pad: 4, fill: one.tone) {
+        tap {
+          day = one.day
+          week = false
+        }
+        text(one.room)
+      }
+    }
+  }
+}
+
+fn across(area: Area) -> Placed {
+  let wide = (area.room ?? 360) / 7
+  return Placed { parts: classes.map(it => Place { at: it.day * wide, size: wide - 4 }) }
+}
+
+fn down(area: Area) -> Placed {
+  return Placed { parts: classes.map(it => Place { at: (it.start - 480) * 0.8, size: (it.end - it.start) * 0.8 - 3 }) }
+}
+
+fn main() { open(Main()) }
+
+test "each class is there once, in the day and in the week" {
+  main()
+  check(shows("Operating Systems"))
+  press("Week")
+  check(shows("118"))
+  press("Week")
+  check(shows("Computer Networks"))
+}
+
+test "next class and tomorrow change what is shown" {
+  main()
+  check(shows("Data Structures"))
+  press("Next class")
+  check(shows("Operating Systems"))
+  check(shows("Data Structures"))
+  press("Tomorrow")
+  check(shows("Probability and Statistics"))
+}
