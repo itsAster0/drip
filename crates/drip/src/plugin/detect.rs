@@ -671,7 +671,6 @@ fn app_has_git(project: &Path) -> bool {
 
 /// Returns historical plugin trees from the app's own git log (most recent first, capped at 20 commits).
 fn app_plugin_history(project: &Path, top_entries: &[String]) -> Vec<BTreeMap<String, String>> {
-    let prefix = git_stdout(project, &["rev-parse", "--show-prefix"]).unwrap_or_default();
     let mut args = vec![
         "log".to_string(),
         "--format=%H".to_string(),
@@ -689,8 +688,8 @@ fn app_plugin_history(project: &Path, top_entries: &[String]) -> Vec<BTreeMap<St
     for commit in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let mut tree = BTreeMap::new();
         for entry in top_entries {
-            let repo_path = format!("{prefix}plugins/{entry}");
-            let Some(listed) = git_stdout(project, &["ls-tree", "-r", commit, "--", &repo_path])
+            let rel_spec = format!("plugins/{entry}");
+            let Some(listed) = git_stdout(project, &["ls-tree", "-r", commit, "--", &rel_spec])
             else {
                 continue;
             };
@@ -701,8 +700,7 @@ fn app_plugin_history(project: &Path, top_entries: &[String]) -> Vec<BTreeMap<St
                 let Some(oid) = meta.split_whitespace().nth(2) else {
                     continue;
                 };
-                let strip = format!("{prefix}plugins/");
-                let Some(rel) = path.strip_prefix(&strip) else {
+                let Some(rel) = path.strip_prefix("plugins/") else {
                     continue;
                 };
                 if let Some(bytes) = git_bytes(project, &["cat-file", "blob", oid]) {
