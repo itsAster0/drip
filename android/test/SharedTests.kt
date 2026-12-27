@@ -1295,27 +1295,31 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         tapLabel("Data Structures")
         until("spring go active") { activeFlightsNow().size == 1 }
         val goFlight = main { activeFlightsNow().first() }
-        val revFrames = Collections.synchronizedList(ArrayList<Float>())
+        val goTo = main { goFlight.target.height.toFloat() }
+        // The height of the flight back and that of the flight it takes over from, both as they are in the same frame. The first one
+        // may still land for some frames, and the other one follows it until then.
+        val revFrames = Collections.synchronizedList(ArrayList<Pair<Float, Float>>())
         main {
             renderer.view.viewTreeObserver.addOnPreDrawListener {
                 activeFlightsNow().firstOrNull()?.let { f ->
-                    if (f !== goFlight && revFrames.size < 3) revFrames += f.curHeight
+                    if (f !== goFlight && revFrames.isEmpty()) {
+                        f.syncLive()
+                        revFrames += f.curHeight to goFlight.curHeight
+                    }
                 }
                 true
             }
         }
-        SystemClock.sleep(20)
+        until("spring go moved") { goFlight.curHeight > 200f }
         key(android.view.KeyEvent.KEYCODE_BACK)
         until("spring back active") {
             val f = activeFlightsNow().firstOrNull()
             f != null && f !== goFlight && revFrames.isNotEmpty()
         }
         val revFlight = main { activeFlightsNow().first() }
-        // `goFlight.curHeight` is sampled at the exact handoff instant inside `captureShared`.
-        val handoffH = main { goFlight.curHeight }
-        val revH = revFrames.first()
-        check(handoffH in 180f..615f) { "expected mid-flight handoff height, got $handoffH" }
-        check(abs(revH - handoffH) < 45f) { "mid-flight reversal jumped: handoffH=$handoffH revH=$revH" }
+        val (revH, handoffH) = revFrames.first()
+        check(handoffH > 200f && abs(handoffH - goTo) > 1f) { "expected mid-flight handoff height, got $handoffH of $goTo" }
+        check(abs(revH - handoffH) < 2f) { "mid-flight reversal jumped: handoffH=$handoffH revH=$revH" }
         savePng("flights-rev-mid", rawPixels())
         SystemClock.sleep(40)
         // Tap the flying card itself while still flying back to go again!
