@@ -2290,11 +2290,45 @@ impl<'a> Checker<'a> {
         expr(ExprKind::Call(call), ty, span)
     }
 
-    /// `if has Camera.scan`, or a view that shows a native one. Whether it shows one is seen when its body is checked too.
+    /// `if has Camera.scan`, an engine capability (`has canvas`, `has look.blur`, ..), or a view that shows a native one.
     fn has(&mut self, path: &'a tree::Path, span: Span) -> Expr {
+        if let Some(cap) = self.engine_cap(path) {
+            return match cap {
+                Ok(name) => expr(ExprKind::HasCap(name), Type::Bool, span),
+                Err(()) => wrong(span),
+            };
+        }
         match self.effect_path(path, true) {
             Some((of, part)) => expr(ExprKind::Has(of, part), Type::Bool, span),
             None => wrong(span),
+        }
+    }
+
+    /// Recognises compile-time engine capability names for `has`.
+    fn engine_cap(&mut self, path: &'a tree::Path) -> Option<Result<String, ()>> {
+        let names: Vec<&str> = path.names.iter().map(|it| it.text.as_str()).collect();
+        match names.as_slice() {
+            ["canvas"] => Some(Ok("canvas".into())),
+            ["labels"] => Some(Ok("labels".into())),
+            ["arranged"] => Some(Ok("arranged".into())),
+            ["shader"] => Some(Ok("shader".into())),
+            ["Display", "use"] => Some(Ok("Display.use".into())),
+            ["scroll", "past"] => Some(Ok("scroll.past".into())),
+            ["scroll", "show"] => Some(Ok("scroll.show".into())),
+            ["look", field] => {
+                if drip_code::caps::look_by_name(field).is_some_and(|def| def.slot.is_some()) {
+                    Some(Ok(format!("look.{field}")))
+                } else {
+                    self.error(
+                        "E080",
+                        path.names[1].span,
+                        format!("`Look` has no field `{field}`"),
+                        "use a field of `Look`, such as `has look.blur`",
+                    );
+                    Some(Err(()))
+                }
+            }
+            _ => None,
         }
     }
 

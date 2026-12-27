@@ -273,6 +273,10 @@ impl<'t> Lower<'t> {
                 let there = self.has_asset(*kind, name);
                 self.jump(if there { yes } else { no });
             }
+            ExprKind::HasCap(name) => {
+                let there = self.has_cap(name);
+                self.jump(if there { yes } else { no });
+            }
             ExprKind::Binary(with @ (Binary::And | Binary::Or), left, right) => {
                 let more = self.block();
                 if *with == Binary::And {
@@ -392,6 +396,7 @@ impl<'t> Lower<'t> {
             ExprKind::Bool(b) => Some(*b),
             ExprKind::Has(effect, part) => Some(self.has(*effect, *part)),
             ExprKind::HasAsset(kind, name) => Some(self.has_asset(*kind, name)),
+            ExprKind::HasCap(name) => Some(self.has_cap(name)),
             ExprKind::Unary(Unary::Not, of) => self.known_has(of).map(|b| !b),
             ExprKind::Binary(Binary::And, left, right) => match self.known_has(left)? {
                 false => Some(false),

@@ -3089,3 +3089,137 @@ fn fonts_pictures_and_icons_are_part_of_what_a_build_can_do() {
         "{text}"
     );
 }
+
+#[test]
+fn has_engine_capabilities_strips_dead_branches_and_ships_ota() {
+    use drip_engine::capabilities::EngineCaps;
+    use drip_engine::release::{Feature, Kind};
+
+    let p = Project::new("has-engine-caps");
+    let v1 = "screen Home() { text(\"v1\") }\nfn main() { open(Home()) }\n";
+    p.write("app.drip", v1);
+    p.release();
+
+    // Simulate an older shipped build 1 whose engine lacks `canvas`, `blur`, `shader`, `Display.use`.
+    let mut old_list = p.build(1);
+    for feat in [
+        Feature {
+            kind: Kind::Effect,
+            name: "draw.canvas".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "draw.shapes".into(),
+        },
+        Feature {
+            kind: Kind::Look,
+            name: "blur".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "shader.def".into(),
+        },
+        Feature {
+            kind: Kind::Look,
+            name: "shader_fill".into(),
+        },
+        Feature {
+            kind: Kind::Effect,
+            name: "display.size".into(),
+        },
+    ] {
+        old_list.features.remove(&feat);
+    }
+    std::fs::write(
+        p.0.join("release/builds/1.list"),
+        old_list.encode().unwrap(),
+    )
+    .unwrap();
+
+    // Unguarded `blur` must be refused for build 1 with a one-sentence message suggesting `has look.blur`.
+    let unguarded = "screen Home() { box(blur: 8) { text(\"v2\") } }\nfn main() { open(Home()) }\n";
+    p.write("app.drip", unguarded);
+    let tried = p.drip(&["release", "app.drip", "AndroidManifest.xml", "--try"]);
+    assert!(tried.0, "{}", tried.1);
+    assert!(
+        tried
+            .1
+            .contains("Only with an app from the store for build 1:")
+            && tried.1.contains("the look blur is missing (app.drip:")
+            && tried.1.contains("if has look.blur { .. } else { .. }"),
+        "{}",
+        tried.1
+    );
+
+    // Guarded with `if has ...`, the dead branch leaves zero trace and build 1 gets it over the air!
+    let guarded = "\
+fn glow(u: num, v: num, base: Color) -> Color { base }
+screen Home() {
+  if has look.blur {
+    box(blur: 8) { text(\"blurred\") }
+  } else {
+    box(pad: 8) { text(\"plain\") }
+  }
+  if has canvas {
+    canvas(\"Ring\", width: 80, height: 80) { w, h => [circle(w / 2, h / 2, 20, fill: #2563EB)] }
+  } else {
+    text(\"no canvas\")
+  }
+  if has shader {
+    box(fill: shader(glow, base: #2563EB, else: #2563EB)) { text(\"shaded\") }
+  } else {
+    box(fill: #2563EB) { text(\"flat\") }
+  }
+  if has Display.use {
+    button(\"Compact\") { Display.use(.Compact) }
+  } else {
+    text(\"fixed size\")
+  }
+}
+fn main() { open(Home()) }
+";
+    p.write("app.drip", guarded);
+    let out = p.release();
+    assert!(
+        out.contains("Over the air to build 1:")
+            && !out.contains("The store needs")
+            && out.contains("A new app for the store would bring the newer engine"),
+        "{out}"
+    );
+
+    // Verify the module shipped for build 1 contains zero trace of `blur`, `canvas`, `shader`, or `display.size`,
+    // and is accepted by a reduced `EngineCaps` that lacks all of them!
+    let short = old_list.short_name();
+    let sent = List::decode(&p.read(&format!("release/sent/2-{short}.list"))).unwrap();
+    assert!(drip_engine::release::lacks(&old_list, &sent).is_empty());
+    let mod_bytes = p.read(&format!("release/server/files/{}", sent.files[0].name));
+    let checked = drip_code::check(drip_code::decode(&mod_bytes).unwrap()).unwrap();
+    let mut reduced = EngineCaps::current();
+    reduced
+        .looks
+        .remove(&drip_code::caps::look_id("blur").unwrap());
+    reduced.looks.remove(&drip_code::caps::LOOK_SHADER_FILL);
+    for cap in [
+        "draw.canvas",
+        "draw.shapes",
+        "shader.def",
+        "display.size",
+        "look.blur",
+        "look.shader_fill",
+    ] {
+        reduced.caps.remove(cap);
+    }
+    assert!(reduced.check_module(&checked).is_ok());
+
+    // Invalid `has look.<bogus>` is rejected at compile time.
+    p.write(
+        "app.drip",
+        "screen Home() { if has look.nonexistent { text(\"a\") } }\nfn main() { open(Home()) }\n",
+    );
+    let bad = p.drip(&["check", "app.drip"]);
+    assert!(
+        !bad.0 && bad.1.contains("`Look` has no field `nonexistent`"),
+        "{}",
+        bad.1
+    );
+}

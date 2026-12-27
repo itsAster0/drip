@@ -61,6 +61,8 @@ pub(crate) enum Tells {
 pub(crate) type Has<'t> = &'t dyn Fn(Id, usize) -> bool;
 /// Whether the app build that the module is for has this bundled asset file (`fonts/...`, `pictures/...`, `icons/...`).
 pub(crate) type HasAsset<'t> = &'t dyn Fn(&str) -> bool;
+/// Whether the app build that the module is for has this engine capability (`canvas`, `look.blur`, ..).
+pub(crate) type HasCap<'t> = &'t dyn Fn(&str) -> bool;
 
 /// Which function of the module something is.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -477,6 +479,7 @@ pub(crate) struct Lower<'t> {
     test: bool,
     has: Has<'t>,
     has_asset: HasAsset<'t>,
+    has_cap: HasCap<'t>,
     /// How many small functions each declaration has so far.
     smalls: HashMap<Id, usize>,
     /// Functions that a test answers or counts.
@@ -516,8 +519,9 @@ pub(crate) fn lower<'t>(
     tells: Tells,
     has: Has<'t>,
     has_asset: HasAsset<'t>,
+    has_cap: HasCap<'t>,
 ) -> (Made<'t>, Vec<(FuncId, String)>) {
-    let (made, ids, _) = lower_with(app, roots, tells, has, has_asset, None);
+    let (made, ids, _) = lower_with(app, roots, tells, has, has_asset, has_cap, None);
     (made, ids)
 }
 
@@ -527,7 +531,15 @@ pub(crate) fn lower_checked<'t>(
     roots: &[Id],
     skip: Option<&'t HashSet<Key>>,
 ) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
-    lower_with(app, roots, Tells::Nothing, &|_, _| true, &|_| true, skip)
+    lower_with(
+        app,
+        roots,
+        Tells::Nothing,
+        &|_, _| true,
+        &|_| true,
+        &|_| true,
+        skip,
+    )
 }
 
 fn lower_with<'t>(
@@ -536,9 +548,10 @@ fn lower_with<'t>(
     tells: Tells,
     has: Has<'t>,
     has_asset: HasAsset<'t>,
+    has_cap: HasCap<'t>,
     skip: Option<&'t HashSet<Key>>,
 ) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
-    let mut lower = Lower::of(app, has, has_asset, skip);
+    let mut lower = Lower::of(app, has, has_asset, has_cap, skip);
     lower.test = roots
         .iter()
         .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_) | DeclKind::Always(_)));
@@ -682,6 +695,7 @@ impl<'t> Lower<'t> {
         app: &'t App,
         has: Has<'t>,
         has_asset: HasAsset<'t>,
+        has_cap: HasCap<'t>,
         skip: Option<&'t HashSet<Key>>,
     ) -> Self {
         let language = app.files.len() - 1;
@@ -769,6 +783,7 @@ impl<'t> Lower<'t> {
             test: false,
             has,
             has_asset,
+            has_cap,
             smalls: HashMap::new(),
             answered: HashSet::new(),
             works: HashMap::new(),

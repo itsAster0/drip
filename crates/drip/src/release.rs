@@ -22,7 +22,7 @@ use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::environment::{Entry as EnvEntry, Mode};
 use drip_compiler::native::phones;
 use drip_compiler::typed::{App, From, Id};
-use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_assets, place, saved, show_place};
+use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_caps, place, saved, show_place};
 use drip_engine::live::own_effects;
 use drip_engine::release::{
     Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, lacks, list_path, sha256,
@@ -714,12 +714,48 @@ impl<'a> Scripts<'a> {
                 name: path.into(),
             })
         };
+        let has_cap = |cap: &str| {
+            let mut one = List::default();
+            match cap {
+                "canvas" => {
+                    add_engine_effect(&mut one, self.typed, "draw.canvas");
+                    add_engine_effect(&mut one, self.typed, "draw.shapes");
+                }
+                "labels" => {
+                    add_engine_effect(&mut one, self.typed, "draw.labels");
+                    add_engine_effect(&mut one, self.typed, "draw.anchors");
+                }
+                "arranged" => {
+                    add_engine_effect(&mut one, self.typed, "draw.arranged");
+                    add_engine_effect(&mut one, self.typed, "draw.placed");
+                }
+                "shader" => {
+                    add_engine_effect(&mut one, self.typed, "shader.def");
+                    if let Some(def) = drip_code::caps::look_by_name("shader_fill") {
+                        add_look_def(&mut one, self.typed, def);
+                    }
+                }
+                "Display.use" => add_engine_effect(&mut one, self.typed, "display.size"),
+                "scroll.past" => add_engine_effect(&mut one, self.typed, "on.past"),
+                "scroll.show" => add_engine_effect(&mut one, self.typed, "scroll.show"),
+                other => {
+                    if let Some(field) = other.strip_prefix("look.")
+                        && let Some(def) = drip_code::caps::look_by_name(field)
+                    {
+                        add_look_def(&mut one, self.typed, def);
+                    } else {
+                        return false;
+                    }
+                }
+            }
+            lacks(can, &one).is_empty()
+        };
         let shown = self.app.shown();
         let errors = |errors: &[drip_compiler::Error]| {
             let all = errors.iter().map(|error| error.show_in(&shown));
             all.collect::<Vec<_>>().join("\n")
         };
-        let built = build_for_assets(self.typed, &[self.main], &has, &has_asset)
+        let built = build_for_caps(self.typed, &[self.main], &has, &has_asset, &has_cap)
             .map_err(|all| errors(&all))?;
         for run in &built.runs {
             run.func.as_ref().map_err(|all| errors(all))?;
@@ -765,17 +801,24 @@ impl<'a> Scripts<'a> {
         for (&id, &spot) in built.look_places() {
             if let Some(def) = drip_code::caps::look_by_id(id) {
                 add_look_def(&mut list, self.typed, def);
+                let fix = if def.slot.is_some() {
+                    format!(
+                        "wrap it in `if has look.{} {{ .. }} else {{ .. }}` or ship a new app for the store",
+                        def.name
+                    )
+                } else if def.name == "shader_fill" {
+                    "wrap it in `if has shader { .. } else { .. }` or ship a new app for the store"
+                        .into()
+                } else {
+                    "ship a new app for the store to use it".into()
+                };
                 lack_notes
                     .entry(Feature {
                         kind: Kind::Look,
                         name: def.name.into(),
                     })
                     .or_insert_with(|| {
-                        format!(
-                            "the look {} is missing{}; ship a new app for the store to use it",
-                            def.name,
-                            spot_at(spot)
-                        )
+                        format!("the look {} is missing{}; {fix}", def.name, spot_at(spot))
                     });
             }
         }
@@ -816,6 +859,30 @@ impl<'a> Scripts<'a> {
         for ask in built.asks() {
             let Some(part) = ask.of else {
                 add_engine_effect(&mut list, self.typed, &ask.name);
+                let fix = match ask.name.as_str() {
+                    "draw.canvas" | "draw.shapes" => {
+                        "wrap it in `if has canvas { .. } else { .. }` or ship a new app for the store"
+                    }
+                    "draw.labels" | "draw.anchors" => {
+                        "wrap it in `if has labels { .. } else { .. }` or ship a new app for the store"
+                    }
+                    "draw.arranged" | "draw.placed" => {
+                        "wrap it in `if has arranged { .. } else { .. }` or ship a new app for the store"
+                    }
+                    "shader.def" => {
+                        "wrap it in `if has shader { .. } else { .. }` or ship a new app for the store"
+                    }
+                    "display.size" => {
+                        "wrap it in `if has Display.use { .. } else { .. }` or ship a new app for the store"
+                    }
+                    "on.past" => {
+                        "wrap it in `if has scroll.past { .. } else { .. }` or ship a new app for the store"
+                    }
+                    "scroll.show" => {
+                        "wrap it in `if has scroll.show { .. } else { .. }` or ship a new app for the store"
+                    }
+                    _ => "ship a new app for the store to use it",
+                };
                 lack_notes
                     .entry(Feature {
                         kind: Kind::Effect,
@@ -823,7 +890,7 @@ impl<'a> Scripts<'a> {
                     })
                     .or_insert_with(|| {
                         format!(
-                            "the effect {} is missing{}; ship a new app for the store to use it",
+                            "the effect {} is missing{}; {fix}",
                             ask.name,
                             spot_at(ask.place)
                         )

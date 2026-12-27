@@ -9,7 +9,7 @@ use crate::ir::{End, Func, FuncId, Place, Site, What};
 use crate::lines::{self, Lines};
 use crate::lower::types::FuncCase;
 use crate::lower::{
-    self, Has, HasAsset, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, lower, lower_checked,
+    self, Has, HasAsset, HasCap, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, lower, lower_checked,
 };
 use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
 use drip_code::needs::{ANSWER, WORKER, WORKER_GAVE, heard, is_for_a_plugin, without_hosts};
@@ -62,7 +62,15 @@ pub struct Run {
 ///
 /// Gives errors only when there is no module at all.
 pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
-    build_all(app, wanted, Tells::Nothing, &|_, _| true, &|_| true, true)
+    build_all(
+        app,
+        wanted,
+        Tells::Nothing,
+        &|_, _| true,
+        &|_| true,
+        &|_| true,
+        true,
+    )
 }
 
 /// The same, for an app build that has only some parts of the effects. `has X { }` is worked out here, and nothing of the other
@@ -73,7 +81,7 @@ pub fn build_for<'t>(
     wanted: &[Id],
     has: &'t dyn Fn(Id, usize) -> bool,
 ) -> Result<Built<'t>, Vec<Error>> {
-    build_for_assets(app, wanted, has, &|_| true)
+    build_for_caps(app, wanted, has, &|_| true, &|_| true)
 }
 
 /// Like [`build_for`], also evaluating `has font/picture/icon` against the target build's bundled files.
@@ -82,6 +90,17 @@ pub fn build_for_assets<'t>(
     wanted: &[Id],
     has: &'t dyn Fn(Id, usize) -> bool,
     has_asset: &'t dyn Fn(&str) -> bool,
+) -> Result<Built<'t>, Vec<Error>> {
+    build_for_caps(app, wanted, has, has_asset, &|_| true)
+}
+
+/// Like [`build_for_assets`], also evaluating `has <engine-cap>` (`canvas`, `look.<field>`, ..) against the target build.
+pub fn build_for_caps<'t>(
+    app: &'t App,
+    wanted: &[Id],
+    has: &'t dyn Fn(Id, usize) -> bool,
+    has_asset: &'t dyn Fn(&str) -> bool,
+    has_cap: &'t dyn Fn(&str) -> bool,
 ) -> Result<Built<'t>, Vec<Error>> {
     let waits = crate::explains::waits_for_itself(app);
     if !waits.is_empty() {
@@ -94,7 +113,7 @@ pub fn build_for_assets<'t>(
         let own = decl.file == app.files.len() - 1;
         (!own && has(effect, part)).then_some(id)
     }));
-    build_all(app, &wanted, Tells::Changes, has, has_asset, true)
+    build_all(app, &wanted, Tells::Changes, has, has_asset, has_cap, true)
 }
 
 /// What in the first `files` of the app can't run, with the messages that a test or `main` would give: everything with the code
@@ -168,17 +187,41 @@ fn event_of(decl: &Decl) -> Option<(Id, usize)> {
 /// The same, to run them on this computer. Each function without inputs and each test gets a start that asks for the effect
 /// [`GAVE`](crate::GAVE) with its results, and every `on change` goes along.
 pub fn build_to_run<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
-    build_all(app, wanted, Tells::All, &|_, _| true, &|_| true, true)
+    build_all(
+        app,
+        wanted,
+        Tells::All,
+        &|_, _| true,
+        &|_| true,
+        &|_| true,
+        true,
+    )
 }
 
 /// Same as [`build_to_run`], skipping inlining and branch simplification for one-shot compile-time helper modules.
 pub(crate) fn build_fast<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
-    build_all(app, wanted, Tells::All, &|_, _| true, &|_| true, false)
+    build_all(
+        app,
+        wanted,
+        Tells::All,
+        &|_, _| true,
+        &|_| true,
+        &|_| true,
+        false,
+    )
 }
 
 /// A module that works out one `let` of a file, and tells its value when that is plain.
 pub(crate) fn build_let(app: &App, id: Id) -> Result<Built<'_>, Vec<Error>> {
-    build_all(app, &[id], Tells::Results, &|_, _| true, &|_| true, true)
+    build_all(
+        app,
+        &[id],
+        Tells::Results,
+        &|_, _| true,
+        &|_| true,
+        &|_| true,
+        true,
+    )
 }
 
 fn build_all<'t>(
@@ -187,9 +230,10 @@ fn build_all<'t>(
     tells: Tells,
     has: Has<'t>,
     has_asset: HasAsset<'t>,
+    has_cap: HasCap<'t>,
     optimize: bool,
 ) -> Result<Built<'t>, Vec<Error>> {
-    let (mut made, starts) = lower(app, wanted, tells, has, has_asset);
+    let (mut made, starts) = lower(app, wanted, tells, has, has_asset, has_cap);
     let mut ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
     ids.extend(&made.others);
     let all = made.reached(&good(&made, &ids));

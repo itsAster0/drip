@@ -971,6 +971,12 @@ impl<'t> Lower<'t> {
         (self.has_asset)(&kind.path(name))
     }
 
+    /// Whether the target build supports this engine capability (`canvas`, `look.blur`, ..).
+    pub(super) fn has_cap(&self, name: &str) -> bool {
+        self.by_build.set(true);
+        (self.has_cap)(name)
+    }
+
     /// Records a bundled asset use at `span`, resolving constant text or marking it as dynamic.
     pub(super) fn note_asset(&mut self, kind: AssetKind, arg: Option<&Expr>, span: Span) {
         if self.f.code.file == self.language {

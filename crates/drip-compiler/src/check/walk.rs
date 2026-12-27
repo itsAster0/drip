@@ -28,6 +28,7 @@ macro_rules! walk {
                 | ExprKind::Local(_)
                 | ExprKind::Has(..)
                 | ExprKind::HasAsset(..)
+                | ExprKind::HasCap(..)
                 | ExprKind::Look(..)
                 | ExprKind::ThemeValue(..)
                 | ExprKind::Current(_) => {}

@@ -337,6 +337,7 @@ impl<'t> Lower<'t> {
             ExprKind::LocalSource { .. } => self.later("Sources in a view", value.span, &ty),
             ExprKind::Has(effect, part) => vec![self.bool(self.has(*effect, *part))],
             ExprKind::HasAsset(kind, name) => vec![self.bool(self.has_asset(*kind, name))],
+            ExprKind::HasCap(name) => vec![self.bool(self.has_cap(name))],
             ExprKind::Look(part, name) => vec![self.look_name(*part, name)],
             ExprKind::ThemeValue(group, name) => self.theme_value(group, name, &ty),
             ExprKind::Current(id) => self.current(*id),
