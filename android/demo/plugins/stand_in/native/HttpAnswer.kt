@@ -6,6 +6,7 @@ import drip.plugin.Tries
 import java.util.concurrent.CopyOnWriteArrayList
 import plugin.http.Http
 import plugin.http.Page
+import plugin.http.Send
 
 /** What a test can change, and what was asked. */
 object Vtop {
@@ -36,30 +37,32 @@ object Vtop {
 
 /** Answers as VTOP does. */
 class HttpAnswer(@Suppress("unused") private val app: App) : Http {
-    override fun get(call: Tries<Page>, url: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long) = this.answer(call, "get", url) { path ->
+    override fun get(call: Tries<Page>, url: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>) = this.answer(call, "get", url) { path ->
         when (path) {
-            "/attendance" -> Page(COURSES, 200, "")
-            "/vtop/open/page" -> Page("a picture", 401, "a visitor")
+            "/attendance" -> said(COURSES, 200, "")
+            "/vtop/open/page" -> said("a picture", 401, "a visitor")
             // For the app in `samples/phone`.
-            "https://marks.example.com/marks" -> Page(MARKS, 200, "")
+            "https://marks.example.com/marks" -> said(MARKS, 200, "")
             // For `report.drip`.
-            "https://campus.example.com/courses" -> Page((1..150).joinToString("\n") { "Course $it|${it * 7 % 100}" }, 200, "")
-            else -> Page("a picture", 401, "")
+            "https://campus.example.com/courses" -> said((1..150).joinToString("\n") { "Course $it|${it * 7 % 100}" }, 200, "")
+            else -> said("a picture", 401, "")
         }
     }
 
-    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long) = this.answer(call, "post", url, form["id"]) { path ->
+    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, send: Send) = this.answer(call, "post", url, form["id"]) { path ->
         when {
             // For the app in `samples/phone/notes.drip`.
-            path == "https://notes.example.com/notes" -> Page("", 200, "").also { Vtop.notes += form["text"]!! }
-            path == "https://campus.example.com/login" -> Page("welcome", 200, "session-$SECRET")
-            path == "/vtop/login" && cookies == "a visitor" -> Page("code", 200, "waits for a code")
-            cookies != "waits for a code" -> Page("Who are you?", 401, "")
-            path == "/vtop/otp" && form["otpCode"] == Vtop.code -> Page("in", 200, "signed in")
-            path == "/vtop/otp" -> Page("That code is wrong", 403, cookies)
-            else -> Page("a picture", 401, "")
+            path == "https://notes.example.com/notes" -> said("", 200, "").also { Vtop.notes += form["text"]!! }
+            path == "https://campus.example.com/login" -> said("welcome", 200, "session-$SECRET")
+            path == "/vtop/login" && cookies == "a visitor" -> said("code", 200, "waits for a code")
+            cookies != "waits for a code" -> said("Who are you?", 401, "")
+            path == "/vtop/otp" && form["otpCode"] == Vtop.code -> said("in", 200, "signed in")
+            path == "/vtop/otp" -> said("That code is wrong", 403, cookies)
+            else -> said("a picture", 401, "")
         }
     }
+
+    private fun said(body: String, status: Long, cookies: String) = Page(body, status, cookies, "")
 
     private fun answer(call: Tries<Page>, what: String, url: String, id: String? = null, page: (String) -> Page) {
         val path = url.removePrefix("https://vtop.vitap.ac.in")
