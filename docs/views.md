@@ -584,6 +584,43 @@ view Notes(count: int) {
 - **Only a box can fade or grow.** The renderer has no opacity for a `text`, `icon`, `list` or `scroll`. They can slide, or go into a `box`.
 - `dialog`, `menu`, `sheet` and a toast have their own, which a theme can change.
 
+### Springs
+
+`transition` takes either a `duration` such as `300ms` or a `spring`:
+
+```
+look card.slot { transition: spring(300, damping: 0.8) }
+
+view Slot(name: text, wide: bool) {
+  card(.slot, width: if wide { 320 } else { 140 }) { text(name) }
+}
+```
+
+- **`spring(stiffness: num = 300, damping: num = 0.8) -> Transition`**, so `transition: spring()` works without numbers. `stiffness` is how
+  hard it pulls, and `damping` is a damping ratio: `1` comes to rest without swinging past, below `1` it swings past and settles softly.
+- **The type of `transition` is `Transition`** (`enum Transition { Time(time: duration), Spring(stiffness: num, damping: num) }`), just as
+  `opacity` and `scale` take `Moving`. In a look or at a part, a plain `duration` becomes `.Time`, so `transition: 300ms` stays as it is and
+  `transition: if fast { 150ms } else { spring() }` fits both branches.
+- **Wrong values:** `0`, negative numbers, `NaN` and infinities are refused when written down (`E070`), and wrong types fail type checking.
+  When worked out at run time, a bad `stiffness` or `damping` falls back to its default (`300` or `0.8`), and the engine clamps them before
+  computing wire damping `2 * damping * sqrt(stiffness)` in `[0.01, 1e6]`.
+- **Overshoot stays safe:** width and height never go below `0`, opacity stays in `[0, 1]`, scale in `[0, 1000]`, corners and borders `>= 0`,
+  and colour blends stay in `[0, 1]`. Children are not laid out again or clipped during the spring.
+- **A change in the middle keeps its speed.** Both place and look transitions keep each channel's position and speed from the closed-form
+  spring formula (and from the slope of a timed curve when switching to a spring), so reversing a move mid-flight curves smoothly without a
+  corner or extra layout.
+- **`exit` and the test clock:** the engine computes the spring's settling time to `0.001` of the way (capped at 10 s), using the same formula
+  as the renderer. `exit` keeps the node for that long and removes it, and `drip test`, `drip replay` and `drip look` agree with the phone.
+- **`less_motion` and "Remove animations"** skip `enter` and `exit` and jump transitions to their end, as for a time.
+
+| Decision | Reason |
+|---|---|
+| `enum Transition` with `duration` coercion in looks | Matches `Moving`, `Size` and `Shadow`; works in looks, parts, themes, `if` and editor completions without new syntax |
+| Damping ratio in Drip, raw damping on the wire | A ratio (`1` = no bounce, `0.8` = soft settle) stays independent of stiffness; the wire format (`Motion::Spring`) stays unchanged |
+| Defaults `300` and `0.8` | Gentle 1.5% settle in ~0.5 s; works well for cards, list rows and timetable blocks without tuning |
+| Keep velocity per channel in the renderer | Position and velocity are linear in `(x0, v0)` with one shared basis per frame (~80 lines in Kotlin), fulfilling [later.md](later.md#motion) |
+| Same settling formula in Rust and Kotlin | `exit` ends and drops the part without a new renderer event, and tests and recordings stay deterministic |
+
 ### Tracks
 
 Motion is data, [written with normal functions](later.md#motion). They give a `Moving`, and `opacity`, `scale`, `move`, `move_down` and `rotate` in a
