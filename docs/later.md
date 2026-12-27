@@ -638,3 +638,14 @@ group of builds, and the manager only shows it.
   only the files it lacks and changes to all of them at once. Neither the server nor the phone ever puts modules together.
 - **It proves less than it sounds.** The build can show that names, types and features fit. It can't show that old and new code
   mean the same thing by a number. So the tests run on the mix, and the message says what was checked and what wasn't.
+
+### What a finger feels
+
+Use an optional effect plugin so an app without it ships no code for it.
+`Feel.select()` marks a change of day or choice with Android's clock tick.
+`Feel.confirm()` and `Feel.reject()` mark success and error on Android 11 and up.
+On Android 8–10 both use a long press. Android decides what is felt, with no permission.
+Tests count requests with `calls(Feel.select)`, even on a machine without a motor.
+
+Next, let a pager or drag opt into a tick where the renderer commits a new snap.
+Only that code knows the frame and can skip repeats. A script runs too late for that.
