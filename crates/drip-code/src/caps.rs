@@ -641,7 +641,7 @@ pub const ENGINE_EFFECT_DEPS: &[(&str, &[&str])] = &[
     ("kept.end", &[]),
     ("kept.used", &[]),
     ("lock.give", &["fn:lock_give"]),
-    ("lock.take", &[]),
+    ("lock.take", &["fn:lock_take"]),
     ("log", &["fn:log"]),
     ("look", &[]),
     ("look.set", &["proto:track"]),
@@ -711,6 +711,10 @@ pub fn parse_language_caps(language_drip: &str) -> LanguageCaps {
     let clean_lines: Vec<String> = language_drip.lines().map(strip_comment).collect();
     let mut i = 0;
     while i < clean_lines.len() {
+        if clean_lines[i].starts_with([' ', '\t']) {
+            i += 1;
+            continue;
+        }
         let line = clean_lines[i].trim();
         let rest = line.strip_prefix("pub ").unwrap_or(line);
         let first = rest.split_whitespace().next().unwrap_or("");
@@ -756,13 +760,18 @@ pub fn parse_language_caps(language_drip: &str) -> LanguageCaps {
             "view" if norm.ends_with("{ }") => {
                 views.insert(name, norm);
             }
-            "fn" if norm.ends_with("{ }") => {
+            "fn" => {
+                let header = norm
+                    .split_once('{')
+                    .map_or(norm.as_str(), |(h, _)| h)
+                    .trim()
+                    .to_string();
                 fns.entry(name)
                     .and_modify(|prev| {
                         prev.push_str(" ; ");
-                        prev.push_str(&norm);
+                        prev.push_str(&header);
                     })
-                    .or_insert(norm);
+                    .or_insert(header);
             }
             _ => {}
         }
@@ -777,31 +786,62 @@ pub fn parse_language_caps(language_drip: &str) -> LanguageCaps {
         let mut ref_types = BTreeSet::new();
         for &dep in deps {
             if let Some(vname) = dep.strip_prefix("view:") {
-                if let Some(sig) = views.get(vname) {
-                    parts.push(sig.clone());
-                    collect_type_refs(sig, &types, &mut ref_types);
-                }
+                let sig = views.get(vname).unwrap_or_else(|| {
+                    panic!("ENGINE_EFFECT_DEPS[{name}]: view `{vname}` not found in language.drip")
+                });
+                parts.push(sig.clone());
+                collect_type_refs(sig, &types, &mut ref_types);
             } else if let Some(fname) = dep.strip_prefix("fn:") {
-                if let Some(sig) = fns.get(fname) {
-                    parts.push(sig.clone());
-                    collect_type_refs(sig, &types, &mut ref_types);
-                }
+                let sig = fns.get(fname).unwrap_or_else(|| {
+                    panic!("ENGINE_EFFECT_DEPS[{name}]: fn `{fname}` not found in language.drip")
+                });
+                parts.push(sig.clone());
+                collect_type_refs(sig, &types, &mut ref_types);
             } else if let Some(tname) = dep.strip_prefix("type:") {
-                if types.contains_key(tname) {
-                    ref_types.insert(tname.to_string());
-                }
+                assert!(
+                    types.contains_key(tname),
+                    "ENGINE_EFFECT_DEPS[{name}]: type `{tname}` not found in language.drip"
+                );
+                ref_types.insert(tname.to_string());
             } else if let Some(pname) = dep.strip_prefix("proto:") {
-                let ver = mini_protocol_version(pname).unwrap_or(1);
+                let ver = mini_protocol_version(pname).unwrap_or_else(|| {
+                    panic!(
+                        "ENGINE_EFFECT_DEPS[{name}]: mini-protocol `{pname}` missing from MINI_PROTOCOLS"
+                    )
+                });
                 parts.push(format!("proto:{pname}#{ver}"));
+            } else {
+                panic!("ENGINE_EFFECT_DEPS[{name}]: unknown dependency `{dep}`");
             }
         }
         expand_types(&types, &mut ref_types);
         for t in ref_types {
-            if let Some(def) = types.get(&t) {
-                parts.push(def.clone());
-            }
+            let def = types.get(&t).unwrap_or_else(|| {
+                panic!("ENGINE_EFFECT_DEPS[{name}]: referenced type `{t}` missing from language.drip")
+            });
+            parts.push(def.clone());
         }
         digests.insert(name.to_string(), digest64(&parts.join("|")));
+    }
+
+    // Validate every `LANGUAGE_EFFECT_PROTOS` and `EFFECT_MEANINGS` entry exists.
+    for &(eff_name, protos) in LANGUAGE_EFFECT_PROTOS {
+        assert!(
+            effects.contains_key(eff_name),
+            "LANGUAGE_EFFECT_PROTOS: effect `{eff_name}` not found in language.drip"
+        );
+        for &proto in protos {
+            assert!(
+                mini_protocol_version(proto).is_some(),
+                "LANGUAGE_EFFECT_PROTOS[{eff_name}]: mini-protocol `{proto}` missing from MINI_PROTOCOLS"
+            );
+        }
+    }
+    for &(eff_name, _) in EFFECT_MEANINGS {
+        assert!(
+            ENGINE_EFFECT_DEPS.iter().any(|it| it.0 == eff_name) || effects.contains_key(eff_name),
+            "EFFECT_MEANINGS: unknown capability `{eff_name}`"
+        );
     }
 
     // 2. Language `effect` calls and events.
@@ -811,15 +851,20 @@ pub fn parse_language_caps(language_drip: &str) -> LanguageCaps {
         collect_type_refs(sig, &types, &mut ref_types);
         if let Some((_, protos)) = LANGUAGE_EFFECT_PROTOS.iter().find(|it| it.0 == name) {
             for &proto in *protos {
-                let ver = mini_protocol_version(proto).unwrap_or(1);
+                let ver = mini_protocol_version(proto).unwrap_or_else(|| {
+                    panic!(
+                        "LANGUAGE_EFFECT_PROTOS[{name}]: mini-protocol `{proto}` missing from MINI_PROTOCOLS"
+                    )
+                });
                 parts.push(format!("proto:{proto}#{ver}"));
             }
         }
         expand_types(&types, &mut ref_types);
         for t in ref_types {
-            if let Some(def) = types.get(&t) {
-                parts.push(def.clone());
-            }
+            let def = types.get(&t).unwrap_or_else(|| {
+                panic!("effect `{name}`: referenced type `{t}` missing from language.drip")
+            });
+            parts.push(def.clone());
         }
         digests.insert(name.clone(), digest64(&parts.join("|")));
     }
@@ -835,6 +880,7 @@ pub fn parse_language_caps(language_drip: &str) -> LanguageCaps {
         match def.id {
             // Plain `fill` on the wire carries only `Color` (`Int`), not `Brush`.
             12 => {
+                assert!(types.contains_key("Color"), "type `Color` missing from language.drip");
                 parts.push("wire:Color".into());
                 ref_types.insert("Color".into());
             }
@@ -842,30 +888,36 @@ pub fn parse_language_caps(language_drip: &str) -> LanguageCaps {
                 parts.push("wire:key".into());
             }
             LOOK_SHADER_FILL => {
-                let ver = mini_protocol_version("shader_spec").unwrap_or(1);
+                let ver = mini_protocol_version("shader_spec")
+                    .expect("mini-protocol `shader_spec` missing from MINI_PROTOCOLS");
                 parts.push(format!("proto:shader_spec#{ver}"));
             }
             LOOK_DYNAMIC_FILL => {
-                let ver = mini_protocol_version("shader_spec").unwrap_or(1);
+                let ver = mini_protocol_version("shader_spec")
+                    .expect("mini-protocol `shader_spec` missing from MINI_PROTOCOLS");
+                assert!(types.contains_key("Brush"), "type `Brush` missing from language.drip");
                 parts.push(format!("proto:shader_spec#{ver}"));
                 ref_types.insert("Brush".into());
             }
             _ => {
-                if let Some(&ty_text) = look_map.get(def.name) {
-                    parts.push(format!("wire:{ty_text}"));
-                    collect_type_refs(ty_text, &types, &mut ref_types);
-                    if ty_text == "Moving" {
-                        let ver = mini_protocol_version("track").unwrap_or(1);
-                        parts.push(format!("proto:track#{ver}"));
-                    }
+                let &ty_text = look_map.get(def.name).unwrap_or_else(|| {
+                    panic!("LOOK_IDS: field `{}` not found in `type Look` of language.drip", def.name)
+                });
+                parts.push(format!("wire:{ty_text}"));
+                collect_type_refs(ty_text, &types, &mut ref_types);
+                if ty_text == "Moving" {
+                    let ver = mini_protocol_version("track")
+                        .expect("mini-protocol `track` missing from MINI_PROTOCOLS");
+                    parts.push(format!("proto:track#{ver}"));
                 }
             }
         }
         expand_types(&types, &mut ref_types);
         for t in ref_types {
-            if let Some(tdef) = types.get(&t) {
-                parts.push(tdef.clone());
-            }
+            let tdef = types.get(&t).unwrap_or_else(|| {
+                panic!("LOOK_IDS[{}]: referenced type `{t}` missing from language.drip", def.name)
+            });
+            parts.push(tdef.clone());
         }
         digests.insert(format!("look:{}", def.name), digest64(&parts.join("|")));
     }
@@ -1131,5 +1183,16 @@ fn expand_types(known: &BTreeMap<String, String>, set: &mut BTreeSet<String>) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "not found in language.drip")]
+    fn parse_language_caps_panics_on_missing_dependency() {
+        let _ = parse_language_caps("type Color = new int\n");
     }
 }

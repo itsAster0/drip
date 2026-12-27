@@ -558,11 +558,25 @@ fn frozen_ids_and_per_capability_shapes_are_guarded() {
         ENGINE_EFFECT_DEPS, LOOK_IDS, MINI_PROTOCOLS, OP_DEFS, SETTING_IDS, WHENS_BITS, look_id,
         mini_protocol_version, parse_language_caps, setting_by_name, when_bit,
     };
-    use drip_code::settings::Settings;
+    use drip_code::settings::{MB, Settings};
     use drip_engine::live::own_effects;
 
     let language = include_str!("../src/language.drip");
     let caps = parse_language_caps(language);
+    assert!(
+        caps.fns
+            .get("wait")
+            .is_some_and(|sig| sig.contains("time: duration")),
+        "`wait` must have its real signature from language.drip, got {:?}",
+        caps.fns.get("wait")
+    );
+    assert!(
+        caps.fns
+            .get("lock_take")
+            .is_some_and(|sig| sig.contains("name: text")),
+        "`lock_take` must have its real signature from language.drip, got {:?}",
+        caps.fns.get("lock_take")
+    );
 
     // 1. Every `Look` field in `language.drip` has a permanent ID in `LOOK_IDS`.
     for (field, _) in &caps.look_fields {
@@ -700,6 +714,33 @@ fn frozen_ids_and_per_capability_shapes_are_guarded() {
         ],
         "Existing IDs in `SETTING_IDS` changed. IDs are permanent; append new settings at the end."
     );
+    let setting_defaults: Vec<(u16, &str, u32)> = SETTING_IDS[..13]
+        .iter()
+        .zip(Settings::default().fields())
+        .map(|(def, (name, value, _, _))| {
+            assert_eq!(def.name, name);
+            (def.id, def.name, value)
+        })
+        .collect();
+    assert_eq!(
+        setting_defaults,
+        [
+            (0, "memory", 128 * MB),
+            (1, "memory warn at", 75),
+            (2, "memory lower", 1),
+            (3, "saved", 32 * MB),
+            (4, "saved each", MB),
+            (5, "saved warn at", 28 * MB),
+            (6, "workers", 0),
+            (7, "workers memory", 64 * MB),
+            (8, "workers waiting", 64),
+            (9, "script steps", 100_000_000),
+            (10, "source kept", 32),
+            (11, "display width", 0),
+            (12, "display limit", 15),
+        ],
+        "A default in `Settings::default()` changed. Because default settings are omitted from module bytes, an older engine would use its own old default: raise `drip_code::FORMAT` or always send that setting in `Settings::custom_pairs()`."
+    );
 
     // 6. Fixed-example check for `Phone.language` 59-slot table mini-protocol.
     assert_eq!(mini_protocol_version("phone_table"), Some(1));
@@ -721,5 +762,473 @@ fn frozen_ids_and_per_capability_shapes_are_guarded() {
         ),
         ("en", "0123456789", "1", "Jan", "Monday", "MMMM y", "Mon"),
         "`phone_table` slot meaning changed; raise `phone_table` in `MINI_PROTOCOLS`"
+    );
+}
+
+fn describe_module_type(module: &drip_code::Checked, id: u16, depth: usize) -> String {
+    use drip_code::Type;
+    if depth > 6 {
+        return "...".into();
+    }
+    match &module.types[id as usize] {
+        Type::Int => "int".into(),
+        Type::Num => "num".into(),
+        Type::Bool => "bool".into(),
+        Type::Text => "text".into(),
+        Type::List(of) => format!("[{}]", describe_module_type(module, *of, depth + 1)),
+        Type::Map(k, v) => format!(
+            "[{}:{}]",
+            describe_module_type(module, *k, depth + 1),
+            describe_module_type(module, *v, depth + 1)
+        ),
+        Type::Record(rec) => {
+            let r = &module.records[*rec as usize];
+            let fields: Vec<String> = r
+                .fields
+                .iter()
+                .map(|&f| describe_module_type(module, f, depth + 1))
+                .collect();
+            let short = r.name.split_whitespace().next().unwrap_or("");
+            if short.is_empty() {
+                format!("{{{}}}", fields.join(","))
+            } else {
+                format!("{short}{{{}}}", fields.join(","))
+            }
+        }
+        Type::Opt(of) => format!("{}?", describe_module_type(module, *of, depth + 1)),
+        Type::Scope(s) => format!("scope({s})"),
+        Type::Func(f) => {
+            let v = &module.values[*f as usize];
+            let ins: Vec<String> = v
+                .inputs
+                .iter()
+                .map(|&t| describe_module_type(module, t, depth + 1))
+                .collect();
+            let outs: Vec<String> = v
+                .results
+                .iter()
+                .map(|&t| describe_module_type(module, t, depth + 1))
+                .collect();
+            format!("fn({})->({})", ins.join(","), outs.join(","))
+        }
+    }
+}
+
+fn describe_effect_wire(module: &drip_code::Checked, eff: &drip_code::Effect) -> String {
+    let kind = if eff.tells { "tell" } else { "ask" };
+    let inputs: Vec<String> = eff
+        .inputs
+        .iter()
+        .map(|&t| describe_module_type(module, t, 0))
+        .collect();
+    let results: Vec<String> = eff
+        .results
+        .iter()
+        .map(|&t| describe_module_type(module, t, 0))
+        .collect();
+    format!("{kind}({})->({})", inputs.join(","), results.join(","))
+}
+
+/// Pins the lowered module-level wire signature of every internal engine effect (`own_effects()`).
+/// If a lowering change alters slot count, order, or types while keeping the `language.drip` view/fn
+/// signature the same, this test fails so you raise `EFFECT_MEANINGS` before updating the table.
+#[test]
+fn every_own_effect_wire_signature_is_pinned() {
+    use drip_code::needs::{WORKER, WORKER_GAVE, without_hosts};
+    use drip_engine::live::own_effects;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let plugin = r#"
+pub type JobSpec { name: text, run: () -> nil! }
+pub word fn job(name: text, run: () -> nil!) -> JobSpec { JobSpec { name, run } }
+
+pub type Pipe { }
+pub effect Ping {
+  on heard: text
+  open<T>(run: (Pipe) -> T!) -> T!
+}
+pub view NativeLeaf(title: text) {
+  phone("Leaf", title: title)
+}
+pub view NativeBox(title: text, content: view) {
+  phone("Box", title: title) { content() }
+}
+"#;
+
+    let main = r#"
+use ext
+
+job BackgroundWork() {
+  if false { fail(.Offline) }
+}
+
+view CustomBadge(label: text) {
+  text(label)
+}
+
+theme Alt {
+  colors { accent: #2563EB }
+  space { small: 8 }
+  corners { card: 16 }
+  fonts { body: font("Sans", 14) }
+  view badge(label: text) { CustomBadge(label) }
+}
+
+look column.card_style {
+  pad: 8
+}
+
+fn tint(u: num, v: num, base: Color) -> Color { base }
+fn pack(area: Area) -> Placed { Placed { size: area.room ?? 0.0, parts: [] } }
+worker fn compute(x: int) -> int { x + 1 }
+fn expensive(xs: [int]) -> int {
+  var total = 0
+  for x in xs { total += x }
+  return total
+}
+
+state count = 0
+state items = [1, 2, 3]
+state page_at = 0
+state open_sheet = false
+state query = ""
+state msg = ""
+
+on every(10s) { count += 1 }
+
+behavior WearsLook() {
+  look { opacity: 0.9 }
+}
+
+view KeptChild(n: int) {
+  let total = expensive(items)
+  text("{total + n}")
+}
+
+screen Modal() -> bool over dialog {
+  column {
+    text("Confirm")
+    button("Yes") { back(true) }
+  }
+}
+
+screen Other() {
+  column {
+    text("Other")
+    button("Back") { back() }
+  }
+}
+
+screen Home() {
+  let scroller = scrolled()
+  on open {
+    log("opened")
+    span("work") {
+      wait(10ms)
+      let res = compute(1)
+      count = res
+    }
+    exclusive("job") {
+      Display.use(.Compact)
+      scroller.show("m", at: .Start)
+      Ping.open() { pipe => log("opened") } else { return }
+    }
+  }
+  on every(5s) { count += 1 }
+  on change(count) { log("{count}") }
+  on Ping.heard { text_val => msg = text_val }
+  on scroller.past(50) { _ => toast("past") }
+
+  themed(Alt) {
+    pull_to_refresh(false, () => { count += 1 }) {
+      scroll(scroll: scroller) {
+        column(.card_style, mark: "m") {
+          WearsLook()
+          KeptChild(count, pad: 4)
+          badge("b")
+          row {
+            box(fill: shader(tint, base: #2563EB, else: #2563EB)) {
+              says(.Button, "Tap")
+              tap { count += 1 }
+              tap_at { spot => msg = "{spot.x}" }
+              action("Act") { count += 1 }
+              text("hello")
+            }
+            card {
+              paragraph {
+                text("hi ")
+                link("open") { go(Other()) }
+              }
+            }
+            stack {
+              space(4)
+              icon("star")
+              image(picture("logo"))
+              tooltip("Tip") {
+                button("Ask") {
+                  let ok = ask(Modal()) else { return }
+                  if ok { toast("yes") }
+                }
+              }
+              input(query, hint: "Search") { next => query = next }
+            }
+          }
+          grid(2) {
+            for item in ["a", "b"] {
+              text(item)
+            }
+          }
+          list(["x", "y"], scroll: scroller) { item => text(item) }
+          pager(["p1", "p2"], page_at, next => { page_at = next }) { item => text(item) }
+          zoom(3.0) { text("z") }
+          canvas("Chart", width: 40, height: 40) { w, h => [circle(w / 2, h / 2, 10, fill: #2563EB)] }
+          labels(at: (w, h) => [anchor(w / 2, h / 2, across: .Center, down: .Center)]) { text("L") }
+          arranged(pack, pack) { text("A") }
+          NativeLeaf("leaf")
+          NativeBox("box") { text("inside") }
+          sheet(open_sheet, () => { open_sheet = false }) { text("sheet") }
+        }
+      }
+    }
+  }
+}
+
+fn main() {
+  Alt.use()
+  open(Home())
+}
+"#;
+
+    let sources = [
+        Source {
+            name: "main",
+            text: main,
+            plugin: false,
+        },
+        Source {
+            name: "ext",
+            text: plugin,
+            plugin: true,
+        },
+    ];
+    let checked = check(&sources);
+    let app = checked
+        .app
+        .unwrap_or_else(|| panic!("check errors: {:?}", checked.errors));
+    let main_id = app
+        .decls
+        .iter()
+        .position(|d| d.file == 0 && d.name == "main")
+        .expect("main fn");
+    let built = drip_compiler::build_for(&app, &[main_id], &|_, _| true)
+        .unwrap_or_else(|e| panic!("build: {e:?}"));
+
+    let mut seen: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for eff in &built.module.effects {
+        let (raw, _) = without_hosts(&eff.name);
+        let key = if raw.starts_with(WORKER) || raw == WORKER_GAVE {
+            "worker".to_string()
+        } else {
+            raw.to_string()
+        };
+        seen.entry(key)
+            .or_default()
+            .insert(describe_effect_wire(&built.module, eff));
+    }
+
+    let own: BTreeSet<&str> = own_effects().collect();
+    let missing: Vec<&str> = own
+        .iter()
+        .copied()
+        .filter(|name| !seen.contains_key(*name))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "every own_effects() entry must be exercised by this test; missing: {missing:?}"
+    );
+
+    let mut actual: Vec<(String, Vec<String>)> = own
+        .iter()
+        .map(|&name| {
+            let sigs: Vec<String> = seen[name].iter().cloned().collect();
+            (name.to_string(), sigs)
+        })
+        .collect();
+    actual.sort();
+
+    const EXPECTED: &[(&str, &[&str])] = &[
+        ("close", &["tell(int)->()"]),
+        ("display.size", &["tell(int)->()"]),
+        (
+            "draw.above",
+            &[
+                "tell(int,int,fn()->(),bool,num,int,int)->()",
+                "tell(int,int,fn()->(),bool,num,int,num,int,int)->()",
+            ],
+        ),
+        ("draw.action", &["tell(int,int,text,fn()->())->()"]),
+        ("draw.anchors", &["tell([Anchor{num,num,int,int}])->()"]),
+        (
+            "draw.arranged",
+            &["tell(int,int,fn(Area{bool,num,num,[Piece{num,num,num,bool,num,bool,num,num,num}]})->(),fn(Area{bool,num,num,[Piece{num,num,num,bool,num,bool,num,num,num}]})->(),text)->()"],
+        ),
+        (
+            "draw.box",
+            &[
+                "tell(int,int)->()",
+                "tell(int,int,int,int,num)->()",
+                "tell(int,int,int,int,num,int,int,num)->()",
+                "tell(int,int,int,int,num,text)->()",
+                "tell(int,int,int,text)->()",
+            ],
+        ),
+        (
+            "draw.button",
+            &["tell(int,int,text,bool,text,fn()->())->()"],
+        ),
+        (
+            "draw.canvas",
+            &["tell(int,int,text,fn(num,num)->(),text,int,int,num,int,int,num)->()"],
+        ),
+        ("draw.card", &["tell(int,int)->()"]),
+        (
+            "draw.column",
+            &["tell(int,int)->()", "tell(int,int,int,text)->()"],
+        ),
+        ("draw.drag", &["tell(int,int,int,text,int,bool)->()"]),
+        (
+            "draw.dressed",
+            &["tell(int,int,int)->()", "tell(int,int,int,int,num)->()"],
+        ),
+        ("draw.end", &["tell()->()"]),
+        ("draw.grid", &["tell(int,int,int)->()"]),
+        ("draw.holder", &["tell(int,int,text,text,text)->()"]),
+        ("draw.icon", &["tell(int,int,text,text)->()"]),
+        ("draw.image", &["tell(int,int,text,text)->()"]),
+        (
+            "draw.input",
+            &["tell(int,int,text,int,text,bool,int,int,bool,bool,int,bool,bool,text,fn()->(),fn()->(),fn(text)->(),bool,bool)->()"],
+        ),
+        ("draw.item", &["tell(text)->()"]),
+        ("draw.labels", &["tell(int,int,fn(num,num)->(),text)->()"]),
+        ("draw.link", &["tell(int,int,text,fn()->())->()"]),
+        (
+            "draw.list",
+            &["tell(int,int,[text],fn(text)->(),text,int,text,int)->()"],
+        ),
+        ("draw.loop", &["tell(int)->()"]),
+        (
+            "draw.pages",
+            &["tell(int,int,int,fn(int)->(),bool,bool,int,int,num,num,int,num,int,num)->()"],
+        ),
+        ("draw.paragraph", &["tell(int,int)->()"]),
+        ("draw.phone", &["tell(int,int,text,text,text)->()"]),
+        ("draw.placed", &["tell(Placed{[Place{num,num}],num})->()"]),
+        ("draw.row", &["tell(int,int)->()"]),
+        (
+            "draw.says",
+            &["tell(int,int,int,text,text,bool,bool,bool)->()"],
+        ),
+        ("draw.scroll", &["tell(int,int,bool,int)->()"]),
+        (
+            "draw.shapes",
+            &["tell([Figure{int,num,num,num,num,num,[{int,num,num,num,num,num,num}]?,Brush{int,int,num,num,num,num,[int]?,[num]?,text}?,Brush{int,int,num,num,num,num,[int]?,[num]?,text}?,num,bool,[num]?}])->()"],
+        ),
+        ("draw.space", &["tell(int,int,num)->()"]),
+        (
+            "draw.stack",
+            &[
+                "tell(int,int)->()",
+                "tell(int,int,int,int,num,int,int,num)->()",
+            ],
+        ),
+        ("draw.swipe", &["tell(int,int,fn()->())->()"]),
+        ("draw.tap", &["tell(int,int,fn()->())->()"]),
+        (
+            "draw.tap_at",
+            &["tell(int,int,fn(Spot{num,num,num,num})->(),text)->()"],
+        ),
+        ("draw.text", &["tell(int,int,text,bool)->()"]),
+        ("draw.themed", &["tell(int,int,text)->()"]),
+        ("draw.tip", &["tell(int,int,text)->()"]),
+        (
+            "draw.wears",
+            &["tell(int,int,int,int,num,text)->()"],
+        ),
+        (
+            "draw.zooms",
+            &["tell(int,int,num,int,int,num,int,int,num)->()"],
+        ),
+        ("every", &["ask(int,text)->()"]),
+        ("kept.begin", &["tell(int,bool)->()"]),
+        ("kept.end", &["tell()->()"]),
+        ("kept.used", &["tell(int)->()"]),
+        ("lock.give", &["tell(text)->()"]),
+        ("lock.take", &["ask(text)->(bool)"]),
+        ("look", &["tell(int,int)->()"]),
+        (
+            "look.set",
+            &[
+                "tell(int,int,int)->()",
+                "tell(int,int,int,int,num,num)->()",
+                "tell(int,int,int,num)->()",
+                "tell(int,int,int,num,text)->()",
+                "tell(int,int,num)->()",
+                "tell(int,int,text,num,bool)->()",
+            ],
+        ),
+        ("on.change", &["tell(int,int,int,text,fn()->())->()"]),
+        (
+            "on.drag",
+            &["tell(int,int,int,text,fn(Drag{num,num,num,num},num)->())->()"],
+        ),
+        ("on.every", &["tell(int,int,text,fn()->())->()"]),
+        ("on.open", &["tell(int,text,fn()->())->()"]),
+        ("on.past", &["tell(int,int,num,text,fn(bool)->())->()"]),
+        ("on.sent", &["tell(int,text,text,fn(text)->())->()"]),
+        ("screen.answer", &["ask()->({bool,bool})"]),
+        ("screen.ask", &["tell(fn()->())->()"]),
+        (
+            "screen.back",
+            &["tell()->()", "tell({bool,bool})->()"],
+        ),
+        ("screen.go", &["tell(fn()->())->()"]),
+        ("screen.open", &["tell(fn()->())->()"]),
+        ("screen.over", &["tell()->()"]),
+        ("screen.toast", &["tell(fn()->())->()"]),
+        ("scroll.show", &["tell(int,text,int,bool)->()"]),
+        ("shader.def", &["tell(int,text)->()"]),
+        ("theme", &["tell(int,int)->()"]),
+        ("theme.color", &["tell(int,int,bool)->()"]),
+        ("theme.corner", &["tell(int,num)->()"]),
+        ("theme.font", &["tell(int,text,num,bool)->()"]),
+        ("theme.space", &["tell(int,num)->()"]),
+        ("theme.use", &["tell(text)->()"]),
+        ("theme.view", &["tell(text,text)->()"]),
+        ("wait", &["ask(int)->()"]),
+        ("word", &["tell(text,text,text)->()"]),
+        ("word.done", &["ask()->()"]),
+        ("word.failed", &["ask(text)->()"]),
+        ("word.field", &["tell(text,text)->()"]),
+        ("worker", &["ask(int)->()", "ask(int)->(int)"]),
+    ];
+
+    let expected_map: BTreeMap<&str, &[&str]> = EXPECTED.iter().copied().collect();
+    for (name, sigs) in &actual {
+        let Some(&want) = expected_map.get(name.as_str()) else {
+            panic!(
+                "New own effect `{name}` is missing from EXPECTED in `every_own_effect_wire_signature_is_pinned`. Add it with its wire signature: {sigs:?}"
+            );
+        };
+        let got: Vec<&str> = sigs.iter().map(String::as_str).collect();
+        assert_eq!(
+            got, want,
+            "Wire signature of internal engine effect `{name}` changed (lowering altered its slots/order/types). Raise `{name}` in `drip_code::caps::EFFECT_MEANINGS` before updating this table."
+        );
+    }
+    assert_eq!(
+        expected_map.len(),
+        actual.len(),
+        "EXPECTED has stale entries not in own_effects()"
     );
 }

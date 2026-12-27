@@ -322,7 +322,8 @@ fn build_all<'t>(
     let mut module = emit::module(funcs, &numbers, &made.types, &made.tables, &lent, consts);
     module.settings = app.settings;
     let language = app.files.len().saturating_sub(1);
-    let (needs, look_places, when_places) = collect_needs(&module, &numbers, &chosen, language);
+    let (needs, look_places, when_places) =
+        collect_needs(app, &module, &numbers, &chosen, language)?;
     module.needs = needs;
     let module = drip_code::check(module).map_err(|refused| {
         let place = places
@@ -857,13 +858,32 @@ impl Made<'_> {
     }
 }
 
+/// Whether an effect name is an internal/test-runner synthetic hook rather than an engine capability.
+fn is_synthetic_effect(raw_without_tell: &str) -> bool {
+    raw_without_tell.starts_with("view ")
+        || raw_without_tell.starts_with(ANSWER)
+        || raw_without_tell == crate::GAVE
+        || raw_without_tell == crate::EVENT
+        || raw_without_tell == "test.wait"
+        || raw_without_tell == "test.wake"
+        || raw_without_tell.starts_with(crate::ANSWERED)
+        || raw_without_tell.starts_with(crate::SIM_MISSING)
+        || raw_without_tell.starts_with(crate::SIM_ERROR)
+        || raw_without_tell.starts_with(crate::SIM_EVENT)
+        || raw_without_tell.starts_with(crate::CAME)
+        || raw_without_tell.starts_with(crate::HAPPEN)
+        || raw_without_tell.starts_with(crate::OLDER)
+}
+
 /// Collects the engine capabilities, look IDs, and `Whens` bits referenced by the final emitted module.
+/// Returns a compiler error if any engine capability used by the module has no shape digest.
 fn collect_needs(
+    app: &App,
     module: &drip_code::Module,
     numbers: &HashMap<FuncId, usize>,
     chosen: &HashMap<FuncId, emit::Chosen>,
     language: usize,
-) -> (ModuleNeeds, BTreeMap<u16, Place>, BTreeMap<u8, Place>) {
+) -> Result<(ModuleNeeds, BTreeMap<u16, Place>, BTreeMap<u8, Place>), Vec<Error>> {
     let mut whens = 0u64;
     let mut look_places: BTreeMap<u16, Place> = BTreeMap::new();
     let mut when_places: BTreeMap<u8, Place> = BTreeMap::new();
@@ -887,44 +907,86 @@ fn collect_needs(
     }
     let looks: Vec<u16> = look_places.keys().copied().collect();
 
+    let mut user_effects: HashSet<String> = HashSet::new();
+    for (id, decl) in app.decls.iter().enumerate() {
+        if decl.file != language
+            && let DeclKind::Effect { calls, .. } = &decl.kind
+        {
+            for part in 0..calls.len() {
+                user_effects.insert(app.effect_name(id, part));
+            }
+        }
+    }
+
     let digests = &language_caps().digests;
     let mut caps = BTreeMap::new();
-    let mut add_cap = |name: &str| {
+    let mut errors = Vec::new();
+    let mut require_cap = |name: &str, errors: &mut Vec<Error>| {
         if let Some(&digest) = digests.get(name) {
             caps.insert(name.to_string(), digest);
+        } else {
+            errors.push(Error {
+                code: OWN_MISTAKE.into(),
+                message: format!("Engine capability `{name}` has no shape digest"),
+                ..Error::default()
+            });
         }
     };
 
     for effect in &module.effects {
+        let stripped = effect
+            .name
+            .strip_prefix(drip_code::needs::TELL)
+            .unwrap_or(&effect.name);
+        if is_synthetic_effect(stripped) {
+            continue;
+        }
         let (raw, _) = without_hosts(&effect.name);
         if raw.starts_with(WORKER) || raw == WORKER_GAVE {
-            add_cap("worker");
-        } else {
-            add_cap(raw);
+            require_cap("worker", &mut errors);
+        } else if !user_effects.contains(raw) {
+            require_cap(raw, &mut errors);
         }
     }
     for start in &module.starts {
-        if let Some(event) = heard(&start.name) {
-            add_cap(event);
+        if let Some(event) = heard(&start.name)
+            && !matches!(event, "change" | "changes" | "changed")
+            && !user_effects.contains(event)
+        {
+            require_cap(event, &mut errors);
         }
     }
     for &id in &looks {
-        if let Some(def) = drip_code::caps::look_by_id(id) {
-            add_cap(&format!("look:{}", def.name));
+        match drip_code::caps::look_by_id(id) {
+            Some(def) => require_cap(&format!("look:{}", def.name), &mut errors),
+            None => errors.push(Error {
+                code: OWN_MISTAKE.into(),
+                message: format!("Unknown look ID `{id}` has no shape digest"),
+                ..Error::default()
+            }),
         }
     }
     for bit in 0..64u8 {
-        if (whens & (1u64 << bit)) != 0
-            && let Some(def) = drip_code::caps::when_by_bit(bit)
-        {
-            add_cap(&format!("when:{}", def.name));
+        if (whens & (1u64 << bit)) != 0 {
+            match drip_code::caps::when_by_bit(bit) {
+                Some(def) => require_cap(&format!("when:{}", def.name), &mut errors),
+                None => errors.push(Error {
+                    code: OWN_MISTAKE.into(),
+                    message: format!("Unknown when bit `{bit}` has no shape digest"),
+                    ..Error::default()
+                }),
+            }
         }
     }
     for name in module.settings.custom_names() {
-        add_cap(&format!("setting:{name}"));
+        require_cap(&format!("setting:{name}"), &mut errors);
     }
 
-    (
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    Ok((
         ModuleNeeds {
             whens,
             looks,
@@ -932,5 +994,42 @@ fn collect_needs(
         },
         look_places,
         when_places,
-    )
+    ))
+}
+
+#[cfg(test)]
+mod needs_tests {
+    use super::*;
+    use drip_code::{Effect, Module};
+
+    #[test]
+    fn missing_engine_effect_digest_is_a_compiler_error() {
+        let mut module = Module::default();
+        module.effects.push(Effect {
+            name: "draw.unknown_future_part".into(),
+            tells: true,
+            inputs: vec![],
+            results: vec![],
+        });
+        let app = crate::check(&[crate::Source {
+            name: "main",
+            text: "fn main() { }",
+            plugin: false,
+        }])
+        .app
+        .unwrap();
+        let err = collect_needs(
+            &app,
+            &module,
+            &HashMap::new(),
+            &HashMap::new(),
+            app.files.len() - 1,
+        )
+        .unwrap_err();
+        assert!(
+            err.iter()
+                .any(|e| e.message.contains("draw.unknown_future_part")),
+            "{err:?}"
+        );
+    }
 }
