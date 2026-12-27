@@ -216,6 +216,9 @@ From Android 14 on the page follows the finger that comes in from the edge, and 
 2. When the user gives up, the renderer brings the page and any shared part back to `from` by a spring (keeping the finger's speed), and then sends `backs` again. The page below goes, and keeps its state.
 3. When the user goes through with it, `back` comes as ever. The top page fades from where it is (ignoring touches and screen readers immediately), the one below is there already, and the engine sends `share` with `along` 0 for each matching pair (dropping `from`) so the flight continues from its live mid-gesture place without jumping back.
 
+- **A shared part goes its way with the finger.** `share` with `along` 1 comes in the block that draws the page below, and both boxes stay. The part is seen once, over both
+  pages: at 0 where `from` is, at 1 where `to` is. Both are read anew for each frame, so their pages' motion and scroll count, and so does a flight that hadn't landed. When the user
+  gives up, the part goes back with the page. When not, `share` with `along` 0 goes on from where it's seen. Until then taps do nothing, and a screen reader finds only `from`.
 - **A page that is only seen this way starts no fetch**, because it's still under another one.
 - What lies over a page, such as a dialog, just closes. On the last page nothing follows: Android shows its home below only
   for an app that never hears of a back.

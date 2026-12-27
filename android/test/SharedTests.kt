@@ -162,6 +162,75 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "shared: back gesture begins where a flight still lands, or loses its page" to {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val back = renderer.screen.back
+            // `show` waits for a rest, and then the flight would be over.
+            fun now(write: Writer.() -> Unit) {
+                val block = Writer.block().apply(write).take()
+                onEngine { renderer.present(block) }
+                main {}
+            }
+            show {
+                motions(1).timed(3000f, 0f, 0f, 1f, 1f)
+                look(0, sFilled(S_WHITE))
+                sBox(0, 10, 0, 100, 200, 200, 200, sFilled(S_RED))
+            }
+            now {
+                sBox(0, 20, 0, 700, 1200, 300, 300, sFilled(S_BLUE))
+                share(20, 10, 1)
+                drop(10)
+            }
+            until("on its way") { flightOf(20)!!.curLeft > 200f }
+            val landing = main { flightOf(20)!! }
+            main { back.begin(false) }
+            now {
+                sBox(0, 30, 0, 100, 200, 200, 200, sFilled(S_RED))
+                share(30, 20, 1, 1)
+            }
+            main {
+                val f = flightOf(30)!!
+                same(f, flightOf(20))
+                same(listOf(f), renderer.screen.flights.toList(), "seen once")
+                f.syncLive()
+                same(landing.curLeft, f.curLeft, "begins where it was seen")
+                check(f.curLeft < 690f) { "it jumped to its end" }
+                back.go(0.5f)
+                f.syncLive()
+                same((landing.curLeft + 100f) / 2, f.curLeft)
+            }
+            savePng("shared-back-landing", rawPixels())
+            // Dropping only the page below gives the first flight back.
+            now { drop(30) }
+            main {
+                same(landing, flightOf(20))
+                same(listOf(landing), renderer.screen.flights.toList())
+                same(0, back.shared)
+            }
+            until("landed") { flightOf(20) == null }
+            same(true, main { renderer.screen.flights.isEmpty() })
+
+            now {
+                sBox(0, 40, 0, 100, 200, 200, 200, sFilled(S_RED))
+                share(40, 20, 1)
+                drop(20)
+            }
+            until("on its way again") { flightOf(40)!!.curTop < 1100f }
+            main { back.begin(false) }
+            now {
+                sBox(0, 50, 0, 700, 1200, 300, 300, sFilled(S_BLUE))
+                share(50, 40, 1, 1)
+            }
+            main { back.go(0.3f) }
+            now { drop(40) }
+            main {
+                same(null, flightOf(50))
+                same(true, renderer.screen.flights.isEmpty(), "nothing is left of either flight")
+                same(0, back.shared)
+            }
+        }
+    },
+
     "shared: back gesture ends in the first frame or loses a partner" to {
         if (android.os.Build.VERSION.SDK_INT >= 34) {
             val back = renderer.screen.back

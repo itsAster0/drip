@@ -97,7 +97,7 @@ internal class Screen(
             if (view is ViewGroup) for (i in 0 until view.childCount) each(view.getChildAt(i))
         }
         each(root)
-        for (i in flights.indices.reversed()) flights[i].cancel()
+        while (flights.isNotEmpty()) flights.last().cancel()
         for (i in pendingFlights.indices) pendingFlights[i].release()
         pendingFlights.clear()
         events.close()

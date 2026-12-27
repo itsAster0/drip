@@ -140,9 +140,11 @@ internal fun drawChildrenSnapshot(group: ViewGroup, canvas: Canvas) {
 
 /** Captures [from] before it is dropped: from its active flight if mid-motion, otherwise from the view tree. */
 internal fun captureShared(screen: Screen, from: BoxPart, live: Boolean = false): CapturedShared? {
-    if (live) from.flight?.cancel()
     val active = from.flight
-    if (active != null) {
+    if (live) {
+        // Another gesture's flight ends here. One that still lands goes on, and the gesture begins where it's seen.
+        if (active?.source != null) active.cancel()
+    } else if (active != null) {
         active.sample(System.nanoTime() / 1_000_000L)
         val w = active.curWidth.roundToInt()
         val h = active.curHeight.roundToInt()
@@ -227,9 +229,13 @@ internal class SharedFlight(
     private var finished = false
     private var content: OldContent? = from.content
 
-    internal fun peekContent(): OldContent? = content
+    /** The flight that still brought [source] to its place when the gesture began. */
+    private var landing: SharedFlight? = null
+
+    internal fun peekContent(): OldContent? = landing?.peekContent() ?: content
 
     internal fun takeContent(): OldContent? {
+        landing?.let { return it.takeContent() }
         val taken = content
         content = null
         return taken
@@ -275,7 +281,7 @@ internal class SharedFlight(
         target.invalidate()
         screen.root.invalidate()
         if (source != null) {
-            source.flight?.cancel()
+            landing = source.flight?.also { screen.flights -= it }
             source.flight = this
             source.invalidate()
             target.access.weigh()
@@ -327,7 +333,17 @@ internal class SharedFlight(
         if (target.flight === this) target.flight = null
         if (source != null) {
             screen.back.shared--
+            val before = landing
+            landing = null
             if (source.flight === this) source.flight = null
+            if (before != null && !before.finished) {
+                if (source.node != null && source.flight == null) {
+                    source.flight = before
+                    screen.flights += before
+                } else {
+                    before.cancel()
+                }
+            }
             source.invalidate()
             target.access.weigh()
         }
@@ -382,6 +398,16 @@ internal class SharedFlight(
             // Both boxes are still mounted. Sample after layout, scroll and the page's own transforms.
             if (!windowRect(screen.root, source, goalRect)) return
             source.snapshotLook(from.numbers, from.colours)
+            if (landing?.finished == true) landing = null
+            landing?.let {
+                it.syncLive()
+                goalRect[0] = it.curLeft
+                goalRect[1] = it.curTop
+                goalRect[2] = it.curWidth
+                goalRect[3] = it.curHeight
+                it.curNumbers.copyInto(from.numbers)
+                it.curColours.copyInto(from.colours)
+            }
             val part = screen.back.way(Follow.BACK).coerceIn(0f, 1f)
             for (i in 0..3) raw[i] = goalRect[i] * (1f - part) + liveRect[i] * part
             for (i in curNumbers.indices) raw[4 + i] = from.numbers[i] * (1f - part) + toNumbers[i] * part
@@ -404,7 +430,7 @@ internal class SharedFlight(
         for (i in curColours.indices) {
             curColours[i] = BoxPart.mix(from.colours[i], toColours[i], mix)
         }
-        curHasSecond = (source?.hasGradient ?: from.hasSecond) || target.hasGradient
+        curHasSecond = (landing?.curHasSecond ?: source?.hasGradient ?: from.hasSecond) || target.hasGradient
     }
 
     private fun shift(i: Int) = if (source == null) liveRect[i] - goalRect[i] else 0f
@@ -443,12 +469,23 @@ internal class SharedFlight(
     }
 
     /** Draws only the crossfading children (used both during flight and when interrupted into a new flight). */
-    fun drawContents(canvas: Canvas, old: OldContent? = content) {
+    fun drawContents(canvas: Canvas, old: OldContent? = peekContent()) {
         val oldAlpha = 1f - mix
         val newAlpha = mix
         val rtl = screen.direction == View.LAYOUT_DIRECTION_RTL
-        if (source != null) drawLive(canvas, source, oldAlpha, rtl, goalRect)
-        if (old != null && oldAlpha > 0.004f) {
+        val before = landing
+        if (before != null) {
+            if (oldAlpha > 0.004f) {
+                val s = canvas.save()
+                if (rtl) canvas.translate(curWidth - before.curWidth, 0f)
+                @Suppress("DEPRECATION")
+                if (oldAlpha < 0.996f) canvas.saveLayerAlpha(0f, 0f, before.curWidth, before.curHeight, (oldAlpha * 255f + 0.5f).toInt())
+                before.drawContents(canvas, old)
+                canvas.restoreToCount(s)
+            }
+        } else if (source != null) {
+            drawLive(canvas, source, oldAlpha, rtl, goalRect)
+        } else if (old != null && oldAlpha > 0.004f) {
             val dx = if (rtl) curWidth - old.width else 0f
             val s = canvas.save()
             canvas.translate(dx, 0f)
