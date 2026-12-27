@@ -2463,7 +2463,7 @@ fn work(n: int) -> int {
 screen Home() {
   text("{out}")
   button("Fast") { out = work(500) }
-  button("Slow") { out = work(4000000) }
+  button("Slow") { out = work(12000000) }
 }
 test "tap" {
   open(Home())
