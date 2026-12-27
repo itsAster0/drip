@@ -42,6 +42,31 @@ fn main() -> [int] { [round(2.5), floor(-1.5), ceil(2.1), ceil(2.0), ceil(-1.5),
 // = [1, 2, 5, 2.5]
 fn main() -> [num] { [min(1, 2), max(1, 2), abs(-5), abs(2.5)] }
 
+// = [.N(0), .N(1), .N(1), .N(0), .N(0), .N(-1), .N(-1), .N(0), .B(true), .B(true), .B(true), .B(true), .B(true)]
+fn main() -> [Trig] {
+  let half_pi = 1.5707963267948966
+  let pi = 3.141592653589793
+  let inf = 1.0 / 0
+  let nan = 0.0 / 0
+  let wobble: (num) -> num = t => sin(t * 12) * (1 - t) * 8
+  return [
+    .N(sin(0)),
+    .N(cos(0)),
+    .N(round(sin(half_pi) * 1000000) / 1000000),
+    .N(round(cos(half_pi) * 1000000) / 1000000),
+    .N(round(sin(pi) * 1000000) / 1000000),
+    .N(round(cos(pi) * 1000000) / 1000000),
+    .N(round(sin(-half_pi) * 1000000) / 1000000),
+    .N(round(cos(-half_pi) * 1000000) / 1000000),
+    .B(abs(sin(1.0) - 0.8414709848078965) < 0.000000000000001 && abs(cos(1.0) - 0.5403023058681398) < 0.000000000000001),
+    .B(abs(sin(1000.0) - 0.8268795405320025) < 0.00000000000001 && abs(cos(-1000.0) - 0.5623790762907029) < 0.00000000000001),
+    .B(sin(inf) != sin(inf) && cos(-inf) != cos(-inf) && sin(nan) != sin(nan)),
+    .B(abs(sin(10000000.0) * sin(10000000.0) + cos(10000000.0) * cos(10000000.0) - 1.0) < 0.0000000000001),
+    .B(abs(wobble(0.5) - sin(6.0) * 4.0) < 0.000000000000001),
+  ]
+}
+enum Trig { N(n: num), B(b: bool) }
+
 // = [true, false, true, false]
 fn main() -> [bool] {
   let x = 4.0

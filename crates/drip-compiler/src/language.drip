@@ -330,6 +330,61 @@ pub fn ceil(n: num) -> int {
 /// Whole numbers, rounded down.
 pub fn div(a: int, b: int) -> int { }
 
+fn sin_k(r: num) -> num {
+  let z = r * r
+  let v = z * r
+  let p = -0.16666666666666632 + z * (
+    0.00833333333332249 + z * (
+      -0.0001984126982985795 + z * (
+        0.0000027557313707070068 + z * (
+          -0.000000025050760253406863 + z * 0.000000000158969099521155
+        )
+      )
+    )
+  )
+  return r + v * p
+}
+
+fn cos_k(r: num) -> num {
+  let z = r * r
+  let p = 0.0416666666666666 + z * (
+    -0.001388888888887411 + z * (
+      0.00002480158728947673 + z * (
+        -0.00000027557314351390663 + z * (
+          0.000000002087572321298175 - z * 0.000000000011359647557788195
+        )
+      )
+    )
+  )
+  return 1.0 - 0.5 * z + z * z * p
+}
+
+fn trig(x: num, shift: int) -> num {
+  var y = x
+  if abs(y) >= 1000000.0 { y = y % 6.283185307179586 }
+  let n = floor(y * 0.6366197723675814 + 0.5)
+  let r = (y - n * 1.5707963267341256) - n * 0.00000000006077100506506192 - n * 0.0000000000000000000020222662487959506
+  let q = (n + shift) % 4
+  if q == 0 { return sin_k(r) }
+  if q == 1 { return cos_k(r) }
+  if q == 2 { return -sin_k(r) }
+  return -cos_k(r)
+}
+
+/// Sine of `x` in radians. Pure and identical on every phone.
+pub fn sin(x: num) -> num {
+  if x - x != 0 { return 0.0 / 0 }
+  if x == 0 { return x }
+  return trig(x, 0)
+}
+
+/// Cosine of `x` in radians. Pure and identical on every phone.
+pub fn cos(x: num) -> num {
+  if x - x != 0 { return 0.0 / 0 }
+  if x == 0 { return 1.0 }
+  return trig(x, 1)
+}
+
 fn range(from: int, to: int) -> [int] {
   var all: [int] = []
   for i in from..to { all.push(i) }
