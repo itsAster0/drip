@@ -51,8 +51,13 @@ pub fn words(page: Page, part: Part) -> text {
 
 /// The words in each cell of a table, row by row. A table inside of a cell belongs to its cell.
 pub fn rows(page: Page, where: text) -> [[text]] {
+  let table = first(page, where) else { return [] }
+  return rows_of(page, table)
+}
+
+/// The rows of a table already found, such as one from `page.all("table")`.
+pub fn rows_of(page: Page, table: Part) -> [[text]] {
   var rows: [[text]] = []
-  let table = first(page, where) else { return rows }
   var row: [text] = []
   var at = table.at + 1
   while at < table.end {
@@ -68,12 +73,39 @@ pub fn rows(page: Page, where: text) -> [[text]] {
   return rows
 }
 
-/// What a form would send for the field with this name, such as a hidden one.
+/// The first nonempty value, or "" when all are empty. Use `fields` to keep duplicates.
 pub fn field(page: Page, name: text) -> text? {
+  var found: text? = nil
   for part in page.parts {
-    if part.tag == "input" && part.attributes["name"] == name { return part.attributes["value"] ?? "" }
+    let value = input_value(part, name) else { continue }
+    if value != "" { return value }
+    found = value
   }
-  return nil
+  return found
+}
+
+/// Values of named inputs in page order, including empty values. No submit button was pressed.
+pub fn fields(page: Page, name: text) -> [text] {
+  var values: [text] = []
+  for part in page.parts {
+    if let value = input_value(part, name) { values.push(value) }
+  }
+  return values
+}
+
+fn input_value(part: Part, name: text) -> text? {
+  if part.tag != "input" || name == "" { return nil }
+  let attrs = part.attributes
+  if attrs["name"] != name || attrs.has("disabled") { return nil }
+  let kind = small(attrs["type"] ?? "")
+  if kind == "checkbox" || kind == "radio" {
+    if !attrs.has("checked") { return nil }
+    return attrs["value"] ?? "on"
+  }
+  if kind == "submit" || kind == "reset" || kind == "button" || kind == "image" || kind == "file" {
+    return nil
+  }
+  return attrs["value"] ?? ""
 }
 
 // Reading.
@@ -370,6 +402,13 @@ test "a table as rows, with a table in a cell" {
   check(rows(page, "#none") == [])
 }
 
+test "a table picked by position" {
+  let page = read("<table><tr><td>One</table><table><tr><th>Two<tr><td>Three</table>")
+  let tables = page.all("table")
+  check(page.rows_of(tables[1]) == [["Two"], ["Three"]])
+  check(page.rows("table") == page.rows_of(tables[0]))
+}
+
 test "finds parts by their tag, id and class" {
   let page = read(sample)
   check(all(page, "p").map(it => words(page, it)) == ["First", "Second bold line"])
@@ -384,8 +423,23 @@ test "finds parts by their tag, id and class" {
 test "the fields of a form, with their quotes" {
   let page = read(sample)
   check(field(page, "_csrf") == "a>b")
-  check(field(page, "user") == "")
+  check(field(page, "user") == nil)
   check(field(page, "password") == nil)
+}
+
+test "a form keeps duplicate values in order, even an empty one" {
+  let page = read(
+    [
+      "<input name=x><input name=x disabled value=no><input name=x type=hidden value=first>"
+      "<input name=x type=checkbox><input name=x type=CHECKBOX checked>"
+      "<input name=x type=radio value=no><input name=x type=radio checked value=second>"
+      "<input name=x type=submit value=no><input name=blank value=''>"
+    ].join("")
+  )
+  check(page.field("x") == "first")
+  check(page.fields("x") == ["", "first", "on", "second"])
+  check(page.field("blank") == "")
+  check(page.fields("missing") == [])
 }
 
 test "scripts, styles and comments aren't read" {

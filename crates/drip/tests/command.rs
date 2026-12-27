@@ -2782,3 +2782,28 @@ fn main() { in_time(1h) }
         "A stand-in for tests is written here, and no plugin has it",
     );
 }
+
+#[test]
+fn a_page_offers_both_ways_to_read_rows_and_fields() {
+    let files = [
+        (
+            "plugins/html.drip",
+            include_str!("../../../samples/phone/plugins/html.drip"),
+        ),
+        (
+            "page.drip",
+            "use html\nfn wrong(page: html.Page, part: html.Part) { page.rows(part) }\n",
+        ),
+    ];
+    let (_, code, text) = drip("html-at", &files, &["at", "page.drip:2:51", "--json"]);
+    assert_eq!(code, 0, "{text}");
+    for name in ["rows", "rows_of", "field", "fields"] {
+        assert!(text.contains(&format!("{name}(..)")), "{text}");
+    }
+    let (_, code, text) = drip("html-at", &files, &["check", "page.drip"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("E010") && text.contains("html.Part") && text.contains("html.rows"),
+        "{text}"
+    );
+}

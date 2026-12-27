@@ -714,6 +714,9 @@ fn read(page: html.Page) -> [text] {
 }
 ```
 
+The sample HTML plugin also takes a table already found: `page.rows_of(table)`. A form can send several values for one name, including empty ones.
+`page.fields(name)` keeps them in page order. `page.field(name)` prefers the first nonempty one so an empty placeholder cannot hide it.
+
 After the dot it finds:
 
 1. a field, or a function that the language has for this type

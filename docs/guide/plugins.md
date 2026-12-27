@@ -30,6 +30,9 @@ view ScanButton() {
 ```
 
 - An app's plugins live in `plugins/` beside its `.drip` files, such as `plugins/http.drip` or `plugins/json.drip`. `use json` gives `json.decode` and `json.encode` (`let items: [Item] = json.decode(body) else fail`).
+- With the sample `html` plugin, use `page.rows("#marks")` for a selector or `page.rows_of(table)` for a part from `page.all("table")`.
+  `page.fields("id")` gives named input values in order, including empty ones. It skips disabled inputs, unchecked boxes and radios, buttons and files.
+  `page.field("id")` gives the first nonempty value, `""` if all are empty, or `nil` if none qualify.
 - `needs Http("bus.example.com")` says what the file may use. Anything else is refused. It takes only the host, also as `"*.example.com"`.
   `Http.get("/stops")` goes to the only one, and with several each call has the whole address, with `https://`.
 - A feature that an engine may lack needs `needs` on its screen or `if has`. Without one, the build fails. `if has maps.map` asks for a native view.
