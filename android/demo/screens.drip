@@ -1,0 +1,156 @@
+// Whole-screen transitions for emulator and `drip test` checks.
+
+theme Base {
+  colors {
+    page: #F7F7F8
+    card: #FFFFFF
+    ink: #16181D
+    accent: #1F5AE0
+    on_accent: #FFFFFF
+    hint: #5F6673
+    line: #D5D9E0
+    good: #1B7F4B
+    bad: #C0322B
+  }
+  space { small: 8  medium: 12  large: 16 }
+  corners { card: 16  button: 12 }
+  fonts { body: font("Sans", 16)  title: font("Sans", 20, bold: true)  small: font("Sans", 13) }
+  look screen { enter: .Slide  transition: 500ms }
+  look FadePage { enter: .Fade }
+  look GrowPage { enter: .Grow  transition: spring(140, damping: 0.85) }
+  look InstantPage { enter: .None }
+}
+
+theme Swift from Base {
+  look screen { enter: .Fade  transition: 350ms }
+}
+
+state home_hits = 0
+state page_hits = 0
+
+screen Home() {
+  column(width: .fill, height: .fill, fill: #FBF9F9, pad: 16, gap: 10) {
+    row(gap: 6) {
+      button("HomeHit") { home_hits += 1 }
+      button("Slide") { go(SlidePage()) }
+      button("Fade") { go(FadePage()) }
+      button("Grow") { go(GrowPage()) }
+    }
+    row(gap: 6) {
+      button("Instant") { go(InstantPage()) }
+      button("Tab") { open(TabPage()) }
+      button("Dlg") { go(OverDlg()) }
+      button("TwoGo") {
+        go(FadePage())
+        go(SlidePage())
+      }
+    }
+    row(gap: 6) {
+      button("Swift") { Swift.use() }
+      button("ResetTheme") { Base.use() }
+    }
+    text("home={home_hits} page={page_hits}")
+    box(shared: "hero", transition: 500ms, width: .fill, height: 80, corners: 16, pad: 14, fill: #E2DFFF) {
+      tap { go(FlightPage()) }
+      text("FlyCard")
+    }
+  }
+}
+
+screen SlidePage() {
+  column(width: .fill, height: .fill, fill: #EEF5FF, pad: 16, gap: 12) {
+    row(gap: 6) {
+      button("PageHit") { page_hits += 1 }
+      button("Back") { back() }
+      button("NextFade") { go(FadePage()) }
+    }
+    text("SlidePage body")
+    text("hits={page_hits} home={home_hits}")
+  }
+}
+
+screen FadePage() {
+  column(width: .fill, height: .fill, fill: #F2FBF5, pad: 16, gap: 12) {
+    row(gap: 6) {
+      button("PageHit") { page_hits += 1 }
+      button("Back") { back() }
+    }
+    text("FadePage body")
+    text("hits={page_hits} home={home_hits}")
+  }
+}
+
+screen GrowPage() {
+  column(width: .fill, height: .fill, fill: #FFF7EB, pad: 16, gap: 12) {
+    row(gap: 6) {
+      button("PageHit") { page_hits += 1 }
+      button("Back") { back() }
+    }
+    text("GrowPage body")
+    text("hits={page_hits} home={home_hits}")
+  }
+}
+
+screen InstantPage() {
+  column(width: .fill, height: .fill, fill: #F9F0FF, pad: 16, gap: 12) {
+    row(gap: 6) {
+      button("PageHit") { page_hits += 1 }
+      button("Back") { back() }
+    }
+    text("InstantPage body")
+  }
+}
+
+screen TabPage() {
+  column(width: .fill, height: .fill, fill: #F0FBF9, pad: 16, gap: 12) {
+    button("HomeTab") { open(Home()) }
+    text("TabPage body")
+  }
+}
+
+screen FlightPage() {
+  column(width: .fill, height: .fill, fill: #FBF9F9, pad: 16, gap: 12) {
+    row(gap: 6) {
+      button("PageHit") { page_hits += 1 }
+      button("Back") { back() }
+    }
+    box(shared: "hero", transition: 500ms, width: .fill, height: 220, corners: 32, pad: 20, fill: #E2DFFF) {
+      text("FlightHero")
+    }
+  }
+}
+
+screen OverDlg() over dialog {
+  column(gap: 10) {
+    text("Dialog body")
+    button("CloseDlg") { back() }
+    button("DlgGo") { go(SlidePage()) }
+  }
+}
+
+fn main() { open(Home()) }
+
+test "whole-screen looks compile and navigate cleanly" {
+  open(Home())
+  press("Slide")
+  check(shows("SlidePage body"))
+  press("Back")
+  check(shows("FlyCard"))
+  press("Fade")
+  check(shows("FadePage body"))
+  press("Back")
+  press("Grow")
+  check(shows("GrowPage body"))
+  press("Back")
+  press("Instant")
+  check(shows("InstantPage body"))
+  press("Back")
+  press("Tab")
+  check(shows("TabPage body"))
+  press("HomeTab")
+  check(shows("FlyCard"))
+  press("Dlg")
+  check(shows("Dialog body"))
+  press("DlgGo")
+  check(shows("SlidePage body"))
+}

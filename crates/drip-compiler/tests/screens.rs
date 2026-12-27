@@ -6994,3 +6994,410 @@ fn shared_flight_lands_in_sideways_scroll_opened_to_later_column() {
     assert!(!phone.window.visible("Mon"));
     assert!(phone.window.screen.nodes.contains_key(&to_box));
 }
+
+#[test]
+fn screen_look_checks_allowed_fields_states_and_targets() {
+    let check_src = |text: &str| {
+        drip_compiler::check(&[Source {
+            name: "main",
+            text,
+            plugin: false,
+        }])
+    };
+    let good = r#"
+theme Base {
+  look screen {
+    enter: .Slide
+    transition: 250ms
+    wide { enter: .Fade  transition: spring(300, damping: 0.9) }
+    dark { transition: 200ms }
+    less_motion { enter: .None }
+  }
+  look Detail { enter: .Grow }
+}
+look Instant { enter: .None }
+screen Home() { text("Home") }
+screen Detail() { text("Detail") }
+screen Instant() { text("Instant") }
+fn main() { open(Home()) }
+"#;
+    let checked = check_src(good);
+    assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+
+    for (bad, expect) in [
+        (
+            "look screen { exit: .Fade }\nscreen Home() { text(\"A\") }",
+            "`back` plays `enter` in reverse",
+        ),
+        (
+            "look screen { pad: 8 }\nscreen Home() { text(\"A\") }",
+            "A screen look can't set `pad`",
+        ),
+        (
+            "look screen { pressed { enter: .Fade } }\nscreen Home() { text(\"A\") }",
+            "A screen has no `pressed` state",
+        ),
+        (
+            "look screen.fast { enter: .Fade }\nscreen Home() { text(\"A\") }",
+            "A screen has no named looks",
+        ),
+        (
+            "look Home.fast { enter: .Fade }\nscreen Home() { text(\"A\") }",
+            "The screen `Home` has no named looks",
+        ),
+        (
+            "look Ask { enter: .Fade }\nscreen Ask() over dialog { text(\"A\") }",
+            "opens over `dialog`",
+        ),
+        (
+            "look screen { transition: spring(0) }\nscreen Home() { text(\"A\") }",
+            "above 0",
+        ),
+    ] {
+        let checked = check_src(bad);
+        let all: Vec<String> = checked
+            .errors
+            .iter()
+            .map(|e| format!("{} {} {:?}", e.code, e.message, e.fix))
+            .collect();
+        assert!(
+            all.iter().any(|s| s.contains(expect)),
+            "expected `{expect}` in {all:?} for:\n{bad}"
+        );
+    }
+}
+
+#[test]
+fn whole_screen_transitions_ways_overrides_theme_switch_and_rtl() {
+    let mut phone = Phone::new(
+        r#"
+theme Base {
+  look screen { enter: .Slide  transition: 300ms }
+  look FadeOne { enter: .Fade }
+  look GrowOne { enter: .Grow  transition: spring(200, damping: 0.9) }
+  look Instant { enter: .None }
+}
+theme Quick from Base {
+  look screen { enter: .Fade  transition: 150ms }
+}
+screen Home() {
+  column(width: .fill, height: .fill) {
+    button("Slide") { go(SlideOne()) }
+    button("Fade") { go(FadeOne()) }
+    button("Grow") { go(GrowOne()) }
+    button("Instant") { go(Instant()) }
+    button("Quick") { Quick.use() }
+    button("Tab") { open(TabTwo()) }
+    button("Dlg") { go(OverDlg()) }
+    button("TwoGo") {
+      go(FadeOne())
+      go(GrowOne())
+    }
+  }
+}
+screen SlideOne() {
+  column(width: .fill, height: .fill) {
+    text("SlideOne")
+    button("Next") { go(FadeOne()) }
+    button("Back") { back() }
+  }
+}
+screen FadeOne() {
+  column(width: .fill, height: .fill) {
+    text("FadeOne")
+    button("Back") { back() }
+  }
+}
+screen GrowOne() {
+  column(width: .fill, height: .fill) {
+    text("GrowOne")
+    button("Back") { back() }
+  }
+}
+screen Instant() {
+  column(width: .fill, height: .fill) {
+    text("Instant")
+    button("Back") { back() }
+  }
+}
+screen TabTwo() {
+  column(width: .fill, height: .fill) {
+    text("TabTwo")
+    button("HomeTab") { open(Home()) }
+  }
+}
+screen OverDlg() over dialog {
+  column {
+    text("Dialog")
+    button("Close") { back() }
+    button("DlgGo") { go(SlideOne()) }
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    let mut now = 1_000i64;
+    let settle_all = |p: &mut Phone, now: &mut i64| {
+        *now += 3_000;
+        p.live.tick(&mut p.said, *now);
+        p.draw();
+    };
+    // Enable animations (less_motion = false) in LTR.
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, true))
+        .unwrap();
+    phone.live.tick(&mut phone.said, now);
+    phone.draw();
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+
+    // 1. Slide forward: Home holds at index 0 (hidden+disabled), SlideOne enters on top at index 1.
+    let home_root = phone.window.screen.nodes[&0].kids[0];
+    phone.press("Slide", "");
+    let kids = phone.window.screen.nodes[&0].kids.clone();
+    assert_eq!(kids.len(), 2, "holding page + entering page");
+    assert_eq!(kids[0], home_root, "old page holds underneath");
+    let slide_root = kids[1];
+    assert_eq!(
+        phone.window.screen.nodes[&home_root].says.state, 24,
+        "holding page is hidden and disabled for fingers and screen readers"
+    );
+    assert_eq!(phone.window.screen.nodes[&slide_root].says.state, 0);
+    // Engine clock schedules drop at 300 ms; zero work before then.
+    assert_eq!(phone.live.next_tick(), Some(now + 300));
+    now += 300;
+    phone.live.tick(&mut phone.said, now);
+    phone.draw();
+    assert_eq!(phone.window.screen.nodes[&0].kids, [slide_root]);
+
+    // 2. Slide back: Home is revealed at index 0, SlideOne exits on top at index 1 to +width (LTR).
+    phone.press("Back", "");
+    let kids = phone.window.screen.nodes[&0].kids.clone();
+    assert_eq!(kids.len(), 2);
+    assert_eq!(kids[1], slide_root, "departing page exits on top");
+    assert_eq!(phone.window.screen.nodes[&slide_root].says.state, 24);
+    assert_eq!(
+        phone.window.screen.nodes[&slide_root].place[0], 400,
+        "slides out to reading end (+width in LTR)"
+    );
+    settle_all(&mut phone, &mut now);
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+
+    // 3. Per-screen Fade inherits 300ms transition from `look screen`; Back fades out to opacity 0.
+    phone.press("Fade", "");
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 2);
+    assert_eq!(phone.live.next_tick(), Some(now + 300));
+    let fade_root = phone.window.screen.nodes[&0].kids[1];
+    settle_all(&mut phone, &mut now);
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.nodes[&0].kids[1], fade_root);
+    assert_eq!(phone.window.screen.nodes[&fade_root].look.opacity, 0.0);
+    settle_all(&mut phone, &mut now);
+
+    // 4. Per-screen Grow with spring: Back shrinks to 0.8 and fades to 0, using spring settling time.
+    phone.press("Grow", "");
+    let grow_root = phone.window.screen.nodes[&0].kids[1];
+    let spring_end = phone.live.next_tick().expect("spring timer");
+    assert!(
+        spring_end > now + 300 && spring_end < now + 2_000,
+        "{spring_end}"
+    );
+    settle_all(&mut phone, &mut now);
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.nodes[&grow_root].look.opacity, 0.0);
+    assert!((phone.window.screen.nodes[&grow_root].look.scale - 0.8).abs() < 0.01);
+    settle_all(&mut phone, &mut now);
+
+    // 5. Per-screen Instant (`.None`): switches at once on both go and back.
+    phone.press("Instant", "");
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+
+    // 6. `open` for tabs switches at once even when `look screen` is `.Slide`.
+    phone.press("Tab", "");
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+    phone.press("HomeTab", "");
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+
+    // 7. Dialog over page: open/close does not slide Home; `DlgGo` slides SlideOne over Home.
+    let home_before_dlg = phone.window.screen.nodes[&0].kids[0];
+    phone.press("Dlg", "");
+    assert_eq!(phone.window.screen.nodes[&0].kids[0], home_before_dlg);
+    phone.press("Close", "");
+    settle_all(&mut phone, &mut now);
+    assert_eq!(phone.window.screen.nodes[&0].kids, [home_before_dlg]);
+    phone.press("Dlg", "");
+    phone.press("DlgGo", "");
+    assert!(phone.has("SlideOne"));
+    settle_all(&mut phone, &mut now);
+    phone.press("Back", "");
+    settle_all(&mut phone, &mut now);
+    phone.press("Close", "");
+    settle_all(&mut phone, &mut now);
+
+    // 8. Interruptions: `back` mid-enter drops older holding page immediately; second `go` mid-enter drops older holding page; TwoGo skips middle.
+    phone.press("Slide", "");
+    let mid_home = phone.window.screen.nodes[&0].kids[0];
+    let mid_slide = phone.window.screen.nodes[&0].kids[1];
+    phone.press("Back", "");
+    assert!(
+        !phone.window.screen.nodes.contains_key(&mid_home),
+        "older holding page dropped immediately on mid-enter back"
+    );
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 2);
+    assert_eq!(phone.window.screen.nodes[&0].kids[1], mid_slide);
+    // Start a fresh `go` while `mid_slide` is still exiting -> `mid_slide` drops immediately.
+    phone.press("Slide", "");
+    assert!(!phone.window.screen.nodes.contains_key(&mid_slide));
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 2);
+    // Rapid second `go` while entering -> older holding page drops immediately.
+    let hold_1 = phone.window.screen.nodes[&0].kids[0];
+    phone.press("Next", "");
+    assert!(!phone.window.screen.nodes.contains_key(&hold_1));
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 2);
+    settle_all(&mut phone, &mut now);
+    phone.press("Back", "");
+    settle_all(&mut phone, &mut now);
+    phone.press("Back", "");
+    settle_all(&mut phone, &mut now);
+
+    // TwoGo in one block: skips FadeOne, runs GrowOne's spring directly from Home.
+    phone.press("TwoGo", "");
+    assert!(phone.has("GrowOne"));
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 2);
+    settle_all(&mut phone, &mut now);
+    phone.press("Back", "");
+    settle_all(&mut phone, &mut now);
+    phone.press("Back", "");
+    settle_all(&mut phone, &mut now);
+
+    // 9. Right-to-left: Slide exits to -width (-400).
+    let mut rtl = Window::event(false, true);
+    *rtl.last_mut().unwrap() = 1;
+    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    phone.draw();
+    phone.press("Slide", "");
+    let rtl_slide = phone.window.screen.nodes[&0].kids[1];
+    settle_all(&mut phone, &mut now);
+    phone.press("Back", "");
+    assert_eq!(
+        phone.window.screen.nodes[&rtl_slide].place[0], -400,
+        "slides out to reading end (-width in RTL)"
+    );
+    settle_all(&mut phone, &mut now);
+
+    // 10. Back gesture on Slide and Grow: clears gesture FOLLOW on commit and plays reverse; mid-enter peek drops older holding page.
+    phone.press("Slide", "");
+    let hold_before_peek = phone.window.screen.nodes[&0].kids[0];
+    let peek_slide = phone.window.screen.nodes[&0].kids[1];
+    phone.live.deliver(&mut phone.said, &[14, 1, 0]).unwrap();
+    phone.draw();
+    assert!(!phone.window.screen.nodes.contains_key(&hold_before_peek));
+    assert!(!phone.window.screen.nodes[&peek_slide].follows.is_empty());
+    phone.back();
+    assert!(
+        phone.window.screen.nodes[&peek_slide].follows.is_empty(),
+        "back gesture commit clears FOLLOW before Slide exit"
+    );
+    assert_eq!(phone.window.screen.nodes[&peek_slide].place[0], -400);
+    settle_all(&mut phone, &mut now);
+
+    // 11. Theme.use switches `look screen` to Quick (Fade 150ms).
+    phone.press("Quick", "");
+    phone.press("Slide", "");
+    let quick_slide = phone.window.screen.nodes[&0].kids[1];
+    assert_eq!(phone.live.next_tick(), Some(now + 150));
+    settle_all(&mut phone, &mut now);
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.nodes[&quick_slide].look.opacity, 0.0);
+    settle_all(&mut phone, &mut now);
+
+    // 12. Turning the phone (window resize) mid-transition drops leaving pages immediately.
+    phone.press("Slide", "");
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 2);
+    let mut wide = Window::event(false, true);
+    wide[1..5].copy_from_slice(&800i32.to_le_bytes());
+    wide[5..9].copy_from_slice(&400i32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &wide).unwrap();
+    phone.draw();
+    assert_eq!(
+        phone.window.screen.nodes[&0].kids.len(),
+        1,
+        "resize mid-transition drops leaving page"
+    );
+
+    // 13. Remove animations (`less_motion = true`): jumps at once.
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, false))
+        .unwrap();
+    phone.draw();
+    phone.press("Back", "");
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+    phone.press("Grow", "");
+    assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+}
+
+#[test]
+fn screen_transition_fits_flights_and_costs_nothing_when_unset() {
+    // Unset: plain screen switch emits zero motions and keeps zero leaving pages.
+    let mut plain = Phone::new(
+        r#"
+screen A() { button("Go") { go(B()) } }
+screen B() { button("Back") { back() } }
+fn main() { open(A()) }
+"#,
+    );
+    plain
+        .live
+        .deliver(&mut plain.said, &Window::event(false, true))
+        .unwrap();
+    plain.draw();
+    plain.press("Go", "");
+    assert!(
+        plain.window.screen.motions.is_empty(),
+        "unset screen look must not add motions on plain switch"
+    );
+    assert_eq!(plain.window.screen.nodes[&0].kids.len(), 1);
+
+    // With shared part + `look screen { enter: .Slide  transition: 420ms }`:
+    // flight wins over slide and departing page fades over 420ms instead of 200ms.
+    let mut flying = Phone::new(
+        r#"
+look screen { enter: .Slide  transition: 420ms }
+screen Home() {
+  column(width: .fill, height: .fill) {
+    box(shared: "hero", transition: 420ms, width: 120, height: 60) {
+      tap { go(Detail()) }
+      text("Open")
+    }
+  }
+}
+screen Detail() {
+  column(width: .fill, height: .fill) {
+    box(shared: "hero", transition: 420ms, width: 300, height: 180) {
+      text("Hero")
+    }
+    button("Back") { back() }
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    flying
+        .live
+        .deliver(&mut flying.said, &Window::event(false, true))
+        .unwrap();
+    flying.live.tick(&mut flying.said, 1_000);
+    flying.draw();
+    let home_root = flying.window.screen.nodes[&0].kids[0];
+    flying.press("Open", "");
+    assert_eq!(flying.window.screen.shared.len(), 1);
+    assert_eq!(
+        flying.window.screen.nodes[&0].kids[1], home_root,
+        "with flight, departing page fades on top rather than holding underneath a slide"
+    );
+    assert_eq!(flying.window.screen.nodes[&home_root].look.opacity, 0.0);
+    assert_eq!(flying.live.next_tick(), Some(1_420));
+}

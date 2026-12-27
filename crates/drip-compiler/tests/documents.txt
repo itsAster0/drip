@@ -467,6 +467,10 @@ fn main() { open(Change()) }
 view Ring(done: num) {
 HERE
 }
+=== views.md: theme Calm {
+screen Photo() { text("Photo") }
+screen Instant() { text("Now") }
+HERE
 === pages.md: use design
 HERE
 screen Courses() {
