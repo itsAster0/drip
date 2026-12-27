@@ -169,6 +169,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         hurry(abs(x - oldX + y - oldY))
         if (heard && this !in screen.scrolled) screen.scrolled += this
         for (i in followers.indices) followers[i].moved()
+        if (screen.flights.isNotEmpty()) screen.root.invalidate()
     }
 
     private var scrolledAt = 0L

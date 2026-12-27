@@ -1,0 +1,576 @@
+package drip.test
+
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.PixelCopy
+import drip.renderer.BoxPart
+import drip.renderer.Look
+import drip.renderer.SharedFlight
+import drip.renderer.TextPart
+import java.io.File
+import java.util.Collections
+import java.util.concurrent.SynchronousQueue
+import kotlin.math.abs
+
+private const val S_RED = 0xFFFF0000
+private const val S_GREEN = 0xFF00FF00
+private const val S_BLUE = 0xFF0000FF
+private const val S_WHITE = 0xFFFFFFFF
+
+private val sBlack = Font(40f, Ink.of(0xFF000000))
+private fun sFilled(colour: Long) = Skin(fill = Ink.of(colour))
+
+private fun Writer.sBox(parent: Int, node: Int, index: Int, x: Int, y: Int, width: Int, height: Int, skin: Skin = Skin()) =
+    make(node, Writer.BOX).put(parent, node, index).look(node, skin).place(node, x, y, width, height)
+
+private fun Writer.sText(parent: Int, node: Int, index: Int, words: Words, x: Int, y: Int, width: Int, height: Int) =
+    make(node, Writer.TEXT).put(parent, node, index).show(node, words).place(node, x, y, width, height)
+
+/** Captures the window right now without waiting for [World.settle], for mid-flight pixel checks and pictures. */
+private fun World.rawPixels(): Bitmap {
+    val bitmap = main { Bitmap.createBitmap(renderer.view.width, renderer.view.height, Bitmap.Config.ARGB_8888) }
+    val result = SynchronousQueue<Int>()
+    val handler = Handler(Looper.getMainLooper())
+    PixelCopy.request(activity.window, bitmap, { result.put(it) }, handler)
+    same(PixelCopy.SUCCESS, result.take(), "mid-flight pixel copy")
+    return bitmap
+}
+
+private fun World.savePng(name: String, bitmap: Bitmap) {
+    File(shots(), "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+}
+
+private fun World.flightOf(node: Int): SharedFlight? = (find(node) as? BoxPart)?.flight
+
+private fun World.withAnimatorScale(scale: String, work: () -> Unit) {
+    fun set(value: String) = runner.uiAutomation.executeShellCommand("settings put global animator_duration_scale $value").close()
+    val old = shell("settings get global animator_duration_scale").takeIf { it.isNotEmpty() && it != "null" } ?: "1"
+    try {
+        set(scale)
+        until("animator scale $scale") {
+            if (scale == "0") !android.animation.ValueAnimator.areAnimatorsEnabled()
+            else android.animation.ValueAnimator.areAnimatorsEnabled()
+        }
+        work()
+    } finally {
+        set(old)
+        until("animator scale restored") {
+            if (old == "0") !android.animation.ValueAnimator.areAnimatorsEnabled()
+            else android.animation.ValueAnimator.areAnimatorsEnabled()
+        }
+    }
+}
+
+val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "shared: first frame matches old part even when parent moves, then middle and end" to {
+        show {
+            look(0, sFilled(S_WHITE))
+            motions(1).timed(1000f, 0f, 0f, 1f, 1f)
+            sBox(0, 1, 0, 0, 300, 1000, 600)
+            sBox(
+                1, 10, 0, 60, 80, 260, 140,
+                Skin(fill = Ink.of(S_RED), corners = List(4) { 12f }, border = 8f, edge = Ink.of(S_GREEN), opacity = 0.85f),
+            )
+            sText(10, 11, 0, Words("Old", sBlack), 20, 40, 200, 60)
+        }
+        same(listOf(60, 380, 260, 140), seen(10), "initial window bounds")
+
+        // Record every frame's bounds, look and colour from the very first frame drawn.
+        val frames = Collections.synchronizedList(ArrayList<FloatArray>())
+        val fills = Collections.synchronizedList(ArrayList<Int>())
+        main {
+            renderer.view.viewTreeObserver.addOnPreDrawListener {
+                flightOf(20)?.let { f ->
+                    frames += floatArrayOf(
+                        f.curLeft,
+                        f.curTop,
+                        f.curWidth,
+                        f.curHeight,
+                        f.curNumbers[Look.CORNERS],
+                        f.curNumbers[Look.BORDER],
+                        f.curNumbers[Look.OPACITY],
+                    )
+                    fills += f.curColours[Look.FILL]
+                }
+                true
+            }
+        }
+        // Move surviving parent 1 up by 180px in the SAME block as share(20, 10): first frame must still be y=380!
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .place(1, 0, 120, 1000, 600)
+                    .sBox(
+                        0, 20, 1, 500, 1100, 440, 260,
+                        Skin(fill = Ink.of(S_BLUE), corners = List(4) { 40f }, border = 16f, edge = Ink.of(S_RED), opacity = 1f),
+                    )
+                    .sText(20, 21, 0, Words("New", sBlack), 20, 40, 200, 60)
+                    .share(20, 10, 1)
+                    .drop(10)
+                    .take(),
+            )
+        }
+        until("mid-flight") {
+            val f = flightOf(20)
+            f != null && f.curTop in 520f..940f
+        }
+        val midBitmap = rawPixels()
+        until("flight ended") { find(20) != null && flightOf(20) == null }
+        savePng("shared-mid-basic", midBitmap)
+
+        check(frames.size >= 3) { "expected multiple frames, got ${frames.size}" }
+        val first = frames.first()
+        check(
+            abs(first[0] - 60f) < 1f && abs(first[1] - 380f) < 1f &&
+                abs(first[2] - 260f) < 1f && abs(first[3] - 140f) < 1f,
+        ) { "first frame jumped: ${first.toList()}" }
+        check(
+            abs(first[4] - 12f) < 1f && abs(first[5] - 8f) < 1f && abs(first[6] - 0.85f) < 0.02f,
+        ) { "first frame look jumped: ${first.toList()}" }
+        same(S_RED.toInt(), fills.first(), "first frame fill")
+
+        val mid = frames.firstOrNull { it[1] in 560f..940f } ?: throw Wrong("no mid frame in ${frames.map { it[1] }}")
+        check(mid[0] in 100f..460f && mid[2] in 280f..420f && mid[3] in 155f..245f) { "mid bounds: ${mid.toList()}" }
+        check(mid[4] in 14f..38f && mid[5] in 9f..15f) { "mid corners/border: ${mid.toList()}" }
+        val midFill = fills[frames.indexOf(mid)]
+        check((midFill ushr 16 and 0xFF) > 30 && (midFill and 0xFF) > 30) {
+            "mid fill did not blend red->blue: ${midFill.toUInt().toString(16)}"
+        }
+
+        same(listOf(500, 1100, 440, 260), seen(20), "end bounds")
+        same(S_BLUE.toInt(), pixel(720, 1230), "end pixel at destination")
+        same(S_WHITE.toInt(), pixel(190, 450), "old spot is clear")
+    },
+
+    "shared: crossfade without new line breaks and transparent box leaves no destination ghost" to {
+        val phrase = Words("Operating Systems Room 423", sBlack)
+        val (wide, narrow) = measure(880 to phrase, 210 to phrase)
+        check(narrow[1] > wide[1] * 2) { "expected narrow text to wrap more lines: wide=$wide narrow=$narrow" }
+        show {
+            look(0, sFilled(S_WHITE))
+            motions(1).timed(1100f, 0f, 0f, 1f, 1f)
+            sBox(0, 10, 0, 40, 320, 960, 240, Skin(fill = Ink.of(0xFFE2DFFF), corners = List(4) { 32f }))
+            sText(10, 11, 0, phrase, 30, 30, wide[0], wide[1])
+        }
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(0, 20, 1, 40, 960, 270, 280, Skin(fill = Ink.of(0xFFBEF7D6), corners = List(4) { 16f }))
+                    .sText(20, 21, 0, phrase, 30, 30, narrow[0], narrow[1])
+                    .share(20, 10, 1)
+                    .drop(10)
+                    .take(),
+            )
+        }
+        until("flight started") { flightOf(20) != null }
+        val initialLines = main { (find(21) as TextPart).lines!! }
+        val initialWidth = main { find(21)!!.width }
+        val violations = Collections.synchronizedList(ArrayList<String>())
+        main {
+            renderer.view.viewTreeObserver.addOnPreDrawListener {
+                val tp = find(21) as? TextPart
+                if (tp != null && (tp.lines !== initialLines || tp.width != initialWidth)) {
+                    violations += "rewrapped width=${tp.width}"
+                }
+                true
+            }
+        }
+        var crossTop = 0
+        var crossWidth = 0
+        until("crossfade middle") {
+            val f = flightOf(20) ?: return@until false
+            if (f.curTop in 480f..740f) {
+                crossTop = f.curTop.toInt()
+                crossWidth = f.curWidth.toInt()
+                true
+            } else {
+                false
+            }
+        }
+        val crossShot = rawPixels()
+        until("crossfade ended") { flightOf(20) == null }
+        savePng("shared-crossfade", crossShot)
+        same(emptyList<String>(), violations.toList(), "text layout stayed fixed during crossfade")
+        // Old single-line text must actually be visible fading out to the right of the narrow wrapped text (x > 300)!
+        var oldTextDarkPixels = 0
+        val scanRight = minOf(40 + crossWidth - 20, 580)
+        for (x in 310 until scanRight step 2) {
+            for (y in (crossTop + 20) until (crossTop + 140) step 2) {
+                val p = crossShot.getPixel(x, y)
+                val lum = (p ushr 16 and 0xFF) + (p ushr 8 and 0xFF) + (p and 0xFF)
+                if (lum < 560) oldTextDarkPixels++
+            }
+        }
+        check(oldTextDarkPixels > 15) { "old single-line text missing during crossfade (only $oldTextDarkPixels dark pixels in x=310..$scanRight, y=${crossTop + 20}..${crossTop + 140})" }
+
+        // A transparent box (WILL_NOT_DRAW) must NOT draw a ghost at its destination while flying.
+        show {
+            drop(20)
+            sBox(0, 30, 0, 40, 320, 500, 120)
+            sText(30, 31, 0, Words("Ghost Check", Font(60f, Ink.of(S_RED))), 0, 0, 500, 100)
+        }
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(0, 40, 1, 40, 1500, 500, 120)
+                    .sText(40, 41, 0, Words("\u2588\u2588\u2588\u2588", Font(80f, Ink.of(S_BLUE))), 0, 0, 500, 120)
+                    .share(40, 30, 1)
+                    .drop(30)
+                    .take(),
+            )
+        }
+        until("transparent flight near start") {
+            val f = flightOf(40)
+            f != null && f.curTop < 900f
+        }
+        val shot = rawPixels()
+        var blueAtDest = 0
+        for (x in 40 until 440 step 8) {
+            for (y in 1500 until 1600 step 8) {
+                if (shot.getPixel(x, y) == S_BLUE.toInt()) blueAtDest++
+            }
+        }
+        same(0, blueAtDest, "no destination ghost for transparent shared box")
+        until("transparent flight ended") { flightOf(40) == null }
+        val settled = pixels()
+        var blueAfter = 0
+        for (x in 40 until 440 step 8) {
+            for (y in 1500 until 1600 step 8) {
+                if (settled.getPixel(x, y) == S_BLUE.toInt()) blueAfter++
+            }
+        }
+        check(blueAfter > 10) { "destination drew after flight ended ($blueAfter blue samples)" }
+    },
+
+    "shared: drawn above neighbours and unclipped by scroll and clip on the way, cut again at end" to {
+        show {
+            look(0, sFilled(S_WHITE))
+            motions(1).timed(1200f, 0f, 0f, 1f, 1f)
+            // Source inside a scroll box.
+            make(1, Writer.SCROLL).put(0, 1, 0).place(1, 100, 300, 320, 320).scroll(1, false, 320, 1200)
+            sBox(1, 10, 0, 40, 40, 220, 220, sFilled(S_RED))
+            // Destination clip box with rounded corners.
+            sBox(0, 2, 1, 560, 1100, 300, 300, Skin(cutOff = true, corners = List(4) { 100f }))
+            // Neighbour drawn AFTER both 1 and 2, directly in the flight path.
+            sBox(0, 3, 2, 100, 620, 820, 440, sFilled(S_GREEN))
+        }
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    // Destination overflows its clip box on all sides (-60..360 inside 300x300).
+                    .sBox(2, 20, 0, -60, -60, 420, 420, sFilled(S_RED))
+                    .share(20, 10, 1)
+                    .drop(10)
+                    .take(),
+            )
+        }
+        var midX = 0
+        var midY = 0
+        until("crossing over green neighbour") {
+            val f = flightOf(20) ?: return@until false
+            val cy = (f.curTop + f.curHeight / 2f).toInt()
+            if (cy in 650..1020) {
+                midX = (f.curLeft + f.curWidth / 2f).toInt()
+                midY = cy
+                true
+            } else {
+                false
+            }
+        }
+        val midShot = rawPixels()
+        until("clip flight ended") { flightOf(20) == null }
+        savePng("shared-above-unclipped", midShot)
+        // Right in the middle of the green neighbour and outside scroll 1 and clip 2: flying red box must be on top!
+        same(S_RED.toInt(), midShot.getPixel(midX, midY), "flying box draws above green neighbour and unclipped")
+
+        val endShot = pixels()
+        same(S_RED.toInt(), endShot.getPixel(710, 1250), "inside clip box stays red")
+        same(S_WHITE.toInt(), endShot.getPixel(520, 1250), "overflow left of clip box is cut again")
+        same(S_WHITE.toInt(), endShot.getPixel(572, 1112), "round corner of clip box cuts again")
+
+        // Also check cutting by a scroll at the end.
+        show {
+            make(4, Writer.SCROLL).put(0, 4, 3).place(4, 100, 1500, 300, 260).scroll(4, false, 300, 1200)
+            scrollTo(4, 0, 200, false)
+            sBox(4, 30, 0, 20, 100, 260, 260, sFilled(S_BLUE))
+            share(30, 20, 1)
+            drop(20)
+        }
+        until("scroll flight ended") { flightOf(30) == null }
+        val scrollEnd = pixels()
+        // At scrollY=200, node 30 (top=100, height=260) spans y=1400..1660, so y=1450 is ABOVE scroll 4 (top=1500) and must be clipped!
+        same(S_WHITE.toInt(), scrollEnd.getPixel(220, 1450), "overflow above scroll is cut again at end")
+        same(S_BLUE.toInt(), scrollEnd.getPixel(220, 1560), "visible part inside scroll draws")
+    },
+
+    "shared: both sides scrolled" to {
+        show {
+            look(0, sFilled(S_WHITE))
+            motions(1).timed(500f, 0f, 0f, 1f, 1f)
+            make(1, Writer.SCROLL).put(0, 1, 0).place(1, 0, 300, 1000, 500).scroll(1, false, 1000, 3000)
+            sBox(1, 10, 0, 80, 700, 300, 160, sFilled(S_RED))
+            scrollTo(1, 0, 600, false)
+        }
+        // Visual window y of 10 is 300 + 700 - 600 = 400.
+        same(listOf(80, 400, 300, 160), seen(10), "scrolled source visual bounds")
+
+        val frames = Collections.synchronizedList(ArrayList<Pair<Float, Float>>())
+        main {
+            renderer.view.viewTreeObserver.addOnPreDrawListener {
+                flightOf(20)?.let { frames += it.curLeft to it.curTop }
+                true
+            }
+        }
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .make(2, Writer.SCROLL).put(0, 2, 1).place(2, 0, 900, 1000, 500).scroll(2, false, 1000, 3000)
+                    .sBox(2, 20, 0, 400, 950, 300, 160, sFilled(S_BLUE))
+                    .share(20, 10, 1)
+                    .drop(10)
+                    .scrollTo(2, 0, 800, false)
+                    .take(),
+            )
+        }
+        // Visual window y of 20 after scrollTo(800) is 900 + 950 - 800 = 1050.
+        until("scrolled flight ended") { find(20) != null && flightOf(20) == null }
+        check(frames.size >= 4) { "too few frames: ${frames.size}" }
+        val first = frames.first()
+        check(abs(first.first - 80f) < 1f && abs(first.second - 400f) < 1f) { "first frame ignored old scroll: $first" }
+        check(frames.all { it.second in 395f..1055f }) { "jumped outside scrolled range 400..1050: $frames" }
+        same(listOf(400, 1050, 300, 160), seen(20), "scrolled target visual bounds")
+        same(S_BLUE.toInt(), pixel(550, 1130), "blue at scrolled destination")
+    },
+
+    "shared: second and third mid-flight changes continue from what is seen" to {
+        show {
+            look(0, sFilled(S_WHITE))
+            motions(1).timed(1000f, 0f, 0f, 1f, 1f)
+            sBox(0, 10, 0, 80, 300, 200, 120, sFilled(S_RED))
+        }
+        val firstFrames = Collections.synchronizedList(ArrayList<Pair<Float, Float>>())
+        val secondFrames = Collections.synchronizedList(ArrayList<Pair<Float, Float>>())
+        val thirdFrames = Collections.synchronizedList(ArrayList<Pair<Float, Float>>())
+        main {
+            renderer.view.viewTreeObserver.addOnPreDrawListener {
+                flightOf(20)?.let { firstFrames += it.curLeft to it.curTop }
+                flightOf(30)?.let { secondFrames += it.curLeft to it.curTop }
+                flightOf(40)?.let { thirdFrames += it.curLeft to it.curTop }
+                true
+            }
+        }
+        onEngine {
+            renderer.present(
+                Writer.block().sBox(0, 20, 1, 700, 1300, 260, 180, sFilled(S_BLUE)).share(20, 10, 1).drop(10).take(),
+            )
+        }
+        until("mid first flight") {
+            val f = flightOf(20)
+            f != null && f.curTop in 520f..1000f
+        }
+        // Second change mid-flight: must start from where flight 1 was actually seen last, NOT from (80, 300) or (700, 1300).
+        onEngine {
+            renderer.present(
+                Writer.block().sBox(0, 30, 1, 80, 1650, 300, 200, sFilled(S_GREEN)).share(30, 20, 1).drop(20).take(),
+            )
+        }
+        until("mid second flight") {
+            val f = flightOf(30)
+            f != null && secondFrames.size >= 3 && f.curTop < 1520f
+        }
+        // Third change mid-flight: must start from where flight 2 was actually seen last!
+        onEngine {
+            renderer.present(
+                Writer.block().sBox(0, 40, 1, 600, 400, 220, 140, sFilled(S_RED)).share(40, 30, 1).drop(30).take(),
+            )
+        }
+        until("third flight ended") { find(40) != null && flightOf(40) == null }
+        check(firstFrames.isNotEmpty() && secondFrames.isNotEmpty() && thirdFrames.isNotEmpty()) {
+            "missing frames: f1=${firstFrames.size} f2=${secondFrames.size} f3=${thirdFrames.size}"
+        }
+        val last1 = firstFrames.last()
+        val start2 = secondFrames.first()
+        check(abs(start2.first - last1.first) < 90f && abs(start2.second - last1.second) < 140f) {
+            "2nd flight jumped from $last1 to $start2"
+        }
+        val last2 = secondFrames.last()
+        val start3 = thirdFrames.first()
+        check(abs(start3.first - last2.first) < 90f && abs(start3.second - last2.second) < 140f) {
+            "3rd flight jumped from $last2 to $start3"
+        }
+        same(listOf(600, 400, 220, 140), seen(40), "final resting bounds after 3 changes")
+    },
+
+    "shared: tap in the first moment reaches the new part, and screen reader sees one part" to {
+        show {
+            look(0, sFilled(S_WHITE))
+            motions(1).timed(1000f, 0f, 0f, 1f, 1f)
+            sBox(0, 10, 0, 100, 400, 360, 200, sFilled(S_RED)).hears(10, 1).says(10, 1, 0, "Class card")
+        }
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(0, 20, 1, 600, 1500, 360, 200, sFilled(S_BLUE)).hears(20, 1).says(20, 1, 0, "Class card")
+                    .share(20, 10, 1)
+                    .drop(10)
+                    .take(),
+            )
+        }
+        until("flight active near old spot") {
+            val f = flightOf(20)
+            f != null && f.curTop < 700f
+        }
+        val (tx, ty) = main {
+            val f = flightOf(20)!!
+            (f.curLeft + f.curWidth / 2f).toInt() to (f.curTop + f.curHeight / 2f).toInt()
+        }
+        down(tx, ty)
+        SystemClock.sleep(30)
+        up(tx, ty)
+        heard("tap 20")
+        same(emptyList<String>(), events.filter { it.startsWith("tap 10") }, "old node never tapped")
+
+        // While still flying, a screen reader sees only ONE part, never two.
+        check(main { flightOf(20) != null }) { "flight already ended before accessibility check" }
+        same(1, spoken().count { it.contentDescription == "Class card" }, "screen reader sees one part mid-flight")
+
+        until("flight ended") { flightOf(20) == null }
+        same(1, spoken().count { it.contentDescription == "Class card" }, "screen reader sees one part at end")
+    },
+
+    "shared: remove animations jumps straight to the end" to {
+        withAnimatorScale("0") {
+            show {
+                look(0, sFilled(S_WHITE))
+                motions(1).timed(800f, 0f, 0f, 1f, 1f)
+                sBox(0, 10, 0, 80, 350, 240, 140, sFilled(S_RED))
+            }
+            show {
+                sBox(0, 20, 1, 600, 1200, 320, 200, sFilled(S_BLUE))
+                share(20, 10, 1)
+                drop(10)
+            }
+            same(null, main { flightOf(20) }, "no flight with remove animations")
+            same(listOf(600, 1200, 320, 200), seen(20), "at destination at once")
+            same(S_BLUE.toInt(), pixel(760, 1300), "blue at destination at once")
+        }
+    },
+
+    "shared: spring keeps speed on reversal, overshoots end, and clamps size >= 0" to {
+        show {
+            look(0, sFilled(S_WHITE))
+            // Spring 1: gentle bouncy (ratio ~0.46, ~450ms travel) for reversal momentum & overshoot.
+            // Spring 2: very bouncy (ratio ~0.29) to test clamping to >= 0 when shrinking to 0.
+            motions(2).spring(30f, 5f).spring(300f, 10f)
+            sBox(0, 10, 0, 50, 500, 200, 120, Skin(fill = Ink.of(S_RED), corners = List(4) { 30f }))
+        }
+        // 1. Mid-flight reversal: spring must carry rightward velocity past the turn point before curving back!
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(0, 20, 1, 750, 500, 200, 120, Skin(fill = Ink.of(S_BLUE), corners = List(4) { 30f }))
+                    .share(20, 10, 1)
+                    .drop(10)
+                    .take(),
+            )
+        }
+        until("moving right fast") {
+            val f = flightOf(20)
+            f != null && f.curLeft in 120f..640f
+        }
+        val revSeen = Collections.synchronizedList(ArrayList<Float>())
+        val turned = main {
+            val f = flightOf(20)!!
+            renderer.view.viewTreeObserver.addOnPreDrawListener {
+                flightOf(30)?.let { revSeen += it.curLeft }
+                true
+            }
+            f.curLeft
+        }
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(0, 30, 1, 50, 500, 200, 120, Skin(fill = Ink.of(S_RED), corners = List(4) { 30f }))
+                    .share(30, 20, 1)
+                    .drop(20)
+                    .take(),
+            )
+        }
+        until("settled back at 50") { find(30) != null && flightOf(30) == null }
+        val peak = revSeen.maxOrNull() ?: 0f
+        check(peak > turned + 15f) { "spring lost speed on reversal: turned=$turned peak=$peak first6=${revSeen.take(6)}" }
+
+        // 2. Overshoot past destination: 50 -> 650 with bouncy spring 1 must exceed 650 before settling!
+        val overSeen = Collections.synchronizedList(ArrayList<Float>())
+        main {
+            renderer.view.viewTreeObserver.addOnPreDrawListener {
+                flightOf(40)?.let { overSeen += it.curLeft }
+                true
+            }
+        }
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(0, 40, 1, 650, 500, 200, 120, Skin(fill = Ink.of(S_GREEN), corners = List(4) { 30f }))
+                    .share(40, 30, 1)
+                    .drop(30)
+                    .take(),
+            )
+        }
+        until("overshoot settled") { find(40) != null && flightOf(40) == null }
+        val overPeak = overSeen.maxOrNull() ?: 0f
+        check(overPeak > 670f) { "spring did not overshoot 650: max=$overPeak" }
+
+        // 3. Shrinking toward 0 with very bouncy spring 2 must NEVER let size/corners/border < 0 or opacity outside 0..1.
+        val bad = Collections.synchronizedList(ArrayList<String>())
+        show {
+            drop(40)
+            sBox(0, 45, 0, 100, 500, 400, 300, Skin(fill = Ink.of(S_RED), corners = List(4) { 60f }, border = 16f, edge = Ink.of(S_BLUE), opacity = 1f))
+        }
+        main {
+            renderer.view.viewTreeObserver.addOnPreDrawListener {
+                flightOf(50)?.let { f ->
+                    if (f.curWidth < 0f || f.curHeight < 0f) bad += "size ${f.curWidth}x${f.curHeight}"
+                    if (f.curNumbers[Look.OPACITY] !in 0f..1f) bad += "opacity ${f.curNumbers[Look.OPACITY]}"
+                    if (f.curNumbers[Look.BORDER] < 0f) bad += "border ${f.curNumbers[Look.BORDER]}"
+                    for (c in 0..3) if (f.curNumbers[Look.CORNERS + c] < 0f) bad += "corner ${f.curNumbers[Look.CORNERS + c]}"
+                }
+                true
+            }
+        }
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(0, 50, 1, 100, 500, 0, 0, Skin(fill = Ink.of(S_BLUE), corners = List(4) { 0f }, border = 0f, edge = Ink.of(S_BLUE), opacity = 0f))
+                    .share(50, 45, 2)
+                    .drop(45)
+                    .take(),
+            )
+        }
+        until("shrink settled") { find(50) != null && flightOf(50) == null }
+        same(emptyList<String>(), bad.toList(), "no negative size or out-of-range look during spring overshoot")
+    },
+
+    "shared: bad share bytes are refused with position" to {
+        show {
+            motions(1).timed(200f, 0f, 0f, 1f, 1f)
+            sBox(0, 1, 0, 0, 0, 100, 100)
+            sBox(0, 2, 1, 0, 200, 100, 100)
+            sText(0, 3, 2, Words("Hi", sBlack), 0, 400, 100, 60)
+        }
+        fun at(pos: Int, words: String, write: Writer.() -> Unit) {
+            val m = mistake(Writer.block().apply(write).take()) ?: throw Wrong("no mistake: $words")
+            same(pos, m.position, m.why)
+            check(words in m.why) { m.why }
+        }
+        at(2, "the window can't") { share(0, 1, 1, 0) }
+        at(6, "the window can't") { share(1, 0, 1, 0) }
+        at(6, "with itself") { share(1, 1, 1, 0) }
+        at(2, "can't be shared") { share(3, 1, 1, 0) }
+        at(6, "can't be shared") { share(1, 3, 1, 0) }
+        at(10, "table of motions has no 5") { share(1, 2, 5, 0) }
+        at(12, "a shared way") { share(1, 2, 1, 2) }
+    },
+)

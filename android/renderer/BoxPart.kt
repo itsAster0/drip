@@ -75,8 +75,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         super.draw(canvas)
     }
 
-    internal fun drawChildrenForFlight(canvas: Canvas) {
-        super.dispatchDraw(canvas)
+    internal fun drawSelfForSnapshot(canvas: Canvas) {
+        if (!willNotDraw()) onDraw(canvas)
+        if (look.cutOff) {
+            if (stale) refresh()
+            canvas.clipPath(inside)
+        }
     }
 
     fun show(new: Look, motion: Motion?) {
@@ -218,7 +222,19 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         each(this)
     }
 
+    private var inFlightTouch = false
+
+    internal fun dispatchFlightTouch(event: MotionEvent): Boolean {
+        inFlightTouch = true
+        return try {
+            dispatchTouchEvent(event)
+        } finally {
+            inFlightTouch = false
+        }
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (flight != null && !inFlightTouch) return false
         val taken = passOn(event)
         if (event.ends) drag?.gone(event)
         return taken
@@ -421,6 +437,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     }
 
     override fun dispatchDraw(canvas: Canvas) {
+        // Boxes with WILL_NOT_DRAW skip draw() and enter dispatchDraw() directly, so hide flying boxes here too.
+        if (flight != null) return
         if (!look.cutOff) return super.dispatchDraw(canvas)
         if (stale) refresh()
         val saved = canvas.save()

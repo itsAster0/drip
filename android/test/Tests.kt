@@ -1200,7 +1200,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
             make(7, Writer.PHONE).put(4, 7, 0).place(7, 0, 0, 100, 100).phone(7, "words", "x".toByteArray())
             frame(4, 8, 0, 0, 0, 100, 100)
             box(8, 9, 0, 0, 0, 50, 50, filled(RED)).hears(8, 1)
-            focus(3).put(4, 1, 0).put(8, 1, 0).drop(4).drop(3)
+            focus(3).put(4, 1, 0).put(8, 1, 0).share(9, 1, 1, 0).drop(4).drop(3)
         }.take()
         val good = ByteArray(whole.remaining()).also { whole.get(it) }
         same(null, mistake(ByteBuffer.wrap(good)), "the block without damage")

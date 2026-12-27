@@ -105,7 +105,22 @@ internal class Screen(
 
     fun show(changes: List<Change>) {
         if (closed) return
-        for (i in changes.indices) show(changes[i])
+        // Capture departing shared boxes before PLACE/LOOK/SCROLL in this block moves their surviving ancestors.
+        var preCaptured: Array<CapturedShared?>? = null
+        val animate = ValueAnimator.areAnimatorsEnabled()
+        for (i in changes.indices) {
+            val change = changes[i]
+            if (change.kind != SHARE) continue
+            val from = change.other?.view as? BoxPart ?: continue
+            if (change.motion != null && animate) {
+                val snap = captureShared(this, from) ?: continue
+                val arr = preCaptured ?: arrayOfNulls<CapturedShared>(changes.size).also { preCaptured = it }
+                arr[i] = snap
+            } else {
+                from.flight?.cancel()
+            }
+        }
+        for (i in changes.indices) show(changes[i], preCaptured?.get(i))
         for (view in unsettled) if (view is ScrollPart) view.settle() else (view as ImagePart).settle()
         unsettled.clear()
         if (pendingFlights.isNotEmpty()) {
@@ -124,7 +139,7 @@ internal class Screen(
         root.named()
     }
 
-    private fun show(change: Change) {
+    private fun show(change: Change, preCaptured: CapturedShared?) {
         val node = change.node
         val view = node?.view
         when (change.kind) {
@@ -187,9 +202,10 @@ internal class Screen(
                 val to = view as BoxPart
                 val from = change.other!!.view as BoxPart
                 if (change.motion != null && ValueAnimator.areAnimatorsEnabled()) {
-                    val captured = captureShared(this, from)
+                    val captured = preCaptured ?: captureShared(this, from)
                     if (captured != null) pendingFlights += PendingFlight(to, captured, change.motion, change.a)
                 } else {
+                    preCaptured?.content?.release()
                     from.flight?.cancel()
                 }
             }
@@ -497,6 +513,14 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
     }
 
     private var touchFlight: SharedFlight? = null
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+    private var touchLocalX = 0f
+    private var touchLocalY = 0f
+
+    internal fun clearTouchFlight(flight: SharedFlight) {
+        if (touchFlight === flight) touchFlight = null
+    }
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
@@ -504,37 +528,40 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         for (i in flights.indices) flights[i].draw(canvas)
     }
 
-    private fun mapToFlight(event: MotionEvent, flight: SharedFlight): MotionEvent {
-        val mapped = MotionEvent.obtain(event)
-        val localX = if (flight.curWidth > 0f) (event.x - flight.curLeft) * flight.target.width / flight.curWidth else 0f
-        val localY = if (flight.curHeight > 0f) (event.y - flight.curTop) * flight.target.height / flight.curHeight else 0f
-        mapped.offsetLocation(localX - event.x, localY - event.y)
-        return mapped
-    }
-
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
             touchFlight = null
             val flights = screen.flights
+            val modal = over?.takeIf { it.isClickable }?.let(::indexOfChild) ?: -1
             for (i in flights.indices.reversed()) {
                 val flight = flights[i]
+                if (modal >= 0 && behind(flight.target, modal)) continue
                 if (!flight.hit(event.x, event.y)) continue
-                val mapped = mapToFlight(event, flight)
-                val handled = flight.target.dispatchTouchEvent(mapped)
+                val localX = if (flight.curWidth > 0f) (event.x - flight.curLeft) * flight.target.width / flight.curWidth else 0f
+                val localY = if (flight.curHeight > 0f) (event.y - flight.curTop) * flight.target.height / flight.curHeight else 0f
+                val mapped = MotionEvent.obtain(event)
+                mapped.offsetLocation(localX - event.x, localY - event.y)
+                val handled = flight.target.dispatchFlightTouch(mapped)
                 mapped.recycle()
                 if (handled) {
                     touchFlight = flight
+                    touchDownX = event.x
+                    touchDownY = event.y
+                    touchLocalX = localX
+                    touchLocalY = localY
                     return true
                 }
             }
         } else {
             val active = touchFlight
             if (active != null) {
-                val mapped = mapToFlight(event, active)
-                val handled = active.target.dispatchTouchEvent(mapped)
-                mapped.recycle()
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touchFlight = null
+                if (active.target.node == null) return false
+                val mapped = MotionEvent.obtain(event)
+                mapped.offsetLocation(touchLocalX - touchDownX, touchLocalY - touchDownY)
+                val handled = active.target.dispatchFlightTouch(mapped)
+                mapped.recycle()
                 return handled
             }
         }

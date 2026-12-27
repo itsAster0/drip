@@ -58,12 +58,14 @@ class Frame(context: android.content.Context) : PhoneBox {
 
     override fun data(bytes: ByteBuffer) {
         val words = ByteArray(bytes.remaining()).also { bytes.get(it) }.decodeToString().split(" ")
-        when (words[0]) {
+        when (words.getOrNull(0)) {
             "at" -> {
-                held.translationX = words[1].toFloat()
-                held.translationY = words[2].toFloat()
+                val x = words.getOrNull(1)?.toFloatOrNull() ?: return
+                val y = words.getOrNull(2)?.toFloatOrNull() ?: return
+                held.translationX = x
+                held.translationY = y
             }
-            "pad" -> words[1].toInt().let { view.setPadding(it, it, it, it) }
+            "pad" -> words.getOrNull(1)?.toIntOrNull()?.let { view.setPadding(it, it, it, it) }
             "out" -> view.removeView(held)
             "in" -> view.addView(held)
         }

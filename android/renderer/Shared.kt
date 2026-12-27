@@ -92,6 +92,49 @@ internal fun windowRect(root: WindowPart, view: View, out: FloatArray): Boolean 
     return true
 }
 
+/**
+ * Draws [group]'s children directly into [canvas] without [ViewGroup.drawChild]'s child-RenderNode indirection,
+ * so a recorded [android.graphics.RenderNode] stays self-contained after departing views are dropped and recycled.
+ */
+internal fun drawChildrenSnapshot(group: ViewGroup, canvas: Canvas) {
+    for (i in 0 until group.childCount) {
+        val child = group.getChildAt(i)
+        if (child.visibility != View.VISIBLE) continue
+        if (child is BoxPart && child.flight != null) continue
+        val alpha = child.alpha
+        if (alpha <= 0.002f) continue
+        val saved = canvas.save()
+        canvas.translate(child.left + child.translationX, child.top + child.translationY)
+        val sx = child.scaleX
+        val sy = child.scaleY
+        if (sx != 1f || sy != 1f) canvas.scale(sx, sy, child.pivotX, child.pivotY)
+        val rot = child.rotation
+        if (rot != 0f) canvas.rotate(rot, child.pivotX, child.pivotY)
+        if (alpha < 0.999f) {
+            @Suppress("DEPRECATION")
+            canvas.saveLayerAlpha(0f, 0f, child.width.toFloat(), child.height.toFloat(), (alpha * 255f + 0.5f).toInt().coerceIn(0, 255))
+        }
+        when (child) {
+            is BoxPart -> {
+                child.drawSelfForSnapshot(canvas)
+                drawChildrenSnapshot(child, canvas)
+            }
+            is ScrollPart -> {
+                canvas.clipRect(0, 0, child.width, child.height)
+                canvas.translate(-child.scrollX.toFloat(), -child.scrollY.toFloat())
+                drawChildrenSnapshot(child, canvas)
+            }
+            is Group -> drawChildrenSnapshot(child, canvas)
+            is ViewGroup -> {
+                child.background?.draw(canvas)
+                drawChildrenSnapshot(child, canvas)
+            }
+            else -> child.draw(canvas)
+        }
+        canvas.restoreToCount(saved)
+    }
+}
+
 /** Captures [from] before it is dropped: from its active flight if mid-motion, otherwise from the view tree. */
 internal fun captureShared(screen: Screen, from: BoxPart): CapturedShared? {
     val active = from.flight
@@ -124,7 +167,7 @@ internal fun captureShared(screen: Screen, from: BoxPart): CapturedShared? {
     val h = rect[3].roundToInt()
     val content = recordContent(screen.root, w, h) { canvas ->
         if (from.scaleX != 1f || from.scaleY != 1f) canvas.scale(from.scaleX, from.scaleY)
-        from.drawChildrenForFlight(canvas)
+        drawChildrenSnapshot(from, canvas)
     }
     return CapturedShared(
         left = rect[0],
@@ -253,6 +296,7 @@ internal class SharedFlight(
     private fun cleanup() {
         screen.flights -= this
         if (target.flight === this) target.flight = null
+        if (target.node == null) screen.root.clearTouchFlight(this)
         from.content?.release()
         target.invalidate()
         screen.root.invalidate()
@@ -341,11 +385,13 @@ internal class SharedFlight(
         }
         drawChrome(canvas, w, h)
         val border = curNumbers[Look.BORDER]
-        trace(inside, w, h, border)
-        val clipped = canvas.save()
-        canvas.clipPath(inside)
-        drawContents(canvas)
-        canvas.restoreToCount(clipped)
+        if (w > 2f * border && h > 2f * border) {
+            trace(inside, w, h, border)
+            val clipped = canvas.save()
+            canvas.clipPath(inside)
+            drawContents(canvas)
+            canvas.restoreToCount(clipped)
+        }
         canvas.restoreToCount(saved)
     }
 
@@ -376,7 +422,7 @@ internal class SharedFlight(
                     (newAlpha * 255f + 0.5f).toInt().coerceIn(0, 255),
                 )
             }
-            target.drawChildrenForFlight(canvas)
+            drawChildrenSnapshot(target, canvas)
             canvas.restoreToCount(s)
         }
     }
@@ -463,9 +509,10 @@ internal class SharedFlight(
     }
 
     private fun shape(canvas: Canvas, path: Path, w: Float, h: Float, inset: Float, even: Boolean, paint: Paint) {
+        if (w <= 2f * inset || h <= 2f * inset) return
         if (even) {
             val r = max(0f, min(curNumbers[Look.CORNERS], min(w, h) / 2f) - inset)
-            canvas.drawRoundRect(inset, inset, max(inset, w - inset), max(inset, h - inset), r, r, paint)
+            canvas.drawRoundRect(inset, inset, w - inset, h - inset, r, r, paint)
         } else {
             canvas.drawPath(path, paint)
         }
