@@ -1,0 +1,189 @@
+// Line chart with axes, gauge, timeline and dashed border for emulator and `drip test` checks.
+
+let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]
+let rainfall = [34.0, 52.0, 44.0, 78.0, 92.0, 61.0]
+let milestones = ["Plan", "Build", "Test", "Ship"]
+
+state health = 76.0
+
+fn x_at(i: int, count: int, width: num, pad: num) -> num {
+  if count <= 1 { return width / 2 }
+  return pad + i * (width - pad * 2) / (count - 1)
+}
+
+fn rain_y(value: num, height: num) -> num {
+  let top = 34.0
+  let bot = height - 10.0
+  return bot - (value / 100.0) * (bot - top)
+}
+
+fn gauge_cx(w: num) -> num { w / 2 }
+fn gauge_cy(h: num) -> num { h * 0.56 }
+fn gauge_r(w: num, h: num) -> num { min(w / 2 - 26, h * 0.44) }
+
+screen Overview() {
+  scroll(width: .fill, height: .fill, fill: .page) {
+    column(width: .fill, pad: 16, gap: 16) {
+      row(width: .fill, justify: .between, align: .center) {
+        text("Charts", .title)
+        button("Boost") { health = if health < 90 { 92.0 } else { 76.0 } }
+      }
+
+      // 1. Line chart with axes, gradient fill, dashed target line, radial peak dot and following labels.
+      card(width: .fill, gap: 8) {
+        text("Monthly rainfall", .title)
+        row(width: .fill, gap: 8) {
+          labels(width: .content, height: 164, at: (w, h) => [
+            anchor(w, rain_y(100.0, h), across: .End, down: .Center)
+            anchor(w, rain_y(50.0, h), across: .End, down: .Center)
+            anchor(w, rain_y(0.0, h), across: .End, down: .Center)
+          ]) {
+            text("100", .small, ink: .hint)
+            text("50", .small, ink: .hint)
+            text("0", .small, ink: .hint)
+          }
+          column(width: .fill, gap: 6) {
+            stack(width: .fill, height: 164) {
+              canvas("Monthly rainfall chart", width: .fill, height: .fill) { w, h =>
+                let pad = 10.0
+                let y0 = rain_y(0.0, h)
+                let y50 = rain_y(50.0, h)
+                let y75 = rain_y(75.0, h)
+                let y100 = rain_y(100.0, h)
+                var line_steps: [PathStep] = []
+                var area_steps: [PathStep] = []
+                for v, i in rainfall {
+                  let px = x_at(i, rainfall.len, w, pad)
+                  let py = rain_y(v, h)
+                  if i == 0 {
+                    line_steps.push(.Move(px, py))
+                    area_steps.push(.Move(px, y0))
+                    area_steps.push(.Line(px, py))
+                  } else {
+                    line_steps.push(.Line(px, py))
+                    area_steps.push(.Line(px, py))
+                  }
+                }
+                area_steps.push(.Line(x_at(rainfall.len - 1, rainfall.len, w, pad), y0))
+                area_steps.push(.Close)
+                let peak_x = x_at(4, rainfall.len, w, pad)
+                let peak_y = rain_y(92.0, h)
+                return [
+                  line(0, y100, w, y100, .line, stroke: 1)
+                  line(0, y50, w, y50, .line, stroke: 1, dash: [4, 4])
+                  line(0, y75, w, y75, .good, stroke: 1.5, dash: [6, 4])
+                  line(0, y0, w, y0, .line, stroke: 1)
+                  path(area_steps, fill: gradient(0, y100, 0, y0, [.accent, .card]))
+                  path(line_steps, line: gradient(pad, 0, w - pad, 0, [.good, .accent]), stroke: 3, round: true)
+                  circle(peak_x, peak_y, 10, fill: gradient_around(peak_x, peak_y, 10, [.accent, .card]))
+                  circle(peak_x, peak_y, 4, fill: .accent)
+                ]
+              }
+              labels(at: (w, h) => [
+                anchor(x_at(4, rainfall.len, w, 10.0), rain_y(92.0, h) - 8, across: .Center, down: .Above)
+              ]) {
+                text("92 mm", .small, bold: true)
+              }
+            }
+            labels(width: .fill, height: .content, at: (w, h) => [
+              anchor(x_at(0, months.len, w, 10.0), 0, across: .Start, down: .Below)
+              anchor(x_at(5, months.len, w, 10.0), 0, across: .End, down: .Below)
+              anchor(x_at(2, months.len, w, 10.0), 0, across: .Center, down: .Below)
+              anchor(x_at(3, months.len, w, 10.0), 0, across: .Center, down: .Below)
+              anchor(x_at(1, months.len, w, 10.0), 0, across: .Center, down: .Below)
+              anchor(x_at(4, months.len, w, 10.0), 0, across: .Center, down: .Below)
+            ]) {
+              text(months[0], .small, ink: .hint)
+              text(months[5], .small, ink: .hint)
+              text(months[2], .small, ink: .hint)
+              text(months[3], .small, ink: .hint)
+              text(months[1], .small, ink: .hint)
+              text(months[4], .small, ink: .hint)
+            }
+          }
+        }
+      }
+
+      // 2. Gauge with dashed track, sweep gradient arc and labels that follow the arc radius.
+      card(width: .fill, gap: 8) {
+        text("Battery health", .title)
+        stack(width: .fill, height: 196) {
+          canvas("Battery gauge {health}%", width: .fill, height: .fill) { w, h =>
+            let cx = gauge_cx(w)
+            let cy = gauge_cy(h)
+            let r = gauge_r(w, h)
+            return [
+              arc(cx, cy, r, from: 150, by: 240, line: .line, stroke: 12, dash: [7, 5])
+              arc(
+                cx, cy, r,
+                from: 150,
+                by: 240 * health / 100,
+                line: gradient_arc(cx, cy, [.bad, .accent, .good], from: 150, by: 240),
+                stroke: 12,
+                round: true
+              )
+            ]
+          }
+          labels(at: (w, h) => [
+            anchor(gauge_cx(w), gauge_cy(h) - 4, across: .Center, down: .Center)
+            anchor(gauge_cx(w) - gauge_r(w, h) * 0.866, gauge_cy(h) + gauge_r(w, h) * 0.5 + 12, across: .Center, down: .Below)
+            anchor(gauge_cx(w) + gauge_r(w, h) * 0.866, gauge_cy(h) + gauge_r(w, h) * 0.5 + 12, across: .Center, down: .Below)
+          ]) {
+            text("{health}%", .title)
+            text("0%", .small, ink: .hint)
+            text("100%", .small, ink: .hint)
+          }
+        }
+      }
+
+      // 3. Timeline with gradient completed track, dashed upcoming track and alternating labels.
+      card(width: .fill, gap: 8) {
+        text("Release timeline", .title)
+        stack(width: .fill, height: 140) {
+          canvas("Release timeline chart", width: .fill, height: .fill) { w, h =>
+            let pad = 22.0
+            let mid = h / 2
+            let x0 = x_at(0, 4, w, pad)
+            let x1 = x_at(1, 4, w, pad)
+            let x2 = x_at(2, 4, w, pad)
+            let x3 = x_at(3, 4, w, pad)
+            return [
+              line(x0, mid, x2, mid, gradient(x0, mid, x2, mid, [.good, .accent]), stroke: 4, round: true)
+              line(x2, mid, x3, mid, .line, stroke: 3, dash: [6, 5])
+              circle(x0, mid, 6, fill: .good)
+              circle(x1, mid, 6, fill: .good)
+              circle(x2, mid, 8, fill: .accent, line: .card, stroke: 2)
+              circle(x3, mid, 6, fill: .card, line: .line, stroke: 2)
+            ]
+          }
+          labels(at: (w, h) => [
+            anchor(x_at(0, 4, w, 22.0), h / 2 - 14, across: .Start, down: .Above)
+            anchor(x_at(1, 4, w, 22.0), h / 2 + 14, across: .Center, down: .Below)
+            anchor(x_at(2, 4, w, 22.0), h / 2 - 14, across: .Center, down: .Above)
+            anchor(x_at(3, 4, w, 22.0), h / 2 + 14, across: .End, down: .Below)
+          ]) {
+            for step in milestones { text(step, .small) }
+          }
+        }
+      }
+
+      // 4. Box with dashed border.
+      box(width: .fill, pad: .medium, corners: 12, border: 2, border_dash: 8, ink: .accent, fill: .card) {
+        text("Target rainfall: 75 mm", .small)
+      }
+    }
+  }
+}
+
+fn main() { open(Overview()) }
+
+test "charts shows axes, gauge, timeline and updates on boost" {
+  main()
+  check(shows("Monthly rainfall"))
+  check(shows("92 mm") && shows("100") && shows("Jan"))
+  check(shows("76%") && shows("0%") && shows("100%"))
+  check(shows("Plan") && shows("Build") && shows("Test") && shows("Ship"))
+  check(shows("Target rainfall: 75 mm"))
+  press("Boost")
+  check(shows("92%"))
+}
