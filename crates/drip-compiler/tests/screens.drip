@@ -654,3 +654,69 @@ test "a sum over many rows sees a change in one of them" {
   press("Like")
   check(shows("2041 likes"))
 }
+
+state over_said = "none"
+
+screen OverSure(question: text) -> bool over dialog {
+  saved note = "empty"
+  text(question)
+  text("Note {note}")
+  button("Save note") { note = "kept" }
+  button("Yes") { back(true) }
+  button("Cancel") { back() }
+}
+
+screen OverSheet() -> text over sheet {
+  state draft = ""
+  input(value: draft, hint: "Reason", autofocus: true) { v => draft = v }
+  button("Send") { back(draft) }
+}
+
+screen OverHome() {
+  text("Over {over_said}")
+  button("Ask dialog") {
+    let yes = ask(OverSure("Delete all?")) else {
+      over_said = "cancelled"
+      return
+    }
+    over_said = if yes { "yes" } else { "no" }
+  }
+  button("Ask sheet") {
+    let got = ask(OverSheet()) else { return }
+    over_said = got
+  }
+  button("Behind") { over_said = "behind" }
+}
+
+test "an over dialog answers via press and keeps page below in shows" {
+  open(OverHome())
+  press("Ask dialog")
+  check(shows("Over none"))
+  check(shows("Delete all?"))
+  press("Yes")
+  check(shows("Over yes"))
+  check(!shows("Delete all?"))
+}
+
+test "answer skips opening an over dialog" {
+  answer(OverSure, true)
+  open(OverHome())
+  press("Ask dialog")
+  check(shows("Over yes"))
+  check(!shows("Delete all?"))
+}
+
+test "a field in an over sheet takes write and answers" {
+  open(OverHome())
+  press("Ask sheet")
+  check(shows("Over none"))
+  write("Broken", by: "Reason")
+  press("Send")
+  check(shows("Over Broken"))
+}
+
+test "a panel blocks pressing the page below" {
+  open(OverHome())
+  press("Ask dialog")
+  press("Behind")
+}

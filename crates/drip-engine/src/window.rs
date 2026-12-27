@@ -653,8 +653,15 @@ impl Window {
     /// whether that is below. What the script moves is left out, such as a drawer that waits beside the screen.
     pub fn cut(&self, size: [i32; 2]) -> Vec<(Id, i32, bool)> {
         let mut found = vec![];
+        // When a panel lies over the screen, check only what is in that panel, not the full-screen shade itself.
+        let root = self.top_over().unwrap_or(WINDOW);
         // The parts that are left, and in which directions something around them scrolls.
-        let mut left = vec![(WINDOW, [false; 2])];
+        let mut left: Vec<_> = self.screen.nodes[&root]
+            .kids
+            .iter()
+            .rev()
+            .map(|&kid| (kid, [false; 2]))
+            .collect();
         while let Some((id, mut scrolls)) = left.pop() {
             let node = &self.screen.nodes[&id];
             if node.look.shift != [0.0; 2] {
@@ -665,7 +672,10 @@ impl Window {
                 || node.hears & hears::TAP != 0
                 || node.scroll.is_some();
             if counts && let Some([x, y, width, height]) = self.place(id) {
-                let over = [(x + width - size[0]).max(-x), y + height - size[1]];
+                let over = [
+                    (x + width - size[0]).max(-x),
+                    (y + height - size[1]).max(-y),
+                ];
                 let cut = (0..2).find(|&axis| !scrolls[axis] && over[axis] > 0);
                 if let Some(axis) = cut.filter(|_| width > 0 && height > 0) {
                     found.push((id, over[axis], axis == 1));

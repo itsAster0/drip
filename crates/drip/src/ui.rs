@@ -157,14 +157,24 @@ fn look_at(app: &App) -> Result<(Vec<Error>, String), Vec<String>> {
                     return;
                 }
                 screens += 1;
+                let has_keyboard = stage.window.screen.focus != drip_engine::layout::WINDOW;
                 let mut larger = false;
                 for (which, phone) in settings.phones.iter().enumerate() {
                     // A test with large letters of its own needs none of the phone, and no other size: only one thing differs at a time.
                     if larger && (phone.letters != 1.0 || phone.size != settings.phones[0].size) {
                         continue;
                     }
-                    stage.on(&windows[which], &phone.language);
-                    let cuts = stage.window.cut(phone.size);
+                    let keyboard = if has_keyboard {
+                        phone.size[1] * 35 / 100
+                    } else {
+                        0
+                    };
+                    let mut win = windows[which].clone();
+                    if keyboard > 0 {
+                        win[33..37].copy_from_slice(&keyboard.to_le_bytes());
+                    }
+                    stage.on(&win, &phone.language);
+                    let cuts = stage.window.cut([phone.size[0], phone.size[1] - keyboard]);
                     let sight = Sight::of(stage.live, stage.window, &wanted);
                     larger |= sight
                         .theme

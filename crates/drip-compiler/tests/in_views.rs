@@ -919,3 +919,43 @@ fn start() { go(Home()) }
     let phone = Phone::start(text, &folder, "start");
     phone.shows(&["def:true", "wrap:true"]);
 }
+
+#[test]
+fn over_screen_saved_restores_across_restart_and_page_panel_change() {
+    let as_panel = r#"
+screen Note(id: text) -> bool over dialog {
+  saved draft = "empty"
+  text("{id}:{draft}")
+  button("Keep") { draft = "kept" }
+  button("Done") { back(true) }
+}
+screen Home() {
+  text("home")
+  button("Open") {
+    let ok = ask(Note("trip-1")) else { return }
+    if ok { toast("saved") }
+  }
+}
+fn start() { open(Home()) }
+"#;
+    let folder = Folder::new("in-views-over-screen");
+    let mut phone = Phone::start(as_panel, &folder, "start");
+    phone.press("Open");
+    phone.shows(&["home", "trip-1:empty"]);
+    phone.press("Keep");
+    phone.shows(&["trip-1:kept"]);
+    phone.press("Done");
+    drop(phone);
+
+    // Restarting as an `over dialog` restores the saved value.
+    let mut phone = Phone::start(as_panel, &folder, "start");
+    phone.press("Open");
+    phone.shows(&["home", "trip-1:kept"]);
+    drop(phone);
+
+    // Switching the screen between panel and full page uses the same `saved` keys.
+    let as_page = as_panel.replace("-> bool over dialog {", "-> bool {");
+    let mut phone = Phone::start(&as_page, &folder, "start");
+    phone.press("Open");
+    phone.shows(&["trip-1:kept"]);
+}

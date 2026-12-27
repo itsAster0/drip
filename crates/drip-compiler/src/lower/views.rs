@@ -141,7 +141,21 @@ impl<'t> Lower<'t> {
         let body_fn = self.function(Key::OverBody(id));
         let called = format!("over {}", self.types.path(id));
         let body = self.closure(body_fn, &nothing, captures, called);
-        let site = self.int(1);
+        let over_span = function.over.expect("over panel").1;
+        let path = self.types.path(id);
+        let site_num = (number_of(&format!("over {path}")) & 0x3fff_ffff) << 1;
+        self.drawn.insert(
+            site_num,
+            Drawn {
+                place: Place {
+                    file: self.f.place.file,
+                    span: over_span,
+                    site: 0,
+                },
+                private: false,
+            },
+        );
+        let site = self.int(site_num);
         let dressed = self.has_look(panel);
         if dressed {
             let part = self.types.path(panel);

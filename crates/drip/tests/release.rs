@@ -2497,3 +2497,39 @@ fn moving_files_keeps_the_module_release_and_saved_values() {
     assert_eq!(p.starts(1), (1, "2".into()));
     assert_eq!(p.starts(1), (2, "12".into()));
 }
+
+#[test]
+fn release_refuses_screen_over_for_an_engine_without_it() {
+    let p = Project::new("over-ability");
+    let v1 = "screen Sure() -> bool { button(\"Yes\") { back(true) } }\nscreen Home() { button(\"Ask\") { let yes = ask(Sure()) else { return }  if yes { toast(\"ok\") } } }\nfn main() { open(Home()) }\n";
+    p.write("app.drip", v1);
+    p.release();
+
+    // Simulate an older shipped build whose engine did not have `screen.over`.
+    let mut old = p.build(1);
+    old.features
+        .retain(|it, _| !(it.kind == drip_engine::release::Kind::Effect && it.name == "screen.over"));
+    std::fs::write(p.0.join("release/builds/1.list"), old.encode().unwrap()).unwrap();
+
+    // Switching `Sure` to `over dialog` must be refused for build 1 and require a new store build.
+    let v2 = v1.replace("-> bool {", "-> bool over dialog {");
+    p.write("app.drip", &v2);
+    let out = decided(&p.release());
+    assert!(
+        out.contains("Only with an app from the store for build 1:")
+            && out.contains("the effect screen.over is missing")
+            && out.contains("The store needs build 2:"),
+        "{out}"
+    );
+    // And an engine without `screen.over` also refuses the release list on the phone.
+    let rel2 = drip_engine::release::List::decode(&p.read("release/app/release.list")).unwrap();
+    let lacks = drip_engine::release::lacks(&old, &rel2);
+    assert!(
+        lacks.iter().any(|it| matches!(
+            it,
+            drip_engine::release::Lack::Missing(f)
+                if f.kind == drip_engine::release::Kind::Effect && f.name == "screen.over"
+        )),
+        "{lacks:?}"
+    );
+}

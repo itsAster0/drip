@@ -86,7 +86,8 @@ fn every_test_ends_as_it_says() {
         let want = match name.as_str() {
             "what is not there can not be pressed"
             | "a checkbox that is off takes no tap"
-            | "a button that is off takes no tap" => {
+            | "a button that is off takes no tap"
+            | "a panel blocks pressing the page below" => {
                 "Nothing on the screen that can be pressed shows this text"
             }
             "a bug while drawing fails the test" => "Range",
@@ -3970,4 +3971,93 @@ fn over_panel_enters_and_exits_with_motion_and_respects_less_motion() {
     still.press("Yes", "");
     assert!(still.has("State done") && !still.has("Confirm action"));
     assert_eq!(still.live.next_tick(), None);
+}
+
+#[test]
+fn over_survives_ota_update_and_panel_page_switch() {
+    let v1 = r#"
+        state answer = "none"
+        screen Sure(name: text) -> bool over dialog {
+          state step = 0
+          text("Old {name} {step}")
+          button("Step") { step += 1 }
+          button("Yes") { back(true) }
+        }
+        screen Home() {
+          text("Page {answer}")
+          button("Ask") {
+            let yes = ask(Sure("trip")) else {
+              answer = "nil"
+              return
+            }
+            answer = if yes { "yes" } else { "no" }
+          }
+        }
+        fn main() { open(Home()) }
+    "#;
+    let mut phone = Phone::new(v1);
+    phone.press("Ask", "");
+    phone.press("Step", "");
+    assert!(phone.has("Page none") && phone.has("Old trip 1"));
+
+    // OTA update while dialog is open keeps Home below, dialog state, and pending ask caller.
+    let v2 = v1.replace("Old {name}", "New {name}");
+    phone.update(&v2);
+    assert!(phone.has("Page none") && phone.has("New trip 1"));
+
+    // OTA update changing the screen from panel to full page hides Home below.
+    let v3 = v2.replace("-> bool over dialog", "-> bool");
+    phone.update(&v3);
+    assert!(!phone.has("Page none") && phone.has("New trip 1"));
+
+    // OTA update changing it back to `over dialog` brings Home below back and still answers.
+    phone.update(&v2);
+    assert!(phone.has("Page none") && phone.has("New trip 1"));
+    phone.press("Yes", "");
+    assert!(phone.has("Page yes") && !phone.has("New trip 1"));
+    // Once the v1 task that called `ask` finishes, only the newest version remains.
+    assert_eq!(phone.live.versions().count(), 1);
+
+    // OTA update removing an open panel closes it and answers nil.
+    phone.press("Ask", "");
+    assert!(phone.has("New trip 0"));
+    let v4 = r#"
+        state answer = "none"
+        screen Home() {
+          text("Page {answer}")
+        }
+        fn main() { open(Home()) }
+    "#;
+    phone.update(v4);
+    assert!(phone.has("Page nil") && !phone.has("New trip 0"));
+}
+
+#[test]
+fn over_requires_screen_over_capability_only_when_used() {
+    assert!(drip_engine::live::own_effects().any(|e| e == "screen.over"));
+
+    let asks_of = |code: &str| {
+        let app = app(code);
+        let main = app.decls.iter().position(|d| d.name == "main").unwrap();
+        let built = build_to_run(&app, &[main]).unwrap();
+        built.asks().into_iter().map(|a| a.name).collect::<Vec<_>>()
+    };
+
+    let page_only = asks_of(
+        r#"
+        screen Sure() -> bool { button("Yes") { back(true) } }
+        screen Home() { button("Ask") { let _x = ask(Sure()) } }
+        fn main() { open(Home()) }
+        "#,
+    );
+    assert!(!page_only.iter().any(|n| n == "screen.over"), "{page_only:?}");
+
+    let with_over = asks_of(
+        r#"
+        screen Sure() -> bool over dialog { button("Yes") { back(true) } }
+        screen Home() { button("Ask") { let _x = ask(Sure()) } }
+        fn main() { open(Home()) }
+        "#,
+    );
+    assert!(with_over.iter().any(|n| n == "screen.over"), "{with_over:?}");
 }

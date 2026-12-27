@@ -463,3 +463,46 @@ fn the_samples_have_these_and_no_others() {
     }
     assert!(wrong.is_empty(), "{wrong}");
 }
+
+#[test]
+fn over_sheet_with_field_and_keyboard_on_small_phone_and_large_letters() {
+    let tall_sheet = r#"
+theme Base {
+  colors { page: #FFFFFF  card: #FFFFFF  ink: #111111  accent: #1F5AE0  on_accent: #FFFFFF }
+  dark { page: #111111  card: #1A1D24  ink: #EEEEEE  accent: #8FB0FF  on_accent: #111111 }
+}
+screen Edit() -> text over sheet {
+  state draft = ""
+  input(value: draft, hint: "Note", autofocus: true) { v => draft = v }
+  for i in 0..16 { text("Detail {i}") }
+  button("Save") { back(draft) }
+}
+screen Home() {
+  button("Edit") {
+    let saved_note = ask(Edit()) else { return }
+    log(saved_note)
+  }
+}
+fn main() { open(Home()) }
+test "edit sheet" {
+  open(Home())
+  press("Edit")
+  write("hi", by: "Note")
+  press("Save")
+}
+"#;
+    let f_bad = folder("over-sheet-bad", &[("a.drip", tall_sheet)]);
+    let (code, said) = run(&f_bad, &["check", "--ui", "a.drip"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("warning ui/cut"), "{said}");
+
+    // Wrapping the tall sheet content in a `scroll` makes it pass on small phones, large letters, and with the keyboard open.
+    let scrolled_sheet = tall_sheet.replace(
+        "  input(value: draft, hint: \"Note\", autofocus: true) { v => draft = v }\n  for i in 0..16 { text(\"Detail {i}\") }\n  button(\"Save\") { back(draft) }",
+        "  scroll {\n    column(gap: 8) {\n      input(value: draft, hint: \"Note\", autofocus: true) { v => draft = v }\n      for i in 0..16 { text(\"Detail {i}\") }\n      button(\"Save\") { back(draft) }\n    }\n  }",
+    );
+    let f_good = folder("over-sheet-good", &[("a.drip", &scrolled_sheet)]);
+    let (code, said) = run(&f_good, &["check", "--ui", "a.drip"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("nothing found"), "{said}");
+}
