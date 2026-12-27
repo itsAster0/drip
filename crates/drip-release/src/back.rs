@@ -7,7 +7,8 @@ use drip_engine::release::{
 };
 
 use crate::{
-    About, Build, Group, Plan, Release, Way, alike, is_about, message, next, own, runs, version,
+    About, Build, Group, Plan, Release, Way, alike, is_about, message, next, own, runs,
+    version_with,
 };
 
 /// What is kept about each release next to its lists, because they don't say it.
@@ -57,6 +58,30 @@ impl History {
 
     pub fn version(&self, number: u64) -> &str {
         self.all.get(&number).map_or("", |it| &it.version)
+    }
+
+    /// The highest app build number noted in any release, including those that went back.
+    pub fn highest_build(&self) -> u32 {
+        self.highest_build_info().map_or(0, |(build, _, _)| build)
+    }
+
+    /// For the highest build number noted in `self.all`: `(build, base_release, max_patch)`.
+    pub(crate) fn highest_build_info(&self) -> Option<(u32, u64, u64)> {
+        let mut best: Option<(u32, u64, u64)> = None;
+        for (&number, sent) in &self.all {
+            let Some((build, patch)) = parse_version(&sent.version) else {
+                continue;
+            };
+            let base = number.saturating_sub(patch);
+            match best {
+                Some((b, _, _)) if build < b => {}
+                Some((b, old_base, old_patch)) if build == b => {
+                    best = Some((b, old_base.min(base), old_patch.max(patch)));
+                }
+                _ => best = Some((build, base, patch)),
+            }
+        }
+        best
     }
 
     /// `@` is the newest, `@-1` the good one before it, and `42.7` the one with this version.
@@ -246,7 +271,7 @@ pub fn back(
         to,
         plan: Plan {
             number,
-            version: version(newest, number),
+            version: version_with(newest, history, number),
             about: about.clone(),
             groups,
             store: None,
@@ -422,4 +447,13 @@ fn reached(ty: &Type, list: &List) -> (BTreeSet<String>, bool) {
         }
     }
     (found, private)
+}
+
+fn parse_version(version: &str) -> Option<(u32, u64)> {
+    let (build, patch) = version.split_once('.')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(build) || !digits(patch) {
+        return None;
+    }
+    Some((build.parse().ok()?, patch.parse().ok()?))
 }

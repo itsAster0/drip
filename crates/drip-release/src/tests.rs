@@ -61,9 +61,15 @@ fn plan(
     make: impl FnMut(&List) -> Result<Made, String>,
 ) -> Result<Plan, Vec<String>> {
     let mut make = make;
-    super::plan(builds, now, past, NOW, &About::default(), |can, _| {
-        make(can)
-    })
+    super::plan(
+        builds,
+        now,
+        past,
+        &History::default(),
+        NOW,
+        &About::default(),
+        |can, _| make(can),
+    )
 }
 
 fn key(turn: u32, public: &[u8]) -> Key {
@@ -749,7 +755,7 @@ fn every_build_hears_the_weight_of_skipped_releases_and_the_newest_note() {
                 modules: vec![module(n)],
             })
         };
-        super::plan(&builds, &now, past, NOW, about, make)
+        super::plan(&builds, &now, past, &History::default(), NOW, about, make)
     };
     let about = |weight, notes: &[(&str, &str)]| About {
         weight,
@@ -1225,4 +1231,139 @@ fn a_slip_is_read_in_one_way_only() {
     assert_eq!(called("  Ann\nB \u{7} "), "AnnB");
     assert_eq!(called("\n"), "somebody");
     assert_eq!(called(&"a".repeat(100)).len(), 60);
+}
+
+#[test]
+fn removed_builds_never_reuse_a_build_number_or_go_backwards() {
+    let make_mod = |n| {
+        move |_: &List, _: &str| {
+            Ok(Made {
+                list: http(0).list,
+                modules: vec![module(n)],
+            })
+        }
+    };
+    let history = |entries: &[(u64, &str, Option<u64>)]| {
+        History::new(
+            entries
+                .iter()
+                .map(|&(n, v, back)| {
+                    (
+                        n,
+                        Sent {
+                            version: v.into(),
+                            back_to: back,
+                        },
+                    )
+                })
+                .collect(),
+        )
+    };
+
+    // Only build (1) removed from `release/builds`, with OTA and rollback in history.
+    let first = super::plan(
+        &[],
+        &http(0),
+        &[],
+        &History::default(),
+        NOW,
+        &About::default(),
+        make_mod(1),
+    )
+    .unwrap();
+    let first_list = first.store.as_ref().unwrap().inside.list.clone();
+    let hist = history(&[(1, "1.0", None), (2, "1.1", None), (3, "1.2", Some(1))]);
+    let mut r3 = first_list.clone();
+    r3.number = 3;
+    let past_all = vec![first_list, r3];
+    let after_empty = super::plan(
+        &[],
+        &http(0),
+        &past_all,
+        &hist,
+        NOW,
+        &About::default(),
+        make_mod(4),
+    )
+    .unwrap();
+    assert_eq!(after_empty.number, 4);
+    assert_eq!(after_empty.version, "2.0");
+    assert_eq!(after_empty.store.as_ref().unwrap().build, 2);
+
+    // Newest of two builds (build 2) removed, leaving build 1.
+    let b1 = build(1, http(1));
+    let hist2 = history(&[(1, "1.0", None), (2, "2.0", None), (3, "2.1", Some(1))]);
+    let mut past2 = vec![b1.app.list.clone()];
+    let mut r2 = with_camera(http(2)).list;
+    r2.made_for = r2.short_name();
+    let mut r3 = b1.app.list.clone();
+    r3.number = 3;
+    r3.made_for = b1.app.list.short_name();
+    past2.push(r2);
+    past2.push(r3);
+
+    // Store build gets build 3 (3.0), not build 2 again.
+    let next_store = super::plan(
+        std::slice::from_ref(&b1),
+        &with_camera(http(0)),
+        &past2,
+        &hist2,
+        NOW,
+        &About::default(),
+        make_mod(9),
+    )
+    .unwrap();
+    assert_eq!(next_store.number, 4);
+    assert_eq!(next_store.version, "3.0");
+    assert_eq!(next_store.store.as_ref().unwrap().build, 3);
+
+    // OTA update for remaining build 1 gets 2.2 (does not go backwards to 1.x).
+    let next_ota = super::plan(
+        std::slice::from_ref(&b1),
+        &http(0),
+        &past2,
+        &hist2,
+        NOW,
+        &About::default(),
+        make_mod(10),
+    )
+    .unwrap();
+    assert_eq!(next_ota.number, 4);
+    assert_eq!(next_ota.version, "2.2");
+    assert!(next_ota.store.is_none());
+
+    // Rollback after newest build removed also gets 2.2 (not 1.x).
+    let mods: BTreeMap<Name, Vec<u8>> = [module(1), module(2)]
+        .into_iter()
+        .map(|m| (sha256(&m), m))
+        .collect();
+    let mut past_rb = vec![b1.app.list.clone()];
+    let mut r2_air = b1.app.list.clone();
+    r2_air.number = 2;
+    r2_air.made_for = b1.app.list.short_name();
+    let m9 = module(99);
+    r2_air.files = vec![File {
+        name: sha256(&m9),
+        size: m9.len() as u32,
+    }];
+    past_rb.push(r2_air);
+    let hist_rb = history(&[(1, "1.0", None), (2, "2.0", None)]);
+    let moved = BTreeMap::new();
+    let before = Before {
+        past: &past_rb,
+        history: &hist_rb,
+        moved: &moved,
+    };
+    let rb = back(
+        std::slice::from_ref(&b1),
+        &key(0, b"first"),
+        &before,
+        1,
+        NOW,
+        &About::default(),
+        |name| mods.get(&name).cloned().ok_or_else(|| "missing".into()),
+    )
+    .unwrap();
+    assert_eq!(rb.plan.number, 3);
+    assert_eq!(rb.plan.version, "2.1");
 }

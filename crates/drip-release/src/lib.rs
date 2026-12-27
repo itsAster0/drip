@@ -130,6 +130,7 @@ pub fn plan(
     builds: &[Build],
     now: &App,
     past: &[List],
+    history: &History,
     made_at: u64,
     about: &About,
     mut make: impl FnMut(&List, &str) -> Result<Made, String>,
@@ -195,8 +196,17 @@ pub fn plan(
     groups.sort_by(|a, b| a.builds.cmp(&b.builds));
 
     let newest = builds.iter().max_by_key(|build| build.number);
+    let highest = newest
+        .map_or(0, |build| build.number)
+        .max(history.highest_build());
     let why = newest.map_or_else(
-        || vec!["no build is in the store yet".to_string()],
+        || {
+            vec![if highest == 0 {
+                "no build is in the store yet".to_string()
+            } else {
+                "no app build is left in release/builds".to_string()
+            }]
+        },
         |newest| differences(&newest.app, now),
     );
     let mut store = None;
@@ -216,15 +226,14 @@ pub fn plan(
                 .filter(|h| !before.is_some_and(|b| b.contains(*h)))
                 .cloned(),
         );
-        store = Some(Store {
-            build: newest.map_or(0, |build| build.number) + 1,
-            why,
-            inside,
-        });
+        let build = highest
+            .checked_add(1)
+            .ok_or_else(|| vec!["there is no higher build number left".to_string()])?;
+        store = Some(Store { build, why, inside });
     }
     let version = match (&store, newest) {
         (Some(store), _) => format!("{}.0", store.build),
-        (None, Some(newest)) => version(newest, number),
+        (None, Some(newest)) => version_with(newest, history, number),
         (None, None) => unreachable!("without a build, the store needs one"),
     };
     Ok(Plan {
@@ -282,6 +291,18 @@ fn next(
 /// `42.3`, for a release without a new app build.
 pub fn version(newest: &Build, number: u64) -> String {
     format!("{}.{}", newest.number, number - newest.app.list.number)
+}
+
+/// `42.3`, for a release without a new app build. Uses the highest build ever given so taking the
+/// newest build out of `release/builds` never makes versions go backwards or collide.
+pub fn version_with(newest: &Build, history: &History, number: u64) -> String {
+    if let Some((build, base, max_patch)) = history.highest_build_info()
+        && build > newest.number
+    {
+        let patch = number.saturating_sub(base).max(max_patch + 1);
+        return format!("{build}.{patch}");
+    }
+    version(newest, number)
 }
 
 /// What a build runs now, if it's up to date.

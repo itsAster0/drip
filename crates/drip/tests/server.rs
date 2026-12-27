@@ -1077,3 +1077,31 @@ fn a_release_to_the_public_switch_file() {
     }
     assert!(rest.is_empty());
 }
+
+#[test]
+fn sending_next_build_after_removing_the_only_build_succeeds() {
+    let place = Place::new("build-removed");
+    let ann = place.with_login("Ann");
+    let first = ann.good(SEND);
+    assert!(first.contains("Release 1, version 1.0\n"), "{first}");
+
+    ann.write("app.drip", &script(2));
+    let ota = ann.good(SEND);
+    assert!(ota.contains("Release 2, version 1.1\n"), "{ota}");
+
+    // Remove the only build from `release/builds`, as advised when nobody uses it any more.
+    std::fs::remove_file(ann.0.join("release/builds/1.list")).unwrap();
+    std::fs::remove_file(ann.0.join("release/builds/1.native")).unwrap();
+
+    // `drip counts` still connects using `release/sent`.
+    let counts = ann.good("counts app.drip");
+    assert!(counts.contains("No counts yet"), "{counts}");
+
+    // Next store build gets build 2 (version 2.0) and the server accepts it.
+    let next = ann.good(SEND);
+    assert!(next.contains("Release 3, version 2.0\n"), "{next}");
+    assert!(next.contains("The store needs build 2:\n"), "{next}");
+    assert!(next.contains("Sent release 3, version 2.0\n"), "{next}");
+    assert!(ann.0.join("release/builds/2.list").exists());
+    assert_eq!(ann.read("release/app/version"), b"2.0");
+}

@@ -2642,3 +2642,77 @@ fn release_refuses_screen_over_for_an_engine_without_it() {
         "{lacks:?}"
     );
 }
+
+#[test]
+fn removing_builds_never_reuses_a_build_number() {
+    // 1. Only build removed after OTAs and rollback -> next store build is 2 (version 2.0).
+    let p = Project::new("only-build-removed");
+    p.release();
+    p.write("app.drip", &SCRIPT.replace("\"/\"", "\"/2\""));
+    p.release();
+    let (ok, rb) = p.drip(&["rollback", "app.drip", "AndroidManifest.xml", "--yes"]);
+    assert!(ok, "{rb}");
+    assert_eq!(p.read("release/sent/3.about"), b"version 1.2\nback to 1\n");
+
+    std::fs::remove_file(p.0.join("release/builds/1.list")).unwrap();
+    std::fs::remove_file(p.0.join("release/builds/1.native")).unwrap();
+    let (ok, rb_empty) = p.drip(&[
+        "rollback",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--to",
+        "1.1",
+        "--yes",
+    ]);
+    assert!(
+        !ok && rb_empty.contains("No app build is in use"),
+        "{rb_empty}"
+    );
+
+    let said = p.release();
+    assert!(said.contains("Release 4, version 2.0\n"), "{said}");
+    assert!(said.contains("The store needs build 2:\n"), "{said}");
+    assert!(p.0.join("release/builds/2.list").exists());
+    assert_eq!(p.read("release/app/version"), b"2.0");
+    assert_eq!(p.read("release/sent/4.about"), b"version 2.0\n");
+
+    // 2. Newest of two builds removed -> OTA & rollback keep version >= 2.x, next store build is 3 (3.0).
+    let p2 = Project::new("newest-build-removed");
+    p2.release(); // build 1, release 1, version 1.0
+    let base_manifest = manifest(&["INTERNET"]);
+    let extra_manifest = manifest(&["INTERNET", "CAMERA"]);
+    p2.write("AndroidManifest.xml", &extra_manifest);
+    let b2 = p2.release(); // build 2, release 2, version 2.0
+    assert!(b2.contains("Release 2, version 2.0\n"), "{b2}");
+    assert!(p2.0.join("release/builds/2.list").exists());
+
+    // Remove newest build (build 2), revert manifest to build 1, make an OTA update.
+    std::fs::remove_file(p2.0.join("release/builds/2.list")).unwrap();
+    std::fs::remove_file(p2.0.join("release/builds/2.native")).unwrap();
+    p2.write("AndroidManifest.xml", &base_manifest);
+    p2.write("app.drip", &SCRIPT.replace("\"/\"", "\"/ota\""));
+    let ota = p2.release();
+    assert!(ota.contains("Release 3, version 2.1\n"), "{ota}");
+    assert!(!ota.contains("The store needs"), "{ota}");
+    assert_eq!(p2.read("release/sent/3.about"), b"version 2.1\n");
+
+    // Rollback to release 1 gets version 2.2 (never goes backwards to 1.x).
+    let (ok, rb2) = p2.drip(&[
+        "rollback",
+        "app.drip",
+        "AndroidManifest.xml",
+        "--to",
+        "1.0",
+        "--yes",
+    ]);
+    assert!(ok && rb2.contains("Release 4, version 2.2"), "{rb2}");
+    assert_eq!(p2.read("release/sent/4.about"), b"version 2.2\nback to 1\n");
+
+    // Next store build gets build 3, version 3.0 (never reuses build 2).
+    p2.write("AndroidManifest.xml", &extra_manifest);
+    let b3 = p2.release();
+    assert!(b3.contains("Release 5, version 3.0\n"), "{b3}");
+    assert!(b3.contains("The store needs build 3:\n"), "{b3}");
+    assert!(p2.0.join("release/builds/3.list").exists());
+    assert_eq!(p2.read("release/app/version"), b"3.0");
+}

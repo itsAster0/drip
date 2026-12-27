@@ -237,7 +237,7 @@ release says, and `check` runs after every edit and stays quick.
 `settings`, `builds`, `gone` and `sent` belong in git. Decided here:
 
 - **The version is `42.3`:** the newest app build, and how many releases came after it. Nobody writes it down, so nobody forgets it. A
-  build for the store gets the next first number, also when it's never published.
+  build for the store gets the next first number, also when it's never published or older builds were taken out of `release/builds` (the highest build number ever given is read from `release/builds` and `release/sent/*.about`).
 - **The engine counts as changed** when the source that `drip` was built from did. A native half does when a file in its folder `native`
   did, or its `min`.
 - **What a script uses is read from the finished module**, not from the source. So a branch that `has` takes out leaves no trace: no

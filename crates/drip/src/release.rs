@@ -232,6 +232,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         &kept.builds,
         &now,
         &kept.sent,
+        &kept.history,
         self::now(),
         about,
         |can, who| {
@@ -306,7 +307,11 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         {
             let target = air_for(newest, &air).map(|it| &it.list);
             let latest = target.unwrap_or_else(|| runs(newest, &kept.sent));
-            let ver = version(newest, latest.number);
+            let ver = if target.is_some() {
+                plan.version.clone()
+            } else {
+                kept.version_of(newest, latest.number)
+            };
             said += &format!(
                 "{} would get release {} (Drip build {}, version {ver})\n",
                 kept.folder.join("app").display(),
@@ -327,7 +332,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     if let Some(online) = send {
         if !is_new && !online.has_unsent() {
             if asked.inside {
-                said += &refresh_inside(&kept, &to, None, &keys)?;
+                said += &refresh_inside(&kept, &to, None, &plan.version, &keys)?;
             }
             return Ok(said);
         }
@@ -345,7 +350,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         ask("Continue with missing optional environment names?")?;
     }
     if !is_new && asked.inside && send.is_none() {
-        said += &refresh_inside(&kept, &to, None, &keys)?;
+        said += &refresh_inside(&kept, &to, None, &plan.version, &keys)?;
         return Ok(said);
     }
     let signed = match second {
@@ -390,7 +395,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     } else if asked.inside {
         let newest = kept.builds.iter().max_by_key(|build| build.number);
         let fresh = newest.and_then(|build| air_for(build, &air));
-        said += &refresh_inside(&kept, &to, fresh, &keys)?;
+        said += &refresh_inside(&kept, &to, fresh, &plan.version, &keys)?;
     }
     let inside = plan.store.iter().map(|store| &store.inside);
     let releases: Vec<&Release> = air.into_iter().chain(inside).collect();
@@ -442,7 +447,13 @@ fn air_for<'a>(build: &Build, air: &[&'a Release]) -> Option<&'a Release> {
 }
 
 /// Puts the newest release for the newest native build into `release/app` without making a new build for the store.
-fn refresh_inside(kept: &Kept, to: &Path, fresh: Option<&Release>, keys: &Keys) -> Result<String> {
+fn refresh_inside(
+    kept: &Kept,
+    to: &Path,
+    fresh: Option<&Release>,
+    fresh_version: &str,
+    keys: &Keys,
+) -> Result<String> {
     let Some(build) = kept.builds.iter().max_by_key(|build| build.number) else {
         return Err(one(format!(
             "There is no app for the store in {} yet. `drip release` makes it",
@@ -454,7 +465,10 @@ fn refresh_inside(kept: &Kept, to: &Path, fresh: Option<&Release>, keys: &Keys) 
         .unwrap_or_else(|| runs(build, &kept.sent));
     let inside_list = list_inside(&build.app.list, latest);
     let inside_bytes = bytes_of(&inside_list)?;
-    let ver = version(build, latest.number);
+    let ver = match fresh {
+        Some(_) => fresh_version.to_string(),
+        None => kept.version_of(build, latest.number),
+    };
     let current = kept.folder.join("app");
     if to == kept.folder && current.join("release.list").exists() {
         let same_list =
@@ -1044,6 +1058,16 @@ impl Kept {
             turn: 0,
             public: vec![0],
         }))
+    }
+
+    /// The noted version of a release, or computed from `build` when `.about` has none.
+    fn version_of(&self, build: &Build, number: u64) -> String {
+        let noted = self.history.version(number);
+        if noted.contains('.') {
+            noted.to_string()
+        } else {
+            version(build, number)
+        }
     }
 
     /// The first key of the last release.
