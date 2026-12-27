@@ -11,6 +11,8 @@ workspace = true
 [features]
 # Measures what runs take. Only the command has it, never a phone.
 profile = []
+# Samples slow runs while developing. Never in a release for a store.
+slow = []
 
 [dependencies]
 drip-code = { path = "../drip-code" }

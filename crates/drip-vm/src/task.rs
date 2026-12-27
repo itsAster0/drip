@@ -232,7 +232,14 @@ impl Vm {
         // task came to rest, and cleanup started from them since then.
         #[cfg(not(feature = "profile"))]
         unsafe {
-            go::<_, false>(&mut self.heap, &mut self.world, task, engine)
+            go::<_, false>(
+                &mut self.heap,
+                &mut self.world,
+                task,
+                engine,
+                #[cfg(feature = "slow")]
+                &mut self.slow,
+            )
         }
         #[cfg(feature = "profile")]
         {
@@ -241,9 +248,23 @@ impl Vm {
             // SAFETY: as above.
             let halt = unsafe {
                 if each {
-                    go::<_, true>(&mut self.heap, &mut self.world, task, engine)
+                    go::<_, true>(
+                        &mut self.heap,
+                        &mut self.world,
+                        task,
+                        engine,
+                        #[cfg(feature = "slow")]
+                        &mut self.slow,
+                    )
                 } else {
-                    go::<_, false>(&mut self.heap, &mut self.world, task, engine)
+                    go::<_, false>(
+                        &mut self.heap,
+                        &mut self.world,
+                        task,
+                        engine,
+                        #[cfg(feature = "slow")]
+                        &mut self.slow,
+                    )
                 }
             };
             crate::profile::leave();
@@ -294,13 +315,22 @@ impl Vm {
 
     /// What the task still uses moves out of the arena, because something else runs before it goes on.
     fn leave(&mut self, task: &mut Task, engine: &impl Engine) -> Result<(), Bug> {
+        #[cfg(feature = "slow")]
+        let start = if self.slow.active {
+            crate::slow::cpu_ns()
+        } else {
+            0
+        };
         let spot = self.spot(task);
         // SAFETY: `go` left the place of the task in it, so `World::roots` and `World::kept` give all that is used.
-        unsafe {
+        let result = unsafe {
             self.world.learn(spot);
             let kept = self.world.kept(engine);
             self.heap.clean(self.world.roots(spot), &kept, true)
-        }
+        };
+        #[cfg(feature = "slow")]
+        self.slow.record_gc(start);
+        result
     }
 
     /// Does the instruction that the task stands at, as far as that needs no engine. With a bug, nothing has changed.
@@ -322,12 +352,21 @@ impl Vm {
             }
             Op::Undo => {
                 // This has to work, so it doesn't look at the limit.
+                #[cfg(feature = "slow")]
+                let start = if self.slow.active {
+                    crate::slow::cpu_ns()
+                } else {
+                    0
+                };
                 let spot = self.spot(task);
                 // SAFETY: as in `leave`.
-                unsafe {
+                let result = unsafe {
                     self.world.learn(spot);
-                    self.heap.empty_arena(self.world.roots(spot))?;
-                }
+                    self.heap.empty_arena(self.world.roots(spot))
+                };
+                #[cfg(feature = "slow")]
+                self.slow.record_gc(start);
+                result?;
                 task.at += 1;
                 return Ok(Rest::Undo);
             }
@@ -554,8 +593,16 @@ impl Vm {
 
     /// Nothing needs what the last run left in the arena.
     fn end_event(&mut self) {
+        #[cfg(feature = "slow")]
+        let start = if self.slow.active {
+            crate::slow::cpu_ns()
+        } else {
+            0
+        };
         // SAFETY: without roots nothing moves, and what lasts never leads to the arena.
         let done = unsafe { self.heap.empty_arena(std::iter::empty()) };
+        #[cfg(feature = "slow")]
+        self.slow.record_gc(start);
         done.expect("nothing had to move");
     }
 

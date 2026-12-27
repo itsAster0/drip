@@ -63,6 +63,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
     world: &mut World,
     task: &mut Task,
     engine: &mut E,
+    #[cfg(feature = "slow")] slow: &mut crate::slow::Slow,
 ) -> Halt {
     let version = world.version(task.version);
     let of = &world.versions[version];
@@ -76,6 +77,8 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
     let mut left = task.calls;
     let later = &mut task.steps;
     let quiet = task.quiet;
+    #[cfg(feature = "slow")]
+    let mut slow_ran = false;
 
     // SAFETY: only `check` makes a `Checked`, and its rules promise that
     // - `i` stays in the code: jumps lead into the same function, and its last instruction never goes on. The second of two
@@ -186,11 +189,32 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         break Halt::Bug(Bug::Time);
                     }
                     if heap.is_due()
-                        && let Err(bug) = clean(heap, world, engine, spot!(), false)
+                        && let Err(bug) = clean(
+                            heap,
+                            world,
+                            engine,
+                            spot!(),
+                            false,
+                            #[cfg(feature = "slow")]
+                            slow,
+                        )
                     {
                         break Halt::Bug(bug);
                     }
-                    let some = MOST_STEPS.min(*later);
+                    #[cfg(feature = "slow")]
+                    let max_steps = if slow.active {
+                        if slow_ran {
+                            slow.sample(world, spot!());
+                            slow.steps_left = crate::slow::SAMPLE_STEPS;
+                        }
+                        slow_ran = true;
+                        slow.steps_left.max(1)
+                    } else {
+                        MOST_STEPS
+                    };
+                    #[cfg(not(feature = "slow"))]
+                    let max_steps = MOST_STEPS;
+                    let some = max_steps.min(*later);
                     *later -= some;
                     left += (some - 1) * ONE_STEP;
                     made!();
@@ -206,7 +230,18 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                 if steps > 0 && steps > *later + left / ONE_STEP {
                     break Halt::Bug(Bug::Time);
                 }
+                #[cfg(feature = "slow")]
+                let big = if slow.active && steps >= crate::slow::BIG_STEPS {
+                    Some((crate::slow::cpu_ns(), slow.gc_ns))
+                } else {
+                    None
+                };
                 $what;
+                #[cfg(feature = "slow")]
+                if let Some((before_cpu, before_gc)) = big {
+                    slow.sample_between(world, spot!(), before_cpu, before_gc);
+                    slow.steps_left = crate::slow::SAMPLE_STEPS;
+                }
                 if steps > 0 {
                     *later = *later + left / ONE_STEP - steps;
                     left &= CALLS;
@@ -350,10 +385,27 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
         heap.copies = task.copies;
         heap.try_again();
         if (heap.has_event() || heap.is_due() || heap.is_over())
-            && let Err(bug) = clean(heap, world, engine, spot!(), true)
+            && let Err(bug) = clean(
+                heap,
+                world,
+                engine,
+                spot!(),
+                true,
+                #[cfg(feature = "slow")]
+                slow,
+            )
         {
             return Halt::Bug(bug);
         }
+        #[cfg(feature = "slow")]
+        let (slow_start, slow_gc_start) = if slow.active {
+            let now = crate::slow::cpu_ns();
+            slow.last_cpu = now;
+            slow.gc_at_sample = slow.gc_ns;
+            (now, slow.gc_ns)
+        } else {
+            (0, 0)
+        };
         i = i.sub(1);
         // Where memory ran out last: the instruction, the steps that were left, and how often in a row.
         let mut failed = ((ptr::null(), 0), 0);
@@ -909,12 +961,44 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                 let here = (i, *later + left / ONE_STEP);
                 let times = if failed.0 == here { failed.1 + 1 } else { 1 };
                 failed = (here, times);
-                if times <= 2 && make_room(heap, world, engine, spot!()).is_ok() {
+                if times <= 2
+                    && make_room(
+                        heap,
+                        world,
+                        engine,
+                        spot!(),
+                        #[cfg(feature = "slow")]
+                        slow,
+                    )
+                    .is_ok()
+                {
                     i = i.sub(1);
                     continue;
                 }
             }
             let spot = spot!();
+            #[cfg(feature = "slow")]
+            if slow.active {
+                let now = crate::slow::cpu_ns();
+                let elapsed = now
+                    .saturating_sub(slow_start)
+                    .saturating_sub(slow.gc_ns.saturating_sub(slow_gc_start));
+                slow.vm_ns = slow.vm_ns.saturating_add(elapsed);
+                if slow_ran {
+                    let rem = left / ONE_STEP;
+                    slow.steps_left = if rem == 0 {
+                        crate::slow::SAMPLE_STEPS
+                    } else {
+                        rem.min(crate::slow::SAMPLE_STEPS)
+                    };
+                }
+                let tail = now
+                    .saturating_sub(slow.last_cpu)
+                    .saturating_sub(slow.gc_ns.saturating_sub(slow.gc_at_sample));
+                if tail >= 500_000 {
+                    slow.sample(world, spot);
+                }
+            }
             (task.at, task.base) = (spot.at, spot.base);
             task.calls = left & CALLS;
             task.steps += left / ONE_STEP;
@@ -1039,13 +1123,23 @@ unsafe fn clean(
     engine: &impl Engine,
     spot: Spot,
     ends: bool,
+    #[cfg(feature = "slow")] slow: &mut crate::slow::Slow,
 ) -> Result<(), Bug> {
+    #[cfg(feature = "slow")]
+    let start = if slow.active {
+        crate::slow::cpu_ns()
+    } else {
+        0
+    };
     // SAFETY: a register that `Checked::states` or `Checked::waiting` calls set holds a good value of its type, and
     // `World::kept` gives everything else that is used. The loop waits while this changes the registers.
-    unsafe {
+    let result = unsafe {
         world.learn(spot);
         heap.clean(world.roots(spot), &world.kept(engine), ends)
-    }
+    };
+    #[cfg(feature = "slow")]
+    slow.record_gc(start);
+    result
 }
 
 /// # Safety
@@ -1057,10 +1151,20 @@ unsafe fn make_room(
     world: &mut World,
     engine: &impl Engine,
     spot: Spot,
+    #[cfg(feature = "slow")] slow: &mut crate::slow::Slow,
 ) -> Result<(), Bug> {
+    #[cfg(feature = "slow")]
+    let start = if slow.active {
+        crate::slow::cpu_ns()
+    } else {
+        0
+    };
     // SAFETY: as in `clean`.
-    unsafe {
+    let result = unsafe {
         world.learn(spot);
         heap.make_room(world.roots(spot), &world.kept(engine))
-    }
+    };
+    #[cfg(feature = "slow")]
+    slow.record_gc(start);
+    result
 }

@@ -15,6 +15,8 @@ mod many;
 pub mod profile;
 mod run;
 mod show;
+#[cfg(feature = "slow")]
+pub mod slow;
 mod space;
 mod task;
 #[cfg(test)]
@@ -154,6 +156,8 @@ pub struct Vm {
     types: Vec<u16>,
     /// See `in_pieces`.
     piece: u64,
+    #[cfg(feature = "slow")]
+    slow: slow::Slow,
 }
 
 // SAFETY: the only parts that can't go to another thread by themselves are the `Rc`s in the heap and the blocks that they
@@ -195,6 +199,8 @@ impl Vm {
             failures: Vec::new(),
             types: Vec::new(),
             piece: u64::MAX,
+            #[cfg(feature = "slow")]
+            slow: slow::Slow::default(),
         }
     }
 
