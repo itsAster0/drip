@@ -567,8 +567,12 @@ pub struct Views {
     paged: Vec<(Id, i64)>,
     /// The back gesture that goes on, and whether it came from the right. The screen below can be seen then.
     peeks: Option<bool>,
-    /// The top non-`over` page shown in the last presented frame: `(screen_number, page_root_node)`.
-    shown_page: Option<(u64, Id)>,
+    /// True when the top screen was closed while a back gesture was active.
+    peeking_back: bool,
+    /// True when `open` replaced existing screens since the last presented frame.
+    replaced: bool,
+    /// The top non-`over` page shown in the last presented frame: `(screen_number, page_root_node, look_number)`.
+    shown_page: Option<(u64, Id, i64)>,
     /// Where the last tap was, and how large its part is.
     spot: [f64; 4],
     /// Parts that a finger has let go of, until every block that hears of it is over.
@@ -671,6 +675,8 @@ impl Views {
             scroll_marks: Vec::new(),
             paged: Vec::new(),
             peeks: None,
+            peeking_back: false,
+            replaced: false,
             shown_page: None,
             spot: [0.0; 4],
             let_go: Vec::new(),

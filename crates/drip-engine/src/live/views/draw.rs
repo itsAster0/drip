@@ -113,6 +113,12 @@ impl<I: Interpreter> Live<I> {
                 Means::Ask if self.views.screens.is_empty() => self.views.asked = Some(0),
                 Means::Go | Means::Open | Means::Ask => {
                     self.views.peeks = None;
+                    self.views.peeking_back = false;
+                    if means == Means::Open && !self.views.screens.is_empty() {
+                        self.views.replaced = true;
+                    } else if means != Means::Open {
+                        self.views.replaced = false;
+                    }
                     while means == Means::Open && !self.views.screens.is_empty() {
                         let last = self.views.screens.len() - 1;
                         self.close_screen(out, last, None);
@@ -251,8 +257,8 @@ impl<I: Interpreter> Live<I> {
     /// Closes one of the open screens, and gives its answer to whoever waits for that.
     fn close_screen(&mut self, out: &mut impl Outside, at: usize, answer: Option<Held>) {
         let screen = self.views.screens.remove(at);
-        if at == self.views.screens.len() {
-            self.views.peeks = None;
+        if at == self.views.screens.len() && self.views.peeks.take().is_some() {
+            self.views.peeking_back = true;
         }
         self.drop_view(out, screen.view);
         self.views.bury();
@@ -377,9 +383,11 @@ impl<I: Interpreter + Draws> Live<I> {
                 break;
             }
         }
-        let curr_page = self.views.top_page();
+        let curr_page = self.views.top_page(&self.vm);
         let shown_page = self.views.shown_page;
         let peeks = self.views.peeks;
+        let peeking_back = std::mem::take(&mut self.views.peeking_back);
+        let replaced = std::mem::take(&mut self.views.replaced);
         let preview = if peeks.is_some()
             && self.views.on_top().is_none()
             && let [.., below, top] = self.views.screens.as_slice()
@@ -394,31 +402,67 @@ impl<I: Interpreter + Draws> Live<I> {
             layout::CrossShare::None
         };
         let less_motion = self.views.less_motion();
-        let tree = self.views.tree.as_mut().expect("drawing gave it back");
+        let mut tree = self.views.tree.take().expect("drawing gave it back");
         tree.set_colors(self.views.looks.colors());
-        let looks = &self.views.looks;
-        tree.set_light(looks.is_light(tree.behind_bars()));
+        tree.set_light(self.views.looks.is_light(tree.behind_bars()));
         tree.set_now(self.sources.now);
         let cross = if peeks.is_none()
-            && let (Some((from_num, from_root)), Some((to_num, _))) = (shown_page, curr_page)
+            && let (Some((from_num, from_root, from_look)), Some((to_num, to_root, to_look))) =
+                (shown_page, curr_page)
             && from_num != to_num
         {
+            let back = !replaced && to_num < from_num;
+            let governing = if back { from_look } else { to_look };
+            let (way, configured) = self.views.screen_transition(&mut tree, governing);
+            let needs_motion = !less_motion
+                && (tree.has_shared()
+                    || (back && peeking_back)
+                    || (!replaced && way != layout::Way::None));
             let fade_motion = if less_motion {
                 0
+            } else if let Some(m) = configured {
+                m
+            } else if needs_motion {
+                Views::usual_motion(&mut tree)
             } else {
-                Views::usual_motion(tree)
+                0
+            };
+            let page = if replaced || fade_motion == 0 {
+                layout::PageMove::None
+            } else if !back {
+                if way != layout::Way::None {
+                    layout::PageMove::Forward {
+                        way,
+                        motion: fade_motion,
+                    }
+                } else {
+                    layout::PageMove::None
+                }
+            } else if way != layout::Way::None {
+                layout::PageMove::Back {
+                    way,
+                    motion: fade_motion,
+                }
+            } else if peeking_back {
+                layout::PageMove::Back {
+                    way: layout::Way::Fade,
+                    motion: fade_motion,
+                }
+            } else {
+                layout::PageMove::None
             };
             layout::CrossShare::Plain {
                 from: from_num,
                 to: to_num,
                 from_root: (from_root != NONE).then_some(from_root),
+                to_root: (to_root != NONE).then_some(to_root),
                 fade_motion,
+                page,
             }
         } else {
             preview
         };
         tree.set_cross_share(cross);
-        let mut tree = self.views.tree.take().expect("drawing gave it back");
         let bytes = good.and_then(|()| {
             let live = &RefCell::new((&mut *self, &mut *out));
             tree.present(&mut Hands { live, measure })
@@ -458,6 +502,8 @@ impl<I: Interpreter + Draws> Live<I> {
         for rows in self.views.lists.iter_mut().flatten() {
             rows.seeking = None;
         }
+        self.views.peeking_back = false;
+        self.views.replaced = false;
     }
 
     /// The user has left, and nobody draws the screens until [`begin_again`](Self::begin_again). They stay as they are, but what they show
@@ -465,6 +511,8 @@ impl<I: Interpreter + Draws> Live<I> {
     pub fn hide_all(&mut self, out: &mut impl Outside) {
         self.views.hidden = true;
         self.views.peeks = None;
+        self.views.peeking_back = false;
+        self.views.replaced = false;
         self.cover_sources(out);
         // Nobody sees what one that stays connected would bring.
         self.disconnect(out);
@@ -888,10 +936,10 @@ impl<I: Interpreter + Draws> Live<I> {
                     .peeks
                     .map(|_| self.views.screens[first].view)
                     .filter(|&v| !self.views.screens[first].over && v != top.view);
-                self.views.follow_back(tree, top.view, below);
+                self.views.follow_back(&self.vm, tree, top.view, below);
             } else if !self.views.screens[first].over {
                 self.views
-                    .follow_back(tree, self.views.screens[first].view, None);
+                    .follow_back(&self.vm, tree, self.views.screens[first].view, None);
             }
             let mut flipped = false;
             for _ in 0..ROUNDS {

@@ -3552,7 +3552,9 @@ fn cross_share_plain_pairs_fades_and_checks_visibility() {
         from: 1,
         to: 2,
         from_root: Some(page1),
+        to_root: Some(page2),
         fade_motion: fade,
+        page: PageMove::None,
     });
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert_eq!(screen.shared, vec![(near2, near1, m, 0)]);
@@ -3577,7 +3579,9 @@ fn cross_share_plain_pairs_fades_and_checks_visibility() {
         from: 2,
         to: 3,
         from_root: Some(page2),
+        to_root: Some(page3),
         fade_motion: fade,
+        page: PageMove::None,
     });
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert_eq!(screen.shared, vec![(near3, near2, m, 0)]);
@@ -3625,7 +3629,9 @@ fn shared_preview_replaces_only_the_changed_partner() {
         from: 2,
         to: 1,
         from_root: None,
+        to_root: None,
         fade_motion: 0,
+        page: PageMove::None,
     });
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert_eq!(screen.shared.len(), 2);

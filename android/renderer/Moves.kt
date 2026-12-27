@@ -305,6 +305,10 @@ internal class MotionRun(
         movers.remove(this)
     }
 
+    fun finishNow() {
+        if (!done) finish()
+    }
+
     /** Brings [now] and [vel] up to date at [at] ms (same clock as Choreographer) before reading them on interruption. */
     fun sample(at: Long) {
         if (done || began < 0L) return

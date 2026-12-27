@@ -20,6 +20,10 @@ pub enum Way {
     Grow,
     /// From below, by its own height.
     Slide,
+    /// From the reading end, by its own width (right in LTR, left in RTL).
+    SlideEnd,
+    /// Keeps a departing page visible in place while the arriving page enters on top.
+    Hold,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -112,6 +116,14 @@ impl Tree {
                 };
                 (None, paint.place.map(down))
             }
+            Way::SlideEnd => {
+                let side = |[x, y, width, height]: [i32; 4]| {
+                    let dx = if self.right_to_left { -width } else { width };
+                    [near(x.saturating_add(dx)), y, width, height]
+                };
+                (None, paint.place.map(side))
+            }
+            Way::Hold => (None, None),
             _ => (None, None),
         }
     }
@@ -165,8 +177,10 @@ impl Tree {
         if self.nodes[n].alive || !paint.goes || paint.ways.exit == Way::None {
             return false;
         }
+        let page_exit = paint.page_exit;
+        let root = self.nodes[n].id;
         let mut longest = 0;
-        let mut left = vec![self.nodes[n].id];
+        let mut left = vec![root];
         while let Some(id) = left.pop() {
             let n = slot(id);
             if self.nodes[n].alive {
@@ -174,10 +188,38 @@ impl Tree {
                 continue;
             }
             left.extend(&self.paint[n].kids);
-            let Ways { exit, motion, .. } = self.paint[n].ways;
-            if exit != Way::None {
-                self.write_far(n, exit, motion, out);
-                longest = longest.max(self.length(motion));
+            if !page_exit || id == root {
+                let Ways { exit, motion, .. } = self.paint[n].ways;
+                if exit != Way::None {
+                    if page_exit && matches!(exit, Way::SlideEnd | Way::Grow) {
+                        let had_follows = self.paint[n]
+                            .moves
+                            .as_ref()
+                            .is_some_and(|m| !m.follows_sent.is_empty());
+                        if had_follows {
+                            start(out, change::FOLLOW, id);
+                            0u8.put(out);
+                            if let Some(moves) = &mut self.paint[n].moves {
+                                moves.follows_sent.clear();
+                            }
+                            // For SlideEnd after a back gesture, smoothly restore scale alongside sliding off.
+                            if exit == Way::SlideEnd {
+                                let look = self.paint[n]
+                                    .look
+                                    .now
+                                    .as_deref()
+                                    .cloned()
+                                    .unwrap_or_default();
+                                self.colors_used = self.colors_used.max(look.colors());
+                                start(out, change::LOOK, id);
+                                look.put(out);
+                                self.in_table(motion).put(out);
+                            }
+                        }
+                    }
+                    self.write_far(n, exit, motion, out);
+                    longest = longest.max(self.length(motion));
+                }
             }
             // What is behind it can be used right away.
             if self.paint[n].hears.now != 0 {
@@ -193,7 +235,7 @@ impl Tree {
             return false;
         }
         // Hide the exiting subtree from screen readers, Tab and fingers from the first frame.
-        start(out, change::SAYS, self.nodes[n].id);
+        start(out, change::SAYS, root);
         super::wire::Says {
             role: super::Role::None,
             state: 24,
@@ -202,7 +244,7 @@ impl Tree {
         }
         .put(out);
         self.paint[n].leaving = true;
-        self.leaving.push((self.nodes[n].id, self.now + longest));
+        self.leaving.push((root, self.now + longest));
         true
     }
 

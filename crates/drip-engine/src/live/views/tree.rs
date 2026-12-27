@@ -340,7 +340,13 @@ impl Views {
 
     /// While the phone's back gesture goes on, the page moves a little aside and gets smaller, and the one below can be seen. The renderer
     /// moves it alone.
-    pub(super) fn follow_back(&mut self, tree: &mut Tree, top: u32, below: Option<u32>) {
+    pub(super) fn follow_back(
+        &mut self,
+        vm: &impl Interpreter,
+        tree: &mut Tree,
+        top: u32,
+        below: Option<u32>,
+    ) {
         let root = self.view(top).root;
         let mut look = Look {
             fill: self.looks.color_of(0, named("page")),
@@ -348,6 +354,7 @@ impl Views {
         };
         let mut follows = Vec::new();
         let mut ways = Ways::default();
+        let mut root_motion = 0;
         if let (Some(below), Some(from_right)) = (below, self.peeks) {
             let own = self.view(below).root;
             let place = |tree: &Tree, node| tree.kids(WINDOW).iter().position(|it| *it == node);
@@ -373,13 +380,26 @@ impl Views {
                 follow(Changes::Scale, 1.0, 0.9),
                 follow(Changes::Across, 0.0, aside),
             ];
-            // When the user goes through with it, it fades from there.
+            let screen_look = screen_look_number(vm, self.view(top).start);
+            let (_, configured) = self.screen_transition(tree, screen_look);
+            let exit_motion = if self.less_motion() {
+                0
+            } else {
+                configured.unwrap_or_else(|| motion(tree, USUAL))
+            };
+            root_motion = exit_motion;
+            // Fallback when the page closes without `CrossShare::Plain`.
             ways = Ways {
                 enter: Way::None,
-                exit: Way::Fade,
-                motion: motion(tree, USUAL),
+                exit: if exit_motion != 0 {
+                    Way::Fade
+                } else {
+                    Way::None
+                },
+                motion: exit_motion,
             };
         }
+        tree.set_motion(root, root_motion).expect("it's there");
         tree.set_look(root, Some(look)).expect("it holds others");
         tree.set_follows(root, follows).expect("it holds others");
         tree.set_ways(root, ways).expect("it's there");
@@ -1403,11 +1423,48 @@ impl Views {
         motion(tree, USUAL)
     }
 
-    /// The topmost non-`over` page currently on the stack: `(screen_number, page_root_node)`.
-    pub(super) fn top_page(&self) -> Option<(u64, Id)> {
-        let screen = self.screens.iter().rev().find(|it| !it.over)?;
-        Some((screen.number, self.view(screen.view).root))
+    /// Resolves `(enter_way, configured_motion)` for a screen from `look Name` -> `look screen`.
+    /// `configured_motion` is `Some(m)` when `transition` was explicitly set, `None` when default (200 ms) applies.
+    pub(super) fn screen_transition(
+        &mut self,
+        tree: &mut Tree,
+        screen_look: i64,
+    ) -> (Way, Option<u16>) {
+        if self.less_motion() {
+            return (Way::None, Some(0));
+        }
+        let mut set = Set::NOTHING;
+        self.looks.fill(
+            &mut set,
+            0,
+            number_of("screen"),
+            screen_look,
+            self.looks.now,
+        );
+        let way = match set.int("enter") {
+            Some(1) => Way::Fade,
+            Some(2) => Way::SlideEnd,
+            Some(3) => Way::Grow,
+            _ => Way::None,
+        };
+        let motion = set
+            .got("transition")
+            .map(|got| transition_motion(tree, Some(got)));
+        (way, motion)
     }
+
+    /// The topmost non-`over` page currently on the stack: `(screen_number, page_root_node, look_number)`.
+    pub(super) fn top_page(&self, vm: &impl Interpreter) -> Option<(u64, Id, i64)> {
+        let screen = self.screens.iter().rev().find(|it| !it.over)?;
+        let view = self.view(screen.view);
+        Some((screen.number, view.root, screen_look_number(vm, view.start)))
+    }
+}
+
+fn screen_look_number(vm: &impl Interpreter, start: u32) -> i64 {
+    let text = vm.text(start);
+    let path = text.strip_prefix("view ").unwrap_or(text);
+    number_of(path)
 }
 
 impl<I: Interpreter + Draws> Live<I> {

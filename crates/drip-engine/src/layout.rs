@@ -344,6 +344,8 @@ struct Paint {
     goes: bool,
     /// It was removed, and the renderer still shows how it goes.
     leaving: bool,
+    /// Whole-page exit: only the page root plays its exit motion, not children inside it.
+    page_exit: bool,
     /// The renderer has it.
     made: bool,
     /// It was made just now and only has its default values.
@@ -372,7 +374,18 @@ struct Paint {
     shared_dup: bool,
 }
 
-/// Cross-screen pairing mode for the next `present()`.
+/// How a whole-page transition moves between `from` and `to` when no `shared` part flies.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum PageMove {
+    #[default]
+    None,
+    /// `to` enters on top of `from` with `(way, motion)` while `from` holds underneath.
+    Forward { way: Way, motion: u16 },
+    /// `from` exits on top of `to` with `(way, motion)`.
+    Back { way: Way, motion: u16 },
+}
+
+/// Cross-screen pairing and whole-page transition mode for the next `present()`.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum CrossShare {
     #[default]
@@ -381,11 +394,14 @@ pub enum CrossShare {
     Peek { from: u64, to: u64 },
     /// Plain screen change (`go`, `back`, `open`): pair departing nodes on `from` with arriving nodes on `to` (`along = 0`).
     /// When at least one pair flies and `fade_motion != 0`, `from_root` fades out over the arriving page.
+    /// Otherwise, `page` runs the whole-page transition.
     Plain {
         from: u64,
         to: u64,
         from_root: Option<Id>,
+        to_root: Option<Id>,
         fade_motion: u16,
+        page: PageMove,
     },
 }
 
@@ -437,6 +453,10 @@ pub struct Tree {
     shared_nodes: Vec<Id>,
     /// Cross-screen pairing mode for the next `present()`.
     cross_share: CrossShare,
+    /// When a new page enters on top of a holding page, `regroup(WINDOW)` places `to` after `from`.
+    to_on_top: Option<(Id, Id)>,
+    /// Drop leaving pages on the next `present()` (e.g. after window resize or `less_motion`).
+    drop_leaving_pages: bool,
     peeking: std::collections::HashMap<Id, Id>,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
@@ -582,6 +602,8 @@ impl Tree {
             movers: Vec::new(),
             shared_nodes: Vec::new(),
             cross_share: CrossShare::None,
+            to_on_top: None,
+            drop_leaving_pages: false,
             peeking: Default::default(),
             asks: Vec::new(),
             answers: HashMap::new(),
@@ -637,6 +659,7 @@ impl Tree {
             comes: false,
             goes: false,
             leaving: false,
+            page_exit: false,
             made: false,
             fresh: false,
             host: NOBODY,
@@ -769,6 +792,8 @@ impl Tree {
         self.gone.clear();
         self.leaving.clear();
         self.cross_share = CrossShare::None;
+        self.to_on_top = None;
+        self.drop_leaving_pages = false;
         self.lost = false;
         self.typing = self.typing.filter(|&id| self.known(id).is_ok());
         self.bare = true;
@@ -798,6 +823,7 @@ impl Tree {
             paint.comes = false;
             paint.goes = false;
             paint.leaving = false;
+            paint.page_exit = false;
             paint.host = NOBODY;
             paint.kids.clear();
             paint.regroup = true;

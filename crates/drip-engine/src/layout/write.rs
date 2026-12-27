@@ -99,9 +99,11 @@ impl Tree {
             std::mem::take(&mut self.cross_share)
         };
         let paired = self.pair_shared(cross);
+        self.to_on_top = paired.to_on_top;
         // Everything that stays is in its new place before the old ones go. So nothing goes that is still needed.
         let mut left_over = std::mem::take(&mut self.room.left_over);
         self.write(0, 0, [0; 2], &mut left_over, &mut out);
+        self.to_on_top = None;
         // Emit `share` after `to` exists and before `from` is dropped, so the renderer can capture `from`.
         for &(to, from, motion, along) in &paired.shares {
             if self.paint[slot(to)].made && self.paint[slot(from)].made {
@@ -111,17 +113,19 @@ impl Tree {
                 along.put(&mut out);
             }
         }
-        // If a page switch happened while an older departing page was still fading out, drop that older page immediately.
+        // Drop any older leaving pages immediately on a page switch, peek, resize or `less_motion`.
         if paired.drop_leaving_pages {
             let mut stale_pages = Vec::new();
             self.leaving.retain(|&(id, _)| {
                 let n = slot(id);
                 let drop_it = self.paint[n].made
                     && self.paint[n].host == WINDOW
-                    && Some(id) != paired.fade_root;
+                    && self.paint[n].page_exit
+                    && Some(id) != paired.keep_root;
                 if drop_it {
                     self.paint[n].leaving = false;
                     self.paint[n].goes = false;
+                    self.paint[n].page_exit = false;
                     stale_pages.push(id);
                 }
                 !drop_it
@@ -427,13 +431,30 @@ impl Tree {
             .collect();
         let stays = longest_rising(&slots);
         let mut at = 0;
-        for (&kid, stays) in wanted.iter().zip(stays) {
-            if stays {
+        for (idx, (&kid, &stay)) in wanted.iter().zip(&stays).enumerate() {
+            if stay {
                 while self.paint[host].kids[at] != kid {
                     at += 1;
                 }
                 at += 1;
                 continue;
+            }
+            if host == 0
+                && let Some((to_root, from_root)) = self.to_on_top
+                && kid == to_root
+                && let Some(from_at) = self.paint[0].kids.iter().position(|&id| id == from_root)
+                && at <= from_at
+            {
+                let next_stay = wanted[idx + 1..]
+                    .iter()
+                    .zip(&stays[idx + 1..])
+                    .find_map(|(&w, &s)| {
+                        s.then(|| self.paint[0].kids.iter().position(|&id| id == w))?
+                    })
+                    .unwrap_or(self.paint[0].kids.len());
+                if from_at < next_stay {
+                    at = from_at + 1;
+                }
             }
             let k = slot(kid);
             if !self.paint[k].made {
@@ -512,6 +533,7 @@ impl Tree {
             if std::mem::take(&mut paint.leaving) {
                 self.leaving.retain(|it| it.0 != id);
             }
+            paint.page_exit = false;
             paint.made = false;
             if self.typing == Some(id) {
                 self.typing = None;
@@ -583,15 +605,110 @@ impl Tree {
     }
 
     /// Pairs departing `shared` nodes (made, leaving screen) with arriving ones (not yet made, on screen) within the same screen scope,
-    /// and across the two pages that changed places when `cross` names them.
+    /// across the two pages that changed places when `cross` names them, and sets up whole-page transitions.
     fn pair_shared(&mut self, cross: CrossShare) -> PairedShared {
         let mut out = PairedShared::default();
-        if matches!(cross, CrossShare::Plain { .. }) {
+        if matches!(cross, CrossShare::Plain { .. } | CrossShare::Peek { .. })
+            || std::mem::take(&mut self.drop_leaving_pages)
+        {
             out.drop_leaving_pages = true;
         }
-        if self.shared_nodes.is_empty() {
-            return out;
+        let mut flew = false;
+        if !self.shared_nodes.is_empty() {
+            flew = self.pair_shared_nodes(cross, &mut out);
         }
+        if let CrossShare::Plain {
+            from_root,
+            to_root,
+            fade_motion,
+            page,
+            ..
+        } = cross
+        {
+            let valid_from = |tree: &Tree, id: Id| {
+                slot(id) < tree.nodes.len()
+                    && tree.nodes[slot(id)].id == id
+                    && tree.paint[slot(id)].made
+                    && !tree.is_on_screen(slot(id))
+                    && !tree.paint[slot(id)].leaving
+            };
+            let valid_to = |tree: &Tree, id: Id| {
+                slot(id) < tree.nodes.len()
+                    && tree.nodes[slot(id)].id == id
+                    && !tree.paint[slot(id)].made
+                    && tree.is_on_screen(slot(id))
+            };
+            if flew {
+                let fade_motion = self.in_table(fade_motion);
+                if fade_motion != 0
+                    && let Some(root) = from_root
+                    && valid_from(self, root)
+                {
+                    let n = slot(root);
+                    self.paint[n].goes = true;
+                    self.paint[n].page_exit = true;
+                    self.paint[n].ways = super::Ways {
+                        enter: super::Way::None,
+                        exit: super::Way::Fade,
+                        motion: fade_motion,
+                    };
+                    out.keep_root = Some(root);
+                }
+            } else {
+                match page {
+                    super::PageMove::Forward { way, motion } => {
+                        let motion = self.in_table(motion);
+                        if way != super::Way::None
+                            && motion != 0
+                            && let (Some(from_id), Some(to_id)) = (from_root, to_root)
+                            && valid_from(self, from_id)
+                            && valid_to(self, to_id)
+                        {
+                            let tn = slot(to_id);
+                            self.paint[tn].comes = true;
+                            self.paint[tn].ways = super::Ways {
+                                enter: way,
+                                exit: super::Way::None,
+                                motion,
+                            };
+                            let fn_slot = slot(from_id);
+                            self.paint[fn_slot].goes = true;
+                            self.paint[fn_slot].page_exit = true;
+                            self.paint[fn_slot].ways = super::Ways {
+                                enter: super::Way::None,
+                                exit: super::Way::Hold,
+                                motion,
+                            };
+                            out.keep_root = Some(from_id);
+                            out.to_on_top = Some((to_id, from_id));
+                        }
+                    }
+                    super::PageMove::Back { way, motion } => {
+                        let motion = self.in_table(motion);
+                        if way != super::Way::None
+                            && motion != 0
+                            && let Some(from_id) = from_root
+                            && valid_from(self, from_id)
+                        {
+                            let fn_slot = slot(from_id);
+                            self.paint[fn_slot].goes = true;
+                            self.paint[fn_slot].page_exit = true;
+                            self.paint[fn_slot].ways = super::Ways {
+                                enter: super::Way::None,
+                                exit: way,
+                                motion,
+                            };
+                            out.keep_root = Some(from_id);
+                        }
+                    }
+                    super::PageMove::None => {}
+                }
+            }
+        }
+        out
+    }
+
+    fn pair_shared_nodes(&mut self, cross: CrossShare, out: &mut PairedShared) -> bool {
         self.shared_nodes.retain(|&id| {
             let n = slot(id);
             self.nodes[n].id == id
@@ -605,7 +722,7 @@ impl Tree {
         gone.sort_unstable();
         out.from.extend(gone);
         if let CrossShare::Peek { from, to } = cross {
-            self.pair_preview(from, to, &mut out);
+            self.pair_preview(from, to, out);
         } else {
             self.peeking.clear();
         }
@@ -641,7 +758,7 @@ impl Tree {
             }
         }
         if departing.is_empty() || (arriving.is_empty() && cross_already_made.is_empty()) {
-            return out;
+            return false;
         }
         // Same-screen pairs take priority over cross-screen pairs.
         let mut cross_arriving = cross_already_made;
@@ -650,21 +767,18 @@ impl Tree {
                 continue;
             };
             if let Some(from) = departing.remove(&(scope, key.clone())) {
-                self.pair_one(to, from, motion, 0, &mut out);
+                self.pair_one(to, from, motion, 0, out);
             } else if let CrossShare::Plain { to: to_scope, .. } = cross
                 && scope == to_scope
             {
                 cross_arriving.push((to, key, motion));
             }
         }
+        let mut flew = false;
         if let CrossShare::Plain {
-            from: from_scope,
-            from_root,
-            fade_motion,
-            ..
+            from: from_scope, ..
         } = cross
         {
-            let mut flew = false;
             for (to, key, motion) in cross_arriving {
                 let Some(&from) = departing.get(&(from_scope, key.clone())) else {
                     continue;
@@ -677,29 +791,10 @@ impl Tree {
                 if motion != 0 {
                     flew = true;
                 }
-                self.pair_one(to, from, motion, 0, &mut out);
-            }
-            let fade_motion = self.in_table(fade_motion);
-            if flew
-                && fade_motion != 0
-                && let Some(root) = from_root
-                && slot(root) < self.nodes.len()
-                && self.nodes[slot(root)].id == root
-                && self.paint[slot(root)].made
-                && !self.is_on_screen(slot(root))
-                && !self.paint[slot(root)].leaving
-            {
-                let n = slot(root);
-                self.paint[n].goes = true;
-                self.paint[n].ways = super::Ways {
-                    enter: super::Way::None,
-                    exit: super::Way::Fade,
-                    motion: fade_motion,
-                };
-                out.fade_root = Some(root);
+                self.pair_one(to, from, motion, 0, out);
             }
         }
-        out
+        flew
     }
 
     fn pair_one(&mut self, to: Id, from: Id, motion: u16, along: u8, out: &mut PairedShared) {
@@ -887,7 +982,8 @@ fn intersect(rect: &mut [i32; 4], bounds: [i32; 4]) {
 struct PairedShared {
     shares: Vec<(Id, Id, u16, u8)>,
     from: Vec<Id>,
-    fade_root: Option<Id>,
+    keep_root: Option<Id>,
+    to_on_top: Option<(Id, Id)>,
     drop_leaving_pages: bool,
 }
 

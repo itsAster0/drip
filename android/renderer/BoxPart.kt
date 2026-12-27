@@ -112,16 +112,29 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             toColours[Look.FILL] = it.fill
         }
         if (motion == null || !ValueAnimator.areAnimatorsEnabled()) {
+            handed = 0
             applyLook(to, true)
             return
         }
         val coloursChanged = (0..3).any { fromColours[it] != screen.colours.of(toColours[it]) }
         val start = FloatArray(now.size + 1) { if (it < now.size) now[it] else if (coloursChanged) 0f else 1f }
+        if (handedBlock == screen.blockId && handed != 0) {
+            if (handed and (1 shl Follow.OPACITY) != 0) start[Look.OPACITY] = handedFrom[Follow.OPACITY]
+            if (handed and (1 shl Follow.SCALE) != 0) start[Look.SCALE] = handedFrom[Follow.SCALE]
+            if (handed and (1 shl Follow.ACROSS) != 0) start[Look.RIGHT] = handedFrom[Follow.ACROSS]
+            if (handed and (1 shl Follow.DOWN) != 0) start[Look.BELOW] = handedFrom[Follow.DOWN]
+            if (handed and (1 shl Follow.TURN) != 0) start[Look.TURN] = handedFrom[Follow.TURN]
+        }
+        handed = 0
         val goal = FloatArray(now.size + 1) { if (it < now.size) to[it] else 1f }
         val speed = FloatArray(now.size + 1) {
-            if (prev != null && !prev.done && it < now.size && prev.now[it] == now[it]) prev.vel[it] else 0f
+            if (prev != null && !prev.done && it < now.size && prev.now[it] == start[it]) prev.vel[it] else 0f
         }
         moving = MotionRun(screen.movers, motion, start, goal, speed, LOOK_EPS, ::applyLook).start()
+    }
+
+    internal fun finishMoving() {
+        moving?.finishNow()
     }
 
     private fun applyLook(cur: FloatArray, done: Boolean) {
@@ -274,6 +287,9 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     /** A bit for each value that follows something, and those values. */
     private var followed = 0
     private val followedTo = FloatArray(5)
+    private var handed = 0
+    private val handedFrom = FloatArray(5)
+    private var handedBlock = -1
     override val followers = ArrayList<BoxPart>(0)
 
     override fun way(along: Int) = drag?.let { if (along == Follow.FINGER_ACROSS) it.x else it.y } ?: 0f
@@ -281,6 +297,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     private fun source(of: Follow): Source? = if (of.along == Follow.BACK) screen.back else of.source?.view as Source?
 
     fun follow(new: List<Follow>) {
+        val oldFollowed = followed
         for (it in follows) source(it)?.followers?.remove(this)
         // What is the same goes on from where it is.
         began = LongArray(new.size) { i -> follows.indexOfFirst(new[i]::same).let { if (it < 0) NOT_YET else began[it] } }
@@ -289,6 +306,19 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         for (it in new) {
             followed = followed or (1 shl it.what)
             source(it)?.followers?.let { all -> if (this !in all) all += this }
+        }
+        val dropped = oldFollowed and followed.inv()
+        if (dropped != 0) {
+            if (handedBlock != screen.blockId) {
+                handed = 0
+                handedBlock = screen.blockId
+            }
+            for (what in 0..4) {
+                if (dropped and (1 shl what) != 0) {
+                    handed = handed or (1 shl what)
+                    handedFrom[what] = followedTo[what]
+                }
+            }
         }
         // A header that stays in a list has to be over the rows that pass. Android draws and touches by this, and there is no shadow.
         translationZ = if (new.any { it.source?.part == SCROLL && it.source.view === parent }) 1f else 0f
@@ -650,6 +680,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         flight = null
         super.reset()
         follow(emptyList())
+        handed = 0
+        handedBlock = -1
         followers.clear()
         resting = null
         zooms(1f, 1f)

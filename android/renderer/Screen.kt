@@ -63,6 +63,10 @@ internal class Screen(
     val movers = Movers()
     val back = BackGesture(movers, events, this)
 
+    /** Monotonic counter for each [show] block, used to hand off cleared `follow` values into a `look` motion in the same block. */
+    var blockId = 0
+        private set
+
     /** True while a view moves to another parent, which looks to Android as if it lost the focus. */
     var quiet = false
         private set
@@ -125,6 +129,7 @@ internal class Screen(
 
     fun show(changes: List<Change>) {
         if (closed) return
+        blockId++
         // Capture departing shared boxes before PLACE/LOOK/SCROLL in this block moves their surviving ancestors.
         var preCaptured: Array<CapturedShared?>? = null
         val animate = ValueAnimator.areAnimatorsEnabled()
@@ -688,6 +693,7 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
     }
 
     override fun onPreDraw(): Boolean {
+        if (told != null && told!!.lessMotion == ValueAnimator.areAnimatorsEnabled()) tell()
         screen.beforeFrame()
         return true
     }
@@ -696,6 +702,11 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         super.onSizeChanged(width, height, oldWidth, oldHeight)
         if (oldWidth != 0 && (width != oldWidth || height != oldHeight)) {
             for (i in screen.flights.indices.reversed()) screen.flights[i].cancel()
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                (child as? Part)?.node?.place?.moving?.finishNow()
+                (child as? BoxPart)?.finishMoving()
+            }
         }
         tell()
     }
