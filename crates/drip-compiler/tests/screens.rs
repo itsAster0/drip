@@ -1752,8 +1752,18 @@ fn a_pager_leaves_room_for_its_neighbours() {
     let mut phone = Phone::new(&source);
     let pager = around(&phone, "Page 10");
     assert_eq!(pager.rest, Some((vec![0.0, 340.0, 680.0], 0)));
+    let mut rtl = Window::begins();
+    rtl[39] = 1;
+    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    phone.draw();
+    assert_eq!(around(&phone, "Page 10").rest.unwrap().1, 2);
     rests(&mut phone, "Page 10", 1);
     assert!(phone.has("at 1"));
+
+    let alone = Phone::new(&source.replace("[10, 20, 30]", "[10]"));
+    let node = &alone.window.screen.nodes[&node_of(&alone, "Page 10")];
+    assert_eq!(node.place[0], 0);
+    assert_eq!(node.place[2], 400);
 }
 
 #[test]

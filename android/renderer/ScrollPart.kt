@@ -284,10 +284,12 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     // Plain boxes can disappear from the view tree. Match each visible part to the nearest page centre.
     private fun pageOf(child: View) = places.next((child.left + child.right - width) / 2f, 0f, 0f)
 
+    private val peeks get() = across && places.size > 1 && places[1] < width
+
     override fun addChildrenForAccessibility(children: ArrayList<View>) {
         val first = children.size
         super.addChildrenForAccessibility(children)
-        if (!across || places.size < 2 || places[1] >= width) return
+        if (!peeks) return
         for (i in children.lastIndex downTo first) {
             var part = children[i]
             while (part.parent !== this) part = part.parent as? View ?: break
@@ -298,7 +300,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private var neighbour = -1
 
     private fun edge(event: MotionEvent): Int {
-        if (!across || places.size < 2 || places[1] >= width) return -1
+        if (!peeks) return -1
         val x = event.x + scrollX
         for (i in childCount - 1 downTo 0) {
             val child = getChildAt(i)
@@ -608,23 +610,25 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         event.maxScrollY = if (across) 0 else range
     }
 
+    private val reversedPages get() = peeks && layoutDirection == LAYOUT_DIRECTION_RTL
+
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.isScrollable = range > 0
         if (offset > 0) {
-            info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
+            info.addAction(if (reversedPages) AccessibilityAction.ACTION_SCROLL_FORWARD else AccessibilityAction.ACTION_SCROLL_BACKWARD)
             info.addAction(if (across) AccessibilityAction.ACTION_SCROLL_LEFT else AccessibilityAction.ACTION_SCROLL_UP)
         }
         if (offset < range) {
-            info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
+            info.addAction(if (reversedPages) AccessibilityAction.ACTION_SCROLL_BACKWARD else AccessibilityAction.ACTION_SCROLL_FORWARD)
             info.addAction(if (across) AccessibilityAction.ACTION_SCROLL_RIGHT else AccessibilityAction.ACTION_SCROLL_DOWN)
         }
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
         val way = when (action) {
-            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> 1
-            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> -1
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> if (reversedPages) -1 else 1
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> if (reversedPages) 1 else -1
             AccessibilityAction.ACTION_SCROLL_DOWN.id, AccessibilityAction.ACTION_SCROLL_RIGHT.id -> 1
             AccessibilityAction.ACTION_SCROLL_UP.id, AccessibilityAction.ACTION_SCROLL_LEFT.id -> -1
             else -> return super.performAccessibilityAction(action, arguments)
