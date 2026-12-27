@@ -11,9 +11,10 @@ const SHARED_FIELD: i64 = -1;
 const MARK_FIELD: i64 = -2;
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 29] = [
+const PARTS: [&str; 30] = [
     "arranged",
     "canvas",
+    "labels",
     "paragraph",
     "link",
     "action",
@@ -381,6 +382,51 @@ impl<'t> Lower<'t> {
         self.give(vec![]);
     }
 
+    /// The function of a `labels` as the engine calls it: checks the limit and tells the anchors.
+    fn anchors(
+        &mut self,
+        call: &'t Call,
+        at: usize,
+        ty: &Type,
+        id: Id,
+        span: Span,
+    ) -> (Slot, FuncId) {
+        let own = match call.inputs.get(at) {
+            Some(Some(value)) => self.expr_as(value, ty),
+            _ => self.zeros(ty),
+        };
+        let told = told_only(ty);
+        let tells = self.function(Key::Anchors(ty.clone(), self.f.code.owner, span));
+        let called = format!("labels {}", self.types.path(id));
+        (
+            self.closure(tells, &told, own, called),
+            self.call_start(&told),
+        )
+    }
+
+    pub(super) fn anchors_body(&mut self, ty: &Type) {
+        self.gives(&Type::Nil);
+        let Type::Fn(inputs, result) = ty else {
+            unreachable!("labels places with a function");
+        };
+        let mut from = self.input(ty);
+        for input in inputs.iter() {
+            from.extend(self.input(input));
+        }
+        let at = self.types.function(ty);
+        self.report_type();
+        let anchors = self.call_value_of(at, from, result);
+        let good = self.call_language("anchors_count", &[], anchors.clone(), &Type::Bool);
+        let (yes, no) = (self.block(), self.block());
+        let test = good[0];
+        self.end(End::If { test, yes, no });
+        self.begin(no);
+        self.stop("A labels layout can place at most 10,000 labels at once");
+        self.begin(yes);
+        self.tell("draw.anchors", anchors, vec![]);
+        self.give(vec![]);
+    }
+
     // Sites.
 
     /// Which call in the source this is. It stays the same when something else there changes.
@@ -552,6 +598,12 @@ impl<'t> Lower<'t> {
                 values.push(vec![function]);
                 continue;
             }
+            if name == "labels" && matches!(ty, Type::Fn(..)) {
+                let (function, start) = self.anchors(call, at, ty, id, span);
+                starts.push(start);
+                values.push(vec![function]);
+                continue;
+            }
             if matches!(ty, Type::Fn(..)) {
                 starts.push(self.call_start(ty));
             }
@@ -572,6 +624,10 @@ impl<'t> Lower<'t> {
         }
         if name == "canvas" {
             let ty = self.types.means(&told_only(&types[1]), &mut vec![]);
+            values.push(vec![self.text_of(&format!("call {ty}"))]);
+        }
+        if name == "labels" {
+            let ty = self.types.means(&told_only(&types[0]), &mut vec![]);
             values.push(vec![self.text_of(&format!("call {ty}"))]);
         }
         if name == "tap_at" {

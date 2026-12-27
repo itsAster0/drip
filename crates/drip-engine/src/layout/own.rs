@@ -1,7 +1,24 @@
 //! A layout that isn't ours: a function outside says where the parts go. docs/open.md says what it gets and what holds for it.
 
-use super::solve::{X, Y, limit, up};
-use super::{Columns, Id, Kind, Measure, Size, Tree, slot};
+use super::solve::{X, Y, limit, up, whole};
+use super::{Align, Columns, Id, Kind, Measure, Size, Tree, slot};
+
+/// Where one child of [`Kind::Labels`] sits relative to `(x, y)` in units (from reading start and from top).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct LabelAnchor {
+    pub x: f64,
+    pub y: f64,
+    pub across: Align,
+    /// 0 = above, 1 = centre, 2 = below.
+    pub down: u8,
+}
+
+/// Cached anchors of a [`Kind::Labels`] node for a given `(width, height)` in units.
+#[derive(Default)]
+pub(super) struct LabelsCache {
+    size: [f64; 2],
+    anchors: Vec<LabelAnchor>,
+}
 
 /// So many bugs with the same function, and it isn't asked any more.
 const MOST_BUGS: u8 = 3;
@@ -101,6 +118,124 @@ impl Tree {
         if self.paint[n].own.take().is_some() {
             self.mark_dirty(id);
         }
+    }
+
+    /// The `at` function of a `labels` node or what it read has changed, so re-place its labels.
+    pub fn labels_again(&mut self, id: Id) {
+        let Ok(n) = self.known(id) else { return };
+        self.paint[n].labels = None;
+        self.mark_dirty(id);
+    }
+
+    /// Places children of a [`Kind::Labels`] node at `(x, y)` anchors, clamping inside the box and hiding overlapping later labels.
+    pub(super) fn place_labels(
+        &mut self,
+        n: usize,
+        kids: &[Id],
+        inner_x: f64,
+        inner_y: f64,
+        with: &mut dyn Measure,
+    ) {
+        let id = self.nodes[n].id;
+        let unit = f64::from(self.unit).max(f64::MIN_POSITIVE);
+        let width_u = inner_x / unit;
+        let height_u = inner_y / unit;
+        let cached = self
+            .paint[n]
+            .labels
+            .as_ref()
+            .is_some_and(|c| c.size == [width_u, height_u]);
+        if !cached {
+            let anchors = if inner_x > 0.0 && inner_y > 0.0 {
+                with.anchors(id, width_u, height_u).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            self.paint[n].labels = Some(Box::new(LabelsCache {
+                size: [width_u, height_u],
+                anchors,
+            }));
+        }
+        let anchors = self.paint[n]
+            .labels
+            .as_ref()
+            .map(|c| c.anchors.clone())
+            .unwrap_or_default();
+        let pads_x = self.pads(n, X);
+        let pads_y = self.pads(n, Y);
+        let inside_x = self.nodes[n].inside[X];
+        let gap = if self.gap(n) > 0.0 {
+            self.gap(n)
+        } else {
+            whole(self.px(2.0))
+        };
+        let mut kept: Vec<[f64; 4]> = Vec::with_capacity(kids.len());
+        for (i, &kid) in kids.iter().enumerate() {
+            let k = slot(kid);
+            let Some(&anchor) = anchors.get(i) else {
+                self.hide_label(k, with);
+                continue;
+            };
+            if !anchor.x.is_finite()
+                || !anchor.y.is_finite()
+                || anchor.x.abs() > 100_000.0
+                || anchor.y.abs() > 100_000.0
+            {
+                self.hide_label(k, with);
+                continue;
+            }
+            let cw = self.span(k, X, with).natural.min(inner_x).max(0.0);
+            let ch = self.span(k, Y, with).natural.max(0.0);
+            let ax = anchor.x * unit;
+            let ay = anchor.y * unit;
+            let left = match anchor.across {
+                Align::Centre => ax - cw / 2.0,
+                Align::End => ax - cw,
+                _ => ax,
+            };
+            let top = match anchor.down {
+                0 => ay - ch,
+                1 => ay - ch / 2.0,
+                _ => ay,
+            };
+            let left = left.clamp(0.0, (inner_x - cw).max(0.0));
+            let top = top.clamp(0.0, (inner_y - ch).max(0.0));
+            let right = left + cw;
+            let bottom = top + ch;
+            let collides = kept.iter().any(|&[kl, kt, kr, kb]| {
+                left < kr + gap && right + gap > kl && top < kb + gap && bottom + gap > kt
+            });
+            if collides {
+                self.hide_label(k, with);
+                continue;
+            }
+            kept.push([left, top, right, bottom]);
+            let from_x = whole(pads_x[0] + left).min(1e9);
+            let to_x = whole(pads_x[0] + right).min(1e9);
+            let len_x = (to_x - from_x).max(0.0) as i32;
+            let at_x = if self.right_to_left {
+                inside_x - to_x as i32
+            } else {
+                from_x as i32
+            };
+            self.nodes[k].at[X] = at_x;
+            self.nodes[k].stale = true;
+            if self.nodes[k].size[X] != len_x {
+                self.arrange(k, X, len_x, with);
+            }
+            let from_y = whole(pads_y[0] + top).min(1e9);
+            let to_y = whole(pads_y[0] + bottom).min(1e9);
+            let len_y = (to_y - from_y).max(0.0) as i32;
+            self.nodes[k].at[Y] = from_y as i32;
+            self.arrange(k, Y, len_y, with);
+        }
+    }
+
+    fn hide_label(&mut self, k: usize, with: &mut dyn Measure) {
+        self.nodes[k].at = [0, 0];
+        self.nodes[k].stale = true;
+        self.arrange(k, X, 0, with);
+        self.arrange(k, Y, 0, with);
     }
 
     /// After a change of what is in it, one with a bug gets another chance.
@@ -283,7 +418,8 @@ impl Tree {
                     | Kind::Box
                     | Kind::Stack
                     | Kind::Scroll { across: false }
-                    | Kind::Own => {
+                    | Kind::Own
+                    | Kind::Labels => {
                         let mut widest: Option<f64> = None;
                         for &kid in &kids {
                             if let Some(word) = self.word_span(slot(kid), with) {

@@ -57,6 +57,9 @@ pub(super) const ARRANGES: usize = 4;
 /// Where a `canvas` has its function and the start that calls it.
 pub(super) const CANVAS_DRAW: usize = 3;
 pub(super) const PAINTS: usize = 4;
+/// Where a `labels` has its function and the start that calls it.
+pub(super) const LABELS_AT: usize = 2;
+pub(super) const ANCHORS: usize = 3;
 
 /// Whether a text is bold.
 const BOLD: usize = 3;
@@ -152,6 +155,7 @@ fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
         Means::Pages => 10,
         Means::Arranged => ARRANGES + 1,
         Means::Canvas => PAINTS + 1,
+        Means::Labels => ANCHORS + 1,
         Means::Button => 6,
         Means::List => LIST_KEY_SLOT + 1,
         Means::Input => LEAVES + 1,
@@ -172,6 +176,7 @@ fn part_name(means: Means) -> &'static str {
         Means::Paragraph => "paragraph",
         Means::Arranged => "arranged",
         Means::Canvas => "canvas",
+        Means::Labels => "labels",
         Means::Link => "link",
         Means::Space => "space",
         Means::Button => "button",
@@ -219,6 +224,7 @@ impl Views {
             Means::PhoneHolder => tree.add_holder(),
             Means::Arranged => tree.add(Kind::Own),
             Means::Canvas => tree.add_leaf(Content::Canvas(Vec::new())),
+            Means::Labels => tree.add(Kind::Labels),
             Means::Button => {
                 let node = tree.add(Kind::Box);
                 let label = tree.add_leaf(text());
@@ -529,7 +535,7 @@ impl Views {
                 Size::Fixed(size * ICON * font_scale)
             }
             // The engine can't measure it.
-            Means::Phone | Means::Canvas => Size::Fill(1.0),
+            Means::Phone | Means::Canvas | Means::Labels => Size::Fill(1.0),
             _ => Size::Fit,
         };
         let mut values = Values {

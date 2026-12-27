@@ -22,7 +22,7 @@ pub(super) struct Span {
 }
 
 /// The nearest whole pixel. The small part more keeps a sum that should end in .5 from going down.
-fn whole(pixels: f64) -> f64 {
+pub(super) fn whole(pixels: f64) -> f64 {
     (pixels + 0.5 + 1e-6).floor()
 }
 
@@ -39,7 +39,7 @@ fn axis_of(kind: Kind) -> Option<usize> {
     match kind {
         Kind::Row | Kind::Scroll { across: true } => Some(X),
         Kind::Column | Kind::Box | Kind::Scroll { across: false } => Some(Y),
-        Kind::Stack | Kind::Grid(_) | Kind::Space | Kind::Own => None,
+        Kind::Stack | Kind::Grid(_) | Kind::Space | Kind::Own | Kind::Labels => None,
     }
 }
 
@@ -94,7 +94,7 @@ fn level(room: f64, takers: &[Taker], turns: &mut Vec<(f64, f64)>) -> f64 {
 }
 
 impl Tree {
-    fn px(&self, units: f32) -> f64 {
+    pub(super) fn px(&self, units: f32) -> f64 {
         let pixels = f64::from(units) * f64::from(self.unit);
         if pixels.is_finite() {
             pixels.clamp(0.0, 1e6)
@@ -324,7 +324,7 @@ impl Tree {
                 let bases = kids.iter().map(|&kid| self.base(slot(kid), with));
                 bases.fold(0.0, f64::max)
             }
-            Kind::Row | Kind::Stack => {
+            Kind::Row | Kind::Stack | Kind::Labels => {
                 let align = match kind {
                     Kind::Row => align.unwrap_or(Align::Centre),
                     _ => justify.as_align(),
@@ -439,6 +439,22 @@ impl Tree {
         let pads = self.pads(n, axis);
         let kids = std::mem::take(&mut self.nodes[n].kids);
         let mut inside = size;
+        if kind == Kind::Labels {
+            self.nodes[n].inside[axis] = inside;
+            if axis == X {
+                for &kid in &kids {
+                    let k = slot(kid);
+                    let w = self.span(k, X, with).natural.min(inner).max(0.0);
+                    self.nodes[k].at[X] = 0;
+                    self.arrange(k, X, whole(w) as i32, with);
+                }
+            } else {
+                let inner_x = self.inner(n, X);
+                self.place_labels(n, &kids, inner_x, inner, with);
+            }
+            self.nodes[n].kids = kids;
+            return;
+        }
         let first = self.room.spots.len();
         if kind == Kind::Own
             && !kids.is_empty()

@@ -5,8 +5,8 @@ use super::list::Seek;
 use super::tree::{LEAVES, SUBMITS};
 use super::*;
 use crate::layout::{
-    Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, Look, Measure, Mistake,
-    Placed, ScrollWay, Shape, Step, Stop,
+    Align, Along, Area, Changes, Color, Content, Dash, Event, Form, Gradient, LabelAnchor, Look,
+    Measure, Mistake, Placed, ScrollWay, Shape, Step, Stop,
 };
 use crate::values;
 use drip_code::border::{Engine, Kept, More, Rest as Left, Row};
@@ -41,6 +41,11 @@ impl<I: Interpreter + Draws, O: Outside> Measure for Hands<'_, '_, I, O> {
     fn place(&mut self, node: Id, down: bool, area: Area) -> Option<Placed> {
         let (live, out) = &mut *self.live.borrow_mut();
         live.arrange(*out, node, down, area)
+    }
+
+    fn anchors(&mut self, node: Id, width: f64, height: f64) -> Option<Vec<LabelAnchor>> {
+        let (live, out) = &mut *self.live.borrow_mut();
+        live.anchors(*out, node, width, height)
     }
 }
 
@@ -341,6 +346,9 @@ impl<I: Interpreter> Live<I> {
         } else if part.means == Means::Canvas {
             self.views.canvases[part.of as usize] = None;
             self.views.free_canvases.push(part.of);
+        } else if part.means == Means::Labels {
+            self.views.labels[part.of as usize] = None;
+            self.views.free_labels.push(part.of);
         } else if part.means == Means::View {
             self.drop_view(out, part.of);
         } else if part.means == Means::List {
@@ -2242,6 +2250,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 Means::Phone | Means::PhoneHolder => self.told_phone(out, tree, v, at),
                 Means::Arranged => self.told_arranged(tree, v, at),
                 Means::Canvas => self.told_canvas(v, at),
+                Means::Labels => self.told_labels(tree, v, at),
                 _ => {}
             }
         }
@@ -2571,6 +2580,113 @@ impl<I: Interpreter + Draws> Live<I> {
             old.stale = true;
             old.reads.clear();
         }
+    }
+
+    /// A `labels` was told. When its function says the same as before, nobody asks it again.
+    fn told_labels(&mut self, tree: &mut Tree, v: u32, at: usize) {
+        let part = self.views.view(v).parts[at];
+        let (line, version) = (part.line as usize, self.versions[0].number);
+        let tale = &self.views.view(v).tale;
+        let Some(function) = tale.held(line, tree::LABELS_AT) else {
+            return;
+        };
+        let new = Labels {
+            node: part.node,
+            view: v,
+            function,
+            start: self.vm.name(tale.text(line, tree::ANCHORS)),
+            version,
+            reads: Vec::new(),
+        };
+        if part.of == NONE {
+            let of = put(&mut self.views.labels, &mut self.views.free_labels, new);
+            self.views.view_mut(v).parts[at].of = of;
+            return;
+        }
+        let old = self.views.labels[part.of as usize].as_mut();
+        let old = old.expect("its part knows it");
+        let same = old.node == new.node
+            && old.version == version
+            && self.vm.alike(old.function, new.function);
+        if same {
+            old.function = new.function;
+        } else {
+            *old = new;
+            tree.labels_again(part.node);
+        }
+    }
+
+    /// Asks the function of a `labels` container for anchors at `(width, height)` in units.
+    fn anchors(
+        &mut self,
+        out: &mut impl Outside,
+        node: Id,
+        width: f64,
+        height: f64,
+    ) -> Option<Vec<LabelAnchor>> {
+        let mut all = self.views.labels.iter();
+        let at = all.position(|it| it.as_ref().is_some_and(|it| it.node == node))?;
+        let one = self.views.labels[at].as_ref()?;
+        let (function, start, version, view) = (one.function, one.start, one.version, one.view);
+        let was = std::mem::replace(&mut self.views.drawing, view);
+        let good = self.run_told_with(
+            out,
+            version,
+            start,
+            APP,
+            &[function],
+            vec![Value::Num(width), Value::Num(height)],
+        );
+        self.views.drawing = was;
+        let mut read = Vec::new();
+        self.views.reads.end(&mut read);
+        if let Some(one) = &mut self.views.labels[at] {
+            keep_reads(&mut read, &mut one.reads);
+        }
+        let told = if good && self.views.told.len() > 0 {
+            self.views.told.held(0, 0)
+        } else {
+            None
+        };
+        self.views.told.clear();
+        let Some(Value::List(items)) = told.and_then(|it| self.vm.copied(it, &mut |_| {})) else {
+            return None;
+        };
+        if items.len() > MOST_FIGURES {
+            return None;
+        }
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let Value::Record(fields) = item else {
+                return None;
+            };
+            let [
+                Value::Num(x),
+                Value::Num(y),
+                Value::Int(across),
+                Value::Int(down),
+            ] = &fields[..]
+            else {
+                return None;
+            };
+            let across = match *across {
+                1 => Align::Centre,
+                2 => Align::End,
+                _ => Align::Start,
+            };
+            let down = match *down {
+                0 => 0,
+                1 => 1,
+                _ => 2,
+            };
+            out.push(LabelAnchor {
+                x: *x,
+                y: *y,
+                across,
+                down,
+            });
+        }
+        Some(out)
     }
 
     /// Paints every `canvas` attached to the window (including list rows made ahead of the scroll) whose function, size, scale, direction or reads changed.

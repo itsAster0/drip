@@ -16,7 +16,7 @@ mod write;
 
 pub use list::List;
 pub use moves::{Along, Changes, Follow, Places, Rest};
-pub use own::{Area, Piece as OwnPiece, Placed};
+pub use own::{Area, LabelAnchor, Piece as OwnPiece, Placed};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
@@ -89,6 +89,8 @@ pub enum Kind {
     Box,
     /// A function outside says where everything goes: [`Measure::place`].
     Own,
+    /// Places children at points of `(width, height)`, clamping inside the box and hiding overlapping ones: [`Measure::anchors`].
+    Labels,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -340,6 +342,8 @@ struct Paint {
     moves: Option<Box<moves::Moves>>,
     /// What a function outside said about the places in it.
     own: Option<Box<own::Own>>,
+    /// Cached anchors for a [`Kind::Labels`] node.
+    labels: Option<Box<own::LabelsCache>>,
     /// It has to be sent as it begins, and it isn't only out of sight when it's removed.
     comes: bool,
     goes: bool,
@@ -561,6 +565,11 @@ pub trait Measure {
     fn place(&mut self, _node: Id, _down: bool, _area: Area) -> Option<Placed> {
         None
     }
+
+    /// Where the children of a [`Kind::Labels`] sit, in units of `(width, height)`.
+    fn anchors(&mut self, _node: Id, _width: f64, _height: f64) -> Option<Vec<LabelAnchor>> {
+        None
+    }
 }
 
 impl<F: FnMut(&[u8]) -> Vec<u8>> Measure for F {
@@ -657,6 +666,7 @@ impl Tree {
             ways: Ways::default(),
             moves: None,
             own: None,
+            labels: None,
             comes: false,
             goes: false,
             leaving: false,

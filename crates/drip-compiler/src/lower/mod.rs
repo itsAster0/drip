@@ -128,6 +128,8 @@ pub(crate) enum Key {
     Arranges(Type, Id, Span),
     /// Tells what a `canvas` of this type gives, for the `canvas` at this place.
     Paints(Type, Id, Span),
+    /// Tells what a `labels` of this type gives, for the `labels` at this place.
+    Anchors(Type, Id, Span),
     /// Tells a look or a theme.
     Dress(Id),
     /// `refresh()` of a source, for the button of a `page`.
@@ -974,6 +976,10 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Paints(ty, owner, span)) => {
                 self.start(id, code(owner, [].into(), &[]), span);
                 self.paints_body(&ty);
+            }
+            Job::Key(Key::Anchors(ty, owner, span)) => {
+                self.start(id, code(owner, [].into(), &[]), span);
+                self.anchors_body(&ty);
             }
             Job::Key(key) => self.make_own(id, key),
         }

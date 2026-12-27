@@ -1907,6 +1907,18 @@ fn figures_steps(all: [Figure]) -> bool {
   }
   return total <= 50000
 }
+/// Which vertical side of a point a label in `labels` lies on.
+pub enum Side { Above, Center, Below }
+/// Where one child of `labels` sits relative to `(x, y)` in units (from reading start and from top).
+pub type Anchor { x: num, y: num, across: Align = .Center, down: Side = .Center }
+/// Places a label at `(x, y)`. `across` is `.Start`, `.Center` or `.End`; `down` is `.Above`, `.Center` or `.Below`.
+pub fn anchor(x: num, y: num, across: Align = .Center, down: Side = .Center) -> Anchor {
+  Anchor { x, y, across, down }
+}
+/// Places its children at points computed from its own width and height in units, matching a sibling `canvas`.
+/// Clamps labels inside the box and hides any later label that would overlap an earlier one.
+pub view labels(at: (num, num) -> [Anchor], body: view) { }
+fn anchors_count(all: [Anchor]) -> bool { all.len <= 10000 }
 /// A native view of a plugin, only for that plugin. What its class gets comes after that, each with a name of its own:
 /// `phone("Map", place: place, moved: moved)`. With a block it holds other views: the class gets them all as one, and decides where that goes
 /// and what happens around it.

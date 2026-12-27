@@ -33,12 +33,22 @@ struct Phone {
 }
 
 fn window(width: i32, unit: f32, dark: bool, right_to_left: bool) -> Vec<u8> {
+    window_scaled(width, unit, 1.0, dark, right_to_left)
+}
+
+fn window_scaled(
+    width: i32,
+    unit: f32,
+    font_scale: f32,
+    dark: bool,
+    right_to_left: bool,
+) -> Vec<u8> {
     let mut out = vec![9u8];
     for n in [width, 800] {
         out.extend(n.to_le_bytes());
     }
     out.extend(unit.to_le_bytes());
-    out.extend(1.0f32.to_le_bytes());
+    out.extend(font_scale.to_le_bytes());
     for n in [0i32; 5] {
         out.extend(n.to_le_bytes());
     }
@@ -1153,4 +1163,159 @@ fn main() { go(Home()) }
     let shapes = &phone.canvases()[0].0;
     assert_eq!(shapes.len(), 1, "{shapes:?}");
     assert_eq!(shapes[0].form, Form::Circle([20.0, 20.0, 10.0]));
+}
+
+#[test]
+fn labels_follow_canvas_sides_clamping_overlap_and_200_percent_letters() {
+    let text = r#"
+let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]
+screen Home() {
+  stack(width: 240, height: 140) {
+    canvas("Chart") { w, h => [line(0, h - 24, w, h - 24, .line)] }
+    labels(at: (w, h) => [
+      anchor(0, 0, across: .Center, down: .Above)
+      anchor(w, 0, across: .End, down: .Below)
+      anchor(w / 2, h / 2, across: .Center, down: .Center)
+      anchor(0, h, across: .Start, down: .Below)
+      anchor(w * 0.2, h, across: .Center, down: .Below)
+      anchor(w * 0.4, h, across: .Center, down: .Below)
+      anchor(w * 0.6, h, across: .Center, down: .Below)
+      anchor(w * 0.8, h, across: .Center, down: .Below)
+      anchor(w, h, across: .End, down: .Below)
+    ]) {
+      text("TL", .small)
+      text("TR", .small)
+      text("MID", .small)
+      for m in months { text(m, .small) }
+    }
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let check_bounds_and_no_overlap = |phone: &Phone| -> Vec<(String, [i32; 4])> {
+        let mut shown = Vec::new();
+        for (id, words) in phone.window.texts() {
+            let place = phone.window.screen.nodes[&id].place;
+            if place[2] > 0 && place[3] > 0 {
+                assert!(
+                    place[0] >= 0 && place[1] >= 0 && place[0] + place[2] <= 240 && place[1] + place[3] <= 140,
+                    "label {words:?} out of bounds: {place:?}"
+                );
+                shown.push((words, place));
+            }
+        }
+        for i in 0..shown.len() {
+            for j in i + 1..shown.len() {
+                let a = shown[i].1;
+                let b = shown[j].1;
+                let overlaps =
+                    a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];
+                assert!(
+                    !overlaps,
+                    "labels {:?} ({a:?}) and {:?} ({b:?}) overlap",
+                    shown[i].0, shown[j].0
+                );
+            }
+        }
+        shown
+    };
+
+    // At 100% letters, all 9 labels fit with zero overlap and zero cut-off.
+    let mut phone = Phone::with(text, &window_scaled(400, 1.0, 1.0, false, false));
+    assert_eq!(phone.bugs(), [""; 0]);
+    let at100 = check_bounds_and_no_overlap(&phone);
+    assert_eq!(at100.len(), 9, "{at100:?}");
+    let tl = at100.iter().find(|it| it.0 == "TL").unwrap().1;
+    let tr = at100.iter().find(|it| it.0 == "TR").unwrap().1;
+    let mid = at100.iter().find(|it| it.0 == "MID").unwrap().1;
+    assert_eq!((tl[0], tl[1]), (0, 0), "clamped top-left: {tl:?}");
+    assert_eq!(tr[0] + tr[2], 240, "aligned top-right: {tr:?}");
+    assert!((mid[0] + mid[2] / 2 - 120).abs() <= 1, "centred X: {mid:?}");
+    assert!((mid[1] + mid[3] / 2 - 70).abs() <= 1, "centred Y: {mid:?}");
+
+    // At 200% letters, labels grow, stay inside bounds, never overlap, and crowded months hide cleanly.
+    phone.send(&window_scaled(400, 1.0, 2.0, false, false));
+    assert_eq!(phone.bugs(), [""; 0]);
+    let at200 = check_bounds_and_no_overlap(&phone);
+    let mid200 = at200.iter().find(|it| it.0 == "MID").unwrap().1;
+    assert!(mid200[2] > mid[2] && mid200[3] > mid[3], "grew at 200%: {mid:?} -> {mid200:?}");
+    assert!(at200.len() < 9 && at200.len() >= 5, "expected crowded labels hidden cleanly: {at200:?}");
+}
+
+#[test]
+fn labels_mirror_in_right_to_left_and_stay_pure() {
+    let text = r#"
+screen Home() {
+  stack(width: 200, height: 100) {
+    canvas("Chart") { w, h => [line(0, h, w, h, .line)] }
+    labels(at: (w, h) => [
+      anchor(10, 20, across: .Start, down: .Below)
+      anchor(0.0 / 0.0, 50)
+    ]) {
+      text("Start", .small)
+      text("Bad", .small)
+    }
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let ltr = Phone::with(text, &window(400, 1.0, false, false));
+    let rtl = Phone::with(text, &window(400, 1.0, false, true));
+    let place_of = |p: &Phone, word: &str| {
+        let id = p.window.texts().into_iter().find(|it| it.1 == word).unwrap().0;
+        p.window.screen.nodes[&id].place
+    };
+    let a = place_of(&ltr, "Start");
+    let b = place_of(&rtl, "Start");
+    let ltr_x = ltr.canvases()[0].1[0];
+    let rtl_x = rtl.canvases()[0].1[0];
+    assert_eq!(a[0] - ltr_x, 10);
+    assert_eq!(b[0] - rtl_x, 200 - 10 - b[2]);
+    // NaN anchor hides only that label safely.
+    assert_eq!(place_of(&ltr, "Bad")[2..4], [0, 0]);
+
+    // Purity check: mutating state or pausing inside `labels` is refused.
+    let bad_set = checked("state n = 0\nscreen Home() {\n  labels(at: (w, h) => {\n    n += 1\n    return []\n  }) { }\n}\nfn main() { go(Home()) }\n").err().unwrap();
+    assert!(bad_set.contains("E052"), "{bad_set}");
+    let bad_pause = checked("screen Home() {\n  labels(at: (w, h) => {\n    wait(1s)\n    return []\n  }) { }\n}\nfn main() { go(Home()) }\n").err().unwrap();
+    assert!(bad_pause.contains("E050"), "{bad_pause}");
+}
+
+#[test]
+fn labels_content_axis_grows_at_200_percent_and_reacts_to_state() {
+    let text = r#"
+state y_pos = 20.0
+screen Home() {
+  button("Move") { y_pos = 80.0 }
+  row(width: 240, height: 120) {
+    labels(width: .content, height: .fill, at: (w, h) => [
+      anchor(w, y_pos, across: .End, down: .Center)
+      anchor(w, h, across: .End, down: .Above)
+    ]) {
+      text("100%", .small)
+      text("0%", .small)
+    }
+    canvas("Plot") { w, h => [line(0, h, w, h, .line)] }
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::with(text, &window_scaled(400, 1.0, 1.0, false, false));
+    assert_eq!(phone.bugs(), [""; 0]);
+    let plot_w_100 = phone.canvases()[0].1[2];
+    let top_y_before = {
+        let id = phone.window.texts().into_iter().find(|it| it.1 == "100%").unwrap().0;
+        phone.window.screen.nodes[&id].place[1]
+    };
+    phone.press("Move");
+    let top_y_after = {
+        let id = phone.window.texts().into_iter().find(|it| it.1 == "100%").unwrap().0;
+        phone.window.screen.nodes[&id].place[1]
+    };
+    assert!(top_y_after > top_y_before + 40, "{top_y_before} -> {top_y_after}");
+
+    // At 200% letters, the `.content` Y-axis widens automatically, leaving the rest for the canvas.
+    phone.send(&window_scaled(400, 1.0, 2.0, false, false));
+    let plot_w_200 = phone.canvases()[0].1[2];
+    assert!(plot_w_200 < plot_w_100, "Y-axis should widen at 200%: plot {plot_w_100} -> {plot_w_200}");
 }

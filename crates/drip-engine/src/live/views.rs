@@ -59,6 +59,18 @@ struct Arranged {
     reads: Vec<Cell>,
 }
 
+/// The function of a `labels` container, which places its children once `(width, height)` is known.
+struct Labels {
+    node: Id,
+    view: u32,
+    function: Held,
+    /// The start that calls it.
+    start: u32,
+    version: u64,
+    /// What it read, besides what it got.
+    reads: Vec<Cell>,
+}
+
 /// The function of a `canvas`, which gives the figures to draw once its size is known.
 struct Canvas {
     node: Id,
@@ -149,6 +161,10 @@ enum Means {
     Canvas,
     /// What such a function gave.
     Shapes,
+    /// A function of the app gives anchors for its children.
+    Labels,
+    /// What such a function gave.
+    Anchors,
     Tap,
     /// The same, for a block that gets the place.
     TapAt,
@@ -207,6 +223,7 @@ impl Means {
                 | Paragraph
                 | PhoneHolder
                 | Arranged
+                | Labels
                 | Loop
                 | Item
         )
@@ -214,7 +231,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 63] = {
+const MEANS: [(&str, Means); 65] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -243,6 +260,8 @@ const MEANS: [(&str, Means); 63] = {
         ("draw.placed", Means::Placed),
         ("draw.canvas", Means::Canvas),
         ("draw.shapes", Means::Shapes),
+        ("draw.labels", Means::Labels),
+        ("draw.anchors", Means::Anchors),
         ("draw.tap", Means::Tap),
         ("draw.tap_at", Means::TapAt),
         ("draw.says", Means::Says),
@@ -507,6 +526,8 @@ pub struct Views {
     free_arranged: Vec<u32>,
     canvases: Vec<Option<Canvas>>,
     free_canvases: Vec<u32>,
+    labels: Vec<Option<Labels>>,
+    free_labels: Vec<u32>,
     /// The number of the last function that a native view got.
     functions: i64,
     /// How many lines of `look { }` in behaviours there are.
@@ -644,6 +665,8 @@ impl Views {
             free_arranged: Vec::new(),
             canvases: Vec::new(),
             free_canvases: Vec::new(),
+            labels: Vec::new(),
+            free_labels: Vec::new(),
             functions: 0,
             wearing: 0,
             dress_again: Vec::new(),
@@ -852,6 +875,10 @@ impl Views {
                 let canvas = self.canvases[part.of as usize].as_ref();
                 let reads = canvas.map_or(&[][..], |it| &it.reads);
                 reads.iter().copied().for_each(&mut *each);
+            } else if part.means == Means::Labels {
+                let labels = self.labels[part.of as usize].as_ref();
+                let reads = labels.map_or(&[][..], |it| &it.reads);
+                reads.iter().copied().for_each(&mut *each);
             }
         }
     }
@@ -906,6 +933,9 @@ impl Views {
         }
         for canvas in self.canvases.iter().flatten() {
             each(canvas.function);
+        }
+        for labels in self.labels.iter().flatten() {
+            each(labels.function);
         }
     }
 
@@ -1060,6 +1090,11 @@ impl Views {
         for canvas in self.canvases.iter_mut().flatten() {
             if news(None, &canvas.reads).is_some() {
                 canvas.stale = true;
+            }
+        }
+        for labels in self.labels.iter().flatten() {
+            if news(None, &labels.reads).is_some() {
+                tree.labels_again(labels.node);
             }
         }
         for (v, view) in self.all.iter_mut().enumerate() {
