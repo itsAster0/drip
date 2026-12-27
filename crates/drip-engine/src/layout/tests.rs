@@ -3252,6 +3252,24 @@ fn scroll_by_comes_after_scroll_to_in_the_same_block() {
 }
 
 #[test]
+fn a_layout_from_outside_follows_the_display_size() {
+    let mut tree = window(300, 400);
+    let own = put(&mut tree, WINDOW, Kind::Own, Values::default());
+    let fills = Values {
+        size: [FILL, Size::Fit],
+        ..Values::default()
+    };
+    let part = put(&mut tree, own, Kind::Box, fills);
+    let mut ruler = Ruler::default();
+    // The same pixels are fewer units each time, and the part takes all of them.
+    for unit in [1.0, 2.0, 3.0] {
+        tree.set_window(300, 400, unit, false);
+        tree.layout(&mut ruler).unwrap();
+        assert_eq!(tree.size(part).unwrap()[X], 300, "{unit}");
+    }
+}
+
+#[test]
 fn widest_word_is_only_asked_under_own_layout() {
     let mut tree = window(400, 600);
     let root = put(&mut tree, WINDOW, Kind::Column, Values::default());

@@ -78,6 +78,7 @@ struct Known {
     parts: Vec<Piece>,
     wants: Option<Placed>,
     least: Option<Placed>,
+    /// For so many units, as the answer is in units too: with another display size the same pixels are other units.
     room: Option<(f64, Placed)>,
 }
 
@@ -317,7 +318,7 @@ impl Tree {
         let is_known = match asks {
             Asks::Wants => known.wants.is_some(),
             Asks::Least => known.least.is_some(),
-            Asks::Room(room) => known.room.as_ref().is_some_and(|it| it.0 == room),
+            Asks::Room(room) => known.room.as_ref().is_some_and(|it| it.0 == room / unit),
         };
         if !is_known {
             self.visited += 1;
@@ -351,7 +352,7 @@ impl Tree {
             match asks {
                 Asks::Wants => known.wants = Some(placed),
                 Asks::Least => known.least = Some(placed),
-                Asks::Room(room) => known.room = Some((room, placed)),
+                Asks::Room(room) => known.room = Some((room / unit, placed)),
             }
         }
         match asks {
