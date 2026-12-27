@@ -1165,6 +1165,7 @@ fn main() {
         ("kept.used", &["tell(int)->()"]),
         ("lock.give", &["tell(text)->()"]),
         ("lock.take", &["ask(text)->(bool)"]),
+        ("log", &["tell(text)->()"]),
         ("look", &["tell(int,int)->()"]),
         (
             "look.set",
@@ -1198,6 +1199,8 @@ fn main() {
         ("screen.toast", &["tell(fn()->())->()"]),
         ("scroll.show", &["tell(int,text,int,bool)->()"]),
         ("shader.def", &["tell(int,text)->()"]),
+        ("span.begins", &["tell(text)->()"]),
+        ("span.ends", &["tell()->()"]),
         ("theme", &["tell(int,int)->()"]),
         ("theme.color", &["tell(int,int,bool)->()"]),
         ("theme.corner", &["tell(int,num)->()"]),

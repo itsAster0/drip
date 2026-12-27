@@ -866,6 +866,15 @@ fn is_synthetic_effect(raw_without_tell: &str) -> bool {
         || raw_without_tell == crate::EVENT
         || raw_without_tell == "test.wait"
         || raw_without_tell == "test.wake"
+        || matches!(
+            raw_without_tell,
+            "screen.drawn"
+                | "screen.resize"
+                | "screen.press"
+                | "screen.write"
+                | "screen.visible"
+                | "screen.shows"
+        )
         || raw_without_tell.starts_with(crate::ANSWERED)
         || raw_without_tell.starts_with(crate::SIM_MISSING)
         || raw_without_tell.starts_with(crate::SIM_ERROR)

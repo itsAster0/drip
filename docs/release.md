@@ -23,7 +23,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Date | When it was made, in seconds since 1970, as `u64` |
 | First key | How often it was replaced (its turn) as `u32`, then the length of the public key as one byte, and the key |
 | Types | A list: name, then `0` for a handle, `1` and a type for a `new` type, `2` and a list of fields (name, type, `1` when it has a default), or `3` and a list of cases (name, list of types) |
-| Features | A list: kind (module format 0, effect 1, part 2, event 3, effect that is only told 4, bundled file 5, instruction 6, look or `when` 7, setting 8), name, a list of inputs (name, type), the type of the result, and the meaning version as `u16` (starting at 1) |
+| Features | A list: kind (module format 0, effect 1, part 2, event 3, effect that is only told 4, bundled file 5, instruction 6, look or `when` 7, setting 8), name, a list of inputs (name, type), the type of the result, and a shape digest as `u64` (non-zero for engine capabilities; 0 for plugins, assets, instructions and module format) |
 | Saved values | A list: name, type |
 | Gone | A list of names of saved values that may leave the phone. One that is among those above too is a name from before |
 | Web addresses | A list of texts from `a-z 0-9 . - : *` |

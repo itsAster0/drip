@@ -111,8 +111,8 @@ pub enum Kind {
 pub struct Look {
     pub inputs: Vec<(String, Type)>,
     pub result: Type,
-    /// Semantic meaning version (starts at 1; raised if meaning changes while keeping the same shape).
-    pub meaning: u16,
+    /// Shape digest for engine capabilities (from `parse_language_caps`), or 0 for plugins/assets/ops/code.
+    pub digest: u64,
 }
 
 impl Look {
@@ -120,7 +120,7 @@ impl Look {
         Self {
             inputs,
             result,
-            meaning: 1,
+            digest: 0,
         }
     }
 
@@ -128,11 +128,11 @@ impl Look {
         Self::plain(vec![], Type::Nil)
     }
 
-    pub fn versioned(meaning: u16) -> Self {
+    pub fn with_digest(digest: u64) -> Self {
         Self {
             inputs: vec![],
             result: Type::Nil,
-            meaning,
+            digest,
         }
     }
 }
@@ -245,16 +245,16 @@ impl List {
         can.types(types.collect::<Vec<_>>());
         can.features_shape(&self.features);
         can.list(&self.permissions, |out, name| out.text(name));
-        let bumped: Vec<_> = self
+        let digests: Vec<_> = self
             .features
             .iter()
-            .filter(|(_, look)| look.meaning > 1)
+            .filter(|(_, look)| look.digest != 0)
             .collect();
-        if !bumped.is_empty() {
-            can.list(&bumped, |out, (feature, look)| {
+        if !digests.is_empty() {
+            can.list(&digests, |out, (feature, look)| {
                 out.bytes.push(feature.kind as u8);
                 out.text(&feature.name);
-                out.bytes.extend(look.meaning.to_le_bytes());
+                out.bytes.extend(look.digest.to_le_bytes());
             });
         }
         super::sha256(&can.bytes).to_string()[..16].into()
@@ -450,7 +450,7 @@ impl Writer {
                 out.ty(ty);
             });
             out.ty(&look.result);
-            out.bytes.extend(look.meaning.to_le_bytes());
+            out.bytes.extend(look.digest.to_le_bytes());
         });
     }
 
@@ -606,16 +606,13 @@ impl<'a> Reader<'a> {
         let name = self.text()?;
         let inputs = self.list(|r| Ok((r.text()?, r.ty(DEPTH)?)))?;
         let result = self.ty(DEPTH)?;
-        let meaning = u16::from_le_bytes(self.take()?);
-        if meaning == 0 {
-            return Err("a feature meaning is zero");
-        }
+        let digest = u64::from_le_bytes(self.take()?);
         Ok((
             Feature { kind, name },
             Look {
                 inputs,
                 result,
-                meaning,
+                digest,
             },
         ))
     }
@@ -749,7 +746,7 @@ mod tests {
             Look {
                 inputs: vec![],
                 result: Type::Nil,
-                meaning: 1,
+                digest: 0,
             },
         );
         let bytes = with_font.encode().unwrap();
@@ -800,7 +797,7 @@ mod tests {
                 Look {
                     inputs: vec![("u".into(), Type::Opt(Type::Bool.into()))],
                     result: Type::Func(vec![Type::Num], Type::Nil.into()),
-                    meaning: 1,
+                    digest: 0,
                 },
             )]),
             saved: BTreeMap::from([("s".into(), named("R"))]),
@@ -822,7 +819,7 @@ mod tests {
             b"\x02ab\x03\x01\0\0\0\0\0\0\x05\0\0\0\x02\x08\x09",
             b"\x02\0\0\0\x02Id\x01\x0b\x04\x01",
             b"\x01R\x02\x01\0\0\0\x01x\x0e\x02Id\x01",
-            b"\x01\0\0\0\x01\x03C.s\x01\0\0\0\x01u\x09\x03\x0d\x01\0\0\0\x02\0\x01\0",
+            b"\x01\0\0\0\x01\x03C.s\x01\0\0\0\x01u\x09\x03\x0d\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0",
             b"\x01\0\0\0\x01s\x0e\x01R",
             b"\x01\0\0\0\x01g",
             b"\x01\0\0\0\x04h.io",
@@ -1012,7 +1009,7 @@ mod tests {
     }
 
     #[test]
-    fn engine_feature_kinds_and_meaning_versions_round_trip() {
+    fn engine_feature_kinds_and_digests_round_trip() {
         let mut build = sample();
         let op = Feature {
             kind: Kind::Op,
@@ -1026,27 +1023,26 @@ mod tests {
             kind: Kind::Setting,
             name: "memory".into(),
         };
-        build.features.insert(op.clone(), Look::versioned(1));
-        build.features.insert(look.clone(), Look::versioned(1));
-        build.features.insert(setting.clone(), Look::versioned(1));
+        build.features.insert(op.clone(), Look::empty());
+        build
+            .features
+            .insert(look.clone(), Look::with_digest(0x1234_5678_9abc_def0));
+        build
+            .features
+            .insert(setting.clone(), Look::with_digest(0x0fed_cba9_8765_4321));
         let bytes = build.encode().unwrap();
         assert_eq!(List::decode(&bytes), Ok(build.clone()));
         assert_eq!(op.to_string(), "the instruction AddI");
         assert_eq!(look.to_string(), "the look pad");
         assert_eq!(setting.to_string(), "the setting memory");
 
-        // Raising meaning from 1 to 2 changes short_name and causes Lack::Changed.
-        let mut bumped = build.clone();
-        bumped.features.get_mut(&look).unwrap().meaning = 2;
-        assert_ne!(bumped.short_name(), build.short_name());
+        // Changing a digest changes short_name and causes Lack::Changed.
+        let mut changed = build.clone();
+        changed.features.get_mut(&look).unwrap().digest ^= 1;
+        assert_ne!(changed.short_name(), build.short_name());
         assert_eq!(
-            crate::release::lacks(&build, &bumped),
+            crate::release::lacks(&build, &changed),
             [crate::release::Lack::Changed(look.clone())]
         );
-
-        // Meaning 0 is refused on decode.
-        let mut zero = build.clone();
-        zero.features.get_mut(&look).unwrap().meaning = 0;
-        assert_eq!(zero.encode(), Err("a feature meaning is zero"));
     }
 }

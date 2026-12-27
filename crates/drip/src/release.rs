@@ -661,7 +661,7 @@ impl<'a> Scripts<'a> {
             add_op(&mut list, def.name);
         }
         for def in drip_code::caps::LOOK_IDS {
-            add_look_def(&mut list, self.typed, def);
+            add_look_def(&mut list, def);
         }
         for def in drip_code::caps::WHENS_BITS {
             add_when_def(&mut list, def);
@@ -670,7 +670,7 @@ impl<'a> Scripts<'a> {
             add_setting_def(&mut list, def);
         }
         for name in own_effects() {
-            add_engine_effect(&mut list, self.typed, name);
+            add_engine_effect(&mut list, name);
         }
         let views = phones(self.typed).0.into_iter();
         for view in views.filter(|it| self.views.contains_key(&phone_name(self.typed, it))) {
@@ -718,31 +718,31 @@ impl<'a> Scripts<'a> {
             let mut one = List::default();
             match cap {
                 "canvas" => {
-                    add_engine_effect(&mut one, self.typed, "draw.canvas");
-                    add_engine_effect(&mut one, self.typed, "draw.shapes");
+                    add_engine_effect(&mut one, "draw.canvas");
+                    add_engine_effect(&mut one, "draw.shapes");
                 }
                 "labels" => {
-                    add_engine_effect(&mut one, self.typed, "draw.labels");
-                    add_engine_effect(&mut one, self.typed, "draw.anchors");
+                    add_engine_effect(&mut one, "draw.labels");
+                    add_engine_effect(&mut one, "draw.anchors");
                 }
                 "arranged" => {
-                    add_engine_effect(&mut one, self.typed, "draw.arranged");
-                    add_engine_effect(&mut one, self.typed, "draw.placed");
+                    add_engine_effect(&mut one, "draw.arranged");
+                    add_engine_effect(&mut one, "draw.placed");
                 }
                 "shader" => {
-                    add_engine_effect(&mut one, self.typed, "shader.def");
+                    add_engine_effect(&mut one, "shader.def");
                     if let Some(def) = drip_code::caps::look_by_name("shader_fill") {
-                        add_look_def(&mut one, self.typed, def);
+                        add_look_def(&mut one, def);
                     }
                 }
-                "Display.use" => add_engine_effect(&mut one, self.typed, "display.size"),
-                "scroll.past" => add_engine_effect(&mut one, self.typed, "on.past"),
-                "scroll.show" => add_engine_effect(&mut one, self.typed, "scroll.show"),
+                "Display.use" => add_engine_effect(&mut one, "display.size"),
+                "scroll.past" => add_engine_effect(&mut one, "on.past"),
+                "scroll.show" => add_engine_effect(&mut one, "scroll.show"),
                 other => {
                     if let Some(field) = other.strip_prefix("look.")
                         && let Some(def) = drip_code::caps::look_by_name(field)
                     {
-                        add_look_def(&mut one, self.typed, def);
+                        add_look_def(&mut one, def);
                     } else {
                         return false;
                     }
@@ -800,7 +800,7 @@ impl<'a> Scripts<'a> {
         }
         for (&id, &spot) in built.look_places() {
             if let Some(def) = drip_code::caps::look_by_id(id) {
-                add_look_def(&mut list, self.typed, def);
+                add_look_def(&mut list, def);
                 let fix = if def.slot.is_some() {
                     format!(
                         "wrap it in `if has look.{} {{ .. }} else {{ .. }}` or ship a new app for the store",
@@ -858,7 +858,7 @@ impl<'a> Scripts<'a> {
         let (mut uses, mut lost) = (vec![], vec![]);
         for ask in built.asks() {
             let Some(part) = ask.of else {
-                add_engine_effect(&mut list, self.typed, &ask.name);
+                add_engine_effect(&mut list, &ask.name);
                 let fix = match ask.name.as_str() {
                     "draw.canvas" | "draw.shapes" => {
                         "wrap it in `if has canvas { .. } else { .. }` or ship a new app for the store"

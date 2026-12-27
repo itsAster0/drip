@@ -48,7 +48,7 @@ fn gives(result: Type) -> Look {
     Look {
         inputs: vec![],
         result,
-        meaning: 1,
+        digest: 0,
     }
 }
 
@@ -263,7 +263,7 @@ fn the_store_is_only_for_what_needs_it() {
             kind: Kind::Look,
             name: "blur".into(),
         },
-        Look::versioned(1),
+        Look::with_digest(1),
     );
     let unused = plan(&builds, &newer_engine, &[], scanner).unwrap();
     assert!(unused.store.is_none());
@@ -275,7 +275,7 @@ fn the_store_is_only_for_what_needs_it() {
                 kind: Kind::Look,
                 name: "blur".into(),
             },
-            Look::versioned(1),
+            Look::with_digest(1),
         );
         Ok(made)
     };

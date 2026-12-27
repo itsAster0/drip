@@ -3,10 +3,10 @@
 //! incompatible scripts are refused at both `List` (`lacks`/`accept`) and module load (`check_module`),
 //! and `has` fallbacks strip dead branches cleanly.
 
-use drip_code::caps::{LOOK_SHADER_FILL, look_id, when_bit};
-use drip_code::{Op, check, decode};
+use drip_code::caps::{LOOK_SHADER_FILL, look_id, parse_language_caps, when_bit};
+use drip_code::{Module, Op, check, decode};
 use drip_engine::capabilities::EngineCaps;
-use drip_engine::release::{Feature, Kind, Lack, List, Shape, Signer, accept, lacks};
+use drip_engine::release::{Feature, Kind, Lack, List, Look, Signer, accept, lacks};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -292,7 +292,7 @@ fn incompatible_scripts_refused_by_list_and_by_module_load() {
                         name: "pad".into(),
                     })
                     .unwrap()
-                    .meaning = 2;
+                    .digest ^= 1;
             },
             mutate_caps: |c| {
                 *c.caps.get_mut("look:pad").unwrap() ^= 1;
@@ -305,16 +305,13 @@ fn incompatible_scripts_refused_by_list_and_by_module_load() {
             expect_reason: "the look font works differently",
             expect_loc: true,
             mutate_list: |l| {
-                let font = l
-                    .types
-                    .iter_mut()
-                    .find(|(k, _)| k.as_str() == "Font" || k.ends_with(".Font"))
-                    .expect("Font type in build list");
-                if let Shape::Record(fields) = font.1 {
-                    fields.pop();
-                } else {
-                    panic!("Font should be a Record");
-                }
+                l.features
+                    .get_mut(&Feature {
+                        kind: Kind::Look,
+                        name: "font".into(),
+                    })
+                    .unwrap()
+                    .digest ^= 1;
             },
             mutate_caps: |c| {
                 *c.caps.get_mut("look:font").unwrap() ^= 1;
@@ -558,4 +555,150 @@ fn main() { open(Home()) }
     assert!(checked.texts.iter().any(|t| t == "fallback canvas"));
     assert!(checked.texts.iter().any(|t| t == "fallback blur"));
     assert!(checked.texts.iter().any(|t| t == "fallback show"));
+}
+
+/// One source for every engine capability's shape: changing a default value in `language.drip`
+/// changes the single digest used by both `List` and `needs`, and for every capability in
+/// `ENGINE_CAPS`, flipping its digest causes `List` (`lacks`/`accept`) to refuse if and only if
+/// module load (`EngineCaps::check_module`) refuses.
+#[test]
+fn every_capability_digest_refuses_list_iff_load_refuses() {
+    // 1. Concrete example: changing a built-in view's default input value changes its digest.
+    let lang = include_str!("../../drip-compiler/src/language.drip");
+    let base_caps = parse_language_caps(lang);
+    let mutated_lang = lang.replacen(
+        "pub view text(value: private text, bold: bool = false) { }",
+        "pub view text(value: private text, bold: bool = true) { }",
+        1,
+    );
+    assert_ne!(lang, mutated_lang, "expected view text signature in language.drip");
+    let mutated_caps = parse_language_caps(&mutated_lang);
+    assert_ne!(
+        base_caps.digests["draw.text"], mutated_caps.digests["draw.text"],
+        "changing a built-in view default must change its digest"
+    );
+
+    // 2. Exhaustive check over every capability in EngineCaps::current().
+    let s = Sweep::new("digest-iff");
+    s.release();
+    let build_list = s.build_list(1);
+    let current_caps = EngineCaps::current();
+    assert!(!current_caps.caps.is_empty());
+
+    // Build a clean map from `ENGINE_CAPS` key -> `List` Feature, asserting exact digest equality.
+    let mut mapped_features = std::collections::BTreeSet::new();
+    for (cap_key, &digest) in &current_caps.caps {
+        assert_ne!(digest, 0, "engine capability `{cap_key}` digest must be non-zero");
+        let feature = if let Some(look) = cap_key.strip_prefix("look:") {
+            Feature {
+                kind: Kind::Look,
+                name: look.into(),
+            }
+        } else if let Some(when) = cap_key.strip_prefix("when:") {
+            Feature {
+                kind: Kind::Look,
+                name: format!("when.{when}"),
+            }
+        } else if let Some(setting) = cap_key.strip_prefix("setting:") {
+            Feature {
+                kind: Kind::Setting,
+                name: setting.into(),
+            }
+        } else {
+            let matches: Vec<&Feature> = build_list
+                .features
+                .keys()
+                .filter(|f| {
+                    f.name == *cap_key
+                        && matches!(f.kind, Kind::Effect | Kind::Tell | Kind::Event)
+                })
+                .collect();
+            assert_eq!(
+                matches.len(),
+                1,
+                "expected exactly one List feature for `{cap_key}`, got {matches:?}"
+            );
+            matches[0].clone()
+        };
+        let list_look = build_list
+            .features
+            .get(&feature)
+            .unwrap_or_else(|| panic!("build List missing feature {feature:?} for `{cap_key}`"));
+        assert_eq!(
+            list_look.digest, digest,
+            "build List digest disagrees with ENGINE_CAPS for `{cap_key}`"
+        );
+        mapped_features.insert(feature.clone());
+
+        // Construct an older build + EngineCaps with a changed digest for this capability.
+        let mut old_list = build_list.clone();
+        old_list.features.get_mut(&feature).unwrap().digest = digest ^ 1;
+        old_list.made_for = old_list.short_name();
+        let mut old_caps = current_caps.clone();
+        *old_caps.caps.get_mut(cap_key).unwrap() = digest ^ 1;
+
+        // Case A: release & module USE this capability -> both refuse on old, both accept on current.
+        let mut rel_used = List {
+            app: build_list.app.clone(),
+            number: 2,
+            made_for: old_list.made_for.clone(),
+            key: build_list.key.clone(),
+            ..List::default()
+        };
+        rel_used
+            .features
+            .insert(feature.clone(), Look::with_digest(digest));
+        let mut mod_used = Module::default();
+        mod_used.needs.caps.push((cap_key.clone(), digest));
+        let checked_used = check(mod_used).unwrap();
+
+        let list_refuses_old = !lacks(&old_list, &rel_used).is_empty()
+            || accept(&old_list, &old_list, &old_list.key, Signer::First, &rel_used).is_err();
+        let load_refuses_old = old_caps.check_module(&checked_used).is_err();
+        assert!(
+            list_refuses_old && load_refuses_old,
+            "`{cap_key}` used with changed digest: list_refuses={list_refuses_old}, load_refuses={load_refuses_old}"
+        );
+
+        let mut rel_used_cur = rel_used.clone();
+        rel_used_cur.made_for = build_list.short_name();
+        let mut cur_build = build_list.clone();
+        cur_build.made_for = cur_build.short_name();
+        let list_refuses_cur = !lacks(&cur_build, &rel_used_cur).is_empty()
+            || accept(&cur_build, &cur_build, &cur_build.key, Signer::First, &rel_used_cur).is_err();
+        let load_refuses_cur = current_caps.check_module(&checked_used).is_err();
+        assert!(
+            !list_refuses_cur && !load_refuses_cur,
+            "`{cap_key}` used with matching digest: list_refuses={list_refuses_cur}, load_refuses={load_refuses_cur}"
+        );
+
+        // Case B: release & module DO NOT use this capability -> neither refuses even with changed digest.
+        let rel_unused = List {
+            app: build_list.app.clone(),
+            number: 2,
+            made_for: old_list.made_for.clone(),
+            key: build_list.key.clone(),
+            ..List::default()
+        };
+        let checked_unused = check(Module::default()).unwrap();
+        let list_refuses_unused = !lacks(&old_list, &rel_unused).is_empty()
+            || accept(&old_list, &old_list, &old_list.key, Signer::First, &rel_unused).is_err();
+        let load_refuses_unused = old_caps.check_module(&checked_unused).is_err();
+        assert!(
+            !list_refuses_unused && !load_refuses_unused,
+            "`{cap_key}` unused with changed digest: list_refuses={list_refuses_unused}, load_refuses={load_refuses_unused}"
+        );
+    }
+
+    // Reverse check: every digested feature in build_list was covered by ENGINE_CAPS.
+    let digested_in_list: std::collections::BTreeSet<Feature> = build_list
+        .features
+        .iter()
+        .filter(|(_, look)| look.digest != 0)
+        .map(|(f, _)| f.clone())
+        .collect();
+    assert_eq!(
+        digested_in_list, mapped_features,
+        "build List and ENGINE_CAPS disagree on the set of digested engine capabilities"
+    );
 }

@@ -79,7 +79,7 @@ fn can(key: &Key) -> List {
     let look = Look {
         inputs: vec![],
         result: Type::Text,
-        meaning: 1,
+        digest: 0,
     };
     let mut list = List {
         app: APP.into(),
@@ -617,7 +617,7 @@ fn only_what_a_phone_would_take_is_taken() {
     let look = Look {
         inputs: vec![],
         result: Type::Text,
-        meaning: 1,
+        digest: 0,
     };
     let camera = |it: &mut List| {
         it.features.insert(feature("Camera.scan"), look.clone());

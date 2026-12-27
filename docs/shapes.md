@@ -52,10 +52,10 @@ Plugins already avoid this: [`List`](release.md#the-list) compares each effect, 
 1. **Fixed, permanent numbers and meaning versions.**
    - `OPS` keeps permanent `u8` values (append-only; an instruction never changes its meaning — add a new number instead; removed ops become permanent holes).
    - `LOOK` and its sentinels (`shared`, `mark`, `shader_fill`, `dynamic_fill`) get permanent append-only `u16` IDs; `WHENS` gets permanent bit positions `0..63`; `Settings` gets tagged `(id: u16, value: u32)` pairs for non-default values only.
-   - **Same shape, different meaning:** every look field, `when` bit, setting, mini-protocol and engine effect also carries a small **meaning version** starting at `1`, hashed into its digest and stored in `List`. Raise it whenever a capability changes its unit, default, order, grammar or behaviour while keeping the same shape.
-2. **Release `List` describes every engine capability by shape, like plugins.**
+   - **Same shape, different meaning:** every look field, `when` bit, setting, mini-protocol and engine effect also carries a small **meaning version** starting at `1`, hashed into its 64-bit capability digest. Raise it whenever a capability changes its unit, default, order, grammar or behaviour while keeping the same shape.
+2. **Release `List` and module `needs` share one source of truth for engine shapes.**
    - Narrow `Kind::Code` to `FORMAT` (container version only) and add `Kind::Op`, `Kind::Look`, `Kind::Setting` to `release::list::Kind` (older phones already return `NEWER` on unknown `Kind`).
-   - Give every engine effect/part (`MEANS`, `own_effects`, `Phone.*`, `Updates.*`, `Permission.*`, `Memory.*`, `Saved.*`, `Bounds.*`, `Clock.*`, `Random.*`, `Replay.*`, `Log.*`, `Bugs.*`) its real `Look` (input types, result type, meaning version, and referenced `Shape`s) instead of empty `add_own`.
+   - Every engine capability (looks, `when` bits, settings, language effects and own effects) carries the same 64-bit digest from `parse_language_caps` in `List` and in module `needs`, and `lacks()` / `has` compare that digest directly. Plugin effects, events and native views keep their typed `Look` + `Shape` comparison.
    - Each build's `List` records all capabilities its engine has; `short_name()` hashes them automatically, so `drip-server` needs no format change. Each release's `List` records **only** what the compiled module actually uses.
    - **When only the engine changed:** `drip release` sends over the air, builds no store app and asks nothing for that reason alone, and prints one plain line that a new app for the store would bring the newer engine.
 3. **Module `needs` and build-time engine table give defense in depth.**
