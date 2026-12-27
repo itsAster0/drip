@@ -202,7 +202,12 @@ impl Measure for Letters {
         };
         let size = |(width, paragraph): &(i32, Paragraph)| {
             let [wide, tall] = extent_of(paragraph, *width);
-            [wide, tall, letter_of(paragraph).1 * 3 / 4]
+            let word = if *width < 0 {
+                widest_word(paragraph).1
+            } else {
+                0
+            };
+            [wide, tall, letter_of(paragraph).1 * 3 / 4, word]
         };
         write_answers(&questions.iter().map(size).collect::<Vec<_>>())
     }

@@ -34,7 +34,7 @@ struct Ruler {
 impl Ruler {
     fn measure(&mut self, block: &[u8]) -> Vec<u8> {
         self.calls += 1;
-        let answers: Vec<[i32; 3]> = read_questions(block)
+        let answers: Vec<[i32; 4]> = read_questions(block)
             .unwrap()
             .iter()
             .map(|(width, paragraph)| {
@@ -69,7 +69,16 @@ impl Ruler {
                 if paragraph.lines > 0 {
                     lines = lines.min(i32::from(paragraph.lines));
                 }
-                [widest as i32 * 10, lines * 20, 15]
+                let word = if *width < 0 {
+                    text.split_whitespace()
+                        .map(|it| it.chars().count())
+                        .max()
+                        .unwrap_or(0) as i32
+                        * 10
+                } else {
+                    0
+                };
+                [widest as i32 * 10, lines * 20, 15, word]
             })
             .collect();
         write_answers(&answers)
@@ -802,7 +811,7 @@ fn texts_are_asked_for_together_and_remembered() {
     tree.set_content(rows[3], words("new")).unwrap();
     assert!(tree.layout(&mut |_: &[u8]| vec![0; 11]).is_err());
     assert!(
-        tree.layout(&mut |_: &[u8]| write_answers(&[[-1, 0, 0]]))
+        tree.layout(&mut |_: &[u8]| write_answers(&[[-1, 0, 0, 0]]))
             .is_err()
     );
     tree.layout(&mut |block: &[u8]| ruler.measure(block))
@@ -1895,7 +1904,7 @@ fn a_row_can_stand_on_one_line_of_writing() {
     let ruler = &mut |block: &[u8]| {
         let size = |(_, text): &(i32, Paragraph)| {
             let size = text.pieces[0].style.size as i32;
-            [size * 3, size, size * 3 / 4]
+            [size * 3, size, size * 3 / 4, size * 3]
         };
         write_answers(
             &read_questions(block)
@@ -2825,7 +2834,7 @@ fn speed() {
     // Answers that cost next to nothing, so that the times are those of the engine.
     fn quick(block: &[u8]) -> Vec<u8> {
         let count = u32::from_le_bytes(block[..4].try_into().unwrap()) as usize;
-        write_answers(&vec![[700, 40, 30]; count])
+        write_answers(&vec![[700, 40, 30, 100]; count])
     }
     let build = best(30, || {
         let start = Instant::now();

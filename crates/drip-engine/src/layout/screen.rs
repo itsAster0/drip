@@ -456,8 +456,8 @@ pub fn read_questions(bytes: &[u8]) -> Result<Vec<(i32, Paragraph)>, Mistake> {
     Ok(questions)
 }
 
-/// The answers of `measure`: width, height and first baseline of each.
-pub fn write_answers(answers: &[[i32; 3]]) -> Vec<u8> {
+/// The answers of `measure`: width, height, first baseline and widest word of each.
+pub fn write_answers(answers: &[[i32; 4]]) -> Vec<u8> {
     let mut out = Vec::new();
     answers.iter().for_each(|answer| answer.put(&mut out));
     out

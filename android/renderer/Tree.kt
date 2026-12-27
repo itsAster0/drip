@@ -343,11 +343,11 @@ internal class Measuring(private val texts: Texts) {
         while (read != count) {
             val space = reader.pixels(-1)
             val lines = texts.lines(reader.paragraph(), space)
-            if (answer.remaining() < 12) {
+            if (answer.remaining() < 16) {
                 answer.flip()
                 answer = ByteBuffer.allocateDirect(answer.limit() * 2).order(ByteOrder.LITTLE_ENDIAN).put(answer)
             }
-            answer.putInt(lines.width).putInt(lines.height).putInt(lines.baseline)
+            answer.putInt(lines.width).putInt(lines.height).putInt(lines.baseline).putInt(lines.word)
             read++
         }
         if (!reader.ended) reader.fail("the questions end here, but the bytes go on")

@@ -75,7 +75,7 @@ fn in_columns(area: Area, columns: int) -> Placed {
 
 | Of a `Piece` | Is |
 |---|---|
-| `wants` `least` | How much it takes when there is enough, and what it can't get smaller than |
+| `wants` `least` `word` | How much it takes when there is enough, what it can't get smaller than, and across: the smallest width that keeps every word inside unbroken (`0` without wrapping text) |
 | `fills` `part` `bends` | What its look says: `.fill`, `.part(0.5)`, or nothing |
 | `size_in(room)` | How much it takes in so much room, by all of the above. `stretch: true` makes one that `bends` as large as the room |
 | `base` | For `down`: from its top to its first line of writing |

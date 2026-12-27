@@ -1837,6 +1837,7 @@ impl<I: Interpreter + Draws> Live<I> {
             Value::Record(vec![
                 Value::Num(it.wants),
                 Value::Num(it.least),
+                Value::Num(it.word),
                 Value::Bool(it.fills),
                 Value::Num(it.part),
                 Value::Bool(it.bends),

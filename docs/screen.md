@@ -109,7 +109,7 @@ has is lost: the marked part of a text, a fling, and what the view of a plugin h
 ## `measure`: how large a text is
 
 The engine sends a count `u32` of questions: the greatest width `i32` (-1 is no limit) and a paragraph. For each, the answer is
-width, height and first baseline as `i32`, rounded up. A width that is rounded down would break a line that
+width, height, first baseline and widest unbroken word as `i32`, rounded up (the last is 0 when a width limit is given). A width that is rounded down would break a line that
 fits. The renderer keeps the layout and draws the same one later, so both always agree.
 
 ## `deliver`: what the user did

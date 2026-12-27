@@ -313,6 +313,8 @@ struct Node {
     tall: i32,
     /// From the top of the text to its first line of writing.
     base: i32,
+    /// Width of the longest unbroken word of a text, in pixels.
+    word: i32,
     /// Pixels in a scroll before and after its children, for rows that aren't in the tree.
     rest: [i64; 2],
     /// Where it was at the last `present`, in the closest one around it that the renderer knows: x, y, width, height.
@@ -405,8 +407,8 @@ pub struct Tree {
     shared_nodes: Vec<Id>,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
-    answers: HashMap<Vec<u8>, [i32; 3]>,
-    older_answers: HashMap<Vec<u8>, [i32; 3]>,
+    answers: HashMap<Vec<u8>, [i32; 4]>,
+    older_answers: HashMap<Vec<u8>, [i32; 4]>,
     visited: usize,
     /// Those whose function had a bug just now.
     failed: Vec<Id>,
@@ -580,6 +582,7 @@ impl Tree {
             own: None,
             tall: 0,
             base: 0,
+            word: 0,
             rest: [0; 2],
             place: None,
         };
@@ -1564,11 +1567,11 @@ impl Tree {
         let mut sizes = Vec::with_capacity(new.len());
         for _ in 0..new.len() {
             let at = r.at;
-            let [width, height, base] = <[i32; 3]>::get(r)?;
-            if width < 0 || height < 0 {
+            let [width, height, base, word] = <[i32; 4]>::get(r)?;
+            if width < 0 || height < 0 || word < 0 {
                 return r.wrong(at, "a text without a size");
             }
-            sizes.push([width, height, base]);
+            sizes.push([width, height, base, word]);
         }
         r.done()?;
         for (id, width, number) in waiting {
@@ -1580,17 +1583,18 @@ impl Tree {
         Ok(())
     }
 
-    fn answer(&mut self, id: Id, width: i32, size: [i32; 3]) {
+    fn answer(&mut self, id: Id, width: i32, size: [i32; 4]) {
         let node = &mut self.nodes[slot(id)];
         if width < 0 {
             node.own = Some([size[X], size[Y]]);
+            node.word = size[3];
         } else {
             node.tall = size[Y];
         }
         node.base = size[2];
     }
 
-    fn remembered(&mut self, question: &[u8]) -> Option<[i32; 3]> {
+    fn remembered(&mut self, question: &[u8]) -> Option<[i32; 4]> {
         if let Some(&size) = self.answers.get(question) {
             return Some(size);
         }
@@ -1599,7 +1603,7 @@ impl Tree {
         Some(size)
     }
 
-    fn remember(&mut self, question: Vec<u8>, size: [i32; 3]) {
+    fn remember(&mut self, question: Vec<u8>, size: [i32; 4]) {
         if self.answers.len() >= REMEMBERED {
             self.older_answers = std::mem::take(&mut self.answers);
         }

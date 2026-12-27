@@ -1913,6 +1913,8 @@ pub type Piece {
   wants: num
   /// It can't get smaller than that.
   least: num
+  /// Across: smallest width that keeps every word inside unbroken (0 without wrapping text, or for `down`).
+  word: num
   /// Its look says `.fill`, or it's a `space`: it takes what the others leave.
   fills: bool
   /// Its look says `.part(0.5)`: this part of the room. Otherwise 0.

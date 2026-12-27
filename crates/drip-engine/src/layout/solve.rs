@@ -27,11 +27,11 @@ fn whole(pixels: f64) -> f64 {
 }
 
 /// What is inside always fits, also when the sum has a tiny error.
-fn up(pixels: f64) -> f64 {
+pub(super) fn up(pixels: f64) -> f64 {
     (pixels - 1e-6).ceil()
 }
 
-fn limit(pixels: f64, (least, most): (f64, f64)) -> f64 {
+pub(super) fn limit(pixels: f64, (least, most): (f64, f64)) -> f64 {
     pixels.min(most).max(least)
 }
 
@@ -152,7 +152,7 @@ impl Tree {
         whole(self.px(self.nodes[n].values.gap))
     }
 
-    fn limits(&self, n: usize, axis: usize) -> (f64, f64) {
+    pub(super) fn limits(&self, n: usize, axis: usize) -> (f64, f64) {
         let values = &self.nodes[n].values;
         let least = self.px(values.smallest[axis]);
         let most = if values.largest[axis].is_finite() {

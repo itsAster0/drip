@@ -327,6 +327,103 @@ fn main() { go(Home()) }
 }
 
 #[test]
+fn word_width_of_a_column_of_texts() {
+    // At size 16, each letter in `Letters` is 8 units wide.
+    // "extraordinary" = 13 letters -> 104, plus pad 10 on each side = 124.
+    // In a 240-wide window with gap 10, two columns give 115 each (< 124), so the layout falls back to 1 column;
+    // in a 300-wide window, two columns give 145 each (>= 124), so both sit side by side.
+    let app = r#"
+fn two_or_one(area: Area) -> Placed {
+  if area.room == nil {
+    var widest = 0.0
+    for it in area.parts { widest = max(widest, it.wants) }
+    return Placed { parts: area.parts.map(it => Place { at: 0, size: widest }), size: widest }
+  }
+  let room = area.room ?? 0.0
+  let half = (room - area.gap) / 2.0
+  var fits = true
+  for it in area.parts { if max(it.least, it.word) > half { fits = false } }
+  if !fits {
+    return Placed { parts: area.parts.map(it => Place { at: 0, size: room }), size: room }
+  }
+  var parts: [Place] = []
+  for i in 0..area.parts.len {
+    parts.push(Place { at: (i % 2) * (half + area.gap), size: half })
+  }
+  return Placed { parts: parts, size: room }
+}
+fn down(area: Area) -> Placed {
+  var parts: [Place] = []
+  var y = 0.0
+  var row_tall = 0.0
+  for i in 0..area.parts.len {
+    let it = area.parts[i]
+    if i > 0 && it.at == 0 {
+      y += row_tall + area.gap
+      row_tall = 0.0
+    }
+    parts.push(Place { at: y, size: it.wants })
+    row_tall = max(row_tall, it.wants)
+  }
+  return Placed { parts: parts, size: y + row_tall }
+}
+screen Home() {
+  arranged(two_or_one, down, gap: 10) {
+    column(pad: 10) {
+      text("short words")
+      text("an extraordinary word")
+    }
+    column(pad: 10) {
+      text("second card")
+    }
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut narrow = Phone::new(app, &[], &window(240, false));
+    assert_eq!(narrow.bugs(), [""; 0]);
+    let (a, b) = (narrow.place("short words"), narrow.place("second card"));
+    assert_eq!(a[0], b[0], "narrow should stack in 1 column: {a:?} {b:?}");
+    assert!(a[1] < b[1], "narrow should stack in 1 column: {a:?} {b:?}");
+
+    let mut wide = Phone::new(app, &[], &window(300, false));
+    assert_eq!(wide.bugs(), [""; 0]);
+    let (a, b) = (wide.place("short words"), wide.place("second card"));
+    assert!(a[0] < b[0], "wide should sit in 2 columns: {a:?} {b:?}");
+    assert_eq!(a[1], b[1], "wide should sit in 2 columns: {a:?} {b:?}");
+
+    // Row with a fixed box + text sums the box's least width, the gap and the text's widest word.
+    // A plain box without text has word == 0, and on `down` word is always 0.
+    let probe = r#"
+fn report(area: Area) -> Placed {
+  let parts = area.parts.map(it => Place { at: 0, size: it.word })
+  return Placed { parts: parts }
+}
+fn stack(area: Area) -> Placed {
+  var bad = false
+  for it in area.parts { if it.word != 0 { bad = true } }
+  return Placed { parts: area.parts.map(it => Place { at: 0, size: if bad { 999 } else { it.wants } }) }
+}
+screen Home() {
+  arranged(report, stack) {
+    row(gap: 6, pad: 4) {
+      box(width: 20, height: 10) { }
+      text("two longer words")
+    }
+    box(width: 30, height: 10) { }
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut checked = Phone::new(probe, &[], &window(400, false));
+    assert_eq!(checked.bugs(), [""; 0]);
+    // "longer" = 6 * 8 = 48, plus box 20 + gap 6 + pad 8 = 82.
+    let inside = checked.place("two longer words");
+    assert_eq!(inside[2], 82 - 20 - 6 - 8, "{inside:?}");
+    assert!(inside[3] < 100, "down word must be 0: {inside:?}");
+}
+
+#[test]
 fn it_only_works_something_out() {
     let app = |body: &str| {
         let good = "Placed { parts: [] }";

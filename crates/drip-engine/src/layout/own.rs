@@ -1,7 +1,7 @@
 //! A layout that isn't ours: a function outside says where the parts go. docs/open.md says what it gets and what holds for it.
 
-use super::solve::{X, Y};
-use super::{Id, Kind, Measure, Size, Tree, slot};
+use super::solve::{X, Y, limit, up};
+use super::{Columns, Id, Kind, Measure, Size, Tree, slot};
 
 /// So many bugs with the same function, and it isn't asked any more.
 const MOST_BUGS: u8 = 3;
@@ -21,6 +21,8 @@ pub struct Piece {
     pub wants: f64,
     /// It can't get smaller.
     pub least: f64,
+    /// Across: smallest width that keeps every word inside unbroken (0 without wrapping text, or for down).
+    pub word: f64,
     /// It takes what is left.
     pub fills: bool,
     /// Which part of the room it takes, or 0.
@@ -197,9 +199,15 @@ impl Tree {
             } else {
                 (0.0, 0.0)
             };
+            let word = if axis == X {
+                self.word_span(k, with).unwrap_or(0.0).min(span.natural) / unit
+            } else {
+                0.0
+            };
             parts.push(Piece {
                 wants: span.natural / unit,
                 least: span.least / unit,
+                word,
                 fills: self.share(k, axis).is_some(),
                 part: match size {
                     Size::Part(part) if part.is_finite() => f64::from(part).clamp(0.0, 1e3),
@@ -221,6 +229,75 @@ impl Tree {
             };
         }
         self.room.pieces = parts;
+    }
+
+    /// Smallest width of `n` (pixels) that keeps every word inside unbroken, or nothing when there is no text to break.
+    fn word_span(&mut self, n: usize, with: &mut dyn Measure) -> Option<f64> {
+        if matches!(self.nodes[n].values.size[X], Size::Fixed(_)) {
+            return None;
+        }
+        let pads: f64 = self.pads(n, X).iter().sum();
+        let limits = self.limits(n, X);
+        let inner = match self.kind_now(n) {
+            None => {
+                let word = self.nodes[n].word;
+                (self.is_text(n) && word > 0).then(|| f64::from(word))?
+            }
+            Some(Kind::Scroll { across: true } | Kind::Space) => return None,
+            Some(kind) => {
+                let kids = std::mem::take(&mut self.nodes[n].kids);
+                let found = match kind {
+                    Kind::Row => {
+                        let mut any = false;
+                        let mut sum = 0.0f64;
+                        for &kid in &kids {
+                            let k = slot(kid);
+                            let least = self.span(k, X, with).least;
+                            if let Some(word) = self.word_span(k, with) {
+                                any = true;
+                                sum += word.max(least);
+                            } else {
+                                sum += least;
+                            }
+                        }
+                        let gaps = self.gap(n) * kids.len().saturating_sub(1) as f64;
+                        any.then_some(sum + gaps)
+                    }
+                    Kind::Grid(columns) => {
+                        let mut widest: Option<f64> = None;
+                        for &kid in &kids {
+                            if let Some(word) = self.word_span(slot(kid), with) {
+                                widest = Some(widest.map_or(word, |best| best.max(word)));
+                            }
+                        }
+                        widest.map(|word| match columns {
+                            Columns::Count(count) => {
+                                let count = f64::from(count.max(1));
+                                word * count + self.gap(n) * (count - 1.0)
+                            }
+                            Columns::Smallest(_) => word,
+                        })
+                    }
+                    Kind::Column
+                    | Kind::Box
+                    | Kind::Stack
+                    | Kind::Scroll { across: false }
+                    | Kind::Own => {
+                        let mut widest: Option<f64> = None;
+                        for &kid in &kids {
+                            if let Some(word) = self.word_span(slot(kid), with) {
+                                widest = Some(widest.map_or(word, |best| best.max(word)));
+                            }
+                        }
+                        widest
+                    }
+                    Kind::Scroll { across: true } | Kind::Space => None,
+                };
+                self.nodes[n].kids = kids;
+                found?
+            }
+        };
+        Some(limit(up(inner) + pads, limits))
     }
 
     /// Asks the function, unless the answer is known. Nothing when it has a bug, and then the whole tree is laid out once more.
