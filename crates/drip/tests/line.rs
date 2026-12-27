@@ -147,6 +147,7 @@ fn tab_knows_the_project() {
                 "test \"half\" { check(\ntest \"whole\" { }\n",
             ),
             ("notes.txt", ""),
+            ("screens/stops.drip", ""),
             ("plugins/http.drip", ""),
             ("plugins/http_android/plugin.drip", ""),
             ("android/AndroidManifest.xml", ""),
@@ -166,7 +167,13 @@ fn tab_knows_the_project() {
     assert_eq!(values("drip te"), ["texts", "test"]);
     assert_eq!(
         values("drip check "),
-        ["broken.drip", "main.drip", "android/", "plugins/"]
+        [
+            "broken.drip",
+            "main.drip",
+            "android/",
+            "plugins/",
+            "screens/"
+        ]
     );
     assert_eq!(
         values("drip check plugins/"),
@@ -188,7 +195,9 @@ fn tab_knows_the_project() {
     assert_eq!(values("drip test main.drip \"a t"), ["a tap counts"]);
     assert_eq!(values("drip explain e04")[0], "e040");
     assert!(values("drip guide s").contains(&"switches".into()));
-    assert_eq!(values("drip docs http"), ["http", "http_android"]);
+    // One that only has native code has nothing to say, and a file can be in any folder of the app.
+    assert_eq!(values("drip docs http"), ["http"]);
+    assert_eq!(values("drip docs st"), ["stops"]);
     assert_eq!(values("drip channel main.drip "), ["beta", "main"]);
     assert_eq!(values("drip check --u"), ["--ui"]);
     assert_eq!(
