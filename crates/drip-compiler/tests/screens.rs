@@ -6770,28 +6770,13 @@ fn display_size_scales_phones_and_handles_rotation_split_fold() {
     lies.press("Phone", "");
     assert!(shows(&lies, "is narrow"));
 
-    // An app that turns its own size back and forth for ever is stopped, and still hears taps.
-    let (mut turns, _) = open_with(
-        None,
-        r#"
-        screen Probe() {
-          state taps = 0
-          on change(App.wide) {
-            if App.wide { Display.use(.Phone) } else { Display.use(.Compact) }
-          }
-          column {
-            text("taps {taps}")
-            button("More") { taps += 1 }
-            button("Compact") { Display.use(.Compact) }
-          }
-        }
-        fn main() { open(Probe()) }
-        "#,
-        &side,
-    );
-    turns.press("Compact", "");
-    turns.press("More", "");
-    assert!(shows(&turns, "taps 1"));
+    // `on change` can't set a size, so no app turns its own back and forth for ever.
+    let turns = drip_compiler::check(&[Source {
+        name: "main",
+        text: "screen P() {\n  on change(App.wide) { Display.use(.Compact) }\n  text(\"hi\")\n}\nfn main() { open(P()) }\n",
+        plugin: false,
+    }]);
+    assert!(turns.errors.iter().any(|it| it.code == "E053"));
 
     // 8. Calling Display.use while drawing is refused at compile time.
     let bad_draw = drip_compiler::check(&[Source {

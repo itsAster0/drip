@@ -805,8 +805,7 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
-    /// The same in the middle of a task, so it waits for its turn. Its steps count together with all else that a change sets off, which
-    /// stops an app that turns its own size back and forth.
+    /// The same in the middle of a task, so it waits for its turn. Its steps count together with all else that a change sets off.
     fn queue_wide(&mut self) {
         let start = self.vm.name("Window.wide");
         if self.versions[0].start(start).is_some() {
