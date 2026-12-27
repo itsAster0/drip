@@ -3608,3 +3608,114 @@ fn main() { open(Home()) }
     phone.press("Close", "");
     assert!(!phone.has("Quick actions"));
 }
+
+#[test]
+fn custom_panel_with_own_shade_place_size_look_motion_finger_and_dialog_look_override() {
+    let mut phone = Phone::moving(
+        r#"
+        state answer = "none"
+        behavior PullDown(close: () -> nil) {
+          let drag = drag(.Upright, rest: [0, 260])
+          action("Close") { close() }
+          look { move_down: drag.y }
+          on drag.end { at => if at > 0 { close() } }
+        }
+        look CustomPanel.box {
+          fill: .card
+          width: 240
+          corners: 20
+          pad: 16
+          enter: .Slide
+          exit: .Slide
+          transition: 250ms
+        }
+        view CustomPanel(open: bool, close: () -> nil, body: view) {
+          if open {
+            above(close, fill: #102030, shade: 0.5, pad: 24, align: .end, justify: .end) {
+              column(.box) {
+                tap { }
+                PullDown(close)
+                body()
+              }
+            }
+          }
+        }
+        view ClearPanel(open: bool, close: () -> nil, body: view) {
+          if open {
+            above(close, shade: 0, justify: .center, pad: 16) {
+              card { tap { }  body() }
+            }
+          }
+        }
+        look dialog.panel { corners: 8 }
+        screen AskCustom() -> text over CustomPanel {
+          text("Custom body")
+          button("Pick") { back("picked") }
+        }
+        screen AskClear() -> bool over ClearPanel {
+          text("Clear body")
+          button("Ok") { back(true) }
+        }
+        screen AskDialog() -> bool over dialog {
+          text("Styled dialog")
+          button("Ok") { back(true) }
+        }
+        screen Home() {
+          text("Answer {answer}")
+          button("Custom") {
+            let got = ask(AskCustom()) else {
+              answer = "nil"
+              return
+            }
+            answer = got
+          }
+          button("Clear") {
+            let got = ask(AskClear()) else { return }
+            answer = "{got}"
+          }
+          button("Dialog") {
+            let got = ask(AskDialog()) else { return }
+            answer = "{got}"
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    // Custom panel: tinted 50% shade, 240 wide, right/bottom placed, 20 corners, custom drag.
+    phone.press("Custom", "");
+    let over_id = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    let over = &phone.window.screen.nodes[&over_id];
+    assert_eq!(over.says.state, 32);
+    assert_eq!(over.look.fill, Color::Is(0x8010_2030));
+    let panel_id = over.kids[0];
+    let panel = &phone.window.screen.nodes[&panel_id];
+    assert_eq!(panel.place[2], 240);
+    assert_eq!(panel.place[0], 400 - 24 - 240);
+    assert_eq!(panel.look.corners, [20.0; 4]);
+    assert_eq!(panel.rest, Some((vec![0.0, 260.0], 0)));
+    // Tapping inside does not close.
+    phone.press("Custom body", "");
+    assert!(phone.has("Custom body"));
+    // Pulling down to rest 1 closes with nil, and exit motion runs for 250ms.
+    rests(&mut phone, "Custom body", 1);
+    assert!(phone.has("Answer nil"));
+    assert_eq!(phone.live.next_tick(), Some(1_250));
+    phone.tick(1_250);
+    assert!(!phone.has("Custom body"));
+
+    // Clear panel (`shade: 0`) leaves fill as Color::None.
+    phone.press("Clear", "");
+    let clear_id = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    assert_eq!(phone.window.screen.nodes[&clear_id].look.fill, Color::None);
+    phone.press("Ok", "");
+    phone.tick(1_500);
+    assert!(phone.has("Answer true"));
+
+    // One-line `look dialog.panel { corners: 8 }` applies to `over dialog`.
+    phone.press("Dialog", "");
+    let dlg_over = *phone.window.screen.nodes[&WINDOW].kids.last().unwrap();
+    let dlg_panel = phone.window.screen.nodes[&dlg_over].kids[0];
+    assert_eq!(phone.window.screen.nodes[&dlg_panel].look.corners, [8.0; 4]);
+    phone.press("Ok", "");
+    phone.tick(1_500);
+}

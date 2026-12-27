@@ -97,7 +97,17 @@ fn main() {{ go(Home()) }}
             );
             let mut phone = phone(&app);
             phone.press("open");
-            phone.press("open");
+            // A dialog that attached blocks taps behind it, so back closes it; one too deep to attach leaves "open" reachable.
+            if phone
+                .window
+                .press("open", "", |node| phone.live.views.parent(node))
+                .is_some()
+            {
+                phone.press("open");
+            } else {
+                phone.live.deliver(&mut phone.said, &[8]).unwrap();
+                phone.draw();
+            }
             assert!(phone.window.shows("home"));
         }
     }

@@ -1644,7 +1644,7 @@ pub look top_bar { width: .fill  pad: .medium }
 pub look tab_bar { fill: .card  width: .fill }
 pub look tab_bar.tab { pad: .large  width: .fill  align: .center  ink: .hint  selected { ink: .accent } }
 pub look avatar { fill: .line  width: 40  height: 40  corners: 20  align: .center  justify: .center }
-look above { enter: .Fade  exit: .Fade }
+pub look above { enter: .Fade  exit: .Fade }
 pub look dialog.panel { width: .fill  enter: .Grow  exit: .Grow }
 pub look sheet.panel { width: .fill  enter: .Slide  exit: .Slide }
 pub look calendar.day { height: 48  corners: 24  align: .center  justify: .center  selected { fill: .accent  ink: .on_accent }  disabled { opacity: 0.3 } }
@@ -1845,9 +1845,8 @@ pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Sli
 /// that is inside. A disabled one takes no taps. A screen reader leaves out what is `.None`, or reads its `label` for all that is inside. One that is `live` is said when it comes and each time
 /// it changes, wherever the reader is.
 pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false, live: bool = false) { }
-// Its body lies over the whole screen. A tap next to it and the phone's back call `close`.
-// With `beside` it's next to the part before it, and the page below stays bright.
-view above(close: () -> nil, beside: bool = false, body: view) { }
+/// Lies over the whole screen, with a shade behind its body. A tap outside and back call `close`.
+pub view above(close: () -> nil, beside: bool = false, shade: num = 0.4, body: view) { }
 // Android's own tooltip for the part around it.
 view tip(about: text) { }
 // A finger that moves across the part around it changes the value. How far it went counts and not where it began, so a touch alone

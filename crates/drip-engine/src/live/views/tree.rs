@@ -37,8 +37,9 @@ const LIST_NUMBER: usize = 5;
 /// Which rows of a list stay at the top, as words.
 pub(super) const STAYS: usize = 6;
 
-/// Whether something that lies over the screen stands next to the part before it.
+/// Whether something that lies over the screen stands next to the part before it, and how dark its shade is.
 const BESIDE: usize = 3;
+const SHADE_ALPHA: usize = 4;
 
 /// Where a button says that it's off, and what a screen reader calls it.
 const IS_OFF: usize = 3;
@@ -106,9 +107,6 @@ const USUAL: i64 = 200;
 const NEXT: f32 = 4.0;
 const EDGE: f32 = 8.0;
 
-/// Between an open dialog and the screen below it.
-const SHADE: Color = Color::Is(0x6600_0000);
-
 /// The kinds of docs/screen.md for `Keyboard`, in the order of its cases.
 const KEYBOARDS: [InputKind; 5] = [
     InputKind::Text,
@@ -146,7 +144,7 @@ fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
         }
         Means::Text | Means::Link | Means::Icon | Means::Image => 4,
         Means::Zoom | Means::Space | Means::Tap | Means::Themed | Means::Dressed => 3,
-        Means::Above => BESIDE + 1,
+        Means::Above => SHADE_ALPHA + 1,
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
         Means::Pages => 4,
@@ -797,9 +795,19 @@ impl Views {
                 tree.set_zoom(part.node, most).expect("it's a box");
             }
             // The page stays bright below what belongs to one part of it.
-            if part.means == Means::Above && look.fill == Color::None && !tale.is_true(line, BESIDE)
-            {
-                look.fill = SHADE;
+            if part.means == Means::Above && !tale.is_true(line, BESIDE) {
+                let shade = match tale.input(line, SHADE_ALPHA) {
+                    Told::Num(n) if n.is_finite() => n.clamp(0.0, 1.0),
+                    _ => 0.4,
+                };
+                if shade > 0.0 {
+                    let alpha = (shade * 255.0).round() as u32;
+                    look.fill = match look.fill {
+                        Color::None => Color::Is(alpha << 24),
+                        Color::Is(rgb) => Color::Is((alpha << 24) | (rgb & 0x00ff_ffff)),
+                        named => named,
+                    };
+                }
             }
             let look = (look != Look::default()).then_some(look);
             tree.set_look(part.node, look).expect("it holds others");
