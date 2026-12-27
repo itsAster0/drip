@@ -5962,6 +5962,7 @@ fn shared_back_gesture_cancels_restarts_and_hands_over_live_pairs() {
               box(shared: "a", transition: 300ms, width: 80, height: 40) { text("Second") }
             }
             box(shared: "b", transition: 0ms, width: 80, height: 40) { text("Still") }
+            box(shared: "c", transition: 300ms, width: 80, height: 40) { text("Unpaired") }
           }
         }
         screen Detail() {

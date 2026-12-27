@@ -589,11 +589,11 @@ impl Tree {
                 && self.paint[n].shared.is_some()
         });
         // A disappearing partner must release the gesture even inside a fading parent.
-        for &id in self.peeking.keys() {
-            if !self.is_on_screen(slot(id)) {
-                out.from.push(id);
-            }
-        }
+        let mut gone: Vec<Id> = self.peeking.keys().copied().collect();
+        gone.retain(|&id| !self.is_on_screen(slot(id)));
+        // The order of a map must not decide the bytes.
+        gone.sort_unstable();
+        out.from.extend(gone);
         if let CrossShare::Peek { from, to } = cross {
             self.pair_preview(from, to, &mut out);
         } else {
