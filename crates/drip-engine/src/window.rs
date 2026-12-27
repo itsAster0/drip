@@ -655,23 +655,33 @@ impl Window {
         let mut found = vec![];
         // When a panel lies over the screen, check only what is in that panel, not the full-screen shade itself.
         let root = self.top_over().unwrap_or(WINDOW);
-        // The parts that are left, and in which directions something around them scrolls.
+        // The parts that are left, in which directions something around them scrolls, and the visible region of any clipping ancestor.
         let mut left: Vec<_> = self.screen.nodes[&root]
             .kids
             .iter()
             .rev()
-            .map(|&kid| (kid, [false; 2]))
+            .map(|&kid| (kid, [false; 2], None::<[i32; 4]>))
             .collect();
-        while let Some((id, mut scrolls)) = left.pop() {
+        while let Some((id, mut scrolls, mut clip)) = left.pop() {
             let node = &self.screen.nodes[&id];
             if node.look.shift != [0.0; 2] {
                 continue;
             }
+            let visible = match (self.place(id), clip) {
+                (Some(place), Some(bounds)) => {
+                    let Some(vis) = common(place, bounds) else {
+                        continue;
+                    };
+                    Some(vis)
+                }
+                (place, None) => place,
+                (None, Some(_)) => None,
+            };
             let counts = text(node).is_some_and(|it| !it.is_empty())
                 || matches!(node.content, Some(Content::Input(_)))
                 || node.hears & hears::TAP != 0
                 || node.scroll.is_some();
-            if counts && let Some([x, y, width, height]) = self.place(id) {
+            if counts && let Some([x, y, width, height]) = visible {
                 let over = [
                     (x + width - size[0]).max(-x),
                     (y + height - size[1]).max(-y),
@@ -683,10 +693,15 @@ impl Window {
                     continue;
                 }
             }
+            if node.look.cut_off
+                && let Some(vis) = visible
+            {
+                clip = Some(vis);
+            }
             if let Some((across, _)) = node.scroll {
                 scrolls[usize::from(!across)] = true;
             }
-            left.extend(node.kids.iter().rev().map(|&kid| (kid, scrolls)));
+            left.extend(node.kids.iter().rev().map(|&kid| (kid, scrolls, clip)));
         }
         found
     }

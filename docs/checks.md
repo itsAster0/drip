@@ -85,6 +85,7 @@ In the plugin `words` this is `words/1`. `ignore words/1` in `app.drip` turns it
 | Letters have a fixed size, as in a test | A phone's differ by a few units. So a word has to miss a fifth of its room before it's told |
 | Settings in a file beside the app, and not in `app.drip` | They change nothing in the app, so the language needs no words for them |
 | Nothing `private` is in a finding | It's [the same build](look.md#nothing-private) as for `drip look`. A place to tap with a private text isn't told as too narrow |
+| `clip: true` still reports text that doesn't fit its box | `clip: true` is also used on cards to clip corners or images, so silencing it automatically would hide text cut off at 200% letters. Intentional cuts (like a digit roller) use `// ui: cut ok, <reason>`; children clipped inside a box that fits on screen don't trigger window-edge findings |
 | No picture of the screen | The line says where it is, and `drip look screen` shows the rest |
 
 **The samples** were gone through by hand on 26 December 2026: 9 findings in 8 apps, and all 9 are right. The first try had 31, and 22 of these were wrong or the

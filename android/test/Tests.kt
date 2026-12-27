@@ -833,6 +833,31 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         else check((image.getPixel(250, 1401) and 255) < 240) { "no fallback edge on Android 8: ${image.getPixel(250, 1401) and 255}" }
     },
 
+    "clip cuts off children with round corners and toggles" to {
+        show {
+            look(0, filled(0xFFFFFFFF))
+            box(0, 1, 0, 100, 400, 300, 300, Skin(cutOff = true, corners = List(4) { 120f }))
+            box(1, 2, 0, -40, -40, 380, 380, filled(RED))
+        }
+        val clipped = pixels()
+        val white = -1
+        same(white, clipped.getPixel(112, 412), "round corner clips child")
+        same(RED.toInt(), clipped.getPixel(250, 550), "middle stays visible")
+        same(white, clipped.getPixel(250, 720), "overflow below is clipped")
+
+        // Turning clip off reveals the overflowing child.
+        show { look(1, Skin(cutOff = false, corners = List(4) { 120f })) }
+        val unclipped = pixels()
+        same(RED.toInt(), unclipped.getPixel(112, 412), "corner overflows when clip is off")
+        same(RED.toInt(), unclipped.getPixel(250, 720), "below overflows when clip is off")
+
+        // Turning clip back on cuts it off again with its round corners.
+        show { look(1, Skin(cutOff = true, corners = List(4) { 120f })) }
+        val again = pixels()
+        same(white, again.getPixel(112, 412), "round corner clips child again")
+        same(white, again.getPixel(250, 720), "overflow below is clipped again")
+    },
+
     "what is behind a box is blurred, also in a box like it and in the window" to {
         val glass = Skin(behind = 40f)
         show {

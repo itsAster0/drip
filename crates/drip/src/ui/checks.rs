@@ -242,9 +242,16 @@ impl<'a> Page<'a, '_> {
                         of[axis + 2]
                     );
                     let line = tree.line(frame);
-                    let fix = format!(
-                        "leave out the `{side}` of the box at {line}, and let a `pad` make it larger"
-                    );
+                    let clipped = tree.node(frame).is_some_and(|it| it.look.cut_off);
+                    let fix = if clipped {
+                        format!(
+                            "leave out the `{side}` of the box at {line} and let a `pad` make it larger, or add `// ui: cut ok, <reason>` if `clip: true` cuts this on purpose"
+                        )
+                    } else {
+                        format!(
+                            "leave out the `{side}` of the box at {line}, and let a `pad` make it larger"
+                        )
+                    };
                     found.extend(self.find(Check::Cut, i, message, fix));
                     continue;
                 }

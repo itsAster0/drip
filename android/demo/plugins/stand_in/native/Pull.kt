@@ -24,11 +24,11 @@ class Pull(private val app: App) : PullView {
         this.view.addView(view)
     }
 
-    override fun show(low: Long, clip: Boolean, there: Boolean, pulled: () -> Unit) {
+    override fun show(low: Long, cut: Boolean, there: Boolean, pulled: () -> Unit) {
         this.low = low.toFloat()
         this.pulled = pulled
         content.translationY = this.low
-        view.clipToOutline = clip
+        view.clipToOutline = cut
         if (there && content.parent == null) view.addView(content)
         if (!there) view.removeView(content)
     }

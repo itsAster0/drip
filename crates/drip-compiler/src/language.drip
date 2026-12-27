@@ -1550,6 +1550,7 @@ type Look {
   corners: Corner
   border: num
   shadow: Shadow
+  clip: bool
   ink: Color
   font: Font
   text_align: Align

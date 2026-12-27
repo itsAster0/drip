@@ -145,6 +145,13 @@ impl Set {
         }
     }
 
+    pub fn bool(&self, name: &str) -> Option<bool> {
+        match self.got(name)? {
+            Got::Bool(value) => Some(value),
+            _ => None,
+        }
+    }
+
     pub fn plain(&self, name: &str) -> Option<f32> {
         self.num(name).map(|it| it as f32)
     }

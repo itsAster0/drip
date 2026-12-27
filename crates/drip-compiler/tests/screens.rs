@@ -4347,3 +4347,143 @@ fn bad_spring_values_fail_at_build_time() {
         );
     }
 }
+
+#[test]
+fn clip_cuts_off_children_in_look_state_roller_and_width_transition() {
+    let mut phone = Phone::new(
+        r#"
+        state digit = 0
+        state wide = false
+        state on = false
+
+        look box.framed {
+          clip: true
+          corners: 12
+        }
+        look box.dynamic {
+          selected { clip: true }
+        }
+
+        screen Home() {
+          button("Next") { digit += 1 }
+          button("Wide") { wide = !wide }
+          button("Select") { on = !on }
+
+          // 1. Digit roller: fixed-size clipped box around a shifting column.
+          box(width: 40, height: 52, clip: true) {
+            column(move_down: -52 * digit, transition: 400ms) {
+              for n in 0..10 {
+                box(height: 52) { text("d{n}") }
+              }
+            }
+          }
+
+          // 2. Narrow box with width transition: direct text wraps, fixed inner width stays one line.
+          box(width: if wide { 160 } else { 40 }, clip: true, transition: 200ms) {
+            text("Wrap me across lines")
+          }
+          box(width: if wide { 160 } else { 40 }, clip: true, transition: 200ms) {
+            box(width: 160) { text("Cut without wrapping") }
+          }
+
+          // 3. Look, inline override, selected state, and zoom staying cut regardless of clip.
+          box(.framed, width: 80, height: 30) { text("framed") }
+          box(.framed, clip: false, width: 80, height: 30) { text("unframed") }
+          box(.dynamic, width: 80, height: 30) {
+            says(.Tab, on: on)
+            text("dynamic")
+          }
+          zoom(3, clip: false) { text("zoomed") }
+        }
+
+        fn main() { open(Home()) }
+        "#,
+    );
+
+    let text_node = |phone: &Phone, label: &str| {
+        phone
+            .window
+            .parts()
+            .into_iter()
+            .find_map(|part| {
+                part.text
+                    .filter(|(_, words)| words == label)
+                    .map(|(id, _)| id)
+            })
+            .expect(label)
+    };
+    let parent_of = |phone: &Phone, child: u32| {
+        phone
+            .window
+            .screen
+            .nodes
+            .iter()
+            .find_map(|(&id, node)| node.kids.contains(&child).then_some(id))
+            .expect("parent")
+    };
+
+    let place_of = |phone: &Phone, id: u32| phone.window.screen.nodes[&id].place;
+
+    // Digit roller: outer box is 40x52 with cut_off, inner column is 520 tall (shown from frame 1 because of `transition`) and shifts down.
+    let d0 = text_node(&phone, "d0");
+    let d0_box = parent_of(&phone, d0);
+    let roller_col = parent_of(&phone, d0_box);
+    let roller_box = parent_of(&phone, roller_col);
+    assert!(phone.window.screen.nodes[&roller_box].look.cut_off);
+    assert_eq!(&place_of(&phone, roller_box)[2..], &[40, 52]);
+    assert_eq!(place_of(&phone, roller_col)[3], 520);
+    assert_eq!(phone.window.screen.nodes[&roller_col].look.shift[1], 0.0);
+
+    phone.press("Next", "");
+    assert_eq!(phone.window.screen.nodes[&roller_col].look.shift[1], -52.0);
+    assert!(!phone.window.screen.motions.is_empty());
+
+    // Direct text in a 40-wide clipped box wraps (taller than at width 160);
+    // fixed-width inner box keeps the text at width 160 and single-line height.
+    let wrapped_narrow = place_of(&phone, text_node(&phone, "Wrap me across lines"));
+    let clipped_text_narrow = text_node(&phone, "Cut without wrapping");
+    let clipped_inner_narrow = parent_of(&phone, clipped_text_narrow);
+    let clipped_outer_narrow = parent_of(&phone, clipped_inner_narrow);
+    assert!(
+        phone.window.screen.nodes[&clipped_outer_narrow]
+            .look
+            .cut_off
+    );
+    assert_eq!(place_of(&phone, clipped_outer_narrow)[2], 40);
+    assert_eq!(place_of(&phone, clipped_inner_narrow)[2], 160);
+    let clipped_narrow_h = place_of(&phone, clipped_text_narrow)[3];
+
+    phone.press("Wide", "");
+    let wrapped_wide = place_of(&phone, text_node(&phone, "Wrap me across lines"));
+    let clipped_wide_h = place_of(&phone, text_node(&phone, "Cut without wrapping"))[3];
+    assert!(
+        wrapped_narrow[3] > wrapped_wide[3],
+        "direct text wrapped at 40: narrow={wrapped_narrow:?} wide={wrapped_wide:?}"
+    );
+    assert_eq!(clipped_narrow_h, clipped_wide_h);
+
+    // Look, override, selected state, and zoom.
+    let framed_box = parent_of(&phone, text_node(&phone, "framed"));
+    assert!(phone.window.screen.nodes[&framed_box].look.cut_off);
+    assert_eq!(
+        phone.window.screen.nodes[&framed_box].look.corners,
+        [12.0; 4]
+    );
+
+    // `unframed` overrides `clip: false`, keeping `corners: 12` from `.framed`.
+    let unframed_box = parent_of(&phone, text_node(&phone, "unframed"));
+    assert!(!phone.window.screen.nodes[&unframed_box].look.cut_off);
+    assert_eq!(
+        phone.window.screen.nodes[&unframed_box].look.corners,
+        [12.0; 4]
+    );
+
+    let dynamic_box = parent_of(&phone, text_node(&phone, "dynamic"));
+    assert!(!phone.window.screen.nodes[&dynamic_box].look.cut_off);
+    phone.press("Select", "");
+    assert!(phone.window.screen.nodes[&dynamic_box].look.cut_off);
+
+    let zoom_inner = parent_of(&phone, text_node(&phone, "zoomed"));
+    let zoom_box = parent_of(&phone, zoom_inner);
+    assert!(phone.window.screen.nodes[&zoom_box].look.cut_off);
+}

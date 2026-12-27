@@ -896,6 +896,7 @@ impl Tree {
             || paint.zoom.now[0] > 1.0
             || paint.ways.any()
             || paint.moves.is_some()
+            || paint.motion != 0
     }
 
     /// Turns a row into a column, for example. A scroll stays a scroll, and a holder a box.
@@ -1181,7 +1182,10 @@ impl Tree {
     /// How changes of its place and look are shown from now on. 0 is at once.
     pub fn set_motion(&mut self, id: Id, motion: u16) -> Result<(), Refused> {
         let n = self.known(id)?;
-        self.paint[n].motion = motion;
+        if self.paint[n].motion != motion {
+            self.paint[n].motion = motion;
+            self.shown_or_not(id);
+        }
         Ok(())
     }
 

@@ -506,3 +506,39 @@ test "edit sheet" {
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("nothing found"), "{said}");
 }
+
+#[test]
+fn clip_reports_real_cuts_allows_comment_and_avoids_window_false_positive() {
+    // 1. Real overflow inside a `clip: true` box is STILL reported (not hidden), and suggests `// ui: cut ok`.
+    let real = folder(
+        "clip-real",
+        &[(
+            "a.drip",
+            &format!(
+                "screen Home() {{\n  box(width: 80, height: 20, corners: 12, clip: true) {{\n    text(\"Hello\")\n  }}\n}}\n{THEME}"
+            ),
+        )],
+    );
+    let (code, said) = run(&real, &["check", "--ui", "a.drip"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("ui/cut:") && said.contains("larger than the box around it"),
+        "{said}"
+    );
+    assert!(said.contains("// ui: cut ok, <reason>"), "{said}");
+
+    // 2. Intentional digit roller near bottom of screen: with `// ui: cut ok` on the text line,
+    //    there are ZERO findings (no false "below the window" finding for clipped-away digits).
+    let roller = folder(
+        "clip-roller",
+        &[(
+            "a.drip",
+            &format!(
+                "screen Home() {{\n  box(height: 550) {{ }}\n  box(width: 40, height: 52, clip: true) {{\n    column {{\n      for n in 0..10 {{\n        box(height: 52) {{ text(\"{{n}}\") }} // ui: cut ok, digit roller\n      }}\n    }}\n  }}\n}}\n{THEME}"
+            ),
+        )],
+    );
+    let (code, said) = run(&roller, &["check", "--ui", "a.drip"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(!said.contains("warning ui/"), "{said}");
+}

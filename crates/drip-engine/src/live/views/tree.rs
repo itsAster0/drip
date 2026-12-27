@@ -1538,6 +1538,7 @@ fn look(looks: &mut Looks, unit: f32, theme: i64, set: &Set, pressed: &Set) -> L
         shift: ["move", "move_down"].map(|it| set.plain(it).unwrap_or(0.0) * unit),
         turn: set.plain("rotate").unwrap_or(0.0),
         blur: set.plain("blur").unwrap_or(0.0) * unit,
+        cut_off: set.bool("clip").unwrap_or(false),
         ..Look::default()
     };
     if look.gradient != Color::None {
