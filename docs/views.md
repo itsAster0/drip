@@ -208,11 +208,11 @@ size. Without a fixed `width` or `height` it fills the room that is there, as `p
 
 | Function | Draws |
 |---|---|
-| `line(x1, y1, x2, y2, color, stroke: 1, round: false)` | A straight line |
-| `rect(x, y, width, height, corners: 0, fill: nil, line: nil, stroke: 1, round: false)` | A box, rounded when `corners > 0` |
-| `circle(x, y, radius, fill: nil, line: nil, stroke: 1, round: false)` | A circle around `(x, y)` |
-| `arc(x, y, radius, from, by, fill: nil, line: nil, stroke: 1, round: false)` | An arc in degrees, 0 to the right, positive clockwise |
-| `path(steps, fill: nil, line: nil, stroke: 1, round: false)` | A path of `PathStep`: `.Move(x, y)`, `.Line(x, y)`, `.Curve(x1, y1, x2, y2, x, y)`, `.Close` |
+| `line(x1, y1, x2, y2, color, stroke: 1, round: false, dash: nil)` | A straight line |
+| `rect(x, y, width, height, corners: 0, fill: nil, line: nil, stroke: 1, round: false, dash: nil)` | A box, rounded when `corners > 0` |
+| `circle(x, y, radius, fill: nil, line: nil, stroke: 1, round: false, dash: nil)` | A circle around `(x, y)` |
+| `arc(x, y, radius, from, by, fill: nil, line: nil, stroke: 1, round: false, dash: nil)` | An arc in degrees, 0 to the right, positive clockwise |
+| `path(steps, fill: nil, line: nil, stroke: 1, round: false, dash: nil)` | A path of `PathStep`: `.Move(x, y)`, `.Line(x, y)`, `.Curve(x1, y1, x2, y2, x, y)`, `.Close` |
 
 - **Only pure work:** `draw` can't pause or change state. It runs after layout with the canvas's inner width and height in units,
   and only again when its function, its size, the scale, the reading direction, or a state or field that it read changes. Sources that it
@@ -224,13 +224,71 @@ size. Without a fixed `width` or `height` it fills the room that is there, as `p
 - **Arcs need no new bytes:** the engine turns each `arc` into cubic curves in a `Path` (at most 45 degrees a piece, under 0.0004% off a
   circle), so the wire format and Kotlin renderer stay as they are.
 - **No text shape on a canvas:** as decided in [screen.md](screen.md#what-needs-no-bytes-of-its-own) and [later.md](later.md#shaders-and-parts),
-  text on a chart is a `text` with `move` over a `canvas` in a `stack`, so the engine measures it, scales letters, and a screen reader finds it.
+  words on a chart stay real `text` parts placed with `labels` next to the `canvas`, so the engine measures them, scales letters, and a
+  screen reader finds them.
 - **`about` is for screen readers**, as `Role.Image`, matching `image` and `icon`. Empty leaves it out.
 - **Limits:** at most 10,000 figures and 50,000 path steps at once. Going over stops the canvas with a clear message and shows an empty
   place without breaking the rest of the screen. Figures with `NaN`, infinity, or coordinates, radii or strokes beyond 100,000 pixels
   are skipped so nothing undrawable reaches the renderer; `drip run` logs this once per canvas, never on a phone and never on each frame.
 - **Measured** on a cloud machine (`drip-compiler/tests/canvas.rs`): a frame with a 1,000-point line chart takes 275 µs when its data
   changes and 8 µs after an unrelated tap.
+
+### Labels, gradients and dashes
+
+```
+view Gauge(value: num) {
+  stack(width: .fill, height: 180) {
+    canvas("Gauge {value}%", width: .fill, height: .fill) { w, h =>
+      let cx = w / 2
+      let cy = h * 0.62
+      let r = min(w / 2 - 20, h * 0.5)
+      return [
+        arc(cx, cy, r, from: 150, by: 240, line: .line, stroke: 10, round: true, dash: [6, 4])
+        arc(cx, cy, r, from: 150, by: 240 * value / 100,
+            line: gradient_arc(cx, cy, [.good, .accent, .bad], from: 150, by: 240),
+            stroke: 10, round: true)
+      ]
+    }
+    labels(at: (w, h) => [
+      anchor(w / 2, h * 0.62, across: .Center, down: .Center)
+      anchor(w / 2 - min(w / 2 - 20, h * 0.5) * 0.866, h * 0.62 + min(w / 2 - 20, h * 0.5) * 0.5 + 8, down: .Below)
+      anchor(w / 2 + min(w / 2 - 20, h * 0.5) * 0.866, h * 0.62 + min(w / 2 - 20, h * 0.5) * 0.5 + 8, down: .Below)
+    ]) {
+      text("{value}%", .title)
+      text("0", .small)
+      text("100", .small)
+    }
+  }
+}
+```
+
+- **Labels that follow the drawing:** `labels(at: (num, num) -> [Anchor]) { .. }` sits beside a `canvas` in a `stack` and defaults to
+  `width: .fill, height: .fill` so both get the same width and height (with `width: .content` or `height: .content`, an outer axis strip
+  grows to fit its labels at 200% letters). `at` is pure, receives `(width, height)` in units, and returns one
+  `anchor(x, y, across: .Center, down: .Center)` per child (`across` is `Align`: `.Start`, `.Center`, `.End`; `down` is `Side`:
+  `.Above`, `.Center`, `.Below`). Each child is measured by the engine, wrapped if wider than the box, clamped inside the box so nothing
+  is cut off, and mirrored in right-to-left layouts.
+- **Overlapping labels:** placed in drawing order with a 2-unit breathing gap (or the look's `gap`). Any later label whose measured box
+  would overlap an earlier kept label is hidden (`0 × 0`, not painted and skipped by screen readers and UI checks), so every shown label
+  stays truthful to its point at 200% letters. Put endpoints first when both ends must stay visible.
+- **Gradients on a `canvas`:** `fill` and `line` (and `line`'s `color`) take a `Brush`, and any `Color` or theme colour (`.accent`) fits
+  as a `Brush` automatically. Three constructors cover point-to-point, radial and gauge sweeps:
+  `gradient(x1, y1, x2, y2, colors, stops: nil)`, `gradient_around(x, y, radius, colors, stops: nil)` and
+  `gradient_arc(x, y, colors, from: 0, by: 360, stops: nil)` (same `from`/`by` degrees as `arc`). Stops stay symbolic in the colour table,
+  so dark mode and theme switches redraw with zero script runs. Right-to-left mirrors linear endpoints, radial centres, and sweep
+  start (`180 - from`) and direction (`-by`). At most 32 stops; one colour collapses to solid, zero colours draw nothing, and non-finite
+  coordinates, non-positive radii or mismatched stops skip the figure safely.
+- **Dashes:** `dash: [num]? = nil` on any canvas figure gives alternating dash and gap lengths in units (odd lengths repeat once; up to
+  32 intervals; negative, non-finite or out-of-range lengths skip the figure). On a `box`, `border_dash: num` in a look draws a dashed
+  border with that dash and gap length in units (`0` is solid).
+
+| Decision | Reason |
+|---|---|
+| `labels(at: (w, h) -> [Anchor])` instead of a helper on `arranged` | `arranged` runs `across` before height is known, so a gauge with `r = min(w, h) / 2` cannot place `x` without repeating height. `labels` reuses `BOX` on the wire (no new renderer part) and matches `canvas`'s `(w, h)` shape |
+| Hide later overlapping labels instead of shifting them | Shifting moves an axis tick off its value; dropping later colliding labels in order keeps every shown label truthful at 200% letters |
+| `Brush` with `Color` coercion and `gradient` / `gradient_around` / `gradient_arc` | Matches `Transition` and `Moving`, keeps all existing `canvas` calls unchanged, reuses `box`'s word `gradient` and `arc`'s `from`/`by`, and avoids two overlapping ways to write fills |
+| Gradients on `Shape`, not a new wire `Color` kind | Leaves `Color` kind 3 untouched for shaders, keeps every gradient stop symbolic in the colour table, and adds zero bytes to apps without a canvas |
+| `border_dash: num` on `Look` | One `f32` on the wire with no heap allocation or new type; works in looks, themes, states and transitions at minimal cost |
 
 ## Parts made from others
 
