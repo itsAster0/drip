@@ -5048,3 +5048,69 @@ app:2:33: E010: The inputs of `Mail.read` are `name, copy`, in that order
   2 | test "mail" { answer(Mail.read, name => name) }
     |                                 ^^^^^^^^^^^^
   Fix: keep their names and types. Only inputs at the end with defaults may be left out
+=== Screens: `over` takes a panel view
+--- good
+view Paper(open: bool, close: () -> nil, body: view) { dialog(open, close) { body() } }
+screen Sure(q: text) -> bool over dialog {
+  text(q)
+  button("Yes") { back(true) }
+}
+screen Pick() -> int over sheet { button("One") { back(1) } }
+screen Actions() over menu { button("Close") { back() } }
+screen Custom() -> bool over Paper { button("Ok") { back(true) } }
+--- bad
+fn helper(open: bool, close: () -> nil, body: view) { }
+screen Sure() -> bool over helper { text("Hi") }
+--- says
+app:2:28: E071: `helper` is a function, not a view
+  2 | screen Sure() -> bool over helper { text("Hi") }
+    |                            ^^^^^^
+  Fix: write `dialog`, `sheet`, `menu`, or a view with `(open: bool, close: () -> nil, body: view)`
+=== Screens: `over` needs the inputs of a panel
+--- good
+view Paper(open: bool, close: () -> nil, body: view) { dialog(open, close) { body() } }
+screen Sure() -> bool over Paper { text("Hi") }
+--- bad
+view Boxed(body: view) { card { body() } }
+screen Sure() -> bool over Boxed { text("Hi") }
+--- says
+app:2:28: E071: `Boxed` doesn't have the inputs of a panel
+  2 | screen Sure() -> bool over Boxed { text("Hi") }
+    |                            ^^^^^
+  Fix: a view after `over` has to take `(open: bool, close: () -> nil, body: view)`
+=== Screens: `over` refuses a view with a type parameter
+--- good
+view Paper(open: bool, close: () -> nil, body: view) { dialog(open, close) { body() } }
+screen Sure() -> bool over Paper { text("Hi") }
+--- bad
+view Wrap<T>(open: bool, close: () -> nil, body: view) { dialog(open, close) { body() } }
+screen Sure() -> bool over Wrap { text("Hi") }
+--- says
+app:2:28: E071: `Wrap` takes a type, so it can't stand after `over`
+  2 | screen Sure() -> bool over Wrap { text("Hi") }
+    |                            ^^^^
+  Fix: write a view without `<T>`
+=== Screens: `over` checks scope access for its panel view
+--- good
+scope Account(key id: text) { saved name = "" }
+view Paper(open: bool, close: () -> nil, body: view) in Account {
+  dialog(open, close) {
+    text(name)
+    body()
+  }
+}
+screen Sure() -> bool in Account over Paper { text("Hi") }
+--- bad
+scope Account(key id: text) { saved name = "" }
+view Paper(open: bool, close: () -> nil, body: view) in Account {
+  dialog(open, close) {
+    text(name)
+    body()
+  }
+}
+screen Sure() -> bool over Paper { text("Hi") }
+--- says
+app:8:28: E060: `Paper` works only in the scope `Account`
+  8 | screen Sure() -> bool over Paper { text("Hi") }
+    |                            ^^^^^
+  Fix: write `in Account` before the `{` of `Sure`

@@ -748,3 +748,63 @@ fn a_file_in_another_folder_can_move_or_live_only_in_the_editor() {
     assert!(said[0].contains("rename") && said[0].contains("spare/otp.drip"));
     editor.ends();
 }
+
+#[test]
+fn lsp_supports_over_panels() {
+    let source = "view Paper(open: bool, close: () -> nil, body: view) { dialog(open, close) { body() } }\nscreen Sure() -> bool over Paper { button(\"Yes\") { back(true) } }\n";
+    let mut editor = Editor::new("over_panel", &[("main.drip", source)]);
+    editor.open("main.drip", source);
+
+    let at_paper = editor.at(
+        "main.drip",
+        "view Paper(open: bool, close: () -> nil, body: view) { dialog(open, close) { body() } }\nscreen Sure() -> bool over Pa@per { button(\"Yes\") { back(true) } }\n",
+        "",
+    );
+    let def = editor.ask("textDocument/definition", &at_paper);
+    assert_eq!(def.get("uri").text(), Some(editor.uri("main.drip").as_str()));
+    assert_eq!(def.get("range").get("start").get("line").number(), Some(0));
+
+    let hover = editor.ask("textDocument/hover", &at_paper);
+    assert!(
+        hover
+            .get("contents")
+            .get("value")
+            .text()
+            .is_some_and(|it| it.contains("view Paper")),
+        "{hover:?}"
+    );
+
+    let rename_params = editor.at(
+        "main.drip",
+        "view Paper(open: bool, close: () -> nil, body: view) { dialog(open, close) { body() } }\nscreen Sure() -> bool over Pa@per { button(\"Yes\") { back(true) } }\n",
+        r#","newName":"Modal""#,
+    );
+    let edit = editor.ask("textDocument/rename", &rename_params);
+    assert_eq!(
+        changed(source, &edit, &editor.uri("main.drip")),
+        source.replace("Paper", "Modal")
+    );
+
+    let bad = "view Boxed(body: view) { card { body() } }\nscreen Sure() -> bool over Boxed { text(\"Hi\") }\n";
+    editor.change("main.drip", None, bad);
+    let said = editor.said("main.drip");
+    assert!(said.iter().any(|it| it.contains("E071")), "{said:?}");
+
+    let incomplete = "view Paper(open: bool, close: () -> nil, body: view) { dialog(open, close) { body() } }\nscreen Sure() -> bool over  { text(\"Hi\") }\n";
+    editor.change("main.drip", None, incomplete);
+    let at_over = editor.at(
+        "main.drip",
+        "view Paper(open: bool, close: () -> nil, body: view) { dialog(open, close) { body() } }\nscreen Sure() -> bool over @ { text(\"Hi\") }\n",
+        "",
+    );
+    let items = editor.ask("textDocument/completion", &at_over);
+    let labels: Vec<&str> = items
+        .list()
+        .iter()
+        .filter_map(|it| it.get("label").text())
+        .collect();
+    for want in ["dialog", "sheet", "menu", "Paper"] {
+        assert!(labels.contains(&want), "{want} not in {labels:?}");
+    }
+    editor.ends();
+}

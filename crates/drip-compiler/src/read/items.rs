@@ -1240,13 +1240,16 @@ impl Reader<'_> {
         self.bump();
         let head = self.attempt(|r| {
             let (name, inputs) = (r.capital("a screen")?, r.inputs(false)?);
-            let (result, within) = (r.result()?, r.within()?);
+            let (result, mut within) = (r.result()?, r.within()?);
             let over = if r.is("over") {
                 r.bump();
                 Some(r.path("a view")?)
             } else {
                 None
             };
+            if within.is_none() {
+                within = r.within()?;
+            }
             let needs = if r.is("needs") {
                 r.bump();
                 Some(r.path("something that the phone does")?)

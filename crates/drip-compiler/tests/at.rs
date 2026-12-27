@@ -393,3 +393,17 @@ fn calendar_names_after_a_dot() {
         }
     }
 }
+
+#[test]
+fn it_offers_panel_views_after_over() {
+    let code = "view Paper(open: bool, close: () -> nil, body: view) { dialog(open, close) { body() } }\nview Other(title: text) { text(title) }\nscreen Sure() -> bool over @ { text(\"Hi\") }\n";
+    assert_eq!(wants(code).as_deref(), Some("a panel view"));
+    let names = fits(code);
+    for want in ["dialog: view", "sheet: view", "menu: view", "Paper: view"] {
+        assert!(names.iter().any(|it| it == want), "{want} not in {names:?}");
+    }
+    assert!(
+        !names.iter().any(|it| it == "Other: view"),
+        "non-panel view offered: {names:?}"
+    );
+}

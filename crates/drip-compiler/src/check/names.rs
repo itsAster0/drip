@@ -1629,6 +1629,14 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn over_path(&mut self, path: &'a tree::Path) -> Option<(Id, Span)> {
+        self.probe_name(path.span, "a panel view", |c| c.panels_here());
+        if path
+            .names
+            .last()
+            .is_some_and(|name| crate::at::is_hole(&name.text))
+        {
+            return None;
+        }
         let id = self.path(path, "view")?;
         let DeclKind::View(view) = &self.decls[id].kind else {
             let (shown, what) = (self.source(path.span), self.what(id));

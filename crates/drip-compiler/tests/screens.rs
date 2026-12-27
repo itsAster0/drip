@@ -3538,3 +3538,73 @@ fn screen_over_dialog_keeps_page_below_and_answers() {
     assert!(phone.has("Page yes"));
     assert!(!phone.has("Remove all?"));
 }
+
+#[test]
+fn over_works_with_sheet_menu_go_state_saved_ons_and_formats_cleanly() {
+    let source = r#"state chosen = ""
+state seen_open = 0
+
+screen Pick(title: text) -> text over sheet {
+  state draft = "first"
+  saved kept = 0
+  on open { seen_open += 1 }
+  on change(draft) { log("changed {draft}") }
+
+  text(title)
+  text("Draft {draft} {kept}")
+  button("Bump") {
+    draft = "next"
+    kept += 1
+  }
+  button("Done") { back(draft) }
+}
+
+screen Info() over menu {
+  text("Quick actions")
+  button("Close") { back() }
+}
+
+screen Home() {
+  text("Home {chosen} {seen_open}")
+  button("Open sheet") {
+    let got = ask(Pick("Choose")) else { return }
+    chosen = got
+  }
+  button("Open menu") { go(Info()) }
+}
+
+fn main() { open(Home()) }
+"#;
+    let formatted = drip_compiler::format(source).unwrap();
+    assert_eq!(formatted, source);
+    assert_eq!(drip_compiler::format(&formatted).unwrap(), formatted);
+
+    let mut phone = Phone::new(source);
+    phone.press("Open sheet", "");
+    assert!(phone.has("Home  1"));
+    assert!(phone.has("Choose"));
+    assert!(phone.has("Draft first 0"));
+    phone.press("Bump", "");
+    assert!(phone.has("Draft next 1"));
+    assert!(phone
+        .said
+        .0
+        .iter()
+        .any(|out| matches!(out, Out::Log { text } if text == "changed next")));
+    phone.press("Done", "");
+    assert!(phone.has("Home next 1"));
+    assert!(!phone.has("Choose"));
+
+    // Reopening with the same key keeps `saved`, resets `state`.
+    phone.press("Open sheet", "");
+    assert!(phone.has("Draft first 1"));
+    phone.press("Done", "");
+    assert!(phone.has("Home first 2"));
+
+    // `go` opens an `over menu` screen over the page too.
+    phone.press("Open menu", "");
+    assert!(phone.has("Home first 2"));
+    assert!(phone.has("Quick actions"));
+    phone.press("Close", "");
+    assert!(!phone.has("Quick actions"));
+}

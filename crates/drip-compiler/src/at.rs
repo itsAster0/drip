@@ -531,6 +531,31 @@ impl Checker<'_> {
         names
     }
 
+    /// Every panel view that can stand after `over` on a screen: `(open: bool, close: () -> nil, body: view)`.
+    pub(crate) fn panels_here(&self) -> Vec<Fit> {
+        let close = Type::Fn([].into(), Type::Nil.into());
+        let mut names = Vec::new();
+        for (name, what) in self.visible_names() {
+            let Meaning::Decl(id) = what else { continue };
+            let DeclKind::View(view) = &self.decls[id].kind else {
+                continue;
+            };
+            let fits = view.generics.is_empty()
+                && view.inputs.len() == 3
+                && view.inputs[0].ty == Type::Bool
+                && view.inputs[1].ty == close
+                && view.inputs[2].ty == Type::View;
+            if fits {
+                names.push(Fit {
+                    name,
+                    ty: "view".into(),
+                    kind: "view",
+                });
+            }
+        }
+        names
+    }
+
     fn is_asked(&self, span: Span) -> bool {
         self.probe.as_ref().is_some_and(|probe| {
             probe.file == self.ctx.file
