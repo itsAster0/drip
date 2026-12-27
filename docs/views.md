@@ -745,6 +745,24 @@ look Instant { enter: .None }
 | Horizontal slide uses `place`; fade and grow use `look` | Reuses existing wire changes and `MotionRun` velocity handoff; lets a mid-enter back gesture layer cleanly on top of a sliding page without jumping |
 | Departing page stays in `leaving` with `HEARS = 0` and hidden `SAYS` | Zero per-frame engine work, deterministic test clock, and fingers/Tab/TalkBack hit only the new page from frame 1 |
 
+### Numbers that count (proposal)
+
+Use `counting(share, .Percent, digits: 1, from: 0, transition: 500ms)` for one line.
+Without `from`, the first drawing shows the answer. Keep the integer and decimal forms of
+`show`. A `transition` on ordinary text would also count in dates and names. A flag on
+`text(share.show(.Percent))` loses the scale and rounding when `show` returns text.
+
+- Give tests and accessibility the final words from `show` at once. Tell the screen reader
+  once per change. Send the renderer the value and format too, including the phone's digits,
+  grouping, decimal point, minus sign and percent pattern. Ordinary text needs none of this.
+- Before layout, reserve equal digit slots for the wider endpoint, allowing for signs,
+  separators and fractional places even when trailing zeros disappear. Keep that space across
+  interruptions. Measurement needs the previous bounds for this part, since two rows with
+  the same answer can start at different widths.
+- Draw from the last number seen, even on a second change. Use the shared frame clock for
+  visible rows, forget the count on reuse and jump to the answer for Remove animations or
+  `less_motion`. Only the drawing changes on a frame. No script or layout runs.
+
 ### Tracks
 
 Motion is data, [written with normal functions](later.md#motion). They give a `Moving`, and `opacity`, `scale`, `move`, `move_down` and `rotate` in a
