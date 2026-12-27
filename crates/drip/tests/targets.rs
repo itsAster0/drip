@@ -156,7 +156,7 @@ fn a_target_that_cannot_be_built_is_said() {
     assert!(
         project
             .wrong(&["build", "app.drip", "out/app", "--target"])
-            .contains("drip build")
+            .contains("--target <target>'")
     );
 
     // The names are known, so the check of the app is good, and one target of it can be built.

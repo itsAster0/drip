@@ -1,0 +1,56 @@
+# After cloning: `mise trust` and `mise run drip-install`. From then on the command `drip` is there, in this folder and all below it.
+[tools]
+# For the Android app.
+kotlin = "2.5.0"
+java = "26"
+
+[env]
+_.path = ["{{config_root}}/.drip/target/release"]
+
+[tasks.drip-install]
+description = "Get the Drip that this app uses (drip.commit) from GitHub and build it"
+dir = "{{config_root}}"
+run = '''
+#!/bin/sh
+set -eu
+new=$(cat drip.commit)
+[ -d .drip/.git ] || git clone --quiet https://github.com/itsAster0/drip.git .drip
+cd .drip
+has() { git cat-file -e "$new^{commit}" 2> /dev/null; }
+has || git fetch --quiet origin
+has || { echo "GitHub has no commit $new. \`mise run drip-update\` takes the newest one"; exit 1; }
+if [ "$(cat target/built 2> /dev/null)" = "$new" ] && [ -x target/release/drip ]; then
+  echo "Drip is there: $(git log -1 --format='%h, %cd' --date=short "$new")"
+  exit
+fi
+git checkout --quiet --detach "$new"
+# Drip's own mise.toml says which Rust it needs.
+mise trust --quiet mise.toml
+cargo build --release --locked -p drip
+echo "$new" > target/built
+echo "Drip is now $(git log -1 --format='%h, %cd' --date=short)"
+'''
+
+[tasks.drip-update]
+description = "Go to the newest Drip on GitHub, and say what is new"
+dir = "{{config_root}}"
+run = '''
+#!/bin/sh
+set -eu
+old=$(cat drip.commit)
+new=$(git ls-remote https://github.com/itsAster0/drip.git refs/heads/main | cut -f1)
+[ -n "$new" ] || { echo "GitHub gave no answer"; exit 1; }
+echo "$new" > drip.commit
+mise run drip-install || { echo "$old" > drip.commit; echo "Not updated: the app stays on $old"; exit 1; }
+[ "$old" = "$new" ] || { echo "New since the last time:"; git -C .drip log --no-merges --format='  %s' "$old..$new"; }
+'''
+
+[tasks.test]
+description = "Find mistakes, run the tests and look at the screens on other phones"
+dir = "{{config_root}}"
+run = "drip check main.drip && drip test main.drip && drip check --ui main.drip"
+
+[tasks.apk]
+description = "Build app.apk, to try on a phone"
+dir = "{{config_root}}"
+run = "android/build"

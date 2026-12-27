@@ -1,0 +1,58 @@
+#!/bin/sh
+# Builds app.apk, to try on a phone. `mise run apk` calls it.
+#   android/build                 for phones with 64 bits
+#   android/build android-x86     for an emulator on a computer with an Intel or AMD processor
+set -eu
+cd "$(dirname "$0")/.."
+here=$PWD
+drip=$here/.drip/target/release/drip
+[ -x "$drip" ] || { echo "Drip isn't here yet. Run \`mise run drip-install\` first"; exit 1; }
+for sdk in "${ANDROID_HOME:-}" "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do [ ! -d "$sdk/platforms" ] || break; done
+[ -d "$sdk/platforms" ] && [ -d "$sdk/ndk" ] ||
+  { echo "The Android SDK with its NDK isn't here. Android Studio brings both, or name the folder in ANDROID_HOME"; exit 1; }
+export ANDROID_HOME="$sdk"
+tools=$(ls -d "$sdk"/build-tools/*/ | sort -V | tail -1)
+android=$(ls -d "$sdk"/platforms/android-* | grep -v beta | sort -V | tail -1)/android.jar
+kotlin=$(mise which kotlinc 2> /dev/null || command -v kotlinc) || { echo "kotlinc isn't here. \`mise install\` gets it"; exit 1; }
+stdlib=$(dirname "$(readlink -f "$kotlin")")/../lib/kotlin-stdlib.jar
+min=26
+out=$here/out
+rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" .keys
+
+"$drip" build main.drip "$out/app"
+cp "$out/app" "$out/assets/app"
+# Also the manifest, with what the plugins bring.
+"$drip" native main.drip "$out/native" android/AndroidManifest.xml
+# The engine in Rust, with the Rust halves of the plugins.
+[ $# -gt 0 ] || set -- android-arm64
+for target; do
+  case $target in
+    android-arm64) rust=aarch64-linux-android ;;
+    android-x86) rust=x86_64-linux-android ;;
+    *) rust=armv7-linux-androideabi ;;
+  esac
+  (cd .drip && rustup --quiet target add "$rust")
+done
+(cd .drip && DRIP_PLUGINS="$out/native/rust/plugins.rs" tools/android-library "$@")
+cp -R .drip/out/lib "$out/lib"
+"$kotlin" -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d "$out/app.jar" \
+  .drip/android/renderer/*.kt .drip/android/plugin/*.kt .drip/android/engine/*.kt android/*.kt \
+  "$out"/native/kotlin/*.kt $(cat "$out/native/kotlin/files")
+# It knows Kotlin up to 2.4 and says so about many classes. The app doesn't need what it leaves out.
+"$tools/d8" --release --min-api $min --lib "$android" --output "$out/dex" "$out/app.jar" "$stdlib" > "$out/d8.txt" 2>&1 || { cat "$out/d8.txt"; exit 1; }
+
+"$tools/aapt2" link -o "$out/base.apk" --manifest "$out/native/AndroidManifest.xml" -I "$android" --min-sdk-version $min \
+  --target-sdk-version 36 -A "$out/assets"
+(cd "$out/dex" && zip -q -X ../base.apk classes*.dex)
+(cd "$out" && zip -q -X -0 -r base.apk lib)
+"$tools/zipalign" -f -P 16 4 "$out/base.apk" "$out/aligned"
+# A key for trying things only, made on this computer. README.md says what that means.
+[ -f .keys/trial.jks ] || keytool -genkeypair -keystore .keys/trial.jks -storepass android -keypass android -alias trial \
+  -keyalg RSA -validity 10000 -dname CN=drip-trial 2> /dev/null
+"$tools/apksigner" sign --ks .keys/trial.jks --ks-pass pass:android --min-sdk-version $min --v4-signing-enabled false \
+  --out app.apk "$out/aligned" 2> "$out/sign.txt" || { cat "$out/sign.txt"; exit 1; }
+"$tools/apksigner" verify app.apk 2> /dev/null
+for part in classes.dex assets/app lib/; do
+  unzip -l app.apk | grep -q " $part" || { echo "app.apk has no $part"; exit 1; }
+done
+echo "app.apk is ready. \`adb install -r app.apk\` puts it on the phone or the emulator that is connected"

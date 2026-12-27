@@ -202,19 +202,23 @@ fn explain_shows_both_sides() {
 #[test]
 fn a_wrong_command_shows_how_to_use_it() {
     for args in [
-        &[][..],
-        &["fmt"],
+        &["fmt"][..],
         &["build", "a.drip"],
         &["run", "a.drip", "b.drip"],
         &["check", "--check", "a.drip"],
         &["fix", "--json", "a.drip"],
         &["explain"],
-        &["at", "a.drip:x:1"],
     ] {
         let (_, code, text) = drip("usage", &[], args);
         assert_eq!(code, 2);
-        assert!(text.contains("drip fmt <files> [--check]"), "{text}");
+        assert!(text.contains(&format!("Usage: drip {}", args[0])), "{text}");
     }
+    let (_, code, text) = drip("usage", &[], &["at", "a.drip:x:1"]);
+    assert_eq!(code, 2);
+    assert!(
+        text.contains("write a place such as `main.drip:12:7`"),
+        "{text}"
+    );
 }
 
 const SUMS: &str = r#"use other

@@ -1,15 +1,20 @@
 //! `drip release` and `drip keys`. What goes which way is decided by drip-release. This finds out what the app uses and what its
 //! build can do, and keeps the files: `docs/release.md` says which.
 
-use crate::app::{self, load};
+use crate::app;
+use crate::cli::{self, Rollout};
 use crate::lists::{
     add_own, add_part, add_phone, add_saved, all_names, all_sources, phone_name, saved_names,
 };
+use crate::load;
 use crate::native;
 use crate::needs::{self, Needs, parts_of};
+use crate::older::shown;
+use crate::paint;
 use crate::rollback::ask;
 use crate::run::main_of;
 use crate::send::{self, make_waiting};
+use crate::server::Server;
 use crate::targets;
 use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::environment::{Entry as EnvEntry, Mode};
@@ -18,7 +23,7 @@ use drip_compiler::typed::{App, From, Id};
 use drip_compiler::{ORIGINAL, Spot, build_for, saved, show_place};
 use drip_engine::live::own_effects;
 use drip_engine::release::{
-    Key, Kind, Lack, List, MAX_SIGNATURE, Name, Weight, file_path, lacks, list_path, sha256,
+    Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, lacks, list_path, sha256,
 };
 use drip_release::{
     About, Build, History, Keys, Made, Manifest, Release, Sent, Signed, Way, covers, gone,
@@ -42,10 +47,8 @@ pub fn keys(file: &str) -> bool {
     say(Keys::new(&folder_of(file)).make_missing().map_err(one))
 }
 
-/// What follows `drip release` or `drip rollback`.
-#[derive(Default)]
+/// What `drip release` and `drip rollback` are asked for besides the app.
 pub struct Asked {
-    pub files: Vec<String>,
     pub tries: bool,
     pub about: About,
     /// Whether it goes to the server, and whether nobody has to be asked before.
@@ -53,124 +56,61 @@ pub struct Asked {
     pub yes: bool,
     /// Promote `W09` (missing optional environment name) to an error.
     pub deny_missing: bool,
-    /// Optional rollout overrides for `drip release --send`.
-    pub share: Option<String>,
-    pub rule: Option<String>,
-    pub steps: Option<String>,
-    pub at: Option<String>,
-    /// Only for `drip rollback`: the name of a release.
-    pub to: Option<String>,
+    /// Only for `drip release --send`, instead of what the channel usually does.
+    pub rollout: Rollout,
 }
 
-/// Reads that. `None` when it isn't as the help says. Some of these flags have a value, unlike those of all other commands.
-pub fn asked(args: &[String], back: bool) -> Option<Result<Asked>> {
-    let mut asked = Asked::default();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        let (lang, note) = match arg.as_str() {
-            "--try" => {
-                asked.tries = true;
-                continue;
-            }
-            "--send" => {
-                asked.send = true;
-                continue;
-            }
-            "--yes" => {
-                asked.yes = true;
-                continue;
-            }
-            "--error" if !back => {
-                if args.next()?.as_str() != "W09" {
-                    return None;
-                }
-                asked.deny_missing = true;
-                continue;
-            }
-            "--error=W09" if !back => {
-                asked.deny_missing = true;
-                continue;
-            }
-            "--share" if asked.share.is_none() => {
-                if back {
-                    return Some(Err(one(
-                        "Going back is a repair and always goes to all phones at once".into(),
-                    )));
-                }
-                asked.share = Some(args.next()?.clone());
-                continue;
-            }
-            "--for" if asked.rule.is_none() => {
-                if back {
-                    return Some(Err(one(
-                        "Going back is a repair and always goes to all phones at once".into(),
-                    )));
-                }
-                asked.rule = Some(args.next()?.clone());
-                continue;
-            }
-            "--steps" if asked.steps.is_none() => {
-                if back {
-                    return Some(Err(one(
-                        "Going back is a repair and always goes to all phones at once".into(),
-                    )));
-                }
-                asked.steps = Some(args.next()?.clone());
-                continue;
-            }
-            "--at" if asked.at.is_none() => {
-                if back {
-                    return Some(Err(one(
-                        "Going back is a repair and always goes to all phones at once".into(),
-                    )));
-                }
-                asked.at = Some(args.next()?.clone());
-                continue;
-            }
-            "--to" if back => {
-                asked.to = Some(args.next()?.clone());
-                continue;
-            }
-            "--weight" => {
-                asked.about.weight = match args.next()?.as_str() {
-                    "usual" => Weight::Usual,
-                    "important" => Weight::Important,
-                    "urgent" => Weight::Urgent,
-                    other => {
-                        let why =
-                            format!("A weight is `usual`, `important` or `urgent`, not `{other}`");
-                        return Some(Err(one(why)));
-                    }
-                };
-                continue;
-            }
-            "--note" => (ORIGINAL.to_string(), args.next()?),
-            "--note-in" => (args.next()?.clone(), args.next()?),
-            flag if flag.starts_with('-') => return None,
-            _ => {
-                asked.files.push(arg.clone());
-                continue;
-            }
+impl Asked {
+    pub fn new(doing: &cli::Doing, about: cli::About, rollout: Rollout) -> Result<Asked> {
+        let mut all = About {
+            weight: about.weight.into(),
+            ..About::default()
         };
-        if asked.about.notes.contains_key(&lang) {
-            return Some(Err(one(format!("There are two notes for `{lang}`"))));
+        let own = about.note.into_iter().map(|it| (ORIGINAL.to_string(), it));
+        let mut others = about.note_in.into_iter();
+        let others = iter::from_fn(|| Some((others.next()?, others.next()?)));
+        for (lang, note) in own.chain(others) {
+            if all.notes.contains_key(&lang) {
+                return Err(one(format!("There are two notes for `{lang}`")));
+            }
+            all.notes.insert(lang, note);
         }
-        asked.about.notes.insert(lang, note.clone());
+        Ok(Asked {
+            tries: doing.tries,
+            about: all,
+            send: doing.send,
+            yes: doing.yes,
+            deny_missing: false,
+            rollout,
+        })
     }
-    Some(Ok(asked))
 }
 
-pub fn command(args: &[String]) -> Option<bool> {
-    let asked = match asked(args, false)? {
-        Ok(asked) => asked,
-        Err(why) => return Some(say(Err(why))),
-    };
-    let (file, manifest, second) = match &asked.files[..] {
-        [file, manifest] => (file, manifest, None),
-        [file, manifest, second] => (file, manifest, Some(Path::new(second))),
-        _ => return None,
-    };
-    Some(say(make(file, Path::new(manifest), second, &asked)))
+pub fn command(it: cli::Release) -> bool {
+    let (file, manifest) = (it.app.app.file, it.app.manifest);
+    let made = Asked::new(&it.doing, it.about, it.rollout).and_then(|asked| {
+        let asked = Asked {
+            deny_missing: it.strict.on(),
+            ..asked
+        };
+        let second = it.second.as_deref();
+        make(&file, Path::new(&manifest), second, &asked)
+    });
+    let good = say(made);
+    if good && !it.doing.tries {
+        if it.doing.send {
+            let counts = format!("drip counts {file}");
+            let channel = format!("drip channel {file}");
+            paint::next(&[
+                (&channel, "shows which phones get it, and changes that"),
+                (&counts, "shows how many have it, and their bugs"),
+            ]);
+        } else if Server::is_named(&folder_of(&file)) {
+            let send = format!("drip release {file} {manifest} --send");
+            paint::next(&[(&send, "brings it to the server")]);
+        }
+    }
+    good
 }
 
 /// A note is only for a language that the app has. `texts` are those that it's translated to.
@@ -193,10 +133,8 @@ pub fn now() -> u64 {
 
 pub fn say(result: Result<String>) -> bool {
     match &result {
-        Ok(text) => println!("{}", text.trim_end()),
-        Err(problems) => problems
-            .iter()
-            .for_each(|it| eprintln!("{}", it.trim_end())),
+        Ok(text) => paint::out(text.trim_end()),
+        Err(problems) => problems.iter().for_each(|it| paint::err(it.trim_end())),
     }
     result.is_ok()
 }
@@ -211,16 +149,13 @@ pub fn folder_of(file: &str) -> PathBuf {
 
 fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) -> Result<String> {
     let (tries, about) = (asked.tries, &asked.about);
-    let has_rollout = asked.share.is_some()
-        || asked.rule.is_some()
-        || asked.steps.is_some()
-        || asked.at.is_some();
+    let has_rollout = asked.rollout.is_given();
     if !asked.send && has_rollout {
         return Err(one(
             "`--share`, `--for`, `--at` and `--steps` only work with `--send`".into(),
         ));
     }
-    let (apps, problems) = load(&[&file.to_string()]);
+    let (apps, problems) = load(&[file.to_string()]);
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Err(problems);
     };
@@ -230,7 +165,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
     let mut missing_optional = vec![];
     for error in &check_errors {
         if !error.warning || error.code == "W10" {
-            eprintln!("{}", error.show_in(&app.shown_for(error)));
+            paint::err(shown(app, error));
         }
         if error.warning && error.code == "W09" {
             let shown = app.shown_for(error);
@@ -342,10 +277,10 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
                 ));
             }
             Some(online.resolve_rollout(
-                asked.share.as_deref(),
-                asked.rule.as_deref(),
-                asked.steps.as_deref(),
-                asked.at.as_deref(),
+                asked.rollout.share.as_deref(),
+                asked.rollout.rule.as_deref(),
+                asked.rollout.steps.as_deref(),
+                asked.rollout.at.as_deref(),
                 self::now(),
             )?)
         }
@@ -369,7 +304,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         if !is_new && !online.has_unsent() {
             return Ok(said);
         }
-        println!("{}", said.trim_end());
+        paint::out(said.trim_end());
         said.clear();
         if !asked.yes {
             ask("Send it?")?;
@@ -378,7 +313,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
             to = make_waiting(project)?;
         }
     } else if !missing_optional.is_empty() && is_new && !asked.yes {
-        println!("{}", said.trim_end());
+        paint::out(said.trim_end());
         said.clear();
         ask("Continue with missing optional environment names?")?;
     }

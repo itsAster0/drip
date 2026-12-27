@@ -21,8 +21,9 @@ To get the command `drip`, with [mise](https://mise.jdx.dev) set up in the shell
     mise trust        # once
     mise run build    # again after each change or `git pull`
     drip check samples/timer/main.drip
+    drip new ../my-app    # an app of your own
 
-It's in the `PATH` only in this folder and those below it. For all other places there is `cargo install --path crates/drip`.
+`drip` alone shows all commands, `drip help <command>` one of them, and `drip help completions` how Tab completes them. It's in the `PATH` only in this folder and those below it. For all other places there is `cargo install --path crates/drip`.
 
 Three rules decide the rest:
 
@@ -32,6 +33,7 @@ Three rules decide the rest:
 
 | Read | For |
 |---|---|
+| [docs/first-app.md](docs/first-app.md) | An app of your own, from `drip new` to its first update |
 | [docs/spec.md](docs/spec.md) | The language, version 1 |
 | [docs/examples](docs/examples) | Two real screens |
 | [docs/plan.md](docs/plan.md) | The steps, and when each is done |

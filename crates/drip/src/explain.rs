@@ -4,6 +4,15 @@
 /// the one of a translator.
 const CODES: &str = include_str!("codes.txt");
 
+fn entries() -> impl Iterator<Item = &'static str> {
+    CODES.split("=== ").skip(1)
+}
+
+/// Each code with its title, such as `E046 Outside a loop`.
+pub fn titles() -> impl Iterator<Item = &'static str> {
+    entries().filter_map(|it| it.lines().next())
+}
+
 /// What there is to say about a code, or which codes there are.
 pub fn explain(code: &str) -> Result<String, String> {
     if let Some((plugin, number)) = code.split_once('/') {
@@ -22,12 +31,9 @@ right. Tell the author of the plugin."
             "{code} A warning of the plugin `{plugin}`\n\n{what}\n\nThis turns it off for the whole app, in `app.drip`:\n\n  ignore {code}\n"
         ));
     }
-    let entries = || CODES.split("=== ").skip(1);
     let wanted = code.to_uppercase();
     let Some(entry) = entries().find(|entry| entry.split(' ').next() == Some(&wanted)) else {
-        let titles: String = entries()
-            .filter_map(|entry| Some(format!("  {}\n", entry.lines().next()?)))
-            .collect();
+        let titles: String = titles().map(|it| format!("  {it}\n")).collect();
         return Err(format!("There is no code `{code}`. These exist:\n{titles}"));
     };
     let mut out = String::new();

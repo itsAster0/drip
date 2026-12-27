@@ -1,5 +1,7 @@
 //! List switches and confirm a change against the same log as the dashboard.
+use crate::cli;
 use crate::json::{list, or_null, text};
+use crate::paint;
 use crate::release::{Kept, Result, folder_of, now, one, say};
 use crate::{channel, rollback};
 use drip_code::exports::Constant;
@@ -7,64 +9,41 @@ use drip_server::switches::{Action, Edit, Switches, Value, kind};
 use drip_server::words::{phones, will_in};
 use drip_server::{Change, LocalZone};
 
-#[derive(Default)]
-struct Asked<'a> {
-    file: &'a str,
-    name: Option<&'a str>,
-    edit: Edit<'a>,
-    action: Option<Action>,
-    yes: bool,
-    json: bool,
-}
-
-pub fn command(args: &[String]) -> Option<bool> {
-    let mut a = Asked::default();
-    let mut args = args.iter().map(String::as_str);
-    a.file = args.next()?;
-    let mut options = true;
-    while let Some(arg) = args.next() {
-        let e = &mut a.edit;
-        match arg {
-            "--" if options => options = false,
-            "--share" if options && e.share.is_none() => e.share = Some(args.next()?),
-            "--for" if options && e.rule.is_none() => e.rule = Some(args.next()?),
-            "--steps" if options && e.steps.is_none() => e.steps = Some(args.next()?),
-            "--at" if options && e.at.is_none() => e.at = Some(args.next()?),
-            "--stop" if options && a.action.is_none() => a.action = Some(Action::Stop),
-            "--cancel" if options && a.action.is_none() => a.action = Some(Action::Cancel),
-            "--yes" if options => a.yes = true,
-            "--json" if options => a.json = true,
-            _ if options && arg.starts_with("--") => return None,
-            _ if a.name.is_none() => a.name = Some(arg),
-            _ if e.value.is_none() => e.value = Some(arg),
-            _ => return None,
-        }
-    }
-    let e = &a.edit;
-    let setting = e
-        .value
-        .or(e.share)
-        .or(e.rule)
-        .or(e.steps)
-        .or(e.at)
-        .is_some();
-    if setting && a.action.is_some() || (setting || a.action.is_some()) && a.name.is_none() {
-        return None;
-    }
-    let json = a.json;
-    let result = run(a, setting);
-    if json && let Err(errors) = result {
+pub fn command(asked: &cli::Switch) -> bool {
+    let result = run(asked);
+    if asked.json
+        && let Err(errors) = result
+    {
         println!(
             "{{\"good\":false,\"messages\":{}}}",
             list(errors.iter().map(|s| text(s)))
         );
-        return Some(false);
+        return false;
     }
-    Some(say(result))
+    if asked.json
+        && let Ok(said) = &result
+    {
+        println!("{said}");
+        return true;
+    }
+    say(result)
 }
 
-fn run(a: Asked<'_>, setting: bool) -> Result<String> {
-    let project = &folder_of(a.file);
+fn run(a: &cli::Switch) -> Result<String> {
+    let edit = Edit {
+        value: a.value.as_deref(),
+        share: a.rollout.share.as_deref(),
+        rule: a.rollout.rule.as_deref(),
+        steps: a.rollout.steps.as_deref(),
+        at: a.rollout.at.as_deref(),
+    };
+    let setting = a.value.is_some() || a.rollout.is_given();
+    let action = match (a.stop, a.cancel) {
+        (true, _) => Some(Action::Stop),
+        (_, true) => Some(Action::Cancel),
+        _ => None,
+    };
+    let project = &folder_of(&a.app.file);
     let kept = Kept::read(&project.join("release"))?;
     let (server, book) = channel::online(project, &kept)?
         .ok_or_else(|| one("No server is named. Set `server` in release/settings".into()))?;
@@ -72,17 +51,17 @@ fn run(a: Asked<'_>, setting: bool) -> Result<String> {
     let switches = &state.switches;
     let (zone, note) = LocalZone::system_or_utc();
     if let Some(note) = note
-        && (a.edit.steps.is_some() || a.edit.at.is_some())
+        && (edit.steps.is_some() || edit.at.is_some())
     {
         eprintln!("{note}");
     }
-    if !setting && let Some(name) = a.name {
+    if !setting && let Some(name) = &a.name {
         switches.check_name(name).map_err(one)?;
     }
-    if !setting && a.action.is_none() {
+    if !setting && action.is_none() {
         let mut names = switches.names();
-        if let Some(name) = a.name {
-            names.retain(|it| *it == name);
+        if let Some(name) = &a.name {
+            names.retain(|it| it == name);
         }
         if a.json {
             let entries = list(names.into_iter().map(|n| entry(switches, n)));
@@ -102,11 +81,14 @@ fn run(a: Asked<'_>, setting: bool) -> Result<String> {
             })
             .collect());
     }
-    let name = a.name.ok_or_else(|| one("Name a switch".into()))?;
+    let name = a
+        .name
+        .as_deref()
+        .ok_or_else(|| one("Name a switch".into()))?;
     let at = now();
-    let change = match a.action {
+    let change = match action {
         Some(action) => Change::Switch(name.into(), action),
-        None => switches.edit(name, a.edit, &zone, at).map_err(one)?,
+        None => switches.edit(name, edit, &zone, at).map_err(one)?,
     };
     let mut then = state.clone();
     then.apply(&change, at).map_err(one)?;
@@ -114,11 +96,11 @@ fn run(a: Asked<'_>, setting: bool) -> Result<String> {
         will_in(state, &then, name, &change, Some(&zone)) + &phones(state, &then, name, &change);
     if a.json {
         if !a.yes {
-            eprintln!("{preview}");
-            rollback::ask_on("Do it?", std::io::stderr())?;
+            paint::err(preview);
+            rollback::ask_on("Do it?", true)?;
         }
     } else {
-        println!("{preview}");
+        paint::out(preview);
         if !a.yes {
             rollback::ask("Do it?")?;
         }

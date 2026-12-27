@@ -5,10 +5,12 @@ mod checks;
 mod colors;
 mod settings;
 
-use crate::app::{App, load};
+use crate::app::App;
 use crate::json;
 use crate::live::{Eyes, Outcome, Stage, show};
+use crate::load;
 use crate::look::{Sight, wanted};
+use crate::paint;
 use crate::run::{checked_test, run_looked, test_groups, tests_of};
 use checks::Page;
 use drip_compiler::{
@@ -20,6 +22,7 @@ use drip_engine::window::{Part, Seen, Want, Window};
 use drip_vm::Vm;
 use settings::Phone;
 use std::collections::{BTreeSet, HashSet};
+use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Check {
@@ -77,9 +80,10 @@ const SHOWN: usize = 20;
 const NAMED: usize = 3;
 
 /// `drip check --ui app.drip`. Gives whether the app could be drawn. A finding is a warning.
-pub fn check(files: &[&String], as_json: bool) -> bool {
+pub fn check(files: &[String], as_json: bool) -> bool {
+    let began = Instant::now();
     let (apps, problems) = load(files);
-    problems.iter().for_each(|it| eprintln!("{it}"));
+    problems.iter().for_each(paint::err);
     let mut good = problems.is_empty();
     let (mut messages, mut ends) = (vec![], vec![]);
     for app in &apps {
@@ -93,7 +97,7 @@ pub fn check(files: &[&String], as_json: bool) -> bool {
                 ends.push(end);
             }
             Err(why) => {
-                why.iter().for_each(|it| eprintln!("{it}"));
+                why.iter().for_each(paint::err);
                 good = false;
             }
         }
@@ -102,11 +106,14 @@ pub fn check(files: &[&String], as_json: bool) -> bool {
         println!("{}", json::messages(good, &messages));
         return good;
     }
-    messages.iter().take(SHOWN).for_each(|it| println!("{it}"));
+    messages.iter().take(SHOWN).for_each(paint::out);
     if messages.len() > SHOWN {
         println!("And {} more", messages.len() - SHOWN);
     }
-    ends.iter().for_each(|it| println!("{it}"));
+    if let Some((last, others)) = ends.split_last() {
+        others.iter().for_each(|it| println!("{it}"));
+        anstream::println!("{last}{}", paint::took(began));
+    }
     good
 }
 

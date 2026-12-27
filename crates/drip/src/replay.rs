@@ -98,7 +98,7 @@ pub fn replay(file: &str, app: &String, until: Option<usize>, as_test: bool) -> 
         let bugs = it.did.iter().filter_map(|it| it.strip_prefix("bug "));
         for bug in bugs {
             println!("\nThe bug at step {}:", it.number);
-            print!("{}", lines.explain(bug).unwrap_or_default());
+            crate::paint::put(lines.explain(bug).unwrap_or_default());
         }
     }
     if let Some(why) = &run.ends {

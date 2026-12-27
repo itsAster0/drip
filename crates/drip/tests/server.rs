@@ -516,7 +516,7 @@ fn channels_from_the_command_line() {
         "channel app.drip main --stop --add",
         "channel app.drip main 1.2 --stop",
     ] {
-        assert!(ann.bad(args).contains("drip channel <app.drip>"), "{args}");
+        assert!(ann.bad(args).contains("Usage: drip channel"), "{args}");
     }
 }
 

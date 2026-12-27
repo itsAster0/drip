@@ -9,11 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// `files` are the finished native code: each `libdrip.so`, and each `classes.dex`.
-pub fn built(file: &str, manifest: &str, files: &[&String]) -> bool {
+pub fn built(file: &str, manifest: &str, files: &[String]) -> bool {
     say(compare(&folder_of(file), Path::new(manifest), files))
 }
 
-fn compare(project: &Path, manifest_path: &Path, files: &[&String]) -> Result<String> {
+fn compare(project: &Path, manifest_path: &Path, files: &[String]) -> Result<String> {
     let release = project.join("release");
     let kept = Kept::read(&release)?;
     let Some(build) = kept.builds.iter().max_by_key(|build| build.number) else {

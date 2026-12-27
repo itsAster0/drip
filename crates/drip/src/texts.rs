@@ -1,14 +1,17 @@
 //! `drip texts`: writes what isn't translated yet into the files of the translators.
 
-use crate::app::{File, load};
+use crate::app::File;
 use crate::count;
+use crate::load;
+use crate::older::shown;
+use crate::paint;
 use drip_compiler::{Texts, missing};
 
 /// Each file in `texts`, and one for each of these languages that has none yet.
-pub fn texts(file: &String, languages: &[&String]) -> bool {
-    let (apps, problems) = load(&[file]);
+pub fn texts(file: &String, languages: &[String]) -> bool {
+    let (apps, problems) = load(std::slice::from_ref(file));
     for problem in &problems {
-        eprintln!("{problem}");
+        paint::err(problem);
     }
     let Some(app) = apps.into_iter().next().filter(|_| problems.is_empty()) else {
         return false;
@@ -17,14 +20,14 @@ pub fn texts(file: &String, languages: &[&String]) -> bool {
     let (typed, errors) = app.typed();
     let Some(typed) = typed else {
         for error in errors.iter().filter(|error| !error.warning) {
-            eprintln!("{}", error.show_in(&app.shown()));
+            paint::err(shown(&app, error));
         }
         return false;
     };
     let folder = app.folder.join("texts");
     let new = languages
         .iter()
-        .filter(|it| app.texts.iter().all(|file| file.name != ***it));
+        .filter(|it| app.texts.iter().all(|file| file.name != **it));
     let new = new.map(|name| File {
         path: folder.join(format!("{name}.txt")).display().to_string(),
         name: name.to_string(),

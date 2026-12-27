@@ -8,8 +8,10 @@ pub use screen::Tree;
 pub use theme::wanted;
 
 use crate::app::App;
+use crate::cli;
 use crate::json;
 use crate::live::{Eyes, Outcome};
+use crate::paint;
 use crate::replay;
 use crate::run::{one_of, only, run_looked, show_wrong};
 use drip_compiler::typed::{self, DeclKind};
@@ -22,20 +24,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // The compiler writes it, and the window of a test reads it. Neither of them knows the other.
 const _: () = assert!(drip_compiler::VEIL == drip_engine::window::VEIL);
-
-/// So many letters of a value are shown without `--long`.
-const LONG: usize = 80;
-
-struct Asks<'a> {
-    file: &'a String,
-    test: Option<&'a String>,
-    from: Option<&'a String>,
-    step: Option<usize>,
-    long: usize,
-    json: bool,
-    /// Names of the theme with other values.
-    set: Vec<(&'a str, &'a str)>,
-}
 
 /// What is there at the end.
 pub struct Sight {
@@ -115,66 +103,34 @@ impl Look<'_, '_> {
     }
 }
 
-/// `None` when the command can't be read.
-pub fn command(args: &[String]) -> Option<bool> {
-    let (mut rest, mut left) = (vec![], args.iter());
-    let nothing = String::new();
-    let mut asks = Asks {
-        file: &nothing,
-        test: None,
-        from: None,
-        step: None,
-        long: LONG,
-        json: false,
-        set: vec![],
+pub fn command(asks: &cli::Look) -> bool {
+    let view: View = match (asks.view, asks.json) {
+        (cli::View::Network, false) => network::text,
+        (cli::View::Network, true) => network::json,
+        (cli::View::Screen, false) => screen::text,
+        (cli::View::Screen, true) => screen::json,
+        (cli::View::Theme, false) => theme::text,
+        (cli::View::Theme, true) => theme::json,
     };
-    while let Some(arg) = left.next() {
-        match arg.as_str() {
-            "--json" => asks.json = true,
-            "--long" => asks.long = left.next()?.parse().ok()?,
-            "--step" => asks.step = Some(left.next()?.parse().ok()?),
-            "--from" => asks.from = Some(left.next()?),
-            "--set" => asks.set.push(left.next()?.split_once('=')?),
-            arg if arg.starts_with('-') => return None,
-            _ => rest.push(arg),
-        }
-    }
-    let view: View = match (rest.first()?.as_str(), asks.json) {
-        ("network", false) => network::text,
-        ("network", true) => network::json,
-        ("screen", false) => screen::text,
-        ("screen", true) => screen::json,
-        ("theme", false) => theme::text,
-        ("theme", true) => theme::json,
-        _ => return None,
-    };
-    (asks.file, asks.test) = match rest[1..] {
-        [file] => (file, None),
-        [file, test] if asks.from.is_none() => (file, Some(test)),
-        _ => return None,
-    };
-    if asks.step.is_some() && asks.from.is_none() {
-        return None;
-    }
-    let Some(mut app) = only(asks.file) else {
-        return Some(false);
+    let Some(mut app) = only(&asks.app.file) else {
+        return false;
     };
     for (name, value) in &asks.set {
         if let Err(why) = theme::set(&mut app, name, value) {
-            eprintln!("{why}");
-            return Some(false);
+            paint::err(why);
+            return false;
         }
     }
-    Some(match asks.from {
+    match &asks.from {
         Some(from) => replay::look(
             from,
             &app,
             asks.step,
             &mut |typed, built, seen, sight, note| {
-                show(&app, typed, built, seen, sight, (view, &asks), (true, note))
+                show(&app, typed, built, seen, sight, (view, asks), (true, note))
             },
         ),
-        None => one_of(&app, asks.test, true, |app, built, id, want| {
+        None => one_of(&app, asks.test.as_ref(), true, |app, built, id, want| {
             let typed = built.typed();
             let wanted = theme::wanted(typed);
             let mut sight = None;
@@ -196,9 +152,9 @@ pub fn command(args: &[String]) -> Option<bool> {
             let note =
                 "The test failed, so this is what was there until then. `drip test` says why";
             let note = (!good).then(|| note.to_string());
-            show(app, typed, built, seen, sight, (view, &asks), (good, note))
+            show(app, typed, built, seen, sight, (view, asks), (good, note))
         }),
-    })
+    }
 }
 
 /// One of the three views, as text or as JSON.
@@ -211,7 +167,7 @@ fn show(
     built: &mut Built,
     seen: Seen,
     sight: Option<Sight>,
-    (view, asks): (View, &Asks),
+    (view, asks): (View, &cli::Look),
     (good, note): (bool, Option<String>),
 ) -> bool {
     let mut look = Look {

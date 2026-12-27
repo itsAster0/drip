@@ -8,12 +8,15 @@ mod settings;
 mod shrink;
 mod trace;
 
-use crate::app::{App, load};
+use crate::app::App;
+use crate::cli;
 use crate::count;
 use crate::json;
 use crate::live::fetches;
 use crate::native::{can, unanswered};
-use crate::run::{checked_test, main_of, tests_of};
+use crate::older::shown;
+use crate::paint;
+use crate::run::{checked_test, main_of, only, tests_of};
 use drip_code::border::Value;
 use drip_code::needs::heard;
 use drip_compiler::typed::{self, DeclKind, EffectKind, Id, Type};
@@ -23,22 +26,13 @@ use drip_compiler::{
 use drip_vm::workers;
 use rng::Rng;
 use run::{EffectMeta, InvariantMeta, Plan, TestMeta, record_replay, run_one, run_sim_hook};
-use settings::{Settings, parse_duration};
+use settings::Settings;
+pub use settings::parse_duration;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use trace::{Fault, Stats};
-
-struct CliOptions {
-    file: String,
-    test: Option<String>,
-    seed: Option<u64>,
-    runs: Option<usize>,
-    time: Option<Option<Duration>>,
-    replay_dir: PathBuf,
-    as_json: bool,
-}
 
 struct Options {
     file: String,
@@ -57,120 +51,36 @@ struct Skipped {
     reason: String,
 }
 
-/// `drip sim app.drip [test] [--seed <n>] [--runs <n>] [--time <dur>] [--replay <dir>] [--json]`.
-pub fn command(args: &[String]) -> Option<bool> {
-    let cli = parse_args(args)?;
-    let (apps, problems) = load(&[&cli.file]);
-    for problem in &problems {
-        eprintln!("{problem}");
-    }
-    let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
-        return Some(false);
+/// `drip sim app.drip [test]`.
+pub fn command(asked: &cli::Sim) -> bool {
+    let Some(app) = only(&asked.one.app.file) else {
+        return false;
     };
-    let settings = match settings::read(app) {
-        Ok(s) => s,
+    match settings::read(&app) {
+        Ok(settings) => simulate(&app, asked, settings),
         Err(why) => {
-            eprintln!("{why}");
-            return Some(false);
-        }
-    };
-    Some(simulate(app, &cli, settings))
-}
-
-fn parse_args(args: &[String]) -> Option<CliOptions> {
-    let mut seed = None;
-    let mut runs = None;
-    let mut time = None;
-    let mut replay_dir = std::env::temp_dir();
-    let mut as_json = false;
-    let mut positional: Vec<&String> = vec![];
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        match arg {
-            "--json" => {
-                as_json = true;
-                i += 1;
-            }
-            "--seed" => {
-                seed = Some(args.get(i + 1)?.parse().ok()?);
-                i += 2;
-            }
-            "--runs" => {
-                let n: usize = args.get(i + 1)?.parse().ok()?;
-                if n == 0 {
-                    return None;
-                }
-                runs = Some(n);
-                i += 2;
-            }
-            "--time" => {
-                time = Some(parse_duration(args.get(i + 1)?)?);
-                i += 2;
-            }
-            "--replay" => {
-                replay_dir = PathBuf::from(args.get(i + 1)?);
-                i += 2;
-            }
-            _ if arg.starts_with("--seed=") => {
-                seed = Some(arg["--seed=".len()..].parse().ok()?);
-                i += 1;
-            }
-            _ if arg.starts_with("--runs=") => {
-                let n: usize = arg["--runs=".len()..].parse().ok()?;
-                if n == 0 {
-                    return None;
-                }
-                runs = Some(n);
-                i += 1;
-            }
-            _ if arg.starts_with("--time=") => {
-                time = Some(parse_duration(&arg["--time=".len()..])?);
-                i += 1;
-            }
-            _ if arg.starts_with("--replay=") => {
-                replay_dir = PathBuf::from(&arg["--replay=".len()..]);
-                i += 1;
-            }
-            _ if arg.starts_with('-') => return None,
-            _ => {
-                positional.push(&args[i]);
-                i += 1;
-            }
+            paint::err(why);
+            false
         }
     }
-    let (file, test) = match positional.as_slice() {
-        [file] => ((*file).clone(), None),
-        [file, test] => ((*file).clone(), Some((*test).clone())),
-        _ => return None,
-    };
-    Some(CliOptions {
-        file,
-        test,
-        seed,
-        runs,
-        time,
-        replay_dir,
-        as_json,
-    })
 }
 
-fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
+fn simulate(app: &App, cli: &cli::Sim, settings: Settings) -> bool {
     let seed = cli.seed.unwrap_or(settings.seed);
     let runs = cli.runs.unwrap_or(settings.runs);
     // `--runs N` without `--time` runs all N deterministically (for CI).
     let time = match cli.time {
-        Some(t) => t,
+        Some(limit) => limit.0,
         None if cli.runs.is_some() => None,
         None => settings.time,
     };
     let options = Options {
-        file: cli.file.clone(),
+        file: cli.one.app.file.clone(),
         seed,
         runs,
         time,
-        replay_dir: cli.replay_dir.clone(),
-        as_json: cli.as_json,
+        replay_dir: cli.replay.clone().unwrap_or_else(std::env::temp_dir),
+        as_json: cli.json,
     };
 
     let Some(mut typed) = checked_test(app) else {
@@ -180,7 +90,7 @@ fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
     typed.sim = true;
 
     let mut tests = tests_of(app, &typed);
-    let filters: Vec<&str> = if let Some(filter) = &cli.test {
+    let filters: Vec<&str> = if let Some(filter) = &cli.one.test {
         vec![filter.as_str()]
     } else {
         settings.tests.iter().map(String::as_str).collect()
@@ -220,9 +130,8 @@ fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
     let mut built = match build_to_run(&typed, &wanted) {
         Ok(built) => built,
         Err(errors) => {
-            let shown = app.shown();
             for error in &errors {
-                eprintln!("{}", error.show_in(&shown).trim_end());
+                paint::err(shown(app, error).trim_end());
             }
             return false;
         }
@@ -245,14 +154,14 @@ fn simulate(app: &App, cli: &CliOptions, settings: Settings) -> bool {
         } else {
             "warning"
         };
-        eprintln!(
+        paint::err(format!(
             "{level}: {} {} ({}:{}) could not run: {}",
             item.kind,
             quoted(&item.name),
             item.file,
             item.line,
             item.reason
-        );
+        ));
     }
     if plan.tests.is_empty() {
         if options.as_json {
@@ -783,13 +692,13 @@ fn print_report(
         } else {
             String::new()
         };
-        println!(
+        paint::out(format!(
             "fault {}: {}{at} in test {}, seed {}{more}",
             fault.kind.name(),
             fault.title,
             quoted(&fault.test_name),
             fault.seed
-        );
+        ));
         for (i, step) in fault.steps.iter().enumerate() {
             let spot = step
                 .spot
@@ -799,7 +708,7 @@ fn print_report(
         }
         if !fault.detail.is_empty() {
             for line in fault.detail.lines() {
-                println!("  {line}");
+                paint::out(format!("  {line}"));
             }
         }
         if let Some(replay) = &fault.replay_path {
@@ -823,10 +732,10 @@ fn print_report(
         )
     };
     let found = match faults.len() {
-        0 => "no faults".to_string(),
-        n => count(n, "fault"),
+        0 => paint::paint(paint::GOOD, "no faults"),
+        n => paint::paint(paint::BAD, count(n, "fault")),
     };
-    println!(
+    anstream::println!(
         "{prefix} (seed {}, {}): {found}",
         options.seed,
         stats.summary()

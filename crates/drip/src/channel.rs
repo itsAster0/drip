@@ -1,6 +1,8 @@
 //! `drip channel`: what the server gives to phones, and changes of that. The server works out the same with the same code, so what is said
 //! before is what happens.
 
+use crate::cli::{self, Rollout};
+use crate::paint;
 use crate::release::{Kept, Result, folder_of, now, one, say};
 use crate::rollback::ask;
 use crate::server::Server;
@@ -15,63 +17,8 @@ use std::path::Path;
 /// The last changes that are shown.
 const SHOWN: usize = 5;
 
-#[derive(Default)]
-struct Asked {
-    words: Vec<String>,
-    share: Option<String>,
-    rule: Option<String>,
-    steps: Option<String>,
-    at: Option<String>,
-    remind: Option<String>,
-    stop: bool,
-    cancel: bool,
-    new: bool,
-    add: bool,
-    yes: bool,
-}
-
-/// What follows `drip channel`. `None` when it isn't as the help says.
-pub fn command(args: &[String]) -> Option<bool> {
-    let mut asked = Asked::default();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--share" if asked.share.is_none() => asked.share = Some(args.next()?.clone()),
-            "--for" if asked.rule.is_none() => asked.rule = Some(args.next()?.clone()),
-            "--steps" if asked.steps.is_none() => asked.steps = Some(args.next()?.clone()),
-            "--at" if asked.at.is_none() => asked.at = Some(args.next()?.clone()),
-            "--remind" if asked.remind.is_none() => asked.remind = Some(args.next()?.clone()),
-            "--stop" => asked.stop = true,
-            "--cancel" => asked.cancel = true,
-            "--new" => asked.new = true,
-            "--add" => asked.add = true,
-            "--yes" => asked.yes = true,
-            flag if flag.starts_with('-') => return None,
-            _ => asked.words.push(arg.clone()),
-        }
-    }
-    let has_rollout = asked.share.is_some()
-        || asked.rule.is_some()
-        || asked.steps.is_some()
-        || asked.at.is_some();
-    let one_way = [
-        asked.stop,
-        asked.cancel,
-        asked.new,
-        asked.add,
-        asked.remind.is_some(),
-        asked.words.len() == 3,
-    ];
-    let ways = one_way.iter().filter(|it| **it).count();
-    let bad_rollout = has_rollout
-        && (asked.stop || asked.cancel || asked.add || asked.remind.is_some())
-        || (asked.new && asked.at.is_some());
-    let bare = asked.words.len() == 1 && (ways > 0 || has_rollout) && asked.remind.is_none();
-    let bad_remind = asked.remind.is_some() && asked.words.len() != 1;
-    if !(1..=3).contains(&asked.words.len()) || ways > 1 || bad_rollout || bare || bad_remind {
-        return None;
-    }
-    Some(say(channel(&asked)))
+pub fn command(asked: &cli::Channel) -> bool {
+    say(channel(asked))
 }
 
 pub fn counts(file: &str) -> Result<String> {
@@ -87,12 +34,18 @@ fn connected(file: &str) -> Result<(Server, Book)> {
     })
 }
 
-fn channel(asked: &Asked) -> Result<String> {
-    let (server, book) = connected(&asked.words[0])?;
+fn channel(asked: &cli::Channel) -> Result<String> {
+    let (server, book) = connected(&asked.app.file)?;
     let state = &book.state;
     let (zone, zone_note) = LocalZone::system_or_utc();
-    let needs_zone = asked.at.is_some()
-        || asked.steps.is_some()
+    let Rollout {
+        share,
+        rule: fits,
+        at,
+        steps,
+    } = &asked.rollout;
+    let needs_zone = at.is_some()
+        || steps.is_some()
         || std::env::var_os("TZ").is_some()
         || state
             .channels
@@ -107,17 +60,14 @@ fn channel(asked: &Asked) -> Result<String> {
         let change = Change::Remind(limit);
         let mut then = state.clone();
         then.apply(&change, now_s).map_err(one)?;
-        println!(
-            "{}",
-            will_in(state, &then, "", &change, Some(&zone)).trim_end()
-        );
+        paint::out(will_in(state, &then, "", &change, Some(&zone)).trim_end());
         if !asked.yes {
             ask("Do it?")?;
         }
         let late = server.change(book.count(), &change)?;
         return Ok(format!("{late}Done\n"));
     }
-    let Some(name) = asked.words.get(1) else {
+    let Some(name) = &asked.channel else {
         return Ok(shown(&book, now_s, &zone));
     };
     let shares = |text: &Option<String>| match text {
@@ -133,7 +83,7 @@ fn channel(asked: &Asked) -> Result<String> {
         Some(text) => Hours::read(text, default_offset).map_err(one),
         None => Ok(None),
     };
-    let at = match &asked.at {
+    let at = match at {
         Some(text) => Some(parse_moment(text, &zone).map_err(one)?),
         None => None,
     };
@@ -145,35 +95,31 @@ fn channel(asked: &Asked) -> Result<String> {
         Change::Cancel(name.clone())
     } else if asked.new {
         // Omitting `--for` or `--steps` keeps the existing defaults; `--for all` / `--steps any` clears them.
-        let kept_rule = match &asked.rule {
+        let kept_rule = match fits {
             Some(text) => Rule::read(text).map_err(one)?,
             None => state.new_rule.clone(),
         };
-        let kept_hours = match &asked.steps {
+        let kept_hours = match steps {
             Some(text) => Hours::read(text, default_offset).map_err(one)?,
             None => state.new_hours,
         };
         Change::New {
             channel: name.clone(),
-            shares: shares(&asked.share)?,
+            shares: shares(share)?,
             rule: kept_rule,
             hours: kept_hours,
         }
-    } else if let Some(release) = asked.words.get(2) {
+    } else if let Some(release) = &asked.release {
         let history = History::new(state.sent(state.slips.keys()));
         Change::Give {
             channel: name.clone(),
             release: find(release, &history, Some(state))?,
-            shares: shares(&asked.share)?,
-            rule: rule(&asked.rule)?,
-            hours: hours(&asked.steps)?,
+            shares: shares(share)?,
+            rule: rule(fits)?,
+            hours: hours(steps)?,
             at,
         }
-    } else if asked.share.is_some()
-        || asked.rule.is_some()
-        || asked.steps.is_some()
-        || asked.at.is_some()
-    {
+    } else if asked.rollout.is_given() {
         let current = state.see(name).map_err(one)?;
         let going = current.going.as_ref().ok_or_else(|| {
             one(format!(
@@ -182,18 +128,18 @@ fn channel(asked: &Asked) -> Result<String> {
             ))
         })?;
         // Omitting `--for` or `--steps` keeps the existing rule and hours so raising a share never drops them.
-        let kept_shares = match &asked.share {
+        let kept_shares = match share {
             Some(text) => Shares::read(text).map_err(one)?,
             None => Shares {
                 now: going.share,
                 then: going.then.clone(),
             },
         };
-        let kept_rule = match &asked.rule {
+        let kept_rule = match fits {
             Some(text) => Rule::read(text).map_err(one)?,
             None => going.rule.clone(),
         };
-        let kept_hours = match &asked.steps {
+        let kept_hours = match steps {
             Some(text) => Hours::read(text, default_offset).map_err(one)?,
             None => going.hours,
         };
@@ -214,10 +160,7 @@ fn channel(asked: &Asked) -> Result<String> {
     };
     let mut then = state.clone();
     then.apply(&change, now_s).map_err(one)?;
-    println!(
-        "{}",
-        will_in(state, &then, name, &change, Some(&zone)).trim_end()
-    );
+    paint::out(will_in(state, &then, name, &change, Some(&zone)).trim_end());
     if !asked.yes {
         ask("Do it?")?;
     }

@@ -4,7 +4,8 @@
 mod kotlin;
 mod rust;
 
-use crate::app::{self, load};
+use crate::app;
+use crate::load;
 use crate::release::mark;
 use crate::run::{checked, main_of};
 pub use drip_compiler::native::shown_part;
@@ -34,7 +35,7 @@ pub struct Code {
 
 /// `drip native main.drip out/native`, or with the app's own manifest after it
 pub fn write(file: &String, to: &str, own: Option<&String>) -> bool {
-    let (apps, problems) = load(&[file]);
+    let (apps, problems) = load(std::slice::from_ref(file));
     let all = match apps.first().filter(|_| problems.is_empty()) {
         // It has shown the mistakes.
         Some(app) => checked(app)
@@ -46,7 +47,7 @@ pub fn write(file: &String, to: &str, own: Option<&String>) -> bool {
         Ok(said) => println!("{said}"),
         Err(problems) => problems
             .iter()
-            .for_each(|it| eprintln!("{}", it.trim_end())),
+            .for_each(|it| crate::paint::err(it.trim_end())),
     }
     all.is_ok()
 }

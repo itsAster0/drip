@@ -6,7 +6,7 @@ const GUIDE: &str = include_str!("../../../docs/guide/guide.md");
 const HABITS: &str = "habits";
 
 /// Name, what it is about, and the page.
-const TOPICS: [(&str, &str, &str); 18] = [
+pub const TOPICS: [(&str, &str, &str); 18] = [
     (
         HABITS,
         "What people write from other languages, and what to write here",
@@ -241,7 +241,7 @@ fn topics() -> String {
 }
 
 /// How many letters have to be added, left out or changed to turn one word into the other.
-fn distance(from: &str, to: &str) -> usize {
+pub fn distance(from: &str, to: &str) -> usize {
     let to: Vec<char> = to.chars().collect();
     let mut row: Vec<usize> = (0..=to.len()).collect();
     for letter in from.to_lowercase().chars() {

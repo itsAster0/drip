@@ -444,7 +444,7 @@ match its version and work without a network.
 | `drip look network app.drip "a test"` | [Inside a running app](look.md): what it asked for, which line did and what came back. `look screen` says why nobody sees a part and what was drawn again, and `look theme` who says what a colour is. Also for a recording from a phone |
 | `drip check --ui app.drip` | [What nobody can read, tap or hear](checks.md) on some phone: each screen that the tests open is drawn small, wide, dark, with letters of 200%, from right to left and in each language |
 | `drip lsp` | The same in an [editor](editor.md) while someone types |
-| `AGENTS.md` from `drip new` | A short page in each app: the commands, the rules of that app and where to look further |
+| `README.md` from `drip new` | A short page in each app: the commands, what is where, and the key of the APK |
 
 - **Every example is built and run by the tests**, in the guide, in `///` and for each error. A wrong one can't be released.
 - One source: the web page, `llms.txt` and the editor's help are made from the same files.

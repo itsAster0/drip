@@ -860,8 +860,8 @@ fn help_and_guide_cover_sim() {
         .expect("runs drip");
     let help_text = String::from_utf8_lossy(&help.stderr);
     assert!(
-        help_text.contains("drip sim"),
-        "USAGE missing drip sim:\n{help_text}"
+        help_text.contains("\n  sim  "),
+        "`drip` alone doesn't have it:\n{help_text}"
     );
 
     let guide = Command::new(env!("CARGO_BIN_EXE_drip"))

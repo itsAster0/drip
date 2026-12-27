@@ -5,6 +5,8 @@ use crate::count;
 use crate::lists::phone_name;
 use crate::native::{self, shown_part};
 use crate::needs;
+use crate::paint;
+use crate::release::folder_of;
 use crate::run::{built_for_phone, only, typed_for_phone_with};
 use drip_compiler::native::phones;
 use drip_compiler::typed::{self, DeclKind, From, Id};
@@ -25,6 +27,11 @@ const USUAL: [&str; 2] = ["android-arm64", "android-x86"];
 /// The target whose library is in this folder of an APK.
 pub fn of_folder(name: &str) -> Option<&'static str> {
     BUILT.iter().find(|it| it.1 == name).map(|it| it.0)
+}
+
+/// For the shell.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    BUILT.iter().map(|it| it.0)
 }
 
 fn target(name: &str) -> Result<&'static str, String> {
@@ -179,8 +186,12 @@ fn build_one(
 /// together. Next to each is a file for `drip bug`, which stays on this computer because the sources are in it.
 pub fn build(file: &String, to: &str, only: Option<&str>, deny_missing: bool) -> bool {
     let done = build_all(file, to, only, deny_missing);
+    // The build of an app from `drip new` puts the module into an APK, and does this step too.
+    if done.is_ok() && folder_of(file).join("android/build").is_file() {
+        paint::next(&[("mise run apk", "builds app.apk with it, to try on a phone")]);
+    }
     if let Err(errors) = &done {
-        errors.iter().for_each(|it| eprintln!("{it}"));
+        errors.iter().for_each(paint::err);
     }
     done.is_ok()
 }

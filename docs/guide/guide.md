@@ -1,6 +1,6 @@
 # Drip on one page
 
-This describes version 1 of the language. `drip run` calls `main`, `drip test` runs tests, `drip sim` searches for bad timing, `drip show stops.drip` shows the screen, `drip profile` measures steps, `drip look` inspects network, screens and themes, `drip settings` lists limits, `drip env` lists build names and origins, and `drip build` makes what a phone runs. `drip check`, `explain`, `fix`, `at` and `docs` check and describe code (`--json` for tools).
+`drip new my-app` makes an app that runs, with a test, plugins and what Android needs. This page describes version 1 of the language. `drip help` lists all commands, and `drip help test` one of them. `drip run` calls `main`, `drip test` runs tests, `drip sim` searches for bad timing, `drip show stops.drip` shows the screen, `drip profile` measures steps, `drip look` inspects network, screens and themes, `drip settings` lists limits, `drip env` lists build names and origins, and `drip build` makes what a phone runs. `drip check`, `explain`, `fix`, `at` and `docs` check and describe code (`--json` for tools).
 
 ## What people get wrong
 

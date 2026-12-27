@@ -14,7 +14,8 @@ Drip is a small typed language for phone apps, with its engine in Rust. Start wi
 
 ## Rules
 
-- **No crates from outside in the phone's library.** Anywhere else, a new dependency needs the owner's yes.
+- **No crates from outside in the phone's library.** Only the program `drip` has any, for its command line, and `./check` looks
+  that it stays so. Another one needs the owner's yes.
 - **The engine stays small.** HTTP, crypto and other features are plugins, through the public interface only.
 - **`unsafe` only in `drip-vm` and the Android library**, with a comment that says which check makes it safe.
 - **The phone's library never contains the compiler.**

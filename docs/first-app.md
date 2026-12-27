@@ -1,6 +1,42 @@
-# Your first app on the release server
+# Your first app
 
-Start with [Weather](../samples/weather). Use the **same version of Drip** for the
+```sh
+drip new my-app          # asks for a name and a package, with a proposal for each
+cd my-app
+drip test main.drip      # runs its test
+drip show main.drip      # shows its screen as text
+```
+
+The name of the package can't change once people have the app, so choose it now. In scripts, `--name "My App"` and
+`--package com.example.my_app` answer the questions. A folder with files in it is refused.
+
+`main.drip` is the app, and `drip guide` shows the language on one page. Before you share a change:
+
+```sh
+drip check main.drip     # finds mistakes, and `drip explain e006` says more about one
+drip check --ui main.drip
+drip fmt main.drip
+```
+
+## On a phone
+
+This needs [mise](https://mise.jdx.dev), [Rust](https://rustup.rs) and the Android SDK with its NDK.
+
+```sh
+mise trust               # once: lets mise read the tasks of the app
+mise run drip-install    # gets the Drip that `drip.commit` names, and builds it
+mise run apk             # makes app.apk
+```
+
+The APK has a trial key that is made on this computer, in `.keys`, where git never looks. Another computer makes another key, and
+Android then refuses the new APK until the old app is removed. The file for GitHub Actions says how to give it yours.
+
+`drip.commit` keeps the app, its plugins and the program at one version. When they differ, `drip` says so, and
+`mise run drip-update` goes to the newest.
+
+# On the release server
+
+A new app has no updates over the air yet. [Weather](../samples/weather) has them, so go on with that one. Use the **same version of Drip** for the
 `drip` program, the app's plugins and the Android build. An older program may reject
 `settings` as “Only declarations can be at the top of a file”.
 

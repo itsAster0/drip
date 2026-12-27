@@ -1,0 +1,45 @@
+# Each push runs the tests and builds an app to try, which is kept with the run for 30 days.
+name: APK
+
+on: push
+
+# Only the newest push of a branch counts.
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+      # Drip and what is built of it. A new drip.commit starts again from nothing.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .drip
+          key: drip-${{ runner.os }}-${{ hashFiles('drip.commit') }}
+      - run: mise run drip-install
+      - run: mise run test
+      # With the secret, each APK installs over the one before. Without it, each run makes a key of its own.
+      - name: Take the trial key out of the secret
+        env:
+          TRIAL_KEY: ${{ secrets.TRIAL_KEY }}
+        run: |
+          umask 077
+          mkdir -p .keys
+          [ -z "$TRIAL_KEY" ] || echo "$TRIAL_KEY" | base64 -d > .keys/trial.jks
+      - run: mise run apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: app.apk
+          # As it is, so that a phone can open it right after the download.
+          archive: false
+          if-no-files-found: error
+          retention-days: 30

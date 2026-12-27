@@ -2,8 +2,10 @@
 //! values. This names the releases, asks and keeps the files: "Going back" in `docs/release.md`.
 
 use crate::channel;
+use crate::cli;
+use crate::paint;
 use crate::release::{
-    Asked, Kept, Result, asked, folder_of, has_languages, no_key, note, now, one, read, say, serve,
+    Asked, Kept, Result, folder_of, has_languages, no_key, note, now, one, read, say, serve,
 };
 use crate::send::{self, make_waiting};
 use drip_compiler::Lines;
@@ -11,23 +13,22 @@ use drip_engine::release::{List, file_path};
 use drip_release::{Back, Before, Keys, Manifest, Release, Sent, Way, back, when};
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{IsTerminal, Write, stdin, stdout};
+use std::io::{IsTerminal, stdin};
 use std::path::{Path, PathBuf};
 
-/// What follows `drip rollback`. `None` when it isn't as the help says.
-pub fn command(args: &[String]) -> Option<bool> {
-    let asked = match asked(args, true)? {
-        Ok(asked) => asked,
-        Err(why) => return Some(say(Err(why))),
-    };
-    let [file, manifest] = &asked.files[..] else {
-        return None;
-    };
-    Some(say(go_back(file, Path::new(manifest), &asked)))
+pub fn command(it: cli::Rollback) -> bool {
+    if it.rollout.is_given() {
+        return say(Err(one(
+            "Going back is a repair and always goes to all phones at once".into(),
+        )));
+    }
+    let asked = Asked::new(&it.doing, it.about, it.rollout);
+    let (file, manifest) = (&it.app.app.file, Path::new(&it.app.manifest));
+    say(asked.and_then(|asked| go_back(file, manifest, it.to.as_deref(), &asked)))
 }
 
 /// The scripts aren't read, because a mistake in them mustn't keep anybody from going back.
-fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
+fn go_back(file: &str, manifest_path: &Path, to: Option<&str>, asked: &Asked) -> Result<String> {
     let project = &folder_of(file);
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
@@ -38,7 +39,7 @@ fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
     let send = online.as_ref().filter(|_| asked.send);
     let history = &kept.history;
     let state = online.as_ref().and_then(|it| it.book.as_ref());
-    let to = asked.to.as_deref().unwrap_or("@-1");
+    let to = to.unwrap_or("@-1");
     let to = history.code_of(channel::find(to, history, state.map(|it| &it.state))?);
     let last = history.last().expect("one was found");
     if history.code_of(last) == to {
@@ -108,7 +109,7 @@ fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
         }
         return Ok(said);
     }
-    println!("{}", said.trim_end());
+    paint::out(said.trim_end());
     if !asked.yes {
         ask("Go back?")?;
     }
@@ -144,17 +145,17 @@ fn go_back(file: &str, manifest_path: &Path, asked: &Asked) -> Result<String> {
 
 /// Waits for a yes, after everything that will happen was said.
 pub fn ask(question: &str) -> Result<()> {
-    ask_on(question, stdout())
+    ask_on(question, false)
 }
 
-pub fn ask_on(question: &str, mut out: impl Write) -> Result<()> {
+/// The same on standard error, for a command whose output is for another program.
+pub fn ask_on(question: &str, on_errors: bool) -> Result<()> {
     if !stdin().is_terminal() {
         return Err(one(
             "Nothing was done, because nobody is here to say yes\n  Fix: add `--yes`".into(),
         ));
     }
-    let _ = write!(out, "{question} Type `yes`: ");
-    let _ = out.flush();
+    paint::ask(&format!("{question} Type `yes`:"), on_errors);
     let mut answer = String::new();
     let _ = stdin().read_line(&mut answer);
     if matches!(answer.trim(), "yes" | "y") {

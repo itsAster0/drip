@@ -69,7 +69,7 @@ each begins with a design.
 | 20 | [A warning when a script holds up the screen](#a-script-that-holds-up-the-screen), while developing | How an app in development measures it, and a release has nothing of it. Small |
 | 21 | [Cheaper copies for workers](#cheaper-copies-for-workers) | Measure what the copies take. Then one packed block instead of a tree, for every type. Nothing changes in the language |
 | 22 | [`always`, `wait(until:)` and the plugin `flow`](#always-and-flow) | What an app needs to write its own limits, locks and retries in Drip. Before the port of VIT-AP Mate |
-| 23 | [`drip new` and a nicer command line](#drip-new-and-a-nicer-command-line) | Starting an app takes one command, and the program explains itself. Only `drip`, nothing in the language |
+| 23 | [`drip new` and a nicer command line](#drip-new-and-a-nicer-command-line) | [They're there](first-app.md). Only `drip`, nothing in the language |
 | 24 | [Files in folders](spec.md#files) | It's there. `use otp` finds `login/otp.drip` anywhere in the app |
 
 The owner added 12 to 22 on 26 December 2026. The order from here on: the rest of 7, the first app on the server, 20, 21, 22, 6 with 13, 19, 15, 16.
@@ -428,18 +428,27 @@ at once gave one login, also when an old session ended in the middle. Limit the 
 
 ## Drip new and a nicer command line
 
-**`drip new <folder>`** makes an app that runs: `main.drip` with one screen and one test, `app.drip`, the plugins it uses, the Android part, a
-`mise.toml` and a `.gitignore` that keeps keys out. The version of Drip is written in a file, so every computer and the CI of the app build with
-the same one. `mise run drip-update` goes to the newest and says what is new, `mise run test` and `mise run apk` do the rest. It never
-writes into a folder that has files. Its own test makes an app, runs its tests and builds the APK.
+**Both are there** since 27 December 2026. [Your first app](first-app.md) begins with `drip new`, and `drip help` shows the rest.
 
-**The command line:**
+| Decision | Why |
+|---|---|
+| The template is an app, in [crates/drip/template](../crates/drip/template), and is built into the program | No network, and the tests check the same files that people get |
+| It brings `json` and all of `http_android`: `http`, `lines` and `pictures` | A plugin without what it uses can't be built. A test uses every one of them |
+| `drip.commit` names the commit that `drip` was built from. Without git it's `origin/main`, with a warning | Both name something that `mise run drip-install` can get. Changes without a commit can't be named, so nobody hears of them |
+| A question only in a terminal, and each has a proposal | A script never waits |
+| A folder with anything in it is refused, also one with only `.git` | One rule, and nobody loses a file |
+| `git init`, but no commit | The first commit is the developer's |
+| `clap` reads the command line | It has the help, the options and the nearest name. It's what most programs in Rust use |
+| Tab asks `drip` itself, with `clap_complete` and three short scripts of our own | Names of tests have spaces and quotes, which its script for bash doesn't mark. Its version is fixed, because this part of it can still change |
+| Plain words first, and colours are added to them at the end | What tests and other programs read can't change by a colour. A test takes the colours away and compares |
+| The time and the next step come only in a terminal. The hint about an older `drip` goes where errors go, and never with `--json` | Other programs read the rest |
+| The hint says that one of the two "may be older" | Which one it is, only the history of Drip knows, and the network isn't asked |
+| An unknown word at the start of a line gives the hint only when it's a word that this version doesn't know and no slip of one that it does | `scren` is a mistake, and an update doesn't help |
+| `drip test app.drip part` runs the tests with that part in their names | Tab offers their names, so they have to be of use there |
+| Usage mistakes end with 2, as before. The same option twice is one now | The last one won without a word |
 
-- `drip` alone shows its commands in groups with one line each. `drip help <command>` shows one with its options and an example.
-- A wrong command names the nearest right one, and not all of them.
-- Colours only in a terminal, and none with `NO_COLOR`. What other programs read stays as it is.
-- When `drip` is older than the app or its plugins, it says so. Today it reports a mistake at the first word that it doesn't know.
-- A dependency is fine for this, as long as it stays out of the engine.
+**Left out:** a name for the app file that is taken when none is given, man pages, PowerShell, an `app.drip` and an `AGENTS.md` in a
+new app, updates over the air in it, a version code that counts up, and names of channels that only the server knows, because Tab doesn't ask the network.
 
 ## Motion
 

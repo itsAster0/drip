@@ -3,6 +3,8 @@
 mod app;
 mod built;
 mod channel;
+mod cli;
+mod complete;
 mod costs;
 mod explain;
 mod guide;
@@ -14,7 +16,10 @@ mod lsp;
 mod maker;
 mod native;
 mod needs;
+mod new;
+mod older;
 mod others;
+mod paint;
 mod release;
 mod replay;
 mod rollback;
@@ -29,253 +34,117 @@ mod targets;
 mod texts;
 mod ui;
 
-use app::{App, load};
+use app::App;
+use cli::{Command, Place};
 use drip_compiler::environment::{self, Mode};
 use drip_compiler::{Error, NOT_YET, format};
-use std::io::Write;
 use std::process::ExitCode;
-
-const USAGE: &str = "\
-drip settings <app.drip>                   Lists limits, ranges and where each is set
-drip env <app.drip> [--example]            Lists build-time environment names, types and origins without values. With --example writes .env.example
-drip fmt <files> [--check]                 Formats files. With --check it only says which ones it would change
-drip check <files> [--json] [--texts] [--error W09]
-                                           Finds mistakes in files and in those they use. With --texts also what has no `tr`.
-                                           Ends with 0 when there are only warnings
-drip check <files> --ui [--json]           Draws each screen that the tests open on other phones, with large letters, in the dark and in each language,
-                                           and finds what nobody can read, tap or hear there. `ui.txt` next to the app has its settings
-drip fix <files>                           Makes the changes that have only one right answer
-drip run <file>                            Calls the `main` of a file and prints what it gives
-drip test <files>                          Runs the tests of files
-drip sim <file> [test] [--seed <n>] [--runs <n>] [--time <dur>] [--replay <dir>] [--json]
-                                           Runs an app's tests in many other orders to find timing, order and restart bugs.
-                                           `sim.txt` next to the app holds optional settings
-drip show <file> [test]                    Shows the screen of an app as text: what its `main` opens, or what a test has open at its end.
-                                           A part of the test's name is enough
-drip look network|screen|theme <file> [test] [--from <recording> [--step <n>]] [--set <name>=<value>] [--long <n>] [--json]
-                                           Looks into a running app: what it asked for and what came back, why a part of the screen can't be seen
-                                           and what was drawn again, or who says what a colour is. With --from it's a recording of `Replay`
-drip profile <file> [test]                 Says what each step of a test takes, what it draws and fetches and why, and what each line takes
-drip build <file> <module> [--target <t>] [--error W09]
-                                           Makes the module of an app, to try it on a phone. With --target only for one target
-drip native <file> <folder> [manifest]     Writes the types and interfaces for the native code of an app's plugins, and its manifest with theirs
-drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
-drip replay <file> <app.drip> [step]       Goes through what a user did, from the text that `Replay` wrote down on a phone, and says from where this app
-                                           does something else. With a step it shows the screen after it. With --test it writes all of it as a test
-drip bug <file of lines or release> <report>
-                                           Shows the line of a bug on a phone. A release is `@`, `@-1` for the good one before it, or `42.7`
-drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
-drip lsp                                   Answers an editor over standard input and output
-drip docs <file, plugin or name> [--json]  What a file offers to others, such as `drip docs http`, or the language under a name such as `Error`
-drip expand <file> [function]              What was made for the types of an app, such as `'json.decode<Mark>'`
-                                           or the `outing` of `use form.of(Outing) as outing`
-drip release <app.drip> <manifest> [--send [--share ..] [--for ..] [--at ..] [--steps ..]] [--try] [--weight usual|important|urgent] [--note <text>] [--note-in <lang> <text>]
-                                           Makes an update for each app build in use, or says why the store is needed.
-                                           Stops when git or the server has a release of somebody else that isn't here yet.
-                                           With --send it says where it goes, asks, and brings it to the server in `release/settings`.
-                                           With --try it says the same, needs no key and writes nothing.
-                                           After a change of the first key, the file of the second one follows
-drip rollback <app.drip> <manifest> [--to <release>] [--send] [--yes] [--try] [--weight ..] [--note ..] [--note-in ..]
-                                           Makes a new release with the code of an older one: `@-1`, or what --to names. It says what that
-                                           changes for people and asks first. With --yes it doesn't ask, and with --try it writes nothing
-drip sync <app.drip> <manifest>            Gets the releases that are on the server and not here, and checks them. Gives the server what it has lost
-drip counts <app.drip>                     Shows daily and monthly phones, starts, bugs and memory by release
-drip switch <app.drip> [<name> [<value>] [--share ..] [--for ..] [--at ..] [--steps ..] | <name> --stop | <name> --cancel] [--yes] [--json]
-                                           Lists switches or changes a value without making a release
-drip channel <app.drip> [<channel> [<release>] [--share '10, 50 after 6h'] [--for 'android 12..'] [--at '2026-12-28 09:00'] [--steps 'mon-fri 9-17'] [--stop] [--cancel] [--new] [--add] | --remind 30d] [--yes]
-                                           Shows what each channel gives to phones, or changes one: gives it a release such as `beta@`, sends
-                                           that to more phones or to those fitting a rule, schedules it, stops or cancels it, or sets defaults. It says what will happen and asks first
-drip built <app.drip> <manifest> <files>   Says whether the finished app is the one that its list promises. The files are each `libdrip.so`
-                                           and `classes.dex` that goes into it
-drip keys <app.drip>                       Makes the keys that sign releases
-drip explain <code>                        Explains a mistake, such as E013, with an example
-drip guide [topic or word]                 Explains the language, or shows where the guide has a word";
+use std::time::Instant;
 
 /// More errors than this at once help nobody.
 const SHOWN: usize = 20;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let (command, rest) = args
-        .split_first()
-        .map_or(("", &[][..]), |(first, rest)| (first.as_str(), rest));
-    let own = match command {
-        "release" => Some(release::command(rest)),
-        "rollback" => Some(rollback::command(rest)),
-        "channel" => Some(channel::command(rest)),
-        "switch" => Some(switch::command(rest)),
-        "look" => Some(look::command(rest)),
-        "sim" => Some(sim::command(rest)),
-        _ => None,
-    };
-    if let Some(done) = own {
-        return match done {
-            Some(true) => ExitCode::SUCCESS,
-            Some(false) => ExitCode::FAILURE,
-            None => {
-                eprintln!("{USAGE}");
-                ExitCode::from(2)
-            }
-        };
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|it| it.to_string_lossy().into_owned())
+        .collect();
+    match args.split_first() {
+        None => {
+            anstream::eprint!("{}", cli::overview());
+            return ExitCode::from(2);
+        }
+        // Only the scripts of `drip completions` ask this. Whatever goes wrong, nobody wants to read it while writing a line.
+        Some((first, rest)) if first == "__complete" => {
+            print!("{}", complete::answer(rest).unwrap_or_default());
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
     }
-    let known: &[&str] = match command {
-        "env" => &["--example"],
-        "fmt" => &["--check"],
-        "check" => &["--json", "--texts", "--ui"],
-        "at" | "docs" => &["--json"],
-        "replay" => &["--test"],
-        _ => &[],
-    };
-    let (flags, rest): (Vec<&String>, Vec<&String>) =
-        rest.iter().partition(|arg| known.contains(&arg.as_str()));
-    let (deny_missing, rest) = if matches!(command, "check" | "build") {
-        match split_error(&rest) {
-            Some(parsed) => parsed,
-            None => {
-                eprintln!("{USAGE}");
-                return ExitCode::from(2);
-            }
+    let command = cli::read();
+    let app = command.app().map(String::from);
+    let done = run(command);
+    if let Some(file) = app {
+        older::hint(&file);
+    }
+    done
+}
+
+fn run(command: Command) -> ExitCode {
+    let good = match command {
+        Command::New(asked) => new::new(&asked),
+        Command::Guide { topic } => return print(guide::page(topic.as_deref())),
+        Command::Explain { code } => {
+            return print(explain::explain(&code).map(|it| paint::marked(&it)));
         }
-    } else {
-        (false, rest)
-    };
-    let (target, rest) = if command == "build" {
-        match split_target(&rest) {
-            Some(parsed) => parsed,
-            None => {
-                eprintln!("{USAGE}");
-                return ExitCode::from(2);
-            }
+        Command::Help { command } => return cli::help(command.as_deref()),
+        Command::Completions { shell } => {
+            print!("{}", complete::script(shell));
+            true
         }
-    } else {
-        (None, rest)
-    };
-    let has = |name: &str| flags.iter().any(|flag| *flag == name);
-    let flag = has("--json") || has("--check");
-    let unknown = rest.iter().any(|arg| arg.starts_with('-'));
-    let good = match (command, rest.as_slice()) {
-        _ if unknown => None,
-        ("settings", [file]) => Some(settings(file)),
-        ("env", [file]) => Some(env_command(file, has("--example"))),
-        ("guide", []) => print(guide::page(None)),
-        ("guide", [topic]) => print(guide::page(Some(topic))),
-        ("explain", [code]) => print(explain::explain(code)),
-        ("at", [place]) => question(place, flag),
-        ("docs", [name]) => Some(docs(name, flag)),
-        ("expand", [file]) => Some(expand(file, "")),
-        ("expand", [file, function]) => Some(expand(file, function)),
-        ("fmt", [_, ..]) => Some(fmt_all(&rest, flag)),
-        ("check", [_, ..]) if has("--ui") => Some(ui::check(&rest, flag)),
-        ("check", [_, ..]) => Some(check(&rest, flag, has("--texts"), deny_missing)),
-        ("fix", [_, ..]) => Some(fix(&rest)),
-        ("built", [file, manifest, files @ ..]) => Some(built::built(file, manifest, files)),
-        ("lsp", []) => Some(lsp::serve()),
-        ("keys", [file]) => Some(release::keys(file)),
-        ("counts", [file]) => Some(release::say(channel::counts(file))),
-        ("sync", [file, manifest]) => Some(sync::command(file, manifest)),
-        ("run", [file]) => Some(run::run(file)),
-        ("show", [file]) => Some(run::show(file, None)),
-        ("show", [file, test]) => Some(run::show(file, Some(test))),
-        ("profile", [file]) => Some(run::profile(file, None)),
-        ("profile", [file, test]) => Some(run::profile(file, Some(test))),
-        ("build", [file, to]) => Some(targets::build(file, to, target, deny_missing)),
-        ("native", [file, to, own @ ..]) if own.len() < 2 => {
-            Some(native::write(file, to, own.first().copied()))
+        Command::Check(it) if it.ui => ui::check(&it.all.files, it.json),
+        Command::Check(it) => check(&it.all.files, it.json, it.texts, it.strict.on()),
+        Command::Fix(it) => fix(&it.files),
+        Command::Fmt { all, check } => fmt_all(&all.files, check),
+        Command::Docs { name, json } => docs(&name, json),
+        Command::Expand { app, function } => {
+            expand(&app.file, function.as_deref().unwrap_or_default())
         }
-        ("texts", [file, languages @ ..]) => Some(texts::texts(file, languages)),
-        ("replay", [file, app]) => Some(replay::replay(file, app, None, has("--test"))),
-        ("replay", [file, app, step]) => match step.parse() {
-            Ok(step) => Some(replay::replay(file, app, Some(step), has("--test"))),
-            Err(_) => None,
-        },
-        ("bug", [file, report]) => Some(run::bug(file, report)),
-        ("test", [_, ..]) => Some(run::test(&rest)),
-        _ => None,
+        Command::Texts { app, languages } => texts::texts(&app.file, &languages),
+        Command::Test { files } => run::test(&files),
+        Command::Show(it) => run::show(&it.app.file, it.test.as_ref()),
+        Command::Run(app) => run::run(&app.file),
+        Command::Sim(it) => sim::command(&it),
+        Command::Look(it) => look::command(&it),
+        Command::Profile(it) => run::profile(&it.app.file, it.test.as_ref()),
+        Command::Replay {
+            recording,
+            app,
+            step,
+            test,
+        } => replay::replay(&recording, &app.file, step, test),
+        Command::Bug { file, report } => run::bug(&file, &report),
+        Command::Settings(app) => settings(&app.file),
+        Command::Env { app, example } => env_command(&app.file, example),
+        Command::Build {
+            app,
+            to,
+            target,
+            strict,
+        } => targets::build(&app.file, &to, target.as_deref(), strict.on()),
+        Command::Native { app, to, manifest } => native::write(&app.file, &to, manifest.as_ref()),
+        Command::Keys(app) => release::keys(&app.file),
+        Command::Release(it) => release::command(it),
+        Command::Built { app, files } => built::built(&app.app.file, &app.manifest, &files),
+        Command::Rollback(it) => rollback::command(it),
+        Command::Sync(it) => sync::command(&it.app.file, &it.manifest),
+        Command::Channel(it) => channel::command(&it),
+        Command::Switch(it) => switch::command(&it),
+        Command::Counts(app) => release::say(channel::counts(&app.file)),
+        Command::At { place, json } => question(&place, json),
+        Command::Lsp => lsp::serve(),
     };
     match good {
-        Some(true) => ExitCode::SUCCESS,
-        Some(false) => ExitCode::FAILURE,
-        None => {
-            // What was asked for doesn't exist. `print` has said so already.
-            if !matches!(command, "guide" | "explain") || rest.len() != 1 {
-                eprintln!("{USAGE}");
-            }
+        true => ExitCode::SUCCESS,
+        false => ExitCode::FAILURE,
+    }
+}
+
+/// Prints a page. A question for one that doesn't exist ends with 2, as any other that can't be read.
+fn print(page: Result<String, String>) -> ExitCode {
+    match page {
+        Ok(page) => {
+            paint::page(&page);
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprint!("{message}");
             ExitCode::from(2)
         }
     }
 }
 
-/// Extracts `--error W09` or `--error=W09` from command arguments. `None` when malformed.
-fn split_error<'a>(args: &[&'a String]) -> Option<(bool, Vec<&'a String>)> {
-    let mut deny_missing = false;
-    let mut rest = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        if arg == "--error" {
-            let code = args.get(i + 1)?.as_str();
-            if code != "W09" {
-                return None;
-            }
-            deny_missing = true;
-            i += 2;
-        } else if let Some(code) = arg.strip_prefix("--error=") {
-            if code != "W09" {
-                return None;
-            }
-            deny_missing = true;
-            i += 1;
-        } else {
-            rest.push(args[i]);
-            i += 1;
-        }
-    }
-    Some((deny_missing, rest))
-}
-
-/// Extracts `--target <name>` or `--target=<name>` from `build` arguments. `None` when malformed or repeated.
-fn split_target<'a>(args: &[&'a String]) -> Option<(Option<&'a str>, Vec<&'a String>)> {
-    let mut target = None;
-    let mut rest = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        if arg == "--target" {
-            if target.is_some() || i + 1 >= args.len() {
-                return None;
-            }
-            target = Some(args[i + 1].as_str());
-            i += 2;
-        } else if let Some(value) = arg.strip_prefix("--target=") {
-            if target.is_some() || value.is_empty() {
-                return None;
-            }
-            target = Some(value);
-            i += 1;
-        } else {
-            rest.push(args[i]);
-            i += 1;
-        }
-    }
-    Some((target, rest))
-}
-
-/// Prints a page, or what is wrong with the question.
-fn print(page: Result<String, String>) -> Option<bool> {
-    match page {
-        Ok(page) => {
-            // A reader such as `head` may stop early, which is no mistake.
-            let _ = std::io::stdout().write_all(page.as_bytes());
-            Some(true)
-        }
-        Err(message) => {
-            eprint!("{message}");
-            None
-        }
-    }
-}
-
-fn fmt_all(files: &[&String], only_check: bool) -> bool {
+fn fmt_all(files: &[String], only_check: bool) -> bool {
     let mut good = true;
     for file in files {
         good &= match std::fs::read_to_string(file) {
@@ -316,23 +185,33 @@ fn fmt(file: &str, source: &str, only_check: bool) -> bool {
 
 fn show(file: &str, source: &str, errors: &[Error]) {
     for error in errors.iter().take(SHOWN) {
-        eprintln!("{}", error.show(file, source));
+        // The settings of a plugin are in a language of their own.
+        if !file.ends_with("plugin.drip") {
+            older::note(error, source, |_| false);
+        }
+        paint::err(error.show(file, source));
     }
     if errors.len() > SHOWN {
         eprintln!("{file}: and {} more", errors.len() - SHOWN);
     }
 }
 
+/// The apps of these files, and what couldn't be read.
+fn load(files: &[String]) -> (Vec<App>, Vec<String>) {
+    app::load(&files.iter().collect::<Vec<_>>())
+}
+
 /// Reads the apps, and says which files it couldn't read.
-fn read_apps(files: &[&String]) -> (Vec<App>, bool) {
+fn read_apps(files: &[String]) -> (Vec<App>, bool) {
     let (apps, problems) = load(files);
     for problem in &problems {
-        eprintln!("{problem}");
+        paint::err(problem);
     }
     (apps, problems.is_empty())
 }
 
-fn check(files: &[&String], as_json: bool, texts: bool, deny_missing: bool) -> bool {
+fn check(files: &[String], as_json: bool, texts: bool, deny_missing: bool) -> bool {
+    let began = Instant::now();
     let (apps, mut good) = read_apps(files);
     let mut messages = vec![];
     let (mut warnings, mut not_yet) = (0, 0);
@@ -345,15 +224,14 @@ fn check(files: &[&String], as_json: bool, texts: bool, deny_missing: bool) -> b
             errors.extend(app.more(&typed));
         }
         for error in &errors {
-            let shown = app.shown_for(error);
             let later = error.code == NOT_YET;
             good &= error.warning || later;
             warnings += usize::from(error.warning);
             not_yet += usize::from(later);
             messages.push(if as_json {
-                json::message(error, &shown)
+                json::message(error, &app.shown_for(error))
             } else {
-                error.show_in(&shown)
+                older::shown(app, error)
             });
         }
     }
@@ -363,7 +241,7 @@ fn check(files: &[&String], as_json: bool, texts: bool, deny_missing: bool) -> b
     }
     // All of it goes to one place, so nobody sees "1 warning" without the warning.
     for message in messages.iter().take(SHOWN) {
-        println!("{message}");
+        paint::out(message);
     }
     if messages.len() > SHOWN {
         println!("And {} more", messages.len() - SHOWN);
@@ -381,8 +259,16 @@ fn check(files: &[&String], as_json: bool, texts: bool, deny_missing: bool) -> b
             checked += &format!(" (also {})", names.join(", "));
         }
         match warnings {
-            0 => println!("{checked}, no mistakes"),
-            _ => println!("{checked}, {}", count(warnings, "warning")),
+            0 => anstream::println!(
+                "{checked}, {}{}",
+                paint::paint(paint::GOOD, "no mistakes"),
+                paint::took(began)
+            ),
+            _ => anstream::println!(
+                "{checked}, {}{}",
+                paint::paint(paint::WARN, count(warnings, "warning")),
+                paint::took(began)
+            ),
         }
         if not_yet > 0 {
             println!(
@@ -394,7 +280,7 @@ fn check(files: &[&String], as_json: bool, texts: bool, deny_missing: bool) -> b
     good
 }
 
-fn fix(files: &[&String]) -> bool {
+fn fix(files: &[String]) -> bool {
     let (apps, mut good) = read_apps(files);
     let mut left = 0;
     for mut app in apps {
@@ -494,7 +380,7 @@ fn docs(name: &str, as_json: bool) -> bool {
 /// `drip expand app.drip 'json.decode<Mark>'`: the code that was made for this type. Without the type it's all that was made for
 /// `json.decode`, and without a name everything. For `use form.of(Outing) as outing` the name is `outing`. It's there also when it has a mistake.
 fn expand(file: &String, name: &str) -> bool {
-    let (apps, good) = read_apps(&[file]);
+    let (apps, good) = read_apps(std::slice::from_ref(file));
     let Some(app) = apps.first().filter(|_| good) else {
         return false;
     };
@@ -534,27 +420,25 @@ fn expand(file: &String, name: &str) -> bool {
 }
 
 /// `drip at stops.drip:12:7`
-fn question(place: &str, as_json: bool) -> Option<bool> {
-    let (rest, column) = place.rsplit_once(':')?;
-    let (file, line) = rest.rsplit_once(':')?;
-    let (line, column): (usize, usize) = (line.parse().ok()?, column.parse().ok()?);
-    let (apps, good) = read_apps(&[&file.to_string()]);
+fn question(place: &Place, as_json: bool) -> bool {
+    let Place { file, line, column } = place;
+    let (apps, good) = read_apps(std::slice::from_ref(file));
     let Some(app) = apps.first().filter(|_| good) else {
-        return Some(false);
+        return false;
     };
-    let Some(byte) = byte_of(&app.files[0].text, line, column) else {
+    let Some(byte) = byte_of(&app.files[0].text, *line, *column) else {
         eprintln!("{file} has no line {line} with a column {column}");
-        return Some(false);
+        return false;
     };
     let Some(place) = environment::with_inputs(app.env_inputs(Mode::Build, false), || {
         drip_compiler::at(&app.sources(), 0, byte, &maker::run)
     }) else {
         eprintln!("No value can stand there");
-        return Some(false);
+        return false;
     };
     if as_json {
         println!("{}", json::question(&place));
-        return Some(true);
+        return true;
     }
     println!("Wants: {}", place.wants.as_deref().unwrap_or("anything"));
     let may = |may: bool| if may { "yes" } else { "no" };
@@ -566,7 +450,7 @@ fn question(place: &str, as_json: bool) -> Option<bool> {
     for it in &place.names {
         println!("  {}: {} ({})", it.name, it.ty, it.kind);
     }
-    Some(true)
+    true
 }
 
 /// Both are counted from 1. The end of a line is a place too.

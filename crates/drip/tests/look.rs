@@ -369,7 +369,9 @@ fn a_question_that_cannot_be_read_shows_how_to_ask() {
     ] {
         let (code, said) = drip("usage", &[("a.drip", COLORS)], args);
         assert_eq!(code, 2, "{args:?}\n{said}");
-        assert!(said.contains("drip look network|screen|theme"), "{said}");
+        // A wrong value says which ones there are, or what it should be.
+        let says = ["Usage: drip look", "possible values: network", "--long <n>"];
+        assert!(says.iter().any(|it| said.contains(it)), "{said}");
     }
 }
 

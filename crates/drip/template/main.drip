@@ -1,0 +1,32 @@
+// The app. `drip test main.drip` runs the tests below, and `drip show main.drip` shows the screen as text.
+
+theme Base {
+  colors { page: #F6F7F9  card: #FFFFFF  ink: #16181D  pale: #5C6370 }
+  dark { page: #101216  card: #1B1E24  ink: #ECEEF2  pale: #A3AAB8 }
+  space { small: 8  medium: 16 }
+}
+
+look card { fill: .card  pad: .medium  gap: .small  corners: 16 }
+
+/// Stays on the phone after the app closes.
+saved taps = 0
+
+screen Home() {
+  column(width: .fill, height: .fill, pad: .medium, gap: .medium, fill: .page) {
+    text("My app", .title)
+    card(width: .fill) {
+      text("Tapped {taps} times")
+      text("This number is still here when you open the app again.", .small, ink: .pale)
+      button("Tap me") { taps += 1 }
+    }
+  }
+}
+
+fn main() { open(Home()) }
+
+test "a tap counts" {
+  open(Home())
+  check(shows("Tapped 0 times"))
+  press("Tap me")
+  check(shows("Tapped 1 times"))
+}

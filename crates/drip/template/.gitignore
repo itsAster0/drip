@@ -1,0 +1,6 @@
+# Drip itself, the keys, and what is built. Nobody else may see the keys.
+.drip/
+.keys/
+out/
+*.apk
+.env

@@ -19,6 +19,12 @@ drip-release = { path = "../drip-release" }
 # Reads what the server keeps with the code that wrote it.
 drip-server = { path = "../drip-server" }
 
+# From outside, for the command line, and only in this program on a developer's computer. `check` makes sure of that.
+anstream = "1.0"
+clap = { version = "4.6", features = ["derive", "string", "wrap_help"] }
+# What Tab offers is a part that may still change, so it's this version and no other.
+clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
+
 [build-dependencies]
 drip-engine = { path = "../drip-engine" }
 

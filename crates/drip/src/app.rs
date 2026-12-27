@@ -527,3 +527,14 @@ pub fn named(name: &str) -> Result<Option<App>, String> {
     app.finish(&open)?;
     Ok(Some(app))
 }
+
+/// The names that a `use` here could take, and whether each is a plugin.
+pub fn names() -> Vec<(String, bool)> {
+    let open = Open::new();
+    let folder = home_of(Path::new("main.drip"), &open).0;
+    let index = Index::read(&folder, &open, Request::App).unwrap_or_default();
+    let files = index.files.into_keys().map(|it| (it, false));
+    files
+        .chain(index.plugins.into_keys().map(|it| (it, true)))
+        .collect()
+}

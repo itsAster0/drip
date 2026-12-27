@@ -1,20 +1,24 @@
 //! `drip run` and `drip test`: builds an app and runs it on this computer.
 
-use crate::app::{App, load};
+use crate::app::App;
 use crate::costs;
 use crate::count;
 use crate::live::{self, Eyes, MadeUp, Outcome, Time};
+use crate::load;
 use crate::native::unanswered;
 use crate::needs;
+use crate::older::shown;
+use crate::paint::{self, BAD, GOOD, WARN, paint};
 use crate::rollback::lines_of;
 use crate::seen;
+use clap::builder::styling::Style;
 use drip_code::Bug;
 use drip_compiler::environment::Mode;
 use drip_compiler::typed::{self, DeclKind, Id};
 use drip_compiler::{Built, Error, Lines, Looked, Spot, Why, build_for, build_to_run, show_place};
 use drip_engine::window::{Seen, Want};
 use drip_vm::{Failure, Limits};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Enough for a test that works hard for about a second. A script that never ends stops here.
@@ -41,7 +45,7 @@ pub fn checked_with(app: &App, mode: Mode, deny_missing: bool) -> Option<typed::
     let (typed, errors) = app.check_with(mode, deny_missing);
     for error in &errors {
         if !error.warning || matches!(&*error.code, "W09" | "W10") {
-            eprintln!("{}", error.show_in(&app.shown_for(error)));
+            paint::err(shown(app, error));
         }
     }
     typed
@@ -49,17 +53,16 @@ pub fn checked_with(app: &App, mode: Mode, deny_missing: bool) -> Option<typed::
 
 /// The app of one file, after what couldn't be read was shown.
 pub fn only(file: &String) -> Option<App> {
-    let (apps, problems) = load(&[file]);
+    let (apps, problems) = load(std::slice::from_ref(file));
     for problem in &problems {
-        eprintln!("{problem}");
+        paint::err(problem);
     }
     apps.into_iter().next().filter(|_| problems.is_empty())
 }
 
 fn show_errors(app: &App, errors: &[Error]) {
-    let shown = app.shown();
     for error in errors {
-        println!("{}", error.show_in(&shown).trim_end());
+        paint::out(shown(app, error).trim_end());
     }
 }
 
@@ -87,7 +90,7 @@ impl Time for Real {
 
 fn show_bug(app: &App, built: &Built, failure: &Failure) {
     let places: Vec<_> = failure.places.iter().map(|it| (it.func, it.at)).collect();
-    print!("{}", built.lines(&app.shown()).show(failure.bug, &places));
+    paint::put(built.lines(&app.shown()).show(failure.bug, &places));
 }
 
 /// `drip bug <file of lines> <report>`: the line of a bug on a phone. In place of the file it can be a release, such as `@-1` or `42.7`.
@@ -101,7 +104,7 @@ pub fn bug(file: &str, report: &str) -> bool {
         path = match lines_of(file) {
             Ok(path) => path,
             Err(why) => {
-                eprintln!("{why}");
+                paint::err(why);
                 return false;
             }
         };
@@ -121,7 +124,7 @@ pub fn bug(file: &str, report: &str) -> bool {
         eprintln!("`{report}` isn't what a phone tells of a bug, such as `Range 12:34 7:5`");
         return false;
     };
-    print!("{text}");
+    paint::put(text);
     true
 }
 
@@ -137,7 +140,7 @@ fn why_not(outcome: &Outcome) -> String {
 
 fn show_at(app: &App, place: Spot, message: &str) {
     let shown = show_place(&app.shown(), place.file, place.span, message);
-    println!("{}", shown.trim_end());
+    paint::out(shown.trim_end());
 }
 
 /// Where the app starts: the `fn main()` without inputs of its first file.
@@ -167,14 +170,14 @@ pub fn typed_for_phone_with(app: &App, deny_missing: bool) -> Option<(typed::App
     typed.asks_user = match needs::asked(app, &typed) {
         Ok(asked) => asked,
         Err(wrong) => {
-            wrong.iter().for_each(|it| eprintln!("{it}"));
+            wrong.iter().for_each(paint::err);
             return None;
         }
     };
     match main_of(app, &typed) {
         Ok(main) => Some((typed, main)),
         Err(why) => {
-            eprintln!("{why}");
+            paint::err(why);
             None
         }
     }
@@ -195,7 +198,7 @@ pub fn built_for_phone<'t>(
         }
     };
     let nobody = unanswered(app, typed, &built);
-    nobody.iter().for_each(|it| eprintln!("{it}"));
+    nobody.iter().for_each(paint::err);
     let mut good = nobody.is_empty();
     for run in &built.runs {
         if let Err(errors) = &run.func {
@@ -217,7 +220,7 @@ pub fn run(file: &String) -> bool {
     let main = match main_of(app, &typed) {
         Ok(main) => main,
         Err(why) => {
-            eprintln!("{why}");
+            paint::err(why);
             return false;
         }
     };
@@ -335,7 +338,7 @@ pub fn one_of(
     let id = match id {
         Ok(id) => id,
         Err(why) => {
-            eprintln!("{why}");
+            paint::err(why);
             return false;
         }
     };
@@ -367,7 +370,7 @@ pub fn show(file: &String, test: Option<&String>) -> bool {
         print!("{}", seen::screen(app, built, &seen));
         let mut cuts = seen::Cuts::default();
         cuts.add(app, built, &seen, "");
-        print!("{}", cuts.shown());
+        paint::put(cuts.shown());
         good
     })
 }
@@ -476,35 +479,49 @@ pub fn show_wrong(
     if wrong.is_none() && matches!(outcome, Outcome::Gave(_)) {
         return true;
     }
-    println!("failed: {name}");
+    paint::out(format!("failed: {name}"));
     match (outcome, wrong) {
         (_, Some((place, why))) => show_failed(app, built, place, &why, seen),
         (Outcome::Bug(failure), _) => {
             show_bug(app, built, &failure);
             if matches!(failure.bug, Bug::Stop(_)) {
-                print!("{}", seen::missed(app, built, seen));
+                paint::put(seen::missed(app, built, seen));
             }
         }
         (outcome, _) => println!("{}", why_not(&outcome)),
     }
-    print!("{}", seen::asked(built, seen));
+    paint::put(seen::asked(built, seen));
     false
 }
 
-/// `drip test app.drip`: runs the tests of these files, each one on its own.
-pub fn test(files: &[&String]) -> bool {
-    let (apps, problems) = load(files);
+/// `drip test app.drip`: runs the tests of these files, each one on its own. What isn't a file is a part of the name of a test.
+pub fn test(asked: &[String]) -> bool {
+    let began = Instant::now();
+    let is_file = |it: &&String| it.ends_with(".drip") || Path::new(it).is_file();
+    let files: Vec<String> = asked.iter().filter(is_file).cloned().collect();
+    let names: Vec<&String> = asked.iter().filter(|it| !is_file(it)).collect();
+    if files.is_empty() {
+        paint::err("Name the file with the tests too, such as `drip test main.drip \"a tap\"`");
+        return false;
+    }
+    let (apps, problems) = load(&files);
     for problem in &problems {
-        eprintln!("{problem}");
+        paint::err(problem);
     }
     let mut good = problems.is_empty();
     let (mut passed, mut failed, mut not_yet) = (0, 0, 0);
+    let mut others: Vec<String> = vec![];
     for app in &apps {
         let Some(typed) = checked_test(app) else {
             good = false;
             continue;
         };
-        let tests = tests_of(app, &typed);
+        let mut tests = tests_of(app, &typed);
+        if !names.is_empty() {
+            let name = |id: &Id| &typed.decls[*id].name;
+            others.extend(tests.iter().map(|id| name(id).clone()));
+            tests.retain(|id| names.iter().any(|it| name(id).contains(it.as_str())));
+        }
         let mut cuts = seen::Cuts::default();
         // Pack multi-file tests into bounded groups so each test doesn't clone one whole-app module,
         // without rebuilding shared code for every single file.
@@ -521,14 +538,14 @@ pub fn test(files: &[&String]) -> bool {
                 let name = &typed.decls[id].name;
                 if let Err(errors) = &built.runs[at].func {
                     not_yet += 1;
-                    println!("can't run yet: {name}");
+                    paint::out(format!("can't run yet: {name}"));
                     show_errors(app, errors);
                     continue;
                 }
                 let (outcome, seen) = run_one(&built, at, Want::Texts, false);
                 if show_wrong(app, &mut built, (id, name), outcome, &seen) {
                     passed += 1;
-                    println!("passed: {name}");
+                    paint::out(format!("passed: {name}"));
                     cuts.add(app, &built, &seen, name);
                 } else {
                     failed += 1;
@@ -536,14 +553,31 @@ pub fn test(files: &[&String]) -> bool {
             }
         }
         // It's no mistake, because nobody says how small a phone may be.
-        print!("{}", cuts.shown());
+        paint::put(cuts.shown());
     }
-    let mut parts = vec![format!("{passed} passed")];
-    parts.extend((failed > 0).then(|| format!("{failed} failed")));
-    parts.extend((not_yet > 0).then(|| format!("{not_yet} can't run yet")));
     let all = passed + failed + not_yet;
+    if all == 0 && !names.is_empty() {
+        if good {
+            let names: Vec<String> = names.iter().map(|it| format!("\"{it}\"")).collect();
+            let there: String = others.iter().map(|it| format!("\n  {it}")).collect();
+            paint::err(format!(
+                "No test has {} in its name. There are:{there}",
+                names.join(" or ")
+            ));
+        }
+        return false;
+    }
+    let style = if failed + not_yet > 0 {
+        Style::new()
+    } else {
+        GOOD
+    };
+    let mut parts = vec![paint(style, format!("{passed} passed"))];
+    parts.extend((failed > 0).then(|| paint(BAD, format!("{failed} failed"))));
+    parts.extend((not_yet > 0).then(|| paint(WARN, format!("{not_yet} can't run yet"))));
     if good || all > 0 {
-        println!("{}: {}", count(all, "test"), parts.join(", "));
+        let took = paint::took(began);
+        anstream::println!("{}: {}{took}", count(all, "test"), parts.join(", "));
     }
     good && failed + not_yet == 0
 }
@@ -598,5 +632,5 @@ fn show_failed(app: &App, built: &Built, place: Spot, why: &Why, seen: &Seen) {
             }
         }
     }
-    print!("{}", seen::looked(app, built, seen, halves));
+    paint::put(seen::looked(app, built, seen, halves));
 }

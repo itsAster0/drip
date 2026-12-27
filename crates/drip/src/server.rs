@@ -81,6 +81,11 @@ impl Server {
         }))
     }
 
+    /// Whether `release/settings` names one, as far as that can be read.
+    pub fn is_named(project: &Path) -> bool {
+        Server::of(project, "").is_ok_and(|it| it.is_some())
+    }
+
     pub fn with(self, second: Option<&Path>) -> Server {
         Server {
             second: second.map(Path::to_path_buf),
