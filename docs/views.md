@@ -530,6 +530,7 @@ palette, `dark` or `pressed`.
   has only to write one. `Paper.use()` changes it. A name that only another theme from nothing has, such as a space of a plugin, is still what that
   one says, so an app's own theme leaves no part of a plugin without its spaces.
 - **A plain `button` has a pad**, so that it's large enough for a finger without a look.
+- **Padding by side uses six `Space` fields on `Look`**: `pad_x` (start and end), `pad_y` (top and bottom), `pad_start`, `pad_end`, `pad_top` and `pad_bottom`, alongside `pad` (all four). Each layer expands `pad`, `pad_x` and `pad_y` into the four sides before filling from lower layers, so `card(pad_top: 0)` overrides only the top of `look card { pad: .large }`, `card(pad: 8)` overrides a look's `pad_top`, and `selected { pad_start: .large }` changes one side with a transition. Because all of them are plain `Space` fields, theme names (`.medium`), `Base.with(space_scale:)`, `if` branches and looks work without a new type or syntax, and `pad_start`/`pad_end` mirror automatically where reading goes from right to left.
 - **`gradient` is a second colour that `fill` runs into**, down or by `gradient_angle` in degrees as in CSS. Not a list of colours: two of the
   theme are what apps use, a new palette changes them like any colour, and the build can warn about text on both. For more there is an `image`.
 - **`focused` counts for the part that has the focus and what is around it**, up to the next part that takes taps itself. So the row around a

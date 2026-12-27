@@ -1527,6 +1527,12 @@ pub fn over(time: duration, of: (num) -> num, repeat: bool = false, again: int =
 
 type Look {
   pad: Space
+  pad_x: Space
+  pad_y: Space
+  pad_start: Space
+  pad_end: Space
+  pad_top: Space
+  pad_bottom: Space
   gap: Space
   width: Size
   height: Size

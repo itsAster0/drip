@@ -502,7 +502,16 @@ impl Views {
             _ => Size::Fit,
         };
         let mut values = Values {
-            pad: [[looks.space(worn.theme, &set, "pad"); 2]; 2],
+            pad: [
+                [
+                    looks.space(worn.theme, &set, "pad_start"),
+                    looks.space(worn.theme, &set, "pad_end"),
+                ],
+                [
+                    looks.space(worn.theme, &set, "pad_top"),
+                    looks.space(worn.theme, &set, "pad_bottom"),
+                ],
+            ],
             gap: looks.space(worn.theme, &set, "gap"),
             size: ["width", "height"].map(|it| set.size(it).unwrap_or(usual)),
             align: set.align("align"),

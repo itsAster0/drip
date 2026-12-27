@@ -4086,3 +4086,84 @@ fn over_requires_screen_over_capability_only_when_used() {
         "{with_over:?}"
     );
 }
+
+#[test]
+fn pad_for_the_sides_mirrors_and_transitions() {
+    let mut phone = Phone::moving(
+        r#"
+        theme Base {
+          space { small: 8  medium: 12  large: 20 }
+        }
+        look box.card {
+          pad_x: .medium
+          pad_y: .small
+          selected { pad_start: .large }
+        }
+        look box.top_only { pad_top: 10 }
+        state on = false
+        screen Home() {
+          button("Toggle") { on = !on }
+          button("Grow") { Base.with(space_scale: 2).use() }
+          box(.card, width: 200, fill: #FFFFFF) {
+            says(.Tab, on:)
+            box(width: .fill, height: 20, fill: #111111, transition: 200ms) { text("inside") }
+          }
+          box(.card, pad_top: 0, width: 200, fill: #FFFFFF) {
+            box(width: .fill, height: 20, fill: #111111) { text("flat_top") }
+          }
+          box(.top_only, pad: 4, width: 200, fill: #FFFFFF) {
+            box(width: .fill, height: 20, fill: #111111) { text("all_four") }
+          }
+          box(pad_start: 6, pad_end: 18, pad_top: 4, pad_bottom: 10, width: 200, fill: #FFFFFF) {
+            box(width: .fill, height: 20, fill: #111111) { text("four") }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    // Insets `[left, right, top, bottom]` of the box holding this label inside its padded parent.
+    let insets = |phone: &Phone, label: &str| {
+        let nodes = &phone.window.screen.nodes;
+        let text_id = phone
+            .window
+            .parts()
+            .into_iter()
+            .find_map(|it| it.text.filter(|t| t.1 == label).map(|t| t.0))
+            .expect(label);
+        let inner_id = nodes[&text_id].parent.unwrap();
+        let outer_id = nodes[&inner_id].parent.unwrap();
+        let inner = nodes[&inner_id].place;
+        let outer = nodes[&outer_id].place;
+        [
+            inner[0],
+            outer[2] - inner[0] - inner[2],
+            inner[1],
+            outer[3] - inner[1] - inner[3],
+        ]
+    };
+
+    assert_eq!(insets(&phone, "inside"), [12, 12, 8, 8]);
+    assert_eq!(insets(&phone, "flat_top"), [12, 12, 0, 8]);
+    assert_eq!(insets(&phone, "all_four"), [4, 4, 4, 4]);
+    assert_eq!(insets(&phone, "four"), [6, 18, 4, 10]);
+
+    // `selected { pad_start: .large }` changes only the start side, and the child moves with its transition.
+    let before = phone.window.screen.motions.len();
+    phone.press("Toggle", "");
+    assert_eq!(insets(&phone, "inside"), [20, 12, 8, 8]);
+    assert!(phone.window.screen.motions.len() >= before && !phone.window.screen.motions.is_empty());
+
+    // Right-to-left mirrors start and end.
+    let mut rtl = Window::begins();
+    rtl[39] = 1;
+    phone.live.deliver(&mut phone.said, &rtl).unwrap();
+    phone.draw();
+    assert_eq!(insets(&phone, "inside"), [12, 20, 8, 8]);
+    assert_eq!(insets(&phone, "four"), [18, 6, 4, 10]);
+
+    // Theme space scale scales named spaces, not literal numbers.
+    phone.press("Grow", "");
+    assert_eq!(insets(&phone, "inside"), [24, 40, 16, 16]);
+    assert_eq!(insets(&phone, "flat_top"), [24, 24, 0, 16]);
+    assert_eq!(insets(&phone, "four"), [18, 6, 4, 10]);
+}

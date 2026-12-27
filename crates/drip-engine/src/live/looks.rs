@@ -92,6 +92,27 @@ impl Set {
         self.0[at.expect("a field of `Look`")]
     }
 
+    /// Expands `pad`, `pad_x` and `pad_y` of this layer into the four sides, keeping more specific sides from the same layer.
+    fn expand_pad(&mut self) {
+        let at = |name| {
+            LOOK.iter()
+                .position(|it| *it == name)
+                .expect("a field of `Look`")
+        };
+        let all = self.0[at("pad")].take();
+        let x = self.0[at("pad_x")].take().or(all);
+        let y = self.0[at("pad_y")].take().or(all);
+        for (name, fallback) in [
+            ("pad_start", x),
+            ("pad_end", x),
+            ("pad_top", y),
+            ("pad_bottom", y),
+        ] {
+            let slot = &mut self.0[at(name)];
+            *slot = slot.or(fallback);
+        }
+    }
+
     /// Adds what these say about anything that is still open. The last one comes first, and one that only counts sometimes before the others.
     pub fn fill(&mut self, sets: &[(i64, Set)], when: i64) {
         for only_sometimes in [true, false] {
@@ -449,10 +470,12 @@ impl Looks {
                 },
             };
             if got.is_none() {
+                set.expand_pad();
                 return;
             }
             set.0[at] = got;
         }
+        set.expand_pad();
     }
 
     /// The themes that count for this one: itself, and those that it comes from. The first one of all is that of the language, for names that

@@ -46,7 +46,7 @@ view Notice(title: text, late: bool) {
 
 | Group | What a look can set |
 |---|---|
-| Space | `pad` `gap` `width` `height` `align` `justify` |
+| Space | `pad` `pad_x` `pad_y` `pad_start` `pad_end` `pad_top` `pad_bottom` `gap` `width` `height` `align` `justify` |
 | Fill | `fill` `gradient` `gradient_angle` `opacity` `blur` |
 | Edge | `corners` `border` `shadow` |
 | Text | `ink` `font` `text_align` `lines` |
