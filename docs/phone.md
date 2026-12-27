@@ -20,6 +20,8 @@ Jobs at a moment, notifications, links to a place in the app and files chosen or
 | [`pick`](#choosing-files) | Works |
 | [`network` and `battery`](#network-and-battery) | Works |
 | [`camera`](camera.md) | Works |
+| [`sounds` and `audio`](sound.md) | Proposed |
+| [`sensors`](sensors.md) | Proposed |
 
 ## Network and battery
 
