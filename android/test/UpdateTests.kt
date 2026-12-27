@@ -450,12 +450,17 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
                 try {
                     while (true) {
                         val one = socket.accept()
-                        connections.incrementAndGet()
                         Thread {
                             val lines = one.getInputStream().bufferedReader()
+                            var looks = false
                             for (first in generateSequence { lines.readLine() }) {
                                 val path = first.substringBeforeLast(" ").substringAfter(" ")
-                                asked += if (path == "/drip.demo/switches") "switches" else path.substringAfterLast(".")
+                                // The WebSocket has a connection of its own and isn't a part of the look.
+                                if (path != "/drip.demo/watch") {
+                                    if (!looks) connections.incrementAndGet()
+                                    looks = true
+                                    asked += if (path == "/drip.demo/switches") "switches" else path.substringAfterLast(".")
+                                }
                                 while (lines.readLine() != "") Unit
                                 val page = "<html>There is no such file</html>"
                                 one.getOutputStream().write("HTTP/1.1 404 No\r\nContent-Length: ${page.length}\r\n\r\n$page".toByteArray())
