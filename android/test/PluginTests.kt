@@ -366,18 +366,24 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
         }
         for (bad in listOf("http://in.example", "intent:take", "https:opaque", "https://a@in.example", "https://in.example\\@evil.example")) {
-            check(ask { apps.browser(it, bad) }!!.startsWith("failed 4"))
+            same("failed 4 Check the web address", ask { apps.browser(it, bad) })
         }
-        check(ask { apps.mail(it, "a@in.example?bcc=b", "", "") }!!.startsWith("failed 4"))
-        check(ask { apps.dial(it, "*123#") }!!.startsWith("failed 4"))
-        check(ask { apps.map(it, "a".repeat(513)) }!!.startsWith("failed 4"))
+        same("failed 4 Check the mail address", ask { apps.mail(it, "a@in.example?bcc=b", "", "") })
+        same("failed 4 Check the mail subject", ask { apps.mail(it, "a@in.example", "a\nb", "") })
+        same("failed 4 Check the mail body", ask { apps.mail(it, "a@in.example", "", "x".repeat(16_001)) })
+        same("failed 4 Check the phone number", ask { apps.dial(it, "*123#") })
+        same("failed 4 Check the place", ask { apps.map(it, "a".repeat(513)) })
         check(sent.isEmpty())
         same("", ask { apps.browser(it, "https://in.example/") })
         same("", ask { apps.mail(it, "a@in.example", "Hi&bcc=x", "a + b") })
         same("", ask { apps.dial(it, "+123") })
         same("", ask { apps.map(it, "Park & Lake") })
         same(listOf(Intent.ACTION_VIEW, Intent.ACTION_SENDTO, Intent.ACTION_DIAL, Intent.ACTION_VIEW), sent.map { it.action })
-        check(sent.first().selector!!.hasCategory(Intent.CATEGORY_APP_BROWSER))
+        val selector = sent.first().selector!!
+        same(Intent.ACTION_VIEW, selector.action)
+        check(selector.hasCategory(Intent.CATEGORY_BROWSABLE))
+        same("https:", selector.dataString)
+        same(null, selector.data!!.host)
         same("https://in.example/", sent[0].dataString)
         same("mailto:a@in.example?subject=Hi%26bcc%3Dx&body=a%20%2B%20b", sent[1].dataString)
         same("tel", sent[2].scheme)
