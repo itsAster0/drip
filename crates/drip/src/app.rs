@@ -10,8 +10,7 @@ use drip_compiler::{
     tree::{self, ItemKind},
     typed,
 };
-use index::{Index, Request};
-pub use index::{Problem, home_of};
+pub use index::{Index, Problem, Request, home_of};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;

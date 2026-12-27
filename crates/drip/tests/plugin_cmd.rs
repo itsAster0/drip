@@ -76,13 +76,28 @@ fn list_add_dependencies_requirements_and_status() {
 
     // Bare `drip plugin` lists all shipped plugins.
     let list = good(&dir, &["plugin"]);
-    for name in ["http", "json", "table", "background", "outbox", "switches", "counts", "place"] {
-        assert!(list.contains(&format!("  {name} ")), "{name} missing:\n{list}");
+    for name in [
+        "http",
+        "json",
+        "table",
+        "background",
+        "outbox",
+        "switches",
+        "counts",
+        "place",
+    ] {
+        assert!(
+            list.contains(&format!("  {name} ")),
+            "{name} missing:\n{list}"
+        );
     }
 
     // `--try` previews `http` without writing anything.
     let preview = good(&dir, &["plugin", "add", "http", "--try"]);
-    assert!(preview.contains("Would add: http, lines, pictures"), "{preview}");
+    assert!(
+        preview.contains("Would add: http, lines, pictures"),
+        "{preview}"
+    );
     assert!(preview.contains("Needs a new APK"), "{preview}");
     assert!(preview.contains("This was only a try"), "{preview}");
     assert!(!dir.join("plugins").exists());
@@ -95,7 +110,10 @@ fn list_add_dependencies_requirements_and_status() {
     assert!(added.contains("android.permission.INTERNET"), "{added}");
     assert!(added.contains("Needs a new APK"), "{added}");
     assert!(dir.join("plugins/http.drip").is_file());
-    assert!(dir.join("plugins/http_android/native/HttpAnswer.kt").is_file());
+    assert!(
+        dir.join("plugins/http_android/native/HttpAnswer.kt")
+            .is_file()
+    );
     assert!(dir.join("plugins/lines.drip").is_file());
     assert!(dir.join("plugins/pictures.drip").is_file());
     assert!(dir.join("drip.plugins").is_file());
@@ -104,7 +122,10 @@ fn list_add_dependencies_requirements_and_status() {
     let added_table = good(&dir, &["plugin", "add", "table"]);
     assert!(added_table.contains("json"), "{added_table}");
     assert!(dir.join("plugins/table.drip").is_file());
-    assert!(dir.join("plugins/table_android/native/TableAnswer.kt").is_file());
+    assert!(
+        dir.join("plugins/table_android/native/TableAnswer.kt")
+            .is_file()
+    );
     assert!(dir.join("plugins/table_pretend.drip").is_file());
     assert!(dir.join("plugins/json.drip").is_file());
 
@@ -112,7 +133,10 @@ fn list_add_dependencies_requirements_and_status() {
     good(&dir, &["plugin", "add", "outbox"]);
     assert!(dir.join("plugins/outbox.drip").is_file());
     assert!(dir.join("plugins/background.drip").is_file());
-    assert!(dir.join("plugins/background_android/native/JobsAnswer.kt").is_file());
+    assert!(
+        dir.join("plugins/background_android/native/JobsAnswer.kt")
+            .is_file()
+    );
 
     // Adding a companion or typo gives helpful guidance.
     let (code, _, err) = run(&dir, &["plugin", "add", "http_android"]);
@@ -123,19 +147,32 @@ fn list_add_dependencies_requirements_and_status() {
     assert!(err.contains("did you mean `http`"), "{err}");
 
     // Status shows everything `same`, and custom plugin as `own`.
-    fs::write(dir.join("plugins/custom.drip"), "pub fn hi() -> int { 1 }\n").unwrap();
+    fs::write(
+        dir.join("plugins/custom.drip"),
+        "pub fn hi() -> int { 1 }\n",
+    )
+    .unwrap();
     let st = good(&dir, &["plugin", "status"]);
     assert!(st.contains("http") && st.contains("same"), "{st}");
     assert!(st.contains("custom") && st.contains("own"), "{st}");
 
     // Editing a plugin file flips its status to `changed`, and `sync --yes` leaves it untouched.
-    let edited = format!("{}// app tweak\n", fs::read_to_string(dir.join("plugins/json.drip")).unwrap());
+    let edited = format!(
+        "{}// app tweak\n",
+        fs::read_to_string(dir.join("plugins/json.drip")).unwrap()
+    );
     fs::write(dir.join("plugins/json.drip"), &edited).unwrap();
     let st = good(&dir, &["plugin", "status", "json"]);
-    assert!(st.contains("changed") && st.contains("plugins/json.drip"), "{st}");
+    assert!(
+        st.contains("changed") && st.contains("plugins/json.drip"),
+        "{st}"
+    );
     let synced = good(&dir, &["plugin", "sync", "json", "--yes"]);
     assert!(synced.contains("Keeping `json` as-is"), "{synced}");
-    assert_eq!(fs::read_to_string(dir.join("plugins/json.drip")).unwrap(), edited);
+    assert_eq!(
+        fs::read_to_string(dir.join("plugins/json.drip")).unwrap(),
+        edited
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -148,14 +185,7 @@ fn older_and_both_via_record_and_sync_flags() {
 
     // Simulate that `json` was copied from an older Drip (change both disk & recorded base hash to an older file).
     let old_json = "// older json\n";
-    let old_hash = {
-        let mut h = String::new();
-        for b in drip_engine::release::sha256(old_json.as_bytes()) {
-            use std::fmt::Write;
-            let _ = write!(&mut h, "{b:02x}");
-        }
-        h
-    };
+    let old_hash = drip_engine::release::sha256(old_json.as_bytes()).to_string();
     fs::write(dir.join("plugins/json.drip"), old_json).unwrap();
     let rec = fs::read_to_string(dir.join("drip.plugins")).unwrap();
     let mut new_rec = String::new();
@@ -177,7 +207,10 @@ fn older_and_both_via_record_and_sync_flags() {
     let preview = good(&dir, &["plugin", "sync", "json", "--try"]);
     assert!(preview.contains("No new APK needed"), "{preview}");
     assert!(preview.contains("This was only a try"), "{preview}");
-    assert_eq!(fs::read_to_string(dir.join("plugins/json.drip")).unwrap(), old_json);
+    assert_eq!(
+        fs::read_to_string(dir.join("plugins/json.drip")).unwrap(),
+        old_json
+    );
 
     // `sync` without `--yes` in non-TTY stops cleanly.
     let (code, _, err) = run(&dir, &["plugin", "sync", "json"]);
@@ -224,7 +257,11 @@ fn untracked_copies_prove_origin_from_git_or_say_unknown_honestly() {
     let plain = temp_dir("untracked-unknown");
     fs::create_dir_all(plain.join("plugins")).unwrap();
     fs::write(plain.join("main.drip"), "fn main() { }\n").unwrap();
-    fs::write(plain.join("plugins/json.drip"), "// hand copied mystery version\n").unwrap();
+    fs::write(
+        plain.join("plugins/json.drip"),
+        "// hand copied mystery version\n",
+    )
+    .unwrap();
 
     let st = good(&plain, &["plugin", "status"]);
     assert!(st.contains("unknown"), "{st}");
@@ -246,7 +283,11 @@ fn untracked_copies_prove_origin_from_git_or_say_unknown_honestly() {
     let dot_drip = with_git.join(".drip");
     fs::create_dir_all(dot_drip.join("crates/drip")).unwrap();
     fs::create_dir_all(dot_drip.join("plugins")).unwrap();
-    fs::write(dot_drip.join("crates/drip/Cargo.toml"), "[package]\nname = \"drip\"\n").unwrap();
+    fs::write(
+        dot_drip.join("crates/drip/Cargo.toml"),
+        "[package]\nname = \"drip\"\n",
+    )
+    .unwrap();
     let old_json = "// json from old drip commit\n";
     fs::write(dot_drip.join("plugins/json.drip"), old_json).unwrap();
     git(&dot_drip, &["init", "--quiet"]);
@@ -274,8 +315,15 @@ fn untracked_copies_prove_origin_from_git_or_say_unknown_honestly() {
     git(&with_git, &["config", "user.name", "Test"]);
     git(&with_git, &["config", "user.email", "test@example.com"]);
     git(&with_git, &["add", "main.drip", "plugins/json.drip"]);
-    git(&with_git, &["commit", "--quiet", "-m", "copied from old drip"]);
-    fs::write(with_git.join("plugins/json.drip"), "// json from old drip commit\n// app edit\n").unwrap();
+    git(
+        &with_git,
+        &["commit", "--quiet", "-m", "copied from old drip"],
+    );
+    fs::write(
+        with_git.join("plugins/json.drip"),
+        "// json from old drip commit\n// app edit\n",
+    )
+    .unwrap();
 
     let st2 = good(&with_git, &["plugin", "status"]);
     assert!(st2.contains("both"), "{st2}");
@@ -291,10 +339,17 @@ fn collisions_symlinks_traversal_and_drip_commit_warning() {
     let dir = temp_dir("safety");
     fs::create_dir_all(dir.join("screens")).unwrap();
     fs::write(dir.join("main.drip"), "fn main() { }\n").unwrap();
-    fs::write(dir.join("screens/http.drip"), "pub fn mine() -> int { 1 }\n").unwrap();
+    fs::write(
+        dir.join("screens/http.drip"),
+        "pub fn mine() -> int { 1 }\n",
+    )
+    .unwrap();
     let (code, _, err) = run(&dir, &["plugin", "add", "http"]);
     assert_eq!(code, 1);
-    assert!(err.contains("screens/http.drip") && err.contains("hides"), "{err}");
+    assert!(
+        err.contains("screens/http.drip") && err.contains("hides"),
+        "{err}"
+    );
     assert!(!dir.join("plugins").exists());
     fs::remove_file(dir.join("screens/http.drip")).unwrap();
 
@@ -304,7 +359,10 @@ fn collisions_symlinks_traversal_and_drip_commit_warning() {
     let (code, _, err) = run(&dir, &["plugin", "add", "json"]);
     assert_eq!(code, 1);
     assert!(err.contains("untracked files that differ"), "{err}");
-    assert_eq!(fs::read_to_string(dir.join("plugins/json.drip")).unwrap(), "// my own json\n");
+    assert_eq!(
+        fs::read_to_string(dir.join("plugins/json.drip")).unwrap(),
+        "// my own json\n"
+    );
     fs::remove_file(dir.join("plugins/json.drip")).unwrap();
 
     // 3. Invalid plugin names and path traversal in `drip.plugins` are refused.
@@ -389,7 +447,10 @@ fn a_failure_mid_write_leaves_nothing_half_written() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(!dir.join("plugins").exists(), "plugins/ should not exist");
-    assert!(!dir.join("drip.plugins").exists(), "drip.plugins should not exist");
+    assert!(
+        !dir.join("drip.plugins").exists(),
+        "drip.plugins should not exist"
+    );
     // No temp staging directory left behind.
     let left: Vec<_> = fs::read_dir(&dir)
         .unwrap()
@@ -416,7 +477,10 @@ fn drip_new_uses_plugin_system_and_completions_and_colours_work() {
     let mut cmd = drip_cmd(&app, &["plugin", "status"]);
     cmd.env("CLICOLOR_FORCE", "1");
     let coloured = String::from_utf8(cmd.output().unwrap().stdout).unwrap();
-    assert!(coloured.contains('\x1b'), "expected ANSI colours:\n{coloured:?}");
+    assert!(
+        coloured.contains('\x1b'),
+        "expected ANSI colours:\n{coloured:?}"
+    );
     assert_eq!(anstream::adapter::strip_str(&coloured).to_string(), plain);
 
     // Tab completion offers subcommands, catalog plugins, and installed plugins.
@@ -449,7 +513,10 @@ fn works_on_copies_of_all_samples() {
         // Before `drip.plugins` exists, every copied plugin matches this Drip byte-for-byte.
         let st = good(&copy, &["plugin", "status"]);
         assert!(st.contains("same"), "{sample} status:\n{st}");
-        assert!(!st.contains("unknown") && !st.contains("older"), "{sample} status:\n{st}");
+        assert!(
+            !st.contains("unknown") && !st.contains("older"),
+            "{sample} status:\n{st}"
+        );
 
         // `drip plugin sync --yes` records them in `drip.plugins` without altering any plugin file.
         good(&copy, &["plugin", "sync", "--yes"]);

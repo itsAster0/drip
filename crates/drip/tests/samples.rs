@@ -111,7 +111,11 @@ fn copied_plugins_match_originals() {
                 format!("{prefix}/{name}")
             };
             let kind = entry.file_type().unwrap();
-            assert!(!kind.is_symlink(), "symlink in plugins: {}", entry.path().display());
+            assert!(
+                !kind.is_symlink(),
+                "symlink in plugins: {}",
+                entry.path().display()
+            );
             if kind.is_dir() {
                 collect(&entry.path(), &rel, all);
             } else {
@@ -168,5 +172,8 @@ fn copied_plugins_match_originals() {
             }
         }
     }
-    assert!(checked_samples >= 5, "expected at least 5 samples with plugins");
+    assert!(
+        checked_samples >= 5,
+        "expected at least 5 samples with plugins"
+    );
 }

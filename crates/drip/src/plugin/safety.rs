@@ -55,8 +55,8 @@ pub fn validate_rel_path(rel: &str) -> Result<(), String> {
 /// and stays inside `project`.
 pub fn check_target(project: &Path, rel: &str) -> Result<PathBuf, String> {
     validate_rel_path(rel)?;
-    let canon_project = fs::canonicalize(project)
-        .map_err(|e| format!("{}: {e}", project.display()))?;
+    let canon_project =
+        fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
     let plugins_dir = project.join("plugins");
     check_not_symlink(&plugins_dir, &canon_project)?;
     let mut cur = plugins_dir;
@@ -69,8 +69,8 @@ pub fn check_target(project: &Path, rel: &str) -> Result<PathBuf, String> {
 
 /// Verifies `project/plugins` itself (if it exists) is a real directory inside `project`, never a symlink.
 pub fn check_plugins_dir(project: &Path) -> Result<PathBuf, String> {
-    let canon_project = fs::canonicalize(project)
-        .map_err(|e| format!("{}: {e}", project.display()))?;
+    let canon_project =
+        fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
     let plugins_dir = project.join("plugins");
     match fs::symlink_metadata(&plugins_dir) {
         Ok(meta) => {
@@ -107,8 +107,7 @@ fn check_not_symlink(path: &Path, canon_project: &Path) -> Result<(), String> {
             if meta.file_type().is_symlink() {
                 return Err(format!("{}: refusing to follow a symlink", path.display()));
             }
-            let canon = fs::canonicalize(path)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let canon = fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
             if !canon.starts_with(canon_project) {
                 return Err(format!(
                     "{}: resolves outside the app folder",
@@ -136,7 +135,10 @@ pub fn read_tree_checked(
         Err(e) => return Err(format!("{}: {e}", target.display())),
     };
     if meta.file_type().is_symlink() {
-        return Err(format!("{}: refusing to follow a symlink", target.display()));
+        return Err(format!(
+            "{}: refusing to follow a symlink",
+            target.display()
+        ));
     }
     if meta.is_file() {
         let bytes = fs::read(&target).map_err(|e| format!("{}: {e}", target.display()))?;
@@ -144,15 +146,12 @@ pub fn read_tree_checked(
         return Ok(out);
     }
     if meta.is_dir() {
-        let canon_project = fs::canonicalize(project)
-            .map_err(|e| format!("{}: {e}", project.display()))?;
+        let canon_project =
+            fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
         walk_dir(&target, top_rel, &canon_project, &mut out)?;
         return Ok(out);
     }
-    Err(format!(
-        "{}: refusing non-regular file",
-        target.display()
-    ))
+    Err(format!("{}: refusing non-regular file", target.display()))
 }
 
 fn walk_dir(
@@ -171,15 +170,14 @@ fn walk_dir(
         if os_name == ".DS_Store" {
             continue;
         }
-        let name = os_name.to_str().ok_or_else(|| {
-            format!("{}: non-UTF-8 file name", entry.path().display())
-        })?;
+        let name = os_name
+            .to_str()
+            .ok_or_else(|| format!("{}: non-UTF-8 file name", entry.path().display()))?;
         let rel = format!("{prefix}/{name}");
         validate_rel_path(&rel)?;
         let path = entry.path();
         check_not_symlink(&path, canon_project)?;
-        let meta = fs::symlink_metadata(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let meta = fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if meta.is_dir() {
             walk_dir(&path, &rel, canon_project, out)?;
         } else if meta.is_file() {
@@ -207,14 +205,12 @@ pub struct Transaction {
 impl Transaction {
     pub fn new(project: &Path) -> Result<Self, String> {
         check_plugins_dir(project)?;
-        let canon = fs::canonicalize(project)
-            .map_err(|e| format!("{}: {e}", project.display()))?;
+        let canon = fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
         let record_path = project.join(RECORD_FILE);
         check_not_symlink(&record_path, &canon)?;
         let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
         let staging = project.join(format!(".drip-plugin-tmp-{}-{seq}", std::process::id()));
-        fs::create_dir(&staging)
-            .map_err(|e| format!("{}: {e}", staging.display()))?;
+        fs::create_dir(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
         Ok(Self {
             project: project.to_path_buf(),
             staging,
@@ -250,11 +246,9 @@ impl Transaction {
         for (rel, bytes) in &self.writes {
             let dest = staged_plugins.join(rel);
             if let Some(parent) = dest.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("{}: {e}", dest.display()))?;
+                fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", dest.display()))?;
             }
-            fs::write(&dest, bytes)
-                .map_err(|e| format!("{}: {e}", dest.display()))?;
+            fs::write(&dest, bytes).map_err(|e| format!("{}: {e}", dest.display()))?;
         }
         let staged_record = self.staging.join(RECORD_FILE);
         if let Some(text) = &self.record {
@@ -293,8 +287,7 @@ impl Transaction {
                         fs::create_dir_all(parent)
                             .map_err(|e| format!("{}: {e}", bak.display()))?;
                     }
-                    fs::rename(&live, &bak)
-                        .map_err(|e| format!("{}: {e}", live.display()))?;
+                    fs::rename(&live, &bak).map_err(|e| format!("{}: {e}", live.display()))?;
                     backed_up.push((bak, live));
                 }
             }
@@ -305,11 +298,9 @@ impl Transaction {
                 let live = plugins_root.join(rel);
                 if let Some(parent) = live.parent() {
                     record_missing_dirs(parent, &plugins_root, &mut created_dirs);
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                    fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
                 }
-                fs::rename(&src, &live)
-                    .map_err(|e| format!("{}: {e}", live.display()))?;
+                fs::rename(&src, &live).map_err(|e| format!("{}: {e}", live.display()))?;
                 placed.push(live);
             }
 

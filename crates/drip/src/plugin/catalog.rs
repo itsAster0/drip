@@ -313,8 +313,8 @@ impl Catalog {
     /// Owner plugin for a top-level entry in `plugins/` (e.g. `http.drip` -> `http`, `http_android` -> `http`).
     pub fn owner_of_entry(&self, entry_name: &str) -> Option<&str> {
         let stem = entry_name.strip_suffix(".drip").unwrap_or(entry_name);
-        if self.plugins.contains_key(stem) {
-            return Some(stem);
+        if let Some((k, _)) = self.plugins.get_key_value(stem) {
+            return Some(k.as_str());
         }
         self.companions.get(stem).map(String::as_str)
     }
@@ -514,7 +514,11 @@ mod tests {
         let http = requirements(catalog.get("http").unwrap());
         assert_eq!(http.hosts, ["Http"]);
         assert!(http.has_native);
-        assert!(http.own_permissions.iter().any(|p| p.xml_line.contains("INTERNET")));
+        assert!(
+            http.own_permissions
+                .iter()
+                .any(|p| p.xml_line.contains("INTERNET"))
+        );
         assert!(!http.settings.is_empty());
 
         let json = requirements(catalog.get("json").unwrap());

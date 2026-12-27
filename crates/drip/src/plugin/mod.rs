@@ -112,11 +112,7 @@ pub fn find_project() -> PathBuf {
     for dir in cwd.ancestors() {
         let has_marker = ["drip.plugins", older::FILE, "main.drip", "app.drip"]
             .iter()
-            .any(|name| {
-                dir.join(name)
-                    .symlink_metadata()
-                    .is_ok_and(|m| m.is_file())
-            });
+            .any(|name| dir.join(name).symlink_metadata().is_ok_and(|m| m.is_file()));
         let has_plugins = dir
             .join("plugins")
             .symlink_metadata()
@@ -124,10 +120,7 @@ pub fn find_project() -> PathBuf {
         if has_marker || has_plugins {
             return dir.to_path_buf();
         }
-        if Some(dir) == home.as_deref()
-            || dir.join(".git").exists()
-            || dir.join(".jj").exists()
-        {
+        if Some(dir) == home.as_deref() || dir.join(".git").exists() || dir.join(".jj").exists() {
             break;
         }
     }
@@ -167,17 +160,16 @@ fn list(project: &Path, catalog: &Catalog) -> Result<(), String> {
         for st in extra {
             let pad = " ".repeat(wide.saturating_sub(st.name.len()) + 2);
             let note = st.notes.first().map(String::as_str).unwrap_or("");
-            anstream::println!(
-                "  {}{pad}[{}] {note}",
-                st.name,
-                styled_kind(&st.kind)
-            );
+            anstream::println!("  {}{pad}[{}] {note}", st.name, styled_kind(&st.kind));
         }
     }
 
     paint::next(&[
         ("drip plugin add <name>", "copies a plugin and what it uses"),
-        ("drip plugin status", "shows which plugins changed or are older"),
+        (
+            "drip plugin status",
+            "shows which plugins changed or are older",
+        ),
     ]);
     Ok(())
 }
@@ -208,7 +200,11 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
                 let list = if files.is_empty() {
                     format!("plugins/{}.drip", p.name)
                 } else {
-                    files.iter().map(|f| format!("plugins/{f}")).collect::<Vec<_>>().join(", ")
+                    files
+                        .iter()
+                        .map(|f| format!("plugins/{f}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 };
                 conflicts.push(format!(
                     "`{}` already has untracked files that differ from this Drip: {list}",
@@ -234,7 +230,11 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
         for (p, st) in &already {
             let note = match st.kind {
                 Kind::Same => String::new(),
-                _ => format!(" ({}; run `drip plugin sync {}`)", kind_label(&st.kind), p.name),
+                _ => format!(
+                    " ({}; run `drip plugin sync {}`)",
+                    kind_label(&st.kind),
+                    p.name
+                ),
             };
             println!("{} is already in this app{note}", p.name);
         }
@@ -264,7 +264,11 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
             }
         }
         for p in &to_adopt {
-            println!("  = {} (already matches this Drip; would record in {})", p.name, record::FILE);
+            println!(
+                "  = {} (already matches this Drip; would record in {})",
+                p.name,
+                record::FILE
+            );
         }
         print_requirements(&to_copy);
         println!("This was only a try: nothing was written");
@@ -311,7 +315,11 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
         }
     }
     for p in &to_adopt {
-        println!("Recorded {} in {} (already matched this Drip)", p.name, record::FILE);
+        println!(
+            "Recorded {} in {} (already matched this Drip)",
+            p.name,
+            record::FILE
+        );
     }
     for (p, st) in &already {
         if st.kind != Kind::Same {
@@ -330,8 +338,8 @@ pub fn add(project: &Path, catalog: &Catalog, names: &[String], tries: bool) -> 
 }
 
 fn check_app_name_collisions(project: &Path, plugins: &[&PluginInfo]) -> Result<(), String> {
-    let index = app::Index::read(project, &Open::new(), app::Request::App)
-        .map_err(|p| p.message)?;
+    let index =
+        app::Index::read(project, &Open::new(), app::Request::App).map_err(|p| p.message)?;
     for p in plugins {
         for module in p.module_names() {
             if let Some(app_file) = index.files.get(&module) {
@@ -391,7 +399,9 @@ fn print_requirements(plugins: &[&PluginInfo]) {
 
     anstream::println!("\n{}", paint::head("What the app needs"));
     for (plugin, effect) in &hosts {
-        println!("  Host ({plugin}): add `needs {effect}(\"example.com\")` in each file that calls {effect}");
+        println!(
+            "  Host ({plugin}): add `needs {effect}(\"example.com\")` in each file that calls {effect}"
+        );
     }
     if !own_perms.is_empty() {
         println!("  Permissions for the app's AndroidManifest.xml:");
@@ -433,7 +443,12 @@ pub fn status(project: &Path, catalog: &Catalog, names: &[String]) -> Result<(),
         return Ok(());
     }
 
-    let wide = selected.iter().map(|s| s.name.len()).max().unwrap_or(0).max(10);
+    let wide = selected
+        .iter()
+        .map(|s| s.name.len())
+        .max()
+        .unwrap_or(0)
+        .max(10);
     let mut needs_sync = false;
     for st in &selected {
         let pad = " ".repeat(wide + 2 - st.name.len());
@@ -447,12 +462,10 @@ pub fn status(project: &Path, catalog: &Catalog, names: &[String]) -> Result<(),
         } else {
             ""
         };
-        anstream::println!(
-            "  {}{pad}{}{origin}{apk}",
-            st.name,
-            styled_kind(&st.kind)
-        );
-        if matches!(st.kind, Kind::Older | Kind::Both | Kind::Unknown) || !st.tracked && st.kind == Kind::Same {
+        anstream::println!("  {}{pad}{}{origin}{apk}", st.name, styled_kind(&st.kind));
+        if matches!(st.kind, Kind::Older | Kind::Both | Kind::Unknown)
+            || !st.tracked && st.kind == Kind::Same
+        {
             needs_sync = true;
         }
         for note in &st.notes {
@@ -644,7 +657,9 @@ pub fn sync(
             ));
         }
         for st in &needing_choice {
-            let p = catalog.get(&st.name).expect("conflict plugin is in catalog");
+            let p = catalog
+                .get(&st.name)
+                .expect("conflict plugin is in catalog");
             let dec = resolve_plugin_interactively(st, p, input, output)?;
             decisions.insert(st.name.clone(), dec);
         }
@@ -677,7 +692,7 @@ pub fn sync(
 
     // Build and commit one atomic transaction.
     let commit = current_commit().to_string();
-    let mut rec = info.record.unwrap_or_default();
+    let mut rec = info.record.clone().unwrap_or_default();
     let mut tx = Transaction::new(project)?;
     let mut native_written = false;
     let mut updated_names: Vec<String> = Vec::new();
@@ -688,7 +703,13 @@ pub fn sync(
             match f.change {
                 FileChange::DripUpdated | FileChange::DripAdded => {
                     let bytes = p.files.get(&f.rel).expect("in catalog").clone();
-                    if f.native || f.rel.ends_with(".drip") && st.disk.get(&f.rel).is_some_and(|old| catalog::drip_interface_changed(old, &bytes)) {
+                    if f.native
+                        || f.rel.ends_with(".drip")
+                            && st
+                                .disk
+                                .get(&f.rel)
+                                .is_some_and(|old| catalog::drip_interface_changed(old, &bytes))
+                    {
                         native_written = true;
                     }
                     tx.write_file(f.rel.clone(), bytes)?;
@@ -875,7 +896,10 @@ fn resolve_plugin_interactively(
                     let _ = write!(output, "{}", simple_diff(&f.rel, mine, theirs));
                 }
                 _ => {
-                    let _ = writeln!(output, "Type `k` (keep mine), `t` (take theirs), `d` (diff), or `s` (skip)");
+                    let _ = writeln!(
+                        output,
+                        "Type `k` (keep mine), `t` (take theirs), `d` (diff), or `s` (skip)"
+                    );
                 }
             }
         }
@@ -983,13 +1007,22 @@ fn describe_file_change(f: &detect::FileStatus) -> Option<String> {
             format!("A plugins/{}{native} (added by this app)", f.rel)
         }
         FileChange::Conflict(ConflictKind::BothModified) => {
-            format!("! plugins/{}{native} (changed by both this app and Drip)", f.rel)
+            format!(
+                "! plugins/{}{native} (changed by both this app and Drip)",
+                f.rel
+            )
         }
         FileChange::Conflict(ConflictKind::AppDeletedDripModified) => {
-            format!("! plugins/{}{native} (deleted by app, updated by Drip)", f.rel)
+            format!(
+                "! plugins/{}{native} (deleted by app, updated by Drip)",
+                f.rel
+            )
         }
         FileChange::Conflict(ConflictKind::AppModifiedDripRemoved) => {
-            format!("! plugins/{}{native} (changed by app, removed by Drip)", f.rel)
+            format!(
+                "! plugins/{}{native} (changed by app, removed by Drip)",
+                f.rel
+            )
         }
         FileChange::Conflict(ConflictKind::AppAddedDripAdded) => {
             format!("! plugins/{}{native} (added by both app and Drip)", f.rel)
@@ -1015,8 +1048,12 @@ fn simple_diff(rel: &str, mine: Option<&[u8]>, theirs: Option<&[u8]>) -> String 
         theirs.and_then(|b| std::str::from_utf8(b).ok()),
     ) else {
         match (mine, theirs) {
-            (None, Some(b)) => out.push_str(&format!("(missing in app; {} bytes in Drip)\n", b.len())),
-            (Some(a), None) => out.push_str(&format!("({} bytes in app; removed in Drip)\n", a.len())),
+            (None, Some(b)) => {
+                out.push_str(&format!("(missing in app; {} bytes in Drip)\n", b.len()))
+            }
+            (Some(a), None) => {
+                out.push_str(&format!("({} bytes in app; removed in Drip)\n", a.len()))
+            }
             _ => out.push_str("(binary files differ)\n"),
         }
         return out;
@@ -1101,7 +1138,8 @@ mod tests {
     use std::io::Cursor;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("drip-plugin-unit-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("drip-plugin-unit-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -1210,7 +1248,10 @@ mod tests {
         let said = String::from_utf8(out).unwrap();
         assert!(said.contains("Needs a new APK"), "{said}");
         assert!(dir.join("plugins/http_android/native/Extra.kt").is_file());
-        assert_eq!(inspect(&dir, &cat2).unwrap().plugins["http"].kind, Kind::Same);
+        assert_eq!(
+            inspect(&dir, &cat2).unwrap().plugins["http"].kind,
+            Kind::Same
+        );
 
         // Interactive conflict on `json`: inspect diff, choose `keep mine`, confirm `yes`.
         let mut out = Vec::new();
@@ -1227,17 +1268,26 @@ mod tests {
         )
         .unwrap();
         let said = String::from_utf8(out).unwrap();
-        assert!(said.contains("-// json app edit") && said.contains("+// json v2"), "{said}");
+        assert!(
+            said.contains("-// json app edit") && said.contains("+// json v2"),
+            "{said}"
+        );
         // App edit is preserved, and status is now `Changed` (not `Both`) on v2!
         assert_eq!(
             fs::read_to_string(dir.join("plugins/json.drip")).unwrap(),
             "// json app edit\n"
         );
-        assert_eq!(inspect(&dir, &cat2).unwrap().plugins["json"].kind, Kind::Changed);
+        assert_eq!(
+            inspect(&dir, &cat2).unwrap().plugins["json"].kind,
+            Kind::Changed
+        );
 
         // When Drip v3 arrives, `json` becomes `Both` again; choosing `take theirs` adopts v3.
         let cat3 = fake_catalog(3);
-        assert_eq!(inspect(&dir, &cat3).unwrap().plugins["json"].kind, Kind::Both);
+        assert_eq!(
+            inspect(&dir, &cat3).unwrap().plugins["json"].kind,
+            Kind::Both
+        );
         let mut out = Vec::new();
         sync(
             &dir,
@@ -1255,7 +1305,10 @@ mod tests {
             fs::read_to_string(dir.join("plugins/json.drip")).unwrap(),
             "// json v3\n"
         );
-        assert_eq!(inspect(&dir, &cat3).unwrap().plugins["json"].kind, Kind::Same);
+        assert_eq!(
+            inspect(&dir, &cat3).unwrap().plugins["json"].kind,
+            Kind::Same
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1287,7 +1340,10 @@ mod tests {
         )
         .unwrap();
         let said = String::from_utf8(out).unwrap();
-        assert!(said.contains("renamed to `web`") && said.contains("no longer shipped"), "{said}");
+        assert!(
+            said.contains("renamed to `web`") && said.contains("no longer shipped"),
+            "{said}"
+        );
         // Files stay untouched so the app keeps building.
         assert!(dir.join("plugins/http.drip").is_file());
         assert!(dir.join("plugins/json.drip").is_file());

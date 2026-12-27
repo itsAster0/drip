@@ -95,7 +95,10 @@ const OTHERS: [(&str, &str, bool); 16] = [
 
 /// `outbox` needs the real plugin for jobs, so whoever uses it gets both.
 const FOR_OUTBOX: [(&str, &str); 2] = [
-    ("background", include_str!("../../../plugins/background.drip")),
+    (
+        "background",
+        include_str!("../../../plugins/background.drip"),
+    ),
     ("outbox", include_str!("../../../plugins/outbox.drip")),
 ];
 

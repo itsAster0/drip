@@ -31,10 +31,7 @@ impl Record {
         match fs::symlink_metadata(&path) {
             Ok(meta) => {
                 if meta.file_type().is_symlink() {
-                    return Err(format!(
-                        "{}: refusing to follow a symlink",
-                        path.display()
-                    ));
+                    return Err(format!("{}: refusing to follow a symlink", path.display()));
                 }
                 if !meta.is_file() {
                     return Err(format!("{}: expected a regular file", path.display()));
@@ -74,9 +71,9 @@ impl Record {
                         "line {line_no}: file entry appears before any `plugin` header"
                     ));
                 };
-                let (rel, hash) = trimmed.rsplit_once(' ').ok_or_else(|| {
-                    format!("line {line_no}: expected `<path> <sha256>`")
-                })?;
+                let (rel, hash) = trimmed
+                    .rsplit_once(' ')
+                    .ok_or_else(|| format!("line {line_no}: expected `<path> <sha256>`"))?;
                 let rel = rel.trim();
                 validate_rel_path(rel).map_err(|why| format!("line {line_no}: {why}"))?;
                 if !is_sha256(hash) {
@@ -85,7 +82,11 @@ impl Record {
                     ));
                 }
                 let entry = plugins.get_mut(plugin).expect("current plugin exists");
-                if entry.files.insert(rel.to_string(), hash.to_string()).is_some() {
+                if entry
+                    .files
+                    .insert(rel.to_string(), hash.to_string())
+                    .is_some()
+                {
                     return Err(format!(
                         "line {line_no}: duplicate file `{rel}` in plugin `{plugin}`"
                     ));
@@ -93,9 +94,7 @@ impl Record {
             } else {
                 let parts: Vec<&str> = trimmed.split_whitespace().collect();
                 let ["plugin", name, commit] = parts.as_slice() else {
-                    return Err(format!(
-                        "line {line_no}: expected `plugin <name> <commit>`"
-                    ));
+                    return Err(format!("line {line_no}: expected `plugin <name> <commit>`"));
                 };
                 validate_name(name).map_err(|why| format!("line {line_no}: {why}"))?;
                 if !is_commit(commit) {
@@ -136,13 +135,7 @@ impl Record {
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = sha256(bytes);
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut hex, "{byte:02x}");
-    }
-    hex
+    sha256(bytes).to_string()
 }
 
 pub fn current_commit() -> &'static str {
@@ -161,18 +154,13 @@ pub fn short_commit(commit: &str) -> &str {
 }
 
 fn is_sha256(text: &str) -> bool {
-    text.len() == 64
-        && text
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn is_commit(text: &str) -> bool {
     text == "unknown"
         || ((7..=64).contains(&text.len())
-            && text
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+            && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
 #[cfg(test)]

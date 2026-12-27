@@ -77,29 +77,9 @@ pub struct PluginStatus {
     pub notes: Vec<String>,
     /// Disk bytes currently present for this plugin (rel -> bytes).
     pub disk: BTreeMap<String, Vec<u8>>,
-    /// Base hashes (either from `drip.plugins` or proven from git) when known.
-    pub base: Option<BTreeMap<String, String>>,
 }
 
 impl PluginStatus {
-    pub fn has_conflicts(&self) -> bool {
-        self.files
-            .iter()
-            .any(|f| matches!(f.change, FileChange::Conflict(_)))
-    }
-
-    pub fn has_drip_changes(&self) -> bool {
-        self.files.iter().any(|f| {
-            matches!(
-                f.change,
-                FileChange::DripUpdated
-                    | FileChange::DripAdded
-                    | FileChange::DripRemoved
-                    | FileChange::Conflict(_)
-            )
-        })
-    }
-
     /// True if taking Drip's changes would add, modify, or remove native code or a native effect interface.
     pub fn needs_new_apk(&self, catalog: &Catalog) -> bool {
         let info = catalog.get(&self.name);
@@ -147,8 +127,8 @@ pub fn inspect(project: &Path, catalog: &Catalog) -> Result<Inspection, String> 
     // Collect top-level entries currently in `plugins/`.
     let mut disk_entries: BTreeSet<String> = BTreeSet::new();
     if plugins_dir.is_dir() {
-        let entries = fs::read_dir(&plugins_dir)
-            .map_err(|e| format!("{}: {e}", plugins_dir.display()))?;
+        let entries =
+            fs::read_dir(&plugins_dir).map_err(|e| format!("{}: {e}", plugins_dir.display()))?;
         for entry in entries {
             let entry = entry.map_err(|e| format!("{}: {e}", plugins_dir.display()))?;
             let os = entry.file_name();
@@ -221,7 +201,6 @@ pub fn inspect(project: &Path, catalog: &Catalog) -> Result<Inspection, String> 
                 files: Vec::new(),
                 notes: vec![format!("plugins/{entry} (app plugin)")],
                 disk: BTreeMap::new(),
-                base: None,
             },
         );
     }
@@ -270,7 +249,6 @@ fn inspect_tracked(
             files: Vec::new(),
             notes,
             disk,
-            base: Some(entry.files.clone()),
         });
     }
 
@@ -289,7 +267,6 @@ fn inspect_tracked(
             files: Vec::new(),
             notes,
             disk,
-            base: Some(entry.files.clone()),
         });
     };
 
@@ -303,7 +280,6 @@ fn inspect_tracked(
         files,
         notes: Vec::new(),
         disk,
-        base: Some(entry.files.clone()),
     })
 }
 
@@ -342,16 +318,19 @@ fn inspect_untracked(
             files,
             notes: vec!["not recorded in drip.plugins yet".into()],
             disk,
-            base: None,
         });
     }
 
     // 2. Try to prove exact origin from a local Drip git repo (never guess).
     if let Some(repo) = drip_repo
-        && let Some((commit, base_hashes)) = prove_origin_from_git(project, repo, info, &disk_hashes)
+        && let Some((commit, base_hashes)) =
+            prove_origin_from_git(project, repo, info, &disk_hashes)
     {
         let (kind, files) = compare_three_way(&base_hashes, &disk, info);
-        let short = &commit[..commit.len().min(8)];
+        let note = format!(
+            "not in drip.plugins; matched Drip commit {}",
+            &commit[..commit.len().min(8)]
+        );
         return Ok(PluginStatus {
             name: info.name.clone(),
             kind,
@@ -359,9 +338,8 @@ fn inspect_untracked(
             commit: Some(commit),
             proven_from_git: true,
             files,
-            notes: vec![format!("not in drip.plugins; matched Drip commit {short}")],
+            notes: vec![note],
             disk,
-            base: Some(base_hashes),
         });
     }
 
@@ -389,9 +367,8 @@ fn inspect_untracked(
         });
     }
 
-    let mut notes = vec![
-        "not in drip.plugins; differs from this Drip and origin cannot be proven".into(),
-    ];
+    let mut notes =
+        vec!["not in drip.plugins; differs from this Drip and origin cannot be proven".into()];
     if has_uncommitted_git_edits(project, &info.top_entries()) {
         notes.push("has uncommitted changes in git".into());
     }
@@ -405,7 +382,6 @@ fn inspect_untracked(
         files,
         notes,
         disk,
-        base: None,
     })
 }
 
@@ -506,7 +482,10 @@ fn compare_three_way(
     (kind, files)
 }
 
-fn files_differ_from_base(disk: &BTreeMap<String, Vec<u8>>, base: &BTreeMap<String, String>) -> bool {
+fn files_differ_from_base(
+    disk: &BTreeMap<String, Vec<u8>>,
+    base: &BTreeMap<String, String>,
+) -> bool {
     if disk.len() != base.len() {
         return true;
     }
@@ -609,7 +588,10 @@ fn candidate_drip_commits(project: &Path, drip_repo: &Path, top_entries: &[Strin
         let pinned = text.trim();
         if pinned.len() >= 7
             && pinned.bytes().all(|b| b.is_ascii_hexdigit())
-            && let Some(full) = git_stdout(drip_repo, &["rev-parse", "--verify", &format!("{pinned}^{{commit}}")])
+            && let Some(full) = git_stdout(
+                drip_repo,
+                &["rev-parse", "--verify", &format!("{pinned}^{{commit}}")],
+            )
         {
             commits.push(full);
         }
@@ -644,12 +626,17 @@ fn drip_plugin_tree_at(
     commit: &str,
     top_entries: &[String],
 ) -> Option<BTreeMap<String, String>> {
-    for prefix in ["plugins", "samples/phone/plugins", "samples/weather/plugins"] {
+    for prefix in [
+        "plugins",
+        "samples/phone/plugins",
+        "samples/weather/plugins",
+    ] {
         let mut tree = BTreeMap::new();
         let mut found_all = true;
         for entry in top_entries {
             let spec = format!("{prefix}/{entry}");
-            let Some(listed) = git_stdout(drip_repo, &["ls-tree", "-r", commit, "--", &spec]) else {
+            let Some(listed) = git_stdout(drip_repo, &["ls-tree", "-r", commit, "--", &spec])
+            else {
                 found_all = false;
                 break;
             };
@@ -703,7 +690,8 @@ fn app_plugin_history(project: &Path, top_entries: &[String]) -> Vec<BTreeMap<St
         let mut tree = BTreeMap::new();
         for entry in top_entries {
             let repo_path = format!("{prefix}plugins/{entry}");
-            let Some(listed) = git_stdout(project, &["ls-tree", "-r", commit, "--", &repo_path]) else {
+            let Some(listed) = git_stdout(project, &["ls-tree", "-r", commit, "--", &repo_path])
+            else {
                 continue;
             };
             for line in listed.lines() {
@@ -733,7 +721,11 @@ fn has_uncommitted_git_edits(project: &Path, top_entries: &BTreeSet<String>) -> 
     if !app_has_git(project) {
         return false;
     }
-    let mut args = vec!["status".to_string(), "--porcelain".to_string(), "--".to_string()];
+    let mut args = vec![
+        "status".to_string(),
+        "--porcelain".to_string(),
+        "--".to_string(),
+    ];
     for entry in top_entries {
         args.push(format!("plugins/{entry}"));
     }
@@ -742,7 +734,12 @@ fn has_uncommitted_git_edits(project: &Path, top_entries: &BTreeSet<String>) -> 
 }
 
 fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -751,6 +748,11 @@ fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
 }
 
 fn git_bytes(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .ok()?;
     out.status.success().then_some(out.stdout)
 }
