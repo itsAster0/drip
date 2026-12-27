@@ -32,8 +32,8 @@ pub enum Outcome {
     Bug(Failure),
     /// `else undo`, or its scope closed.
     Stopped,
-    /// `sleep` said to stop.
-    TooLong,
+    /// `sleep` said to stop. When that happened during `Clock.move(by)` with an active `on every`, carries `Some(by)`.
+    TooLong(#[allow(dead_code)] Option<i64>),
     /// It needs this effect, which only a phone has.
     Needs(String),
 }
@@ -826,6 +826,7 @@ fn once(
     }
     // Time only goes on while everything waits, so the order never depends on how fast this computer is.
     let mut timers = Timers::default();
+    let mut moving: Option<(u64, i64)> = None;
     // The calls of `event { }` with the task of each, and whether that came to its end.
     let mut events: HashMap<u64, (u64, bool)> = HashMap::new();
     let mut asked: HashMap<u64, Asked> = HashMap::new();
@@ -901,10 +902,14 @@ fn once(
                     inputs,
                 } => {
                     if let ("Clock.move", [Value::Int(time)]) = (live.vm.text(*effect), &**inputs) {
+                        moving = Some((*call, *time));
                         meter.begin(&live, *call, format!("Clock.move({})", duration(*time)));
                     }
                 }
                 Out::Cancel { call } => {
+                    if moving.is_some_and(|(id, _)| id == *call) {
+                        moving = None;
+                    }
                     if let Some(beside) = &mut beside {
                         beside.cancel(*call);
                     }
@@ -1186,7 +1191,8 @@ fn once(
         let tick = tick.map(|at| *now + Duration::from_millis((at - clock) as u64));
         if let Some(tick) = tick.filter(|&at| at <= next) {
             if !time.sleep(tick - *now) {
-                return Outcome::TooLong;
+                let by = moving.filter(|_| live.has_view_every()).map(|(_, by)| by);
+                return Outcome::TooLong(by);
             }
             *now = tick;
             said.made_up = time.made_up(*now);
@@ -1196,7 +1202,8 @@ fn once(
             continue;
         }
         if !time.sleep(next.saturating_sub(*now)) {
-            return Outcome::TooLong;
+            let by = moving.filter(|_| timers.has_every()).map(|(_, by)| by);
+            return Outcome::TooLong(by);
         }
         *now = next.max(*now);
         said.made_up = time.made_up(*now);
@@ -1208,6 +1215,9 @@ fn once(
             continue;
         }
         let call = timers.over(*now).expect("it was due next");
+        if moving.is_some_and(|(id, _)| id == call) {
+            moving = None;
+        }
         if asked.contains_key(&call) {
             draw(&mut live, &mut said, &mut window, &mut meter);
             // What it shows now may have begun something, such as a fetch.

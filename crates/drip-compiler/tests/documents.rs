@@ -287,7 +287,7 @@ fn run(app: &App) -> (usize, String) {
                 wrong += &format!("{name}: bug {why}\n");
                 continue;
             }
-            Outcome::Stopped | Outcome::TooLong => {
+            Outcome::Stopped | Outcome::TooLong(_) => {
                 wrong += &format!("{name}: stopped\n");
                 continue;
             }

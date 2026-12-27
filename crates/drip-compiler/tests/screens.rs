@@ -80,7 +80,7 @@ fn every_test_ends_as_it_says() {
                 bug => format!("{bug:?}"),
             },
             Outcome::Stopped => "stopped".into(),
-            Outcome::TooLong => "too long".into(),
+            Outcome::TooLong(_) => "too long".into(),
             Outcome::Needs(effect) => format!("needs {effect}"),
         };
         let want = match name.as_str() {

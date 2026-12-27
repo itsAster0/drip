@@ -96,7 +96,7 @@ fn run(text: &str) -> String {
         Outcome::Gave(results) => built
             .show(main, &results)
             .unwrap_or_else(|it| format!("error {it}")),
-        Outcome::Stopped | Outcome::TooLong => "stopped".into(),
+        Outcome::Stopped | Outcome::TooLong(_) => "stopped".into(),
         Outcome::Needs(effect) => format!("needs {effect}"),
     }
 }

@@ -1300,7 +1300,7 @@ test "a like without network goes back" {
   [`was`](saved.md#a-new-name) can be tested. It has to be of the type that the `was` says, when that says one. The test begins with new state and none of the answers. What still waited is lost, as on a phone, but the time goes on.
 - `Clock.move` also runs each `job` that is due, one at a time: whatever a [word](#words-that-make-a-name) made with a function in it and a field
   `every` or `at`, or that a [stand-in](#a-stand-in-for-tests) planned with `Clock.wake`. One that fails is tried again after 30 seconds, and then after twice as long each time, as Android does it.
-  An `at` is a time of day, and the days of a test are in UTC.
+  An `at` is a time of day, and the days of a test are in UTC. Each tick of an active `on every` runs during `Clock.move` because it can change state, so moving over years hits the wait limit; move the clock before opening the screen with `on every`, or use `answer(Clock.now, ..)` for a fixed time.
 - `after:` says how long an answer takes. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.
 - In a test, `check` accepts a `private bool`. When a comparison is private the report keeps neither side, since even the other side can identify the value.
   A list of private items can count with a private condition. The count stays private.

@@ -904,7 +904,7 @@ fn try_app(seed: u64) -> Option<Counts> {
             }
             Outcome::Bug(failure) => panic!("seed {seed}\n{text}\n{failure}"),
             Outcome::Stopped => panic!("seed {seed}\n{text}\nit was stopped"),
-            Outcome::TooLong => panic!("seed {seed}\n{text}\nit never ends"),
+            Outcome::TooLong(_) => panic!("seed {seed}\n{text}\nit never ends"),
             Outcome::Needs(effect) => panic!("seed {seed}\n{text}\nit needs {effect}"),
         }
     }

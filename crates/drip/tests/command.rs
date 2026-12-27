@@ -703,6 +703,67 @@ fn waiting_in_a_test_takes_no_time() {
     );
 }
 
+#[test]
+fn clock_move_over_years_with_every_explains_what_to_do() {
+    let text = r#"
+state ticks = 0
+state shown = 0
+on every(10s) { ticks += 1 }
+screen Home() {
+  on every(10s) { shown += 1 }
+  text("{shown}")
+}
+test "file every hits limit" {
+  Clock.move(56 * 365d)
+}
+test "fixed time with answer works" {
+  answer(Clock.now, Clock.epoch() + 56 * 365d)
+  check(Clock.now() == Clock.epoch() + 56 * 365d)
+}
+"#;
+    let (_, code, out) = drip("clock-years-file", &[("a.drip", text)], &["test", "a.drip"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("passed: fixed time with answer works")
+            && out.contains("failed: file every hits limit")
+            && out.contains("It waited 1000000 times during `Clock.move(20440d)` because an `on every` runs on each tick")
+            && out.contains("Move the clock before opening the screen with `on every`, use `answer(Clock.now, ..)`"),
+        "{out}"
+    );
+
+    let screen_only = r#"
+state shown = 0
+screen Home() {
+  on every(10s) { shown += 1 }
+  text("{shown}")
+}
+test "move before opening screen works in one step" {
+  Clock.move(56 * 365d)
+  open(Home())
+  check(Clock.now() == Clock.epoch() + 56 * 365d)
+  Clock.move(30s)
+  check(shown == 3)
+}
+test "screen every hits limit" {
+  open(Home())
+  Clock.move(56 * 365d)
+}
+"#;
+    let (_, code, out) = drip(
+        "clock-years-screen",
+        &[("a.drip", screen_only)],
+        &["test", "a.drip"],
+    );
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("passed: move before opening screen works in one step")
+            && out.contains("failed: screen every hits limit")
+            && out.contains("It waited 1000000 times during `Clock.move(20440d)` because an `on every` runs on each tick")
+            && out.contains("Move the clock before opening the screen with `on every`, use `answer(Clock.now, ..)`"),
+        "{out}"
+    );
+}
+
 /// A bug in an event of a test is shown with its line and what called it. An `else undo` outside of one says what to do.
 /// A phone draws after a press, so what comes to the screen then has begun when time goes on, also when the test doesn't look.
 #[test]

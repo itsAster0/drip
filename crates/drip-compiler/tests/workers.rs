@@ -509,7 +509,7 @@ test "together runs workers in parallel" {
             }
             Outcome::Bug(f) => panic!("{name}: bug {f}"),
             Outcome::Stopped => panic!("{name}: stopped"),
-            Outcome::TooLong => panic!("{name}: too long"),
+            Outcome::TooLong(_) => panic!("{name}: too long"),
             Outcome::Needs(e) => panic!("{name}: needs {e}"),
         }
     }

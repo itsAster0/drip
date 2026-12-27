@@ -15,7 +15,9 @@ use clap::builder::styling::Style;
 use drip_code::Bug;
 use drip_compiler::environment::Mode;
 use drip_compiler::typed::{self, DeclKind, Id};
-use drip_compiler::{Built, Error, Lines, Looked, Spot, Why, build_for, build_to_run, show_place};
+use drip_compiler::{
+    Built, Error, Lines, Looked, Spot, Why, build_for, build_to_run, duration, show_place,
+};
 use drip_engine::window::{Seen, Want};
 use drip_vm::{Failure, Limits};
 use std::path::{Path, PathBuf};
@@ -132,7 +134,11 @@ pub fn bug(file: &str, report: &str) -> bool {
 fn why_not(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Needs(effect) => format!("`{effect}` works only on a phone"),
-        Outcome::TooLong => format!("It waited {PAUSES} times and still didn't end"),
+        Outcome::TooLong(Some(by)) => format!(
+            "It waited {PAUSES} times during `Clock.move({})` because an `on every` runs on each tick\n  Move the clock before opening the screen with `on every`, use `answer(Clock.now, ..)` for a fixed time, or move over a shorter span",
+            duration(*by)
+        ),
+        Outcome::TooLong(None) => format!("It waited {PAUSES} times and still didn't end"),
         _ => "An `else undo` stopped it, or its scope closed. Write `event { }` around the call, as for a tap"
             .into(),
     }

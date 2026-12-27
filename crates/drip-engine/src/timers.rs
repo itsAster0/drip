@@ -140,6 +140,11 @@ impl Timers {
         self.first().map(|at| self.waits[at].due)
     }
 
+    /// Whether an `on every` is waiting for its next turn.
+    pub fn has_every(&self) -> bool {
+        self.waits.iter().any(|wait| wait.turn.is_some())
+    }
+
     /// A call that is over by now.
     pub fn over(&mut self, now: Duration) -> Option<u64> {
         let at = self.first().filter(|&at| self.waits[at].due <= now)?;

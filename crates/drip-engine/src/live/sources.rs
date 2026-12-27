@@ -272,6 +272,11 @@ impl<I: Interpreter> Live<I> {
         due.into_iter().chain(ends.into_iter().flatten()).min()
     }
 
+    /// Whether a shown view has an `on every` waiting for its next turn.
+    pub fn has_view_every(&self) -> bool {
+        !self.views.hidden && self.views.next_on().is_some()
+    }
+
     /// The network is back or another one, so nothing waits after a failure any more. What is connected begins again, because the old
     /// connection can be gone without anybody hearing of it.
     pub fn online(&mut self, out: &mut impl Outside) {

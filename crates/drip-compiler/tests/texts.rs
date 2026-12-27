@@ -75,7 +75,7 @@ fn run(text: &str, texts: &[(&str, &str)]) -> String {
         },
         Outcome::Bug(failure) => format!("bug {:?}", failure.bug),
         Outcome::Needs(effect) => format!("needs {effect}"),
-        Outcome::Stopped | Outcome::TooLong => "stopped".into(),
+        Outcome::Stopped | Outcome::TooLong(_) => "stopped".into(),
     }
 }
 

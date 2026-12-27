@@ -30,6 +30,6 @@ pub fn run(built: &Built, start: &str) -> Result<Vec<Value>, Stopped> {
             })
         }
         Outcome::Needs(effect) => stopped(format!("`{effect}` doesn't work in the build")),
-        Outcome::Stopped | Outcome::TooLong => stopped("It didn't come to its end".into()),
+        Outcome::Stopped | Outcome::TooLong(_) => stopped("It didn't come to its end".into()),
     }
 }
