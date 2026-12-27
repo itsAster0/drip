@@ -418,6 +418,8 @@ pub struct Tree {
     motions: Field<Vec<Motion>>,
     /// Whether the page is light, for the letters of the phone's own bars. Not known before the first theme.
     light: Field<Option<bool>>,
+    /// Effective `(unit, font_scale)` sent to the renderer when display scaling is active.
+    scale: Field<Option<[f32; 2]>>,
     /// The renderer has begun again and has no tables.
     bare: bool,
     focus: Option<Id>,
@@ -569,6 +571,7 @@ impl Tree {
             colors_sent: 0,
             motions: Field::new(Vec::new()),
             light: Field::new(None),
+            scale: Field::new(None),
             bare: false,
             focus: None,
             typing: None,
@@ -1353,6 +1356,14 @@ impl Tree {
         self.light.set(Some(light));
     }
 
+    pub fn set_scale(&mut self, unit: f32, font_scale: f32) {
+        self.scale.set(Some([unit, font_scale]));
+    }
+
+    pub fn has_scale(&self) -> bool {
+        self.scale.now.is_some()
+    }
+
     /// The next block that `present` gives can have the room of this one.
     pub fn reuse(&mut self, block: Vec<u8>) {
         self.room.out = block;
@@ -1411,6 +1422,8 @@ impl Tree {
         let n = self.known_scroll(id)?;
         // The place counts with all that has moved so far. Only what moves from here on comes on top of it.
         self.paint[n].shift = [0; 2];
+        // A later `scroll_to` in the same block supersedes an earlier one (such as a remembered scroll position).
+        self.scroll_to.retain(|&(scroll, ..)| scroll != id);
         self.scroll_to.push((id, to, way));
         Ok(())
     }

@@ -10,17 +10,22 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.ContextThemeWrapper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.autofill.AutofillManager
 import android.view.inputmethod.InputMethodManager
 import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** The main thread's half: the views, and everything they share. */
 internal class Screen(
@@ -74,6 +79,18 @@ internal class Screen(
     /** To where reading goes. */
     var direction = context.resources.configuration.layoutDirection
         private set
+
+    /** Effective display density and font scale from the engine, or the phone's own before any `scale` change. */
+    var unit = context.resources.displayMetrics.density
+        private set
+    var fontScale = context.resources.configuration.fontScale
+        private set
+    private var hasEngineScale = false
+    private var scaledContext: Context? = null
+    private var scaledDpi = 0
+    private var scaledFont = 0f
+    private var scaledDark = -1
+    private var scaledDir = -1
 
     val root = WindowPart(this)
 
@@ -195,6 +212,7 @@ internal class Screen(
                 recolour(root)
             }
             LIGHT -> light(change.flag)
+            SCALE -> (change.value as FloatArray).let { scale(it[0], it[1]) }
             ZOOM -> (change.value as FloatArray).let { (view as BoxPart).zooms(it[0], it[1]) }
             OFFERS -> {
                 @Suppress("UNCHECKED_CAST")
@@ -327,6 +345,49 @@ internal class Screen(
         if (view is Group) for (i in 0 until view.childCount) recolour(view.getChildAt(i))
     }
 
+    /** Context with effective display density and font scale for native plugin views. */
+    fun phoneContext(): Context {
+        val current = context.resources.configuration
+        val targetDpi = (unit * 160f).roundToInt().coerceAtLeast(1)
+        val dark = current.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (current.densityDpi == targetDpi && abs(current.fontScale - fontScale) < 0.001f) {
+            return context
+        }
+        scaledContext?.let { cached ->
+            if (scaledDpi == targetDpi && abs(scaledFont - fontScale) < 0.001f && scaledDark == dark && scaledDir == direction) {
+                return cached
+            }
+        }
+        val config = Configuration(current).apply {
+            densityDpi = targetDpi
+            fontScale = this@Screen.fontScale
+        }
+        val wrapped = ContextThemeWrapper(context.createConfigurationContext(config), context.theme)
+        scaledContext = wrapped
+        scaledDpi = targetDpi
+        scaledFont = fontScale
+        scaledDark = dark
+        scaledDir = direction
+        return wrapped
+    }
+
+    private fun scale(newUnit: Float, newFontScale: Float) {
+        hasEngineScale = true
+        if (unit == newUnit && fontScale == newFontScale) return
+        unit = newUnit
+        fontScale = newFontScale
+        scaledContext = null
+        fun rescale(view: View) {
+            if (view is PhonePart) {
+                view.rescale()
+                view.content?.let(::rescale)
+                return
+            }
+            if (view is Group) for (i in 0 until view.childCount) rescale(view.getChildAt(i))
+        }
+        rescale(root)
+    }
+
     private fun giveFocus() {
         val view = focus?.view
         if (view == null) {
@@ -418,6 +479,11 @@ internal class Screen(
         texts.mirrored = now == View.LAYOUT_DIRECTION_RTL
         texts.larger = configuration.fontScale
         if (Build.VERSION.SDK_INT >= 31) texts.bolder = configuration.fontWeightAdjustment
+        scaledContext = null
+        if (!hasEngineScale) {
+            unit = context.resources.displayMetrics.density
+            fontScale = configuration.fontScale
+        }
         if (direction == now) return
         direction = now
         // Screen readers go through the parts in this direction, and fields lean to its start.
@@ -680,10 +746,20 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         )
     }
 
+    private fun displayShort(): Int {
+        val wm = context.getSystemService(WindowManager::class.java) ?: return minOf(width, height)
+        if (Build.VERSION.SDK_INT >= 30) return From30.displayShort(wm)
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealMetrics(metrics)
+        return minOf(metrics.widthPixels, metrics.heightPixels)
+    }
+
     private fun window(settings: Configuration, left: Int, top: Int, right: Int, bottom: Int, keyboard: Int) = Window(
         width, height, resources.displayMetrics.density, settings.fontScale, left, top, right, bottom, keyboard,
         dark = settings.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
         lessMotion = !ValueAnimator.areAnimatorsEnabled(),
         mirrored = screen.direction == LAYOUT_DIRECTION_RTL,
+        shortSide = displayShort(),
     )
 }

@@ -16,6 +16,10 @@ pub struct Settings {
     pub waiting: u32,
     pub steps: u32,
     pub kept: u32,
+    /// Target phone width in units. Zero keeps the phone's own display size.
+    pub display_width: u32,
+    /// Max percentage the display size may scale up or down from the phone's own.
+    pub display_limit: u32,
 }
 
 impl Default for Settings {
@@ -32,13 +36,15 @@ impl Default for Settings {
             waiting: 64,
             steps: 100_000_000,
             kept: 32,
+            display_width: 0,
+            display_limit: 15,
         }
     }
 }
 
 impl Settings {
     /// In wire order. The compiler uses the same bounds for its diagnostics.
-    pub fn fields(self) -> [(&'static str, u32, u32, u32); 11] {
+    pub fn fields(self) -> [(&'static str, u32, u32, u32); 13] {
         [
             ("memory", self.memory, 32 * MB, 512 * MB),
             ("memory warn at", self.warn, 1, 99),
@@ -56,12 +62,15 @@ impl Settings {
             ("workers waiting", self.waiting, 1, 1024),
             ("script steps", self.steps, 10_000_000, 500_000_000),
             ("source kept", self.kept, 0, 1024),
+            ("display width", self.display_width, 320, 520),
+            ("display limit", self.display_limit, 0, 25),
         ]
     }
 
     pub fn valid(self) -> bool {
         self.fields().iter().all(|&(key, value, low, high)| {
-            (key == "workers" && value == 0) || (low..=high).contains(&value)
+            (matches!(key, "workers" | "display width") && value == 0)
+                || (low..=high).contains(&value)
         })
     }
 }
@@ -93,12 +102,12 @@ mod tests {
         let empty = encode(&module);
         module.settings.memory = 256 * MB;
         let bytes = encode(&module);
-        assert_eq!(bytes.len(), empty.len() + 44);
+        assert_eq!(bytes.len(), empty.len() + 52);
         assert_eq!(
             check(decode(&bytes).unwrap()).unwrap().settings,
             module.settings
         );
-        for index in 0..11 {
+        for index in 0..13 {
             let mut bad = bytes.clone();
             let at = empty.len() + 4 * index;
             bad[at..at + 4].fill(255);

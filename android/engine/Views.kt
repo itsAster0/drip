@@ -11,16 +11,30 @@ import java.nio.ByteOrder
 
 /** The native views of the plugins, for `Renderer`. */
 fun Plugins.phones(): Map<String, PhoneMaker> = views.mapValues { (_, make) ->
-    { _, call ->
-        val made = make(app) { function, inputs ->
-            // Here and now, because it can be a list that the view goes on to change.
-            val bytes = Bytes().values(inputs.toList()).take()
-            if (Looper.myLooper() == Looper.getMainLooper()) call(function, bytes) else app.main { call(function, bytes) }
+    { context, call ->
+        val before = app.displayContext
+        app.displayContext = context
+        val made = try {
+            make(app) { function, inputs ->
+                // Here and now, because it can be a list that the view goes on to change.
+                val bytes = Bytes().values(inputs.toList()).take()
+                if (Looper.myLooper() == Looper.getMainLooper()) call(function, bytes) else app.main { call(function, bytes) }
+            }
+        } finally {
+            app.displayContext = before
         }
         object : PhoneBox {
             override val view = made.view
             override fun content(view: View) = made.content!!(view)
-            override fun data(bytes: ByteBuffer) = made.show(Slots(bytes.order(ByteOrder.LITTLE_ENDIAN).values().toMutableList()))
+            override fun data(bytes: ByteBuffer) {
+                val prev = app.displayContext
+                app.displayContext = context
+                try {
+                    made.show(Slots(bytes.order(ByteOrder.LITTLE_ENDIAN).values().toMutableList()))
+                } finally {
+                    app.displayContext = prev
+                }
+            }
         }
     }
 }

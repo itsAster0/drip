@@ -1364,6 +1364,30 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         check(mistake(Writer.block().scrollTo(1, 0, 100, 3).take()) != null) { "scroll_to way 3 accepted" }
     },
 
+    "scale updates renderer unit and native plugin view context" to {
+        show {
+            scale(2f, 1.5f)
+            make(1, Writer.PHONE).put(0, 1, 0).place(1, 0, 200, 400, 120).phone(1, "words", "scaled".toByteArray())
+        }
+        val firstDensity = main {
+            val view = (find(1) as android.view.ViewGroup).getChildAt(0) as android.widget.TextView
+            view.resources.displayMetrics.density to view.resources.configuration.fontScale
+        }
+        check(abs(firstDensity.first - 2f) < 0.05f) { "expected plugin density ~2.0, got ${firstDensity.first}" }
+        check(abs(firstDensity.second - 1.5f) < 0.05f) { "expected plugin fontScale ~1.5, got ${firstDensity.second}" }
+        // Live rescale updates existing PhonePart immediately.
+        show { scale(3f, 1f) }
+        val nextDensity = main {
+            val view = (find(1) as android.view.ViewGroup).getChildAt(0) as android.widget.TextView
+            view.resources.displayMetrics.density to view.resources.configuration.fontScale
+        }
+        check(abs(nextDensity.first - 3f) < 0.05f) { "expected rescaled density ~3.0, got ${nextDensity.first}" }
+        check(abs(nextDensity.second - 1f) < 0.05f) { "expected rescaled fontScale ~1.0, got ${nextDensity.second}" }
+        // Invalid scale values are refused.
+        check(mistake(Writer.block().scale(0f, 1f).take()) != null) { "zero unit accepted" }
+        check(mistake(Writer.block().scale(1f, 0f).take()) != null) { "zero fontScale accepted" }
+    },
+
     "back" to {
         key(KeyEvent.KEYCODE_BACK)
         heard("back")

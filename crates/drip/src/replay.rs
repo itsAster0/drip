@@ -917,8 +917,14 @@ impl<'a> Run<'a> {
             return None;
         };
         let unit: f32 = unit.parse().ok().filter(|it: &f32| *it > 0.0)?;
-        let [edges @ .., dark, still, rtl] = rest else {
-            return None;
+        let (edges, dark, still, rtl, short) = match rest {
+            [e0, e1, e2, e3, e4, dark, still, rtl] => {
+                ([*e0, *e1, *e2, *e3, *e4], *dark, *still, *rtl, None)
+            }
+            [e0, e1, e2, e3, e4, dark, still, rtl, short] => {
+                ([*e0, *e1, *e2, *e3, *e4], *dark, *still, *rtl, Some(*short))
+            }
+            _ => return None,
         };
         let size = |word: &str| Some((word.parse::<i32>().ok()? as f32 / unit) as i32);
         let (width, height) = (size(width)?, size(height)?);
@@ -926,9 +932,6 @@ impl<'a> Run<'a> {
         bytes.extend([width, height].map(i32::to_le_bytes).concat());
         bytes.extend(1.0f32.to_le_bytes());
         bytes.extend(font.parse::<f32>().ok()?.to_le_bytes());
-        if edges.len() != 5 {
-            return None;
-        }
         for edge in edges {
             bytes.extend(size(edge)?.to_le_bytes());
         }
@@ -944,6 +947,11 @@ impl<'a> Run<'a> {
                 says += &format!(", {name}");
             }
         }
+        let short_side = match short {
+            Some(word) => size(word)?,
+            None => 0,
+        };
+        bytes.extend(short_side.to_le_bytes());
         (self.unit, self.screen.window.height) = (unit, height);
         Some((bytes, width, says))
     }

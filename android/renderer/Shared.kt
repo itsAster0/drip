@@ -563,7 +563,7 @@ internal class SharedFlight(
         val edgeFallback = !able && border == 0f && shadow ushr 24 != 0 &&
             (curNumbers[Look.BLUR] > 0f || curNumbers[Look.DOWN] != 0f)
         if (border > 0f && line ushr 24 != 0 || edgeFallback) {
-            val stroke = if (edgeFallback) target.resources.displayMetrics.density else border
+            val stroke = if (edgeFallback) screen.unit else border
             val paint = screen.line
             paint.color = if (edgeFallback) {
                 (minOf(shadow ushr 24, 0x29) shl 24) or (shadow and 0x00FFFFFF)

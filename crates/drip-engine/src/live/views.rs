@@ -186,6 +186,8 @@ enum Means {
     Unlock,
     /// Scrolls a `scroll` or `list` to a marked part or row.
     ScrollShow,
+    /// Changes the display size preset while running.
+    DisplaySize,
     Nothing,
 }
 
@@ -211,7 +213,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 62] = {
+const MEANS: [(&str, Means); 63] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -276,6 +278,7 @@ const MEANS: [(&str, Means); 62] = {
         ("close", Means::Close),
         ("lock.give", Means::Unlock),
         ("scroll.show", Means::ScrollShow),
+        ("display.size", Means::DisplaySize),
     ]
 };
 
@@ -541,6 +544,10 @@ pub struct Views {
     font_scale: f32,
     /// Last window width and height seen in `Event::Window`, to end list seeks on resize.
     last_window: [i32; 2],
+    /// Last raw `Event::Window` from the renderer, before display-size scaling.
+    raw_window: Option<layout::Window>,
+    /// Runtime target phone width from `Display.use(...)`, or `None` to use `app.drip`.
+    display_override: Option<u32>,
     /// By the number of an effect, once it was asked for.
     meanings: Vec<Option<Means>>,
     /// Which nodes hear something: the view and its line.
@@ -652,6 +659,8 @@ impl Views {
             built: false,
             font_scale: 1.0,
             last_window: [0, 0],
+            raw_window: None,
+            display_override: None,
             meanings: Vec::new(),
             hears: Vec::new(),
             says: Vec::new(),
@@ -1106,6 +1115,36 @@ fn keep_reads(read: &mut Vec<Cell>, keeps: &mut Vec<Cell>) {
         }
     }
     read.clear();
+}
+
+/// Effective `(unit, font_scale)` for phones below 600 units wide. Preserves physical letter size (`unit * font_scale`) and leaves tablets untouched.
+pub fn effective_display(
+    raw_unit: f32,
+    raw_font_scale: f32,
+    short_side: i32,
+    width: i32,
+    height: i32,
+    target_width: u32,
+    limit_percent: u32,
+) -> (f32, f32) {
+    if target_width == 0 || raw_unit <= 0.0 {
+        return (raw_unit, raw_font_scale);
+    }
+    let short_px = if short_side > 0 {
+        short_side
+    } else {
+        width.min(height)
+    };
+    if short_px <= 0 {
+        return (raw_unit, raw_font_scale);
+    }
+    let short_dp = short_px as f32 / raw_unit;
+    if short_dp >= 600.0 {
+        return (raw_unit, raw_font_scale);
+    }
+    let limit = (limit_percent.min(25) as f32) / 100.0;
+    let factor = (short_dp / target_width as f32).clamp(1.0 - limit, 1.0 + limit);
+    (raw_unit * factor, raw_font_scale / factor)
 }
 
 // At the end, so that the lines before it keep their numbers, which are in the library of a phone.

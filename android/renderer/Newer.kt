@@ -14,6 +14,7 @@ import android.view.View
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.TextAttribute
 import android.widget.EdgeEffect
@@ -112,6 +113,8 @@ internal object From30 {
         val both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (light) both else 0, both)
     }
+
+    fun displayShort(wm: WindowManager): Int = wm.maximumWindowMetrics.bounds.run { minOf(width(), height()) }
 }
 
 @TargetApi(31)

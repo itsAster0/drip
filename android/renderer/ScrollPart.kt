@@ -207,7 +207,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         }
         carried = 0
         glides = true
-        val ms = if (way == 2) 180 else (abs(to - offset) / max(1f, resources.displayMetrics.density) * 0.4f).toInt().coerceIn(220, 420)
+        val ms = if (way == 2) 180 else (abs(to - offset) / max(1f, screen.unit) * 0.4f).toInt().coerceIn(220, 420)
         if (across) scroller.startScroll(offset, 0, to - offset, 0, ms) else scroller.startScroll(0, offset, 0, to - offset, ms)
         goOn()
     }

@@ -45,6 +45,7 @@ fn window(width: i32, unit: f32, dark: bool, right_to_left: bool) -> Vec<u8> {
     out.push(u8::from(dark));
     out.push(1); // less_motion
     out.push(u8::from(right_to_left));
+    out.extend(width.min(800).to_le_bytes());
     out
 }
 

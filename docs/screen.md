@@ -56,6 +56,7 @@ the end, each a `u8` and its values:
 | 25 | `share` | to node, from node, motion `u16`, along `u8` | Moves `to` from `from`'s live visual bounds, look and content. Emitted after `to` is placed and before `from` is dropped. `along`: 0 own motion, 1 back gesture (reserved for between-screens) |
 | 26 | `marks` | node (`scroll`), count `u16`, that many `(place i32, past bool)` | Thresholds in pixels (`0..=2²⁹`) that the renderer watches for `passed`, each with whether the engine currently considers it past. 0 clears them |
 | 27 | `rest_tick` | Same as `rest` | Also ask for a clock tick when a finger chooses a different place |
+| 28 | `scale` | pixels for one unit `f32`, font scale `f32` | Effective display density and font scale (`0.001..=100`) chosen by the engine for the screen and native plugin views. Emitted before `make` on frame 1 and whenever display size changes |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
@@ -131,7 +132,7 @@ One block for each event. It starts with a `u8`:
 | 6 | `submit` | node. The enter key of a one-line input |
 | 7 | `focus` | node, on `bool`. A field, or a box that the Tab key reached |
 | 8 | `back` | The phone's back |
-| 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool`. What lies on the window goes on behind the free edges and the keyboard, and the engine keeps what is inside clear of them. When one part with a colour fills a page from edge to edge, that part goes on behind them too |
+| 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool`, display short side `i32` (`0` means `min(width, height)`). What lies on the window goes on behind the free edges and the keyboard, and the engine keeps what is inside clear of them. When one part with a colour fills a page from edge to edge, that part goes on behind them too |
 | 10 | `pictured` | node, width, height `i32`. An image is ready. 0 and 0 is a failure |
 | 11 | `rests` | node, place `u16`. A finger has let go, and the part goes to this place |
 | 12 | `link` | node, link `u16`. A tap on a link in a text |

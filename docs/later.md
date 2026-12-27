@@ -76,7 +76,7 @@ each begins with a design.
 | 25 | [Scroll to a part from a script](views.md#scrolling-to-a-part) | It's there: `mark: key` and `where.show(key, at: .Center)` work on `list` (including unbuilt rows with unknown heights) and `scroll`, sideways and nested |
 | 26 | [What a finger feels](#what-a-finger-feels) | The plugin `feel` is there: `Feel.select()`, `Feel.confirm()` and `Feel.reject()`. The phone's settings decide whether anything is felt. A pager or a drag can tick when it snaps |
 | 27 | [The order of the fields for "Next" and Tab](field-order.md) | It's there, without a word in the language: "Next" goes from field to field, and Tab also to what can be tapped |
-| 28 | The display size of the whole app, set in Drip | As if the phone were 412 wide, at most 15 % either way. The letter size of the user stays, tablets keep their own size, and later it can be a setting |
+| 28 | [The display size of the whole app, set in Drip](settings.md#display-size) | It's there: `display width 412` / `display limit 15%` in `app.drip` and `Display.use(.Medium)` at runtime; letter size stays, tablets keep their own size, plugin views scale |
 
 The owner added 12 to 22 on 26 December 2026. The order from here on: the rest of 7, the first app on the server, 20, 21, 22, 6 with 13, 19, 15, 16.
 All of these come before the backlog.

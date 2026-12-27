@@ -190,7 +190,10 @@ impl Reader<'_> {
             return Ok(ItemKind::Settings(owner, fields));
         }
         // A declaration such as `saved each = 3` or `source kept: int` still names a value.
-        let limit = matches!(word, "memory" | "saved" | "workers" | "script" | "source");
+        let limit = matches!(
+            word,
+            "memory" | "saved" | "workers" | "script" | "source" | "display"
+        );
         if self.kind() == Kind::Name && (limit || !self.fragment) {
             let mut n = 1;
             while n < 4 && self.ahead(n) == Kind::Name {

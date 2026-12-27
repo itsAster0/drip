@@ -2449,3 +2449,18 @@ pub fn past(self: Scrolled, at: num) -> Event<bool> { }
 pub enum ScrollAt { Start, Center, End }
 /// Scrolls the `scroll` or `list` with this handle to the part with `mark: key` (or the `list` row with this key).
 pub fn show<K>(self: Scrolled, key: K, at: ScrollAt = .Start) { touched += 1 }
+/// Display size presets for phones. Tablets keep their own size, and the user's letter size stays.
+pub enum DisplaySize {
+  /// The phone's own display size.
+  Phone
+  /// Fits more on screen, as on a 452-unit phone.
+  Compact
+  /// Fits as on a 412-unit phone.
+  Medium
+  /// Larger controls, as on a 372-unit phone.
+  Large
+}
+/// The display size of the whole app on phones.
+pub type Display { }
+/// Changes the display size of the whole app while running. Scales phones within the app's `display limit` (15% by default).
+fn display_use(size: DisplaySize) { touched += 1 }

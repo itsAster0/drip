@@ -15,7 +15,9 @@ pub fn help(key: &str) -> &'static str {
         "workers memory" => "All workers and queued copies.",
         "workers waiting" => "Calls allowed to wait.",
         "script steps" => "Steps in one event or worker call.",
-        _ => "Idle inputs kept across sources.",
+        "source kept" => "Idle inputs kept across sources.",
+        "display width" => "Target phone width in units.",
+        _ => "Max scale change from the phone's own display size.",
     }
 }
 
@@ -29,8 +31,9 @@ fn size(key: &str) -> bool {
 pub fn display(key: &str, value: u32) -> String {
     match key {
         "memory lower" => (value != 0).to_string(),
-        "memory warn at" => format!("{value}%"),
+        "memory warn at" | "display limit" => format!("{value}%"),
         "workers" if value == 0 => "automatic".into(),
+        "display width" if value == 0 => "phone's own".into(),
         _ if size(key) && value.is_multiple_of(MB) => format!("{} MB", value / MB),
         _ if size(key) => format!("{} KB", value / KB),
         _ => value.to_string(),
@@ -40,8 +43,8 @@ pub fn display(key: &str, value: u32) -> String {
 fn parse(key: &str, value: &str, unit: &str) -> Option<u32> {
     let scale = match (key, unit) {
         ("memory lower", "") => return value.parse::<bool>().ok().map(u32::from),
-        ("memory warn at", "%") => 1,
-        ("memory lower" | "memory warn at", _) => return None,
+        ("memory warn at" | "display limit", "%") => 1,
+        ("memory lower" | "memory warn at" | "display limit", _) => return None,
         (_, "KB") if size(key) => KB,
         (_, "MB") if size(key) => MB,
         (_, "") if !size(key) => 1,
@@ -110,10 +113,10 @@ pub(crate) fn limits(
                 continue;
             }
             let Some(n) = parse(key, raw, unit) else {
-                let example = if key == "workers" {
-                    "2".into()
-                } else {
-                    display(key, default)
+                let example = match key.as_str() {
+                    "workers" => "2".into(),
+                    "display width" => "412".into(),
+                    _ => display(key, default),
                 };
                 errors.push(problem(
                     file,
@@ -136,6 +139,8 @@ pub(crate) fn limits(
                 "workers waiting" => s.waiting = n,
                 "script steps" => s.steps = n,
                 "source kept" => s.kept = n,
+                "display width" => s.display_width = n,
+                "display limit" => s.display_limit = n,
                 _ => unreachable!(),
             }
         }
@@ -595,6 +600,11 @@ mod tests {
             "script steps 1",
             "source kept 1025",
             "workers memory 129 MB",
+            "display width 319",
+            "display width 521",
+            "display width 412%",
+            "display limit 26%",
+            "display limit 15",
         ] {
             assert!(app(line).app.is_none(), "{line}");
         }

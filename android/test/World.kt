@@ -34,7 +34,7 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
     6 -> "submit ${event.getInt()}"
     7 -> "focus ${event.getInt()} ${event.get()}"
     8 -> "back"
-    9 -> "window " + (listOf(event.getInt(), event.getInt(), event.getFloat(), event.getFloat()) + List(5) { event.getInt() } + List(3) { event.get() }).joinToString(" ")
+    9 -> "window " + (listOf(event.getInt(), event.getInt(), event.getFloat(), event.getFloat()) + List(5) { event.getInt() } + List(3) { event.get() } + listOf(event.getInt())).joinToString(" ")
     10 -> "pictured ${event.getInt()} ${event.getInt()} ${event.getInt()}"
     11 -> "rests ${event.getInt()} ${event.getShort()}"
     12 -> "link ${event.getInt()} ${event.getShort()}"

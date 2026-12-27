@@ -419,7 +419,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         // Android 8 omits blurred shadows, so an elevated box without a border gets a thin edge to stay distinct over other cards.
         val edgeFallback = !able && border == 0f && shadow ushr 24 != 0 && (now[Look.BLUR] > 0 || now[Look.DOWN] != 0f)
         if (border > 0 && line ushr 24 != 0 || edgeFallback) {
-            val width = if (edgeFallback) resources.displayMetrics.density else border
+            val width = if (edgeFallback) screen.unit else border
             val paint = screen.line
             paint.color = if (edgeFallback) (minOf(shadow ushr 24, 0x29) shl 24) or (shadow and 0x00FFFFFF) else line
             paint.strokeWidth = width

@@ -14,6 +14,8 @@ workers memory 64 MB
 workers waiting 64
 script steps 100000000
 source kept 32
+display width 412
+display limit 15%
 settings http { connect: 15s  wait: 30s  answer: 8 MB }
 settings pictures { each: 20 MB  room: 64 MB }
 settings lines { quiet: 60s  event: 1 MB }
@@ -40,6 +42,8 @@ env PAGE_SIZE: int = 20
 | `workers waiting` | 64 | 1–1024 |
 | `script steps` per event and per worker call | 100 million | 10–500 million |
 | `source kept` idle sets of inputs across the app | 32 | 0–1024 |
+| `display width` target phone width in units | phone's own (`0`) | 320–520 (or omit for phone's own) |
+| `display limit` max scale change from the phone's own | 15% | 0–25% |
 
 All seven sample starts under `drip show` took at most 2303 steps per event or draw at 32 MB. The floor leaves room for data.
 Phone caps are estimates until tested on small and large emulators. They cannot guarantee room on a real phone.
@@ -138,10 +142,40 @@ Tests read only `test env API_URL = "in.example"` and declared defaults. Name an
 Release asks on optional omissions, stops on a newly missing name and lists changed names using the previous
 release's salt to compare hashes. Keep fresh salt and hashes outside the reproducible build. Teach the editor and formatter.
 
+## Display size
+
+An app can set its starting display size in `app.drip` (`display width 412` for "Medium", with `display limit 15%` by default), and a script can also change it while running with `Display.use(size)` where `size` is `DisplaySize`: `.Phone` (phone's own), `.Compact` (452), `.Medium` (412) or `.Large` (372).
+
+**How scaling works:**
+
+- On a phone whose display's short side is below 600 units (`short_side_px / raw_density < 600`), the engine computes `factor = clamp(short_dp / target_width, 1 - limit, 1 + limit)`.
+- Effective unit density is `raw_density * factor`. Everything laid out in Drip units — padding, gaps, control sizes, borders, link hit slop, scroll speed, and native plugin views via a scaled `Context` — uses this effective density. Physical touch slop and fling thresholds (`ViewConfiguration`) stay in physical glass pixels so drags and taps keep the same finger feel.
+- **Letters never shrink below what the user asked for.** Effective font scale is `raw_font_scale / factor`, so `size * effective_unit * effective_font_scale == size * raw_density * raw_font_scale`. In `Texts.kt`, word-wrap shrinking still caps at `raw_font_scale`, never using `effective_font_scale`. Native plugin views receive the same scaled `densityDpi` and `fontScale`, preserving `sp` letter sizes while scaling `dp` geometry.
+- **Tablets keep their own size.** When `short_dp >= 600`, `factor` is `1.0`.
+- **Rotation, split-screen, folding and Android's Display Size.** The renderer reports the physical display's short side (`WindowManager.maximumWindowMetrics.bounds` on Android 11+, `Display.getRealMetrics` on Android 8–10). Turning the phone or opening two windows side by side leaves that short side unchanged, so the app never jumps size. Folding or unfolding a foldable changes the active display's short side and switches smoothly between phone scaling and tablet `1.0`. Changing Android's Display Size changes `raw_density` (and therefore `short_dp`), so the ±15% clamp still lets larger Display Size settings grow the app past the cap.
+- **No flash at startup.** `display width` travels in module settings, and any `Display.use(saved_size)` in `main()` runs before the first frame is laid out. The engine emits `scale` at the start of frame 1 before creating views, so nothing ever draws at another size first.
+
+**`app.drip` setting vs script-changeable `Display.use`:**
+
+| Way | Strengths | Limits |
+|---|---|---|
+| `display width` / `display limit` in `app.drip` | Declarative, checked at build time, visible in `drip settings`, needs no script code | One choice for all users unless overridden |
+| `Display.use(size)` in a script | Lets the user pick `.Phone`, `.Compact`, `.Medium` or `.Large` in Settings and keeps their choice in `saved` | Needs app UI; still respects `display limit` from `app.drip` |
+
+Using both gives an app a clean default in `app.drip` with zero flash, and an in-app switch whenever the user wants another size (or `.Phone`).
+
+**What this costs users who need everything larger:**
+
+Letters stay at the exact physical size the user asked for in Android's Font Size setting. However, when a user turns up Android's Display Size setting to make buttons, icons, spacing and tap targets larger everywhere on their phone (for example reducing a 412-unit phone to 360 or 320 units), `display width 412` shrinks non-text controls and spacing by up to `display limit` (15% by default). That partially works against their system setting. For that reason, `display width` defaults to off (the phone's own size), `display limit` defaults to 15% and caps at 25%, and any app that enables `display width` should offer a user option to switch back to `Display.use(.Phone)` or `.Large`.
+
 ## Decisions
 
 | Choice | Why |
 |---|---|
+| `display width` / `display limit` in `app.drip` plus `Display.use(DisplaySize)` in scripts | Gives zero-flash defaults without code and live user switching with `saved`, without breaking `main()` or needing app Kotlin |
+| Engine computes effective scale and emits `scale` in `present` before `make` | Keeps one source of truth across Android, `drip test`, `drip check --ui` and replays, and guarantees frame 1 draws at the final size with zero flash |
+| Measure physical display short side (`maximumWindowMetrics` / `getRealMetrics`), not window width | Invariant under rotation and split-screen multi-window, updates on fold/unfold, and tracks Android's Display Size |
+| Keep `ViewConfiguration` slop/fling in physical pixels; scale `Context` for plugin `PhoneView`s | Touch gestures stay tied to finger travel on glass while plugin `dp`/`sp` views match Drip's display size and letter size |
 | `settings http` replaces the proposed `use http { ... }`. Keep ordinary `use http` in files that need it | A stale setting must never bring in code or permissions |
 | `false` and `.Month` replace `no` and `month`. The block replaces `Counts.setup` | Drip already has these literals and the plugin needs the consent policy at startup |
 | One MB everywhere | HTTP now accepts 8388608 bytes. An explicit 128 MB matches the VM default |

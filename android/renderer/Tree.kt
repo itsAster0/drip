@@ -69,6 +69,7 @@ internal const val TIP = 24
 internal const val SHARE = 25
 internal const val MARKS = 26
 internal const val REST_TICK = 27
+internal const val SCALE = 28
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -223,6 +224,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 changes += Change(kind, node, PhoneData(name, raw()))
             }
             LIGHT -> changes += Change(kind, null, flag = bool())
+            SCALE -> changes += Change(kind, null, floatArrayOf(f32(0.001f, 100f, "a unit"), f32(0.001f, 100f, "a font scale")))
             ZOOM -> {
                 val node = child()
                 if (node.part != BOX) fail("a part ${node.part} can't be zoomed", start + 1)

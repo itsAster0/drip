@@ -35,7 +35,7 @@ pub struct Phone {
 /// The window of a phone that is so wide, and maybe reads from right to left.
 pub fn window(width: i32, right_to_left: bool) -> Vec<u8> {
     let mut bytes = Window::sized(width);
-    *bytes.last_mut().unwrap() = u8::from(right_to_left);
+    bytes[39] = u8::from(right_to_left);
     bytes
 }
 

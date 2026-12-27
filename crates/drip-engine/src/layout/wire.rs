@@ -434,6 +434,8 @@ records! {
         dark: bool,
         less_motion: bool,
         right_to_left: bool,
+        /// Short side of the physical display in pixels; 0 means `min(width, height)`.
+        short_side: i32,
     }
 }
 
@@ -750,6 +752,7 @@ impl Event {
                     || window.height < 0
                     || window.unit <= 0.0
                     || window.font_scale <= 0.0
+                    || window.short_side < 0
                 {
                     return r.wrong(at, "a window without a size");
                 }

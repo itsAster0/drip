@@ -578,7 +578,7 @@ fn what_an_engine_shares_with_a_script_changes_only_with_the_version() {
     }
     assert_eq!(
         (drip_code::VERSION, drip_code::views::number_of(&shared)),
-        (13, 45_665_209_014_031),
+        (14, 1_753_568_328_783_994),
         "raise `drip_code::VERSION` when it isn't raised since the last release, then write both numbers here"
     );
 }

@@ -35,6 +35,7 @@ internal class PhonePart(private val screen: Screen, holds: Boolean = false) : F
     override val access = Access(this, screen)
     private var name: String? = null
     private var inside: PhoneView? = null
+    private var last: PhoneData? = null
     val content = if (holds) Content(screen, this) else null
 
     init {
@@ -42,17 +43,30 @@ internal class PhonePart(private val screen: Screen, holds: Boolean = false) : F
     }
 
     fun show(new: PhoneData) {
+        last = new
         if (name != new.name) {
-            content?.leave()
-            removeAllViews()
-            name = new.name
-            val call: PhoneCall = { function, values -> node?.let { screen.events.called(it, function, values) } }
-            inside = screen.phones.getValue(new.name)(context, call).also {
-                if (content != null) (it as? PhoneBox)?.content(content)
-                addView(it.view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            }
+            build(new.name)
         }
         inside?.data(ByteBuffer.wrap(new.data))
+    }
+
+    private fun build(viewName: String) {
+        content?.leave()
+        removeAllViews()
+        name = viewName
+        val call: PhoneCall = { function, values -> node?.let { screen.events.called(it, function, values) } }
+        inside = screen.phones.getValue(viewName)(screen.phoneContext(), call).also {
+            if (content != null) (it as? PhoneBox)?.content(content)
+            addView(it.view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+    }
+
+    /** Rebuilds the native plugin view with the updated scaled context when display size changes while running. */
+    fun rescale() {
+        val current = last ?: return
+        build(current.name)
+        inside?.data(ByteBuffer.wrap(current.data))
+        if (isLaidOut) fill(left, top, width, height)
     }
 
     override fun recolour() {
@@ -61,6 +75,9 @@ internal class PhonePart(private val screen: Screen, holds: Boolean = false) : F
 
     override fun reset() {
         super.reset()
+        last = null
+        name = null
+        inside = null
         content?.let {
             it.leave()
             screen.drop(it)

@@ -33,6 +33,7 @@ pub(super) mod change {
     pub const SHARE: u8 = 25;
     pub const MARKS: u8 = 26;
     pub const REST_TICK: u8 = 27;
+    pub const SCALE: u8 = 28;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -82,6 +83,13 @@ impl Tree {
         {
             change::LIGHT.put(&mut out);
             light.put(&mut out);
+        }
+        if let Some([unit, font_scale]) = self.scale.now
+            && (self.scale.take_changed() || bare)
+        {
+            change::SCALE.put(&mut out);
+            unit.put(&mut out);
+            font_scale.put(&mut out);
         }
         // Pair departing and arriving shared parts before writing, so paired parts suppress enter/exit.
         let cross = if bare {

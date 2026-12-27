@@ -46,6 +46,8 @@ pub struct Screen {
     pub focus: Id,
     /// Whether the page is light.
     pub light: Option<bool>,
+    /// Effective `(unit, font_scale)` from `scale` changes.
+    pub scale: Option<[f32; 2]>,
     /// The names of the views that plugins bring. `None` allows all.
     pub phones: Option<Vec<String>>,
     /// How many changes were read, over all blocks.
@@ -72,6 +74,7 @@ impl Screen {
             motions: Vec::new(),
             focus: WINDOW,
             light: None,
+            scale: None,
             phones: None,
             changes: 0,
             shared: Vec::new(),
@@ -405,6 +408,11 @@ impl Screen {
             }
             change::COLORS => self.colors = get_short(r)?,
             change::LIGHT => self.light = Some(bool::get(r)?),
+            change::SCALE => {
+                let unit = f32::get_within(r, 0.001, 100.0)?;
+                let font_scale = f32::get_within(r, 0.001, 100.0)?;
+                self.scale = Some([unit, font_scale]);
+            }
             change::MOTIONS => self.motions = get_short(r)?,
             change::FOCUS => {
                 self.node(r, &[])?;

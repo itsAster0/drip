@@ -26,7 +26,7 @@ impl Phone {
             bytes[at..at + 4].copy_from_slice(&size.to_le_bytes());
         }
         bytes[13..17].copy_from_slice(&self.letters.to_bits().to_le_bytes());
-        *bytes.last_mut().expect("it's long") = u8::from(self.right_to_left);
+        bytes[39] = u8::from(self.right_to_left);
         bytes
     }
 }

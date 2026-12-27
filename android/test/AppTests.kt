@@ -1640,4 +1640,85 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(startX, afterX, "first-frame open must jump (way 0), not glide")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
+
+    "display_size, narrow, large: scales to 412, preserves letter size, scales plugin view, rotates and switches live with zero flash" to {
+        shows("Probe")
+        val rawDensity = main { activity.resources.displayMetrics.density } // 480 dpi = 3.0
+        val rawFont = main { activity.resources.configuration.fontScale } // 2.0
+        val shortPx = main { minOf(renderer.view.width, renderer.view.height) }
+        val expectedFactor = (shortPx / rawDensity / 412f).coerceIn(0.85f, 1.15f)
+        val expectedUnit = rawDensity * expectedFactor
+
+        fun probeBoxWidth() = main { (showing("Probe")!!.parent as View).width }
+        fun probeTextPx() = main { (showing("Probe") as TextPart).lines!!.paragraph.style.size }
+        fun pluginText() = renderer.view.parts().filterIsInstance<TextView>().single { it.text.toString() == "Plugin note" }
+
+        // Frame 1 opened directly at the scaled width (zero flash at rawDensity).
+        val w1 = probeBoxWidth()
+        val wantW = (100f * expectedUnit).roundToInt()
+        check(abs(w1 - wantW) <= 2) { "box width $w1, expected $wantW (raw ${(100f * rawDensity).roundToInt()})" }
+
+        // User's physical letter size is preserved (never shrunk by display scaling).
+        val wantTextPx = 16f * rawDensity * rawFont
+        check(abs(probeTextPx() - wantTextPx) < 0.5f) { "text px ${probeTextPx()}, expected $wantTextPx" }
+
+        // Native plugin view gets the scaled density AND preserves sp physical letter size.
+        val pluginDensity = main { pluginText().resources.displayMetrics.density }
+        val pluginSp = main { pluginText().resources.configuration.fontScale * pluginText().resources.displayMetrics.density }
+        check(abs(pluginDensity - expectedUnit) < 0.05f) { "plugin density $pluginDensity, expected $expectedUnit" }
+        check(abs(pluginSp - rawDensity * rawFont) < 0.1f) { "plugin sp scale $pluginSp, expected ${rawDensity * rawFont}" }
+
+        // Turning the phone keeps the exact same display scale (no size jump on rotation).
+        turn(true)
+        until("rotated") { renderer.view.width > renderer.view.height }
+        settle()
+        val wRot = probeBoxWidth()
+        check(abs(wRot - wantW) <= 2) { "rotated box width $wRot, expected $wantW" }
+        turn(false)
+        until("portrait again") { renderer.view.height > renderer.view.width }
+        settle()
+
+        // Runtime Display.use(.Phone) restores the phone's own size and rescales the plugin view live.
+        press("Phone")
+        shows("Size: Phone")
+        until("phone box width") { abs((showing("Probe")!!.parent as View).width - (100f * rawDensity).roundToInt()) <= 2 }
+        val phonePluginDensity = main { pluginText().resources.displayMetrics.density }
+        check(abs(phonePluginDensity - rawDensity) < 0.05f) { "plugin density after .Phone $phonePluginDensity, expected $rawDensity" }
+        check(abs(probeTextPx() - wantTextPx) < 0.5f) { "text px changed after .Phone: ${probeTextPx()}" }
+
+        // Runtime Display.use(.Large) scales to 372 (within +-15%).
+        press("Large")
+        shows("Size: Large")
+        val largeFactor = (shortPx / rawDensity / 372f).coerceIn(0.85f, 1.15f)
+        val wantLargeW = (100f * rawDensity * largeFactor).roundToInt()
+        until("large box width") { abs((showing("Probe")!!.parent as View).width - wantLargeW) <= 2 }
+        check(abs(probeTextPx() - wantTextPx) < 0.5f) { "text px changed after .Large: ${probeTextPx()}" }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "display_size, dense, large: clamps at 15 percent and keeps user letters" to {
+        shows("Probe")
+        val rawDensity = main { activity.resources.displayMetrics.density } // 540 dpi = 3.375 (320 dp)
+        val rawFont = main { activity.resources.configuration.fontScale } // 2.0
+        val wantW = (100f * rawDensity * 0.85f).roundToInt()
+        val gotW = main { (showing("Probe")!!.parent as View).width }
+        check(abs(gotW - wantW) <= 2) { "dense clamped box width $gotW, expected $wantW" }
+        val gotText = main { (showing("Probe") as TextPart).lines!!.paragraph.style.size }
+        val wantText = 16f * rawDensity * rawFont
+        check(abs(gotText - wantText) < 0.5f) { "dense text px $gotText, expected $wantText" }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "display_size, tablet: tablets keep their own display size" to {
+        shows("Probe")
+        val rawDensity = main { activity.resources.displayMetrics.density } // 240 dpi = 1.5 (720 dp >= 600)
+        val wantW = (100f * rawDensity).roundToInt()
+        val gotW = main { (showing("Probe")!!.parent as View).width }
+        check(abs(gotW - wantW) <= 2) { "tablet box width $gotW, expected $wantW" }
+        press("Compact")
+        shows("Size: Compact")
+        settle()
+        same(wantW, main { (showing("Probe")!!.parent as View).width }, "tablet stays unchanged after Display.use")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
 )

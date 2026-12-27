@@ -189,8 +189,28 @@ pub fn choices(sources: &[Source], file: usize, at: usize, run: crate::Runs) -> 
     let dot = before
         .last()
         .filter(|it| it.kind == Kind::Dot && it.end == start);
-    // `stop.` and `f().`, but not the dot of `.Tue`
-    let owner = dot.and_then(|dot| before.iter().rev().nth(1).filter(|it| it.end == dot.start));
+    // `stop.` and `f().`, but not the dot of `.Tue` (such as `f(.@)`).
+    let owner = dot.and_then(|dot| {
+        before.iter().rev().nth(1).filter(|it| {
+            it.end == dot.start
+                && matches!(
+                    it.kind,
+                    Kind::Name
+                        | Kind::ParenClose
+                        | Kind::BracketClose
+                        | Kind::BraceClose
+                        | Kind::QuoteEnd
+                        | Kind::Question
+                        | Kind::Int
+                        | Kind::Num
+                        | Kind::Duration
+                        | Kind::Color
+                        | Kind::True
+                        | Kind::False
+                        | Kind::Nil
+                )
+        })
+    });
     let (place, others) = look_at(sources, file, at, run, true).unzip();
     let others = others.unwrap_or_default();
     let fits = place

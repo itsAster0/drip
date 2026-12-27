@@ -52,7 +52,7 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
     fun window(window: Window) {
         val bytes = start(9).putInt(window.width).putInt(window.height).putFloat(window.unit).putFloat(window.fontScale)
         bytes.putInt(window.left).putInt(window.top).putInt(window.right).putInt(window.bottom).putInt(window.keyboard)
-        bytes.bool(window.dark).bool(window.lessMotion).bool(window.mirrored).send()
+        bytes.bool(window.dark).bool(window.lessMotion).bool(window.mirrored).putInt(window.shortSide).send()
     }
 
     fun rests(node: Node, place: Int) = start(11).putInt(node.id).putShort(place.toShort()).send()
@@ -89,4 +89,5 @@ internal data class Window(
     val dark: Boolean,
     val lessMotion: Boolean,
     val mirrored: Boolean,
+    val shortSide: Int,
 )

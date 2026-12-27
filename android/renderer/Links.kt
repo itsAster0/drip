@@ -33,7 +33,7 @@ internal class Links(private val part: TextPart, private val screen: Screen) {
     private val shape = Path()
 
     /** Letters are smaller than a finger, so a touch this close to a link counts too. */
-    private val near = 12 * part.resources.displayMetrics.density
+    private val near get() = 12 * screen.unit
 
     private fun follow(link: Lines.Link) {
         part.playSoundEffect(SoundEffectConstants.CLICK)

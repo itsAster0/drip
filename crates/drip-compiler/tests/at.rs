@@ -481,3 +481,13 @@ fn it_offers_mark_and_scroll_show() {
         );
     }
 }
+
+#[test]
+fn it_offers_display_use_and_sizes() {
+    let use_dot = offered("fn main() { Display.@ }");
+    assert!(use_dot.iter().any(|it| it == "use(..)*"), "{use_dot:?}");
+    let sizes = offered("fn main() { Display.use(.@) }");
+    for case in [".Phone*", ".Compact*", ".Medium*", ".Large*"] {
+        assert!(sizes.iter().any(|it| it == case), "{case} in {sizes:?}");
+    }
+}

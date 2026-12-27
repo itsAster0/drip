@@ -149,6 +149,8 @@ class Writer {
         for ((at, past) in items) i32(at).bool(past)
     }
 
+    fun scale(unit: Float, fontScale: Float) = u8(28).f32(unit).f32(fontScale)
+
     fun zoom(node: Int, most: Float, now: Float = 1f) = u8(23).i32(node).f32(most).f32(now)
 
     fun phone(node: Int, name: String, data: ByteArray) = u8(17).i32(node).text(name).raw(data)

@@ -1518,7 +1518,7 @@ fn a_switch_says_that_it_is_on() {
 fn a_slider_grows_to_the_left_where_reading_does() {
     let mut phone = Phone::new(KIT);
     let mut window = Window::begins();
-    *window.last_mut().unwrap() = 1;
+    window[39] = 1;
     phone.live.deliver(&mut phone.said, &window).unwrap();
     phone.draw();
     let mut nodes = phone.window.screen.nodes.iter();
@@ -5609,7 +5609,7 @@ fn covered_scrolls_and_pager_return_in_the_first_back_frame() {
         "#,
         );
         let mut window = Window::begins();
-        *window.last_mut().unwrap() = u8::from(mirrored);
+        window[39] = u8::from(mirrored);
         phone.live.deliver(&mut phone.said, &window).unwrap();
         phone.draw();
         rests(&mut phone, "Page 1", 2);
@@ -5995,7 +5995,7 @@ fn shared_back_gesture_cancels_restarts_and_hands_over_live_pairs() {
         (to, from, motion, 0)
     };
     let mut event = Window::event(false, true);
-    *event.last_mut().unwrap() = 1;
+    event[39] = 1;
     phone.live.deliver(&mut phone.said, &event).unwrap();
     phone.draw();
     phone.press("Go", "");
@@ -6205,7 +6205,7 @@ fn scroll_show_nested_sideways_rtl_keyboard_and_undo() {
 
     // Sideways scroll directly in RTL aligns from reading start.
     let mut rtl = Window::event(false, false);
-    *rtl.last_mut().unwrap() = 1; // right_to_left = true
+    rtl[39] = 1; // right_to_left = true
     phone.live.deliver(&mut phone.said, &rtl).unwrap();
     phone.draw();
     phone.press("Side", "");
@@ -6427,7 +6427,7 @@ fn scroll_show_sideways_week_opens_on_first_block_ltr_rtl_and_nested() {
         live.tick(&mut said, 1_000);
         let mut ev = Window::event(false, false);
         if rtl {
-            *ev.last_mut().unwrap() = 1;
+            ev[39] = 1;
         }
         live.deliver(&mut said, &ev).unwrap();
         let start = live.vm.name(&built.runs[0].start);
@@ -6551,4 +6551,411 @@ fn scroll_show_sideways_week_opens_on_first_block_ltr_rtl_and_nested() {
             );
         }
     }
+}
+
+#[test]
+fn display_size_scales_phones_and_handles_rotation_split_fold() {
+    fn win(width: i32, height: i32, unit: f32, font_scale: f32, short_side: i32) -> Vec<u8> {
+        let mut ev = vec![9u8];
+        ev.extend(width.to_le_bytes());
+        ev.extend(height.to_le_bytes());
+        ev.extend(unit.to_le_bytes());
+        ev.extend(font_scale.to_le_bytes());
+        ev.extend([0i32; 5].into_iter().flat_map(i32::to_le_bytes));
+        ev.extend([0u8; 3]);
+        ev.extend(short_side.to_le_bytes());
+        ev
+    }
+
+    fn open_with(app_drip: Option<&str>, main_drip: &str, window_event: &[u8]) -> (Phone, Vec<u8>) {
+        let mut sources = vec![Source {
+            name: "main",
+            text: main_drip,
+            plugin: false,
+        }];
+        if let Some(cfg) = app_drip {
+            sources.push(Source {
+                name: "app",
+                text: cfg,
+                plugin: false,
+            });
+        }
+        let checked = check_and_make(&sources, &maker::run);
+        let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
+        let shown: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
+        let app = checked.app.unwrap_or_else(|| panic!("{shown}"));
+        let main = app
+            .decls
+            .iter()
+            .position(|decl| decl.name == "main")
+            .unwrap();
+        let built = build_to_run(&app, &[main]).unwrap_or_else(|e| panic!("{e:?}"));
+        if let Err(errors) = &built.runs[0].func {
+            panic!("{errors:?}");
+        }
+        let mut said = Said::default();
+        let vm = Vm::empty(LIMITS);
+        let mut live = Live::new(vm, built.module.clone(), None, &mut said);
+        live.tick(&mut said, 1_000);
+        live.deliver(&mut said, window_event).unwrap();
+        let start = live.vm.name(&built.runs[0].start);
+        live.event(&mut said, APP, start, vec![]);
+        let call = said.0.iter().find_map(|out| match out {
+            Out::Start { call, .. } => Some(*call),
+            _ => None,
+        });
+        live.answer(&mut said, call.unwrap(), vec![]);
+        let bytes = live.present(&mut said, &mut Letters).unwrap();
+        let mut window = Window::default();
+        window.apply(&bytes).unwrap();
+        (Phone { live, window, said }, bytes)
+    }
+
+    fn probe_box_width(phone: &Phone) -> i32 {
+        let text_id = phone
+            .window
+            .screen
+            .nodes
+            .iter()
+            .find_map(|(&id, n)| {
+                matches!(
+                    &n.content,
+                    Some(Content::Text(p)) if p.pieces.first().is_some_and(|it| it.text == "Probe")
+                )
+                .then_some(id)
+            })
+            .unwrap();
+        let box_id = phone.window.screen.nodes[&text_id].parent.unwrap();
+        phone.window.screen.nodes[&box_id].place[2]
+    }
+
+    fn probe_text_px(phone: &Phone) -> f32 {
+        phone
+            .window
+            .screen
+            .nodes
+            .values()
+            .find_map(|n| match &n.content {
+                Some(Content::Text(p)) if p.pieces.first().is_some_and(|it| it.text == "Probe") => {
+                    Some(p.pieces[0].style.size)
+                }
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    // 1. Display.use(.Medium) in main() takes effect on frame 1 (zero flash), preserves physical letter size.
+    // Narrow 360dp phone (1080x2400 @ 3.0 density, fontScale 2.0): factor = 360/412 = 0.8738 (within +-15%).
+    let source = r#"
+        fn fail_after() -> int! {
+          wait(1s)
+          Display.use(.Large)
+          fail("nope")
+        }
+        screen Probe() {
+          column(width: .fill) {
+            box(width: 100, height: 40) { text("Probe") }
+            button("Phone") { Display.use(.Phone) }
+            button("Compact") { Display.use(.Compact) }
+            button("Large") { Display.use(.Large) }
+            button("Undo") { fail_after() else undo }
+          }
+        }
+        fn main() {
+          Display.use(.Medium)
+          open(Probe())
+        }
+    "#;
+    let ev = win(1080, 2400, 3.0, 2.0, 1080);
+    let (mut phone, _) = open_with(None, source, &ev);
+    let expected_unit = 3.0 * (360.0 / 412.0);
+    let expected_font = 2.0 * (3.0 / expected_unit);
+    let [got_u, got_f] = phone.window.screen.scale.expect("scale emitted in frame 1");
+    assert!(
+        (got_u - expected_unit).abs() < 1e-4,
+        "{got_u} vs {expected_unit}"
+    );
+    assert!(
+        (got_f - expected_font).abs() < 1e-4,
+        "{got_f} vs {expected_font}"
+    );
+    assert!((probe_box_width(&phone) - (100.0 * expected_unit).round() as i32).abs() <= 1);
+    // Default body text is 16 units * raw_unit * raw_font_scale = 16 * 3.0 * 2.0 = 96 px.
+    assert!(
+        (probe_text_px(&phone) - 96.0).abs() < 0.05,
+        "{}",
+        probe_text_px(&phone)
+    );
+
+    // 2. Rotation keeps the exact same scale (short_side stays 1080).
+    phone
+        .live
+        .deliver(&mut phone.said, &win(2400, 1080, 3.0, 2.0, 1080))
+        .unwrap();
+    phone.draw();
+    assert!((probe_box_width(&phone) - (100.0 * expected_unit).round() as i32).abs() <= 1);
+
+    // 3. Split-screen (narrow window 540x2400, physical display short_side still 1080) keeps the same scale!
+    phone
+        .live
+        .deliver(&mut phone.said, &win(540, 2400, 3.0, 2.0, 1080))
+        .unwrap();
+    phone.draw();
+    assert!((probe_box_width(&phone) - (100.0 * expected_unit).round() as i32).abs() <= 1);
+
+    // 4. Unfolding to tablet (short_side 2160 @ 3.0 -> 720dp >= 600dp) turns display scaling OFF!
+    phone
+        .live
+        .deliver(&mut phone.said, &win(2160, 2400, 3.0, 2.0, 2160))
+        .unwrap();
+    phone.draw();
+    assert_eq!(phone.window.screen.scale, Some([3.0, 2.0]));
+    assert_eq!(probe_box_width(&phone), 300);
+
+    // Folding back to phone re-enables display scaling.
+    phone.live.deliver(&mut phone.said, &ev).unwrap();
+    phone.draw();
+    assert!((probe_box_width(&phone) - (100.0 * expected_unit).round() as i32).abs() <= 1);
+
+    // 5. `else undo` rolls back Display.use(.Large).
+    phone.press("Undo", "");
+    phone.goes_on();
+    assert!((probe_box_width(&phone) - (100.0 * expected_unit).round() as i32).abs() <= 1);
+
+    // 6. Runtime Display.use(.Phone) restores raw phone density; Display.use(.Large) scales to 372.
+    phone.press("Phone", "");
+    assert_eq!(phone.window.screen.scale, Some([3.0, 2.0]));
+    assert_eq!(probe_box_width(&phone), 300);
+    assert!((probe_text_px(&phone) - 96.0).abs() < 0.05);
+
+    phone.press("Large", "");
+    let large_unit: f32 = 3.0 * (360.0 / 372.0);
+    assert!((probe_box_width(&phone) - (100.0 * large_unit).round() as i32).abs() <= 1);
+    assert!((probe_text_px(&phone) - 96.0).abs() < 0.05);
+
+    // 7. Dense 320dp phone clamps at default +-15% (factor 0.85), and app.drip `display width` + `display limit` work.
+    let (dense, _) = open_with(
+        Some("display width 412\ndisplay limit 15%\n"),
+        "screen P() { box(width: 100, height: 40) { text(\"Probe\") } }\nfn main() { open(P()) }\n",
+        &win(1080, 2400, 3.375, 2.0, 1080), // 320dp
+    );
+    let clamped_unit: f32 = 3.375 * 0.85;
+    assert!((probe_box_width(&dense) - (100.0 * clamped_unit).round() as i32).abs() <= 1);
+    assert!((probe_text_px(&dense) - 16.0 * 3.375 * 2.0).abs() < 0.1);
+
+    // 8. Calling Display.use while drawing is refused at compile time.
+    let bad_draw = drip_compiler::check(&[Source {
+        name: "app",
+        text: "view V() { Display.use(.Medium)\n  text(\"hi\") }\n",
+        plugin: false,
+    }]);
+    assert!(!bad_draw.errors.is_empty());
+
+    // 9. Out-of-range `display width` / `display limit` in app.drip are refused.
+    let bad_width = drip_compiler::check(&[
+        Source {
+            name: "app",
+            text: "display width 200\n",
+            plugin: false,
+        },
+        Source {
+            name: "main",
+            text: "fn main() {}\n",
+            plugin: false,
+        },
+    ]);
+    assert!(!bad_width.errors.is_empty());
+    let bad_limit = drip_compiler::check(&[
+        Source {
+            name: "app",
+            text: "display limit 40%\n",
+            plugin: false,
+        },
+        Source {
+            name: "main",
+            text: "fn main() {}\n",
+            plugin: false,
+        },
+    ]);
+    assert!(!bad_limit.errors.is_empty());
+}
+
+#[test]
+fn scroll_show_wins_over_remembered_scroll_on_return() {
+    let mut phone = Phone::new(
+        r#"
+        screen Other() -> text? {
+          column {
+            button("Jump15") { back("item-15") }
+            button("Cancel") { back(nil) }
+          }
+        }
+        screen Home() {
+          let where = scrolled()
+          column(width: .fill) {
+            button("Pick") {
+              if let picked = ask(Other()) {
+                where.show(picked, at: .Start)
+              }
+            }
+            scroll(width: 200, height: 200, scroll: where) {
+              column(width: 200) {
+                for i in 0..20 {
+                  box(width: 200, height: 100, mark: "item-{i}") { text("Item {i}") }
+                }
+              }
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    // Scroll down to 350, open Other, cancel -> remembered place 350 comes back.
+    phone.scroll(350);
+    phone.press("Pick", "");
+    phone.press("Cancel", "");
+    let scroll_node = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find_map(|(&id, n)| n.scroll.is_some().then_some(id))
+        .unwrap();
+    assert_eq!(phone.window.screen.nodes[&scroll_node].scrolled, [0, 350]);
+
+    // Open Other again, return with Jump15 -> `where.show` in the same block wins over remembered 350.
+    phone.press("Pick", "");
+    phone.press("Jump15", "");
+    let scroll_node = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find_map(|(&id, n)| n.scroll.is_some().then_some(id))
+        .unwrap();
+    let cmds: Vec<_> = phone
+        .window
+        .screen
+        .scroll_to
+        .iter()
+        .copied()
+        .filter(|&(id, ..)| id == scroll_node)
+        .collect();
+    assert_eq!(
+        cmds,
+        vec![(scroll_node, [0, 1500], 0)],
+        "show must supersede remembered scroll in the same block"
+    );
+    assert_eq!(phone.window.screen.nodes[&scroll_node].scrolled, [0, 1500]);
+    assert!(phone.window.visible("Item 15"));
+    assert!(!phone.window.visible("Item 3"));
+}
+
+#[test]
+fn shared_flight_lands_in_sideways_scroll_opened_to_later_column() {
+    let mut phone = Phone::new(
+        r#"
+        screen Home() {
+          column(width: .fill, height: .fill) {
+            box(width: 200, height: 100, shared: "thu-card", transition: 250ms) {
+              text("Thursday")
+            }
+            button("WithShow") { go(Week(true)) }
+            button("NoShow") { go(Week(false)) }
+          }
+        }
+        screen Week(jump: bool) {
+          let where = scrolled()
+          on open {
+            if jump { where.show("thu", at: .Start) }
+          }
+          scroll(across: true, scroll: where) {
+            row {
+              column(width: 240, mark: "mon") { text("Mon") }
+              column(width: 240, mark: "tue") { text("Tue") }
+              column(width: 240, mark: "wed") { text("Wed") }
+              column(width: 240, mark: "thu") {
+                box(width: 200, height: 100, shared: "thu-card", transition: 250ms) {
+                  text("Thursday")
+                }
+              }
+              column(width: 240, mark: "fri") { text("Fri") }
+              column(width: 240, mark: "sat") { text("Sat") }
+              column(width: 240, mark: "sun") { text("Sun") }
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, true))
+        .unwrap();
+    phone.draw();
+    let from_text = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find_map(|(&id, n)| {
+            matches!(
+                &n.content,
+                Some(Content::Text(p)) if p.pieces.first().is_some_and(|it| it.text == "Thursday")
+            )
+            .then_some(id)
+        })
+        .unwrap();
+    let from_box = phone.window.screen.nodes[&from_text].parent.unwrap();
+
+    // Without `where.show`, Thursday at x = 720 is out of sight, so no shared flight pairs.
+    phone.press("NoShow", "");
+    assert!(
+        phone.window.screen.shared.is_empty(),
+        "off-screen arriving card must not fly: {:?}",
+        phone.window.screen.shared
+    );
+    phone.back();
+    let from_text2 = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find_map(|(&id, n)| {
+            matches!(
+                &n.content,
+                Some(Content::Text(p)) if p.pieces.first().is_some_and(|it| it.text == "Thursday")
+            )
+            .then_some(id)
+        })
+        .unwrap();
+    let from_box2 = phone.window.screen.nodes[&from_text2].parent.unwrap();
+    assert_ne!(from_box, 0);
+
+    // With `on open { where.show("thu", at: .Start) }`, the first block jumps to x = 720 AND flies `thu-card` straight into it.
+    phone.press("WithShow", "");
+    let side_scroll = phone
+        .window
+        .screen
+        .nodes
+        .iter()
+        .find_map(|(&id, n)| matches!(n.scroll, Some((true, _))).then_some(id))
+        .unwrap();
+    assert_eq!(
+        phone.window.screen.scroll_to,
+        vec![(side_scroll, [720, 0], 0)]
+    );
+    assert_eq!(
+        phone.window.screen.shared.len(),
+        1,
+        "expected shared flight into Thursday column, got {:?}",
+        phone.window.screen.shared
+    );
+    let (to_box, paired_from, motion, along) = phone.window.screen.shared[0];
+    assert_eq!(paired_from, from_box2);
+    assert_ne!(motion, 0);
+    assert_eq!(along, 0);
+    assert!(phone.window.visible("Thursday"));
+    assert!(!phone.window.visible("Mon"));
+    assert!(phone.window.screen.nodes.contains_key(&to_box));
 }

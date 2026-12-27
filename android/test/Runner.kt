@@ -22,7 +22,7 @@ fun check(good: Boolean, message: () -> String) {
 fun same(expected: Any?, found: Any?, what: String = "") = check(expected == found) { "$what: expected $expected, found $found" }
 
 /** The apps in Drip that a test can run. One belongs to such an app when its name begins with it, as in `signin: ..`. */
-val apps = listOf("demo", "kit", "pages", "courses", "signin", "attendance", "keeps", "views", "native", "broken", "holds", "rows", "moves", "phone", "asks", "phrases", "days", "map", "jobs", "wakes", "tells", "places", "loads", "report", "works", "notes", "spoken", "switch_app", "updates", "counts_app", "slow", "week", "past", "flights", "scroll_to", "scroll_week")
+val apps = listOf("demo", "kit", "pages", "courses", "signin", "attendance", "keeps", "views", "native", "broken", "holds", "rows", "moves", "phone", "asks", "phrases", "days", "map", "jobs", "wakes", "tells", "places", "loads", "report", "works", "notes", "spoken", "display_size", "switch_app", "updates", "counts_app", "slow", "week", "past", "flights", "scroll_to", "scroll_week")
 
 /** What the words after the name of an app mean, as in `kit, dark, large: ..`. */
 private fun settingsOf(name: String): Configuration.() -> Unit {
@@ -33,6 +33,8 @@ private fun settingsOf(name: String): Configuration.() -> Unit {
         if ("mirrored" in words) setLayoutDirection(java.util.Locale.forLanguageTag("ar"))
         if ("bold" in words && Build.VERSION.SDK_INT >= 31) fontWeightAdjustment = 300
         if ("dense" in words) densityDpi = 540
+        if ("narrow" in words) densityDpi = 480
+        if ("tablet" in words) densityDpi = 240
     }
 }
 

@@ -2683,6 +2683,7 @@ fn events() -> Vec<(Vec<u8>, Event)> {
         dark: true,
         less_motion: false,
         right_to_left: true,
+        short_side: 5,
     };
     vec![
         (
@@ -2763,6 +2764,7 @@ fn events() -> Vec<(Vec<u8>, Event)> {
                 &five,
                 &five,
                 &[1, 0, 1],
+                &five,
             ]
             .concat(),
             Event::Window(window),
@@ -3657,4 +3659,42 @@ fn scroll_to_ways_validate() {
     [0i32, 100].put(&mut bad);
     3u8.put(&mut bad);
     assert!(screen.apply(&bad).is_err());
+}
+
+#[test]
+fn scale_change_validates_and_replays_on_bare() {
+    let mut tree = window(300, 400);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.scale, None);
+
+    tree.set_scale(2.55, 1.18);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.scale, Some([2.55, 1.18]));
+
+    // Calling set_scale with the same values produces an empty block.
+    tree.set_scale(2.55, 1.18);
+    assert!(tree.present(ruler).unwrap().is_empty());
+
+    // After begin_again, scale is replayed in the bare block.
+    tree.begin_again();
+    let mut fresh = Screen::new();
+    fresh.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(fresh.scale, Some([2.55, 1.18]));
+
+    // Invalid (zero, negative, NaN, out-of-range) scale values are refused.
+    for (unit, font) in [
+        (0.0f32, 1.0f32),
+        (-1.0, 1.0),
+        (25.0, 1.0),
+        (1.0, 0.0),
+        (1.0, 25.0),
+        (f32::NAN, 1.0),
+    ] {
+        let mut bad = vec![1, change::SCALE];
+        unit.put(&mut bad);
+        font.put(&mut bad);
+        assert!(screen.apply(&bad).is_err(), "accepted ({unit}, {font})");
+    }
 }

@@ -1,0 +1,32 @@
+// Whole-app display size from app.drip (`display width 412`), runtime `Display.use(...)`, preserved letter size and native plugin view scaling.
+use stand_in
+
+state chosen = "Medium"
+
+screen Main() {
+  column(width: .fill, height: .fill, pad: .small, gap: .small) {
+    text("Size: {chosen}")
+    box(width: 100, height: 40) { text("Probe") }
+    box(width: 120, height: 60) { stand_in.note("Plugin note") { _ => } }
+    row(gap: .small) {
+      button("Phone") {
+        chosen = "Phone"
+        Display.use(.Phone)
+      }
+      button("Compact") {
+        chosen = "Compact"
+        Display.use(.Compact)
+      }
+      button("Medium") {
+        chosen = "Medium"
+        Display.use(.Medium)
+      }
+      button("Large") {
+        chosen = "Large"
+        Display.use(.Large)
+      }
+    }
+  }
+}
+
+fn main() { open(Main()) }

@@ -106,7 +106,15 @@ internal interface InfoSource {
 }
 
 /** The app that a plugin is in. There is one for each engine. */
-class App(val context: Context) {
+class App(base: Context) {
+    private val baseContext: Context = base
+
+    /** Scaled display context while creating or updating a native plugin view, or null outside view calls. */
+    @Volatile
+    var displayContext: Context? = null
+
+    val context: Context
+        get() = displayContext ?: baseContext
     /** The screen of the app while there is one. An engine that works for a job has none. */
     @Volatile
     var activity: Activity? = null

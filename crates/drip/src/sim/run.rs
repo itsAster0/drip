@@ -2126,9 +2126,7 @@ fn apply_injection(
             bytes[1..5].copy_from_slice(&width.to_le_bytes());
             bytes[5..9].copy_from_slice(&height.to_le_bytes());
             bytes[13..17].copy_from_slice(&letters.to_bits().to_le_bytes());
-            if let Some(last) = bytes.last_mut() {
-                *last = u8::from(*rtl);
-            }
+            bytes[39] = u8::from(*rtl);
             sim.phone = bytes;
             let _ = sim.live.deliver(&mut sim.said, &sim.phone);
             if let Some(lang) = plan.languages.get(*language)

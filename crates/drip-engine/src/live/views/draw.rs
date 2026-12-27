@@ -132,6 +132,16 @@ impl<I: Interpreter> Live<I> {
                     self.views.looks.ask(told.text(line, 0));
                     self.views.dress = true;
                 }
+                Means::DisplaySize => {
+                    let width = match told.int(line, 0) {
+                        1 => 452,
+                        2 => 412,
+                        3 => 372,
+                        _ => 0,
+                    };
+                    self.views.display_override = Some(width);
+                    self.apply_display_window(out);
+                }
                 Means::Back => self.go_back(out, from, told.held(line, 0)),
                 Means::Unlock => self.unlock(task.number, Some(told.text(line, 0))),
                 Means::Close => self.close_open(out, told.int(line, 0) as u64),
@@ -163,6 +173,45 @@ impl<I: Interpreter> Live<I> {
         // It keeps its room.
         self.views.told = told;
         self.views.told.clear();
+    }
+
+    /// Computes effective display `(unit, font_scale)` from `raw_window` and `display width` / `Display.use`,
+    /// preserving physical letter size and leaving tablets (>= 600 units) untouched.
+    fn apply_display_window(&mut self, out: &mut impl Outside) {
+        let Some(window) = self.views.raw_window.clone() else {
+            return;
+        };
+        let target = self
+            .views
+            .display_override
+            .unwrap_or(self.settings.display_width);
+        let (unit, font_scale) = effective_display(
+            window.unit,
+            window.font_scale,
+            window.short_side,
+            window.width,
+            window.height,
+            target,
+            self.settings.display_limit,
+        );
+        if let Some(tree) = self.views.tree.as_mut() {
+            tree.set_window(window.width, window.height, unit, window.right_to_left);
+            if (unit - window.unit).abs() > 1e-6
+                || (font_scale - window.font_scale).abs() > 1e-6
+                || tree.has_scale()
+            {
+                tree.set_scale(unit, font_scale);
+            }
+        }
+        let was = self.views.is_wide();
+        let wide = window.width as f32 >= WIDE_FROM * unit;
+        self.views.set_now(window.dark, wide, window.less_motion);
+        self.views.font_scale = font_scale;
+        self.views.dress = true;
+        if wide != was {
+            self.tell_wide(out);
+            self.settle(out);
+        }
     }
 
     fn new_screen(&mut self, shows: Option<Held>, version: u64) -> Option<Screen> {
@@ -501,15 +550,8 @@ impl<I: Interpreter + Draws> Live<I> {
                         rows.seeking = None;
                     }
                 }
-                let was = self.views.is_wide();
-                let wide = window.width as f32 >= WIDE_FROM * window.unit;
-                self.views.set_now(window.dark, wide, window.less_motion);
-                self.views.font_scale = window.font_scale;
-                self.views.dress = true;
-                if wide != was {
-                    self.tell_wide(out);
-                    self.settle(out);
-                }
+                self.views.raw_window = Some(window);
+                self.apply_display_window(out);
             }
             _ => {}
         }
@@ -1962,6 +2004,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 | Means::Back
                 | Means::Toast
                 | Means::ScrollShow
+                | Means::DisplaySize
                 | Means::Nothing => continue,
                 _ => {}
             }

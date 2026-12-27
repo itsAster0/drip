@@ -312,9 +312,10 @@ impl Window {
         for number in [1.0f32, 1.0] {
             bytes.extend(number.to_bits().to_le_bytes());
         }
-        // The edges and the keyboard, and whether it's dark, has less motion or goes from right to left.
+        // The edges and the keyboard, and whether it's dark, has less motion or goes from right to left, and display short side (0 = min(width, height)).
         bytes.extend([0; 5 * 4]);
         bytes.extend([u8::from(dark), u8::from(!moves), 0]);
+        bytes.extend(0i32.to_le_bytes());
         bytes
     }
 

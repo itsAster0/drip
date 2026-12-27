@@ -65,7 +65,7 @@ pub const EVENTS: [Shape; 18] = [
     event(6, "submit", true, ""),
     event(7, "focus", true, "b"),
     event(8, "back", false, ""),
-    event(9, "window", false, "iiffiiiiibbb"),
+    event(9, "window", false, "iiffiiiiibbbi"),
     event(PICTURED, "pictured", true, "ii"),
     event(11, "rests", true, "h"),
     event(12, "link", true, "h"),

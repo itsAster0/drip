@@ -21,8 +21,14 @@ fn main() -> text! {
 ```
 
 - `drip settings app.drip` lists every limit and plugin setting with its value, range, origin and help.
-- App limits: `memory` (32–512 MB, default 128 MB), `memory warn at` (1–99%, default 75%), `memory lower` (default `true`), `saved` (1–256 MB), `saved each`, `saved warn at`, `workers` (1–4), `workers memory`, `workers waiting`, `script steps` and `source kept`.
+- App limits: `memory` (32–512 MB, default 128 MB), `memory warn at` (1–99%, default 75%), `memory lower` (default `true`), `saved` (1–256 MB), `saved each`, `saved warn at`, `workers` (1–4), `workers memory`, `workers waiting`, `script steps`, `source kept`, `display width` (320–520, default off) and `display limit` (0–25%, default 15%).
 - On low-RAM phones, `memory` lowers automatically unless `memory lower false` is set. Scripts can adjust it with `Memory.limit(96 MB)`, `Memory.warn_at(50%)`, `Memory.used()` and `on Memory.high { m => }`.
+
+## Display size
+
+- `display width 412` in `app.drip` scales phones (short side below 600 units) as if 412 units wide, capped at ±`display limit` (15% by default). Tablets keep their own size, and the user's letter size never shrinks.
+- Scripts can switch display size at runtime (or in `main()` before the first frame) with `Display.use(size)` using `DisplaySize` (`.Phone`, `.Compact`, `.Medium`, `.Large`), which can be kept in `saved`.
+- Because scaling shrinks non-text controls up to `display limit` for users who raised Android's Display Size setting, offer a `.Phone` option when setting `display width`.
 
 ## Plugin settings
 
