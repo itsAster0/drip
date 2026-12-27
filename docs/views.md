@@ -711,7 +711,7 @@ pub behavior Sheet(closed: () -> nil) {
 - **`scrolled()` is a number that the compiler gives to this call**, and no state. What follows it takes the closest list with that number: in its own view,
   or else in one around it. So the header and the list can be in two views, and a screen that is there twice has no mix-up.
 - **A `pager` stays where the finger brought it** when it's drawn again with the same `at`, as a field keeps what was typed. It draws all its pages, so it
-  is for a few and not for a thousand.
+  is for a few and not for a thousand. While it settles, a tap goes to what was under the finger on the arriving page, never the one leaving.
 - `peek` shows that much of each neighbour beyond the `gap` between pages. Both default to zero. Centre even the first and last
   so the card stays the same size and in the same place. A lone page gets the whole width. Tap a visible edge to turn
   the page safely, without pressing anything on it. A screen reader visits one page at a time.

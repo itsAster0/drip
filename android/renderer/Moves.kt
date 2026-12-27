@@ -214,7 +214,7 @@ internal class Movers : Choreographer.FrameCallback {
  * Brings a number to its place, with the speed that a finger gave it. It is damped just enough to never go too far, so nothing behind a sheet is
  * seen.
  */
-internal class Spring(private val movers: Movers, private val ended: () -> Unit = {}, private val put: (Float) -> Unit) : Mover {
+internal class Spring(private val movers: Movers, private val ended: () -> Unit = {}, private val epsilon: Float = 0.5f, private val put: (Float) -> Unit) : Mover {
     private var goal = 0f
     private var away = 0f
     private var speed = 0f
@@ -222,7 +222,21 @@ internal class Spring(private val movers: Movers, private val ended: () -> Unit 
     var on = false
         private set
 
+    private var elapsed = 0L
+
+    // Keep the picture still under a finger. A tap resumes the same curve where it stopped.
+    fun hold() {
+        if (on) movers.remove(this)
+    }
+
+    fun resume() {
+        if (!on) return
+        began = -1
+        movers.add(this)
+    }
+
     fun go(from: Float, to: Float, speed: Float) {
+        elapsed = 0
         goal = to
         away = from - to
         // Faster than this it would come out on the other side.
@@ -239,10 +253,11 @@ internal class Spring(private val movers: Movers, private val ended: () -> Unit 
     }
 
     override fun step(now: Long): Boolean {
-        if (began < 0) began = now
-        val time = (now - began) / 1000f
+        if (began < 0) began = now - elapsed
+        elapsed = now - began
+        val time = elapsed / 1000f
         val left = (away + (speed + PULL * away) * time) * exp(-PULL * time)
-        on = time < LONGEST && (abs(left) >= 0.5f || time < 0.05f)
+        on = time < LONGEST && (abs(left) >= epsilon || time < 0.05f)
         put(if (on) goal + left else goal)
         if (!on) ended()
         return on

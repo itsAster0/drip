@@ -62,7 +62,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private var at = 0
     private var tick = false
     private var wishes = false
-    private val snap = Spring(screen.movers) { move(Math.round(it)) }
+    private val snap = Spring(screen.movers, epsilon = 1.5f) { move(Math.round(it)) }
 
     // Scroll thresholds that fire `passed` once in each direction.
     private var markPlaces = IntArray(0)
@@ -307,6 +307,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     }
 
     private var neighbour = -1
+    private var leaving = false
 
     private fun edge(event: MotionEvent): Int {
         if (!peeks) return -1
@@ -328,10 +329,13 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         speed?.recycle()
         speed = VelocityTracker.obtain()
         speed?.addOnScreen(event)
-        // A finger on something that moves stops it, and isn't a tap on what is under it.
-        dragging = moves() || snap.on || held(before) || held(after)
+        // Stop a fling. On the way to a place, let Android press the child under the finger.
+        dragging = moves() || held(before) || held(after)
         neighbour = if (dragging) -1 else edge(event)
-        snap.stop()
+        val point = offset + if (across) event.x else event.y
+        leaving = snap.on && (neighbour >= 0 || point < places[at] || point >= places[at] + length)
+        if (leaving) neighbour = -1
+        if (dragging) snap.stop() else snap.hold()
         if (dragging) parent?.requestDisallowInterceptTouchEvent(true)
         scroller.abortAnimation()
         startNestedScroll(axis)
@@ -353,7 +357,16 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     }
 
     private fun begin(event: MotionEvent) {
+        val caught = snap.on
+        snap.stop()
         dragging = true
+        if (caught) {
+            // Android sends this move to the child as a cancel. Use it here before the next one.
+            drag(Math.round(last - position(event)), event)
+            last = position(event)
+            parent?.requestDisallowInterceptTouchEvent(true)
+            return
+        }
         // Starts at the edge of the slop, so that nothing jumps.
         val way = position(event) - last
         last += if (way > 0) slop else -slop
@@ -381,12 +394,12 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             MotionEvent.ACTION_POINTER_UP -> otherFinger(event)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> end()
         }
-        return dragging || neighbour >= 0
+        return dragging || neighbour >= 0 || leaving
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> if (!dragging && neighbour < 0) down(event)
+            MotionEvent.ACTION_DOWN -> if (!dragging && neighbour < 0 && !leaving) down(event)
             MotionEvent.ACTION_MOVE -> {
                 speed?.addOnScreen(event)
                 if (!dragging && !letGo && passed(event)) begin(event)
@@ -459,6 +472,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     }
 
     private fun end() {
+        if (!dragging) snap.resume()
+        leaving = false
         dragging = false
         speed?.recycle()
         speed = null

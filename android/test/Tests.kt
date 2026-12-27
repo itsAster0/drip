@@ -334,6 +334,64 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         heard("scrolled 1 0 8000")
     },
 
+    "a pager settling inside a list gives only the arriving page a tap" to {
+        show {
+            list()
+            make(50, Writer.SCROLL).put(1, 50, 10).place(50, 0, 0, 1000, 600)
+                .scroll(50, true, 2000, 600).rest(50, listOf(0f, 1000f), 0)
+            box(50, 51, 0, 0, 0, 1000, 600).hears(51, 3)
+            box(50, 52, 1, 1000, 0, 1000, 600).hears(52, 3)
+        }
+        fun swipe() {
+            down(900, 700)
+            move(900, 700, 250, 700)
+            up(250, 700)
+            check(main { find(50)!!.scrollX in 500..999 })
+        }
+        swipe()
+        down(600, 700)
+        val caught = main { find(50)!!.scrollX }
+        move(600, 700, 950, 700)
+        check(main { abs(find(50)!!.scrollX - caught + 350) < 5 })
+        up(950, 700)
+        until("back on the first page") { find(50)!!.scrollX == 0 }
+
+        swipe()
+        tap(850, 700)
+        until("the arriving page") { find(50)!!.scrollX == 1000 }
+        same(listOf("tap 52"), events.filter { it.startsWith("tap") })
+
+        down(100, 700)
+        move(100, 700, 750, 700)
+        up(750, 700)
+        check(main { find(50)!!.scrollX in 100..500 })
+        tap(950, 700)
+        until("the first page") { find(50)!!.scrollX == 0 }
+        same(listOf("tap 52"), events.filter { it.startsWith("tap") })
+
+        swipe()
+        down(850, 700)
+        until("pressed") { find(52)!!.isPressed }
+        heard("long 52")
+        up(850, 700)
+        until("the second page") { find(50)!!.scrollX == 1000 }
+        same(listOf("tap 52"), events.filter { it.startsWith("tap") })
+    },
+
+    "a tap inside a settling sheet leaves its destination alone" to {
+        show {
+            box(0, 1, 0, 0, 400, 1000, 1200).hears(1, 8).rest(1, listOf(0f, 500f), 0)
+            follows(1, 1).follow(3, 2, 1, emptyList())
+            box(1, 2, 0, 0, 0, 1000, 1200).hears(2, 1)
+        }
+        show { rest(1, listOf(0f, 500f), 1) }
+        check(main { find(1)!!.translationY < 500f })
+        tap(500, 1100)
+        heard("tap 2")
+        until("the sheet at its place") { find(1)!!.translationY == 500f }
+        same(emptyList<String>(), events.filter { it.startsWith("rests") })
+    },
+
     "a scroll box inside another goes first and passes on the rest" to {
         show {
             list()

@@ -47,9 +47,6 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     private var places = FloatArray(0)
     private var at = 0
 
-    /** The finger caught it on its way. */
-    private var caught = false
-
     /** A drag inside hears the same way. The innermost goes first, as with scrolls. */
     private var leaves = false
 
@@ -124,10 +121,9 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                 start(event)
                 speed?.recycle()
                 speed = VelocityTracker.obtain()
-                caught = backX.on || backY.on
                 leaves = false
-                backX.stop()
-                backY.stop()
+                backX.hold()
+                backY.hold()
                 fromX = x
                 fromY = y
                 // A scroll around the box now leaves this direction to it.
@@ -152,6 +148,8 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                 carry(event)
                 tell(1, event)
             } else if (box.nestedScrollAxes == 0 && !leaves && passed(event)) {
+                backX.stop()
+                backY.stop()
                 on = true
                 // It begins at the edge of the slop, so that only this much is lost however quick the finger is.
                 val x = event.screenX(finger) - startX
@@ -188,9 +186,13 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     private fun end(state: Int, event: MotionEvent) {
         val was = on
         on = false
-        if (was) tell(state, event)
-        if (was || caught) if (state == 3) settle(0f, 0f, released = false) else settle(speedX(), speedY())
-        caught = false
+        if (was) {
+            tell(state, event)
+            if (state == 3) settle(0f, 0f, released = false) else settle(speedX(), speedY())
+        } else {
+            backX.resume()
+            backY.resume()
+        }
         speed?.recycle()
         speed = null
         box.stopNestedScroll()
@@ -228,7 +230,6 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         if (!nested) {
             nested = true
             // The end of the scroll brings it to its place.
-            caught = false
             backX.stop()
             backY.stop()
             box.node?.let { screen.events.drag(it, 0, x, y, 0f, 0f) }
