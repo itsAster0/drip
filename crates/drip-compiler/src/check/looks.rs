@@ -23,6 +23,16 @@ pub(crate) struct NamedLook {
 /// The groups of a theme and the type of what they hold.
 const GROUPS: [&str; 5] = ["colors", "dark", "space", "corners", "fonts"];
 
+/// What a `look` targets.
+enum LookTarget {
+    View(Id, Option<String>),
+    AllScreens,
+    Screen(Id),
+}
+
+const SCREEN_FIELDS: [&str; 2] = ["enter", "transition"];
+const SCREEN_WHENS: [&str; 3] = ["dark", "wide", "less_motion"];
+
 impl<'a> Checker<'a> {
     pub(super) fn find_looks(&mut self) {
         for id in 0..self.nodes.len() {
@@ -41,7 +51,9 @@ impl<'a> Checker<'a> {
             let (file, public) = (self.decls[id].file, self.decls[id].public);
             for look in looks {
                 let Some(path) = &look.of else { continue };
-                if let Some((part, Some(name))) = self.within(id, |c| c.look_part(path)) {
+                if let Some(LookTarget::View(part, Some(name))) =
+                    self.within(id, |c| c.look_part(path, false))
+                {
                     self.looks.push(NamedLook {
                         file,
                         public,
@@ -55,37 +67,91 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The view a look is for, and the name after it.
-    fn look_part(&mut self, path: &'a tree::Path) -> Option<(Id, Option<String>)> {
+    /// The view or screen a look is for, and any name after a view.
+    fn look_part(&mut self, path: &'a tree::Path, report: bool) -> Option<LookTarget> {
         use super::names::Found;
         let mut names = path.names.iter();
         let first = names.next()?;
+        if first.text == "screen" && path.names.len() == 1 {
+            return Some(LookTarget::AllScreens);
+        }
         let mut span = first.span;
         let mut found = self.find(&first.text, first.span);
         if let Some(Found::File(file)) = found {
             let name = names.next()?;
             span = name.span;
             found = Some(Found::Decl(self.find_in(file, &name.text, name.span)?));
+        } else if first.text == "screen" {
+            if let Some(extra) = names.next()
+                && report
+            {
+                self.error(
+                    "E070",
+                    extra.span,
+                    "A screen has no named looks",
+                    "write `look screen { .. }` for all screens, or `look Name { .. }` for one",
+                );
+            }
+            return None;
         }
         let Some(Found::Decl(id)) = found else {
-            self.unknown(&first.text, first.span, "view");
+            if report {
+                self.unknown(&first.text, first.span, "view");
+            }
             return None;
         };
+        if let Node::Screen(screen) = self.nodes[id] {
+            if let Some(over) = &screen.over {
+                if report {
+                    let shown = self.path_of(id);
+                    let panel = self.source(over.span);
+                    let fix = if matches!(panel, "dialog" | "sheet" | "menu") {
+                        format!("change `look {panel}.panel {{ .. }}` instead")
+                    } else {
+                        format!("change `look {panel} {{ .. }}` instead")
+                    };
+                    self.error(
+                        "E070",
+                        span,
+                        format!(
+                            "`{shown}` opens over `{panel}`, so it has no page look of its own"
+                        ),
+                        fix,
+                    );
+                }
+                return None;
+            }
+            if let Some(extra) = names.next() {
+                if report {
+                    let shown = self.path_of(id);
+                    self.error(
+                        "E070",
+                        extra.span,
+                        format!("The screen `{shown}` has no named looks"),
+                        format!("write `look {shown} {{ .. }}`"),
+                    );
+                }
+                return None;
+            }
+            return Some(LookTarget::Screen(id));
+        }
         if !matches!(self.nodes[id], Node::View(_)) {
-            let (shown, what) = (self.path_of(id), self.what(id));
-            self.error(
-                "E070",
-                span,
-                format!("`{shown}` is {what}, and only a view has a look"),
-                "",
-            );
+            if report {
+                let (shown, what) = (self.path_of(id), self.what(id));
+                self.error(
+                    "E070",
+                    span,
+                    format!("`{shown}` is {what}, and only a view or screen has a look"),
+                    "",
+                );
+            }
             return None;
         }
         let name = names.next();
         if let Some(name) = name {
             self.mark(name.span, || Means::Look(id, name.text.clone()));
         }
-        Some((id, name.map(|name| name.text.clone())))
+        Some(LookTarget::View(id, name.map(|name| name.text.clone())))
     }
 
     /// The names of the looks of a part that this file sees.
@@ -611,20 +677,23 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn look(&mut self, it: &'a tree::Look) -> Look {
-        let found = it.of.as_ref().and_then(|path| self.look_part(path));
-        let entries = self.look_entries(&it.entries);
-        let (part, name) = match found {
-            Some((part, name)) => (Some(part), name),
-            None => (None, None),
+        let found = it.of.as_ref().and_then(|path| self.look_part(path, true));
+        let (part, name, screen, is_screen) = match found {
+            Some(LookTarget::View(part, name)) => (Some(part), name, false, false),
+            Some(LookTarget::AllScreens) => (None, None, true, true),
+            Some(LookTarget::Screen(part)) => (Some(part), None, false, true),
+            None => (None, None, false, false),
         };
+        let entries = self.look_entries(&it.entries, is_screen);
         Look {
             part,
             name,
+            screen,
             entries,
         }
     }
 
-    fn look_entries(&mut self, trees: &'a [tree::Entry]) -> Vec<Entry> {
+    fn look_entries(&mut self, trees: &'a [tree::Entry], screen: bool) -> Vec<Entry> {
         let mut entries = vec![];
         let mut seen: HashMap<&str, Span> = HashMap::new();
         for tree in trees {
@@ -636,8 +705,14 @@ impl<'a> Checker<'a> {
                     kind,
                 };
                 let (fields, whens) = (c.fields(c.known.look), c.fields(c.known.whens));
-                let fields = fields.iter().map(|it| fit(it, c.show(&it.ty), "value"));
-                let whens = whens.iter().map(|it| fit(it, "{ .. }".into(), "when"));
+                let fields = fields
+                    .iter()
+                    .filter(|it| !screen || SCREEN_FIELDS.contains(&&*it.name))
+                    .map(|it| fit(it, c.show(&it.ty), "value"));
+                let whens = whens
+                    .iter()
+                    .filter(|it| !screen || SCREEN_WHENS.contains(&&*it.name))
+                    .map(|it| fit(it, "{ .. }".into(), "when"));
                 fields.chain(whens).collect()
             });
             if let Some(&first) = seen.get(&*name.text) {
@@ -653,6 +728,20 @@ impl<'a> Checker<'a> {
             seen.insert(&name.text, name.span);
             match &tree.value {
                 EntryValue::Value(value) if self.look_field(&name.text).is_some() => {
+                    if screen && !SCREEN_FIELDS.contains(&&*name.text) {
+                        let fix = if name.text == "exit" {
+                            "`back` plays `enter` in reverse; set `enter` instead"
+                        } else {
+                            "a screen look only sets `enter` and `transition`"
+                        };
+                        self.error(
+                            "E070",
+                            name.span,
+                            format!("A screen look can't set `{}`", name.text),
+                            fix,
+                        );
+                        continue;
+                    }
                     if let Some((at, value)) = self.look_input(name, value) {
                         entries.push(Entry::Value(at, value));
                     }
@@ -663,24 +752,42 @@ impl<'a> Checker<'a> {
                         .iter()
                         .any(|when| when.name == name.text) =>
                 {
+                    if screen && !SCREEN_WHENS.contains(&&*name.text) {
+                        self.error(
+                            "E070",
+                            name.span,
+                            format!("A screen has no `{}` state", name.text),
+                            "use `dark`, `wide` or `less_motion`",
+                        );
+                        continue;
+                    }
                     let whens = self.known.whens;
                     let fields = self.fields(whens);
                     if let Some(at) = fields.iter().position(|it| it.name == name.text) {
                         self.mark(name.span, || Means::Field(whens, at));
                     }
-                    let inner = self.look_entries(inner);
+                    let inner = self.look_entries(inner, screen);
                     entries.push(Entry::When(name.text.clone(), inner));
                 }
                 value => {
                     let group = matches!(value, EntryValue::Group(_));
-                    let from = if group {
-                        self.known.whens
+                    let names: Vec<String> = if screen {
+                        if group {
+                            SCREEN_WHENS.iter().map(|it| (*it).to_string()).collect()
+                        } else {
+                            SCREEN_FIELDS.iter().map(|it| (*it).to_string()).collect()
+                        }
                     } else {
-                        self.known.look
+                        let from = if group {
+                            self.known.whens
+                        } else {
+                            self.known.look
+                        };
+                        self.fields(from)
+                            .iter()
+                            .map(|field| field.name.clone())
+                            .collect()
                     };
-                    let fields = self.fields(from);
-                    let names: Vec<String> =
-                        fields.iter().map(|field| field.name.clone()).collect();
                     let close =
                         closest(&name.text, names.iter().map(String::as_str)).map(str::to_string);
                     let fix = match &close {

@@ -525,10 +525,12 @@ pub struct ThemeValue {
 }
 
 pub struct Look {
-    /// Nothing for the `look` in a behaviour.
+    /// Nothing for the `look` in a behaviour, or for `look screen`.
     pub part: Option<Id>,
     /// The `main` of `button.main`.
     pub name: Option<String>,
+    /// True for `look screen { .. }`.
+    pub screen: bool,
     pub entries: Vec<Entry>,
 }
 

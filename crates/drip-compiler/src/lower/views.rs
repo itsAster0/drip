@@ -1014,12 +1014,16 @@ impl<'t> Lower<'t> {
     }
 
     fn look(&mut self, look: &'t Look, theme: Slot) {
-        let part = look
-            .part
-            .map_or(String::new(), |part| self.types.path(part));
-        let number = match &look.name {
-            Some(name) => number_of(&format!("{part}.{name}")),
-            None => number_of(&part),
+        let number = if look.screen {
+            number_of("screen")
+        } else {
+            let part = look
+                .part
+                .map_or(String::new(), |part| self.types.path(part));
+            match &look.name {
+                Some(name) => number_of(&format!("{part}.{name}")),
+                None => number_of(&part),
+            }
         };
         let number = self.int(number);
         self.tell("look", vec![theme, number], vec![]);

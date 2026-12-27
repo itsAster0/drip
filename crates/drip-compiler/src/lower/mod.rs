@@ -658,14 +658,22 @@ impl<'t> Lower<'t> {
             }
             match &decl.kind {
                 DeclKind::Look(look) if look.name.is_none() => {
-                    default_looks.extend(look.part);
+                    if let Some(part) = look.part
+                        && !matches!(app.decls[part].kind, DeclKind::Screen(_))
+                    {
+                        default_looks.insert(part);
+                    }
                 }
                 DeclKind::Theme { views, looks, .. } => {
                     for &(view, own) in views {
                         built.entry(view).or_default().push(own);
                     }
                     for look in looks.iter().filter(|it| it.name.is_none()) {
-                        default_looks.extend(look.part);
+                        if let Some(part) = look.part
+                            && !matches!(app.decls[part].kind, DeclKind::Screen(_))
+                        {
+                            default_looks.insert(part);
+                        }
                     }
                 }
                 _ => {}

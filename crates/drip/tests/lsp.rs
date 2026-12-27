@@ -811,3 +811,42 @@ fn lsp_supports_over_panels() {
     }
     editor.ends();
 }
+
+#[test]
+fn lsp_supports_screen_looks() {
+    let source =
+        "screen Detail() { text(\"Hi\") }\nlook Detail { enter: .Fade  transition: 200ms }\n";
+    let mut editor = Editor::new("screen_look", &[("main.drip", source)]);
+    editor.open("main.drip", source);
+
+    let at_detail = editor.at(
+        "main.drip",
+        "screen Detail() { text(\"Hi\") }\nlook De@tail { enter: .Fade  transition: 200ms }\n",
+        "",
+    );
+    let def = editor.ask("textDocument/definition", &at_detail);
+    assert_eq!(
+        def.get("uri").text(),
+        Some(editor.uri("main.drip").as_str())
+    );
+    assert_eq!(def.get("range").get("start").get("line").number(), Some(0));
+
+    let at_field = editor.at(
+        "main.drip",
+        "screen Detail() { text(\"Hi\") }\nlook Detail { en@ter: .Fade  transition: 200ms }\n",
+        "",
+    );
+    let items = editor.ask("textDocument/completion", &at_field);
+    let labels: Vec<&str> = items
+        .list()
+        .iter()
+        .filter_map(|it| it.get("label").text())
+        .collect();
+    for want in ["enter", "transition", "dark", "wide", "less_motion"] {
+        assert!(labels.contains(&want), "{want} not in {labels:?}");
+    }
+    for unwanted in ["exit", "pad", "pressed"] {
+        assert!(!labels.contains(&unwanted), "{unwanted} in {labels:?}");
+    }
+    editor.ends();
+}
