@@ -27,6 +27,9 @@ mod jni;
 pub mod pressure;
 #[forbid(unsafe_code)]
 pub mod replay;
+#[cfg(any(test, feature = "edits"))]
+#[forbid(unsafe_code)]
+pub mod slow;
 #[forbid(unsafe_code)]
 mod updates;
 #[forbid(unsafe_code)]
@@ -142,8 +145,31 @@ extern "system" fn Java_drip_engine_Engine_run(
         let parts = env.read_all(parts)?;
         const WRONG: &str = "the parts of `run`";
         let (places, made, screen, runs) = if updates.is_null() {
-            let [files, device, cache, made, screen] = values::read_parts(&parts).ok_or(WRONG)?;
-            ([files, device, cache], made, screen, Runs::Module(&module))
+            #[cfg(any(test, feature = "edits"))]
+            let parsed = if let Some([files, device, cache, made, screen, lines]) =
+                values::read_parts::<6>(&parts)
+            {
+                (
+                    [files, device, cache],
+                    made,
+                    screen,
+                    Runs::Dev {
+                        module: &module,
+                        lines,
+                    },
+                )
+            } else {
+                let [files, device, cache, made, screen] =
+                    values::read_parts(&parts).ok_or(WRONG)?;
+                ([files, device, cache], made, screen, Runs::Module(&module))
+            };
+            #[cfg(not(any(test, feature = "edits")))]
+            let parsed = {
+                let [files, device, cache, made, screen] =
+                    values::read_parts(&parts).ok_or(WRONG)?;
+                ([files, device, cache], made, screen, Runs::Module(&module))
+            };
+            parsed
         } else {
             let parts = values::read_parts(&parts).ok_or(WRONG)?;
             let [files, device, cache, made, screen, releases, list, second] = parts;

@@ -5,6 +5,8 @@ pub mod jobs;
 use self::jobs::Jobs;
 use crate::engine::Phone;
 use crate::replay::{Recorder, Replays};
+#[cfg(any(test, feature = "edits"))]
+use crate::slow::SlowWatch;
 use crate::values::{News, Say};
 use drip_code::border::{APP, Interpreter, Value};
 use drip_code::needs::{ANSWER, WORKER, allow, for_plugin, heard, without_hosts};
@@ -164,6 +166,8 @@ pub struct App {
     pub done: bool,
     /// The calls of `Updates.restart()` that wait. One counts also when it's cancelled, as when a loading screen took the place of the one that asked.
     restarts: Vec<u64>,
+    #[cfg(any(test, feature = "edits"))]
+    slow: SlowWatch,
 }
 
 /// What a module hears from outside. Its starts are names, and numbers once the engine has the module.
@@ -264,13 +268,30 @@ impl App {
     /// Starts it at `main`, which is the first start of a module.
     pub fn new(
         module: Checked,
+        saved: Option<Saved>,
+        now: Now,
+        plugins: Option<Rust>,
+        release: String,
+        replays: Replays,
+        phone: &mut dyn Phone,
+    ) -> Self {
+        Self::with_lines(module, saved, now, plugins, release, replays, None, phone)
+    }
+
+    /// The same. While developing, `lines` tells the places in its files.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_lines(
+        module: Checked,
         mut saved: Option<Saved>,
         now: Now,
         plugins: Option<Rust>,
         release: String,
         mut replays: Replays,
+        lines: Option<&[u8]>,
         phone: &mut dyn Phone,
     ) -> Self {
+        #[cfg(not(any(test, feature = "edits")))]
+        let _ = lines;
         let asked = module.settings.memory;
         let module = module.for_phone(phone.memory_cap());
         let pressure = crate::pressure::Pressure::new(module.settings);
@@ -292,12 +313,13 @@ impl App {
         let main = module.starts.first().map(|it| it.name.clone());
         let works = workers::module(&module).map(|it| (0, it));
         let mut said = Said::default();
-        let mut live = Live::new(
-            Vm::empty(LIMITS.for_app(module.settings)),
-            module,
-            saved,
-            &mut said,
-        );
+        #[cfg(any(test, feature = "edits"))]
+        let mut slow = SlowWatch::new(release.is_empty(), lines);
+        #[cfg_attr(not(any(test, feature = "edits")), allow(unused_mut))]
+        let mut vm = Vm::empty(LIMITS.for_app(module.settings));
+        #[cfg(any(test, feature = "edits"))]
+        slow.begin_startup(&mut vm);
+        let mut live = Live::new(vm, module, saved, &mut said);
         live.tick(&mut said, now.clock);
         let hears = hears.numbers(&mut live.vm);
         let main = main.map(|main| live.vm.name(&main));
@@ -328,6 +350,8 @@ impl App {
             untidy: true,
             done: false,
             restarts: Vec::new(),
+            #[cfg(any(test, feature = "edits"))]
+            slow,
         };
         app.settle(phone);
         if let Some(main) = main {
@@ -335,6 +359,8 @@ impl App {
             app.jobs.main = main;
             app.settle(phone);
         }
+        #[cfg(any(test, feature = "edits"))]
+        app.slow.finish_startup(&mut app.live, phone);
         app.note(None);
         app
     }
@@ -388,12 +414,22 @@ impl App {
             line = is_due.then(|| "wake".to_string());
         }
         let now = self.now;
+        #[cfg(any(test, feature = "edits"))]
+        let due = self.timers.next().is_some_and(|at| at <= now.run)
+            || self.live.next_tick().is_some_and(|at| at <= now.clock);
+        #[cfg(any(test, feature = "edits"))]
+        let seg = due.then(|| self.slow.begin_segment(&mut self.live));
         self.live.tick(&mut self.said, now.clock);
         self.settle(phone);
         while let Some(call) = self.timers.over(now.run) {
             self.untidy = true;
             self.live.answer(&mut self.said, call, Vec::new());
             self.settle(phone);
+        }
+        #[cfg(any(test, feature = "edits"))]
+        if let Some((cpu, gc)) = seg {
+            self.slow
+                .end_segment(&self.live.vm, "a timer".into(), false, cpu, gc);
         }
         self.note(line);
     }
@@ -412,11 +448,18 @@ impl App {
     /// An event from the renderer.
     pub fn deliver(&mut self, bytes: &[u8], phone: &mut dyn Phone) -> Result<(), Mistake> {
         self.untidy = true;
+        #[cfg(any(test, feature = "edits"))]
+        let desc =
+            SlowWatch::describe_event(&self.live.views, &self.live.vm, self.has_window, bytes);
+        #[cfg(any(test, feature = "edits"))]
+        let (cpu, gc) = self.slow.begin_segment(&mut self.live);
         let recorder = self.replays.recorder.as_mut();
         let line = recorder.and_then(|it| it.event(&mut self.live, bytes));
         self.live.deliver(&mut self.said, bytes)?;
         self.has_window |= bytes.first() == Some(&WINDOW);
         self.settle(phone);
+        #[cfg(any(test, feature = "edits"))]
+        self.slow.end_segment(&self.live.vm, desc, false, cpu, gc);
         if let Some(recorder) = &mut self.replays.recorder {
             recorder.ended(&mut self.live, line);
         }
@@ -427,6 +470,23 @@ impl App {
         self.untidy = true;
         let recorder = self.replays.recorder.as_mut();
         let line = recorder.and_then(|it| it.news(&self.live, &news));
+        #[cfg(any(test, feature = "edits"))]
+        let desc = match &news {
+            News::Answer { call, .. } => match self.slow.take_call(*call) {
+                Some(name) => Some(format!("the answer to {name}")),
+                None => Some("an answer".into()),
+            },
+            News::Active => Some("on App.active".into()),
+            News::Background => Some("on App.background".into()),
+            News::Happened { event, .. } => Some(format!("on {event}")),
+            News::Job(job) => Some(format!("job {}", job.name)),
+            News::Wakes { event, .. } => Some(format!("on {event}")),
+            _ => None,
+        };
+        #[cfg(any(test, feature = "edits"))]
+        let seg = desc
+            .as_ref()
+            .map(|_| self.slow.begin_segment(&mut self.live));
         match news {
             News::Answer { call, results } => {
                 // One that was cancelled meanwhile is fine, and one that Kotlin made up does nothing.
@@ -478,8 +538,16 @@ impl App {
             },
             #[cfg(not(any(test, feature = "edits")))]
             News::Edit(_) => phone.say(&Say::Trouble("this library was built without edits")),
+            #[cfg(any(test, feature = "edits"))]
+            News::Lines(bytes) => self.slow.set_lines(&bytes),
+            #[cfg(not(any(test, feature = "edits")))]
+            News::Lines(_) => {}
         }
         self.settle(phone);
+        #[cfg(any(test, feature = "edits"))]
+        if let (Some(desc), Some((cpu, gc))) = (desc, seg) {
+            self.slow.end_segment(&self.live.vm, desc, false, cpu, gc);
+        }
         self.note(line);
     }
 
@@ -504,6 +572,13 @@ impl App {
             // It was cancelled after the worker was done.
             return;
         }
+        #[cfg(any(test, feature = "edits"))]
+        let desc = match self.slow.take_call(done.call) {
+            Some(name) => format!("the answer from {name}"),
+            None => "the answer from a worker".into(),
+        };
+        #[cfg(any(test, feature = "edits"))]
+        let (cpu, gc) = self.slow.begin_segment(&mut self.live);
         let recorder = self.replays.recorder.as_mut();
         let line = recorder.and_then(|it| it.worked(&done));
         for line in done.lines {
@@ -523,6 +598,8 @@ impl App {
             }
         }
         self.settle(phone);
+        #[cfg(any(test, feature = "edits"))]
+        self.slow.end_segment(&self.live.vm, desc, true, cpu, gc);
         self.note(line);
     }
 
@@ -555,6 +632,10 @@ impl App {
         self.replays.recorder = None;
         let hears = Hears::new(&module);
         self.load(module, true);
+        let versions: Vec<u64> = self.live.versions().collect();
+        if let Some(&newest) = versions.first() {
+            self.slow.on_edit(newest, &versions);
+        }
         self.hears = hears.numbers(&mut self.live.vm);
         (self.jobs.same, self.jobs.known) = (false, None);
         // They were in code that is gone.
@@ -606,6 +687,8 @@ impl App {
                     } => self.start(call, effect, inputs, phone),
                     Out::Cancel { call } => {
                         self.calls.retain(|it| *it != call);
+                        #[cfg(any(test, feature = "edits"))]
+                        self.slow.cancel_call(call);
                         if let Some(recorder) = &mut self.replays.recorder {
                             recorder.cancels(call);
                         }
@@ -682,6 +765,13 @@ impl App {
             if let Some(recorder) = &mut self.replays.recorder {
                 recorder.asks(call, &name);
             }
+            #[cfg(any(test, feature = "edits"))]
+            {
+                let short = without_hosts(&name).0.strip_prefix(WORKER).unwrap_or(&name);
+                let short = short.split('(').next().unwrap_or(short);
+                let short = short.rsplit_once('.').map_or(short, |(_, s)| s);
+                self.slow.note_call(call, format!("worker {short}"));
+            }
             self.asked.insert(call, None);
             // Nobody when the task was stopped right after it asked. Then the call is cancelled next.
             if let Some((_, version)) = self.live.asker(call)
@@ -721,6 +811,8 @@ impl App {
                 match allow(&name, &mut inputs) {
                     Ok(effect) => {
                         self.calls.push(call);
+                        #[cfg(any(test, feature = "edits"))]
+                        self.slow.note_call(call, effect.to_owned());
                         if effect == "Updates.restart" {
                             return self.restarts.push(call);
                         }
@@ -813,6 +905,8 @@ impl App {
         if let Some(bug) = &self.bug
             && self.live.is_blank()
         {
+            #[cfg(any(test, feature = "edits"))]
+            self.slow.cancel(&mut self.live.vm);
             return Err(format!("the app has no screen after a bug {bug}"));
         }
         if self.has_window
@@ -822,6 +916,12 @@ impl App {
         {
             return Err(format!("the app has no screen after a bug {bug}"));
         }
+        #[cfg(any(test, feature = "edits"))]
+        let (p_cpu, p_gc) = if self.has_window {
+            self.slow.begin_present(&mut self.live)
+        } else {
+            (0, 0)
+        };
         while self.has_window {
             let block = self.live.present(&mut self.said, phone);
             let block =
@@ -851,8 +951,27 @@ impl App {
         {
             return Err(format!("the app has no screen after a bug {bug}"));
         }
+        #[cfg(any(test, feature = "edits"))]
+        if self.has_window {
+            self.slow.finish_present(&mut self.live, phone, p_cpu, p_gc);
+        }
         self.note(None);
         Ok(())
+    }
+
+    #[cfg(any(test, feature = "edits"))]
+    pub fn cancel_slow(&mut self) {
+        self.slow.cancel(&mut self.live.vm);
+    }
+
+    #[cfg(test)]
+    pub fn set_slow_lines(&mut self, bytes: &[u8]) {
+        self.slow.enable_with_lines(bytes);
+    }
+
+    #[cfg(test)]
+    pub fn set_slow_limit_ms(&mut self, ms: u64) {
+        self.slow.set_limit_ms(ms);
     }
 
     /// What was written down so far, from this byte on. Only in a replay.

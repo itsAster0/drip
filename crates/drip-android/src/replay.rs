@@ -421,7 +421,7 @@ impl Recorder {
                 self.timed("edit");
                 return None;
             }
-            News::Trouble(_) | News::Drawn | News::Returns => return None,
+            News::Trouble(_) | News::Drawn | News::Returns | News::Lines(_) => return None,
         })
     }
 

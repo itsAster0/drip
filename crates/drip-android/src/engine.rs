@@ -155,6 +155,9 @@ impl Drop for Ends {
 pub enum Runs<'a> {
     /// One module and never another one.
     Module(&'a [u8]),
+    /// While developing: one module with its `.lines` table (`DRIPLINE\x01`).
+    #[cfg(any(test, feature = "edits"))]
+    Dev { module: &'a [u8], lines: Vec<u8> },
     /// The newest good release, or the one inside the app.
     Releases(Inside),
 }
@@ -184,8 +187,15 @@ pub fn run<P: Plugins + 'static>(
     };
     // It goes after the app, which writes the last values when it goes.
     let _using = Using::new(folders.files);
+    #[cfg_attr(not(any(test, feature = "edits")), allow(unused_mut))]
+    let mut dev_lines: Option<Vec<u8>> = None;
     let (mut release, bytes) = match runs {
         Runs::Module(module) => (None, Cow::Borrowed(module)),
+        #[cfg(any(test, feature = "edits"))]
+        Runs::Dev { module, lines } => {
+            dev_lines = Some(lines);
+            (None, Cow::Borrowed(module))
+        }
         Runs::Releases(inside) => {
             let (release, module) = Running::start(inside, screen, &mut |it| phone.say(it))?;
             (release, module.into())
@@ -223,7 +233,16 @@ pub fn run<P: Plugins + 'static>(
         recorder,
     };
 
-    let mut app = App::new(module, Some(saved), now(), Some(rust), name, replays, phone);
+    let mut app = App::with_lines(
+        module,
+        Some(saved),
+        now(),
+        Some(rust),
+        name,
+        replays,
+        dev_lines.as_deref(),
+        phone,
+    );
     let outside = inbox.clone();
     let config = workers::Config {
         begins: crate::in_background,
@@ -324,6 +343,8 @@ pub fn run<P: Plugins + 'static>(
             }
             app.present(phone)?;
         } else {
+            #[cfg(any(test, feature = "edits"))]
+            app.cancel_slow();
             phone.is_well()?;
             app.note(None);
             if !app.has_jobs() && inbox.ends() {

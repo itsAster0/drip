@@ -42,6 +42,8 @@ pub enum News {
     Leaves,
     /// As `Active`, after the app was in the background, in one that wants a ready release to start then.
     Returns,
+    /// While developing: the `.lines` table (`DRIPLINE\x01`) for the next edit or current module.
+    Lines(Vec<u8>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -274,6 +276,10 @@ pub fn read(bytes: &[u8]) -> Result<News, usize> {
             inputs: left.all(0)?,
         },
         13 => News::Returns,
+        14 => {
+            left.at = bytes.len();
+            News::Lines(bytes[1..].to_vec())
+        }
         _ => return Err(0),
     };
     if left.at == bytes.len() {
@@ -355,7 +361,8 @@ pub mod tests {
         };
         assert_eq!(read(&bytes), Ok(news));
         assert_eq!(read(&[13]), Ok(News::Returns));
-        assert_eq!(read(&[14]), Err(0));
+        assert_eq!(read(&[14, 1, 2]), Ok(News::Lines(vec![1, 2])));
+        assert_eq!(read(&[15]), Err(0));
         assert_eq!(read(&[]), Err(0));
     }
 

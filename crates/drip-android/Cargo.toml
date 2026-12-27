@@ -16,7 +16,7 @@ workspace = true
 
 [features]
 # Takes the app again after an edit, while developing. An app for the store is built without it: nothing there may run a script that nobody signed.
-edits = []
+edits = ["drip-vm/slow", "drip-engine/slow"]
 # What `drip look` asks. Only the command has it, never a phone.
 look = ["drip-engine/look"]
 
@@ -28,3 +28,5 @@ drip-vm = { path = "../drip-vm" }
 
 [dev-dependencies]
 drip-compiler = { path = "../drip-compiler" }
+drip-engine = { path = "../drip-engine", features = ["slow"] }
+drip-vm = { path = "../drip-vm", features = ["slow"] }
