@@ -331,6 +331,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     When::Change => "change",
                     When::Sent => "sent",
                     When::Drag => "drag",
+                    When::Past => "past",
                 };
                 self.last_on = Some((kind, label));
             }

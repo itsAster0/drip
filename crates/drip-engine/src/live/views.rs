@@ -208,7 +208,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 60] = {
+const MEANS: [(&str, Means); 61] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),

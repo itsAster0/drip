@@ -535,6 +535,7 @@ impl SlowWatch {
                 "open" => format!("opening {target}"),
                 "sent" => format!("on {target}"),
                 "drag" => "dragging".into(),
+                "past" => "scrolling past a place".into(),
                 _ => return None,
             });
         }
@@ -561,7 +562,7 @@ impl SlowWatch {
                 None => "this long press".into(),
             },
             3 | 11 | 15 => "dragging".into(),
-            4 => "scrolling".into(),
+            4 | 18 => "scrolling".into(),
             5 => match label {
                 Some(name) => format!("on change of \"{name}\""),
                 None => "on change of a field".into(),
