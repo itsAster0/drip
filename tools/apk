@@ -60,8 +60,9 @@ if [ "$kind" != release ]; then
     samples/phone/plugins/downloads.drip samples/phone/plugins/downloads_android \
     samples/phone/plugins/http_android samples/phone/plugins/share_android out/apps/plugins
   echo 'answer Http with stand_in' > out/apps/app.drip
-  # In a folder of its own, because it has translations next to it.
+  # An app of its own with its translations. Without `app.drip`, its file would belong to the app around it.
   cp -r android/demo/spoken out/apps
+  echo '// Its texts are next to it.' > out/apps/spoken/app.drip
   cp -r crates/drip/tests/native/plugins/all.drip crates/drip/tests/native/plugins/all_kotlin out/apps/plugins
 fi
 cargo build --quiet -p drip
