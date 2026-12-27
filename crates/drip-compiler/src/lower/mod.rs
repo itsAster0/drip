@@ -635,6 +635,8 @@ fn empty(place: Place) -> Func {
         tells: false,
         results: vec![],
         slots: vec![],
+        looks: vec![],
+        whens: 0,
         blocks: vec![new_block(place)],
     }
 }
@@ -650,6 +652,16 @@ fn new_block(place: Place) -> crate::ir::Block {
 }
 
 impl<'t> Lower<'t> {
+    pub(super) fn note_look(&mut self, id: u16) {
+        if !self.f.func.looks.contains(&id) {
+            self.f.func.looks.push(id);
+        }
+    }
+
+    pub(super) fn note_when(&mut self, bit: u8) {
+        self.f.func.whens |= 1u64 << bit;
+    }
+
     fn of(
         app: &'t App,
         has: Has<'t>,

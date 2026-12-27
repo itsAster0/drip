@@ -12,9 +12,16 @@ use crate::lower::{
     self, Has, HasAsset, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, lower, lower_checked,
 };
 use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
-use drip_code::needs::{ANSWER, WORKER, WORKER_GAVE, is_for_a_plugin, without_hosts};
-use drip_code::{Checked, Op};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use drip_code::needs::{ANSWER, WORKER, WORKER_GAVE, heard, is_for_a_plugin, without_hosts};
+use drip_code::{Checked, ModuleNeeds, Op};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
+
+/// Cached per-capability digests parsed from `language.drip`.
+pub fn language_caps() -> &'static drip_code::caps::LanguageCaps {
+    static CAPS: OnceLock<drip_code::caps::LanguageCaps> = OnceLock::new();
+    CAPS.get_or_init(|| drip_code::caps::parse_language_caps(include_str!("language.drip")))
+}
 
 pub struct Built<'t> {
     pub module: Checked,
@@ -266,6 +273,7 @@ fn build_all<'t>(
     }
     let mut module = emit::module(funcs, &numbers, &made.types, &made.tables, &lent, consts);
     module.settings = app.settings;
+    module.needs = collect_needs(&module, &numbers, &chosen);
     let module = drip_code::check(module).map_err(|refused| {
         let place = places
             .get(refused.func)
@@ -725,5 +733,64 @@ impl Made<'_> {
         }
         all.sort_by_key(|error| (error.file, error.span.start));
         all
+    }
+}
+
+/// Collects the engine capabilities, look IDs, and `Whens` bits referenced by the final emitted module.
+fn collect_needs(
+    module: &drip_code::Module,
+    numbers: &HashMap<FuncId, usize>,
+    chosen: &HashMap<FuncId, emit::Chosen>,
+) -> ModuleNeeds {
+    let mut whens = 0u64;
+    let mut looks_set = BTreeSet::new();
+    for &id in numbers.keys() {
+        let func = &chosen[&id];
+        whens |= func.whens();
+        looks_set.extend(func.looks().iter().copied());
+    }
+    let looks: Vec<u16> = looks_set.into_iter().collect();
+
+    let digests = &language_caps().digests;
+    let mut caps = BTreeMap::new();
+    let mut add_cap = |name: &str| {
+        if let Some(&digest) = digests.get(name) {
+            caps.insert(name.to_string(), digest);
+        }
+    };
+
+    for effect in &module.effects {
+        let (raw, _) = without_hosts(&effect.name);
+        if raw.starts_with(WORKER) || raw == WORKER_GAVE {
+            add_cap("worker");
+        } else {
+            add_cap(raw);
+        }
+    }
+    for start in &module.starts {
+        if let Some(event) = heard(&start.name) {
+            add_cap(event);
+        }
+    }
+    for &id in &looks {
+        if let Some(def) = drip_code::caps::look_by_id(id) {
+            add_cap(&format!("look.{}", def.name));
+        }
+    }
+    for bit in 0..64u8 {
+        if (whens & (1u64 << bit)) != 0
+            && let Some(def) = drip_code::caps::when_by_bit(bit)
+        {
+            add_cap(&format!("when.{}", def.name));
+        }
+    }
+    for name in module.settings.custom_names() {
+        add_cap(&format!("setting.{name}"));
+    }
+
+    ModuleNeeds {
+        whens,
+        looks,
+        caps: caps.into_iter().collect(),
     }
 }

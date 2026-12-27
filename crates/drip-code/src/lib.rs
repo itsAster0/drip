@@ -165,7 +165,7 @@ pub mod settings;
 mod states;
 pub mod views;
 
-pub use bytes::{OPS, VERSION, decode, encode, is_older};
+pub use bytes::{FORMAT, OPS, decode, encode, is_older};
 pub use check::{Checked, Refused, check};
 pub use states::State;
 
@@ -723,9 +723,27 @@ pub struct Source {
     pub changed: Vec<u32>,
 }
 
+/// Engine capabilities that a module uses, carried in a tagged trailing section of the module bytes.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct ModuleNeeds {
+    /// Bitmask of `Whens` bits referenced by the module.
+    pub whens: u64,
+    /// Sorted, deduplicated permanent `Look` IDs referenced by the module.
+    pub looks: Vec<u16>,
+    /// Sorted, deduplicated `(capability_name, shape_digest)` pairs for engine capabilities, looks, whens, and settings.
+    pub caps: Vec<(String, u64)>,
+}
+
+impl ModuleNeeds {
+    pub fn is_empty(&self) -> bool {
+        self.whens == 0 && self.looks.is_empty() && self.caps.is_empty()
+    }
+}
+
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Module {
     pub settings: settings::Settings,
+    pub needs: ModuleNeeds,
     /// A type only names ones before it, except through a record.
     pub types: Vec<Type>,
     pub records: Vec<Record>,

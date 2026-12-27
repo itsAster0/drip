@@ -264,7 +264,11 @@ fn denied(module: &Checked, results: &[u16]) -> Option<Vec<Value>> {
 
 pub fn load(module: &[u8]) -> Result<Checked, String> {
     let refused = |it: Refused| format!("the module is refused: {}", it.why);
-    drip_code::check(drip_code::decode(module).map_err(refused)?).map_err(refused)
+    let checked = drip_code::check(drip_code::decode(module).map_err(refused)?).map_err(refused)?;
+    drip_engine::capabilities::EngineCaps::current()
+        .check_module(&checked)
+        .map_err(|why| format!("the module is refused: {why}"))?;
+    Ok(checked)
 }
 
 impl App {

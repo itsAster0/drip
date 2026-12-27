@@ -655,7 +655,7 @@ impl<'a> Scripts<'a> {
             permissions: manifest.permissions.clone(),
             ..List::default()
         };
-        add_own(&mut list, Kind::Code, drip_code::VERSION.to_string());
+        add_own(&mut list, Kind::Code, drip_code::FORMAT.to_string());
         for name in own_effects() {
             add_own(&mut list, Kind::Effect, name.into());
         }
@@ -716,7 +716,7 @@ impl<'a> Scripts<'a> {
             return Err(nobody.join("\n"));
         }
         let mut list = List::default();
-        add_own(&mut list, Kind::Code, drip_code::VERSION.to_string());
+        add_own(&mut list, Kind::Code, drip_code::FORMAT.to_string());
         let (mut uses, mut lost) = (vec![], vec![]);
         for ask in built.asks() {
             let Some(part) = ask.of else {

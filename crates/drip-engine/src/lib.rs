@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+/// Engine capability table generated from `language.drip` and module load checks.
+pub mod capabilities;
 /// Works out where everything on a screen goes, and writes the changes as docs/screen.md says.
 pub mod layout;
 /// Scopes, tasks, versions of the code and undo, by the rules of docs/live.md.

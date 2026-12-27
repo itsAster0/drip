@@ -274,6 +274,12 @@ impl Small {
             call: moved(site.call),
             ..*site
         }));
+        for &id in &self.func.looks {
+            if !into.looks.contains(&id) {
+                into.looks.push(id);
+            }
+        }
+        into.whens |= self.func.whens;
 
         let mut new_block = |place, again| {
             into.blocks.push(Block {

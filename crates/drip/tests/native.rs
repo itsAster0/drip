@@ -490,7 +490,7 @@ fn no_plugins_is_what_it_writes_for_none() {
 }
 
 /// Where each value of an `enum` lies is written into the native code of an app, and a script over the air has to use the same places.
-/// So a change here needs another `drip_code::VERSION`, and then an app with the old code refuses the script.
+/// So a change here needs another `drip_code::FORMAT`, and then an app with the old code refuses the script.
 #[test]
 fn the_places_of_values_stay() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native");

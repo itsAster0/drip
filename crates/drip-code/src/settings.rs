@@ -73,6 +73,57 @@ impl Settings {
                 || (low..=high).contains(&value)
         })
     }
+
+    /// Non-default settings as `(id, value)` pairs in strictly increasing ID order.
+    pub fn custom_pairs(self) -> Vec<(u16, u32)> {
+        let default = Self::default().fields();
+        let mut out = Vec::new();
+        for (idx, &(_, value, _, _)) in self.fields().iter().enumerate() {
+            if value != default[idx].1 {
+                let id = crate::caps::SETTING_IDS[idx].id;
+                out.push((id, value));
+            }
+        }
+        out
+    }
+
+    /// Names of settings that differ from the defaults, in ID order.
+    pub fn custom_names(self) -> Vec<&'static str> {
+        let default = Self::default().fields();
+        self.fields()
+            .iter()
+            .enumerate()
+            .filter(|&(idx, &(_, value, _, _))| value != default[idx].1)
+            .map(|(idx, _)| crate::caps::SETTING_IDS[idx].name)
+            .collect()
+    }
+
+    /// Sets one field by its permanent ID in `caps::SETTING_IDS`.
+    pub fn set_by_id(&mut self, id: u16, value: u32) -> Result<(), &'static str> {
+        match id {
+            0 => self.memory = value,
+            1 => self.warn = value,
+            2 => {
+                self.lower = match value {
+                    0 => false,
+                    1 => true,
+                    _ => return Err("invalid lowering flag"),
+                };
+            }
+            3 => self.saved = value,
+            4 => self.each = value,
+            5 => self.trim = value,
+            6 => self.workers = value,
+            7 => self.pool = value,
+            8 => self.waiting = value,
+            9 => self.steps = value,
+            10 => self.kept = value,
+            11 => self.display_width = value,
+            12 => self.display_limit = value,
+            _ => return Err("a setting is unknown"),
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -102,17 +153,35 @@ mod tests {
         let empty = encode(&module);
         module.settings.memory = 256 * MB;
         let bytes = encode(&module);
-        assert_eq!(bytes.len(), empty.len() + 52);
+        // One tagged `(id: u16, value: u32)` entry adds 6 bytes over the empty settings list.
+        assert_eq!(bytes.len(), empty.len() + 6);
         assert_eq!(
             check(decode(&bytes).unwrap()).unwrap().settings,
             module.settings
         );
-        for index in 0..13 {
+        // Every setting survives a round-trip and an out-of-range value is refused.
+        for id in 0..13u16 {
             let mut bad = bytes.clone();
-            let at = empty.len() + 4 * index;
-            bad[at..at + 4].fill(255);
-            assert!(decode(&bad).and_then(check).is_err());
+            let at = empty.len();
+            bad[at..at + 2].copy_from_slice(&id.to_le_bytes());
+            bad[at + 2..at + 6].fill(255);
+            assert!(decode(&bad).and_then(check).is_err(), "id {id}");
         }
+        // Unknown setting ID is refused at decode.
+        let mut unknown = bytes.clone();
+        let at = empty.len();
+        unknown[at..at + 2].copy_from_slice(&99u16.to_le_bytes());
+        assert_eq!(decode(&unknown).unwrap_err().why, "a setting is unknown");
+        // Duplicate or out-of-order setting IDs are refused at decode.
+        let mut two = empty.clone();
+        let count_at = empty.len() - 4;
+        two[count_at..count_at + 4].copy_from_slice(&2u32.to_le_bytes());
+        two.extend_from_slice(&1u16.to_le_bytes());
+        two.extend_from_slice(&50u32.to_le_bytes());
+        two.extend_from_slice(&0u16.to_le_bytes());
+        two.extend_from_slice(&(64 * MB).to_le_bytes());
+        assert_eq!(decode(&two).unwrap_err().why, "settings aren't in order");
+
         module.settings.saved = 16 * MB;
         assert!(check(module).is_err());
     }

@@ -2,14 +2,16 @@
 
 use crate::settings::Settings;
 use crate::{
-    Case, Effect, Field, Func, FuncCase, Ins, Is, Module, Of, Op, Part, Place, Record, Refused,
-    Scope, ScopeState, Shape, Source, Start, Turn, Type, Values, Was,
+    Case, Effect, Field, Func, FuncCase, Ins, Is, Module, ModuleNeeds, Of, Op, Part, Place, Record,
+    Refused, Scope, ScopeState, Shape, Source, Start, Turn, Type, Values, Was,
 };
 
 const START: &[u8; 4] = b"DRIP";
-/// Of the instructions and their bytes, and of the numbers that a script and the engine share, such as the places in `views::LOOK`. An
-/// app with another version gets no script over the air.
-pub const VERSION: u32 = 17;
+/// Module container format version. Bumped only when the container framing itself changes,
+/// not when an instruction, look field, setting, or engine effect is added.
+pub const FORMAT: u32 = 18;
+/// Trailing tagged section carrying engine capability needs.
+const TAG_NEEDS: u8 = 1;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -127,7 +129,7 @@ const _: () = {
 pub fn encode(module: &Module) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend(START);
-    out.extend(VERSION.to_le_bytes());
+    out.extend(FORMAT.to_le_bytes());
     list(&mut out, &module.types, |out, t| {
         let (case, x, y) = match *t {
             Type::Int => (0, 0, 0),
@@ -273,12 +275,22 @@ pub fn encode(module: &Module) -> Vec<u8> {
             out.extend(ins.k.to_le_bytes());
         });
     });
-    let custom = module.settings != Settings::default();
-    out.push(u8::from(custom));
-    if custom {
-        for (_, value, _, _) in module.settings.fields() {
-            u32_out(&mut out, &value);
-        }
+    let custom = module.settings.custom_pairs();
+    list(&mut out, &custom, |out, (id, value)| {
+        u16_out(out, id);
+        u32_out(out, value);
+    });
+    if !module.needs.is_empty() {
+        let mut body = Vec::new();
+        body.extend(module.needs.whens.to_le_bytes());
+        list(&mut body, &module.needs.looks, u16_out);
+        list(&mut body, &module.needs.caps, |out, (name, digest)| {
+            text(out, name);
+            out.extend(digest.to_le_bytes());
+        });
+        out.push(TAG_NEEDS);
+        out.extend(fits!(body.len(), u32).to_le_bytes());
+        out.extend(body);
     }
     out
 }
@@ -309,10 +321,10 @@ fn list<T>(out: &mut Vec<u8>, items: &[T], mut item: impl FnMut(&mut Vec<u8>, &T
     }
 }
 
-/// Whether this is a module of an older version. Nothing here can read more of it, and only an engine of its time runs it.
+/// Whether this is a module of an older format. Nothing here can read more of it, and only an engine of its time runs it.
 pub fn is_older(bytes: &[u8]) -> bool {
     let version = bytes.strip_prefix(START).and_then(|it| it.first_chunk());
-    version.is_some_and(|it| u32::from_le_bytes(*it) < VERSION)
+    version.is_some_and(|it| u32::from_le_bytes(*it) < FORMAT)
 }
 
 /// Reads what `encode` wrote. It only looks at the bytes; `check` looks at what they mean.
@@ -321,7 +333,7 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
     if r.take()? != *START {
         return Err(r.refused("this isn't a module"));
     }
-    if r.u32()? != VERSION {
+    if r.u32()? != FORMAT {
         return Err(r.refused("the version is unknown"));
     }
     // The fields are read in the order in which they are written here.
@@ -423,32 +435,58 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
         nums: r.list(8, |r| Ok(f64::from_bits(u64::from_le_bytes(r.take()?))))?,
         texts: r.list(4, Reader::text)?,
         funcs: r.list(20, Reader::func)?,
-        settings: if r.bool()? {
-            Settings {
-                memory: r.u32()?,
-                warn: r.u32()?,
-                lower: match r.u32()? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err(r.refused("invalid lowering flag")),
-                },
-                saved: r.u32()?,
-                each: r.u32()?,
-                trim: r.u32()?,
-                workers: r.u32()?,
-                pool: r.u32()?,
-                waiting: r.u32()?,
-                steps: r.u32()?,
-                kept: r.u32()?,
-                display_width: r.u32()?,
-                display_limit: r.u32()?,
+        settings: {
+            let pairs = r.list(6, |r| Ok((r.u16()?, r.u32()?)))?;
+            let mut settings = Settings::default();
+            let mut prev: Option<u16> = None;
+            for (id, value) in pairs {
+                if prev.is_some_and(|last| id <= last) {
+                    return Err(r.refused("settings aren't in order"));
+                }
+                prev = Some(id);
+                settings
+                    .set_by_id(id, value)
+                    .map_err(|why| r.refused(why))?;
             }
-        } else {
-            Settings::default()
+            settings
         },
+        needs: ModuleNeeds::default(),
     };
-    if r.at != bytes.len() {
-        return Err(r.refused("something follows the module"));
+    let mut module = module;
+    let mut seen_needs = false;
+    while r.at < bytes.len() {
+        let [tag] = r.take()?;
+        let len = r.u32()? as usize;
+        if len > bytes.len() - r.at {
+            return Err(r.refused("a section is longer than the bytes"));
+        }
+        let mut sub = Reader {
+            bytes: &bytes[r.at..r.at + len],
+            at: 0,
+        };
+        r.at += len;
+        match tag {
+            TAG_NEEDS => {
+                if seen_needs {
+                    return Err(r.refused("a section is there twice"));
+                }
+                seen_needs = true;
+                let whens = u64::from_le_bytes(sub.take()?);
+                let looks = sub.list(2, Reader::u16)?;
+                if !looks.windows(2).all(|w| w[0] < w[1]) {
+                    return Err(sub.refused("looks aren't in order"));
+                }
+                let caps = sub.list(12, |r| Ok((r.text()?, u64::from_le_bytes(r.take()?))))?;
+                if !caps.windows(2).all(|w| w[0].0 < w[1].0) {
+                    return Err(sub.refused("capabilities aren't in order"));
+                }
+                if sub.at != len {
+                    return Err(sub.refused("something follows a section"));
+                }
+                module.needs = ModuleNeeds { whens, looks, caps };
+            }
+            _ => return Err(r.refused("a section is unknown")),
+        }
     }
     Ok(module)
 }
@@ -621,6 +659,7 @@ mod tests {
     fn sample() -> Module {
         Module {
             settings: Settings::default(),
+            needs: ModuleNeeds::default(),
             types: vec![
                 Type::Int,
                 Type::Num,
@@ -830,6 +869,7 @@ mod tests {
     fn has_the_bytes_of_the_document() {
         let module = Module {
             settings: Settings::default(),
+            needs: ModuleNeeds::default(),
             types: vec![Type::Map(3, 0x0102)],
             records: vec![Record {
                 name: "R".into(),
@@ -924,7 +964,7 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x11\0\0\0",
+            b"DRIP\x12\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0f\x01\0\0\0\x02\x01\x01\0\0\0\x01\x01\0\0\0\x03\0",
@@ -957,7 +997,7 @@ mod tests {
             b"\x02\0\0\0\x02\x01\x05\0",
             b"\x01\0\0\0\x07\0",
             b"\x01\0\0\0\x01\x02\x03\x04\xff\xff\xff\xff",
-            b"\0",
+            b"\0\0\0\0",
         ];
         assert_eq!(encode(&module), bytes.concat());
     }
@@ -978,12 +1018,67 @@ mod tests {
 
     #[test]
     fn refuses_bytes_that_are_cut_or_go_on() {
-        let bytes = encode(&sample());
-        for end in 0..bytes.len() {
-            assert!(decode(&bytes[..end]).is_err(), "{end}");
+        let mut with_needs = sample();
+        with_needs.settings.memory = 256 * crate::settings::MB;
+        with_needs.needs = ModuleNeeds {
+            whens: 0b101,
+            looks: vec![0, 12, 41],
+            caps: vec![
+                ("draw.text".into(), 0x0102_0304_0506_0708),
+                ("look.pad".into(), 0x1122_3344_5566_7788),
+            ],
+        };
+        assert_eq!(decode(&encode(&with_needs)), Ok(with_needs.clone()));
+        let section_start = encode(&Module {
+            needs: ModuleNeeds::default(),
+            ..with_needs.clone()
+        })
+        .len();
+        for bytes in [encode(&sample()), encode(&with_needs)] {
+            for end in 0..bytes.len() {
+                if bytes.len() > section_start && end == section_start {
+                    let without_needs = decode(&bytes[..end]).unwrap();
+                    assert!(without_needs.needs.is_empty());
+                } else {
+                    assert!(decode(&bytes[..end]).is_err(), "{end}");
+                }
+            }
+            let more = [&bytes[..], &[0]].concat();
+            assert_eq!(why(&more), "the bytes end too early");
+            let unknown_tag = [&bytes[..], &[99, 0, 0, 0, 0]].concat();
+            assert_eq!(why(&unknown_tag), "a section is unknown");
         }
-        let more = [&bytes[..], &[0]].concat();
-        assert_eq!(why(&more), "something follows the module");
+        // Duplicate `needs` section is refused.
+        let mut dup = encode(&with_needs);
+        let section = dup[section_start..].to_vec();
+        dup.extend_from_slice(&section);
+        assert_eq!(why(&dup), "a section is there twice");
+        // Trailing byte inside `needs` section is refused.
+        let mut extra = encode(&with_needs);
+        let len_at = section_start + 1;
+        let len = u32::from_le_bytes(extra[len_at..len_at + 4].try_into().unwrap());
+        extra[len_at..len_at + 4].copy_from_slice(&(len + 1).to_le_bytes());
+        extra.push(0);
+        assert_eq!(why(&extra), "something follows a section");
+        // Out-of-order looks and caps in `needs` are refused.
+        let bad_looks = Module {
+            needs: ModuleNeeds {
+                whens: 0,
+                looks: vec![12, 5],
+                caps: vec![],
+            },
+            ..Module::default()
+        };
+        assert_eq!(why(&encode(&bad_looks)), "looks aren't in order");
+        let bad_caps = Module {
+            needs: ModuleNeeds {
+                whens: 0,
+                looks: vec![],
+                caps: vec![("b".into(), 1), ("a".into(), 2)],
+            },
+            ..Module::default()
+        };
+        assert_eq!(why(&encode(&bad_caps)), "capabilities aren't in order");
     }
 
     #[test]
@@ -994,7 +1089,7 @@ mod tests {
             bytes
         };
         assert_eq!(why(&set(0, b"DROP")), "this isn't a module");
-        for version in [VERSION - 1, VERSION + 1] {
+        for version in [FORMAT - 1, FORMAT + 1] {
             assert_eq!(
                 why(&set(4, &version.to_le_bytes())),
                 "the version is unknown"
@@ -1044,7 +1139,7 @@ mod tests {
             }],
             ..Module::default()
         });
-        let op = code.len() - 9;
+        let op = code.len() - 12;
         code[op] = Op::COUNT;
         assert_eq!(why(&code), "an instruction is unknown");
         // `Of::Scope` holds a u16 in 4 bytes; anything above 65535 is refused at decode.
@@ -1061,10 +1156,10 @@ mod tests {
         assert_eq!(why(&was), "there is no such kind of scope");
     }
 
-    /// Each of the thirteen lists says it has four billion items. Reserving that would end the test.
+    /// Each of the fourteen lists says it has four billion items. Reserving that would end the test.
     #[test]
     fn a_wrong_length_reserves_nothing() {
-        for list in 0..13 {
+        for list in 0..14 {
             let mut bytes = empty();
             let at = 8 + list * 4;
             bytes[at..at + 4].fill(0xff);

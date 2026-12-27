@@ -29,6 +29,7 @@ impl<'t> Lower<'t> {
                 }
                 Entry::When(name, entries) => {
                     let bit = when_bit(name).expect("the checker knows the same names");
+                    self.note_when(bit);
                     self.wears(entries, when | 1 << bit);
                 }
             }

@@ -885,4 +885,185 @@ mod tests {
         let want: Vec<u64> = specials.iter().map(|n| n.to_bits()).collect();
         assert_eq!(got, want);
     }
+
+    /// Values saved by a version 17 module live in `SAVE` v1 files with self-describing shapes,
+    /// independent of `drip_code::FORMAT`, so a `FORMAT = 18` module reads them without loss.
+    #[test]
+    fn saved_values_from_v17_survive_update_to_format_18() {
+        use crate::capabilities::EngineCaps;
+        use crate::saved::pretend::Pretend;
+        use crate::saved::{Changes, Saved, ToyVault, Value as SavedValue};
+        use drip_code::{Func, Ins, Op, Place, decode, encode};
+
+        // Exact v17 shape description for `Note { title: text, count: int }` (written with SAVE v1).
+        let v17_module = check(Module {
+            types: vec![Type::Text, Type::Int, Type::Record(0)],
+            records: vec![Record {
+                name: "Note".into(),
+                fields: vec![0, 1],
+            }],
+            shapes: vec![
+                Shape {
+                    slots: vec![0],
+                    is: Is::Plain("text".into()),
+                },
+                Shape {
+                    slots: vec![1],
+                    is: Is::Plain("int".into()),
+                },
+                Shape {
+                    slots: vec![2],
+                    is: Is::Record {
+                        name: "Note".into(),
+                        fields: vec![
+                            Field {
+                                name: "title".into(),
+                                shape: 0,
+                                default: None,
+                            },
+                            Field {
+                                name: "count".into(),
+                                shape: 1,
+                                default: None,
+                            },
+                        ],
+                    },
+                },
+            ],
+            ..Module::default()
+        })
+        .unwrap();
+        let v17_shapes = Shapes::new(&v17_module);
+        let desc = v17_shapes.describe(2);
+
+        let mut root = Vec::new();
+        put(&mut root, &desc);
+        put_number(&mut root, 1); // root record lives at entry 1
+
+        let mut row = Vec::new();
+        put(&mut row, b"hello");
+        row.extend(7i64.to_le_bytes());
+
+        let disk = Pretend::new(42);
+        let mut saved = Saved::in_memory(&disk, ToyVault::default()).unwrap();
+        let mut changes = Changes::new();
+        for (part, bytes) in [(0u32, root), (1u32, row)] {
+            let mut key = b"app.note\0".to_vec();
+            key.extend_from_slice(&part.to_le_bytes());
+            changes.insert(
+                key.into(),
+                Some(SavedValue {
+                    bytes: bytes.into(),
+                    place: Place::Files,
+                    private: false,
+                }),
+            );
+        }
+        saved.write(changes, true).unwrap();
+        saved.flush().unwrap();
+        drop(saved);
+
+        // Now load a `FORMAT = 18` module (round-tripped through bytes) that adds a field with a default.
+        let v18_bytes = encode(&Module {
+            types: vec![Type::Text, Type::Int, Type::Bool, Type::Record(0)],
+            records: vec![Record {
+                name: "Note".into(),
+                fields: vec![0, 1, 2],
+            }],
+            shapes: vec![
+                Shape {
+                    slots: vec![0],
+                    is: Is::Plain("text".into()),
+                },
+                Shape {
+                    slots: vec![1],
+                    is: Is::Plain("int".into()),
+                },
+                Shape {
+                    slots: vec![2],
+                    is: Is::Plain("bool".into()),
+                },
+                Shape {
+                    slots: vec![3],
+                    is: Is::Record {
+                        name: "Note".into(),
+                        fields: vec![
+                            Field {
+                                name: "title".into(),
+                                shape: 0,
+                                default: None,
+                            },
+                            Field {
+                                name: "count".into(),
+                                shape: 1,
+                                default: None,
+                            },
+                            Field {
+                                name: "pinned".into(),
+                                shape: 2,
+                                default: Some(0),
+                            },
+                        ],
+                    },
+                },
+            ],
+            funcs: vec![Func {
+                inputs: 0,
+                lent: vec![],
+                results: vec![2],
+                regs: vec![2],
+                code: vec![
+                    Ins {
+                        op: Op::Bool,
+                        a: 0,
+                        b: 0,
+                        c: 0,
+                        k: 1,
+                    },
+                    Ins {
+                        op: Op::Ret,
+                        a: 0,
+                        b: 0,
+                        c: 0,
+                        k: 0,
+                    },
+                ],
+                pauses: false,
+                sets: false,
+                inside: false,
+            }],
+            ..Module::default()
+        });
+        assert_eq!(
+            u32::from_le_bytes(v18_bytes[4..8].try_into().unwrap()),
+            drip_code::FORMAT
+        );
+        let v18_module = check(decode(&v18_bytes).unwrap()).unwrap();
+        assert!(EngineCaps::current().check_module(&v18_module).is_ok());
+
+        let reopened = Saved::in_memory(&disk, ToyVault::default()).unwrap();
+        let mut entries: Entries = reopened
+            .under(b"app.note\0")
+            .filter_map(|(k, v)| {
+                let tail = k.strip_prefix(b"app.note\0")?;
+                let part = u32::from_le_bytes(tail.try_into().ok()?);
+                Some((part, v.clone()))
+            })
+            .collect();
+        entries.sort_by_key(|(part, _)| *part);
+
+        let v18_shapes = Shapes::new(&v18_module);
+        let mut defaults = Defaults::new();
+        defaults.insert(0, Some(vec![Value::Bool(true)]));
+        let reader = Reader::new(&v18_shapes, 3, &entries[0].1, true).unwrap();
+        let fetched = reader.read(&entries, &defaults).unwrap();
+        assert_eq!(
+            fetched.kept.rows,
+            vec![vec![
+                Value::Text("hello".into()),
+                Value::Int(7),
+                Value::Bool(true),
+            ]]
+        );
+    }
 }

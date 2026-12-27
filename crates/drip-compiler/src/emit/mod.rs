@@ -70,6 +70,7 @@ pub fn module(
 ) -> Module {
     let mut module = Module {
         settings: Default::default(),
+        needs: Default::default(),
         types: vec![],
         records: vec![],
         values: vec![],
@@ -153,6 +154,14 @@ impl Chosen {
 
     pub fn owner(&self) -> Option<crate::typed::Id> {
         self.func.owner
+    }
+
+    pub fn looks(&self) -> &[u16] {
+        &self.func.looks
+    }
+
+    pub fn whens(&self) -> u64 {
+        self.func.whens
     }
 
     /// The functions of the IR that it needs: those that it calls, and those of its states and of what it starts.

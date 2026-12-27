@@ -2215,8 +2215,8 @@ fn an_app_made_with_an_older_drip_still_gets_releases() {
         parcel.parts.insert(Part::File(file.name), bytes);
         dev.send(&keeper, &parcel)
     };
-    let why = with_version(drip_code::VERSION + 1).unwrap_err();
+    let why = with_version(drip_code::FORMAT + 1).unwrap_err();
     assert!(why.to_string().contains("the version is unknown"), "{why}");
-    with_version(drip_code::VERSION - 1).unwrap();
+    with_version(drip_code::FORMAT - 1).unwrap();
     assert_eq!(main_has(&keeper), Some(3));
 }

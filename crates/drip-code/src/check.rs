@@ -74,6 +74,16 @@ pub(crate) type Rule<T = ()> = Result<T, &'static str>;
 pub fn check(module: Module) -> Result<Checked, Refused> {
     let refused = |func, at| move |why| Refused { func, at, why };
     need(module.settings.valid(), "invalid app limits").map_err(refused(0, 0))?;
+    need(
+        module.needs.looks.windows(2).all(|w| w[0] < w[1]),
+        "looks aren't in order",
+    )
+    .map_err(refused(0, 0))?;
+    need(
+        module.needs.caps.windows(2).all(|w| w[0].0 < w[1].0),
+        "capabilities aren't in order",
+    )
+    .map_err(refused(0, 0))?;
     let most = usize::from(u16::MAX);
     need(module.types.len() <= most, "too many types").map_err(refused(0, module.types.len()))?;
     need(module.records.len() <= most, "too many records")
@@ -1103,6 +1113,7 @@ mod tests {
         code.extend([one, ins(Op::Stop, 0, 0, 0, 0)]);
         Module {
             settings: Default::default(),
+            needs: Default::default(),
             types: vec![
                 Type::Int,
                 Type::Num,
