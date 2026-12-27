@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.MediaStore
 import drip.plugin.App
 import drip.plugin.Error
+import drip.plugin.Photos
 import drip.plugin.Tries
 import plugin.pick.Chosen
 import plugin.pick.Pick
@@ -21,19 +22,30 @@ private fun filterType(value: String): Boolean {
 }
 
 class PickAnswer(private val app: App) : Pick {
-    override fun photo(call: Tries<Chosen?>) = choose(call, 1, null) { it.singleOrNull() }
+    override fun photo(call: Tries<Chosen?>, max_side: Long, max_size: Long) {
+        Photos.checkLimits(max_side, max_size)?.let { return call.fail(it) }
+        choose(call, 1, null, max_side.toInt(), max_size) { it.singleOrNull() }
+    }
 
-    override fun photos(call: Tries<List<Chosen>>, limit: Long) {
+    override fun photos(call: Tries<List<Chosen>>, limit: Long, max_side: Long, max_size: Long) {
         if (limit !in 1L..10L) return call.fail(Error.Failed("Choose between 1 and 10 photos"))
-        choose(call, limit.toInt(), null) { it }
+        Photos.checkLimits(max_side, max_size)?.let { return call.fail(it) }
+        choose(call, limit.toInt(), null, max_side.toInt(), max_size) { it }
     }
 
     override fun file(call: Tries<Chosen?>, types: List<String>) {
         if (types.size !in 1..16 || !types.all(::filterType)) return call.fail(Error.Failed("Give 1 to 16 MIME types"))
-        choose(call, 1, types) { it.singleOrNull() }
+        choose(call, 1, types, 0, 0L) { it.singleOrNull() }
     }
 
-    private fun <T> choose(call: Tries<T>, limit: Int, types: List<String>?, result: (List<Chosen>) -> T) {
+    private fun <T> choose(
+        call: Tries<T>,
+        limit: Int,
+        types: List<String>?,
+        maxSide: Int,
+        maxSize: Long,
+        result: (List<Chosen>) -> T,
+    ) {
         val intent = if (types == null && Build.VERSION.SDK_INT >= 33) {
             Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*").apply {
                 if (limit > 1) putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit)
@@ -53,7 +65,7 @@ class PickAnswer(private val app: App) : Pick {
             call.work {
                 try {
                     val items = addresses(data, limit)
-                    val chosen = copy.read(items, types)
+                    val chosen = copy.read(items, types, maxSide, maxSize)
                     call.done(result(chosen))
                 } catch (problem: Problem) {
                     call.fail(problem.why)

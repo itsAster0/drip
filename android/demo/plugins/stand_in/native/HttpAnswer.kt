@@ -2,10 +2,12 @@ package plugin.stand_in
 
 import drip.plugin.App
 import drip.plugin.Error
+import drip.plugin.Image
 import drip.plugin.Tries
 import java.util.concurrent.CopyOnWriteArrayList
 import plugin.http.Http
 import plugin.http.Page
+import plugin.http.Part
 import plugin.http.Send
 
 /** What a test can change, and what was asked. */
@@ -64,6 +66,12 @@ class HttpAnswer(@Suppress("unused") private val app: App) : Http {
             else -> said("a picture", 401, "")
         }
     }
+
+    override fun upload(call: Tries<Page>, url: String, files: List<Part>, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, limit: Long) =
+        this.answer(call, "upload", url) { said("uploaded ${files.size}", 200, cookies) }
+
+    override fun put(call: Tries<Page>, url: String, file: Image, mime: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, limit: Long) =
+        this.answer(call, "put", url) { said("put $mime", 200, cookies) }
 
     private fun said(body: String, status: Long, cookies: String) = Page(body, status, cookies, "")
 

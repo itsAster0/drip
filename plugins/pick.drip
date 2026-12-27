@@ -3,20 +3,22 @@ pub type Chosen {
   name: text
   mime: text
   size: int
-  image: Image
+  image: private Image
 }
 
 pub effect Pick {
   /// Closing the picker gives nil.
-  photo() -> Chosen?!
+  /// `max_side` scales photos so neither side exceeds it in pixels (64–16384); `max_size` lowers JPEG quality to fit within this many bytes (4 KB–20 MB).
+  /// Either one re-encodes as JPEG, applies EXIF rotation and strips all EXIF metadata (including GPS).
+  photo(max_side: int = 0, max_size: int = 0) -> Chosen?!
   /// Up to 10. Closing the picker gives an empty list.
-  photos(limit: int) -> [Chosen]!
+  photos(limit: int, max_side: int = 0, max_size: int = 0) -> [Chosen]!
   /// MIME types such as ["application/pdf", "text/*"].
   file(types: [text]) -> Chosen?!
 }
 
 test answer Pick {
-  photo() -> Chosen?! { nil }
-  photos(limit: int) -> [Chosen]! { [] }
+  photo(max_side: int, max_size: int) -> Chosen?! { nil }
+  photos(limit: int, max_side: int, max_size: int) -> [Chosen]! { [] }
   file(types: [text]) -> Chosen?! { nil }
 }

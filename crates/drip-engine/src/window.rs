@@ -888,7 +888,7 @@ fn part(node: &Shown) -> Option<(String, Vec<String>)> {
         }
         Some(Content::Image { source, .. }) => {
             kind = "image".into();
-            states.push(source.clone());
+            states.push(seen(source).into());
         }
         Some(Content::Canvas(_)) if kind.is_empty() => kind = "canvas".into(),
         Some(Content::Canvas(_)) => {}

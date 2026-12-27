@@ -11,6 +11,7 @@ import android.system.OsConstants
 import android.system.StructPollfd
 import drip.plugin.Error
 import drip.plugin.Image
+import drip.plugin.Photos
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -94,21 +95,21 @@ internal class Copy(private val context: Context) {
         if (stopped.get()) throw IOException()
     }
 
-    fun read(items: List<Uri>, types: List<String>?): List<Chosen> {
+    fun read(items: List<Uri>, types: List<String>?, maxSide: Int = 0, maxSize: Long = 0L): List<Chosen> {
         checkWaiting()
         val folder = shelf.begin(context.cacheDir)
-        var complete = false
+        var keptBytes: Long? = null
         try {
-            val all = items.mapIndexed { index, uri -> one(uri, File(folder, index.toString()), types) }
+            val all = items.mapIndexed { index, uri -> one(uri, folder, index, types, maxSide, maxSize) }
             checkWaiting()
-            complete = true
+            keptBytes = all.sumOf { it.size }
             return all
         } finally {
-            shelf.end(folder, if (complete) LIMIT - left else null)
+            shelf.end(folder, keptBytes)
         }
     }
 
-    private fun one(uri: Uri, file: File, types: List<String>?): Chosen {
+    private fun one(uri: Uri, folder: File, index: Int, types: List<String>?, maxSide: Int, maxSize: Long): Chosen {
         checkWaiting()
         val mime = resolver.getType(uri)?.takeIf { it.length <= 127 }?.lowercase().orEmpty()
         if (!validType(mime) || (types ?: listOf("image/*")).none {
@@ -120,6 +121,7 @@ internal class Copy(private val context: Context) {
             if (at >= 0 && it.moveToFirst()) it.getString(at) else null
         }
         checkWaiting()
+        val file = File(folder, index.toString())
         val descriptor = resolver.openFileDescriptor(uri, "r", signal) ?: throw IOException()
         ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
             val poll = StructPollfd().apply { fd = descriptor.fileDescriptor; events = OsConstants.POLLIN.toShort() }
@@ -146,6 +148,15 @@ internal class Copy(private val context: Context) {
             }
         }
         if (types == null) {
+            if (maxSide > 0 || maxSize > 0L) {
+                val out = File(folder, "$index.jpg")
+                try {
+                    Photos.shrink(file, out, maxSide, maxSize, RESERVE) { stopped.get() }?.let { throw Problem(it) }
+                } finally {
+                    file.delete()
+                }
+                return Chosen(Photos.jpegName(displayName(name)), "image/jpeg", out.length(), Image(out))
+            }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.path, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw Problem(Error.Failed("This isn't a readable photo"))

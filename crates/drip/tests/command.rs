@@ -953,6 +953,14 @@ type Page { body: text, status: int, cookies: private text = "", url: text = "" 
 /// How a form is sent: as most forms are, or in parts, as one that could have files in it (`multipart/form-data`).
 enum Send { Plain, Parts }
 
+/// One file in a multipart upload (`multipart/form-data`).
+type Part {
+  field: text
+  name: text
+  mime: text
+  file: private Image
+}
+
 effect Http(host: text) {
   get(
     url: text,
@@ -973,6 +981,32 @@ effect Http(host: text) {
     answer: int = settings.answer,
     headers: private [text: text] = [:],
     send: Send = .Plain
+  ) -> Page!
+  /// Sends 1 to 10 files with optional text fields as `multipart/form-data`.
+  upload(
+    url: text,
+    files: private [Part],
+    form: private [text: text] = [:],
+    cookies: private text = "",
+    connect: duration = settings.connect,
+    wait: duration = settings.send_wait,
+    redirects: int = settings.redirects,
+    answer: int = settings.answer,
+    headers: private [text: text] = [:],
+    limit: int = settings.upload
+  ) -> Page!
+  /// Sends one file as the whole request body (`PUT`) with `Content-Type: mime`.
+  put(
+    url: text,
+    file: private Image,
+    mime: text,
+    cookies: private text = "",
+    connect: duration = settings.connect,
+    wait: duration = settings.send_wait,
+    redirects: int = settings.redirects,
+    answer: int = settings.answer,
+    headers: private [text: text] = [:],
+    limit: int = settings.upload
   ) -> Page!
 }  // each call may pause
 "#;

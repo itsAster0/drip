@@ -1908,7 +1908,7 @@ pub view paragraph(body: view) { }
 /// A text that does something when it's tapped, alone or in a `paragraph`.
 pub view link(label: text, run: () -> nil) { }
 /// A picture in its own shape. When its look sets both sides, what doesn't fit is cut off. `about` is for screen readers.
-pub view image(from: Image, about: text = "") { }
+pub view image(from: private Image, about: text = "") { }
 /// One step of a `path` on a `canvas`. Lengths are units, from where reading begins and from the top.
 pub enum PathStep {
   Move(x: num, y: num)

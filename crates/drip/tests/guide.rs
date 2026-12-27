@@ -4,13 +4,14 @@
 use drip_compiler::{Error, Source, check, format};
 use std::process::Command;
 
-const TOPICS: [&str; 21] = [
+const TOPICS: [&str; 22] = [
     "habits",
     "types",
     "errors",
     "sources",
     "connections",
     "sockets",
+    "uploads",
     "state",
     "workers",
     "slow",

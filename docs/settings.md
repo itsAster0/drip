@@ -60,10 +60,14 @@ pub settings {
   connect: duration = 15s from 1ms to 2m
   /// How long to wait for more data.
   wait: duration = 30s from 1ms to 5m
+  /// How long to wait while sending files and reading the answer.
+  send_wait: duration = 2m from 1ms to 30m
   /// How many times to follow a new address.
   redirects: int = 5 from 0 to 10
   /// Largest answer before decoding.
   answer: size = 8 MB from 1 KB to 128 MB at most app.memory
+  /// Largest total size of files in one upload.
+  upload: size = 20 MB from 1 KB to 128 MB
 }
 ```
 
@@ -75,7 +79,7 @@ This gives the nearest valid value even for a computed input. Ordinary `checked 
 
 An effect input `wait: duration = settings.wait` also lets one call choose
 `Http.get(url, wait: 5s)` within the declared range. A default like 30s sets no ceiling. Only inputs declared
-this way vary per call. HTTP exposes all four, pictures only `each`, and lines both `quiet` and `event`.
+this way vary per call. HTTP exposes all six, pictures only `each`, and lines both `quiet` and `event`.
 The generated Kotlin and Rust interfaces take checked inputs. A setting used as a ceiling (like `room`)
 can only change in `app.drip`. Changes to native input types go through the usual release check.
 `counts` and `switches` ask the server in `release/settings`. Consent still changes with `Counts.allow`.

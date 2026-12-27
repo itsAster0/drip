@@ -65,6 +65,7 @@ import plugin.pick_android.PickAnswer
 import plugin.pick_android.displayName
 import plugin.http.Page
 import plugin.http.PageKind
+import plugin.http.Part
 import plugin.http.Send
 import plugin.http_android.HttpAnswer
 import plugin.http_android.LinesAnswer
@@ -704,9 +705,13 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val pick = PickAnswer(script.app)
         val one = Kinds.maybe(ChosenKind)
         val many = Kinds.list(ChosenKind)
-        check(script.ask(one, pick::photo)!!.startsWith("failed"))
+        fun photo(maxSide: Long = 0, maxSize: Long = 0) = script.ask(one) { pick.photo(it, maxSide, maxSize) }
+        fun photos(limit: Long, maxSide: Long = 0, maxSize: Long = 0) = script.ask(many) { pick.photos(it, limit, maxSide, maxSize) }
+        check(photo()!!.startsWith("failed"))
         script.app.activity = activity
-        check(script.ask(many) { pick.photos(it, 11) }!!.contains("10 photos"))
+        check(photos(11)!!.contains("10 photos"))
+        check(photo(maxSide = 32)!!.contains("64 and 16384"))
+        check(photo(maxSize = 100)!!.contains("4 KB and 20 MB"))
         check(script.ask(one) { pick.file(it, listOf("bad")) }!!.contains("MIME"))
         var reply = ActivityResult(Activity.RESULT_CANCELED, null)
         val requests = LinkedBlockingQueue<Intent>()
@@ -718,11 +723,11 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         runner.addMonitor(monitor)
         try {
-            same("null", script.ask(one, pick::photo))
-            val photo = requests.remove()
-            same(if (Build.VERSION.SDK_INT >= 33) MediaStore.ACTION_PICK_IMAGES else Intent.ACTION_OPEN_DOCUMENT, photo.action)
-            same("image/*", photo.type)
-            same("[]", script.ask(many) { pick.photos(it, 2) })
+            same("null", photo())
+            val photoIntent = requests.remove()
+            same(if (Build.VERSION.SDK_INT >= 33) MediaStore.ACTION_PICK_IMAGES else Intent.ACTION_OPEN_DOCUMENT, photoIntent.action)
+            same("image/*", photoIntent.type)
+            same("[]", photos(2))
             val multi = requests.remove()
             if (Build.VERSION.SDK_INT >= 33) same(2, multi.getIntExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 0))
             else check(multi.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
@@ -740,16 +745,16 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                     val bytes = hills()
                     resolver.openOutputStream(uri)!!.use { it.write(bytes) }
                     reply = ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
-                    val answer = script.ask(one, pick::photo)!!
+                    val answer = photo()!!
                     check("image/png" in answer && bytes.size.toString() in answer) { answer }
                     val root = File(activity.cacheDir, "picked")
                     check(root.walk().any { it.isFile && it.readBytes().contentEquals(bytes) })
                     check(script.ask(one) { pick.file(it, listOf("text/plain")) }!!.contains("wrong type"))
                     val clip = ClipData.newRawUri("a", uri).apply { addItem(ClipData.Item(uri)) }
                     reply = ActivityResult(Activity.RESULT_OK, Intent().apply { clipData = clip })
-                    check(script.ask(one, pick::photo)!!.contains("at most 1"))
+                    check(photo()!!.contains("at most 1"))
                     repeat(3) {
-                        check("image/png" in script.ask(many) { pick.photos(it, 2) }!!)
+                        check("image/png" in photos(2)!!)
                     }
                     same(4, root.listFiles()!!.size)
                     resolver.openOutputStream(uri, "wt")!!.use { out ->
@@ -757,7 +762,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                         repeat(21) { out.write(block) }
                     }
                     reply = ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
-                    check(script.ask(one, pick::photo)!!.contains("20 MiB"))
+                    check(photo()!!.contains("20 MiB"))
                     check(root.walk().filter { it.isFile }.all { it.length() == bytes.size.toLong() })
                 } finally {
                     resolver.delete(uri, null, null)
@@ -1086,6 +1091,530 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         script.app.cancelled(call)
         until("the end of the connection") { Web.left.isNotEmpty() }
         same(null, script.next(200), "an answer after the cancel")
+    },
+
+    "http_android uploads multipart files and raw PUT bodies with exact bytes and headers" to {
+        val script = Script(this)
+        val http = HttpAnswer(script.app)
+        val dir = File(activity.cacheDir, "test-uploads").apply { deleteRecursively(); mkdirs() }
+        val received = java.util.concurrent.CopyOnWriteArrayList<Triple<String, Map<String, String>, ByteArray>>()
+        fun writeReply(out: java.io.OutputStream, status: Int, text: String, extra: List<String> = emptyList()) {
+            val bytes = text.toByteArray()
+            val head = (listOf("HTTP/1.1 $status OK", "Connection: close", "Content-Length: ${bytes.size}") + extra).joinToString("\r\n") + "\r\n\r\n"
+            out.write(head.toByteArray())
+            out.write(bytes)
+            out.flush()
+        }
+        fun readExact(from: java.io.InputStream, len: Int): ByteArray {
+            val out = ByteArray(len)
+            var got = 0
+            while (got < len) {
+                val n = from.read(out, got, len - got)
+                if (n < 0) break
+                got += n
+            }
+            return out.copyOf(got)
+        }
+        try {
+            val photoFile = File(dir, "photo.jpg").apply { writeBytes(ByteArray(4096) { (it * 31 + 7).toByte() }) }
+            val pdfFile = File(dir, "doc.pdf").apply { writeBytes("%PDF-1.4\n\u0000binary\r\n--fake--\r\n".toByteArray(Charsets.ISO_8859_1)) }
+            Web.raw = { method, path, headers, body, out, _ ->
+                val len = headers["content-length"]?.toInt() ?: 0
+                val rawBytes = readExact(body, len)
+                received += Triple("$method $path", headers, rawBytes)
+                when (path) {
+                    "/away" -> writeReply(out, 307, "elsewhere", listOf("Location: https://b.example.com/target"))
+                    "/again" -> writeReply(out, 307, "", listOf("Location: /final"))
+                    "/see" -> writeReply(out, 303, "", listOf("Location: /done"))
+                    else -> writeReply(out, 200, "ok ${rawBytes.size}")
+                }
+                true
+            }
+            val trickyName = "हिन्दी \"quote\"\\bad/\r\n\u0000name.jpg"
+            val parts = listOf(
+                Part("photo \"1\"\r\n\\", trickyName, "image/jpeg", drip.plugin.Image(photoFile)),
+                Part("document", "Größe.pdf", "application/pdf", drip.plugin.Image(pdfFile)),
+            )
+            val form = linkedMapOf("note" to "Lunch", "empty" to "")
+            val res = script.ask(PageKind) {
+                http.upload(it, "https://a.example.com/receipts", parts, form, "", 15_000, 120_000, 5, 8L shl 20, mapOf("X-Req" to "7"), 20L shl 20)
+            }!!
+            check(res.startsWith("[ok ")) { res }
+            val (reqLine, headers, wire) = received.single()
+            same("POST /receipts", reqLine)
+            same("7", headers["x-req"])
+            val boundary = headers["content-type"]!!.removePrefix("multipart/form-data; boundary=")
+            check(boundary.length in 40..70 && boundary.all { it.isLetterOrDigit() || it == '-' }) { boundary }
+            same(wire.size.toString(), headers["content-length"])
+            val expected = java.io.ByteArrayOutputStream().apply {
+                fun put(s: String) = write(s.toByteArray(Charsets.UTF_8))
+                put("--$boundary\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nLunch\r\n")
+                put("--$boundary\r\nContent-Disposition: form-data; name=\"empty\"\r\n\r\n\r\n")
+                put("--$boundary\r\nContent-Disposition: form-data; name=\"photo %221%22%0D%0A%5C\"; filename=\"हिन्दी %22quote%22%5Cbad_%0D%0A%00name.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n")
+                write(photoFile.readBytes())
+                put("\r\n")
+                put("--$boundary\r\nContent-Disposition: form-data; name=\"document\"; filename=\"Größe.pdf\"\r\nContent-Type: application/pdf\r\n\r\n")
+                write(pdfFile.readBytes())
+                put("\r\n")
+                put("--$boundary--\r\n")
+            }.toByteArray()
+            check(wire.contentEquals(expected)) { "multipart bytes differed: ${wire.size} vs ${expected.size}" }
+
+            // Random filenames never inject header lines or unescaped quotes.
+            val rng = java.util.Random(42)
+            val alphabet = "abc\"\\\r\n/\u0000\u0007\u001f;='हिन्दी🎉"
+            repeat(5) { round ->
+                received.clear()
+                val randomName = buildString { repeat(32) { append(alphabet[rng.nextInt(alphabet.length)]) } }
+                val r = script.ask(PageKind) {
+                    http.upload(it, "https://a.example.com/rand/$round", listOf(Part("f", randomName, "application/pdf", drip.plugin.Image(pdfFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+                }!!
+                check(r.startsWith("[ok ")) { r }
+                val bodyText = String(received.single().third, Charsets.UTF_8)
+                val dispLine = bodyText.lineSequence().first { it.startsWith("Content-Disposition:") }
+                check(dispLine.count { it == '"' } == 4 && '\r' !in dispLine && '\n' !in dispLine) { dispLine }
+            }
+
+            // Raw PUT single file.
+            received.clear()
+            val putRes = script.ask(PageKind) {
+                http.put(it, "https://a.example.com/signed/1", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }!!
+            check(putRes.startsWith("[ok ")) { putRes }
+            val (putLine, putHeaders, putWire) = received.single()
+            same("PUT /signed/1", putLine)
+            same("application/pdf", putHeaders["content-type"])
+            check(putWire.contentEquals(pdfFile.readBytes()))
+
+            // Redirect rules: cross-host never sends file; same-host 307 rewinds and sends again; same-host 303 follows with GET.
+            received.clear()
+            same("[elsewhere, 307, , https://a.example.com/away]", script.ask(PageKind) {
+                http.put(it, "https://a.example.com/away", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            })
+            same(listOf("PUT /away"), received.map { it.first })
+
+            received.clear()
+            check(script.ask(PageKind) {
+                http.put(it, "https://a.example.com/again", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }!!.endsWith(", https://a.example.com/final]"))
+            same(listOf("PUT /again", "PUT /final"), received.map { it.first })
+            check(received[1].third.contentEquals(pdfFile.readBytes()))
+
+            received.clear()
+            check(script.ask(PageKind) {
+                http.put(it, "https://a.example.com/see", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }!!.endsWith(", https://a.example.com/done]"))
+            same(listOf("PUT /see", "GET /done"), received.map { it.first })
+
+            // Pre-flight failures send zero requests: missing cache file, over limit, count 0 or 11, bad MIME, empty field.
+            received.clear()
+            val gone = File(dir, "evicted.jpg")
+            check(script.ask(PageKind) {
+                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(gone))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }!!.contains("no longer available"))
+            check(script.ask(PageKind) {
+                http.put(it, "https://a.example.com/x", drip.plugin.Image(gone), "image/jpeg", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }!!.contains("no longer available"))
+            check(script.ask(PageKind) {
+                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 1024L)
+            }!!.contains("too large"))
+            check(script.ask(PageKind) {
+                http.upload(it, "https://a.example.com/x", emptyList(), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }!!.contains("1 and 10"))
+            val eleven = List(11) { Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile)) }
+            check(script.ask(PageKind) {
+                http.upload(it, "https://a.example.com/x", eleven, emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }!!.contains("at most 10"))
+            check(script.ask(PageKind) {
+                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg\r\nX: 1", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }!!.contains("type isn't valid"))
+            check(script.ask(PageKind) {
+                http.upload(it, "https://a.example.com/x", listOf(Part("", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }!!.contains("field name"))
+            same(0, received.size, "pre-flight failures must not connect")
+        } finally {
+            Web.raw = null
+            dir.deleteRecursively()
+        }
+    },
+
+    "http_android streams 20 MB with small heap growth, handles cut, early 413, slow timeout and cancel" to {
+        val script = Script(this)
+        val http = HttpAnswer(script.app)
+        val dir = File(activity.cacheDir, "test-stream-upload").apply { deleteRecursively(); mkdirs() }
+        try {
+            // 1. 20 MB file streamed with small JVM heap growth and exact SHA-256 match.
+            val big = File(dir, "big.bin")
+            val total = 20L * 1024 * 1024
+            val expectedDigest = java.security.MessageDigest.getInstance("SHA-256")
+            big.outputStream().use { out ->
+                val block = ByteArray(65_536) { (it * 13 + 5).toByte() }
+                var written = 0L
+                while (written < total) {
+                    val step = minOf(block.size.toLong(), total - written).toInt()
+                    out.write(block, 0, step)
+                    expectedDigest.update(block, 0, step)
+                    written += step
+                }
+            }
+            val expectedHex = expectedDigest.digest().joinToString("") { "%02x".format(it) }
+            var serverBytes = 0L
+            var serverHex = ""
+            val rt = Runtime.getRuntime()
+            fun usedHeap(): Long {
+                System.gc()
+                Thread.sleep(50)
+                return rt.totalMemory() - rt.freeMemory()
+            }
+            val beforeHeap = usedHeap()
+            var peakHeap = beforeHeap
+            Web.raw = { _, _, headers, body, out, _ ->
+                val want = headers["content-length"]!!.toLong()
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                val buf = ByteArray(65_536)
+                var got = 0L
+                while (got < want) {
+                    val n = body.read(buf, 0, minOf(buf.size.toLong(), want - got).toInt())
+                    if (n < 0) break
+                    md.update(buf, 0, n)
+                    got += n
+                    if (got % (4L * 1024 * 1024) < buf.size) {
+                        val cur = rt.totalMemory() - rt.freeMemory()
+                        if (cur > peakHeap) peakHeap = cur
+                    }
+                }
+                serverBytes = got
+                serverHex = md.digest().joinToString("") { "%02x".format(it) }
+                out.write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok".toByteArray())
+                out.flush()
+                true
+            }
+            val putRes = script.ask(PageKind) {
+                http.put(it, "https://a.example.com/big", drip.plugin.Image(big), "application/octet-stream", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }!!
+            val afterHeap = usedHeap()
+            same("[ok, 200, , https://a.example.com/big]", putRes)
+            same(total, serverBytes)
+            same(expectedHex, serverHex)
+            check(peakHeap - beforeHeap < 10L * 1024 * 1024 && afterHeap - beforeHeap < 8L * 1024 * 1024) {
+                "heap grew peak=${(peakHeap - beforeHeap) / (1024 * 1024)} MB after=${(afterHeap - beforeHeap) / (1024 * 1024)} MB"
+            }
+
+            // 2. Server cuts the connection mid-upload -> Failed("The connection broke off"), never Offline.
+            val medium = File(dir, "medium.bin").apply { writeBytes(ByteArray(2 * 1024 * 1024) { it.toByte() }) }
+            Web.raw = { _, _, _, body, _, socket ->
+                val buf = ByteArray(16_384)
+                var got = 0
+                while (got < 65_536) {
+                    val n = body.read(buf)
+                    if (n < 0) break
+                    got += n
+                }
+                socket.close()
+                true
+            }
+            same("failed 4 The connection broke off", script.ask(PageKind) {
+                http.put(it, "https://a.example.com/cut", drip.plugin.Image(medium), "application/octet-stream", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            })
+
+            // 3a. Server answers 413 immediately without reading the body (fits in socket buffer) -> returns 413 Page cleanly.
+            val mediumSmall = File(dir, "medium-small.bin").apply { writeBytes(ByteArray(16 * 1024) { it.toByte() }) }
+            val earlyAttempts = AtomicInteger(0)
+            Web.raw = { _, _, _, _, out, socket ->
+                earlyAttempts.incrementAndGet()
+                val msg = "Too large"
+                out.write("HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\nContent-Length: ${msg.length}\r\n\r\n$msg".toByteArray())
+                out.flush()
+                socket.close()
+                true
+            }
+            same("[Too large, 413, , https://a.example.com/early413]", script.ask(PageKind) {
+                http.put(it, "https://a.example.com/early413", drip.plugin.Image(mediumSmall), "application/octet-stream", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            })
+            same(1, earlyAttempts.get(), "413 must not retry")
+
+            // 3b. Server answers 413 and closes while streaming 2 MB (> socket buffer) -> fails fast without hanging or retrying.
+            earlyAttempts.set(0)
+            val earlyLargeRes = script.ask(PageKind) {
+                http.put(it, "https://a.example.com/early413-big", drip.plugin.Image(medium), "application/octet-stream", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }!!
+            check(earlyLargeRes == "[Too large, 413, , https://a.example.com/early413-big]" || earlyLargeRes == "failed 4 The connection broke off") { earlyLargeRes }
+            same(1, earlyAttempts.get(), "early 413 on large body must not retry")
+
+            // 4. Slow server reply triggers TimedOut.
+            val small = File(dir, "small.bin").apply { writeBytes(ByteArray(1024) { 1 }) }
+            val releaseSlow = CountDownLatch(1)
+            Web.raw = { _, _, headers, body, _, _ ->
+                val want = headers["content-length"]!!.toInt()
+                val buf = ByteArray(1024)
+                var got = 0
+                while (got < want) {
+                    val n = body.read(buf)
+                    if (n < 0) break
+                    got += n
+                }
+                releaseSlow.await(5, TimeUnit.SECONDS)
+                true
+            }
+            same("failed 1", script.ask(PageKind) {
+                http.put(it, "https://a.example.com/slow-reply", drip.plugin.Image(small), "application/octet-stream", "", 15_000, 300, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            })
+            releaseSlow.countDown()
+
+            // 4b. Server reads 64 KB of a 20 MB upload and stops reading -> TimedOut soon after wait (1 s).
+            val releaseStall = CountDownLatch(1)
+            Web.raw = { _, _, _, body, _, _ ->
+                val buf = ByteArray(16_384)
+                var got = 0
+                while (got < 65_536) {
+                    val n = body.read(buf, 0, minOf(buf.size, 65_536 - got))
+                    if (n < 0) break
+                    got += n
+                }
+                releaseStall.await(15, TimeUnit.SECONDS)
+                true
+            }
+            val stallStart = SystemClock.uptimeMillis()
+            same("failed 1", script.ask(PageKind) {
+                http.put(it, "https://a.example.com/stall-write", drip.plugin.Image(big), "application/octet-stream", "", 15_000, 1000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            })
+            val stallElapsed = SystemClock.uptimeMillis() - stallStart
+            releaseStall.countDown()
+            check(stallElapsed in 800L..6000L) { "write stall took $stallElapsed ms" }
+
+            // 4c. Slow server that keeps reading past wait (total > 1 s) succeeds because each chunk resets the watch.
+            val moving = File(dir, "moving.bin").apply { writeBytes(ByteArray(8 * 1024 * 1024) { (it * 7).toByte() }) }
+            Web.raw = { _, _, headers, body, out, _ ->
+                val want = headers["content-length"]!!.toInt()
+                val buf = ByteArray(65_536)
+                var got = 0
+                while (got < want) {
+                    val stepEnd = minOf(want, got + 262_144)
+                    while (got < stepEnd) {
+                        val n = body.read(buf, 0, minOf(buf.size, stepEnd - got))
+                        if (n < 0) break
+                        got += n
+                    }
+                    if (got < want) Thread.sleep(60)
+                }
+                out.write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok".toByteArray())
+                out.flush()
+                true
+            }
+            val movingStart = SystemClock.uptimeMillis()
+            same("[ok, 200, , https://a.example.com/slow-moving]", script.ask(PageKind) {
+                http.put(it, "https://a.example.com/slow-moving", drip.plugin.Image(moving), "application/octet-stream", "", 15_000, 1000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            })
+            val movingElapsed = SystemClock.uptimeMillis() - movingStart
+            check(movingElapsed >= 1200L) { "slow-moving finished too fast ($movingElapsed ms) to exceed wait=1000" }
+
+            // 5. Cancelling mid-upload closes the connection promptly and sends no answer.
+            val started = CountDownLatch(1)
+            val closed = CountDownLatch(1)
+            Web.raw = { _, _, _, body, _, _ ->
+                val buf = ByteArray(8192)
+                body.read(buf)
+                started.countDown()
+                try {
+                    while (body.read(buf) >= 0) {
+                        Thread.sleep(50)
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    closed.countDown()
+                }
+                true
+            }
+            val call = script.begin(PageKind) {
+                http.put(it, "https://a.example.com/slow-upload", drip.plugin.Image(big), "application/octet-stream", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+            }
+            check(started.await(5, TimeUnit.SECONDS)) { "upload didn't start" }
+            script.app.cancelled(call)
+            check(closed.await(5, TimeUnit.SECONDS)) { "upload socket didn't close on cancel" }
+            same(null, script.next(200), "an answer after cancel")
+        } finally {
+            Web.raw = null
+            dir.deleteRecursively()
+        }
+    },
+
+    "pick_android strips EXIF GPS and resizes, then http_android uploads the picked photo and PDF" to {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val script = Script(this)
+            val pick = PickAnswer(script.app)
+            val http = HttpAnswer(script.app)
+            script.app.activity = activity
+            val resolver = activity.contentResolver
+            val photoUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "receipt.jpg")
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            })!!
+            val pdfUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "application.pdf")
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            })!!
+            val tempPhoto = File(activity.cacheDir, "gps-source.jpg")
+            var reply = ActivityResult(Activity.RESULT_CANCELED, null)
+            val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+                override fun onStartActivity(intent: Intent): ActivityResult = reply
+            }
+            runner.addMonitor(monitor)
+            try {
+                val bmp = android.graphics.Bitmap.createBitmap(600, 300, android.graphics.Bitmap.Config.ARGB_8888)
+                android.graphics.Canvas(bmp).drawColor(android.graphics.Color.BLUE)
+                tempPhoto.outputStream().use { check(bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it)) }
+                bmp.recycle()
+                android.media.ExifInterface(tempPhoto.path).apply {
+                    setAttribute(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_ROTATE_90.toString())
+                    setAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE, "16/1,30/1,0/1")
+                    setAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE_REF, "N")
+                    setAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE, "80/1,30/1,0/1")
+                    setAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE_REF, "E")
+                    saveAttributes()
+                }
+                resolver.openOutputStream(photoUri)!!.use { it.write(tempPhoto.readBytes()) }
+                val pdfBytes = "%PDF-1.7\nhello world\n".toByteArray()
+                resolver.openOutputStream(pdfUri)!!.use { it.write(pdfBytes) }
+
+                // Pick with max_side=200 and max_size=20_000 -> upright 100x200 JPEG with NO EXIF GPS.
+                reply = ActivityResult(Activity.RESULT_OK, Intent().setData(photoUri))
+                val pickedPhoto = script.ask(Kinds.maybe(ChosenKind)) { pick.photo(it, 200, 20_000) }!!
+                check("image/jpeg" in pickedPhoto) { pickedPhoto }
+                val photoPath = pickedPhoto.substringAfterLast(", ").removeSuffix("]")
+                val resizedFile = File(photoPath)
+                check(resizedFile.isFile && resizedFile.length() in 1..20_000) { "path=$photoPath size=${resizedFile.length()}" }
+                val decoded = android.graphics.BitmapFactory.decodeFile(resizedFile.path)!!
+                same(100 to 200, decoded.width to decoded.height, "rotated and scaled to max_side=200")
+                decoded.recycle()
+                val exif = android.media.ExifInterface(resizedFile.path)
+                same(null, exif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE), "GPS latitude stripped")
+                same(null, exif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE), "GPS longitude stripped")
+
+                // Pick PDF via Pick.file.
+                reply = ActivityResult(Activity.RESULT_OK, Intent().setData(pdfUri))
+                val pickedPdf = script.ask(Kinds.maybe(ChosenKind)) { pick.file(it, listOf("application/pdf")) }!!
+                check("application/pdf" in pickedPdf) { pickedPdf }
+                val pdfPath = pickedPdf.substringAfterLast(", ").removeSuffix("]")
+
+                // Upload both picked files together in one multipart request.
+                var uploaded = ByteArray(0)
+                Web.raw = { _, _, headers, body, out, _ ->
+                    val len = headers["content-length"]!!.toInt()
+                    val buf = ByteArray(len)
+                    var got = 0
+                    while (got < len) {
+                        val n = body.read(buf, got, len - got)
+                        if (n < 0) break
+                        got += n
+                    }
+                    uploaded = buf.copyOf(got)
+                    out.write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 4\r\n\r\ndone".toByteArray())
+                    out.flush()
+                    true
+                }
+                val parts = listOf(
+                    Part("receipt", "receipt.jpg", "image/jpeg", drip.plugin.Image(resizedFile)),
+                    Part("doc", "application.pdf", "application/pdf", drip.plugin.Image(File(pdfPath))),
+                )
+                same("[done, 200, , https://a.example.com/submit]", script.ask(PageKind) {
+                    http.upload(it, "https://a.example.com/submit", parts, mapOf("kind" to "expense"), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20)
+                })
+                val asText = String(uploaded, Charsets.ISO_8859_1)
+                check("Content-Type: image/jpeg" in asText && "Content-Type: application/pdf" in asText && "%PDF-1.7\nhello world\n" in asText) { "missing parts" }
+            } finally {
+                Web.raw = null
+                runner.removeMonitor(monitor)
+                tempPhoto.delete()
+                resolver.delete(photoUri, null, null)
+                resolver.delete(pdfUri, null, null)
+            }
+        }
+    },
+
+    "Photos.sampleSize bounds 12/48/108/200 MP and panoramas, and shrink handles a real 48 MP JPEG" to {
+        // Pure sampling checks: every decoded size stays <= 16 MP (16_000_000 pixels).
+        val cases = listOf(
+            // 12 MP (4000x3000)
+            Triple(4000, 3000, 4096) to 1,
+            Triple(4000, 3000, 1600) to 2,
+            // 48 MP (8000x6000)
+            Triple(8000, 6000, 4096) to 2,
+            Triple(8000, 6000, 5000) to 2,
+            Triple(8000, 6000, 1600) to 4,
+            // 108 MP (12000x9000)
+            Triple(12000, 9000, 4096) to 4,
+            Triple(12000, 9000, 16384) to 4,
+            // 200 MP (16384x12288)
+            Triple(16384, 12288, 16384) to 4,
+            Triple(16384, 12288, 4096) to 4,
+            // Long panoramas (48 MP and 30 MP)
+            Triple(24000, 2000, 16384) to 2,
+            Triple(24000, 2000, 4096) to 4,
+            Triple(30000, 1000, 16384) to 2,
+        )
+        for ((input, expected) in cases) {
+            val (w, h, cap) = input
+            val s = drip.plugin.Photos.sampleSize(w, h, cap)
+            same(expected, s, "${w}x${h} cap=$cap")
+            val pixels = ((w.toLong() + s - 1) / s) * ((h.toLong() + s - 1) / s)
+            check(pixels <= drip.plugin.Photos.MAX_DECODE_PIXELS) { "${w}x${h} sample=$s pixels=$pixels" }
+        }
+
+        // Real 48 MP (8000x6000) grayscale baseline JPEG generated directly without allocating a 48 MP bitmap.
+        val raw48 = File(activity.cacheDir, "test-48mp-raw.jpg")
+        val out48 = File(activity.cacheDir, "test-48mp-out.jpg")
+        try {
+            raw48.outputStream().buffered().use { out ->
+                fun bytes(vararg values: Int) = values.forEach { out.write(it) }
+                // SOI
+                bytes(0xFF, 0xD8)
+                // DQT (table 0, 8-bit, uniform 16)
+                bytes(0xFF, 0xDB, 0x00, 0x43, 0x00)
+                repeat(64) { out.write(16) }
+                // SOF0: 8-bit, height=6000 (0x1770), width=8000 (0x1F40), 1 component (grayscale)
+                bytes(0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x17, 0x70, 0x1F, 0x40, 0x01, 0x01, 0x11, 0x00)
+                // DHT DC table 0: single 1-bit code 0 -> 0x00 (no all-ones code per ITU-T T.81)
+                bytes(0xFF, 0xC4, 0x00, 0x14, 0x00, 1)
+                repeat(15) { out.write(0) }
+                bytes(0x00)
+                // DHT AC table 0: single 1-bit code 0 -> 0x00 (EOB)
+                bytes(0xFF, 0xC4, 0x00, 0x14, 0x10, 1)
+                repeat(15) { out.write(0) }
+                bytes(0x00)
+                // SOS: 1 component, DC/AC table 0
+                bytes(0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00)
+                // 1000 x 750 = 750,000 8x8 blocks * 2 zero bits = 187,500 zero bytes
+                out.write(ByteArray(187_500))
+                // EOI
+                bytes(0xFF, 0xD9)
+            }
+            android.media.ExifInterface(raw48.path).apply {
+                setAttribute(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_ROTATE_90.toString())
+                setAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE, "16/1,30/1,0/1")
+                setAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE_REF, "N")
+                setAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE, "80/1,30/1,0/1")
+                setAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE_REF, "E")
+                saveAttributes()
+            }
+            val rawBounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(raw48.path, rawBounds)
+            same(8000 to 6000, rawBounds.outWidth to rawBounds.outHeight, "generated 48 MP JPEG")
+
+            // Shrink with maxSide=5000 (which alone would decode 48 MP) -> 16 MP cap samples by 2 -> 4000x3000 -> rotated 3000x4000.
+            same(null, drip.plugin.Photos.shrink(raw48, out48, maxSide = 5000, maxSize = 500_000L))
+            check(out48.isFile && out48.length() in 1..500_000L) { "size=${out48.length()}" }
+            val outBounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(out48.path, outBounds)
+            same(3000 to 4000, outBounds.outWidth to outBounds.outHeight, "48 MP sampled to <= 16 MP and rotated")
+            val outExif = android.media.ExifInterface(out48.path)
+            same(null, outExif.getAttribute(android.media.ExifInterface.TAG_GPS_LATITUDE), "GPS latitude stripped")
+            same(null, outExif.getAttribute(android.media.ExifInterface.TAG_GPS_LONGITUDE), "GPS longitude stripped")
+        } finally {
+            raw48.delete()
+            out48.delete()
+        }
     },
 
     "http_android stays connected, and leaves no message out" to {

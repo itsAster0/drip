@@ -2,7 +2,7 @@ use pick
 
 screen Picking() {
   state status = "Ready"
-  state preview: Image? = nil
+  state preview: private Image? = nil
 
   column {
     button("Photo") {

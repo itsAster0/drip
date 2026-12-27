@@ -197,7 +197,7 @@ if page.url.has("/login/error") { fail("The code was wrong") }
 
 - `headers` go with the question, also when the server sends it on to a page of its own. What the connection says by itself, such as `Host`, `Content-Type` and
   `Cookie`, isn't taken, and neither is a line end: then the call fails and nothing is sent. They're `private`, because a key for a server often is one of them.
-- `send: .Parts` sends a form as `multipart/form-data`, as some servers want it.
+- `send: .Parts` sends a form as `multipart/form-data`, as some servers want it. `Http.upload` streams 1–10 files alongside `form`, and `Http.put` streams one file as the raw body (`PUT`). See [uploads.md](uploads.md).
 - `page.url` is the last address. Some servers answer a wrong password with a redirect and a page that says 200, so only the address tells.
 
 ### Cookies

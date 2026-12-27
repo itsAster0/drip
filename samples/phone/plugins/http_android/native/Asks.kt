@@ -5,21 +5,42 @@ import drip.plugin.Tries
 import drip.plugin.sameServer
 import drip.plugin.sentTo
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
 
 /** [cookies] has those that the script gave and those that came. [url] is the last one that was asked. */
 internal class Answered(val status: Int, val type: String, val body: ByteArray, val cookies: String, val url: String)
 
-/** What a `POST` sends, and what [type] of text that is. */
-internal class Form(val type: String, val body: ByteArray)
+/** A request body whose exact length is known beforehand so Android streams it directly without silent retries. */
+internal interface Body : Closeable {
+    val method: String
+    val type: String
+    val length: Long
+    fun writeTo(out: OutputStream, cancelled: () -> Boolean)
+    override fun close() {}
+}
+
+/** An in-memory request body, for small text forms. */
+internal class BytesBody(override val type: String, private val body: ByteArray, override val method: String = "POST") : Body {
+    override val length: Long get() = body.size.toLong()
+    override fun writeTo(out: OutputStream, cancelled: () -> Boolean) {
+        if (cancelled()) throw IOException("cancelled")
+        out.write(body)
+    }
+}
 
 /** There is no answer. The kind of [why] says whether the server may have got it: `Offline` is only for what never reached it. */
 internal class Broken(val why: Error) : Exception()
@@ -28,9 +49,35 @@ private const val CONNECT = 15_000
 private const val READ = 30_000
 private const val REDIRECTS = 5
 
-/** Waits for the answer, on a thread for slow work, or throws [Broken]. With a [form] it's a `POST`. [most] is how many bytes may come. */
-internal fun ask(call: Tries<*>, url: String, form: Form?, most: Int, cookies: String = "", connect: Int = CONNECT, wait: Int = READ, redirects: Int = REDIRECTS, headers: Map<String, String> = emptyMap()): Answered =
-    fetch(call, url, form, cookies, connect, wait, redirects, headers) { connection, jar, status, at ->
+/** Shared daemon watch for stalled request-body writes; never started when an app only makes GET calls. */
+private val writeWatch: ScheduledExecutorService by lazy {
+    ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "http-write-watch").apply { isDaemon = true }
+    }.apply { removeOnCancelPolicy = true }
+}
+
+private class ProgressStream(private val inner: OutputStream, private val lastProgress: AtomicLong) : OutputStream() {
+    override fun write(b: Int) {
+        inner.write(b)
+        lastProgress.set(System.nanoTime())
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        inner.write(b, off, len)
+        lastProgress.set(System.nanoTime())
+    }
+
+    override fun flush() {
+        inner.flush()
+        lastProgress.set(System.nanoTime())
+    }
+
+    override fun close() = inner.close()
+}
+
+/** Waits for the answer, on a thread for slow work, or throws [Broken]. With a [body] it sends [Body.method]. [most] is how many bytes may come. */
+internal fun ask(call: Tries<*>, url: String, body: Body?, most: Int, cookies: String = "", connect: Int = CONNECT, wait: Int = READ, redirects: Int = REDIRECTS, headers: Map<String, String> = emptyMap()): Answered =
+    fetch(call, url, body, cookies, connect, wait, redirects, headers) { connection, jar, status, at ->
         val bytes = ByteArrayOutputStream()
         if (!connection.copyBody(status, most, bytes)) throw Broken(Error.Failed("The answer is too long"))
         Answered(status, connection.contentType ?: "", bytes.toByteArray(), jar.text, "$at")
@@ -51,7 +98,7 @@ internal fun askInto(call: Tries<*>, url: String, most: Int, into: File): Int =
 private fun <T> fetch(
     call: Tries<*>,
     url: String,
-    form: Form?,
+    initialBody: Body?,
     cookies: String,
     connect: Int = CONNECT,
     wait: Int = READ,
@@ -67,7 +114,7 @@ private fun <T> fetch(
         open.get()?.disconnect()
     }
     var at = URL(url)
-    var body = form
+    var body = initialBody
     var reached = false
     val jar = Cookies(cookies)
     repeat(redirects + 1) {
@@ -82,11 +129,13 @@ private fun <T> fetch(
         connection.instanceFollowRedirects = false
         headers.forEach(connection::setRequestProperty)
         jar.of(at)?.let { connection.setRequestProperty("Cookie", it) }
-        if (body != null) {
+        val current = body
+        if (current != null) {
+            connection.requestMethod = current.method
             connection.doOutput = true
-            // With a known length, Android doesn't send it a second time by itself.
-            connection.setFixedLengthStreamingMode(body.body.size)
-            connection.setRequestProperty("Content-Type", body.type)
+            // With a known length, Android streams directly and doesn't send it a second time by itself.
+            connection.setFixedLengthStreamingMode(current.length)
+            connection.setRequestProperty("Content-Type", current.type)
         }
         try {
             connection.connect()
@@ -104,30 +153,74 @@ private fun <T> fetch(
         }
         reached = true
         val (status, next) = try {
-            body?.let { form -> connection.outputStream.use { it.write(form.body) } }
-            val status = connection.responseCode
+            var earlyStatus: Int? = null
+            if (current != null) {
+                val waitNs = TimeUnit.MILLISECONDS.toNanos(wait.toLong().coerceAtLeast(1L))
+                val lastProgress = AtomicLong(System.nanoTime())
+                val writeTimedOut = AtomicBoolean()
+                val writeDone = AtomicBoolean()
+                val scheduled = AtomicReference<ScheduledFuture<*>>()
+                fun arm(delayNs: Long) {
+                    if (writeDone.get() || gone.get()) return
+                    val future = writeWatch.schedule({
+                        if (writeDone.get() || gone.get()) return@schedule
+                        val idle = System.nanoTime() - lastProgress.get()
+                        if (idle >= waitNs) {
+                            writeTimedOut.set(true)
+                            connection.disconnect()
+                        } else {
+                            arm(waitNs - idle)
+                        }
+                    }, delayNs.coerceAtLeast(1_000_000L), TimeUnit.NANOSECONDS)
+                    scheduled.set(future)
+                    if (writeDone.get() || gone.get()) future.cancel(false)
+                }
+                arm(waitNs)
+                try {
+                    val out = ProgressStream(connection.outputStream, lastProgress)
+                    current.writeTo(out) { gone.get() || writeTimedOut.get() }
+                    out.flush()
+                    out.close()
+                } catch (error: SocketTimeoutException) {
+                    throw error
+                } catch (error: IOException) {
+                    if (gone.get()) throw error
+                    if (writeTimedOut.get()) throw SocketTimeoutException("write timed out")
+                    // A server may answer early (such as 413) before reading the whole body.
+                    earlyStatus = runCatching { connection.responseCode }.getOrNull()?.takeIf { it in 100..599 }
+                    if (earlyStatus == null) throw error
+                } finally {
+                    writeDone.set(true)
+                    scheduled.getAndSet(null)?.cancel(false)
+                }
+            }
+            val status = earlyStatus ?: connection.responseCode
             if (!gone.get() && status in 100..599) call.serverAnswered(true)
             for ((name, values) in connection.headerFields) {
                 if (name.equals("Set-Cookie", true)) values.forEach { jar.hear(at, it) }
             }
             status to connection.redirect(at)
         } catch (error: SocketTimeoutException) {
+            connection.disconnect()
             throw Broken(Error.TimedOut)
         } catch (error: IOException) {
+            connection.disconnect()
             throw Broken(Error.Failed("The connection broke off"))
         }
         if (next == null) {
             return try {
                 read(connection, jar, status, at)
             } catch (error: SocketTimeoutException) {
+                connection.disconnect()
                 throw Broken(Error.TimedOut)
             } catch (error: IOException) {
+                connection.disconnect()
                 throw Broken(Error.Failed("The connection broke off"))
             }
         }
         connection.disconnect()
         at = next
-        // As a browser does: only these two send the form again.
+        // As a browser does: only these two send the body again.
         if (status != 307 && status != 308) body = null
     }
     throw Broken(Error.Failed("The server sends this from one address to the next"))

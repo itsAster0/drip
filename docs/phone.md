@@ -95,7 +95,7 @@ so the plugin checks the count again (1–10). Give `Pick.file` 1–16 lowercase
 A dismissal is a normal choice to leave the screen alone, so it gives `nil` or an empty list.
 
 The plugin copies up to 20 MiB per selection on a worker. The name is for display only. The size counts bytes read and the MIME type
-is the provider's claim. Use `image(choice.image, about: "Preview")` for pictures. The first copy in a new process clears earlier copies.
+is the provider's claim. `Chosen.image` is a `private Image`: use `image(choice.image, about: "Preview")` for pictures and [`Http.upload` or `Http.put`](uploads.md) to send it to an allowed host. Without `max_side` or `max_size`, it keeps the provider's bytes verbatim (on Android 14 without `ACCESS_MEDIA_LOCATION`, the system photo picker zeroed GPS in place while Open Document from Downloads, Files and Images kept it); passing either shrinks the photo, bakes EXIF rotation into pixels, and writes a fresh JPEG with all EXIF (including GPS) removed. The first copy in a new process clears earlier copies.
 The private cache keeps this run's choices up to 200 MiB (at least 4 KiB per batch), then drops the oldest batches.
 Android can reclaim the cache sooner. Don't save the address.
 Android 9 and later apply a JPEG's EXIF rotation. Android 8 can show the same photo sideways.

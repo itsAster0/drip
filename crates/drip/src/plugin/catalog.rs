@@ -106,7 +106,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         name: "http",
-        about: "HTTPS requests, cookies, forms and redirects",
+        about: "HTTPS requests, cookies, forms, uploads and redirects",
         deps: &["lines", "pictures"],
         extras: &[],
         notes: &[],

@@ -37,6 +37,10 @@ internal object Web {
     @Volatile
     var answer: (Asked) -> Reply = { Reply(404) }
 
+    /** Optional streaming handler called right after headers, before buffering the body. Return true if handled. */
+    @Volatile
+    var raw: ((method: String, path: String, headers: Map<String, String>, body: InputStream, out: OutputStream, socket: Socket) -> Boolean)? = null
+
     /** For a server that can't be reached. */
     @Volatile
     var online = true
@@ -96,8 +100,12 @@ internal object Web {
             while (true) {
                 val header = from.line().ifEmpty { break }
                 headers[header.substringBefore(':').lowercase()] = header.substringAfter(':').trim()
-                if (header.startsWith("content-length:", true)) length = header.substringAfter(':').trim().toInt()
+                if (header.startsWith("content-length:", true)) length = header.substringAfter(':').trim().toIntOrNull() ?: 0
                 if (header.startsWith("cookie:", true)) cookies = header.substringAfter(':').trim()
+            }
+            val streamHandler = raw
+            if (streamHandler != null && streamHandler(method, path, headers, from, it.getOutputStream(), it)) {
+                return
             }
             val body = String(ByteArray(length) { from.read().toByte() })
             asked += "$method $path $body".trim()

@@ -75,6 +75,7 @@ class Runner : Instrumentation() {
             val began = SystemClock.uptimeMillis()
             Vtop.reset()
             // An app asks as soon as it's open, and would keep for a day what the test before it had set.
+            Web.raw = null
             Web.answer = { Reply(200, targetContext.assets.open("hills.png").use { it.readBytes() }) }
             // After a test with the Tab key, Android would mark what has the focus.
             setInTouchMode(true)

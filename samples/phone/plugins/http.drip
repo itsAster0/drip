@@ -7,15 +7,27 @@ pub type Page { body: text, status: int, cookies: private text = "", url: text =
 /// How a form is sent: as most forms are, or in parts, as one that could have files in it (`multipart/form-data`).
 pub enum Send { Plain, Parts }
 
+/// One file in a multipart upload (`multipart/form-data`).
+pub type Part {
+  field: text
+  name: text
+  mime: text
+  file: private Image
+}
+
 pub settings {
   /// How long to open a connection.
   connect: duration = 15s from 1ms to 2m
   /// How long to wait for more data.
   wait: duration = 30s from 1ms to 5m
+  /// How long to wait while sending files and reading the answer.
+  send_wait: duration = 2m from 1ms to 30m
   /// How many times to follow a new address.
   redirects: int = 5 from 0 to 10
   /// Largest answer before decoding.
   answer: size = 8 MB from 1 KB to 128 MB at most app.memory
+  /// Largest total size of files in one upload.
+  upload: size = 20 MB from 1 KB to 128 MB
 }
 
 // `headers` go with each question, also when the server sends it on. What belongs to the connection or has a place of its own, such as
@@ -40,5 +52,31 @@ pub effect Http(host: text) {
     answer: int = settings.answer,
     headers: private [text: text] = [:],
     send: Send = .Plain
+  ) -> Page!
+  /// Sends 1 to 10 files with optional text fields as `multipart/form-data`.
+  upload(
+    url: text,
+    files: private [Part],
+    form: private [text: text] = [:],
+    cookies: private text = "",
+    connect: duration = settings.connect,
+    wait: duration = settings.send_wait,
+    redirects: int = settings.redirects,
+    answer: int = settings.answer,
+    headers: private [text: text] = [:],
+    limit: int = settings.upload
+  ) -> Page!
+  /// Sends one file as the whole request body (`PUT`) with `Content-Type: mime`.
+  put(
+    url: text,
+    file: private Image,
+    mime: text,
+    cookies: private text = "",
+    connect: duration = settings.connect,
+    wait: duration = settings.send_wait,
+    redirects: int = settings.redirects,
+    answer: int = settings.answer,
+    headers: private [text: text] = [:],
+    limit: int = settings.upload
   ) -> Page!
 }

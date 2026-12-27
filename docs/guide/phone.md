@@ -66,7 +66,7 @@ screen Status() {
 use pick
 
 screen Album() {
-  state preview: Image? = nil
+  state preview: private Image? = nil
   button("Choose") {
     let choice = Pick.photo() else err { return }
     if let photo = choice { preview = photo.image }
@@ -76,4 +76,4 @@ screen Album() {
 ```
 
 Closing the picker gives `nil` for one photo or `Pick.file(["application/pdf"])`, and an empty list for `Pick.photos(4)`.
-Each choice has a name, MIME type (`mime`), size in bytes and a temporary `Image`. See [phone.md](../phone.md).
+Each choice has a name, MIME type (`mime`), size and a `private Image`. See [phone.md](../phone.md) and `drip guide uploads`.

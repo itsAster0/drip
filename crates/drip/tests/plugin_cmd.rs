@@ -947,3 +947,168 @@ test "web socket receives, drops and reconnects" {
     assert!(files.contains("SocketsAnswer.kt"));
     assert!(files.contains("Frames.kt"));
 }
+
+#[test]
+fn http_upload_and_put_work_with_pick_privacy_settings_test_and_sim() {
+    let dir = temp_dir("http-upload");
+    fs::write(
+        dir.join("app.drip"),
+        "settings http { upload: 10 MB  send_wait: 3m }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("main.drip"), "fn main() { }\n").unwrap();
+    good(&dir, &["plugin", "add", "http", "pick"]);
+
+    fs::write(
+        dir.join("main.drip"),
+        r#"use http
+use pick
+needs Http("files.example.com")
+
+screen Receipt() {
+  state chosen: pick.Chosen? = nil
+  state note = ""
+  state error: text? = nil
+  state sent = false
+
+  column {
+    button("Choose") {
+      let one = Pick.photo(max_side: 1600, max_size: 500000) else err {
+        error = err.message
+        return
+      }
+      if let photo = one {
+        chosen = photo
+        error = nil
+      }
+    }
+    if let photo = chosen {
+      image(photo.image, about: "Receipt")
+      button("Send") {
+        send_receipt(photo, note) else err {
+          error = err.message
+          return
+        }
+        sent = true
+        error = nil
+      }
+    }
+    if let why = error {
+      text(why)
+      if let photo = chosen {
+        button("Try again") {
+          send_receipt(photo, note) else err {
+            error = err.message
+            return
+          }
+          sent = true
+          error = nil
+        }
+      }
+    }
+    if sent { text("Sent") }
+  }
+}
+
+fn send_receipt(photo: pick.Chosen, note: text) -> nil! {
+  let part = http.Part { field: "receipt", name: photo.name, mime: photo.mime, file: photo.image }
+  let page = Http.upload("/receipts", [part], form: ["note": note]) else fail
+  if page.status != 200 { fail("Server says {page.status}") }
+}
+
+fn put_document(doc: pick.Chosen) -> int! {
+  let page = Http.put("/signed/doc", doc.image, doc.mime) else fail
+  return page.status
+}
+
+fn main() { open(Receipt()) }
+
+state saw_url = ""
+state saw_files: private [http.Part] = []
+state saw_note: private text = ""
+state saw_put_mime = ""
+state saw_put_file: private Image? = nil
+
+fn on_upload(url: text, files: private [http.Part], form: private [text: text]) -> http.Page! {
+  saw_url = url
+  saw_files = files
+  saw_note = form["note"] ?? ""
+  return http.Page { body: "ok", status: 200 }
+}
+
+fn on_put(url: text, file: private Image, mime: text) -> http.Page! {
+  saw_put_mime = mime
+  saw_put_file = file
+  return http.Page { body: "", status: if url == "/signed/doc" { 200 } else { 400 } }
+}
+
+test "upload inspects files and form, retries after failure" {
+  let sample = pick.Chosen { name: "lunch.jpg", mime: "image/jpeg", size: 12000, image: picture("lunch.jpg") }
+  answer(Pick.photo, sample)
+  answer(Http.upload, fail(.TimedOut))
+  open(Receipt())
+  press("Choose")
+  press("Send")
+  check(shows("Try again"))
+  answer(Http.upload, on_upload)
+  press("Try again")
+  check(shows("Sent") && saw_url == "/receipts")
+  check(saw_files.len == 1 && saw_files[0].field == "receipt" && saw_files[0].name == "lunch.jpg" && saw_files[0].mime == "image/jpeg")
+  check(saw_files[0].file == sample.image && saw_note == "")
+}
+
+test "put sends a single picked PDF" {
+  let pdf = pick.Chosen { name: "form.pdf", mime: "application/pdf", size: 8000, image: picture("form.pdf") }
+  answer(Pick.file, pdf)
+  answer(Http.put, on_put)
+  let doc = Pick.file(["application/pdf"]) else fail
+  let one = doc else {
+    check(false)
+    return
+  }
+  let status = put_document(one) else fail
+  check(status == 200 && saw_put_mime == "application/pdf" && saw_put_file == pdf.image)
+}
+"#,
+    )
+    .unwrap();
+
+    good(&dir, &["check", "main.drip"]);
+    good(&dir, &["test", "main.drip"]);
+    good(&dir, &["sim", "main.drip", "--runs", "3", "--seed", "1"]);
+
+    // `drip show` omits the path of a private picked image.
+    let shown = good(&dir, &["show", "main.drip", "upload inspects files"]);
+    assert!(
+        shown.contains("image") && !shown.contains("lunch.jpg"),
+        "{shown}"
+    );
+
+    // `drip native` generates Part, Http.upload, Http.put and INTERNET permission.
+    good(&dir, &["native", "main.drip", "out"]);
+    let http_kt = fs::read_to_string(dir.join("out/kotlin/http.kt")).unwrap();
+    assert!(http_kt.contains("data class Part("), "{http_kt}");
+    assert!(http_kt.contains("fun upload("), "{http_kt}");
+    assert!(http_kt.contains("fun put("), "{http_kt}");
+
+    // Private image from pick cannot be placed in a non-private state.
+    let leak_dir = temp_dir("http-upload-leak");
+    fs::write(leak_dir.join("main.drip"), "fn main() { }\n").unwrap();
+    good(&leak_dir, &["plugin", "add", "pick"]);
+    fs::write(
+        leak_dir.join("main.drip"),
+        "use pick\nscreen Bad() {\n  state preview: Image? = nil\n  button(\"Go\") {\n    let one = Pick.photo() else { return }\n    if let photo = one { preview = photo.image }\n  }\n}\nfn main() { open(Bad()) }\n",
+    )
+    .unwrap();
+    let (code, out, err) = run(&leak_dir, &["check", "main.drip"]);
+    let said = format!("{out}{err}");
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("E090") && said.contains("private"), "{said}");
+
+    // Out-of-range `upload` setting is rejected at build time.
+    fs::write(dir.join("app.drip"), "settings http { upload: 200 MB }\n").unwrap();
+    let (code, out, err) = run(&dir, &["check", "main.drip"]);
+    let said = format!("{out}{err}");
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("128 MB") || said.contains("upload"), "{said}");
+}
