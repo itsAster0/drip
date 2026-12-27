@@ -62,7 +62,7 @@ class Runner : Instrumentation() {
         Web.begin()
         var failed = 0
         val report = StringBuilder()
-        val some = (tests + sharedTests + libraryTests + appTests + pluginTests + replayTests + switchTests + updateTests + countsTests).filter { only in it.first }.filterIndexed { at, _ -> at % part[1] == part[0] - 1 }
+        val some = (tests + sharedTests + libraryTests + appTests + pluginTests + replayTests + switchTests + updateTests + countsTests + feelTests).filter { only in it.first }.filterIndexed { at, _ -> at % part[1] == part[0] - 1 }
         val chosen = List(times) { some }.flatten()
         for ((name, test) in chosen) {
             var world: World? = null
