@@ -164,6 +164,10 @@ enum Means {
     /// Two fingers make what is in it larger.
     Zoom,
     List,
+    /// A keyed `for` loop in a view, matched by site; holds `Item` parts with no layout node.
+    Loop,
+    /// One item of a keyed `for` loop, matched by its item key in `Part::site`; holds no layout node.
+    Item,
     /// A view of the app, which has a start of the same name.
     View,
     Look(LookKind),
@@ -197,12 +201,14 @@ impl Means {
                 | Paragraph
                 | PhoneHolder
                 | Arranged
+                | Loop
+                | Item
         )
     }
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 58] = {
+const MEANS: [(&str, Means); 60] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -245,6 +251,8 @@ const MEANS: [(&str, Means); 58] = {
         ("on.sent", Means::On(When::Sent)),
         ("on.drag", Means::On(When::Drag)),
         ("draw.list", Means::List),
+        ("draw.loop", Means::Loop),
+        ("draw.item", Means::Item),
         ("theme", Means::Look(LookKind::Theme)),
         ("theme.color", Means::Look(LookKind::Color)),
         ("theme.space", Means::Look(LookKind::Space)),
@@ -552,8 +560,17 @@ pub struct Views {
     said: Vec<Id>,
     shown: Vec<(u64, u32, Seen)>,
     /// The new holders that are open, and which of the old parts are still to come in each.
-    open: Vec<(u32, u32, u32)>,
+    open: Vec<Open>,
     gone: Vec<(u32, u32)>,
+}
+
+/// One open holder while comparing new parts with old ones.
+pub(super) struct Open {
+    pub holder: u32,
+    pub from: u32,
+    pub to: u32,
+    /// Built lazily on the first mismatch inside a `Means::Loop`: item key -> old item indices (last first, so pop() keeps order).
+    pub by_key: Option<std::collections::HashMap<i64, Vec<u32>>>,
 }
 
 impl Views {
@@ -652,7 +669,9 @@ impl Views {
         let mut way = Way::default();
         let step = |view: &View, at: usize, row| {
             let site = view.parts[at].site;
-            let same = view.parts[..at].iter().filter(|it| it.site == site);
+            let same = view.parts[..at]
+                .iter()
+                .filter(|it| it.means != Means::Item && it.site == site);
             Step {
                 site,
                 nth: same.count(),

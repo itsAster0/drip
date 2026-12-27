@@ -217,6 +217,8 @@ impl Views {
             let part = self.view(v).parts[at];
             if part.means == Means::Wears {
                 lines.push((v, part.line as usize));
+            } else if matches!(part.means, Means::Loop | Means::Item) {
+                self.wears_among(v, at + 1, part.end as usize, lines);
             } else if part.means == Means::View && part.of != NONE {
                 let all = self.view(part.of).parts.len();
                 self.wears_among(part.of, 0, all, lines);

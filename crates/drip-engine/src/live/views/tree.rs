@@ -839,6 +839,8 @@ impl Views {
             if part.means == Means::View && part.of != NONE {
                 let all = self.view(part.of).parts.len() as u32;
                 self.nodes(part.of, 0, all, found);
+            } else if matches!(part.means, Means::Loop | Means::Item) {
+                self.nodes(v, at + 1, part.end, found);
             } else if part.node != NONE && part.means != Means::Above {
                 found.push(part.node);
             }
@@ -1451,9 +1453,11 @@ impl<I: Interpreter + Draws> Live<I> {
     }
 }
 
-/// The holder around a part in the same view.
+/// The holder around a part in the same view, skipping virtual loop markers.
 fn around(parts: &[Part], at: usize) -> Option<usize> {
-    (0..at).rev().find(|&it| parts[it].end > at as u32)
+    (0..at).rev().find(|&it| {
+        parts[it].end > at as u32 && !matches!(parts[it].means, Means::Loop | Means::Item)
+    })
 }
 
 /// The first box that takes a tap here, in the order of drawing.
@@ -1477,6 +1481,11 @@ fn says_among(view: &View, mut at: usize, end: usize) -> Option<usize> {
         let part = view.parts[at];
         if part.means == Means::Says {
             return Some(part.line as usize);
+        }
+        if matches!(part.means, Means::Loop | Means::Item)
+            && let Some(line) = says_among(view, at + 1, part.end as usize)
+        {
+            return Some(line);
         }
         at = part.end as usize;
     }

@@ -4547,3 +4547,225 @@ fn main() { go(Home()) }
     let look = target(&phone);
     assert_eq!(look.shift, [0.0, 24.0]);
 }
+
+#[test]
+fn for_loop_finds_items_by_key_and_keeps_state_saved_and_focus() {
+    let mut phone = Phone::new(
+        r#"
+        type Item { key id: text, name: text }
+        state items = [
+          Item { id: "a", name: "Alpha" }
+          Item { id: "b", name: "Beta" }
+          Item { id: "c", name: "Gamma" }
+        ]
+        view Row(item: Item) {
+          state taps = 0
+          saved note = ""
+          box(transition: 200ms) {
+            button("{item.name}:{taps}") { taps += 1 }
+            input(value: note, hint: "Note {item.id}") { new => note = new }
+          }
+        }
+        fn prepend(first: Item, rest: [Item]) -> [Item] {
+          var out = [first]
+          for one in rest { out.push(one) }
+          return out
+        }
+        screen Home() {
+          column {
+            button("Prepend") { items = prepend(Item { id: "z", name: "Zeta" }, items) }
+            button("DropA") { items = items.filter(it => it.id != "a") }
+            button("Swap") { items = [items[1], items[0]] }
+            for item in items { Row(item) }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let node_of = |phone: &Phone, label: &str| {
+        phone
+            .window
+            .screen
+            .nodes
+            .iter()
+            .find_map(|(&id, node)| match &node.content {
+                Some(Content::Text(p)) if p.pieces.iter().any(|it| it.text == label) => Some(id),
+                _ => None,
+            })
+            .expect(label)
+    };
+    let field_of = |phone: &Phone, hint: &str| {
+        phone
+            .window
+            .screen
+            .nodes
+            .iter()
+            .find_map(|(&id, node)| match &node.content {
+                Some(Content::Input(input)) if input.hint == hint => Some(id),
+                _ => None,
+            })
+            .expect(hint)
+    };
+
+    // Tap Alpha and Beta, focus Beta's field and write into it.
+    phone.press("Alpha:0", "");
+    phone.press("Beta:0", "");
+    assert!(phone.has("Alpha:1") && phone.has("Beta:1"));
+    let beta_node = node_of(&phone, "Beta:1");
+    let beta_field = field_of(&phone, "Note b");
+    // Focus Beta's field (event 7 = focus).
+    let mut focus_bytes = vec![7];
+    focus_bytes.extend(beta_field.to_le_bytes());
+    focus_bytes.push(1);
+    phone.live.deliver(&mut phone.said, &focus_bytes).unwrap();
+    phone.write("hello", "Note b");
+    // Verify `saved note` was written and focus was not lost on prepend/drop/swap.
+    let note_of = |phone: &Phone, id: drip_engine::layout::Id| match &phone.window.screen.nodes[&id]
+        .content
+    {
+        Some(Content::Input(input)) => input.value.clone(),
+        _ => panic!("not an input"),
+    };
+    assert_eq!(note_of(&phone, beta_field), "hello");
+
+    // Prepend Zeta: Alpha and Beta keep their state, saved value, node ID and field node ID.
+    let drawn_before = phone.live.views.drawn;
+    phone.press("Prepend", "");
+    assert!(phone.has("Zeta:0") && phone.has("Alpha:1") && phone.has("Beta:1"));
+    assert_eq!(node_of(&phone, "Beta:1"), beta_node);
+    assert_eq!(field_of(&phone, "Note b"), beta_field);
+    assert_eq!(note_of(&phone, beta_field), "hello");
+    // Only Home + new Row("z") were drawn (existing rows were not redrawn).
+    assert_eq!(phone.live.views.drawn - drawn_before, 2);
+
+    // Drop Alpha: Zeta and Beta keep their state and Beta keeps its node.
+    phone.press("DropA", "");
+    assert!(!phone.has("Alpha:1") && phone.has("Beta:1"));
+    assert_eq!(node_of(&phone, "Beta:1"), beta_node);
+    assert_eq!(field_of(&phone, "Note b"), beta_field);
+    assert_eq!(note_of(&phone, beta_field), "hello");
+
+    // Swap first two (Zeta and Beta): Beta keeps its node and state.
+    phone.press("Swap", "");
+    assert!(phone.has("Beta:1") && phone.has("Zeta:0"));
+    assert_eq!(node_of(&phone, "Beta:1"), beta_node);
+    assert_eq!(note_of(&phone, beta_field), "hello");
+}
+
+#[test]
+fn for_loop_duplicates_nested_if_unkeyed_and_canvas() {
+    let mut phone = Phone::new(
+        r#"
+        type Plain { label: text }
+        state tags = ["a", "b", "a"]
+        state groups = [1, 2]
+        state show_extra = false
+        state plains = [Plain { label: "one" }, Plain { label: "two" }]
+        view Tag(name: text) {
+          state n = 0
+          button("{name}:{n}") { n += 1 }
+        }
+        view Cell(g: int, i: int) {
+          state hits = 0
+          button("c{g}-{i}:{hits}") { hits += 1 }
+        }
+        view PlainRow(p: Plain) {
+          state c = 0
+          button("p-{p.label}:{c}") { c += 1 }
+        }
+        fn prepend_plain(first: Plain, rest: [Plain]) -> [Plain] {
+          var out = [first]
+          for one in rest { out.push(one) }
+          return out
+        }
+        screen Home() {
+          column {
+            button("DropB") { tags = ["a", "a"] }
+            button("PrependGroup") { groups = [0, 1, 2] }
+            button("ToggleExtra") { show_extra = !show_extra }
+            button("PrependPlain") { plains = prepend_plain(Plain { label: "zero" }, plains) }
+            for t in tags {
+              if t == "b" && !show_extra { text("skip") }
+              Tag(t)
+            }
+            for g in groups {
+              row {
+                for i in 0..2 {
+                  if i == 0 || show_extra { Cell(g, i) }
+                }
+              }
+            }
+            for p in plains { PlainRow(p) }
+            canvas("box", width: 40, height: 40) { w, h =>
+              var out: [Figure] = []
+              for g in groups { out.push(rect(g * 4, 0, 2, h, fill: .accent)) }
+              return out
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    // Tap second "a" (index 2) and cell c1-0 and plain "one".
+    phone.press("c1-0:0", "");
+    phone.press("p-one:0", "");
+    assert!(phone.has("c1-0:1") && phone.has("p-one:1"));
+
+    // Prepend group 0: nested keyed `for` keeps c1-0's state!
+    phone.press("PrependGroup", "");
+    assert!(phone.has("c0-0:0") && phone.has("c1-0:1") && phone.has("c2-0:0"));
+
+    // Toggle `if` inside nested `for`: c1-0 keeps its state while c1-1 appears.
+    phone.press("ToggleExtra", "");
+    assert!(phone.has("c1-0:1") && phone.has("c1-1:0"));
+
+    // Unkeyed record `Plain` stays by place: prepending shifts slot 0's state (c=1) onto "zero".
+    phone.press("PrependPlain", "");
+    assert!(phone.has("p-zero:1") && phone.has("p-one:0"));
+
+    // Duplicate keys match by order: drop "b" between the two "a"s.
+    phone.press("DropB", "");
+    assert!(!phone.has("b:0"));
+}
+
+#[test]
+fn for_loop_100_items_unchanged_and_front_insert_cost() {
+    let mut phone = Phone::new(
+        r#"
+        type Row { key id: int, name: text }
+        fn make() -> [Row] {
+          var out: [Row] = []
+          for i in 1..101 { out.push(Row { id: i, name: "R{i}" }) }
+          return out
+        }
+        state rows = make()
+        state tick = 0
+        view Item(r: Row) {
+          box { text(r.name) }
+        }
+        fn prepend_row(first: Row, rest: [Row]) -> [Row] {
+          var out = [first]
+          for one in rest { out.push(one) }
+          return out
+        }
+        screen Home() {
+          column {
+            button("Tick") { tick += 1 }
+            button("Front") { rows = prepend_row(Row { id: 0, name: "R0" }, rows) }
+            text("t={tick}")
+            for r in rows { Item(r) }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let d0 = phone.live.views.drawn;
+    phone.press("Tick", "");
+    // Only Home redrawn; all 100 unchanged Item views skipped.
+    assert_eq!(phone.live.views.drawn - d0, 1);
+
+    let d1 = phone.live.views.drawn;
+    phone.press("Front", "");
+    // Only Home + the 1 new Item(0) drawn; all 100 existing Item views kept.
+    assert_eq!(phone.live.views.drawn - d1, 2);
+}

@@ -60,9 +60,19 @@ new one would change the interpreter, the model and the format.
   it. `state draft = "" for course` keeps the last `course` and begins again when it's another one. Setting its own state is the one change
   that drawing makes, and only the compiler can write it.
 - **Which state belongs to which view:** the engine goes through the new parts and the old ones side by side. The same site is the same part. A part
-  of the old ones that was passed over is gone, with its state. In a `for`, that goes by place. In a `list`, by item.
+  of the old ones that was passed over is gone, with its state. In a `list`, a row is found again by its item. In a `for` that draws parts, an item
+  with a `key` field, or a number or a text (including ranges and map keys of those types), is found again by that key too, with duplicate keys
+  matched in order. A `for` whose items have no key stays by place, and a `for` that draws nothing (such as one in a `canvas`) emits no loop markers.
+  When a keyed `for` adds, removes or reorders items:
+  - **`state`** in a view inside the loop stays with its item, and is dropped only when that item leaves.
+  - **`saved`** in a view inside the loop keeps its value on disk by the view's own keys; while the item stays on screen, the view keeps both its
+    `saved` scope and its live nodes.
+  - **A field with the keyboard** keeps its focus, cursor and open keyboard when its item moves; only removing its item closes the keyboard.
+  - **A finger holding or dragging a part** keeps its touch target when other items come, go or move around it, because the renderer moves existing
+    children in place without recreating their views.
+  - **A part with a `transition`** animates smoothly from its old place to its new place when its item shifts.
 - **A row and a loop have no `state` themselves**, and the check says to move it into a view. That view has a name, so its state is found again after
-  the list or the source changed. State by place in a loop would go to the wrong item as soon as one is gone.
+  the list or the source changed. State directly in a loop would have no name of its own across updates.
 - A view that is gone is closed as [events.md](events.md) says: its events run to their end, and its state stays until then.
 - `body: view` is a function, and `body()` draws right where it's called. What it reads counts for whoever calls it.
 - A bug in a view shows an empty place there, and the rest of the screen works. Tests fail.

@@ -512,6 +512,7 @@ impl<'t> Lower<'t> {
 
     fn for_(&mut self, names: &'t [Option<LocalId>], over: &'t Expr, body: &'t Block) {
         let name = |at: usize| names.get(at).copied().flatten();
+        let draws = draws_views(body);
         match &over.kind {
             ExprKind::Binary(Binary::Range, from, to) => {
                 let both = self.operands(&[(from, &Type::Int), (to, &Type::Int)]);
@@ -519,6 +520,10 @@ impl<'t> Lower<'t> {
                 // The end stays what it was, whatever the body does.
                 let ends = self.fixed(vec![from, to]);
                 let (from, to) = (ends[0], ends[1]);
+                if draws {
+                    let site = self.own_site("loop");
+                    self.tell("draw.loop", vec![site], vec![]);
+                }
                 self.count(from, to, |lower, at| {
                     lower.numbers(name(0), at);
                     if let Some(local) = name(1) {
@@ -526,8 +531,11 @@ impl<'t> Lower<'t> {
                         let place = lower.act(Op::SubI, Raw::Int, &[at, from]);
                         lower.bind(local, vec![place]);
                     }
-                    body
+                    (body, draws.then(|| vec![at]))
                 });
+                if draws {
+                    self.tell("draw.end", vec![], vec![]);
+                }
             }
             ExprKind::Call(Call {
                 to: Target::Decl(id),
@@ -539,7 +547,7 @@ impl<'t> Lower<'t> {
             {
                 let given = self.in_order(inputs, &[Type::Int, Type::Int]);
                 let (from, to) = (given[0][0], given[1][0]);
-                self.count_down(from, to, name(0), body);
+                self.count_down(from, to, name(0), body, draws);
             }
             _ => {
                 let ty = self.ty(&over.ty);
@@ -548,13 +556,53 @@ impl<'t> Lower<'t> {
                 // It goes over what was there at the start, whatever the body does.
                 let all = self.fixed(vec![all])[0];
                 match ty {
-                    Type::List(of) => self.for_list(all, &of, [name(0), name(1)], body),
+                    Type::List(of) => self.for_list(all, &of, [name(0), name(1)], body, draws),
                     Type::Map(key, of) => {
-                        self.for_map(all, &key, &of, [name(0), name(1)], body);
+                        self.for_map(all, &key, &of, [name(0), name(1)], body, draws);
                     }
                     _ => self.own_mistake(over.span, "a loop over something else than a list"),
                 }
             }
+        }
+    }
+
+    /// Whether items of this type are matched by key in a drawing `for` loop.
+    fn has_for_key(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Int | Type::Num | Type::Text => true,
+            Type::Named(id, _) => matches!(
+                self.app.decls[*id].kind,
+                DeclKind::Record { key: Some(_), .. }
+            ),
+            _ => false,
+        }
+    }
+
+    /// Runs the body of one loop iteration, wrapped in `draw.item` .. `draw.end` when keyed.
+    fn looped_item(
+        &mut self,
+        body: &'t Block,
+        next: BlockId,
+        done: BlockId,
+        key: Option<Vec<Slot>>,
+    ) {
+        let Some(key) = key else {
+            self.looped(body, next, done);
+            self.jump(next);
+            return;
+        };
+        self.tell("draw.item", key, vec![]);
+        let next_item = self.block();
+        let break_item = has_break(body).then(|| self.block());
+        self.looped(body, next_item, break_item.unwrap_or(done));
+        self.jump(next_item);
+        self.begin(next_item);
+        self.tell("draw.end", vec![], vec![]);
+        self.jump(next);
+        if let Some(break_item) = break_item {
+            self.begin(break_item);
+            self.tell("draw.end", vec![], vec![]);
+            self.jump(done);
         }
     }
 
@@ -565,8 +613,13 @@ impl<'t> Lower<'t> {
         }
     }
 
-    /// Counts from one number up to another one. `start` begins each round and gives the rest of it.
-    fn count(&mut self, from: Slot, to: Slot, start: impl FnOnce(&mut Self, Slot) -> &'t Block) {
+    /// Counts from one number up to another one. `start` begins each round and gives the rest of it and an optional key.
+    fn count(
+        &mut self,
+        from: Slot,
+        to: Slot,
+        start: impl FnOnce(&mut Self, Slot) -> (&'t Block, Option<Vec<Slot>>),
+    ) {
         let int = self.raw(Raw::Int);
         let at = self.fresh(What::Copy, int, vec![from]);
         self.f.taken.insert(at);
@@ -579,9 +632,8 @@ impl<'t> Lower<'t> {
         });
         self.f.func.blocks[again].again = true;
         self.begin(again);
-        let body = start(self, at);
-        self.looped(body, next, done);
-        self.jump(next);
+        let (body, key) = start(self, at);
+        self.looped_item(body, next, done, key);
         self.begin(next);
         self.end(End::Loop {
             at,
@@ -592,11 +644,22 @@ impl<'t> Lower<'t> {
         self.begin(done);
     }
 
-    fn count_down(&mut self, from: Slot, to: Slot, name: Option<LocalId>, body: &'t Block) {
+    fn count_down(
+        &mut self,
+        from: Slot,
+        to: Slot,
+        name: Option<LocalId>,
+        body: &'t Block,
+        draws: bool,
+    ) {
         let int = self.raw(Raw::Int);
         let to = self.fixed(vec![to])[0];
         let at = self.fresh(What::Copy, int, vec![from]);
         self.f.taken.insert(at);
+        if draws {
+            let site = self.own_site("loop");
+            self.tell("draw.loop", vec![site], vec![]);
+        }
         let (head, start, done) = (self.block(), self.block(), self.block());
         self.jump(head);
         self.f.func.blocks[head].again = true;
@@ -611,9 +674,11 @@ impl<'t> Lower<'t> {
         let one = self.int(1);
         self.step(What::Do(Op::SubI), Some(at), vec![at, one]);
         self.numbers(name, at);
-        self.looped(body, head, done);
-        self.jump(head);
+        self.looped_item(body, head, done, draws.then(|| vec![at]));
         self.begin(done);
+        if draws {
+            self.tell("draw.end", vec![], vec![]);
+        }
     }
 
     fn for_list(
@@ -622,11 +687,17 @@ impl<'t> Lower<'t> {
         of: &Type,
         [item, place]: [Option<LocalId>; 2],
         body: &'t Block,
+        draws: bool,
     ) {
         if let Some(item) = item
             && self.at_once(all, item, body)
         {
             return;
+        }
+        let keyed = draws && self.has_for_key(of);
+        if keyed {
+            let site = self.own_site("loop");
+            self.tell("draw.loop", vec![site], vec![]);
         }
         let at = self.int(-1);
         self.f.taken.insert(at);
@@ -636,13 +707,16 @@ impl<'t> Lower<'t> {
         self.end(End::Enter { next, again });
         self.f.func.blocks[again].again = true;
         self.begin(again);
+        let key = keyed.then(|| match of {
+            Type::Int | Type::Num | Type::Text => self.all_slots(value, of),
+            _ => self.key_of(value, of),
+        });
         if let Some(local) = item {
             let value = self.all_slots(value, of);
             self.bind(local, value);
         }
         self.numbers(place, at);
-        self.looped(body, next, done);
-        self.jump(next);
+        self.looped_item(body, next, done, key);
         self.begin(next);
         self.end(End::Each {
             of: all,
@@ -652,6 +726,9 @@ impl<'t> Lower<'t> {
             done,
         });
         self.begin(done);
+        if keyed {
+            self.tell("draw.end", vec![], vec![]);
+        }
     }
 
     /// A whole loop that one instruction does: `for x in xs { all.push(x) }` and `for x in xs { sum += x.field }`.
@@ -756,7 +833,13 @@ impl<'t> Lower<'t> {
         of: &Type,
         [name, value]: [Option<LocalId>; 2],
         body: &'t Block,
+        draws: bool,
     ) {
+        let keyed = draws && self.has_for_key(key);
+        if keyed {
+            let site = self.own_site("loop");
+            self.tell("draw.loop", vec![site], vec![]);
+        }
         let start = self.int(0);
         let len = self.act(Op::LenM, Raw::Int, &[all]);
         self.count(start, len, |lower, at| {
@@ -768,12 +851,16 @@ impl<'t> Lower<'t> {
                 });
                 lower.bind(local, found);
             }
+            let item_key = keyed.then(|| lower.key_slots(one, key));
             if let Some(local) = name {
                 let slots = lower.key_slots(one, key);
                 lower.bind(local, slots);
             }
-            body
+            (body, item_key)
         });
+        if keyed {
+            self.tell("draw.end", vec![], vec![]);
+        }
     }
 
     /// The item at a place of a list or for a key of a map. `missing` has to end the block when there is none.
@@ -1100,6 +1187,60 @@ impl<'t> Lower<'t> {
 
 pub(super) fn is_nil(value: &Expr) -> bool {
     matches!(value.kind, ExprKind::Nil)
+}
+
+/// Whether this block draws any screen part, view, `on`, or `look` (not counting nested closures such as `canvas` or `tap`).
+fn draws_views(block: &Block) -> bool {
+    block.statements.iter().any(stmt_draws_views)
+        || block.value.as_deref().is_some_and(expr_draws_views)
+}
+
+fn stmt_draws_views(stmt: &Stmt) -> bool {
+    match &stmt.kind {
+        StmtKind::On { .. } | StmtKind::Look(_) => true,
+        StmtKind::For { body, .. } | StmtKind::While { body, .. } => draws_views(body),
+        StmtKind::Expr { value, .. } => expr_draws_views(value),
+        _ => false,
+    }
+}
+
+fn expr_draws_views(expr: &Expr) -> bool {
+    if expr.ty == Type::View {
+        return true;
+    }
+    match &expr.kind {
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            branches.iter().any(|b| draws_views(&b.body))
+                || otherwise.as_ref().is_some_and(draws_views)
+        }
+        ExprKind::Match { arms, .. } => arms.iter().any(|arm| draws_views(&arm.body)),
+        _ => false,
+    }
+}
+
+/// Whether this block contains a `break` targeting the enclosing loop (not an inner loop).
+fn has_break(block: &Block) -> bool {
+    block.statements.iter().any(|stmt| match &stmt.kind {
+        StmtKind::Break => true,
+        StmtKind::Expr { value, .. } => expr_has_break(value),
+        _ => false,
+    }) || block.value.as_deref().is_some_and(expr_has_break)
+}
+
+fn expr_has_break(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            branches.iter().any(|b| has_break(&b.body)) || otherwise.as_ref().is_some_and(has_break)
+        }
+        ExprKind::Match { arms, .. } => arms.iter().any(|arm| has_break(&arm.body)),
+        _ => false,
+    }
 }
 
 fn is_pure_setup(value: &Expr) -> bool {

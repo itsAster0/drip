@@ -1144,7 +1144,8 @@ impl<I: Interpreter + Draws> Live<I> {
         let mut at = 0;
         while let Some(&part) = self.views.view(v).parts.get(at) {
             // Of a view inside this one, only what isn't in a part of its own.
-            at = if all { at + 1 } else { part.end as usize };
+            let step_in = all || matches!(part.means, Means::Loop | Means::Item);
+            at = if step_in { at + 1 } else { part.end as usize };
             if part.means != Means::View || part.of == NONE {
                 continue;
             }
@@ -1158,7 +1159,11 @@ impl<I: Interpreter + Draws> Live<I> {
                     self.hear_parts(tree, part.of);
                     break;
                 }
-                inside = one.end as usize;
+                inside = if matches!(one.means, Means::Loop | Means::Item) {
+                    inside + 1
+                } else {
+                    one.end as usize
+                };
             }
             self.hear_inside(tree, part.of, false);
         }
@@ -1356,7 +1361,12 @@ impl<I: Interpreter + Draws> Live<I> {
         let mut open = std::mem::take(&mut self.views.open);
         let mut gone = std::mem::take(&mut self.views.gone);
         let mut over = false;
-        open.push((NONE, 0, old.len() as u32));
+        open.push(Open {
+            holder: NONE,
+            from: 0,
+            to: old.len() as u32,
+            by_key: None,
+        });
         for line in 0..self.views.told.len() as u32 {
             let effect = self.views.told.effect(line as usize);
             let means = self.views.means(&self.vm, effect);
@@ -1364,10 +1374,10 @@ impl<I: Interpreter + Draws> Live<I> {
             match means {
                 Means::End => {
                     if open.len() > 1 {
-                        let (holder, from, to) = open.pop().expect("more than one");
-                        let holder: &mut Part = &mut fresh[holder as usize];
+                        let closed = open.pop().expect("more than one");
+                        let holder: &mut Part = &mut fresh[closed.holder as usize];
                         holder.end = at;
-                        gone.push((from, to));
+                        close_open(closed, &old, &mut gone);
                     }
                     continue;
                 }
@@ -1385,24 +1395,70 @@ impl<I: Interpreter + Draws> Live<I> {
                 | Means::Nothing => continue,
                 _ => {}
             }
-            let site = self.views.told.site(line as usize);
             let tale = &self.views.view(v).tale;
-            let (_, from, to) = open.last_mut().expect("the first one stays");
-            let mut was = *from;
-            while was < *to {
-                let part = old[was as usize];
-                if part.site == site && tale.effect(part.line as usize) == effect {
-                    break;
+            let top = open.last_mut().expect("the first one stays");
+            let in_loop = top.holder != NONE && fresh[top.holder as usize].means == Means::Loop;
+            let (site, matched) = if means == Means::Item && in_loop {
+                let key = item_key(&self.views.told, line as usize);
+                let found = if let Some(map) = &mut top.by_key {
+                    map.get_mut(&key).and_then(Vec::pop)
+                } else if top.from < top.to
+                    && old[top.from as usize].means == Means::Item
+                    && old[top.from as usize].site == key
+                {
+                    let was = top.from;
+                    top.from = old[was as usize].end;
+                    Some(was)
+                } else if top.from < top.to {
+                    // First mismatch: index remaining old items in reverse so `pop` keeps order.
+                    let mut items = Vec::new();
+                    let mut cursor = top.from;
+                    while cursor < top.to {
+                        let p = old[cursor as usize];
+                        if p.means == Means::Item {
+                            items.push((p.site, cursor));
+                        } else {
+                            gone.push((cursor, p.end));
+                        }
+                        cursor = p.end;
+                    }
+                    top.from = top.to;
+                    let mut map: std::collections::HashMap<i64, Vec<u32>> =
+                        std::collections::HashMap::with_capacity(items.len());
+                    for (k, cursor) in items.into_iter().rev() {
+                        map.entry(k).or_default().push(cursor);
+                    }
+                    let found = map.get_mut(&key).and_then(Vec::pop);
+                    top.by_key = Some(map);
+                    found
+                } else {
+                    None
+                };
+                (key, found.map(|was| (was, old[was as usize])))
+            } else {
+                let site = if means == Means::Item {
+                    item_key(&self.views.told, line as usize)
+                } else {
+                    self.views.told.site(line as usize)
+                };
+                let mut was = top.from;
+                while was < top.to {
+                    let part = old[was as usize];
+                    if part.site == site && tale.effect(part.line as usize) == effect {
+                        break;
+                    }
+                    was = part.end;
                 }
-                was = part.end;
-            }
-            let before = (was < *to).then(|| old[was as usize]);
-            let mut inside = (0, 0);
-            if let Some(before) = before {
-                gone.push((*from, was));
-                *from = before.end;
-                inside = (was + 1, before.end);
-            }
+                let found = (was < top.to).then(|| {
+                    let part = old[was as usize];
+                    gone.push((top.from, was));
+                    top.from = part.end;
+                    (was, part)
+                });
+                (site, found)
+            };
+            let before = matched.map(|it| it.1);
+            let inside = matched.map_or((0, 0), |(was, part)| (was + 1, part.end));
             let mut part = Part {
                 site,
                 line,
@@ -1411,11 +1467,16 @@ impl<I: Interpreter + Draws> Live<I> {
                 node: before.map_or(NONE, |it| it.node),
                 of: before.map_or(NONE, |it| it.of),
             };
-            // The pieces of a paragraph are one text.
-            let holder = open.last().map_or(NONE, |it| it.0);
+            // The pieces of a paragraph are one text, even when told inside a keyed `for`.
             let is_piece = matches!(means, Means::Text | Means::Link)
-                && holder != NONE
-                && fresh[holder as usize].means == Means::Paragraph;
+                && open
+                    .iter()
+                    .rev()
+                    .find(|it| {
+                        it.holder != NONE
+                            && !matches!(fresh[it.holder as usize].means, Means::Loop | Means::Item)
+                    })
+                    .is_some_and(|it| fresh[it.holder as usize].means == Means::Paragraph);
             if part.node == NONE && !is_piece {
                 part.node = self.views.node(tree, means);
                 if self.views.coming {
@@ -1438,14 +1499,19 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             fresh.push(part);
             if means.holds() {
-                open.push((at, inside.0, inside.1));
+                open.push(Open {
+                    holder: at,
+                    from: inside.0,
+                    to: inside.1,
+                    by_key: None,
+                });
             }
         }
-        for (holder, from, to) in open.drain(..) {
-            if holder != NONE {
-                fresh[holder as usize].end = fresh.len() as u32;
+        for closed in open.drain(..) {
+            if closed.holder != NONE {
+                fresh[closed.holder as usize].end = fresh.len() as u32;
             }
-            gone.push((from, to));
+            close_open(closed, &old, &mut gone);
         }
         let mut nodes = std::mem::take(&mut self.views.kids);
         for (from, to) in gone.drain(..) {
@@ -1987,6 +2053,65 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.dress_those_again(tree);
         self.views.coming = coming;
     }
+}
+
+/// Pushes any unmatched old parts of a closed holder onto `gone`.
+fn close_open(open: Open, old: &[Part], gone: &mut Vec<(u32, u32)>) {
+    if let Some(map) = open.by_key {
+        let mut left: Vec<u32> = map.into_values().flatten().collect();
+        left.sort_unstable();
+        for at in left {
+            gone.push((at, old[at as usize].end));
+        }
+    } else if open.from < open.to {
+        gone.push((open.from, open.to));
+    }
+}
+
+/// Computes the 64-bit matching key for one `draw.item` line.
+fn item_key(tale: &Tale, line: usize) -> i64 {
+    let mut inputs = tale.inputs(line);
+    let Some(first) = inputs.next() else {
+        return 0;
+    };
+    let second = inputs.next();
+    if second.is_none() {
+        return match first {
+            Told::Int(v) => v,
+            Told::Num(v) => {
+                let v = if v == 0.0 { 0.0 } else { v };
+                v.to_bits().cast_signed()
+            }
+            Told::Bool(v) => i64::from(v),
+            Told::Text(s) => mix_bytes(0xcbf2_9ce4_8422_2325, s.as_bytes()).cast_signed(),
+            Told::Nil => 0,
+            Told::Held(h) => h.value.cast_signed(),
+        };
+    }
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for input in [first].into_iter().chain(second).chain(inputs) {
+        hash = match input {
+            Told::Nil => mix_bytes(hash, &[0]),
+            Told::Int(v) => mix_bytes(hash, &v.to_le_bytes()),
+            Told::Num(v) => {
+                let v = if v == 0.0 { 0.0 } else { v };
+                mix_bytes(hash, &v.to_bits().to_le_bytes())
+            }
+            Told::Bool(v) => mix_bytes(hash, &[u8::from(v)]),
+            Told::Text(s) => {
+                let hash = mix_bytes(hash, &(s.len() as u64).to_le_bytes());
+                mix_bytes(hash, s.as_bytes())
+            }
+            Told::Held(h) => mix_bytes(hash, &h.value.to_le_bytes()),
+        };
+    }
+    hash.cast_signed()
+}
+
+fn mix_bytes(hash: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(hash, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    })
 }
 
 /// The limits checked both in Drip and here for a damaged module.

@@ -1023,7 +1023,7 @@ impl<'t> Lower<'t> {
         }
     }
 
-    fn key_of(&mut self, record: Slot, ty: &Type) -> Vec<Slot> {
+    pub(super) fn key_of(&mut self, record: Slot, ty: &Type) -> Vec<Slot> {
         let Type::Named(id, of) = ty else {
             unreachable!("only a record has a key");
         };

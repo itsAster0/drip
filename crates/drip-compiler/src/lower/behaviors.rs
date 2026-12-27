@@ -10,7 +10,7 @@ const DRAGS: [&str; 4] = ["began", "moved", "end", "rested"];
 
 impl<'t> Lower<'t> {
     /// A number that this line has in every version, as the site of a part.
-    fn own_site(&mut self, what: &str) -> Slot {
+    pub(super) fn own_site(&mut self, what: &str) -> Slot {
         self.f.told += 1;
         let path = self.types.path(self.f.code.owner);
         let name = format!("{path} {what} {}", self.f.told);
