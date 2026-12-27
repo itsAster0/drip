@@ -1230,6 +1230,126 @@ fn main() -> [int] {
 }
 
 #[test]
+fn text_repeat_replace_starts_ends_and_pad() {
+    let text = r#"
+fn main() -> [text] {
+  return [
+    "ab".repeat(3),
+    "ab".repeat(0),
+    "ab".repeat(1),
+    "".repeat(5),
+    "é".repeat(4),
+    "a-b-c".replace("-", "+"),
+    "aaa".replace("aa", "b"),
+    "a-b".replace("-", "--"),
+    "abab".replace("ab", ""),
+    "hello".replace("z", "x"),
+    "".replace("a", "b"),
+    "a-b".replace("-", "-"),
+    "7".pad(2, "0"),
+    "7".pad(2),
+    "123".pad(2, "0"),
+    "7".pad(0, "0"),
+    "7".pad(-1, "0"),
+    "7".pad(3, end: true),
+    "7".pad(3, ".", end: true),
+    "123".pad(2, ".", end: true),
+    "é".pad(3, "·")
+  ]
+}
+"#;
+    assert_eq!(
+        run(text, &[]),
+        "[\"ababab\", \"\", \"ab\", \"\", \"éééé\", \"a+b+c\", \"ba\", \"a--b\", \"\", \"hello\", \"\", \"a-b\", \"07\", \" 7\", \"123\", \"7\", \"7\", \"7  \", \"7..\", \"123\", \"··é\"]"
+    );
+
+    let checks = r#"
+fn main() -> [bool] {
+  return [
+    "started".starts("st"),
+    "started".starts("ed"),
+    "started".starts(""),
+    "st".starts("started"),
+    "café".starts("ca"),
+    "started".ends("ed"),
+    "started".ends("st"),
+    "started".ends(""),
+    "ed".ends("started"),
+    "café".ends("fé")
+  ]
+}
+"#;
+    assert_eq!(
+        run(checks, &[]),
+        "[true, false, true, false, true, true, false, true, false, true]"
+    );
+
+    // Bugs: negative repeat, empty replace target, fill that isn't a single character.
+    assert_eq!(
+        run("fn main() -> text { \"ab\".repeat(-1) }", &[]),
+        "bug Range"
+    );
+    assert_eq!(
+        run("fn main() -> text { \"\".repeat(-1) }", &[]),
+        "bug Range"
+    );
+    assert_eq!(
+        run("fn main() -> text { \"a\".replace(\"\", \"b\") }", &[]),
+        "bug Range"
+    );
+    assert_eq!(
+        run("fn main() -> text { \"7\".pad(2, \"00\") }", &[]),
+        "bug Range"
+    );
+    assert_eq!(
+        run("fn main() -> text { \"7\".pad(2, \"\") }", &[]),
+        "bug Range"
+    );
+    assert_eq!(
+        run("fn main() -> text { \"123\".pad(2, \"00\") }", &[]),
+        "bug Range"
+    );
+
+    // Fast on long texts: no copy per round.
+    let long = r#"
+fn main() -> [int] {
+  let a = "ab".repeat(50000)
+  let b = a.replace("a", "c")
+  let c = "x".pad(50000, "0")
+  let d = "x".pad(50000, "0", end: true)
+  return [a.len, b.len, c.len, d.len, if b.starts("cb") && b.ends("cb") && c.ends("x") && d.starts("x") { 1 } else { 0 }]
+}
+"#;
+    assert_eq!(run(long, &[]), "[100000, 100000, 50000, 50000, 1]");
+
+    // Unused text helpers add nothing to a module.
+    let module_size = |src: &str| {
+        let app = check(&[Source {
+            name: "app",
+            text: src,
+            plugin: false,
+        }])
+        .app
+        .unwrap();
+        let main = app
+            .decls
+            .iter()
+            .position(|decl| decl.name == "main" && matches!(decl.kind, DeclKind::Fn(_)))
+            .unwrap();
+        let built = build(&app, &[main]).unwrap();
+        (
+            drip_code::encode(&built.module).len(),
+            built.module.funcs.len(),
+        )
+    };
+    let plain = module_size("fn main() -> text { \"hi\" }\n");
+    let with_starts = module_size("fn main() -> bool { \"hi\".starts(\"h\") }\n");
+    let with_pad = module_size("fn main() -> text { \"7\".pad(2, \"0\") }\n");
+    assert_eq!(plain.1, 1);
+    assert!(with_starts.0 > plain.0 && with_pad.0 > with_starts.0);
+}
+
+#[test]
 fn a_number_from_a_text() {
     let mut seed = 0x1234_5678_9abc_def1u64;
     let mut next = || {

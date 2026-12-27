@@ -151,19 +151,19 @@ fn pieces(source: text) -> [Part] {
     var after = if i == 0 { piece } else { "<{piece}" }
     let end = if i == 0 { -1 } else { tag_end(piece) }
     if closes != "" {
-      if !starts(small(piece.slice(0, min(piece.len, 8))), "/{closes}") { continue }
+      if !small(piece.slice(0, min(piece.len, 8))).starts("/{closes}") { continue }
       all.push(tag("/{closes}", [:]))
       closes = ""
       after = piece.slice(end + 1, piece.len)
-    } else if in_comment || starts(piece, "!--") {
+    } else if in_comment || piece.starts("!--") {
       let last = piece.find("-->") ?? -1
       in_comment = last < 0
       after = if in_comment { "" } else { piece.slice(last + 3, piece.len) }
     } else if end >= 0 && is_tag(piece) {
       let inside = piece.slice(0, end)
       after = piece.slice(end + 1, piece.len)
-      if !starts(inside, "!") && !starts(inside, "?") {
-        let is_end = starts(inside, "/")
+      if !inside.starts("!") && !inside.starts("?") {
+        let is_end = inside.starts("/")
         let name = if is_end { inside.slice(1, inside.len) } else { inside }
         let first = spaced(name).split(" ")[0].split("/")[0]
         let called = name_of(names, first)
@@ -196,7 +196,7 @@ fn tree(pieces: [Part]) -> Page {
   var apart = false
   for piece in pieces {
     let at = parts.len
-    if starts(piece.tag, "/") {
+    if piece.tag.starts("/") {
       let name = piece.tag.slice(1, piece.tag.len)
       apart = !inline.has(" {name} ")
       // An end without a beginning does nothing, and none reaches out of a table.
@@ -274,7 +274,7 @@ fn attributes(names: Names, inside: text) -> [text: text] {
       all[name] = ""
     }
     rest = rest.slice(at + 1, rest.len)
-    while starts(rest, " ") { rest = rest.slice(1, rest.len) }
+    while rest.starts(" ") { rest = rest.slice(1, rest.len) }
     let quote = if rest == "" { "" } else { rest.slice(0, 1) }
     let quoted = quote == "\"" || quote == "'"
     if quoted { rest = rest.slice(1, rest.len) }
@@ -352,9 +352,9 @@ fn plain(words: text) -> text {
 }
 
 fn character(name: text) -> text? {
-  if !starts(name, "#") { return named[name] }
+  if !name.starts("#") { return named[name] }
   let digits = small(name.slice(1, name.len))
-  let is_hex = starts(digits, "x")
+  let is_hex = digits.starts("x")
   var number = 0
   for i in (if is_hex { 1 } else { 0 })..digits.len {
     let digit = "0123456789abcdef".find(digits.slice(i, i + 1)) ?? 99
@@ -365,9 +365,7 @@ fn character(name: text) -> text? {
   return if number < 32 || number > 126 { nil } else { ascii.slice(number - 32, number - 31) }
 }
 
-fn starts(words: text, with: text) -> bool { words.len >= with.len && words.slice(0, with.len) == with }
-
-fn spaced(words: text) -> text { words.split("\n").join(" ").split("\t").join(" ").split("\r").join(" ") }
+fn spaced(words: text) -> text { words.replace("\n", " ").replace("\t", " ").replace("\r", " ") }
 
 fn split_words(words: text) -> [text] { spaced(words).split(" ").filter(it => it != "") }
 
@@ -377,8 +375,7 @@ fn clean(words: text) -> text { split_words(words).join(" ") }
 fn small(words: text) -> text {
   var all = words
   for i in 0..large.len {
-    let one = large.slice(i, i + 1)
-    if all.has(one) { all = all.split(one).join(letters.slice(i, i + 1)) }
+    all = all.replace(large.slice(i, i + 1), letters.slice(i, i + 1))
   }
   return all
 }

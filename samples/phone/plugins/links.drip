@@ -70,7 +70,7 @@ fn read(shape: Shape, inputs: [ShapeField], answer: text, has_account: bool) -> 
       lines.push("  if let it = {found} \{\n    let new = {reads}\n    input_{at} = new\n  }")
     } else {
       lines.push("  let text_{at} = {found} else \{ fail(\"`{input.name}` is missing\") }")
-      lines.push("  let input_{at} = {reads.split("(it)").join("(text_{at})")}")
+      lines.push("  let input_{at} = {reads.replace("(it)", "(text_{at})")}")
     }
   }
   var names: [text] = []

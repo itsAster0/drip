@@ -155,8 +155,11 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - `<` and `sort` compare texts by the numbers of their Unicode characters. So `Z` is before `a`, and `é` after `z`. The order of a
   language is for a plugin.
 - `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character.
-- `"milk".find("l")` gives the place where it first starts, or `nil`, and `has` only whether it's there. `"milk".slice(1, 3)` gives
-  the characters 1 and 2. When one of them isn't there, that is a bug.
+- `"milk".find("l")` gives the place where it first starts, or `nil`, and `has` only whether it's there. `"milk".starts("mi")` and
+  `"milk".ends("lk")` check the start and end. `"milk".slice(1, 3)` gives the characters 1 and 2. When one of them isn't there, that is a bug.
+- `"ab".repeat(3)` repeats a text (`0` gives `""`, below `0` is a bug). `"a-b".replace("-", "+")` replaces every match from the start
+  without looking again at what it put in (an empty first text is a bug). `"7".pad(2, "0")` fills at the start (or at the end with
+  `end: true`) up to that many characters, with a space by default; a fill that isn't one character is a bug.
 - `" Café ".trim()`, `"Café".lower()` and `"Café".upper()` change case for Latin with accents (including Vietnamese), Greek and Cyrillic, leaving other letters and multi-character pairs (such as `ß`) as they are.
 - `"aé".codes()` gives the number that Unicode has for each character, `[97, 233]`, and `character(233)` the character with a number, `é`. One that no
   character has is a bug, as for a place in a list. A list of numbers is the quick way through a long text: any place in it is found at once, and a

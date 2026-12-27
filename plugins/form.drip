@@ -136,8 +136,7 @@ fn no_num() -> text { tr("Write a number, such as {1.5.show()}") }
 // the same text again: a point that is typed where the language has a comma becomes a comma here, which no number has.
 fn swapped(typed: text) -> text {
   let sign = sign()
-  return if sign == "." { typed }
-    else { typed.split(".").join("\n").split(sign).join(".").split("\n").join(sign) }
+  return if sign == "." { typed } else { typed.replace(".", "\n").replace(sign, ".").replace("\n", sign) }
 }
 fn sign() -> text {
   let point = 1.5.show()
@@ -146,7 +145,7 @@ fn sign() -> text {
 // In the way that `"..".num()` reads.
 fn plain(typed: text) -> text {
   var out = typed
-  for one in signs() { out = out.split(one[0]).join(one[1]) }
+  for one in signs() { out = out.replace(one[0], one[1]) }
   return out
 }
 // What to put for a sign
@@ -417,7 +416,7 @@ fn snake(name: text) -> text {
 }
 // `first_name` is `First name`.
 fn words_of(name: text) -> text {
-  let all = name.split("_").join(" ")
+  let all = name.replace("_", " ")
   let first = all.codes()[0]
   return if first >= 97 && first <= 122 { "{character(first - 32)}{all.slice(1, all.len)}" } else { all }
 }
@@ -583,7 +582,7 @@ fn typed(group: Group) -> text {
   let given = open.map(part => "{part.name}: {part.type}").join(", ")
   var lines = types(group)
   if id != "Draft" { lines.push("fn new_{snake(id)}() -> {id} \{ {draft_of(group, first)} }") }
-  if id != "Draft" && group.make.slice(0, 1) != "." {
+  if id != "Draft" && !group.make.starts(".") {
     lines.push(
       "fn edit_{snake(id)}(from: {group.type}) -> {id} \{ put_{snake(id)}({open.map(part => "from.{part.name}").join(", ")}) }"
     )
@@ -608,7 +607,7 @@ fn typed(group: Group) -> text {
 
   lines.push("fn read_{snake(id)}({takes}) -> {group.type}! \{")
   for part in group.parts { lines.push("  let the_{part.name} = read_{part.id}({passes}) else fail") }
-  let is_case = group.make.slice(0, 1) == "."
+  let is_case = group.make.starts(".")
   let made = if is_case {
     "{group.make}({group.parts.map(part => "the_{part.name}").join(", ")})"
   } else {

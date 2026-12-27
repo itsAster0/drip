@@ -267,8 +267,8 @@ fn has_private(shape: Shape) -> bool {
 
 // A name as JSON has it, in the code of a text.
 fn written(name: text) -> text { in_code("\"{escaped(name)}\"") }
-fn escaped(name: text) -> text { name.split("\\").join("\\\\").split("\"").join("\\\"") }
-fn in_code(name: text) -> text { escaped(name).split("\{").join("\\\{") }
+fn escaped(name: text) -> text { name.replace("\\", "\\\\").replace("\"", "\\\"") }
+fn in_code(name: text) -> text { escaped(name).replace("\{", "\\\{") }
 
 fn put_key<T>(of: T) -> text made by key_putter
 

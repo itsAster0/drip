@@ -428,6 +428,46 @@ pub fn trim(self: text) -> text {
   if from == 0 && to == signs.len { return self }
   return self.slice(from, to)
 }
+/// Repeats this text `times` times. `0` gives `""`, and below `0` is a bug.
+pub fn repeat(self: text, times: int) -> text {
+  if times < 0 { return "".slice(0, -1) }
+  if times == 0 || self == "" { return "" }
+  if times == 1 { return self }
+  var parts: [text] = []
+  var chunk = self
+  var left = times
+  while left > 0 {
+    if left % 2 == 1 { parts.push(chunk) }
+    left = div(left, 2)
+    if left > 0 { chunk = "{chunk}{chunk}" }
+  }
+  return parts.join("")
+}
+/// Replaces every `old` from the start with `with`, without looking again at what it put in. An empty `old` is a bug.
+pub fn replace(self: text, old: text, with: text) -> text {
+  if old == "" { return "".slice(0, -1) }
+  if old == with || !self.has(old) { return self }
+  return self.split(old).join(with)
+}
+/// Whether this text begins with `with`.
+pub fn starts(self: text, with: text) -> bool {
+  let need = with.len
+  return need <= self.len && self.slice(0, need) == with
+}
+/// Whether this text ends with `with`.
+pub fn ends(self: text, with: text) -> bool {
+  let have = self.len
+  let need = with.len
+  return need <= have && self.slice(have - need, have) == with
+}
+/// Fills at the start (or at the end, with `end: true`) with `with` up to `width` characters, and leaves a longer text as it is. `with` has to be one character.
+pub fn pad(self: text, width: int, with: text = " ", end: bool = false) -> text {
+  if with.len != 1 { return "".slice(0, -1) }
+  let have = self.len
+  if have >= width { return self }
+  let fill = with.repeat(width - have)
+  return if end { "{self}{fill}" } else { "{fill}{self}" }
+}
 fn lower_code(c: int) -> int {
   if c >= 65 && c <= 90 { return c + 32 }
   if c < 192 { return c }
@@ -573,7 +613,7 @@ fn language_read(own: [text], said: text, forms: [text]) -> [Filled]? {
   for part, at in own {
     if at % 2 == 1 && !names.has(part) { names.push(part) }
   }
-  let named = ["zero", "one", "two", "few", "many", "other"].count(name => place_in(said, "{name} =") == 0) > 0
+  let named = ["zero", "one", "two", "few", "many", "other"].count(name => said.starts("{name} =")) > 0
   if !named {
     let one = language_one(said, names, 0) else { return nil }
     return [one]
@@ -581,8 +621,8 @@ fn language_read(own: [text], said: text, forms: [text]) -> [Filled]? {
   var all: [Filled] = []
   for form in forms {
     let name = form.split("!")[0]
-    let line = said.split("\n").find(line => place_in(line, "{name} =") == 0) else { return nil }
-    let from = if place_in(line, "{name} = ") == 0 { name.len + 3 } else { name.len + 2 }
+    let line = said.split("\n").find(line => line.starts("{name} =")) else { return nil }
+    let from = if line.starts("{name} = ") { name.len + 3 } else { name.len + 2 }
     let may_miss = if form == name { 0 } else { 1 }
     let one = language_one(line.slice(from, line.len), names, may_miss) else { return nil }
     all.push(one)
@@ -763,7 +803,7 @@ pub fn show(self: num, style: NumberStyle = .Plain, digits: int? = nil) -> text 
     minus = minus && all > 0
     var rest = "{ten + all % ten}".slice(1, min(most, 18) + 1)
     if digits == nil {
-      while rest.len > 0 && rest.slice(rest.len - 1, rest.len) == "0" { rest = rest.slice(0, rest.len - 1) }
+      while rest.ends("0") { rest = rest.slice(0, rest.len - 1) }
     }
     let whole = grouped("{div(all, ten)}")
     shown = if rest.len > 0 { "{whole}{phone_table[2]}{in_digits(rest)}" } else { whole }
@@ -771,7 +811,7 @@ pub fn show(self: num, style: NumberStyle = .Plain, digits: int? = nil) -> text 
     shown = if whole(size) { grouped("{size}") } else { "{size}" }
   }
   if minus { shown = "{phone_table[5]}{shown}" }
-  return if percent { phone_table[6].split("0").join(shown) } else { shown }
+  return if percent { phone_table[6].replace("0", shown) } else { shown }
 }
 /// The day as the user's language writes it: `24 Dec 2026`, `24 December 2026` when it's `.Long`, or only `Thursday` for `.Weekday`.
 pub fn show(self: date, style: DateStyle = .Short) -> text {
@@ -915,20 +955,22 @@ fn date_plain(day: date) -> text { plain_day(raw(day)) }
 fn time_plain(at: time) -> text {
   let ms = raw(at) % 86400000
   let minutes = div(ms, 60000)
-  let rest = if ms % 1000 == 0 { "" } else { ".{padded(ms % 1000, 3)}" }
-  return "{plain_day(div(raw(at), 86400000))}T{two(div(minutes, 60))}:{two(minutes % 60)}:{two(div(ms, 1000) % 60)}{rest}Z"
+  let hour = "{div(minutes, 60)}".pad(2, "0")
+  let minute = "{minutes % 60}".pad(2, "0")
+  let second = "{div(ms, 1000) % 60}".pad(2, "0")
+  let frac = if ms % 1000 == 0 { "" } else { "{ms % 1000}".pad(3, "0") }
+  let rest = if frac == "" { "" } else { ".{frac}" }
+  return "{plain_day(div(raw(at), 86400000))}T{hour}:{minute}:{second}{rest}Z"
 }
 // Other years than 0 to 9999 have a sign and 6 digits, as in JavaScript.
 fn plain_day(days: int) -> text {
   let of = parts_of(days)
-  let year = if of.year < 0 { "-{padded(-of.year, 6)}" }
-    else if of.year > 9999 { "+{padded(of.year, 6)}" }
-    else { padded(of.year, 4) }
-  return "{year}-{two(of.month)}-{two(of.day)}"
-}
-fn padded(n: int, size: int) -> text {
-  let all = "{n}"
-  return "{"000000".slice(0, max(size - all.len, 0))}{all}"
+  let abs_year = if of.year < 0 { -of.year } else { of.year }
+  let digits = "{abs_year}".pad(if of.year < 0 || of.year > 9999 { 6 } else { 4 }, "0")
+  let sign = if of.year < 0 { "-" } else if of.year > 9999 { "+" } else { "" }
+  let month = "{of.month}".pad(2, "0")
+  let day = "{of.day}".pad(2, "0")
+  return "{sign}{digits}-{month}-{day}"
 }
 fn has_sign(signs: [int]) -> bool { signs.get(0) == 43 || signs.get(0) == 45 }
 fn end_of_day(signs: [int]) -> int { if has_sign(signs) { 13 } else { 10 } }
@@ -954,7 +996,6 @@ fn number_at(signs: [int], at: int, count: int) -> int {
   }
   return all
 }
-fn two(n: int) -> text { if n < 10 { "0{n}" } else { "{n}" } }
 // A pattern of Unicode, where letters stand for the parts of a date or a time and all else for itself. Words are between `'`.
 fn patterned(pattern: text, days: int, minutes: int) -> text {
   let of = parts_of(days)
@@ -979,9 +1020,9 @@ fn patterned(pattern: text, days: int, minutes: int) -> text {
     } else {
       while parts.get(at + count) == part { count += 1 }
       let short = count == 1
-      let number: (int) -> text = n => in_digits(if short { "{n}" } else { two(n) })
+      let number: (int) -> text = n => in_digits(if short { "{n}" } else { "{n}".pad(2, "0") })
       if part == "y" || part == "u" {
-        out.push(in_digits(if count == 2 { two(of.year % 100) } else { "{of.year}" }))
+        out.push(in_digits(if count == 2 { "{of.year % 100}".pad(2, "0") } else { "{of.year}" }))
       } else if part == "M" || part == "L" {
         out.push(if count < 3 { number(month + 1) } else { phone_table[month + if count == 3 { 13 } else { 25 }] })
       } else if part == "d" {
@@ -2161,7 +2202,7 @@ view clock_face(value: int, set: (int) -> nil) {
       box(.number) {
         says(.Button, on: one == hour)
         tap { set(one * 60 + minute) }
-        text(in_digits(if halves { "{(at + 11) % 12 + 1}" } else { two(at) }))
+        text(in_digits(if halves { "{(at + 11) % 12 + 1}" } else { "{at}".pad(2, "0") }))
       }
     }
   }
@@ -2171,7 +2212,7 @@ view clock_face(value: int, set: (int) -> nil) {
       box(.number) {
         says(.Button, on: at * 5 == minute)
         tap { set(hour * 60 + at * 5) }
-        text(in_digits(two(at * 5)))
+        text(in_digits("{at * 5}".pad(2, "0")))
       }
     }
   }
