@@ -60,6 +60,24 @@ Confirm the preview. “Nothing has changed” is expected. This sends the exist
 release 1 and registers the app. Install the signed APK. Weather's Android version
 is 2.0 and its first Drip version is 1.0.
 
+## Build another APK
+
+A new Drip, another plugin or a permission needs a new APK. Raise `versionCode` in the manifest. On the signing computer, with the history of
+all releases, run this in `samples/weather`. It says why the store is needed and writes the first release of the new build, without sending it:
+
+```sh
+drip release main.drip AndroidManifest.xml
+```
+
+Send the sources and the folder `release` to the builder, but no `.keys`. It has to have the same version of Drip. There, from the repository root:
+
+```sh
+samples/weather/build --release samples/weather/release
+```
+
+Bring back `out/weather/unsigned.apk` and sign it with **the same Android key** as before. Then `drip release main.drip AndroidManifest.xml --send`
+tells the server. Phones with the old APK stay on what fits them.
+
 ## Send an edit
 
 Change a line of text in `main.drip`. Check it and send it to a tenth of phones,

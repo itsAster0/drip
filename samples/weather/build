@@ -2,9 +2,11 @@
 # Builds samples/weather/weather.apk, to try on a phone. Needs the same tools as tools/apk.
 # `samples/weather/build android-arm32` is only for old phones, and all targets of tools/android-library can stand there.
 # --unsigned first.der second.der [targets...] leaves out/weather/unsigned.apk and out/weather/release.
+# --release folder [targets...] leaves the same unsigned.apk for a later APK. `folder` is the `release` that `drip release` wrote for it.
 # KEYSTORE and OUT_APK can be set, as in samples/trial/build.
 set -eu
 trial=true
+made=
 if [ "${1:-}" = --unsigned ]; then
   [ "$#" -ge 3 ] || { echo "build --unsigned first.der second.der [targets...]" >&2; exit 1; }
   first=$(realpath "$2")
@@ -14,6 +16,11 @@ if [ "${1:-}" = --unsigned ]; then
   done
   trial=false
   shift 3
+elif [ "${1:-}" = --release ]; then
+  [ "$#" -ge 2 ] || { echo "build --release folder [targets...]" >&2; exit 1; }
+  made=$(realpath "$2")
+  trial=false
+  shift 2
 fi
 cd "$(dirname "$0")/../.."
 sdk=${ANDROID_HOME:-$HOME/android}
@@ -32,7 +39,10 @@ drip="${CARGO_TARGET_DIR:-target}/debug/drip"
 cp -R samples/weather/*.drip samples/weather/plugins "$out/project"
 app=$out/project/main.drip
 manifest=samples/weather/AndroidManifest.xml
-if "$trial"; then
+if [ "$made" ]; then
+  # It knows the releases before, and what the APK that phones have can do. So nothing is decided here again.
+  cp -R "$made" "$out/project/release"
+elif "$trial"; then
   "$drip" keys "$app" > /dev/null
 else
   mkdir "$out/project/.keys"
@@ -40,7 +50,7 @@ else
   cp "$second" "$out/project/.keys/second.der"
 fi
 # This fresh project has no upstream or server, even in a checkout with published releases.
-GIT_CEILING_DIRECTORIES="$out" "$drip" release "$app" "$manifest"
+[ "$made" ] || GIT_CEILING_DIRECTORIES="$out" "$drip" release "$app" "$manifest"
 printf 'package drip.weather\ninternal const val TRIAL = %s\n' "$trial" > "$out/Build.kt"
 cp -R "$out/project/release/app" "$out/assets/release"
 "$drip" native "$app" "$out/native"
