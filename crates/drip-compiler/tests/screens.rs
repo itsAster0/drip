@@ -7274,7 +7274,7 @@ fn main() { open(Home()) }
 
     // 9. Right-to-left: Slide exits to -width (-400).
     let mut rtl = Window::event(false, true);
-    *rtl.last_mut().unwrap() = 1;
+    rtl[39] = 1;
     phone.live.deliver(&mut phone.said, &rtl).unwrap();
     phone.draw();
     phone.press("Slide", "");
