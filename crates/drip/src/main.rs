@@ -21,6 +21,7 @@ mod new;
 mod older;
 mod others;
 mod paint;
+mod plugin;
 mod release;
 mod replay;
 mod rollback;
@@ -74,6 +75,7 @@ fn main() -> ExitCode {
 fn run(command: Command) -> ExitCode {
     let good = match command {
         Command::New(asked) => new::new(&asked),
+        Command::Plugin(asked) => plugin::command(&asked),
         Command::Guide { topic } => return print(guide::page(topic.as_deref())),
         Command::Explain { code } => {
             return print(explain::explain(&code).map(|it| paint::marked(&it)));

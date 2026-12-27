@@ -1,5 +1,5 @@
 //! Works out what the engine that goes into an app contains, so that `drip release` knows when it changed. Also puts into the program which
-//! commit it was built from, and the template of `drip new`, so that an app begins without the network.
+//! commit it was built from, the template of `drip new`, and every shipped plugin from `plugins/`, so everything works without the network.
 
 use drip_engine::release::sha256;
 use std::process::Command;
@@ -11,6 +11,7 @@ fn main() {
     println!("cargo::rustc-env=DRIP_ENGINE={}", engine(&root));
     version(&root);
     template(&root);
+    plugins(&root);
 }
 
 /// Nothing here fails without git: whoever has only the files gets a program that says so.
@@ -40,37 +41,35 @@ fn version(root: &Path) {
     println!("cargo::rustc-env=DRIP_VERSION={version}");
 }
 
-/// The plugins that a new app gets, from where they are kept anyway.
-const PLUGINS: [&str; 5] = [
-    "plugins/json.drip",
-    "plugins/http.drip",
-    "plugins/http_android",
-    "plugins/lines.drip",
-    "plugins/pictures.drip",
-];
-
-/// Writes a list of all files of a new app, each with its place there and its bytes.
+/// Writes the template files of a new app (without plugins, which come from [`plugins`]).
 fn template(root: &Path) {
     let own = root.join("crates/drip/template");
     let mut files = vec![];
     add_files(&own, Path::new(""), &mut files);
-    for plugin in PLUGINS {
-        let from = root.join(plugin);
-        let to = Path::new("plugins").join(from.file_name().expect("each has a name"));
-        add_files(&from, &to, &mut files);
-    }
+    write_table("template.rs", files);
+}
+
+/// Writes every shipped plugin file under `plugins/`, with paths relative to `plugins/`.
+fn plugins(root: &Path) {
+    let own = root.join("plugins");
+    let mut files = vec![];
+    add_files(&own, Path::new(""), &mut files);
+    write_table("plugins.rs", files);
+}
+
+fn write_table(name: &str, mut files: Vec<(PathBuf, PathBuf)>) {
     files.sort();
     let files = files.iter().map(|(to, from)| {
-        // Quoted as Rust reads it.
-        format!(
-            "    ({:?}, include_bytes!({:?})),\n",
-            to.display().to_string(),
-            from
-        )
+        let rel = to
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        format!("    ({rel:?}, include_bytes!({from:?})),\n")
     });
     let text = format!("&[\n{}]\n", files.collect::<String>());
     let out = std::env::var("OUT_DIR").expect("cargo says where");
-    std::fs::write(Path::new(&out).join("template.rs"), text).expect("it can be written");
+    std::fs::write(Path::new(&out).join(name), text).expect("it can be written");
 }
 
 /// What somebody who tries the template in its own folder leaves there.
@@ -82,7 +81,7 @@ fn add_files(from: &Path, to: &Path, files: &mut Vec<(PathBuf, PathBuf)>) {
         let from = from.canonicalize().expect("it was just there");
         return files.push((to.into(), from));
     }
-    for entry in std::fs::read_dir(from).expect("the template can be read") {
+    for entry in std::fs::read_dir(from).expect("the folder can be read") {
         let name = entry.expect("it can be read").file_name();
         if !LEFT.iter().any(|it| name == *it) {
             add_files(&from.join(&name), &to.join(&name), files);

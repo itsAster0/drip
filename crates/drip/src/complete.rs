@@ -300,6 +300,24 @@ pub fn targets() -> ArgValueCompleter {
     ArgValueCompleter::new(|_: &OsStr| targets::names().map(|it| of(it, "")).collect())
 }
 
+pub fn catalog_plugins() -> ArgValueCompleter {
+    ArgValueCompleter::new(|_: &OsStr| {
+        crate::plugin::catalog_names()
+            .into_iter()
+            .map(|(name, about)| of(name, &about))
+            .collect()
+    })
+}
+
+pub fn installed_plugins() -> ArgValueCompleter {
+    ArgValueCompleter::new(|_: &OsStr| {
+        crate::plugin::installed_names()
+            .into_iter()
+            .map(|(name, about)| of(name, &about))
+            .collect()
+    })
+}
+
 /// Versions of the releases that are here, the newest first.
 pub fn releases() -> ArgValueCompleter {
     ArgValueCompleter::new(|_: &OsStr| {

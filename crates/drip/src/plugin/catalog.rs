@@ -1,0 +1,528 @@
+//! The shipped plugin catalog embedded in the `drip` binary at build time.
+
+use crate::plugin::record::sha256_hex;
+use crate::plugin::safety::validate_name;
+use drip_compiler::read_once;
+use drip_compiler::tree::ItemKind;
+use drip_release::{Manifest, Permission, Plugin as NativeMeta, asks_user, line_for};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Every file under root `plugins/` embedded at build time: `(rel_path, bytes)`.
+const EMBEDDED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/plugins.rs"));
+
+/// Static metadata for each shipped plugin. Every file in `plugins/` must belong to exactly one entry here.
+struct Spec {
+    name: &'static str,
+    about: &'static str,
+    deps: &'static [&'static str],
+    extras: &'static [&'static str],
+    notes: &'static [&'static str],
+}
+
+const SPECS: &[Spec] = &[
+    Spec {
+        name: "background",
+        about: "Scheduled and timed jobs that run while the app is closed",
+        deps: &[],
+        extras: &[],
+        notes: &["Needs an Application class implementing Home (see docs/native.md)"],
+    },
+    Spec {
+        name: "counts",
+        about: "Counts phones, starts, bugs, crashes and undone releases",
+        deps: &[],
+        extras: &[],
+        notes: &["Sends to the release server named in release/settings"],
+    },
+    Spec {
+        name: "design",
+        about: "Ready-made pages, sections, rows and Calm theme",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "downloads",
+        about: "Background file downloads that survive restarts",
+        deps: &[],
+        extras: &[],
+        notes: &["Needs an Application class implementing Home (see docs/native.md)"],
+    },
+    Spec {
+        name: "edit",
+        about: "Edit a draft copy of a record and detect clashes",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "form",
+        about: "Generated forms with validation and saved drafts",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "frames",
+        about: "Measure frame timings and late frames on the phone",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "html",
+        about: "Parse HTML pages, tables and form fields in pure Drip",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "http",
+        about: "HTTPS requests, cookies, forms and redirects",
+        deps: &["lines", "pictures"],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "json",
+        about: "Decode and encode JSON for any Drip type",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "lines",
+        about: "Server-sent event streams over HTTPS (uses http_android)",
+        deps: &["http"],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "links",
+        about: "Typed deep links to screens with account scoping",
+        deps: &[],
+        extras: &[],
+        notes: &[
+            "Needs an Application class implementing Home (see docs/native.md)",
+            "For web links, add WebLinks to AndroidManifest.xml and /.well-known/assetlinks.json",
+        ],
+    },
+    Spec {
+        name: "notices",
+        about: "Notifications with channels, buttons and lock-screen privacy",
+        deps: &[],
+        extras: &[],
+        notes: &["Needs an Application class implementing Home (see docs/native.md)"],
+    },
+    Spec {
+        name: "outbox",
+        about: "Reliable calls queued in saved state and sent by a job",
+        deps: &["background"],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "pictures",
+        about: "Cached remote images over HTTPS (uses http_android)",
+        deps: &["http"],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "place",
+        about: "Coarse phone location and town name",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "share",
+        about: "Hand text to another app through Android's share sheet",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
+        name: "switches",
+        about: "Remote feature switches changed without a release",
+        deps: &[],
+        extras: &[],
+        notes: &["Fetches from the release server named in release/settings"],
+    },
+    Spec {
+        name: "table",
+        about: "SQLite tables for large record lists, with test stand-in",
+        deps: &["json"],
+        extras: &["table_pretend.drip"],
+        notes: &["Includes table_pretend.drip for tests"],
+    },
+];
+
+/// Historical renames: `(old_name, new_name)`. Empty today; kept in `Catalog` so renames are handled cleanly.
+const RENAMED: &[(&str, &str)] = &[];
+
+#[derive(Clone, Debug)]
+pub struct PluginInfo {
+    pub name: String,
+    pub about: String,
+    pub deps: Vec<String>,
+    pub notes: Vec<String>,
+    /// Files owned by this plugin, keyed by path relative to `plugins/` (using `/`).
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
+impl PluginInfo {
+    /// Top-level entries under `plugins/` owned by this plugin (e.g. `http.drip`, `http_android`, `table_pretend.drip`).
+    pub fn top_entries(&self) -> BTreeSet<String> {
+        self.files
+            .keys()
+            .map(|rel| rel.split('/').next().unwrap_or(rel).to_string())
+            .collect()
+    }
+
+    /// Drip module names provided by this plugin (used to check collisions with app files).
+    pub fn module_names(&self) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for entry in self.top_entries() {
+            if let Some(stem) = entry.strip_suffix(".drip") {
+                names.insert(stem.to_string());
+            } else if self.files.contains_key(&format!("{entry}/{entry}.drip")) {
+                names.insert(entry);
+            }
+        }
+        names
+    }
+
+    pub fn has_native(&self) -> bool {
+        self.files.keys().any(|rel| is_native_path(rel))
+    }
+
+    pub fn file_hashes(&self) -> BTreeMap<String, String> {
+        self.files
+            .iter()
+            .map(|(rel, bytes)| (rel.clone(), sha256_hex(bytes)))
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Catalog {
+    pub plugins: BTreeMap<String, PluginInfo>,
+    /// Map from companion top-level name (e.g. `http_android`, `table_pretend`) -> parent plugin name (`http`, `table`).
+    pub companions: BTreeMap<String, String>,
+    /// Map from historical name -> new plugin name.
+    pub renamed: BTreeMap<String, String>,
+}
+
+impl Catalog {
+    pub fn builtin() -> Self {
+        let mut plugins = BTreeMap::new();
+        let mut companions = BTreeMap::new();
+        for spec in SPECS {
+            let own_file = format!("{}.drip", spec.name);
+            let own_dir = format!("{}/", spec.name);
+            let android_dir = format!("{}_android/", spec.name);
+            let mut files = BTreeMap::new();
+            for &(rel, bytes) in EMBEDDED {
+                let owned = rel == own_file
+                    || rel.starts_with(&own_dir)
+                    || rel.starts_with(&android_dir)
+                    || spec
+                        .extras
+                        .iter()
+                        .any(|ex| rel == *ex || rel.starts_with(&format!("{ex}/")));
+                if owned {
+                    files.insert(rel.to_string(), bytes.to_vec());
+                }
+            }
+            let info = PluginInfo {
+                name: spec.name.to_string(),
+                about: spec.about.to_string(),
+                deps: spec.deps.iter().map(|s| (*s).to_string()).collect(),
+                notes: spec.notes.iter().map(|s| (*s).to_string()).collect(),
+                files,
+            };
+            for entry in info.top_entries() {
+                let stem = entry.strip_suffix(".drip").unwrap_or(&entry);
+                if stem != spec.name {
+                    companions.insert(stem.to_string(), spec.name.to_string());
+                }
+            }
+            plugins.insert(spec.name.to_string(), info);
+        }
+        let renamed = RENAMED
+            .iter()
+            .map(|(old, new)| ((*old).to_string(), (*new).to_string()))
+            .collect();
+        Self {
+            plugins,
+            companions,
+            renamed,
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&PluginInfo> {
+        self.plugins.get(name)
+    }
+
+    /// Resolves `names` plus all transitive dependencies in deterministic order.
+    pub fn resolve_closure(&self, names: &[String]) -> Result<Vec<&PluginInfo>, String> {
+        let mut requested = Vec::new();
+        for name in names {
+            validate_name(name)?;
+            if !self.plugins.contains_key(name) {
+                if let Some(parent) = self.companions.get(name) {
+                    return Err(format!(
+                        "`{name}` is part of `{parent}`\n  Fix: run `drip plugin add {parent}`"
+                    ));
+                }
+                if let Some(new_name) = self.renamed.get(name) {
+                    return Err(format!(
+                        "Plugin `{name}` was renamed to `{new_name}`\n  Fix: run `drip plugin add {new_name}`"
+                    ));
+                }
+                let known = self.plugins.keys().map(String::as_str);
+                let fix = match drip_compiler::closest(name, known) {
+                    Some(close) => format!("\n  Fix: did you mean `{close}`?"),
+                    None => "\n  Fix: run `drip plugin` to list available plugins".into(),
+                };
+                return Err(format!("There is no plugin called `{name}`{fix}"));
+            }
+            if !requested.contains(name) {
+                requested.push(name.clone());
+            }
+        }
+        let mut seen = BTreeSet::new();
+        let mut order = Vec::new();
+        let mut stack: Vec<String> = requested.into_iter().rev().collect();
+        while let Some(name) = stack.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let info = self.plugins.get(&name).expect("verified in catalog");
+            order.push(info);
+            for dep in info.deps.iter().rev() {
+                if !seen.contains(dep) {
+                    stack.push(dep.clone());
+                }
+            }
+        }
+        Ok(order)
+    }
+
+    /// Owner plugin for a top-level entry in `plugins/` (e.g. `http.drip` -> `http`, `http_android` -> `http`).
+    pub fn owner_of_entry(&self, entry_name: &str) -> Option<&str> {
+        let stem = entry_name.strip_suffix(".drip").unwrap_or(entry_name);
+        if self.plugins.contains_key(stem) {
+            return Some(stem);
+        }
+        self.companions.get(stem).map(String::as_str)
+    }
+}
+
+/// Whether a path relative to `plugins/` belongs to native Android/Rust code or its metadata.
+pub fn is_native_path(rel: &str) -> bool {
+    let first = rel.split('/').next().unwrap_or(rel);
+    first.ends_with("_android")
+        || rel.contains("/native/")
+        || rel.ends_with("/plugin.drip")
+        || rel.ends_with("/AndroidManifest.xml")
+}
+
+/// Requirements that an app has to satisfy after adding a plugin.
+#[derive(Default, Debug)]
+pub struct Requirements {
+    /// Effects taking a `host: text`, e.g. `"Http"`, `"Downloads"`.
+    pub hosts: Vec<String>,
+    /// Setting names declared in `pub settings { ... }`.
+    pub settings: Vec<String>,
+    /// Permissions from `plugin.drip` that belong in the app's own `AndroidManifest.xml`.
+    pub own_permissions: Vec<PermReq>,
+    /// Permissions and components already in `native/AndroidManifest.xml` (merged by `drip native`).
+    pub manifest_merged: Vec<String>,
+    /// Extra setup notes (e.g. Application : Home, release/settings, libraries).
+    pub notes: Vec<String>,
+    /// Whether the plugin has native code and thus needs a new APK.
+    pub has_native: bool,
+}
+
+#[derive(Debug)]
+pub struct PermReq {
+    pub xml_line: String,
+    pub asks_user: bool,
+    pub uses: Vec<String>,
+}
+
+pub fn requirements(plugin: &PluginInfo) -> Requirements {
+    let mut req = Requirements {
+        has_native: plugin.has_native(),
+        notes: plugin.notes.clone(),
+        ..Requirements::default()
+    };
+
+    // Inspect the plugin's Drip file for host-checked effects and `pub settings`.
+    let main_drip = format!("{}.drip", plugin.name);
+    if let Some(bytes) = plugin.files.get(&main_drip)
+        && let Ok(text) = std::str::from_utf8(bytes)
+    {
+        let parsed = read_once(text);
+        for item in &parsed.file.items {
+            match &item.kind {
+                ItemKind::Effect(effect) if item.public && !effect.inputs.is_empty() => {
+                    req.hosts.push(effect.name.text.clone());
+                }
+                ItemKind::Settings(None, fields) if item.public => {
+                    for f in fields {
+                        req.settings.push(f.name.text.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Read native/AndroidManifest.xml (if any) to see what `drip native` merges automatically.
+    let mut manifest = Manifest::default();
+    for (rel, bytes) in &plugin.files {
+        if rel.ends_with("/native/AndroidManifest.xml")
+            && let Ok(m) = Manifest::read_library(bytes)
+        {
+            for p in &m.permissions {
+                req.manifest_merged.push(p.clone());
+            }
+            for part in &m.parts {
+                req.manifest_merged.push(part.clone());
+            }
+            manifest.permissions.extend(m.permissions);
+            manifest.parts.extend(m.parts);
+        }
+    }
+
+    // Read plugin.drip (if any) for permissions the app's own manifest must declare.
+    for (rel, bytes) in &plugin.files {
+        if rel.ends_with("/plugin.drip")
+            && let Ok(text) = std::str::from_utf8(bytes)
+            && let Ok(meta) = NativeMeta::read(text)
+        {
+            for perm in meta.permissions {
+                add_permission(&mut req, &perm, &manifest);
+            }
+        }
+    }
+
+    req
+}
+
+fn add_permission(req: &mut Requirements, perm: &Permission, merged: &Manifest) {
+    let listed = perm.listed();
+    if merged.has(&listed) {
+        return;
+    }
+    req.own_permissions.push(PermReq {
+        xml_line: line_for(&listed),
+        asks_user: asks_user(&perm.name),
+        uses: perm.uses.clone(),
+    });
+}
+
+/// Checks whether a `.drip` file changed its `pub effect` or `phone(...)` interface (which affects native code).
+pub fn drip_interface_changed(old: &[u8], new: &[u8]) -> bool {
+    let sig = |bytes: &[u8]| -> Vec<String> {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return vec![];
+        };
+        let parsed = read_once(text);
+        let mut out = Vec::new();
+        for item in &parsed.file.items {
+            if let ItemKind::Effect(e) = &item.kind {
+                let slice = &text[item.span.start..item.span.end];
+                out.push(format!("effect:{}:{slice}", e.name.text));
+            }
+        }
+        if text.contains("phone(") {
+            out.push(format!("phone:{text}"));
+        }
+        out
+    };
+    sig(old) != sig(new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_embedded_plugin_file_has_exactly_one_owner() {
+        let catalog = Catalog::builtin();
+        assert_eq!(catalog.plugins.len(), SPECS.len());
+        let mut claimed: BTreeMap<&str, &str> = BTreeMap::new();
+        for (name, info) in &catalog.plugins {
+            assert!(!info.files.is_empty(), "{name} has no files");
+            assert!(
+                info.about.len() <= 68,
+                "{name} description too long: {}",
+                info.about
+            );
+            for rel in info.files.keys() {
+                let prev = claimed.insert(rel.as_str(), name.as_str());
+                assert!(
+                    prev.is_none(),
+                    "{rel} claimed by both {} and {name}",
+                    prev.unwrap()
+                );
+            }
+        }
+        for &(rel, _) in EMBEDDED {
+            assert!(
+                claimed.contains_key(rel),
+                "plugins/{rel} is not owned by any entry in SPECS"
+            );
+        }
+    }
+
+    #[test]
+    fn declared_deps_cover_all_use_statements() {
+        let catalog = Catalog::builtin();
+        for (name, info) in &catalog.plugins {
+            let closure: BTreeSet<String> = catalog
+                .resolve_closure(std::slice::from_ref(name))
+                .unwrap()
+                .into_iter()
+                .flat_map(|p| p.module_names())
+                .collect();
+            for (rel, bytes) in &info.files {
+                if !rel.ends_with(".drip") || rel.ends_with("/plugin.drip") {
+                    continue;
+                }
+                let text = std::str::from_utf8(bytes).unwrap();
+                for item in &read_once(text).file.items {
+                    if let ItemKind::Use(used) = &item.kind {
+                        assert!(
+                            closure.contains(&used.text),
+                            "{rel} uses `{}` which is not in dependency closure of `{name}` ({closure:?})",
+                            used.text
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn requirements_extracted_from_plugin_files() {
+        let catalog = Catalog::builtin();
+        let http = requirements(catalog.get("http").unwrap());
+        assert_eq!(http.hosts, ["Http"]);
+        assert!(http.has_native);
+        assert!(http.own_permissions.iter().any(|p| p.xml_line.contains("INTERNET")));
+        assert!(!http.settings.is_empty());
+
+        let json = requirements(catalog.get("json").unwrap());
+        assert!(!json.has_native);
+        assert!(json.hosts.is_empty());
+        assert!(json.own_permissions.is_empty());
+
+        let place = requirements(catalog.get("place").unwrap());
+        assert!(place.own_permissions.iter().any(|p| p.asks_user));
+    }
+}

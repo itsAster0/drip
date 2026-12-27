@@ -2,8 +2,8 @@
 //! `drip help <command>`.
 
 use crate::complete::{
-    app_files, channels, codes, commands, docs_names, manifests, releases, switches, test_files,
-    tests, topics,
+    app_files, catalog_plugins, channels, codes, commands, docs_names, installed_plugins,
+    manifests, releases, switches, test_files, tests, topics,
 };
 use crate::paint;
 use crate::sim::parse_duration;
@@ -35,7 +35,7 @@ const STYLES: Styles = Styles::styled()
 
 /// The commands in the order in which an app needs them.
 const GROUPS: [(&str, &[&str]); 6] = [
-    ("Begin", &["new", "guide", "explain"]),
+    ("Begin", &["new", "plugin", "guide", "explain"]),
     ("Write", &["check", "fix", "fmt", "docs", "expand", "texts"]),
     ("Test", &["test", "show", "run", "sim"]),
     (
@@ -64,6 +64,19 @@ pub enum Command {
   drip new my-app
   drip new my-app --name \"My App\" --package com.example.my_app")]
     New(New),
+
+    /// Lists, adds, checks and updates the plugins that come with Drip
+    ///
+    /// Without a subcommand it lists every plugin in this Drip and what this app has. Everything works
+    /// offline from the plugins built into `drip`, and `drip.plugins` records what was copied so app
+    /// edits are never overwritten unasked.
+    #[command(after_help = "Examples:
+  drip plugin
+  drip plugin add http
+  drip plugin status
+  drip plugin sync --try
+  drip plugin sync")]
+    Plugin(Plugin),
 
     /// Explains the language, or shows where the guide has a word
     ///
@@ -435,6 +448,43 @@ pub struct New {
     /// The name that Android knows the app by. It can't change once people have the app
     #[arg(long, value_parser = crate::new::package)]
     pub package: Option<String>,
+}
+
+#[derive(Args)]
+pub struct Plugin {
+    #[command(subcommand)]
+    pub action: Option<PluginAction>,
+}
+
+#[derive(Subcommand)]
+pub enum PluginAction {
+    /// Copies one or more plugins, their native parts and what they use
+    Add {
+        /// Plugin names, such as `http` or `table`
+        #[arg(required = true, value_name = "plugin", add = catalog_plugins())]
+        names: Vec<String>,
+        /// Only say what would be added, without writing anything
+        #[arg(long = "try")]
+        tries: bool,
+    },
+    /// Shows whether each plugin matches this Drip, is older, or changed
+    Status {
+        /// Only these plugins (without any, shows all in this app)
+        #[arg(value_name = "plugin", add = installed_plugins())]
+        names: Vec<String>,
+    },
+    /// Updates plugins from this Drip without overwriting app edits unasked
+    Sync {
+        /// Only these plugins (without any, checks all in this app)
+        #[arg(value_name = "plugin", add = installed_plugins())]
+        names: Vec<String>,
+        /// Only say what would change, without writing anything
+        #[arg(long = "try")]
+        tries: bool,
+        /// Update clean changes without asking (conflicts still stop)
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Args)]

@@ -124,11 +124,7 @@ fn write(folder: &Path, name: &str, package: &str) -> std::io::Result<()> {
         let path = folder.join(place);
         fs::create_dir_all(path.parent().unwrap_or(folder))?;
         let text = std::str::from_utf8(bytes).map_err(std::io::Error::other)?;
-        // The plugins are the same in every app.
-        let text = match place.starts_with("plugins/") {
-            true => text.to_string(),
-            false => filled(place, text, name, package),
-        };
+        let text = filled(place, text, name, package);
         let is_program = text.starts_with("#!");
         fs::write(&path, text)?;
         if is_program {
@@ -139,7 +135,8 @@ fn write(folder: &Path, name: &str, package: &str) -> std::io::Result<()> {
         "" => "origin/main",
         commit => commit,
     };
-    fs::write(folder.join(older::FILE), format!("{commit}\n"))
+    fs::write(folder.join(older::FILE), format!("{commit}\n"))?;
+    crate::plugin::install_for_new(folder, &["json", "http"]).map_err(std::io::Error::other)
 }
 
 /// A file of the template with the name and the package of this app, written as this kind of file needs it.
