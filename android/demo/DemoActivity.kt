@@ -126,7 +126,7 @@ class DemoActivity : Activity(), Phone {
 
     override fun trouble(what: String) {
         Log.w("drip", what)
-        troubles += what
+        if (" held up the screen for " in what) slows += what else troubles += what
         edits?.said(what)
     }
 
@@ -231,5 +231,8 @@ class DemoActivity : Activity(), Phone {
 
         /** What went wrong since the process began. */
         val troubles = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+        /** Slow-run warnings while developing, kept apart from errors in [troubles]. */
+        val slows = java.util.concurrent.CopyOnWriteArrayList<String>()
     }
 }

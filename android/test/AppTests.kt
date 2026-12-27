@@ -1399,20 +1399,21 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("ready")
         press("Fast")
         until("fast done") { renderer.view.words().any { it.startsWith("fast ") } }
-        same(emptyList<String>(), DemoActivity.troubles.toList(), "fast tap must not warn")
+        same(emptyList<String>(), DemoActivity.slows.toList(), "fast tap must not warn")
         press("Worker")
         until("worker done") { renderer.view.words().any { it.startsWith("worker ") } }
-        same(emptyList<String>(), DemoActivity.troubles.toList(), "worker fn must not warn")
+        same(emptyList<String>(), DemoActivity.slows.toList(), "worker fn must not warn")
         press("Slow")
         until("slow done") { renderer.view.words().any { it.startsWith("slow ") } }
-        until("slow warning") { DemoActivity.troubles.isNotEmpty() }
-        same(1, DemoActivity.troubles.size, "one warning: ${DemoActivity.troubles}")
-        val msg = DemoActivity.troubles[0]
+        until("slow warning") { DemoActivity.slows.isNotEmpty() }
+        same(1, DemoActivity.slows.size, "one warning: ${DemoActivity.slows}")
+        val msg = DemoActivity.slows[0]
         check(msg.startsWith("the tap on \"Slow\" held up the screen for ")) { msg }
         check("at slow.drip:" in msg && msg.endsWith("use a worker fn")) { msg }
         // A second tap on the same slow button does not warn again.
         press("Slow")
         Thread.sleep(200)
-        same(1, DemoActivity.troubles.size, "still one warning: ${DemoActivity.troubles}")
+        same(1, DemoActivity.slows.size, "still one warning: ${DemoActivity.slows}")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 )

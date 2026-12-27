@@ -84,6 +84,7 @@ class Runner : Instrumentation() {
                 targetContext.getSharedPreferences("drip", 0).edit().clear().commit()
                 if (Build.VERSION.SDK_INT >= 33) targetContext.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.getEmptyLocaleList()
                 drip.demo.DemoActivity.troubles.clear()
+                drip.demo.DemoActivity.slows.clear()
                 drip.demo.DemoActivity.looks.clear()
                 drip.engine.Server.forget()
                 plugin.counts_android.CountsCore.forget()
