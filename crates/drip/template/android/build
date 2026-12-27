@@ -21,6 +21,10 @@ rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" .keys
 
 "$drip" build main.drip "$out/app"
 cp "$out/app" "$out/assets/app"
+# What `picture("logo.png")` and `icon("bell")` show.
+for folder in pictures icons; do
+  [ ! -d $folder ] || cp -R $folder "$out/assets/"
+done
 # Also the manifest, with what the plugins bring.
 "$drip" native main.drip "$out/native" android/AndroidManifest.xml
 # The engine in Rust, with the Rust halves of the plugins.
