@@ -398,7 +398,6 @@ internal class Screen(
         for (i in scrolled.indices) scrolled[i].tell()
         for (i in scrolled.indices) fillHole(scrolled[i])
         scrolled.clear()
-        if (back.shared > 0) root.invalidate()
         for (i in glasses.indices) glasses[i].recordGlass()
     }
 
@@ -545,6 +544,12 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
 
     internal fun clearTouchFlight(flight: SharedFlight) {
         if (touchFlight === flight) touchFlight = null
+    }
+
+    // The overlay samples both trees, including changes that only invalidate a child's display list.
+    override fun onDescendantInvalidated(child: View, target: View) {
+        super.onDescendantInvalidated(child, target)
+        if (screen.back.shared > 0) invalidate()
     }
 
     override fun dispatchDraw(canvas: Canvas) {

@@ -127,6 +127,61 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "shared: back gesture follows both scrolls and restores input after cancellation" to {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val back = renderer.screen.back
+            show {
+                motions(1).timed(800f, 0f, 0f, 1f, 1f)
+                make(1, Writer.SCROLL).put(0, 1, 0).place(1, 0, 300, 1000, 500).scroll(1, false, 1000, 3000)
+                sBox(1, 10, 0, 80, 700, 300, 160, sFilled(S_RED)).hears(10, 1).says(10, 1, 0, "Card")
+                scrollTo(1, 0, 600, false)
+            }
+            main { back.begin(false); back.go(0.5f) }
+            show {
+                make(2, Writer.SCROLL).put(0, 2, 0).place(2, 0, 900, 1000, 500).scroll(2, false, 1000, 3000)
+                sBox(2, 20, 0, 400, 950, 300, 160, sFilled(S_BLUE)).hears(20, 1).says(20, 1, 0, "Card")
+                share(20, 10, 1, 1)
+                scrollTo(2, 0, 800, false)
+            }
+            same(725f, main { flightOf(20)!!.curTop })
+            show {
+                scrollTo(1, 0, 500, false)
+                scrollTo(2, 0, 600, false)
+                says(20, 1, 0, "Card")
+            }
+            same(875f, main { flightOf(20)!!.curTop })
+            same(1, spoken().count { it.contentDescription == "Card" })
+            tap(300, 940)
+            tap(450, 1300)
+            same(emptyList<String>(), events.filter { it.startsWith("tap ") })
+            main { back.giveUp() }
+            until("returned") { flightOf(10) == null && flightOf(20) == null }
+            show { drop(2) }
+            tap(150, 560)
+            heard("tap 10")
+        }
+    },
+
+    "shared: back gesture ends in the first frame or loses a partner" to {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val back = renderer.screen.back
+            show {
+                motions(1).timed(800f, 0f, 0f, 1f, 1f)
+                sBox(0, 10, 0, 80, 350, 240, 140, sFilled(S_RED))
+                sBox(0, 20, 0, 600, 1200, 320, 200, sFilled(S_BLUE))
+            }
+            main { back.begin(false); back.giveUp() }
+            onEngine { renderer.present(Writer.block().share(20, 10, 1, 1).take()) }
+            heard("backs 0 0")
+            same(true, main { renderer.screen.flights.isEmpty() })
+            main { back.begin(false) }
+            show { share(20, 10, 1, 1) }
+            show { drop(20) }
+            same(null, main { flightOf(10) })
+            same(0, main { back.shared })
+        }
+    },
+
     "shared: first frame matches old part even when parent moves, then middle and end" to {
         show {
             look(0, sFilled(S_WHITE))
@@ -601,6 +656,12 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
                 drop(10)
             }
             same(null, main { flightOf(20) }, "no flight with remove animations")
+            show {
+                sBox(0, 30, 0, 80, 350, 240, 140, sFilled(S_RED))
+                share(30, 20, 1, 1)
+            }
+            same(null, main { flightOf(30) }, "no gesture flight with remove animations")
+            show { drop(30) }
             same(listOf(600, 1200, 320, 200), seen(20), "at destination at once")
             same(S_BLUE.toInt(), pixel(760, 1300), "blue at destination at once")
         }
