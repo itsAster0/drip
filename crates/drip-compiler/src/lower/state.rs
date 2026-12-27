@@ -965,6 +965,38 @@ impl<'t> Lower<'t> {
         parts.all(|at| (self.has)(id, at))
     }
 
+    /// Whether the target build carries this bundled font, picture or icon.
+    pub(super) fn has_asset(&self, kind: AssetKind, name: &str) -> bool {
+        self.by_build.set(true);
+        if kind == AssetKind::Font && AssetKind::is_system_font(name) {
+            return true;
+        }
+        (self.has_asset)(&kind.path(name))
+    }
+
+    /// Records a bundled asset use at `span`, resolving constant text or marking it as dynamic.
+    pub(super) fn note_asset(&mut self, kind: AssetKind, arg: Option<&Expr>, span: Span) {
+        if self.f.code.file == self.language {
+            return;
+        }
+        let name = arg.and_then(|expr| {
+            let mut seen = HashSet::new();
+            const_text(self.app, expr, &|cond| self.known_has(cond), &mut seen)
+        });
+        if kind == AssetKind::Font
+            && let Some(ref family) = name
+            && AssetKind::is_system_font(family)
+        {
+            return;
+        }
+        let place = Place {
+            span,
+            ..self.f.place
+        };
+        self.assets
+            .push((AssetUse { kind, name, place }, self.f.id));
+    }
+
     /// The name of an effect with the addresses that this file may reach with it. For what was made, its plugin says them.
     fn with_hosts(&mut self, name: &str, effect: Id, at: usize, span: Span) -> String {
         // What the effect has opened already needs none.

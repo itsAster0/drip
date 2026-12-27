@@ -240,7 +240,14 @@ impl<'t> Lower<'t> {
                 let (slots, given) = self.call(call, value.span);
                 self.adapt(slots, &given, &ty)
             }
-            ExprKind::Record { from, fields, .. } => self.record(&ty, from.as_deref(), fields),
+            ExprKind::Record { of, from, fields } => {
+                if self.is_language(*of, "Font")
+                    && let Some((_, family)) = fields.iter().find(|(at, _)| *at == 0)
+                {
+                    self.note_asset(AssetKind::Font, Some(family), value.span);
+                }
+                self.record(&ty, from.as_deref(), fields)
+            }
             ExprKind::Case { case, values } => {
                 let Type::Named(id, of) = &ty else {
                     return self.zeros(&ty);
@@ -329,6 +336,7 @@ impl<'t> Lower<'t> {
             ExprKind::Source { .. } => self.later("A source as a value", value.span, &ty),
             ExprKind::LocalSource { .. } => self.later("Sources in a view", value.span, &ty),
             ExprKind::Has(effect, part) => vec![self.bool(self.has(*effect, *part))],
+            ExprKind::HasAsset(kind, name) => vec![self.bool(self.has_asset(*kind, name))],
             ExprKind::Look(part, name) => vec![self.look_name(*part, name)],
             ExprKind::ThemeValue(group, name) => self.theme_value(group, name, &ty),
             ExprKind::Current(id) => self.current(*id),

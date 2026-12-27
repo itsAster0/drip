@@ -236,11 +236,33 @@ impl App {
         Ok(texts)
     }
 
-    /// What else there is to say when nothing is wrong: what can't run yet, and what plugins warn about.
+    /// What else there is to say when nothing is wrong: what can't run yet, missing bundled files, and what plugins warn about.
     pub fn more(&self, app: &typed::App) -> Vec<Error> {
         let mut all = cannot_run(app, self.given);
+        all.extend(self.missing_assets(app));
         all.extend(self.warnings(app));
         all
+    }
+
+    /// Named fonts, pictures and icons that do not exist in the app's folder.
+    fn missing_assets(&self, app: &typed::App) -> Vec<Error> {
+        let mut out = vec![];
+        for used in drip_compiler::named_assets(app) {
+            let Some(raw) = used.name else { continue };
+            let rel = used.kind.path(&raw);
+            let exists = crate::assets::is_valid_name(&raw) && self.folder.join(&rel).is_file();
+            if !exists {
+                out.push(Error {
+                    code: "E002".into(),
+                    file: used.place.file,
+                    span: used.place.span,
+                    message: format!("There is no `{rel}` in the app's folder"),
+                    fix: Some(format!("add the file `{rel}`")),
+                    ..Error::default()
+                });
+            }
+        }
+        out
     }
 
     /// What the plugins warn about, when nothing is wrong.

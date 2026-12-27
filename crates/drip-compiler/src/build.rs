@@ -1,5 +1,6 @@
 //! From an app without mistakes to a module that the interpreter runs.
 
+use crate::assets::AssetUse;
 use crate::emit;
 use crate::error::{Error, Span};
 use crate::improve::{Improvement, branch, is_on};
@@ -7,7 +8,9 @@ use crate::inline::{Inlined, inline};
 use crate::ir::{End, Func, FuncId, Place, Site, What};
 use crate::lines::{self, Lines};
 use crate::lower::types::FuncCase;
-use crate::lower::{self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, lower, lower_checked};
+use crate::lower::{
+    self, Has, HasAsset, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, lower, lower_checked,
+};
 use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
 use drip_code::needs::{ANSWER, WORKER, WORKER_GAVE, is_for_a_plugin, without_hosts};
 use drip_code::{Checked, Op};
@@ -25,6 +28,8 @@ pub struct Built<'t> {
     sites: Vec<Vec<Site>>,
     /// The declaration that each function comes from.
     owners: Vec<Option<Id>>,
+    /// Functions reachable from the entry points before inlining.
+    reached: HashSet<FuncId>,
     pub(crate) made: Made<'t>,
     pub(crate) app: &'t App,
 }
@@ -46,7 +51,7 @@ pub struct Run {
 ///
 /// Gives errors only when there is no module at all.
 pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
-    build_all(app, wanted, Tells::Nothing, &|_, _| true, true)
+    build_all(app, wanted, Tells::Nothing, &|_, _| true, &|_| true, true)
 }
 
 /// The same, for an app build that has only some parts of the effects. `has X { }` is worked out here, and nothing of the other
@@ -56,6 +61,16 @@ pub fn build_for<'t>(
     app: &'t App,
     wanted: &[Id],
     has: &'t dyn Fn(Id, usize) -> bool,
+) -> Result<Built<'t>, Vec<Error>> {
+    build_for_assets(app, wanted, has, &|_| true)
+}
+
+/// Like [`build_for`], also evaluating `has font/picture/icon` against the target build's bundled files.
+pub fn build_for_assets<'t>(
+    app: &'t App,
+    wanted: &[Id],
+    has: &'t dyn Fn(Id, usize) -> bool,
+    has_asset: &'t dyn Fn(&str) -> bool,
 ) -> Result<Built<'t>, Vec<Error>> {
     let waits = crate::explains::waits_for_itself(app);
     if !waits.is_empty() {
@@ -68,7 +83,7 @@ pub fn build_for<'t>(
         let own = decl.file == app.files.len() - 1;
         (!own && has(effect, part)).then_some(id)
     }));
-    build_all(app, &wanted, Tells::Changes, has, true)
+    build_all(app, &wanted, Tells::Changes, has, has_asset, true)
 }
 
 /// What in the first `files` of the app can't run, with the messages that a test or `main` would give: everything with the code
@@ -142,17 +157,17 @@ fn event_of(decl: &Decl) -> Option<(Id, usize)> {
 /// The same, to run them on this computer. Each function without inputs and each test gets a start that asks for the effect
 /// [`GAVE`](crate::GAVE) with its results, and every `on change` goes along.
 pub fn build_to_run<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
-    build_all(app, wanted, Tells::All, &|_, _| true, true)
+    build_all(app, wanted, Tells::All, &|_, _| true, &|_| true, true)
 }
 
 /// Same as [`build_to_run`], skipping inlining and branch simplification for one-shot compile-time helper modules.
 pub(crate) fn build_fast<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
-    build_all(app, wanted, Tells::All, &|_, _| true, false)
+    build_all(app, wanted, Tells::All, &|_, _| true, &|_| true, false)
 }
 
 /// A module that works out one `let` of a file, and tells its value when that is plain.
 pub(crate) fn build_let(app: &App, id: Id) -> Result<Built<'_>, Vec<Error>> {
-    build_all(app, &[id], Tells::Results, &|_, _| true, true)
+    build_all(app, &[id], Tells::Results, &|_, _| true, &|_| true, true)
 }
 
 fn build_all<'t>(
@@ -160,9 +175,10 @@ fn build_all<'t>(
     wanted: &[Id],
     tells: Tells,
     has: Has<'t>,
+    has_asset: HasAsset<'t>,
     optimize: bool,
 ) -> Result<Built<'t>, Vec<Error>> {
-    let (mut made, starts) = lower(app, wanted, tells, has);
+    let (mut made, starts) = lower(app, wanted, tells, has, has_asset);
     let mut ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
     ids.extend(&made.others);
     let all = made.reached(&good(&made, &ids));
@@ -172,6 +188,7 @@ fn build_all<'t>(
         funcs.insert(id, func);
     }
     let all = defaults(&mut made, &mut funcs, all);
+    let reached: HashSet<FuncId> = all.iter().copied().collect();
     let may = may(&made, &funcs, true);
     for (id, func) in &mut funcs {
         (func.pauses, func.sets, func.tells) = (may[id].pauses, may[id].sets, may[id].tells);
@@ -289,6 +306,7 @@ fn build_all<'t>(
         places,
         sites,
         owners,
+        reached,
         made,
         app,
     })
@@ -557,6 +575,20 @@ impl<'t> Built<'t> {
         let all = self.made.phones.iter();
         let all = all.filter(|(_, _, step)| told.contains(&(step.file, step.span)));
         all.map(|it| (&*it.0, it.1)).collect()
+    }
+
+    /// Bundled fonts, pictures and icons used by reachable code in the module.
+    pub fn assets(&self) -> Vec<AssetUse> {
+        let mut out: Vec<AssetUse> = self
+            .made
+            .assets
+            .iter()
+            .filter(|(_, func)| self.reached.contains(func))
+            .map(|(asset, _)| asset.clone())
+            .collect();
+        out.sort_by_key(|it| (it.place.file, it.place.span.start, it.kind));
+        out.dedup();
+        out
     }
 
     /// The effects named by `screen ... needs ...` for every screen that remained in the module.

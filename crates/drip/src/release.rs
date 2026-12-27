@@ -2,6 +2,7 @@
 //! build can do, and keeps the files: `docs/release.md` says which.
 
 use crate::app;
+use crate::assets;
 use crate::cli::{self, Rollout};
 use crate::lists::{
     add_own, add_part, add_phone, add_saved, all_names, all_sources, phone_name, saved_names,
@@ -20,10 +21,10 @@ use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::environment::{Entry as EnvEntry, Mode};
 use drip_compiler::native::phones;
 use drip_compiler::typed::{App, From, Id};
-use drip_compiler::{ORIGINAL, Spot, build_for, saved, show_place};
+use drip_compiler::{AssetKind, ORIGINAL, Spot, build_for_assets, place, saved, show_place};
 use drip_engine::live::own_effects;
 use drip_engine::release::{
-    Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, lacks, list_path, sha256,
+    Feature, Key, Kind, Lack, List, MAX_SIGNATURE, Name, file_path, lacks, list_path, sha256,
 };
 use drip_release::{
     About, Build, History, Keys, Made, Manifest, Release, Sent, Signed, Way, covers, gone,
@@ -238,7 +239,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         |can, who| {
             let mut made = match scripts.take_cached(can) {
                 Some(made) => made,
-                None => scripts.compile(can, who)?.0,
+                None => scripts.compile(can, who)?.made,
             };
             // It has those already that it reads under a new name itself.
             made.list.gone.extend(gone.iter().cloned());
@@ -257,6 +258,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         return Err(lost);
     }
     let mut said = plan.to_string() + &warnings;
+    said += &scripts.asset_warnings();
     said += &env_report;
     if !missing_optional.is_empty() {
         let label = if missing_optional.len() == 1 {
@@ -543,6 +545,8 @@ struct Scripts<'a> {
     lines: RefCell<BTreeMap<Name, Vec<u8>>>,
     /// Cached compilation from `permissions()`, keyed by capability `short_name()`, so `plan()` doesn't compile the same build twice.
     cached: RefCell<Option<(String, Made)>>,
+    /// Warnings for fonts, pictures or icons whose name is worked out at runtime.
+    asset_warnings: RefCell<BTreeSet<String>>,
 }
 
 /// Something in the scripts that needs a permission.
@@ -550,6 +554,12 @@ struct Use {
     name: String,
     permission: String,
     place: Spot,
+}
+
+struct Compiled {
+    made: Made,
+    needs: Vec<Use>,
+    assets: Vec<(AssetKind, String, Spot)>,
 }
 
 impl<'a> Scripts<'a> {
@@ -573,6 +583,7 @@ impl<'a> Scripts<'a> {
             native: BTreeMap::from([("engine".into(), engine)]),
             lines: RefCell::default(),
             cached: RefCell::default(),
+            asset_warnings: RefCell::default(),
         };
         let mut problems = vec![];
         for (file, native) in &code.folders {
@@ -660,14 +671,19 @@ impl<'a> Scripts<'a> {
                 }
             }
         }
-        Ok(drip_release::App {
-            list,
-            native: self.native.clone(),
-        })
+        let bundled = assets::in_folder(&self.app.folder)?;
+        for name in bundled.keys() {
+            add_own(&mut list, Kind::Asset, name.clone());
+        }
+        let mut native = self.native.clone();
+        if let Some(hash) = assets::hash(&bundled) {
+            native.insert("assets".into(), hash);
+        }
+        Ok(drip_release::App { list, native })
     }
 
     /// Makes the module for builds that can do what is in the list.
-    fn compile(&self, can: &List, who: &str) -> Result<(Made, Vec<Use>), String> {
+    fn compile(&self, can: &List, who: &str) -> Result<Compiled, String> {
         let phones = phones(self.typed).0;
         let has = |of: Id, part: usize| {
             let mut one = List::default();
@@ -679,12 +695,19 @@ impl<'a> Scripts<'a> {
                 || lacks(can, &one).is_empty()
                 || native::never_comes(self.typed, of, part)
         };
+        let has_asset = |path: &str| {
+            can.features.contains_key(&Feature {
+                kind: Kind::Asset,
+                name: path.into(),
+            })
+        };
         let shown = self.app.shown();
         let errors = |errors: &[drip_compiler::Error]| {
             let all = errors.iter().map(|error| error.show_in(&shown));
             all.collect::<Vec<_>>().join("\n")
         };
-        let built = build_for(self.typed, &[self.main], &has).map_err(|all| errors(&all))?;
+        let built = build_for_assets(self.typed, &[self.main], &has, &has_asset)
+            .map_err(|all| errors(&all))?;
         for run in &built.runs {
             run.func.as_ref().map_err(|all| errors(all))?;
         }
@@ -763,6 +786,42 @@ impl<'a> Scripts<'a> {
             }
         }
         list.exports.clone_from(&self.typed.exports);
+        let mut lack_notes = BTreeMap::new();
+        let mut named_assets = vec![];
+        for used in built.assets() {
+            match used.name {
+                Some(raw) => {
+                    let path = used.kind.path(&raw);
+                    add_own(&mut list, Kind::Asset, path.clone());
+                    lack_notes.entry(path.clone()).or_insert_with(|| {
+                        let (file, text) = shown[used.place.file];
+                        let (line, col) = place(text, used.place.span.start);
+                        format!(
+                            "the file {path} is missing ({file}:{line}:{col})\n    Fix: write `if {} {{ .. }} else {{ .. }}` around it",
+                            used.kind.has_example(&raw)
+                        )
+                    });
+                    named_assets.push((used.kind, raw, used.place));
+                }
+                None => {
+                    let kind = used.kind.label();
+                    let example = match used.kind {
+                        AssetKind::Font => "font(\"Inter\", 16)",
+                        AssetKind::Picture => "picture(\"logo.png\")",
+                        AssetKind::Icon => "icon(\"bell\")",
+                    };
+                    let why = format!(
+                        "Warning: the {kind} name is worked out while the app runs, so `drip release` can't tell which builds have it"
+                    );
+                    let fix = format!(
+                        "write the name as text, such as `{example}`, or guard it with `if has {kind}(\"..\")`"
+                    );
+                    self.asset_warnings
+                        .borrow_mut()
+                        .insert(format!("{}\n", self.with_fix(used.place, &why, &fix)));
+                }
+            }
+        }
         let saved = built.saved();
         add_saved(&mut list, self.typed, &saved);
         let olds = saved.iter();
@@ -772,7 +831,19 @@ impl<'a> Scripts<'a> {
         let lines = built.lines(&shown).encode();
         self.lines.borrow_mut().insert(sha256(&module), lines);
         let modules = vec![module];
-        Ok((Made { list, modules }, needs))
+        Ok(Compiled {
+            made: Made {
+                list,
+                modules,
+                lack_notes,
+            },
+            needs,
+            assets: named_assets,
+        })
+    }
+
+    fn asset_warnings(&self) -> String {
+        self.asset_warnings.borrow().iter().cloned().collect()
     }
 
     fn lacks(&self, (effect, part): (Id, usize), place: Spot, who: &str) -> String {
@@ -802,16 +873,30 @@ impl<'a> Scripts<'a> {
         }
     }
 
-    /// Compares what the scripts need with the finished manifest. One that is missing stops everything, and one too many is a
-    /// warning.
+    /// Compares what the scripts need with the finished manifest and the app's bundled files.
     fn permissions(&self, now: &List, manifest: &Manifest) -> Result<String> {
-        let (made, needs) = self.compile(now, "the new build").map_err(one)?;
-        *self.cached.borrow_mut() = Some((now.short_name(), made));
-        let mut missing: BTreeMap<&str, String> = BTreeMap::new();
+        let compiled = self.compile(now, "the new build").map_err(one)?;
+        *self.cached.borrow_mut() = Some((now.short_name(), compiled.made));
+        let (needs, named_assets) = (compiled.needs, compiled.assets);
+        let mut missing: BTreeMap<String, String> = BTreeMap::new();
+        for (kind, raw, place) in named_assets {
+            let path = kind.path(&raw);
+            let present = now.features.contains_key(&Feature {
+                kind: Kind::Asset,
+                name: path.clone(),
+            });
+            if !present {
+                missing.entry(format!("asset:{path}")).or_insert_with(|| {
+                    let why = format!("`{path}` isn't in the app's folder");
+                    let fix = format!("add the file `{path}` to the app's folder");
+                    self.with_fix(place, &why, &fix)
+                });
+            }
+        }
         for need in &needs {
             let (name, permission) = (&need.name, &*need.permission);
             if !manifest.has(permission) {
-                missing.entry(permission).or_insert_with(|| {
+                missing.entry(format!("perm:{permission}")).or_insert_with(|| {
                     let why = format!(
                         "`{name}` needs the permission {permission}, and the app doesn't have it"
                     );

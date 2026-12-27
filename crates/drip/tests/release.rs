@@ -2846,3 +2846,246 @@ sys.exit(proc.wait())
     );
     assert!(p.0.join("release/sent/2.about").exists());
 }
+
+/// Minimal valid ZIP archive (stored entries) for testing `drip built` with an `.apk`.
+fn mini_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = vec![];
+    let mut central = vec![];
+    for &(name, data) in entries {
+        let offset = out.len() as u32;
+        let name_bytes = name.as_bytes();
+        let len = data.len() as u32;
+        out.extend(b"PK\x03\x04");
+        out.extend(20u16.to_le_bytes()); // version needed
+        out.extend(0u16.to_le_bytes()); // flags
+        out.extend(0u16.to_le_bytes()); // method: store
+        out.extend([0u8; 8]); // time, date, crc (unused by name scan)
+        out.extend(len.to_le_bytes());
+        out.extend(len.to_le_bytes());
+        out.extend((name_bytes.len() as u16).to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+        out.extend(name_bytes);
+        out.extend(data);
+
+        central.extend(b"PK\x01\x02");
+        central.extend(20u16.to_le_bytes());
+        central.extend(20u16.to_le_bytes());
+        central.extend(0u16.to_le_bytes());
+        central.extend(0u16.to_le_bytes());
+        central.extend([0u8; 8]);
+        central.extend(len.to_le_bytes());
+        central.extend(len.to_le_bytes());
+        central.extend((name_bytes.len() as u16).to_le_bytes());
+        central.extend(0u16.to_le_bytes());
+        central.extend(0u16.to_le_bytes());
+        central.extend(0u16.to_le_bytes());
+        central.extend(0u16.to_le_bytes());
+        central.extend(0u32.to_le_bytes());
+        central.extend(offset.to_le_bytes());
+        central.extend(name_bytes);
+    }
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    out.extend(central);
+    out.extend(b"PK\x05\x06");
+    out.extend(0u16.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out.extend((entries.len() as u16).to_le_bytes());
+    out.extend((entries.len() as u16).to_le_bytes());
+    out.extend(cd_size.to_le_bytes());
+    out.extend(cd_offset.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn fonts_pictures_and_icons_are_part_of_what_a_build_can_do() {
+    let project = Project::new("assets");
+    let base = "theme App {\n  fonts { body: font(\"Sans\", 16) }\n}\n\
+                screen Home() { text(\"Hello\") }\n\
+                fn main() { open(Home()) }\n";
+    project.write("app.drip", base);
+    // System font `"Sans"` needs no file in `fonts/`.
+    let (ok, checked) = project.drip(&["check", "app.drip"]);
+    assert!(ok, "{checked}");
+    project.release(); // Build 1: no bundled assets.
+
+    // Naming a font, picture or icon that isn't in the app folder fails both `drip check` and `drip release`.
+    let missing_all = "theme App {\n  fonts { title: font(\"Inter\", 20) }\n}\n\
+                       screen Home() {\n  image(picture(\"logo.png\"), about: \"Logo\")\n  icon(\"bell\")\n}\n\
+                       fn main() { open(Home()) }\n";
+    project.write("app.drip", missing_all);
+    let (ok, checked) = project.drip(&["check", "app.drip"]);
+    assert!(!ok, "{checked}");
+    assert!(checked.contains("fonts/Inter.ttf"), "{checked}");
+    assert!(checked.contains("pictures/logo.png"), "{checked}");
+    assert!(checked.contains("icons/bell.png"), "{checked}");
+    let refused = project.refused();
+    assert!(
+        refused.contains("`fonts/Inter.ttf` isn't in the app's folder"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("`pictures/logo.png` isn't in the app's folder"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("`icons/bell.png` isn't in the app's folder"),
+        "{refused}"
+    );
+
+    // Add all three files: `drip check` passes; build 1 lacks them so it needs the store, while build 2 is created.
+    project.write("fonts/Inter.ttf", "ttf-v1");
+    project.write("pictures/logo.png", "png-logo");
+    project.write("icons/bell.png", "png-bell");
+    let (ok, checked) = project.drip(&["check", "app.drip"]);
+    assert!(ok, "{checked}");
+    let said = project.release();
+    assert!(
+        said.contains("Only with an app from the store for build 1:"),
+        "{said}"
+    );
+    assert!(
+        said.contains("the file fonts/Inter.ttf is missing (app.drip:2:"),
+        "{said}"
+    );
+    assert!(
+        said.contains("write `if has font(\"Inter\") { .. } else { .. }`"),
+        "{said}"
+    );
+    assert!(
+        said.contains("the file pictures/logo.png is missing (app.drip:5:"),
+        "{said}"
+    );
+    assert!(
+        said.contains("the file icons/bell.png is missing (app.drip:6:"),
+        "{said}"
+    );
+    assert!(said.contains("The store needs build 2:"), "{said}");
+    assert!(said.contains("the file fonts/Inter.ttf is new"), "{said}");
+    assert!(said.contains("the file pictures/logo.png is new"), "{said}");
+    assert!(said.contains("the file icons/bell.png is new"), "{said}");
+    assert!(!said.contains("Over the air to build 1"), "{said}");
+
+    // Now edit a page using Inter without `has`: build 2 gets it OTA, build 1 still stays on store.
+    project.write("app.drip", &missing_all.replace("\"Logo\"", "\"Brand\""));
+    let said = project.release();
+    assert!(
+        said.contains("Only with an app from the store for build 1:"),
+        "{said}"
+    );
+    assert!(said.contains("Over the air to build 2:"), "{said}");
+    assert!(!said.contains("Over the air to build 1"), "{said}");
+    assert!(!said.contains("The store needs"), "{said}");
+
+    // A phone on build 1 refuses build 2's signed list even if handed to it directly.
+    let two = project.build(2).short_name();
+    let (mut phone1, _) = project.phone("phone1", 1);
+    let wrong = project.read(&format!("release/server/{two}/0.list"));
+    let err = phone1.offer(&wrong).unwrap_err().to_string();
+    assert!(err.contains("the file fonts/Inter.ttf is missing"), "{err}");
+
+    // Guarding with `if has font/picture/icon` lets build 1 get the update over the air,
+    // while build 2 compiles to the exact same bytecode it already has.
+    let guarded = "theme App {\n  fonts {\n    title: if has font(\"Inter\") { font(\"Inter\", 20) } else { font(\"Sans\", 20) }\n  }\n}\n\
+                   screen Home() {\n  if has picture(\"logo.png\") { image(picture(\"logo.png\"), about: \"Brand\") } else { text(\"Brand\") }\n  if has icon(\"bell\") { icon(\"bell\") } else { text(\"Bell\") }\n}\n\
+                   fn main() { open(Home()) }\n";
+    project.write("app.drip", guarded);
+    let said = project.release();
+    assert!(said.contains("Over the air to build 1:"), "{said}");
+    assert!(said.contains("Nothing new for build 2"), "{said}");
+    assert!(!said.contains("Only with an app from the store"), "{said}");
+
+    // A further script edit now goes over the air to BOTH build 1 and build 2.
+    let guarded2 = guarded.replace("\"Brand\"", "\"Brand 2\"");
+    project.write("app.drip", &guarded2);
+    let said = project.release();
+    assert!(said.contains("Over the air to build 1:"), "{said}");
+    assert!(said.contains("Over the air to build 2:"), "{said}");
+    assert!(!said.contains("Only with an app from the store"), "{said}");
+
+    // A dynamically worked-out name produces a warning with file and line, without blocking the release.
+    let dynamic = "screen Home(kind: text) {\n  icon(kind)\n}\n\
+                   fn main() { open(Home(\"bell\")) }\n";
+    project.write("app.drip", dynamic);
+    let (ok, said) = project.tried();
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("Warning: the icon name is worked out while the app runs"),
+        "{said}"
+    );
+    assert!(said.contains("app.drip:2:"), "{said}");
+
+    // Replacing a bundled file's bytes triggers a new store build (build 3).
+    project.write("app.drip", guarded);
+    project.write("fonts/Inter.ttf", "ttf-v2");
+    let said = project.release();
+    assert!(
+        said.contains("The store needs build 3:\n  the files of the app changed\n"),
+        "{said}"
+    );
+
+    // `drip built` checks that the finished assets folder or `.apk` really has the listed files.
+    puts_together(&project);
+    let built = |extra: &[&str]| {
+        let mut args = vec!["built", "app.drip", "AndroidManifest.xml"];
+        args.extend_from_slice(&FINISHED);
+        args.extend_from_slice(extra);
+        project.drip(&args)
+    };
+    // Without an assets folder or `.apk`, `drip built` refuses because build 3 has bundled files.
+    let (ok, text) = built(&[]);
+    assert!(
+        !ok && text.contains("Name the folder of assets or the `.apk`"),
+        "{text}"
+    );
+
+    // With an assets folder missing `fonts/Inter.ttf`: fails.
+    project.write("out/assets/pictures/logo.png", "png-logo");
+    project.write("out/assets/icons/bell.png", "png-bell");
+    let (ok, text) = built(&["out/assets"]);
+    assert!(
+        !ok && text.contains("the file fonts/Inter.ttf is in the app's list, and not here"),
+        "{text}"
+    );
+
+    // With stale bytes for `fonts/Inter.ttf`: fails.
+    project.write("out/assets/fonts/Inter.ttf", "ttf-v1");
+    let (ok, text) = built(&["out/assets"]);
+    assert!(!ok && text.contains("differ from build 3"), "{text}");
+
+    // With exact matching files: passes!
+    project.write("out/assets/fonts/Inter.ttf", "ttf-v2");
+    let (ok, text) = built(&["out/assets"]);
+    assert!(ok, "{text}");
+
+    // With an extra unlisted file: fails.
+    project.write("out/assets/icons/extra.png", "extra");
+    let (ok, text) = built(&["out/assets"]);
+    assert!(
+        !ok && text.contains("the file icons/extra.png is here, and not in the app's list"),
+        "{text}"
+    );
+
+    // Also works with a finished `.apk` (ZIP).
+    let good_apk = mini_zip(&[
+        ("assets/fonts/Inter.ttf", b"ttf-v2"),
+        ("assets/pictures/logo.png", b"png-logo"),
+        ("assets/icons/bell.png", b"png-bell"),
+        ("classes.dex", b"dex"),
+    ]);
+    std::fs::write(project.0.join("out/good.apk"), good_apk).unwrap();
+    let (ok, text) = built(&["out/good.apk"]);
+    assert!(ok, "{text}");
+
+    let bad_apk = mini_zip(&[
+        ("assets/pictures/logo.png", b"png-logo"),
+        ("assets/icons/bell.png", b"png-bell"),
+    ]);
+    std::fs::write(project.0.join("out/bad.apk"), bad_apk).unwrap();
+    let (ok, text) = built(&["out/bad.apk"]);
+    assert!(
+        !ok && text.contains("the file fonts/Inter.ttf is in the app's list, and not here"),
+        "{text}"
+    );
+}

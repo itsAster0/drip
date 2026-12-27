@@ -21,8 +21,8 @@ rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" .keys
 
 "$drip" build main.drip "$out/app"
 cp "$out/app" "$out/assets/app"
-# What `picture("logo.png")` and `icon("bell")` show.
-for folder in pictures icons; do
+# What `font("Inter", 16)`, `picture("logo.png")` and `icon("bell")` use.
+for folder in fonts pictures icons; do
   [ ! -d $folder ] || cp -R $folder "$out/assets/"
 done
 # Also the manifest, with what the plugins bring.

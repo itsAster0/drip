@@ -1,5 +1,6 @@
 //! The compiler of Drip. It reads source into a tree, formats it, and works out its names and types.
 
+mod assets;
 mod at;
 mod build;
 mod check;
@@ -34,8 +35,11 @@ pub mod typed;
 mod uses;
 mod words;
 
+pub use assets::{AssetUse, named_assets};
 pub use at::{Choice, Fit, Place, at, choices};
-pub use build::{Ask, Built, Run, SavedType, build, build_for, build_to_run, cannot_run, saved};
+pub use build::{
+    Ask, Built, Run, SavedType, build, build_for, build_for_assets, build_to_run, cannot_run, saved,
+};
 pub use check::{Checked, Source, Written, check, closest};
 pub use docs::{Docs, Offer, built_in, docs};
 pub use error::{Edit, Error, Note, Span, place, show_place};
@@ -52,6 +56,7 @@ pub use rename::{Renamed, Renames};
 pub use screens_asked::{ScreenPart, ScreenWarning, check_screens, screen_checks};
 pub use show::{Half, Looked, Why, duration, quoted};
 pub use texts::{IN_TEXTS, Missing, ORIGINAL, Texts, missing, translate, untranslated};
+pub use tree::AssetKind;
 pub use uses::{ignored, targets, warnings};
 
 /// Every target name that `targets` in `app.drip` knows.

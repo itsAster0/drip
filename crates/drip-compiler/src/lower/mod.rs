@@ -20,9 +20,11 @@ mod words;
 pub(crate) use sources::saved;
 use sources::{Given, Own, Source};
 
+use crate::assets::{AssetUse, const_text};
 use crate::error::{Error, Span};
 use crate::growth;
 use crate::ir::{BlockId, End, Func, FuncId, Place, Slot, Step, What};
+use crate::tree::AssetKind;
 use crate::typed::*;
 use drip_code::{Op, Type as Raw};
 use std::borrow::Cow;
@@ -57,6 +59,8 @@ pub(crate) enum Tells {
 
 /// Whether the app build that the module is for has this part of an effect.
 pub(crate) type Has<'t> = &'t dyn Fn(Id, usize) -> bool;
+/// Whether the app build that the module is for has this bundled asset file (`fonts/...`, `pictures/...`, `icons/...`).
+pub(crate) type HasAsset<'t> = &'t dyn Fn(&str) -> bool;
 
 /// Which function of the module something is.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -412,6 +416,8 @@ pub struct Made<'t> {
     pub(crate) heard: Vec<Heard>,
     /// The native views, such as `maps.Map`, and where.
     pub(crate) phones: Vec<Shown>,
+    /// Bundled fonts, pictures and icons used by each lowered function.
+    pub(crate) assets: Vec<(AssetUse, FuncId)>,
     /// Each `let` of a file that isn't written as a plain value.
     pub(crate) lets: HashSet<Id>,
     /// Something in it depends on what the app build has.
@@ -466,6 +472,7 @@ pub(crate) struct Lower<'t> {
     /// Effects are answered by the test, and not asked.
     test: bool,
     has: Has<'t>,
+    has_asset: HasAsset<'t>,
     /// How many small functions each declaration has so far.
     smalls: HashMap<Id, usize>,
     /// Functions that a test answers or counts.
@@ -479,6 +486,7 @@ pub(crate) struct Lower<'t> {
     others: Vec<FuncId>,
     heard: Vec<Heard>,
     phones: Vec<Shown>,
+    assets: Vec<(AssetUse, FuncId)>,
     lets: HashSet<Id>,
     by_build: std::cell::Cell<bool>,
     /// Views that have a default (unnamed) look, maybe inside a theme.
@@ -501,8 +509,9 @@ pub(crate) fn lower<'t>(
     roots: &[Id],
     tells: Tells,
     has: Has<'t>,
+    has_asset: HasAsset<'t>,
 ) -> (Made<'t>, Vec<(FuncId, String)>) {
-    let (made, ids, _) = lower_with(app, roots, tells, has, None);
+    let (made, ids, _) = lower_with(app, roots, tells, has, has_asset, None);
     (made, ids)
 }
 
@@ -512,7 +521,7 @@ pub(crate) fn lower_checked<'t>(
     roots: &[Id],
     skip: Option<&'t HashSet<Key>>,
 ) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
-    lower_with(app, roots, Tells::Nothing, &|_, _| true, skip)
+    lower_with(app, roots, Tells::Nothing, &|_, _| true, &|_| true, skip)
 }
 
 fn lower_with<'t>(
@@ -520,9 +529,10 @@ fn lower_with<'t>(
     roots: &[Id],
     tells: Tells,
     has: Has<'t>,
+    has_asset: HasAsset<'t>,
     skip: Option<&'t HashSet<Key>>,
 ) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
-    let mut lower = Lower::of(app, has, skip);
+    let mut lower = Lower::of(app, has, has_asset, skip);
     lower.test = roots
         .iter()
         .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_) | DeclKind::Always(_)));
@@ -591,6 +601,7 @@ fn lower_with<'t>(
         others: lower.others,
         heard: lower.heard,
         phones: lower.phones,
+        assets: lower.assets,
         lets: lower.lets,
         by_build: lower.by_build.get(),
     };
@@ -625,7 +636,12 @@ fn new_block(place: Place) -> crate::ir::Block {
 }
 
 impl<'t> Lower<'t> {
-    fn of(app: &'t App, has: Has<'t>, skip: Option<&'t HashSet<Key>>) -> Self {
+    fn of(
+        app: &'t App,
+        has: Has<'t>,
+        has_asset: HasAsset<'t>,
+        skip: Option<&'t HashSet<Key>>,
+    ) -> Self {
         let language = app.files.len() - 1;
         let mut names: HashMap<&str, Vec<Id>> = HashMap::new();
         for (id, decl) in app.decls.iter().enumerate() {
@@ -702,6 +718,7 @@ impl<'t> Lower<'t> {
             given: HashMap::new(),
             test: false,
             has,
+            has_asset,
             smalls: HashMap::new(),
             answered: HashSet::new(),
             works: HashMap::new(),
@@ -710,6 +727,7 @@ impl<'t> Lower<'t> {
             others: vec![],
             heard: vec![],
             phones: vec![],
+            assets: vec![],
             lets: HashSet::new(),
             by_build: std::cell::Cell::new(false),
             default_looks,

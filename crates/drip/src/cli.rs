@@ -332,11 +332,11 @@ pub enum Command {
     ///
     /// A phone believes that list. So run this on what goes into the app, before anybody gets it.
     #[command(after_help = "Example:
-  drip built main.drip AndroidManifest.xml out/lib/*/libdrip.so out/dex/classes.dex")]
+  drip built main.drip AndroidManifest.xml out/lib/*/libdrip.so out/dex/classes.dex out/assets")]
     Built {
         #[command(flatten)]
         app: AppAndManifest,
-        /// Each `libdrip.so` and each `classes.dex` that goes into the app
+        /// Each `libdrip.so`, each `classes.dex`, and the assets folder or `.apk` when the app has bundled files
         #[arg(value_hint = ValueHint::FilePath)]
         files: Vec<String>,
     },

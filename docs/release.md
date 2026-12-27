@@ -23,7 +23,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Date | When it was made, in seconds since 1970, as `u64` |
 | First key | How often it was replaced (its turn) as `u32`, then the length of the public key as one byte, and the key |
 | Types | A list: name, then `0` for a handle, `1` and a type for a `new` type, `2` and a list of fields (name, type, `1` when it has a default), or `3` and a list of cases (name, list of types) |
-| Features | A list: kind (version of the instructions 0, effect 1, part 2, event 3, effect that is only told 4), name, a list of inputs (name, type), and the type of the result |
+| Features | A list: kind (version of the instructions 0, effect 1, part 2, event 3, effect that is only told 4, bundled file 5), name, a list of inputs (name, type), and the type of the result |
 | Saved values | A list: name, type |
 | Gone | A list of names of saved values that may leave the phone. One that is among those above too is a name from before |
 | Web addresses | A list of texts from `a-z 0-9 . - : *` |
@@ -250,6 +250,23 @@ release says, and `check` runs after every edit and stays quick.
 - **An effect has no version number.** What it looks like is compared, as for [`has`](design.md#when-a-plugin-adds-native-code).
 - When a build has an effect but not a permission that it needs by now, the build gets no release, and the message says so.
 
+### Fonts, pictures and icons
+
+Bundled files in `fonts/*.ttf`, `pictures/*` and `icons/*.png` live inside the APK's `assets/` folder. Two ways were compared:
+
+| Way | Gains | Costs |
+|---|---|---|
+| **Carry them over the air** in the release | Adding a font, picture or icon needs no store build | Breaks the rule that over-the-air updates carry only small bytecode modules (27–124 kB) and so need no Wi-Fi-only switch; slows every cold start because `Releases::start` hashes every release file; adds asset-path mapping in `List` and Android's `Texts.kt`/`ImagePart.kt`; keeps old media in `release/server/files` for rollback; dynamic names still cannot tell which files to ship |
+| **Keep them in the APK** and list them as capabilities (`Kind::Asset`) | Over-the-air updates stay tiny and cold starts stay fast; uses the existing build-capability check, `short_name`, phone-side `lacks` and `has`; no runtime asset loader changes | Adding, removing or replacing a bundled file needs a store build (media that changes often already comes over HTTP via plugins) |
+
+**Choice: keep them in the APK and put each bundled file in the build's list.**
+
+- Each build's list names every `fonts/*.ttf`, `pictures/*` and `icons/*.png` present in the app folder, and `builds/<n>.native` keeps their combined SHA-256 so replacing a file's bytes triggers a store build too.
+- A font family that Android provides itself (`Sans`, `Serif`, `Monospace`, `sans-serif`, `serif`, `monospace`, `cursive`, `casual`, or `""`) needs no file in `fonts/`.
+- A name written in the source (`font("Inter", 16)`, `picture("logo.png")`, `icon("bell")`) that an older build lacks keeps that build on the store (`Only with an app from the store`), naming the file and line. To reach that build over the air too, guard it with `if has font("Inter") { .. } else { .. }` (or `has picture("..")`, `has icon("..")`).
+- A name that is worked out while the app runs (such as `icon(name)`) gives a warning with its file and line, because `drip release` cannot tell which builds have it.
+- `drip check` reports an error when a named font, picture or icon is missing from the app's folder (outside `test` blocks), and `drip release` refuses to build when the current app folder lacks it.
+
 **Web addresses.** A file's `needs Http("a.com")` is in the module, next to each call. [`needs::allow`](../crates/drip-code/src/needs.rs)
 has to come before a plugin hears of a call. It takes only `https://`, and refuses what libraries read in different ways, such as
 `https://a.com@b.com`. `/marks` belongs to the only host of the file, and is refused when there are several, so that a form never goes to
@@ -258,13 +275,14 @@ the wrong one. A plugin that follows a redirect has to ask `allow` again.
 ### Whether the list of an app build is true
 
 A phone believes the list inside its app. If that promises too much, a release comes that asks for something nobody there can do. So the last step of
-the build is `drip built app.drip AndroidManifest.xml <each libdrip.so> <each classes.dex>`. It stops unless all of this is true:
+the build is `drip built app.drip AndroidManifest.xml <each libdrip.so> <each classes.dex> [assets folder or app.apk]`. It stops unless all of this is true:
 
 - `release/app` belongs to the newest build in `release/builds`, and its files are whole.
 - The manifest has the same app id and the same permissions as the list. A permission that a library adds later is found here.
 - **The finished files were built from the native code that the list describes.** `drip native` makes a name out of each native half, the engine, and
   every feature and type that the scripts can ask them for. The name goes into `Plugins.kt` and into the library, and `drip built` looks for it in the bytes.
 - Every plugin of the build runs on the [target](spec.md#targets) of each `libdrip.so`, which its folder says, such as `arm64-v8a`.
+- When the build has files in `fonts/`, `pictures/` or `icons/`, the finished assets folder or `.apk` contains those exact files (and for a folder, their exact bytes).
 
 | Decision | Reason |
 |---|---|

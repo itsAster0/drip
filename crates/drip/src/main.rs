@@ -1,6 +1,7 @@
 //! The `drip` command.
 
 mod app;
+mod assets;
 mod built;
 mod channel;
 mod cli;

@@ -1178,6 +1178,54 @@ impl Reader<'_> {
             }
             Kind::Name if text == "has" && self.ahead(1) == Kind::Name => {
                 self.bump();
+                if matches!(self.text(self.at), "font" | "picture" | "icon")
+                    && self.ahead(1) == Kind::ParenOpen
+                {
+                    let kind = match self.text(self.at) {
+                        "font" => AssetKind::Font,
+                        "picture" => AssetKind::Picture,
+                        _ => AssetKind::Icon,
+                    };
+                    let what = kind.label();
+                    let example = match kind {
+                        AssetKind::Font => "has font(\"Inter\")",
+                        AssetKind::Picture => "has picture(\"logo.png\")",
+                        AssetKind::Icon => "has icon(\"bell\")",
+                    };
+                    self.bump();
+                    self.tighten();
+                    let (open, errors) = (self.at, self.errors.len());
+                    let mut values = self.list(Kind::ParenClose, Self::value).into_iter();
+                    let (Some(arg), None) = (values.next(), values.next()) else {
+                        if self.errors.len() > errors {
+                            return Err(Stop);
+                        }
+                        return Err(self.error_at(
+                            self.span(open),
+                            format!("`has {what}` takes one text"),
+                            &format!("write `{example}`"),
+                        ));
+                    };
+                    let name = match arg.kind {
+                        ExprKind::Text(pieces) => match pieces.as_slice() {
+                            [] => Some(String::new()),
+                            [Piece::Text(text)] => Some(text.clone()),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let Some(name) = name else {
+                        return Err(self.error_at(
+                            arg.span,
+                            format!("`has {what}` needs a name written as text"),
+                            &format!("write `{example}`"),
+                        ));
+                    };
+                    return Ok(Expr {
+                        kind: ExprKind::HasAsset(kind, name),
+                        span: self.span(start),
+                    });
+                }
                 let path = self.path("something that the phone does")?;
                 return Ok(Expr {
                     kind: ExprKind::Has(path),

@@ -565,9 +565,60 @@ pub enum ExprKind {
     },
     /// `has Camera.scan`
     Has(Path),
+    /// `has font("Inter")`, `has picture("logo.png")` or `has icon("bell")`
+    HasAsset(AssetKind, String),
     /// `fail("why")`, `fail(err)` or `fail(err, "why")`
     Fail(Box<Expr>, Option<Box<Expr>>),
     Paren(Box<Expr>),
+}
+
+/// A bundled file that lives inside the APK's `assets/` folder.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum AssetKind {
+    Font,
+    Picture,
+    Icon,
+}
+
+impl AssetKind {
+    /// Path inside the app folder and inside the APK's `assets/`.
+    pub fn path(self, name: &str) -> String {
+        match self {
+            AssetKind::Font => format!("fonts/{name}.ttf"),
+            AssetKind::Picture => format!("pictures/{name}"),
+            AssetKind::Icon => format!("icons/{name}.png"),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AssetKind::Font => "font",
+            AssetKind::Picture => "picture",
+            AssetKind::Icon => "icon",
+        }
+    }
+
+    pub fn has_example(self, name: &str) -> String {
+        format!("has {}({name:?})", self.label())
+    }
+
+    /// Standard phone font families that do not need a file in `fonts/`.
+    pub fn is_system_font(name: &str) -> bool {
+        matches!(
+            name.to_ascii_lowercase().as_str(),
+            "" | "sans"
+                | "serif"
+                | "monospace"
+                | "sans-serif"
+                | "sans-serif-condensed"
+                | "sans-serif-medium"
+                | "sans-serif-light"
+                | "sans-serif-thin"
+                | "sans-serif-black"
+                | "cursive"
+                | "casual"
+        )
+    }
 }
 
 #[derive(Clone, Debug)]

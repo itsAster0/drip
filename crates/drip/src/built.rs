@@ -1,9 +1,10 @@
 //! `drip built`: whether the finished app is the one that its list promises. A phone believes that list, so a wrong one would let a release
 //! through that asks for something nobody there can do.
 
+use crate::assets;
 use crate::release::{Kept, Result, at, folder_of, list_inside, one, read, say};
 use crate::targets;
-use drip_engine::release::{List, file_path, sha256};
+use drip_engine::release::{Kind, List, file_path, sha256};
 use drip_release::{Manifest, Plugin, mark, runs};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -122,26 +123,92 @@ fn compare(project: &Path, manifest_path: &Path, files: &[String]) -> Result<Str
         problems
             .push("Name each `libdrip.so` and each `classes.dex` that goes into the app".into());
     }
+    // Bundled fonts, pictures and icons: checked against an assets folder or a finished `.apk`.
+    let expected_assets: BTreeSet<String> = list
+        .features
+        .keys()
+        .filter(|it| it.kind == Kind::Asset)
+        .map(|it| it.name.clone())
+        .collect();
+    let mut checked_assets = false;
+    for path in files.iter().map(Path::new) {
+        if path.is_dir() {
+            checked_assets = true;
+            let found = assets::in_folder(path)?;
+            let found_names: BTreeSet<String> = found.keys().cloned().collect();
+            let mut mismatch = false;
+            for name in expected_assets.difference(&found_names) {
+                mismatch = true;
+                problems.extend(wrong(
+                    path,
+                    &format!("the file {name} is in the app's list, and not here"),
+                ));
+            }
+            for name in found_names.difference(&expected_assets) {
+                mismatch = true;
+                problems.extend(wrong(
+                    path,
+                    &format!("the file {name} is here, and not in the app's list"),
+                ));
+            }
+            if !mismatch && assets::hash(&found).as_ref() != build.app.native.get("assets") {
+                problems.extend(wrong(
+                    path,
+                    &format!(
+                        "the files in `fonts`, `pictures` or `icons` differ from build {}",
+                        build.number
+                    ),
+                ));
+            }
+        } else if path.extension().is_some_and(|it| it == "apk") {
+            checked_assets = true;
+            let found_names = assets::in_apk(path)?;
+            for name in expected_assets.difference(&found_names) {
+                problems.extend(wrong(
+                    path,
+                    &format!("the file {name} is in the app's list, and not here"),
+                ));
+            }
+            for name in found_names.difference(&expected_assets) {
+                problems.extend(wrong(
+                    path,
+                    &format!("the file {name} is here, and not in the app's list"),
+                ));
+            }
+        }
+    }
+    if !expected_assets.is_empty() && !checked_assets {
+        problems.push(format!(
+            "Name the folder of assets or the `.apk` that goes into the app, because build {} has files in `fonts`, `pictures` or `icons`",
+            build.number
+        ));
+    }
+
     if !problems.is_empty() {
         return Err(problems);
     }
+    let native_count = files
+        .iter()
+        .map(Path::new)
+        .filter(|path| path.extension().is_some_and(|it| it == "so" || it == "dex"))
+        .count();
     Ok(format!(
         "Build {} can do what its list says: {} native files, {} permissions and release {}",
         build.number,
-        files.len(),
+        native_count,
         list.permissions.len(),
         list.number
     ))
 }
 
-/// Reads `plugin.drip` for each native plugin named by this build (excluding `engine`).
+/// Reads `plugin.drip` for each native plugin named by this build (excluding `engine` and `assets`).
 fn native_plugins(
     project: &Path,
     native: &BTreeMap<String, drip_engine::release::Name>,
 ) -> Result<BTreeMap<String, Plugin>> {
     let mut out = BTreeMap::new();
     for name in native.keys() {
-        if name == "engine" {
+        if name == "engine" || name == "assets" {
             continue;
         }
         let native_dir = project.join("plugins").join(name).join("native");

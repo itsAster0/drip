@@ -789,6 +789,8 @@ pub enum ExprKind {
     },
     /// An effect and one of its parts, or a view that shows a native one.
     Has(Id, Option<usize>),
+    /// A bundled font, picture or icon of the app.
+    HasAsset(crate::tree::AssetKind, String),
     Fail {
         /// An error, or a text that becomes `.Failed`.
         why: Box<Expr>,

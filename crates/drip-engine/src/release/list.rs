@@ -96,6 +96,8 @@ pub enum Kind {
     Event,
     /// An effect that is only told something. Nobody waits for it.
     Tell,
+    /// A bundled file in the APK: `fonts/<name>.ttf`, `pictures/<name>` or `icons/<name>.png`.
+    Asset,
 }
 
 /// What a feature looks like from the script.
@@ -149,6 +151,7 @@ impl fmt::Display for Feature {
             Kind::Effect | Kind::Tell => write!(f, "the effect {}", self.name),
             Kind::Part => write!(f, "the part {}", self.name),
             Kind::Event => write!(f, "the event {}", self.name),
+            Kind::Asset => write!(f, "the file {}", self.name),
         }
     }
 }
@@ -536,6 +539,7 @@ impl<'a> Reader<'a> {
             [2] => Kind::Part,
             [3] => Kind::Event,
             [4] => Kind::Tell,
+            [5] => Kind::Asset,
             _ => return Err(NEWER),
         };
         let name = self.text()?;
@@ -660,6 +664,32 @@ mod tests {
     fn gives_the_same_list_back() {
         let bytes = sample().encode().unwrap();
         assert_eq!(List::decode(&bytes), Ok(sample()));
+    }
+
+    #[test]
+    fn bundled_files_are_part_of_what_a_build_can_do() {
+        let mut with_font = sample();
+        with_font.features.insert(
+            Feature {
+                kind: Kind::Asset,
+                name: "fonts/Inter.ttf".into(),
+            },
+            Look {
+                inputs: vec![],
+                result: Type::Nil,
+            },
+        );
+        let bytes = with_font.encode().unwrap();
+        assert_eq!(List::decode(&bytes), Ok(with_font.clone()));
+        assert_ne!(with_font.short_name(), sample().short_name());
+        assert_eq!(
+            crate::release::lacks(&sample(), &with_font),
+            [crate::release::Lack::Missing(Feature {
+                kind: Kind::Asset,
+                name: "fonts/Inter.ttf".into(),
+            })]
+        );
+        assert_eq!(crate::release::lacks(&with_font, &sample()), []);
     }
 
     /// Written by hand from `docs/release.md`, so a mistake that both sides share shows up.

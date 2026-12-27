@@ -574,6 +574,13 @@ impl<'t> Lower<'t> {
             let start = self.text_of(&format!("call {ty}"));
             values.push(vec![start]);
         }
+        if name == "icon" {
+            self.note_asset(
+                AssetKind::Icon,
+                call.inputs.first().and_then(Option::as_ref),
+                span,
+            );
+        }
         if name == "phone" {
             // Two plugins can have a class with the same name.
             let class = call.inputs.first().and_then(Option::as_ref);

@@ -130,6 +130,7 @@ fn scanner(can: &List) -> Result<Made, String> {
     Ok(Made {
         list,
         modules: vec![module(1), module(if has { 10 } else { 11 }), module(3)],
+        ..Made::default()
     })
 }
 
@@ -138,6 +139,7 @@ fn unchanged(_: &List) -> Result<Made, String> {
     Ok(Made {
         list: http(0).list,
         modules: vec![module(1), module(2)],
+        ..Made::default()
     })
 }
 
@@ -506,6 +508,7 @@ fn computer_and_phone_agree() {
         let make = |rng: &mut Rng, number| Made {
             list: random_list(rng),
             modules: vec![module(number)],
+            ..Made::default()
         };
         let agree = |past: &[List], running: &List, made: Made, phone: Option<&mut Releases>| {
             let number = past.last().map_or(1, |list| list.number) + 1;
@@ -753,6 +756,7 @@ fn every_build_hears_the_weight_of_skipped_releases_and_the_newest_note() {
             Ok(Made {
                 list: http(0).list,
                 modules: vec![module(n)],
+                ..Made::default()
             })
         };
         super::plan(&builds, &now, past, &History::default(), NOW, about, make)
@@ -1240,6 +1244,7 @@ fn removed_builds_never_reuse_a_build_number_or_go_backwards() {
             Ok(Made {
                 list: http(0).list,
                 modules: vec![module(n)],
+                ..Made::default()
             })
         }
     };

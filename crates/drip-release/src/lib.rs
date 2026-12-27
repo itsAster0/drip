@@ -18,8 +18,8 @@ use std::path::Path;
 
 use drip_code::{check, decode};
 use drip_engine::release::{
-    File, Key, Lack, List, MAX_FILE, MAX_NOTE_CHARS, Name, Signer, Type, Verify, Weight, accept,
-    join, lacks, open, saved_changes, sha256,
+    File, Key, Kind, Lack, List, MAX_FILE, MAX_NOTE_CHARS, Name, Signer, Type, Verify, Weight,
+    accept, join, lacks, open, saved_changes, sha256,
 };
 
 pub use back::{Back, Before, History, Sent, back};
@@ -63,11 +63,13 @@ pub struct Build {
 }
 
 /// What the compiler makes for one kind of build.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Made {
     /// Only what the scripts use. Everything about the release itself is filled in here.
     pub list: List,
     pub modules: Vec<Vec<u8>>,
+    /// Extra detail (file, line and fix) for a missing asset, keyed by its path.
+    pub lack_notes: BTreeMap<String, String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -140,7 +142,8 @@ pub fn plan(
     let next = next(&now.list.app, &now.list.key, &old, made_at, about)?;
     let number = next.number;
     let mut finish = |can: &List, who: &str| {
-        let made = make(can, who).map_err(|why| vec![why])?;
+        let mut made = make(can, who).map_err(|why| vec![why])?;
+        let lack_notes = std::mem::take(&mut made.lack_notes);
         let list = List {
             made_for: can.short_name(),
             ..next.clone()
@@ -154,7 +157,7 @@ pub fn plan(
             }
         }
         if changes.is_empty() {
-            return Ok(release);
+            return Ok((release, lack_notes));
         }
         let changes = changes.into_iter();
         Err(changes
@@ -175,10 +178,22 @@ pub fn plan(
     for (short_name, same) in alike(builds) {
         let numbers = same.iter().map(|build| build.number);
         let release = finish(&same[0].app.list, &message::builds(numbers))?;
+        let (release, lack_notes) = release;
         let has: Vec<&List> = same.iter().map(|build| runs(build, past)).collect();
         let lacks = lacks(&same[0].app.list, &release.list);
         let way = if !lacks.is_empty() {
-            Way::Store(lacks.iter().map(ToString::to_string).collect())
+            Way::Store(
+                lacks
+                    .iter()
+                    .map(|lack| match lack {
+                        Lack::Missing(feature) if feature.kind == Kind::Asset => lack_notes
+                            .get(&feature.name)
+                            .cloned()
+                            .unwrap_or_else(|| lack.to_string()),
+                        _ => lack.to_string(),
+                    })
+                    .collect(),
+            )
         } else if has.iter().all(|list| same_content(list, &release.list)) {
             Way::Nothing
         } else {
@@ -211,7 +226,7 @@ pub fn plan(
     );
     let mut store = None;
     if !why.is_empty() {
-        let inside = finish(&now.list, "the new build")?;
+        let (inside, _) = finish(&now.list, "the new build")?;
         let lacks = lacks(&now.list, &inside.list);
         if !lacks.is_empty() {
             return Err(lacks
@@ -506,8 +521,27 @@ fn differences(old: &App, new: &App) -> Vec<String> {
         "engine" => "the engine".to_string(),
         name => format!("the native half of {name}"),
     };
+    let same_assets = || {
+        old.list
+            .features
+            .keys()
+            .filter(|it| it.kind == Kind::Asset)
+            .eq(new.list.features.keys().filter(|it| it.kind == Kind::Asset))
+    };
     let mut out = Vec::new();
     for (name, contents) in &new.native {
+        if name == "assets" {
+            // Adding or removing a file is already named below; report here only when existing file bytes changed.
+            if old
+                .native
+                .get("assets")
+                .is_some_and(|before| before != contents)
+                && same_assets()
+            {
+                out.push("the files of the app changed".into());
+            }
+            continue;
+        }
         match old.native.get(name) {
             None => out.push(format!("{} is new", half(name))),
             Some(before) if before != contents => out.push(format!("{} changed", half(name))),
@@ -520,7 +554,7 @@ fn differences(old: &App, new: &App) -> Vec<String> {
     let gone = old
         .native
         .keys()
-        .filter(|name| !new.native.contains_key(*name));
+        .filter(|name| *name != "assets" && !new.native.contains_key(*name));
     out.extend(gone.map(|name| format!("{} is gone", half(name))));
     out.extend(lacks(&old.list, &new.list).iter().map(|lack| match lack {
         Lack::Missing(feature) => format!("{feature} is new"),

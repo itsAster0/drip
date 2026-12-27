@@ -93,6 +93,19 @@ impl<'t> Lower<'t> {
                 return (vec![], Type::Nil);
             }
         };
+        if self.is_language(id, "font") {
+            self.note_asset(
+                AssetKind::Font,
+                call.inputs.first().and_then(Option::as_ref),
+                span,
+            );
+        } else if self.is_language(id, "picture") {
+            self.note_asset(
+                AssetKind::Picture,
+                call.inputs.first().and_then(Option::as_ref),
+                span,
+            );
+        }
         if let Some((func, from, result)) = self.plain_call(call) {
             return (self.call_function(func, from, &result), result);
         }

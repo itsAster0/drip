@@ -697,6 +697,9 @@ impl<'a> Checker<'a> {
             } => self.if_(branches, otherwise.as_ref(), choice, span),
             Tree::Match { value, arms } => self.match_(value, arms, choice, span),
             Tree::Has(path) => self.has(path, span),
+            Tree::HasAsset(kind, name) => {
+                expr(ExprKind::HasAsset(*kind, name.clone()), Type::Bool, span)
+            }
             Tree::Fail(why, message) => self.fail(why, message.as_deref(), span),
             Tree::Paren(of) => {
                 let value = self.infer_in(of, choice);
