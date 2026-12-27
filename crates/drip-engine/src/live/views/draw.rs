@@ -834,6 +834,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         self.views.send_trails(tree);
         self.views.send_tips(tree);
+        let top = self.views.screens.last().expect("a screen").view;
         self.resolve_shared(out, tree, top);
         // What a layout read counts for the sources too, so it's asked before those are looked at.
         self.layout(out, tree, measure)?;

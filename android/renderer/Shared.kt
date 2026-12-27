@@ -1,16 +1,11 @@
 package drip.renderer
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
-import android.annotation.TargetApi
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
 import android.view.View
@@ -31,6 +26,7 @@ internal class CapturedShared(
     val numbers: FloatArray,
     val colours: IntArray,
     val hasSecond: Boolean,
+    val vel: FloatArray,
     val content: OldContent?,
 )
 
@@ -40,19 +36,6 @@ internal interface OldContent {
     val height: Int
     fun draw(canvas: Canvas, alpha: Float)
     fun release()
-}
-
-@TargetApi(29)
-private class RenderNodeContent(override val width: Int, override val height: Int, val node: RenderNode) : OldContent {
-    override fun draw(canvas: Canvas, alpha: Float) {
-        if (!canvas.isHardwareAccelerated || !node.hasDisplayList()) return
-        node.alpha = alpha
-        canvas.drawRenderNode(node)
-    }
-
-    override fun release() {
-        node.discardDisplayList()
-    }
 }
 
 private class BitmapContent(override val width: Int, override val height: Int, val bitmap: Bitmap) : OldContent {
@@ -72,15 +55,7 @@ private class BitmapContent(override val width: Int, override val height: Int, v
 private fun recordContent(root: View, width: Int, height: Int, draw: (Canvas) -> Unit): OldContent? {
     if (width <= 0 || height <= 0) return null
     if (Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated) {
-        val node = RenderNode("shared")
-        node.setPosition(0, 0, width, height)
-        val canvas = node.beginRecording()
-        try {
-            draw(canvas)
-        } finally {
-            node.endRecording()
-        }
-        return RenderNodeContent(width, height, node)
+        return From29.record(width, height, draw)
     }
     val maxW = max(1, root.width)
     val maxH = max(1, root.height)
@@ -121,7 +96,7 @@ internal fun windowRect(root: WindowPart, view: View, out: FloatArray): Boolean 
 internal fun captureShared(screen: Screen, from: BoxPart): CapturedShared? {
     val active = from.flight
     if (active != null) {
-        active.sync()
+        active.sample(System.nanoTime() / 1_000_000L)
         val w = active.curWidth.roundToInt()
         val h = active.curHeight.roundToInt()
         val content = recordContent(screen.root, w, h) { canvas -> active.drawContents(canvas) }
@@ -133,6 +108,7 @@ internal fun captureShared(screen: Screen, from: BoxPart): CapturedShared? {
             numbers = active.curNumbers.copyOf(),
             colours = active.curColours.copyOf(),
             hasSecond = active.curHasSecond,
+            vel = active.curVel.copyOf(),
             content = content,
         )
         active.cancel()
@@ -143,7 +119,11 @@ internal fun captureShared(screen: Screen, from: BoxPart): CapturedShared? {
     val numbers = FloatArray(Look.COUNT)
     val colours = IntArray(4)
     from.snapshotLook(numbers, colours)
-    val content = recordContent(screen.root, from.width, from.height) { canvas ->
+    val vel = FloatArray(SharedFlight.MIX)
+    val w = rect[2].roundToInt()
+    val h = rect[3].roundToInt()
+    val content = recordContent(screen.root, w, h) { canvas ->
+        if (from.scaleX != 1f || from.scaleY != 1f) canvas.scale(from.scaleX, from.scaleY)
         from.drawChildrenForFlight(canvas)
     }
     return CapturedShared(
@@ -154,6 +134,7 @@ internal fun captureShared(screen: Screen, from: BoxPart): CapturedShared? {
         numbers = numbers,
         colours = colours,
         hasSecond = from.hasGradient,
+        vel = vel,
         content = content,
     )
 }
@@ -179,7 +160,7 @@ internal class PendingFlight(
 }
 
 /**
- * Animates a newly arrived `shared` box from its departing partner's visual bounds, look and content.
+ * Animates a newly arrived `shared` box from its departing partner's visual bounds, look and content using [MotionRun].
  * Drawn in [WindowPart.dispatchDraw] so it stays above neighbours and unclipped by `scroll` or `cutOff` while flying.
  */
 internal class SharedFlight(
@@ -189,8 +170,7 @@ internal class SharedFlight(
     private val motion: Motion,
     @Suppress("unused") private val along: Int,
 ) {
-    private var part = 0f
-    private var animator: ValueAnimator? = null
+    private var moving: MotionRun? = null
     private var finished = false
 
     var curLeft = from.left
@@ -205,10 +185,14 @@ internal class SharedFlight(
     val curColours = from.colours.copyOf()
     var curHasSecond = from.hasSecond
         private set
+    val curVel = from.vel.copyOf()
+    private var mix = 0f
 
-    private val toRect = FloatArray(4)
+    private val goalRect = FloatArray(4)
+    private val liveRect = FloatArray(4)
     private val toNumbers = FloatArray(Look.COUNT)
     private val toColours = IntArray(4)
+    private val raw = FloatArray(MIX + 1)
     private val outline = Path()
     private val edge = Path()
     private val inside = Path()
@@ -218,38 +202,51 @@ internal class SharedFlight(
 
     fun start() {
         target.flight?.cancel()
+        if (!windowRect(screen.root, target, goalRect)) {
+            from.content?.release()
+            return
+        }
+        target.snapshotLook(toNumbers, toColours)
+        val start = FloatArray(MIX + 1)
+        val goal = FloatArray(MIX + 1)
+        val speed = FloatArray(MIX + 1)
+        start[0] = from.left
+        start[1] = from.top
+        start[2] = from.width
+        start[3] = from.height
+        goal[0] = goalRect[0]
+        goal[1] = goalRect[1]
+        goal[2] = goalRect[2]
+        goal[3] = goalRect[3]
+        from.numbers.copyInto(start, 4)
+        toNumbers.copyInto(goal, 4)
+        from.vel.copyInto(speed, 0)
+        start[MIX] = 0f
+        goal[MIX] = 1f
+        speed[MIX] = 0f
+        start.copyInto(raw)
         target.flight = this
         screen.flights += this
-        sync()
         target.invalidate()
         screen.root.invalidate()
-        val anim = motion.start { newPart ->
-            if (!finished) {
-                part = newPart
-                sync()
-                screen.root.invalidate()
-            }
-        }
-        anim.addListener(object : AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: Animator) {
-                if (!finished) finish()
-            }
-        })
-        animator = anim
+        val run = MotionRun(screen.movers, motion, start, goal, speed, FLIGHT_EPS, ::apply)
+        moving = run
+        run.start()
     }
 
     fun cancel() {
         if (finished) return
         finished = true
-        animator?.cancel()
-        animator = null
+        moving?.stop()
+        moving = null
         cleanup()
     }
 
     private fun finish() {
         if (finished) return
         finished = true
-        animator = null
+        moving?.stop()
+        moving = null
         cleanup()
     }
 
@@ -261,22 +258,62 @@ internal class SharedFlight(
         screen.root.invalidate()
     }
 
-    /** Recomputes current bounds and look against [target]'s live window position (including scroll). */
-    fun sync() {
-        if (!windowRect(screen.root, target, toRect)) return
-        target.snapshotLook(toNumbers, toColours)
-        val p = part
-        curLeft = from.left + (toRect[0] - from.left) * p
-        curTop = from.top + (toRect[1] - from.top) * p
-        curWidth = max(0f, from.width + (toRect[2] - from.width) * p)
-        curHeight = max(0f, from.height + (toRect[3] - from.height) * p)
-        val clamped = p.coerceIn(0f, 1f)
-        for (i in curNumbers.indices) {
-            val value = from.numbers[i] + (toNumbers[i] - from.numbers[i]) * p
-            curNumbers[i] = if (i == Look.ANGLE || i == Look.DOWN || i >= Look.RIGHT) value else max(0f, value)
+    private fun apply(cur: FloatArray, done: Boolean) {
+        if (finished) return
+        if (done) {
+            finish()
+            return
         }
+        cur.copyInto(raw)
+        syncLive()
+        screen.root.invalidate()
+    }
+
+    /** Samples position and velocity at [at] ms before capturing an interrupted flight. */
+    fun sample(at: Long) {
+        val run = moving
+        if (run != null && !run.done) {
+            run.sample(at)
+            run.now.copyInto(raw)
+            for (i in 0 until MIX) {
+                val clamped = when {
+                    i == 2 || i == 3 -> raw[i] < 0f
+                    i >= 4 -> when (i - 4) {
+                        Look.OPACITY -> raw[i] < 0f || raw[i] > 1f
+                        Look.SCALE -> raw[i] < 0f || raw[i] > 1000f
+                        Look.ANGLE, Look.DOWN, Look.RIGHT, Look.BELOW, Look.TURN -> false
+                        else -> raw[i] < 0f
+                    }
+                    else -> false
+                }
+                curVel[i] = if (clamped) 0f else run.vel[i]
+            }
+        } else {
+            curVel.fill(0f)
+        }
+        syncLive()
+    }
+
+    /** Tracks any live scroll or layout shift on [target] and clamps overshoot. */
+    fun syncLive() {
+        if (!windowRect(screen.root, target, liveRect)) return
+        target.snapshotLook(toNumbers, toColours)
+        curLeft = raw[0] + (liveRect[0] - goalRect[0])
+        curTop = raw[1] + (liveRect[1] - goalRect[1])
+        curWidth = max(0f, raw[2] + (liveRect[2] - goalRect[2]))
+        curHeight = max(0f, raw[3] + (liveRect[3] - goalRect[3]))
+        for (i in curNumbers.indices) {
+            val value = raw[4 + i]
+            curNumbers[i] = when (i) {
+                Look.OPACITY -> value.coerceIn(0f, 1f)
+                Look.SCALE -> value.coerceIn(0f, 1000f)
+                Look.ANGLE, Look.DOWN, Look.RIGHT, Look.BELOW, Look.TURN -> value
+                else -> max(0f, value)
+            }
+        }
+        mix = raw[MIX].coerceIn(0f, 1f)
         for (i in curColours.indices) {
-            curColours[i] = BoxPart.mix(from.colours[i], toColours[i], clamped)
+            curColours[i] = BoxPart.mix(from.colours[i], toColours[i], mix)
         }
         curHasSecond = from.hasSecond || target.hasGradient
     }
@@ -286,7 +323,7 @@ internal class SharedFlight(
 
     fun draw(canvas: Canvas) {
         if (finished) return
-        sync()
+        syncLive()
         val w = curWidth
         val h = curHeight
         if (w <= 0f || h <= 0f) return
@@ -295,9 +332,12 @@ internal class SharedFlight(
 
         val saved = canvas.save()
         canvas.translate(curLeft, curTop)
+        val turn = curNumbers[Look.TURN]
+        if (turn != 0f) canvas.rotate(turn, w / 2f, h / 2f)
         if (opacity < 0.999f) {
+            val pad = curNumbers[Look.BLUR] + abs(curNumbers[Look.DOWN])
             @Suppress("DEPRECATION")
-            canvas.saveLayerAlpha(0f, 0f, w, h, (opacity * 255f + 0.5f).toInt().coerceIn(0, 255))
+            canvas.saveLayerAlpha(-pad, -pad, w + pad, h + pad, (opacity * 255f + 0.5f).toInt().coerceIn(0, 255))
         }
         drawChrome(canvas, w, h)
         val border = curNumbers[Look.BORDER]
@@ -311,9 +351,8 @@ internal class SharedFlight(
 
     /** Draws only the crossfading children (used both during flight and when interrupted into a new flight). */
     fun drawContents(canvas: Canvas) {
-        val p = part.coerceIn(0f, 1f)
-        val oldAlpha = 1f - p
-        val newAlpha = p
+        val oldAlpha = 1f - mix
+        val newAlpha = mix
         val rtl = screen.direction == View.LAYOUT_DIRECTION_RTL
         val old = from.content
         if (old != null && oldAlpha > 0.004f) {
@@ -429,6 +468,18 @@ internal class SharedFlight(
             canvas.drawRoundRect(inset, inset, max(inset, w - inset), max(inset, h - inset), r, r, paint)
         } else {
             canvas.drawPath(path, paint)
+        }
+    }
+
+    companion object {
+        const val MIX = 4 + Look.COUNT
+
+        private val FLIGHT_EPS = FloatArray(MIX + 1) {
+            when {
+                it < 4 -> 0.5f
+                it < MIX -> BoxPart.LOOK_EPS[it - 4]
+                else -> 0.001f
+            }
         }
     }
 }

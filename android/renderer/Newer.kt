@@ -2,7 +2,9 @@ package drip.renderer
 
 import android.annotation.TargetApi
 import android.app.Activity
+import android.graphics.Canvas
 import android.graphics.ImageDecoder
+import android.graphics.RenderNode
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
@@ -55,6 +57,31 @@ internal object From28 {
 internal object From29 {
     fun cursor(view: TextView, ink: Int) {
         view.textCursorDrawable = view.textCursorDrawable?.mutate()?.apply { setTint(ink) }
+    }
+
+    fun record(width: Int, height: Int, draw: (Canvas) -> Unit): OldContent {
+        val node = RenderNode("shared")
+        node.setPosition(0, 0, width, height)
+        val canvas = node.beginRecording()
+        try {
+            draw(canvas)
+        } finally {
+            node.endRecording()
+        }
+        return object : OldContent {
+            override val width = width
+            override val height = height
+
+            override fun draw(canvas: Canvas, alpha: Float) {
+                if (!canvas.isHardwareAccelerated || !node.hasDisplayList()) return
+                node.alpha = alpha
+                canvas.drawRenderNode(node)
+            }
+
+            override fun release() {
+                node.discardDisplayList()
+            }
+        }
     }
 }
 
