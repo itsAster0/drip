@@ -433,8 +433,19 @@ fn it_offers_shared_at_box_calls() {
         "{:?}",
         here.names.iter().map(|it| &it.name).collect::<Vec<_>>()
     );
+    let partial = offered("view V() { box(sh@) { text(\"x\") } }");
+    assert!(partial.iter().any(|it| it == "shared*"), "{partial:?}");
+    let empty = offered("view V() { box(@) { text(\"x\") } }");
+    assert!(empty.iter().any(|it| it == "shared*"), "{empty:?}");
     let on_text = ask("view V() { text(\"x\", sh@ared: \"a\") }").unwrap();
     assert!(!on_text.names.iter().any(|it| it.name == "shared"));
+    let on_text_partial = offered("view V() { text(\"x\", sh@) }");
+    assert!(
+        !on_text_partial
+            .iter()
+            .any(|it| it == "shared" || it == "shared*"),
+        "{on_text_partial:?}"
+    );
     let past =
         ask("screen S() { let where = scrolled()\n  on where.pa@st(120) { up => } }").unwrap();
     assert!(
@@ -442,4 +453,6 @@ fn it_offers_shared_at_box_calls() {
         "{:?}",
         past.names.iter().map(|it| &it.name).collect::<Vec<_>>()
     );
+    let past_dot = offered("screen S() { let where = scrolled()\n  on where.@ { up => } }");
+    assert!(past_dot.iter().any(|it| it == "past(..)*"), "{past_dot:?}");
 }

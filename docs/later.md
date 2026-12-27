@@ -67,7 +67,7 @@ each begins with a design.
 | 16 | More of these plugins | The small ones that most apps need: clipboard, vibration, other apps, choosing a photo or a file. Then network and battery, fingerprint, camera and QR codes, web sockets, sound and sensors. Widgets come last, with a design of their own |
 | 17 | Values from the environment while building, with a type | [They're there](settings.md#environment-at-build-time) |
 | 18 | More limits as settings, and settings of a plugin | [They're there](settings.md), with `drip settings` for the list. What keeps users safe is never a setting |
-| 19 | [Motion between screens](#motion) | A part that two screens share and that grows from one into the other, also with the back gesture. Then how a screen comes and goes, a pager that shows its neighbours, and numbers that count. [Springs](views.md#springs) are there. Tried on one app with the rest, with frame times |
+| 19 | [Motion between screens](#motion) | Keyed `for`, same-screen `shared: key`, `on scroll.past` (all [here](views.md#shared-parts)) and [springs](views.md#springs) are there. Left: sharing a part between two screens (also with the back gesture), how a screen comes and goes, a pager that shows its neighbours, and numbers that count. Tried on one app with the rest, with frame times |
 | 20 | [A warning when a script holds up the screen](slow.md), while developing | [It's there](slow.md): thread CPU timing excluding GC, cheap sampling, phone log, `tools/android-edit`, `drip profile` and [the guide](guide/slow.md). Nothing in a release |
 | 21 | [Cheaper copies for workers](#cheaper-copies-for-workers) | Measure what the copies take. Then one packed block instead of a tree, for every type. Nothing changes in the language |
 | 22 | [`always`, `wait(until:)` and the plugin `flow`](#always-and-flow) | What an app needs to write its own limits, locks and retries in Drip. Before the port of VIT-AP Mate |
@@ -453,7 +453,7 @@ The owner's proposal of 23 December 2026 for an open question of the [spec](spec
 looks of [step 7](plan.md#7-screens-without-a-phone) are designed, and the bytes for fingers in step 9. **How it's written and what it becomes is
 now in [views.md](views.md#motion).**
 
-**Built since then:** [tracks](views.md#tracks), `move` and `rotate`, places to rest, a pager and a sheet that a finger pulls. The points went into the
+**Built since then:** [tracks](views.md#tracks), `move` and `rotate`, places to rest, a pager and a sheet that a finger pulls, keyed `for`, same-screen [`shared: key`](views.md#shared-parts) and `on scroll.past`. The points went into the
 change itself and not into a table, [for a reason](screen.md#what-moves-without-the-engine).
 
 **The goal: as flexible as Jetpack Compose, and always smooth.** Motion is described as data and the renderer runs every frame. It
@@ -465,7 +465,7 @@ always has a target, so no frame waits for the engine. Given up on purpose: any 
 | 2 | Several steps, and rows one after another | A badge that grows from 0 to 1.2, then back to 1 | Version 1, as a track |
 | 3 | What follows a finger or scrolling | A header fades while the list scrolls from 0 to 120 | Version 1, as a track. Sheets, pull to refresh and headers that shrink need it |
 | 4 | A function of your own | `fn wobble(t: num) -> num { sin(t * 12) * (1 - t) * 8 }` | Version 1, as a track |
-| 5 | A part that two screens share, found by its key | The picture in a row grows into the one on the next screen | Number 19 of [these](#next). `go` and the [back gesture](screen.md#the-back-gesture) are there |
+| 5 | A part that flies to another place, found by its key | A row in a day flies into its block in the week, or into the next screen | One screen is [there](views.md#shared-parts). Between two screens (with the [back gesture](screen.md#the-back-gesture)) stays in number 19 of [these](#next) |
 | 6 | Shapes in a `canvas` that change | A ring that fills, a line that is drawn | Later, the length of a line first. It's a track too |
 | 7 | Views of plugins with their own motion | Lottie, Rive, shaders, video | Step 10, as any native view |
 

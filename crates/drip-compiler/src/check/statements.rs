@@ -2573,6 +2573,7 @@ impl<'a> Checker<'a> {
         let value = match &tree.kind {
             Tree::Member { of, name } => {
                 let of = self.plain(of, None);
+                self.probe_member(name.span, &of.ty);
                 self.event_of(of, name, tree.span)
             }
             _ => self.plain(tree, None),

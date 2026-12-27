@@ -1522,6 +1522,11 @@ impl<'a> Checker<'a> {
             match next {
                 Some(at) => slots[at] = Some(Arg::Tree(&arg.value)),
                 None => {
+                    if let Some(view) = sig.view
+                        && matches!(arg.value.kind, Tree::Name(_))
+                    {
+                        self.probe_view_arg(arg.value.span, sig, skip, view);
+                    }
                     if good {
                         let takes = self.inputs_of(sig, skip);
                         let source = self.source(arg.value.span).to_string();
