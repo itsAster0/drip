@@ -655,9 +655,37 @@ view Switch(big: bool) {
 - **Duplicate key on one screen.** Two parts with the same key on one screen never crash or disappear: the first one in drawing order counts, and while developing the engine logs a message once per key.
 - **`less_motion` and tests jump at once.** No flight runs when "Remove animations" is on.
 - **Between two screens.** The same `shared: key` works across `go`, `back`, `open`, and tabs that switch screens. Keys still count per screen so dialogs and stacked screens never collide; the engine pairs only the previous top page (ignoring `over` dialogs and sheets) with the new top page. Opening or closing a panel over a page leaves the base page unchanged, so nothing flies into it; navigating out from a dialog pairs the old base page with the new page. A screen opened twice has two distinct screen numbers, and two `go` calls in one block skip the never-drawn middle screen and pair the old page directly with the final one.
-- **What the rest of the screens do.** When no key matches on both sides (or either partner is scrolled completely out of sight), screens switch as usual. When at least one part flies, the departing page fades out over 200 ms above the arriving page while the shared parts fly on top of both: a fade avoids both a hard cut and a lateral slide that fights the flight, matches the back gesture's fade-out, and leaves room for whole-screen transitions later. From the first frame, the departing page ignores taps, scrolls, Tab focus and screen readers, so a finger never hits the wrong screen and a screen reader sees only the new page and one shared part.
+- **What the rest of the screens do.** When no key matches on both sides (or either partner is scrolled completely out of sight), screens switch as configured in [Screens coming and going](#screens-coming-and-going). When at least one part flies, the departing page fades out over the screen's `transition` (200 ms by default) above the arriving page while the shared parts fly on top of both: a fade avoids both a hard cut and a lateral slide that fights the flight, and matches the back gesture's fade-out. From the first frame, the departing page ignores taps, scrolls, Tab focus and screen readers, so a finger never hits the wrong screen and a screen reader sees only the new page and one shared part.
 - **Interrupted anywhere.** Pressing `back` mid-flight or `go` while flying back continues from the live visual bounds and velocity. Turning the phone or closing the app cancels active flights cleanly. If a script removes the partner row below or it is scrolled out of sight, the page leaves without a flight.
 - **Zero cost without `shared`.** Tracking the last top page is one comparison per frame; pairing runs only when `shared` parts exist.
+
+### Screens coming and going
+
+An app sets how whole screens move once with `look screen`, and overrides a single screen with `look Name`. Both work at the top of a file and inside a `theme`:
+
+```
+theme Calm {
+  look screen { enter: .Slide  transition: 250ms }
+  look Photo { enter: .Fade  transition: spring(300, damping: 0.9) }
+}
+
+look Instant { enter: .None }
+```
+
+- **Default is today's behaviour.** Without `look screen` or `look Name`, pages change at once (`.None`), while a page leaving behind flying `shared` parts or after a committed back gesture fades out over 200 ms. Setting `transition` changes that time or spring too; setting `enter` without `transition` takes 200 ms.
+- **Four ways, symmetric on `back`.** `enter` takes `.None`, `.Fade`, `.Slide` (horizontally from the reading end, mirroring automatically in right-to-left) or `.Grow` (from 0.8 scale and opacity 0). `go` and non-`over` `ask` play the arriving screen's `enter` forward on top while the old page holds underneath until it finishes. `back` plays the departing screen's `enter` in reverse on top while the revealed page is live underneath. `open` (tabs and root changes) switches at once unless `shared` parts fly.
+- **Flights, dialogs and the back gesture.** When `shared` parts fly between two screens, the departing page fades out over the screen's `transition` (200 ms default) instead of sliding or growing. `over` screens (dialogs, sheets, menus) keep their motion on their panel look (`look dialog.panel`) and do not trigger page motion; navigating out from one transitions from the base page. Committing an Android 14+ back gesture finishes the departing screen's reverse way from its live mid-gesture scale and offset without jumping (fading out for `.None`, `.Fade` or flights; sliding off or shrinking out for `.Slide` and `.Grow`).
+- **Taps, screen readers and "Remove animations".** From the first frame, any departing page (holding underneath on `go` or exiting on top on `back`) drops taps, scrolls, Tab focus and screen readers, so input and TalkBack reach only the new page immediately. `less_motion` and "Remove animations" jump every screen switch at once.
+- **Interruptions and cost.** Pressing `back` while a page still enters reverses it from its live position and velocity (preserving spring speed) and drops the older holding page at once. Two `go` calls in one block skip the never-drawn middle screen; a second `go` or a back gesture mid-transition drops any older leaving page so at most one leaving page ever exists, and turning the phone drops leaving pages cleanly. When an app writes no screen look, nothing extra runs; while a page moves, the engine does no per-frame work (one block to start, one `drop` when the engine's clock ends).
+
+| Decision | Reason |
+|---|---|
+| `look screen` and `look Name`, top-level or inside `theme` | Matches `look dialog.panel`, `look sheet.panel` and `look row.toast`; switches cleanly with `Theme.use`; keeps `screen` headers structural; needs no new syntax, types or module bytes |
+| Only `enter`, `transition` and `dark`/`wide`/`less_motion` | A screen is not pressed or padded; disallowing `exit` keeps `go`/`back` symmetric and catches mistakes at build time |
+| `look Name` inherits missing fields from `look screen` and theme chain | Matches `Looks::fill` for every other part, so overriding only `enter` keeps the app's `transition` (and vice versa) |
+| `open` switches at once (unless `shared` parts fly) | Tabs and root swaps are peers, not a push onto the stack, so a global `.Slide` never slides tabs sideways |
+| Horizontal slide uses `place`; fade and grow use `look` | Reuses existing wire changes and `MotionRun` velocity handoff; lets a mid-enter back gesture layer cleanly on top of a sliding page without jumping |
+| Departing page stays in `leaving` with `HEARS = 0` and hidden `SAYS` | Zero per-frame engine work, deterministic test clock, and fingers/Tab/TalkBack hit only the new page from frame 1 |
 
 ### Tracks
 
