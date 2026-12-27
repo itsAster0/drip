@@ -158,7 +158,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         // Every language of the phone, with its own calendar.
         for (locale in android.icu.util.ULocale.getAvailableLocales()) {
             val all = table(locale.toLanguageTag(), locale.toLanguageTag())
-            check(all.size == 52 && all[1].codePointCount(0, all[1].length) == 10 && all[4].length == 3 && all[12].toInt() in 1..7 && all.drop(13).none { it.isEmpty() }) { "$all" }
+            check(all.size == 59 && all[1].codePointCount(0, all[1].length) == 10 && all[4].length == 3 && all[12].toInt() in 1..7 && all.drop(13).none { it.isEmpty() }) { "$all" }
         }
     },
 
