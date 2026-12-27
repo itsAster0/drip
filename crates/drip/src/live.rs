@@ -808,6 +808,7 @@ fn once(
     let mut beside = workers::module(&module).map(|it| Beside::new(it, limits));
     let mut live = Live::new(Vm::empty(limits), module, kept.saved, &mut said);
     live.views.warn_canvas = true;
+    live.views.warn_shared = true;
     let start = live.vm.name(start);
     let mut meter = Meter {
         on: seen.costs.is_some(),

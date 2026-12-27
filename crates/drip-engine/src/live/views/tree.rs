@@ -406,7 +406,7 @@ impl Views {
         let view = self.all[v as usize].as_ref().expect("it's dressed");
         let tale = &view.tale;
         let mut own = Set::NOTHING;
-        looks.read(
+        let shared_key = looks.read(
             &mut tale.inputs(line).skip(inputs(tale, line, part.means)),
             &mut own,
         );
@@ -827,6 +827,17 @@ impl Views {
             }
             let look = (look != Look::default()).then_some(look);
             tree.set_look(part.node, look).expect("it holds others");
+            let shared = shared_key.map(|key| {
+                let shared_motion = if now & LESS_MOTION != 0 {
+                    0
+                } else if set.got("transition").is_none() {
+                    self::motion(tree, USUAL)
+                } else {
+                    motion
+                };
+                (key, shared_motion)
+            });
+            let _ = tree.set_shared(part.node, shared);
         }
         inside
     }

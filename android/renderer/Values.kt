@@ -72,7 +72,7 @@ internal class Look(
         const val RIGHT = 11
         const val BELOW = 12
         const val TURN = 13
-        private const val COUNT = 14
+        const val COUNT = 14
 
         const val FILL = 0
         const val SECOND = 1

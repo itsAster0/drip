@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -49,6 +50,8 @@ internal class Screen(
     val glasses = ArrayList<BoxPart>()
     val scrolled = ArrayList<ScrollPart>()
     val flying = ArrayList<ScrollPart>()
+    val flights = ArrayList<SharedFlight>()
+    private val pendingFlights = ArrayList<PendingFlight>()
     val movers = Movers()
     val back = BackGesture(movers, events)
 
@@ -91,6 +94,9 @@ internal class Screen(
             if (view is ViewGroup) for (i in 0 until view.childCount) each(view.getChildAt(i))
         }
         each(root)
+        for (i in flights.indices.reversed()) flights[i].cancel()
+        for (i in pendingFlights.indices) pendingFlights[i].release()
+        pendingFlights.clear()
         events.close()
         movers.seen = false
         pictures.close()
@@ -102,6 +108,10 @@ internal class Screen(
         for (i in changes.indices) show(changes[i])
         for (view in unsettled) if (view is ScrollPart) view.settle() else (view as ImagePart).settle()
         unsettled.clear()
+        if (pendingFlights.isNotEmpty()) {
+            for (i in pendingFlights.indices) pendingFlights[i].start(this)
+            pendingFlights.clear()
+        }
         if (signedIn) {
             // The page with the password is gone, so a password manager can ask whether to keep it.
             signedIn = false
@@ -173,6 +183,16 @@ internal class Screen(
                 (view as BoxPart).offers = change.value as List<String>
             }
             TIP -> (view as BoxPart).tip = change.value as String
+            SHARE -> {
+                val to = view as BoxPart
+                val from = change.other!!.view as BoxPart
+                if (change.motion != null && ValueAnimator.areAnimatorsEnabled()) {
+                    val captured = captureShared(this, from)
+                    if (captured != null) pendingFlights += PendingFlight(to, captured, change.motion, change.a)
+                } else {
+                    from.flight?.cancel()
+                }
+            }
             FOCUS -> {
                 focus = node
                 focusAsked = true
@@ -206,6 +226,7 @@ internal class Screen(
             view.removeAllViewsInLayout()
         }
         part.reset()
+        if (view is BoxPart) view.flight?.cancel()
         if (view is ScrollPart) {
             scrolled -= view
             flying -= view
@@ -473,6 +494,51 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         var step = part
         while (step.parent !== this) step = step.parent as? View ?: return false
         return indexOfChild(step) < first
+    }
+
+    private var touchFlight: SharedFlight? = null
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        val flights = screen.flights
+        for (i in flights.indices) flights[i].draw(canvas)
+    }
+
+    private fun mapToFlight(event: MotionEvent, flight: SharedFlight): MotionEvent {
+        val mapped = MotionEvent.obtain(event)
+        val localX = if (flight.curWidth > 0f) (event.x - flight.curLeft) * flight.target.width / flight.curWidth else 0f
+        val localY = if (flight.curHeight > 0f) (event.y - flight.curTop) * flight.target.height / flight.curHeight else 0f
+        mapped.offsetLocation(localX - event.x, localY - event.y)
+        return mapped
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            touchFlight = null
+            val flights = screen.flights
+            for (i in flights.indices.reversed()) {
+                val flight = flights[i]
+                if (!flight.hit(event.x, event.y)) continue
+                val mapped = mapToFlight(event, flight)
+                val handled = flight.target.dispatchTouchEvent(mapped)
+                mapped.recycle()
+                if (handled) {
+                    touchFlight = flight
+                    return true
+                }
+            }
+        } else {
+            val active = touchFlight
+            if (active != null) {
+                val mapped = mapToFlight(event, active)
+                val handled = active.target.dispatchTouchEvent(mapped)
+                mapped.recycle()
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touchFlight = null
+                return handled
+            }
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     override fun onMeasure(width: Int, height: Int) =

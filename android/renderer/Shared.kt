@@ -1,0 +1,434 @@
+package drip.renderer
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.annotation.TargetApi
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RenderNode
+import android.graphics.Shader
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** Captured old visual state of a departing `shared` box, in window coordinates. */
+internal class CapturedShared(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+    val numbers: FloatArray,
+    val colours: IntArray,
+    val hasSecond: Boolean,
+    val content: OldContent?,
+)
+
+/** A snapshot of the old box's children for crossfading without re-wrapping or allocation per frame. */
+internal interface OldContent {
+    val width: Int
+    val height: Int
+    fun draw(canvas: Canvas, alpha: Float)
+    fun release()
+}
+
+@TargetApi(29)
+private class RenderNodeContent(override val width: Int, override val height: Int, val node: RenderNode) : OldContent {
+    override fun draw(canvas: Canvas, alpha: Float) {
+        if (!canvas.isHardwareAccelerated || !node.hasDisplayList()) return
+        node.alpha = alpha
+        canvas.drawRenderNode(node)
+    }
+
+    override fun release() {
+        node.discardDisplayList()
+    }
+}
+
+private class BitmapContent(override val width: Int, override val height: Int, val bitmap: Bitmap) : OldContent {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    override fun draw(canvas: Canvas, alpha: Float) {
+        if (bitmap.isRecycled) return
+        paint.alpha = (alpha * 255f + 0.5f).toInt().coerceIn(0, 255)
+        canvas.drawBitmap(bitmap, 0f, 0f, paint)
+    }
+
+    override fun release() {
+        if (!bitmap.isRecycled) bitmap.recycle()
+    }
+}
+
+private fun recordContent(root: View, width: Int, height: Int, draw: (Canvas) -> Unit): OldContent? {
+    if (width <= 0 || height <= 0) return null
+    if (Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated) {
+        val node = RenderNode("shared")
+        node.setPosition(0, 0, width, height)
+        val canvas = node.beginRecording()
+        try {
+            draw(canvas)
+        } finally {
+            node.endRecording()
+        }
+        return RenderNodeContent(width, height, node)
+    }
+    val maxW = max(1, root.width)
+    val maxH = max(1, root.height)
+    val w = min(width, maxW)
+    val h = min(height, maxH)
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    draw(canvas)
+    return BitmapContent(w, h, bitmap)
+}
+
+/** Computes [view]'s visual bounds in [root] coordinates, taking every scroll and translation into account. */
+internal fun windowRect(root: WindowPart, view: View, out: FloatArray): Boolean {
+    var x = 0f
+    var y = 0f
+    var cur: View = view
+    while (cur !== root) {
+        val parent = cur.parent as? ViewGroup ?: return false
+        x += cur.left + cur.translationX - parent.scrollX
+        y += cur.top + cur.translationY - parent.scrollY
+        cur = parent
+    }
+    val w = view.width.toFloat()
+    val h = view.height.toFloat()
+    val sx = view.scaleX
+    val sy = view.scaleY
+    val scaledW = w * sx
+    val scaledH = h * sy
+    // Android scales around the centre of the view.
+    out[0] = x + (w - scaledW) / 2f
+    out[1] = y + (h - scaledH) / 2f
+    out[2] = scaledW
+    out[3] = scaledH
+    return true
+}
+
+/** Captures [from] before it is dropped: from its active flight if mid-motion, otherwise from the view tree. */
+internal fun captureShared(screen: Screen, from: BoxPart): CapturedShared? {
+    val active = from.flight
+    if (active != null) {
+        active.sync()
+        val w = active.curWidth.roundToInt()
+        val h = active.curHeight.roundToInt()
+        val content = recordContent(screen.root, w, h) { canvas -> active.drawContents(canvas) }
+        val captured = CapturedShared(
+            left = active.curLeft,
+            top = active.curTop,
+            width = active.curWidth,
+            height = active.curHeight,
+            numbers = active.curNumbers.copyOf(),
+            colours = active.curColours.copyOf(),
+            hasSecond = active.curHasSecond,
+            content = content,
+        )
+        active.cancel()
+        return captured
+    }
+    val rect = FloatArray(4)
+    if (!windowRect(screen.root, from, rect)) return null
+    val numbers = FloatArray(Look.COUNT)
+    val colours = IntArray(4)
+    from.snapshotLook(numbers, colours)
+    val content = recordContent(screen.root, from.width, from.height) { canvas ->
+        from.drawChildrenForFlight(canvas)
+    }
+    return CapturedShared(
+        left = rect[0],
+        top = rect[1],
+        width = rect[2],
+        height = rect[3],
+        numbers = numbers,
+        colours = colours,
+        hasSecond = from.hasGradient,
+        content = content,
+    )
+}
+
+/** Queued during `Screen.show` and started right after `ScrollPart.settle()` so target scroll positions are final. */
+internal class PendingFlight(
+    private val target: BoxPart,
+    private val captured: CapturedShared,
+    private val motion: Motion,
+    private val along: Int,
+) {
+    fun start(screen: Screen) {
+        if (target.node == null || target.parent == null) {
+            captured.content?.release()
+            return
+        }
+        SharedFlight(screen, target, captured, motion, along).start()
+    }
+
+    fun release() {
+        captured.content?.release()
+    }
+}
+
+/**
+ * Animates a newly arrived `shared` box from its departing partner's visual bounds, look and content.
+ * Drawn in [WindowPart.dispatchDraw] so it stays above neighbours and unclipped by `scroll` or `cutOff` while flying.
+ */
+internal class SharedFlight(
+    private val screen: Screen,
+    val target: BoxPart,
+    private val from: CapturedShared,
+    private val motion: Motion,
+    @Suppress("unused") private val along: Int,
+) {
+    private var part = 0f
+    private var animator: ValueAnimator? = null
+    private var finished = false
+
+    var curLeft = from.left
+        private set
+    var curTop = from.top
+        private set
+    var curWidth = from.width
+        private set
+    var curHeight = from.height
+        private set
+    val curNumbers = from.numbers.copyOf()
+    val curColours = from.colours.copyOf()
+    var curHasSecond = from.hasSecond
+        private set
+
+    private val toRect = FloatArray(4)
+    private val toNumbers = FloatArray(Look.COUNT)
+    private val toColours = IntArray(4)
+    private val outline = Path()
+    private val edge = Path()
+    private val inside = Path()
+    private val radii = FloatArray(8)
+    private var blurFilter: BlurMaskFilter? = null
+    private var blurred = 0f
+
+    fun start() {
+        target.flight?.cancel()
+        target.flight = this
+        screen.flights += this
+        sync()
+        target.invalidate()
+        screen.root.invalidate()
+        val anim = motion.start { newPart ->
+            if (!finished) {
+                part = newPart
+                sync()
+                screen.root.invalidate()
+            }
+        }
+        anim.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (!finished) finish()
+            }
+        })
+        animator = anim
+    }
+
+    fun cancel() {
+        if (finished) return
+        finished = true
+        animator?.cancel()
+        animator = null
+        cleanup()
+    }
+
+    private fun finish() {
+        if (finished) return
+        finished = true
+        animator = null
+        cleanup()
+    }
+
+    private fun cleanup() {
+        screen.flights -= this
+        if (target.flight === this) target.flight = null
+        from.content?.release()
+        target.invalidate()
+        screen.root.invalidate()
+    }
+
+    /** Recomputes current bounds and look against [target]'s live window position (including scroll). */
+    fun sync() {
+        if (!windowRect(screen.root, target, toRect)) return
+        target.snapshotLook(toNumbers, toColours)
+        val p = part
+        curLeft = from.left + (toRect[0] - from.left) * p
+        curTop = from.top + (toRect[1] - from.top) * p
+        curWidth = max(0f, from.width + (toRect[2] - from.width) * p)
+        curHeight = max(0f, from.height + (toRect[3] - from.height) * p)
+        val clamped = p.coerceIn(0f, 1f)
+        for (i in curNumbers.indices) {
+            val value = from.numbers[i] + (toNumbers[i] - from.numbers[i]) * p
+            curNumbers[i] = if (i == Look.ANGLE || i == Look.DOWN || i >= Look.RIGHT) value else max(0f, value)
+        }
+        for (i in curColours.indices) {
+            curColours[i] = BoxPart.mix(from.colours[i], toColours[i], clamped)
+        }
+        curHasSecond = from.hasSecond || target.hasGradient
+    }
+
+    fun hit(x: Float, y: Float): Boolean =
+        x >= curLeft && x <= curLeft + curWidth && y >= curTop && y <= curTop + curHeight
+
+    fun draw(canvas: Canvas) {
+        if (finished) return
+        sync()
+        val w = curWidth
+        val h = curHeight
+        if (w <= 0f || h <= 0f) return
+        val opacity = curNumbers[Look.OPACITY].coerceIn(0f, 1f)
+        if (opacity <= 0.002f) return
+
+        val saved = canvas.save()
+        canvas.translate(curLeft, curTop)
+        if (opacity < 0.999f) {
+            @Suppress("DEPRECATION")
+            canvas.saveLayerAlpha(0f, 0f, w, h, (opacity * 255f + 0.5f).toInt().coerceIn(0, 255))
+        }
+        drawChrome(canvas, w, h)
+        val border = curNumbers[Look.BORDER]
+        trace(inside, w, h, border)
+        val clipped = canvas.save()
+        canvas.clipPath(inside)
+        drawContents(canvas)
+        canvas.restoreToCount(clipped)
+        canvas.restoreToCount(saved)
+    }
+
+    /** Draws only the crossfading children (used both during flight and when interrupted into a new flight). */
+    fun drawContents(canvas: Canvas) {
+        val p = part.coerceIn(0f, 1f)
+        val oldAlpha = 1f - p
+        val newAlpha = p
+        val rtl = screen.direction == View.LAYOUT_DIRECTION_RTL
+        val old = from.content
+        if (old != null && oldAlpha > 0.004f) {
+            val dx = if (rtl) curWidth - old.width else 0f
+            val s = canvas.save()
+            canvas.translate(dx, 0f)
+            old.draw(canvas, oldAlpha)
+            canvas.restoreToCount(s)
+        }
+        if (newAlpha > 0.004f && target.width > 0 && target.height > 0) {
+            val dx = if (rtl) curWidth - target.width else 0f
+            val s = canvas.save()
+            canvas.translate(dx, 0f)
+            if (newAlpha < 0.996f) {
+                @Suppress("DEPRECATION")
+                canvas.saveLayerAlpha(
+                    0f,
+                    0f,
+                    target.width.toFloat(),
+                    target.height.toFloat(),
+                    (newAlpha * 255f + 0.5f).toInt().coerceIn(0, 255),
+                )
+            }
+            target.drawChildrenForFlight(canvas)
+            canvas.restoreToCount(s)
+        }
+    }
+
+    private fun drawChrome(canvas: Canvas, w: Float, h: Float) {
+        val c = Look.CORNERS
+        val even = curNumbers[c] == curNumbers[c + 1] &&
+            curNumbers[c] == curNumbers[c + 2] &&
+            curNumbers[c] == curNumbers[c + 3]
+        if (!even) {
+            trace(outline, w, h, 0f)
+            trace(edge, w, h, curNumbers[Look.BORDER] / 2f)
+        }
+        if (blurred != curNumbers[Look.BLUR]) {
+            blurred = curNumbers[Look.BLUR]
+            val radius = (blurred / 2f - 0.5f) / 0.57735f
+            blurFilter = if (radius > 0f) BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL) else null
+        }
+        val shadow = curColours[Look.SHADOW]
+        val able = blurFilter == null || Build.VERSION.SDK_INT >= 28
+        if (able && shadow ushr 24 != 0 && (curNumbers[Look.BLUR] > 0f || curNumbers[Look.DOWN] != 0f)) {
+            val paint = screen.shadow
+            paint.color = shadow
+            paint.maskFilter = blurFilter
+            canvas.translate(0f, curNumbers[Look.DOWN])
+            shape(canvas, outline, w, h, 0f, even, paint)
+            canvas.translate(0f, -curNumbers[Look.DOWN])
+        }
+        val fill = curColours[Look.FILL]
+        val second = curColours[Look.SECOND]
+        if (fill ushr 24 != 0 || (curHasSecond && second ushr 24 != 0)) {
+            val paint = screen.fill
+            paint.color = fill
+            if (curHasSecond && second ushr 24 != 0) {
+                val angle = Math.toRadians(curNumbers[Look.ANGLE].toDouble())
+                val x = sin(angle).toFloat()
+                val y = -cos(angle).toFloat()
+                val half = (abs(w * x) + abs(h * y)) / 2f
+                val mx = w / 2f
+                val my = h / 2f
+                paint.alpha = 255
+                paint.shader = LinearGradient(
+                    mx - x * half,
+                    my - y * half,
+                    mx + x * half,
+                    my + y * half,
+                    BoxPart.mix(fill, second, 0f),
+                    BoxPart.mix(fill, second, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            shape(canvas, outline, w, h, 0f, even, paint)
+            paint.shader = null
+        }
+        val border = curNumbers[Look.BORDER]
+        val line = curColours[Look.EDGE]
+        val edgeFallback = !able && border == 0f && shadow ushr 24 != 0 &&
+            (curNumbers[Look.BLUR] > 0f || curNumbers[Look.DOWN] != 0f)
+        if (border > 0f && line ushr 24 != 0 || edgeFallback) {
+            val stroke = if (edgeFallback) target.resources.displayMetrics.density else border
+            val paint = screen.line
+            paint.color = if (edgeFallback) {
+                (minOf(shadow ushr 24, 0x29) shl 24) or (shadow and 0x00FFFFFF)
+            } else {
+                line
+            }
+            paint.strokeWidth = stroke
+            paint.strokeCap = Paint.Cap.BUTT
+            paint.strokeJoin = Paint.Join.MITER
+            if (edgeFallback && !even) trace(edge, w, h, stroke / 2f)
+            shape(canvas, edge, w, h, stroke / 2f, even, paint)
+        }
+    }
+
+    private fun trace(path: Path, w: Float, h: Float, inset: Float) {
+        val half = min(w, h) / 2f
+        for (i in 0..3) {
+            val r = max(0f, min(curNumbers[Look.CORNERS + i], half) - inset)
+            radii[i * 2] = r
+            radii[i * 2 + 1] = r
+        }
+        path.rewind()
+        path.addRoundRect(inset, inset, max(inset, w - inset), max(inset, h - inset), radii, Path.Direction.CW)
+    }
+
+    private fun shape(canvas: Canvas, path: Path, w: Float, h: Float, inset: Float, even: Boolean, paint: Paint) {
+        if (even) {
+            val r = max(0f, min(curNumbers[Look.CORNERS], min(w, h) / 2f) - inset)
+            canvas.drawRoundRect(inset, inset, max(inset, w - inset), max(inset, h - inset), r, r, paint)
+        } else {
+            canvas.drawPath(path, paint)
+        }
+    }
+}

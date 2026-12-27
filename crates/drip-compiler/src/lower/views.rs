@@ -6,6 +6,9 @@ use crate::check::walk::{Part, each_expr};
 use crate::native::{content, named_inputs};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
+/// Sentinel field index in look-value pairs for `shared: key`, so it never collides with `LOOK` fields.
+const SHARED_FIELD: i64 = -1;
+
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
 const PARTS: [&str; 29] = [
     "arranged",
@@ -454,8 +457,11 @@ impl<'t> Lower<'t> {
             return self.own_part(id, function, call, span);
         }
         let site = self.site(span);
-        // Only a view that has a look gets a box for it.
-        let dressed = !call.looks.is_empty() || call.look.is_some() || self.has_look(id);
+        // Only a view that has a look or `shared` key gets a box for it.
+        let dressed = !call.looks.is_empty()
+            || call.look.is_some()
+            || call.shared.is_some()
+            || self.has_look(id);
         if dressed {
             let look = match &call.look {
                 Some(look) => self.expr(look)[0],
@@ -465,6 +471,9 @@ impl<'t> Lower<'t> {
             let mut from = vec![site, look, self.int(number_of(&part))];
             for (field, value) in &call.looks {
                 from.extend(self.look_value(*field, value));
+            }
+            if let Some(shared) = &call.shared {
+                from.extend(self.shared_value(shared));
             }
             self.tell("draw.dressed", from, vec![]);
         }
@@ -632,6 +641,9 @@ impl<'t> Lower<'t> {
         for (field, value) in &call.looks {
             from.extend(self.look_value(*field, value));
         }
+        if let Some(shared) = &call.shared {
+            from.extend(self.shared_value(shared));
+        }
         let holds = name == "phone" && content(call).is_some();
         let name = if holds { "holder" } else { name };
         self.tell(format!("draw.{name}"), from, starts);
@@ -785,6 +797,14 @@ impl<'t> Lower<'t> {
     }
 
     // Looks.
+
+    /// The sentinel field and value slot for `shared: key`.
+    fn shared_value(&mut self, value: &'t Expr) -> Vec<Slot> {
+        let ty = self.types.stored(&value.ty);
+        let mut slots = vec![self.int(SHARED_FIELD)];
+        slots.extend(self.expr_as(value, &ty));
+        slots
+    }
 
     /// Which field of a look this is, and its value as the engine wants it.
     pub(super) fn look_value(&mut self, field: usize, value: &'t Expr) -> Vec<Slot> {

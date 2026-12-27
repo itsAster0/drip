@@ -828,6 +828,8 @@ pub struct Call {
     /// What a view can also be given: values of a look by their place in `Look`, and names of looks.
     pub looks: Vec<(usize, Expr)>,
     pub look: Option<Box<Expr>>,
+    /// `shared: key` at a view call: pairs a leaving part with an arriving one of the same key.
+    pub shared: Option<Box<Expr>>,
     pub does: Does,
 }
 

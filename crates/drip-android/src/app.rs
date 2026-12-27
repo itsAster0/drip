@@ -320,6 +320,10 @@ impl App {
         #[cfg(any(test, feature = "edits"))]
         slow.begin_startup(&mut vm);
         let mut live = Live::new(vm, module, saved, &mut said);
+        #[cfg(any(test, feature = "edits"))]
+        {
+            live.views.warn_shared = true;
+        }
         live.tick(&mut said, now.clock);
         let hears = hears.numbers(&mut live.vm);
         let main = main.map(|main| live.vm.name(&main));

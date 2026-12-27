@@ -834,11 +834,50 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         self.views.send_trails(tree);
         self.views.send_tips(tree);
+        self.resolve_shared(out, tree, top);
         // What a layout read counts for the sources too, so it's asked before those are looked at.
         self.layout(out, tree, measure)?;
         self.paint_canvases(out, tree);
         self.place_beside(out, tree, measure)?;
         self.lift_toast(out, tree, measure)
+    }
+
+    /// Resolves duplicate `shared` keys on the top screen in drawing order: the first one counts,
+    /// later ones stay normal parts and log once in dev mode.
+    fn resolve_shared(&mut self, out: &mut impl Outside, tree: &mut Tree, top: u32) {
+        if !tree.has_shared() {
+            self.views.warned_shared.clear();
+            return;
+        }
+        let root = self.views.view(top).root;
+        if root == NONE {
+            return;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut dups = std::collections::HashSet::new();
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if let Some(key) = tree.shared_key(node).map(str::to_owned) {
+                if seen.insert(key.clone()) {
+                    tree.set_shared_dup(node, false);
+                } else {
+                    tree.set_shared_dup(node, true);
+                    dups.insert(key.clone());
+                    if self.views.warn_shared && self.views.warned_shared.insert(key.clone()) {
+                        let shown = key.get(2..).unwrap_or(&key);
+                        out.say(Out::Log {
+                            text: format!(
+                                "Two parts on this screen share the key {shown:?}; only the first one counts"
+                            ),
+                        });
+                    }
+                }
+            }
+            for &kid in tree.kids(node).iter().rev() {
+                stack.push(kid);
+            }
+        }
+        self.views.warned_shared.retain(|key| dups.contains(key));
     }
 
     /// Finds the view of each screen that was asked for. In a new version, everything is drawn again, and a screen that isn't there any

@@ -1,6 +1,6 @@
 //! Calls: which declaration is meant, and which value goes to which input.
 
-use super::marks::{ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, HAPPEN, Means, OPEN};
+use super::marks::{ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, HAPPEN, Means, OPEN, SHARED};
 use super::names::Found;
 use super::values::{Head, Role, a, capital, expr, wrong};
 use super::{Checker, Node, all_of, closest, count};
@@ -43,6 +43,7 @@ struct Given {
     result: Type,
     looks: Vec<(usize, Expr)>,
     look: Option<Box<Expr>>,
+    shared: Option<Box<Expr>>,
 }
 
 #[derive(Clone, Copy)]
@@ -61,6 +62,7 @@ fn call(to: Target, given: Given, scope: Option<Box<Expr>>, span: Span) -> Expr 
         scope,
         looks: given.looks,
         look: given.look,
+        shared: given.shared,
         does: Does {
             fails,
             ..Does::default()
@@ -77,6 +79,7 @@ fn simple(result: Type, inputs: Vec<Option<Expr>>) -> Given {
         result,
         looks: vec![],
         look: None,
+        shared: None,
     }
 }
 
@@ -1428,7 +1431,7 @@ impl<'a> Checker<'a> {
             let role = Role::Input("", shown);
             given[0] = Some(self.fit(me, &types[0], role));
         }
-        let (mut looks, mut look) = (vec![], None);
+        let (mut looks, mut look, mut shared) = (vec![], None, None);
         // Only a `phone` can also do without its block.
         let of_phone = sig.owner == Some(self.known.phone);
         let content = types.iter().position(|ty| of_phone && *ty == Type::View);
@@ -1451,6 +1454,9 @@ impl<'a> Checker<'a> {
         }
         for arg in args {
             if let Some(name) = &arg.name {
+                if let Some(view) = sig.view {
+                    self.probe_view_arg(name.span, sig, skip, view);
+                }
                 let at = sig
                     .inputs
                     .iter()
@@ -1466,6 +1472,17 @@ impl<'a> Checker<'a> {
                         self.given_twice(name);
                     }
                     Some(at) => slots[at] = Some(Arg::Tree(&arg.value)),
+                    None if sig.view.is_some() && name.text == "shared" => {
+                        self.mark(name.span, || Means::Word(SHARED));
+                        if shared.is_some() {
+                            good = false;
+                            self.given_twice(name);
+                        } else if let Some(view) = sig.view {
+                            shared = self
+                                .shared_input(view, shown, name, &arg.value)
+                                .map(Box::new);
+                        }
+                    }
                     None if sig.view.is_some() && self.look_field(&name.text).is_some() => {
                         if let Some((at, value)) = self.look_input(name, &arg.value) {
                             looks.push((at, value));
@@ -1634,7 +1651,109 @@ impl<'a> Checker<'a> {
             result,
             looks,
             look,
+            shared,
         }
+    }
+
+    /// Whether this view draws a box that can take `shared: key`.
+    fn can_share(&self, id: Id) -> bool {
+        let decl = &self.decls[id];
+        if decl.file != self.language {
+            return true;
+        }
+        let DeclKind::View(function) = &decl.kind else {
+            return false;
+        };
+        if function.body.is_some() {
+            return true;
+        }
+        matches!(
+            decl.name.as_str(),
+            "box"
+                | "card"
+                | "column"
+                | "row"
+                | "stack"
+                | "grid"
+                | "button"
+                | "input"
+                | "arranged"
+                | "themed"
+                | "zooms"
+                | "above"
+        )
+    }
+
+    fn probe_view_arg(&mut self, span: Span, sig: &Sig, skip: usize, view: Id) {
+        self.probe_name(span, "an input or look of this view", |c| {
+            let mut fits: Vec<crate::at::Fit> = sig.inputs[skip..]
+                .iter()
+                .filter(|input| !input.name.is_empty() && input.ty != Type::View)
+                .map(|input| crate::at::Fit {
+                    name: input.name.clone(),
+                    ty: c.show(&input.ty),
+                    kind: "input",
+                })
+                .collect();
+            if c.can_share(view) {
+                fits.push(crate::at::Fit {
+                    name: "shared".into(),
+                    ty: "text or int".into(),
+                    kind: "value",
+                });
+            }
+            for field in c.fields(c.known.look).iter() {
+                if !fits.iter().any(|it| it.name == field.name) {
+                    fits.push(crate::at::Fit {
+                        name: field.name.clone(),
+                        ty: c.show(&field.ty),
+                        kind: "value",
+                    });
+                }
+            }
+            fits
+        });
+    }
+
+    fn shared_input(
+        &mut self,
+        view: Id,
+        shown: &str,
+        name: &tree::Name,
+        value: &'a tree::Expr,
+    ) -> Option<Expr> {
+        let expr = self.infer(value, None);
+        if !self.can_share(view) {
+            self.error(
+                "E020",
+                name.span,
+                format!("`shared` works on a box or view, not on `{shown}`"),
+                "put `box(shared: ..) { .. }` around it",
+            );
+            return None;
+        }
+        let ty = self.known(&expr.ty);
+        let (inner, _) = ty.open();
+        if inner.is_wrong() {
+            return Some(expr);
+        }
+        let key_ty = match inner {
+            Type::Named(id, _) if matches!(self.nodes[*id], Node::New(_)) => {
+                self.inside.get(id).map(|it| it.open().0).unwrap_or(inner)
+            }
+            other => other,
+        };
+        if !matches!(key_ty, Type::Text | Type::Int) {
+            let got = self.show(&ty);
+            self.error(
+                "E010",
+                value.span,
+                format!("`shared` needs a `text` or an `int`, not {}", a(&got)),
+                "pass a text or whole-number key, such as the item's `id`",
+            );
+            return None;
+        }
+        Some(expr)
     }
 
     /// Whether a function for any type can compare something private, as `has` does, and its result doesn't have that type to say it. What the

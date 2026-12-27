@@ -56,8 +56,27 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     private var drag: Drag? = null
 
+    /** Active shared-element flight drawing this box in the window overlay instead of in its parent. */
+    internal var flight: SharedFlight? = null
+
     init {
         setWillNotDraw(true)
+    }
+
+    internal val hasGradient get() = toColours[Look.SECOND] != 0L
+
+    internal fun snapshotLook(numbersOut: FloatArray, coloursOut: IntArray) {
+        now.copyInto(numbersOut)
+        for (i in coloursOut.indices) coloursOut[i] = colour(i)
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (flight != null) return
+        super.draw(canvas)
+    }
+
+    internal fun drawChildrenForFlight(canvas: Canvas) {
+        super.dispatchDraw(canvas)
     }
 
     fun show(new: Look, motion: Motion?) {
@@ -601,6 +620,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     }
 
     override fun reset() {
+        flight?.cancel()
+        flight = null
         super.reset()
         follow(emptyList())
         followers.clear()
@@ -614,8 +635,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         show(Look.PLAIN, null)
     }
 
-    private companion object {
-        const val NOT_YET = -1L
+    companion object {
+        private const val NOT_YET = -1L
 
         val LOOK_EPS = floatArrayOf(
             0.05f, // angle
@@ -632,7 +653,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             0.001f, // colour mix
         )
 
-        fun mix(from: Int, to: Int, part: Float): Int {
+        internal fun mix(from: Int, to: Int, part: Float): Int {
             // What can't be seen has no colour, so only the other one counts.
             val a = if (from ushr 24 == 0) to and 0xFFFFFF else from
             val b = if (to ushr 24 == 0) from and 0xFFFFFF else to

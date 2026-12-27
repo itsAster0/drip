@@ -632,6 +632,29 @@ view Slot(name: text, wide: bool) {
 | Keep velocity per channel in the renderer | Position and velocity are linear in `(x0, v0)` with one shared basis per frame (~80 lines in Kotlin), fulfilling [later.md](later.md#motion) |
 | Same settling formula in Rust and Kotlin | `exit` ends and drops the part without a new renderer event, and tests and recordings stay deterministic |
 
+### Shared parts
+
+A part that holds others (such as `box`, `card`, `row`, `column`, `button`, or a user `view`) can take `shared: key`, where `key` is a `text`, an `int`, or a `new` type of either. Empty text means not shared.
+
+```
+view Switch(big: bool) {
+  if big {
+    box(shared: "hero", transition: 300ms, height: 180, corners: 24, fill: .accent) { text("Now") }
+  } else {
+    box(shared: "hero", transition: 300ms, height: 48, corners: 12, fill: .card) { text("Later") }
+  }
+}
+```
+
+- **Same redraw, same key.** When a part with a key leaves in one place and one with the same key arrives in another in the same redraw, the new part moves from the old part's place, size, colours, corners, opacity and border with its own `transition` (200 ms when none is set). Its `enter` and the old part's `exit` don't run.
+- **Content crossfades without re-wrapping.** The old content fades out while the new content fades in at its own layout size, clipped to the morphing box. While flying, the part draws above its neighbours and isn't clipped by a `scroll`, `list` or `cut_off` around it. Both scroll positions count.
+- **Interrupted flights continue smoothly.** If the state flips back mid-flight, the next flight starts from where the part is seen right then, without jumping.
+- **Taps and screen readers.** Taps go to the new part from the first frame. A screen reader sees only the new part, never two.
+- **No partner, normal part.** A part whose key has no partner in that redraw enters or exits as usual.
+- **Duplicate key on one screen.** Two parts with the same key on one screen never crash or disappear: the first one in drawing order counts, and while developing the engine logs a message once per key.
+- **`less_motion` and tests jump at once.** No flight runs when "Remove animations" is on.
+- **Why `shared`:** the same word works when a part moves across two views on one screen now, and when it moves between two screens on `go()` and `back()` later.
+
 ### Tracks
 
 Motion is data, [written with normal functions](later.md#motion). They give a `Moving`, and `opacity`, `scale`, `move`, `move_down` and `rotate` in a

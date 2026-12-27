@@ -3114,9 +3114,35 @@ fn random_blocks(rng: &mut Rng) -> Vec<Vec<u8>> {
     let mut tree = window(300, 400);
     let mut known = vec![WINDOW];
     let mut blocks = Vec::new();
-    for _ in 0..3 {
+    for round in 0..3 {
         for _ in 0..25 {
             random_change(&mut tree, rng, &mut known);
+        }
+        if round == 0 && rng.percent(40) {
+            let from = put(
+                &mut tree,
+                WINDOW,
+                Kind::Box,
+                sized(Size::Fixed(40.0), Size::Fixed(20.0)),
+            );
+            let _ = tree.set_shared(from, Some(("t:s".into(), 1)));
+            known.push(from);
+        } else if round == 1
+            && let Some(old) = known
+                .iter()
+                .copied()
+                .find(|&id| tree.shared_key(id) == Some("t:s"))
+        {
+            let _ = tree.remove(old);
+            known.retain(|&id| tree.known(id).is_ok());
+            let to = put(
+                &mut tree,
+                WINDOW,
+                Kind::Box,
+                sized(Size::Fixed(80.0), Size::Fixed(40.0)),
+            );
+            let _ = tree.set_shared(to, Some(("t:s".into(), 1)));
+            known.push(to);
         }
         let list = tree.nodes.iter().find(|node| {
             node.alive && matches!(node.kind, Some(Kind::Scroll { .. })) && node.parent != NOBODY
@@ -3210,4 +3236,91 @@ fn scroll_by_comes_after_scroll_to_in_the_same_block() {
 #[ignore = "writes a file for the tests on the phone"]
 fn write_verdicts() {
     std::fs::write(std::env::var("VERDICTS").unwrap(), verdicts(1500).0).unwrap();
+}
+
+#[test]
+fn share_change_pairs_and_validates() {
+    let mut tree = window(400, 800);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let m = tree.motion_for(Motion::Time {
+        ms: 300.0,
+        curve: [0.25, 0.1, 0.25, 1.0],
+    });
+    let from = put(
+        &mut tree,
+        WINDOW,
+        Kind::Box,
+        sized(Size::Fixed(100.0), Size::Fixed(40.0)),
+    );
+    tree.set_shared(from, Some(("t:hero".into(), m))).unwrap();
+    tree.set_ways(
+        from,
+        Ways {
+            enter: Way::Fade,
+            exit: Way::Fade,
+            motion: m,
+        },
+    )
+    .unwrap();
+    let mut screen = Screen::new();
+    let first = tree.present(ruler).unwrap();
+    screen.apply(&first).unwrap();
+    assert!(screen.shared.is_empty());
+
+    // Remove `from` and add `to` with the same key in one redraw.
+    tree.goes(from).unwrap();
+    tree.remove(from).unwrap();
+    let to = put(
+        &mut tree,
+        WINDOW,
+        Kind::Box,
+        sized(Size::Fixed(200.0), Size::Fixed(80.0)),
+    );
+    tree.set_shared(to, Some(("t:hero".into(), m))).unwrap();
+    tree.comes(to).unwrap();
+    tree.set_ways(
+        to,
+        Ways {
+            enter: Way::Fade,
+            exit: Way::Fade,
+            motion: m,
+        },
+    )
+    .unwrap();
+    let second = tree.present(ruler).unwrap();
+    screen.apply(&second).unwrap();
+    assert_eq!(screen.shared, vec![(to, from, m, 0)]);
+    // `from` was dropped right away (exit suppressed) and `to` exists.
+    assert!(!screen.nodes.contains_key(&from));
+    assert!(screen.nodes.contains_key(&to));
+    assert_eq!(tree.next_end(), None);
+
+    // Invalid `share` bytes must be refused identically to Kotlin.
+    let mut bad_self = vec![1, change::SHARE];
+    to.put(&mut bad_self);
+    to.put(&mut bad_self);
+    0u16.put(&mut bad_self);
+    0u8.put(&mut bad_self);
+    assert!(screen.apply(&bad_self).is_err());
+
+    let mut bad_window = vec![1, change::SHARE];
+    WINDOW.put(&mut bad_window);
+    to.put(&mut bad_window);
+    0u16.put(&mut bad_window);
+    0u8.put(&mut bad_window);
+    assert!(screen.apply(&bad_window).is_err());
+
+    let mut bad_along = vec![1, change::SHARE];
+    let other = put(
+        &mut tree,
+        WINDOW,
+        Kind::Box,
+        sized(Size::Fixed(20.0), Size::Fixed(20.0)),
+    );
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    other.put(&mut bad_along);
+    to.put(&mut bad_along);
+    0u16.put(&mut bad_along);
+    2u8.put(&mut bad_along);
+    assert!(screen.apply(&bad_along).is_err());
 }

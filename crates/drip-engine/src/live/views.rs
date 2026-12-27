@@ -456,6 +456,10 @@ pub struct Views {
     pub watch: Option<Watch>,
     /// Log once per canvas when a figure with undrawable numbers is skipped. Off on a phone.
     pub warn_canvas: bool,
+    /// Log once per key when two parts on the same screen use the same `shared` key. Off in release on a phone.
+    pub warn_shared: bool,
+    /// Keys that already logged a duplicate-shared warning on the current screen.
+    warned_shared: std::collections::HashSet<String>,
     /// What tasks changed, for a recording of what a user did. Nothing when nobody writes that down.
     pub set: Option<Vec<Cell>>,
     /// Nobody calls `present`.
@@ -578,6 +582,8 @@ impl Views {
         Views {
             watch: None,
             warn_canvas: false,
+            warn_shared: false,
+            warned_shared: std::collections::HashSet::new(),
             set: None,
             all: Vec::new(),
             free: Vec::new(),

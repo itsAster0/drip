@@ -331,7 +331,7 @@ fn rows(look: &Look, sight: &Sight) -> Vec<Row> {
         let mut holders = tree.holders(i).skip(1);
         let hidden = holders.any(|it| whole.contains(&sight.laid[it].0.node));
         let part = parts.get(&laid.node);
-        let what = match (part, laid.holds) {
+        let mut what = match (part, laid.holds) {
             (Some(part), _) => part.what.join(", "),
             (None, Some(kind)) if !hidden && laid.node != WINDOW => kind.into(),
             _ => {
@@ -339,6 +339,9 @@ fn rows(look: &Look, sight: &Sight) -> Vec<Row> {
                 continue;
             }
         };
+        if let Some(key) = &laid.shared {
+            what.push_str(&format!(", shared {key:?}"));
+        }
         depths.push(around + 1);
         rows.push(Row {
             depth: around,

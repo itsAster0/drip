@@ -140,6 +140,8 @@ class Writer {
 
     fun tip(node: Int, words: String) = u8(24).i32(node).text(words)
 
+    fun share(to: Int, from: Int, motion: Int = 0, along: Int = 0) = u8(25).i32(to).i32(from).u16(motion).u8(along)
+
     fun zoom(node: Int, most: Float, now: Float = 1f) = u8(23).i32(node).f32(most).f32(now)
 
     fun phone(node: Int, name: String, data: ByteArray) = u8(17).i32(node).text(name).raw(data)

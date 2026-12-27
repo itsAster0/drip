@@ -88,6 +88,9 @@ macro_rules! walk {
                     if let Some(look) = &$($m)? call.look {
                         f($part::Expr(look));
                     }
+                    if let Some(shared) = &$($m)? call.shared {
+                        f($part::Expr(shared));
+                    }
                 }
                 ExprKind::Record { from, fields, .. } => {
                     if let Some(from) = from {

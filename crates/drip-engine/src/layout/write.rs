@@ -30,6 +30,7 @@ pub(super) mod change {
     pub const OFFERS: u8 = 22;
     pub const ZOOM: u8 = 23;
     pub const TIP: u8 = 24;
+    pub const SHARE: u8 = 25;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -80,13 +81,30 @@ impl Tree {
             change::LIGHT.put(&mut out);
             light.put(&mut out);
         }
+        // Pair departing and arriving shared parts before writing, so paired parts suppress enter/exit.
+        let shares = self.pair_shared();
         // Everything that stays is in its new place before the old ones go. So nothing goes that is still needed.
         let mut left_over = std::mem::take(&mut self.room.left_over);
         self.write(0, 0, [0; 2], &mut left_over, &mut out);
+        // Emit `share` after `to` exists and before `from` is dropped, so the renderer can capture `from`.
+        for &(to, from, motion, along) in &shares {
+            if self.paint[slot(to)].made && self.paint[slot(from)].made {
+                start(&mut out, change::SHARE, to);
+                from.put(&mut out);
+                motion.put(&mut out);
+                along.put(&mut out);
+            }
+        }
         left_over.append(&mut self.gone);
         self.take_ended(&mut left_over);
         for id in left_over.drain(..) {
             self.write_drop(slot(id), &mut out);
+        }
+        // If a paired `from` sat inside an ancestor kept alive by `exit`, drop `from` now so no ghost remains.
+        for &(_, from, _, _) in &shares {
+            if self.paint[slot(from)].made {
+                self.drop_now(slot(from), &mut out);
+            }
         }
         self.room.left_over = left_over;
         self.write_moves(&mut out);
@@ -441,6 +459,10 @@ impl Tree {
         if self.write_exit(n, out) {
             return;
         }
+        self.drop_now(n, out);
+    }
+
+    fn drop_now(&mut self, n: usize, out: &mut Vec<u8>) {
         self.leave_host(n);
         let id = self.nodes[n].id;
         start(out, change::DROP, id);
@@ -469,9 +491,64 @@ impl Tree {
                 // It can come back, and then the renderer has to hear everything again.
                 self.mark_stale(id);
             } else {
+                paint.shared = None;
+                paint.shared_dup = false;
                 self.free.push(id);
             }
         }
+    }
+
+    /// Pairs departing `shared` nodes (made, leaving screen) with arriving ones (not yet made, on screen).
+    fn pair_shared(&mut self) -> Vec<(Id, Id, u16, u8)> {
+        if self.shared_nodes.is_empty() {
+            return Vec::new();
+        }
+        self.shared_nodes.retain(|&id| {
+            let n = slot(id);
+            self.nodes[n].id == id
+                && (self.nodes[n].alive || self.paint[n].made)
+                && self.paint[n].shared.is_some()
+        });
+        let mut departing = std::collections::HashMap::new();
+        let mut arriving = Vec::new();
+        for &id in &self.shared_nodes {
+            let n = slot(id);
+            if id == WINDOW || self.paint[n].shared_dup || !matches!(self.part(n), 1 | 8) {
+                continue;
+            }
+            let on_screen = self.is_on_screen(n);
+            if self.paint[n].made && !on_screen {
+                if let Some((key, _)) = &self.paint[n].shared {
+                    departing.entry(key.clone()).or_insert(id);
+                }
+            } else if !self.paint[n].made && on_screen {
+                arriving.push(id);
+            }
+        }
+        if departing.is_empty() || arriving.is_empty() {
+            return Vec::new();
+        }
+        let mut pairs = Vec::new();
+        for to in arriving {
+            let Some((key, motion)) = self.paint[slot(to)].shared.clone() else {
+                continue;
+            };
+            let Some(from) = departing.remove(&key) else {
+                continue;
+            };
+            // Paired parts move from their partner instead of playing enter/exit.
+            self.paint[slot(to)].comes = false;
+            self.paint[slot(from)].goes = false;
+            self.paint[slot(from)].ways.exit = super::Way::None;
+            if std::mem::take(&mut self.paint[slot(from)].leaving) {
+                self.leaving.retain(|it| it.0 != from);
+            }
+            let motion = self.in_table(motion);
+            if motion != 0 {
+                pairs.push((to, from, motion, 0));
+            }
+        }
+        pairs
     }
 
     fn is_on_screen(&self, n: usize) -> bool {

@@ -424,3 +424,15 @@ fn it_offers_spring_for_transition() {
         );
     }
 }
+
+#[test]
+fn it_offers_shared_at_box_calls() {
+    let here = ask("view V() { box(sh@ared: \"a\") { text(\"x\") } }").unwrap();
+    assert!(
+        here.names.iter().any(|it| it.name == "shared"),
+        "{:?}",
+        here.names.iter().map(|it| &it.name).collect::<Vec<_>>()
+    );
+    let on_text = ask("view V() { text(\"x\", sh@ared: \"a\") }").unwrap();
+    assert!(!on_text.names.iter().any(|it| it.name == "shared"));
+}

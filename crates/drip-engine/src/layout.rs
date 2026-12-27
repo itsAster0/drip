@@ -364,6 +364,10 @@ struct Paint {
     shift: [i32; 2],
     /// How far a scroll across can go.
     furthest: i32,
+    /// `shared: key` and its motion for pairing a leaving node with an arriving one.
+    shared: Option<(String, u16)>,
+    /// True when another node earlier on the same screen already owns this key.
+    shared_dup: bool,
 }
 
 pub struct Tree {
@@ -397,6 +401,8 @@ pub struct Tree {
     scroll_to: Vec<(Id, [i32; 2], bool)>,
     /// Those with `moves`.
     movers: Vec<Id>,
+    /// Nodes carrying a `shared` key (or that did before leaving).
+    shared_nodes: Vec<Id>,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
     answers: HashMap<Vec<u8>, [i32; 3]>,
@@ -538,6 +544,7 @@ impl Tree {
             leaving: Vec::new(),
             scroll_to: Vec::new(),
             movers: Vec::new(),
+            shared_nodes: Vec::new(),
             asks: Vec::new(),
             answers: HashMap::new(),
             older_answers: HashMap::new(),
@@ -602,6 +609,8 @@ impl Tree {
             scrolled: None,
             shift: [0; 2],
             furthest: 0,
+            shared: None,
+            shared_dup: false,
         };
         if old.is_some() {
             self.nodes[slot(id)] = node;
@@ -756,6 +765,7 @@ impl Tree {
             paint.scroll = None;
             paint.shift = [0; 2];
             paint.furthest = 0;
+            paint.shared_dup = false;
             if let Some(moves) = &mut paint.moves {
                 moves.forget();
             }
@@ -897,6 +907,7 @@ impl Tree {
             || paint.ways.any()
             || paint.moves.is_some()
             || paint.motion != 0
+            || paint.shared.is_some()
     }
 
     /// Turns a row into a column, for example. A scroll stays a scroll, and a holder a box.
@@ -1187,6 +1198,42 @@ impl Tree {
             self.shown_or_not(id);
         }
         Ok(())
+    }
+
+    /// Sets the `shared` key and motion for pairing a leaving box with an arriving one.
+    pub fn set_shared(&mut self, id: Id, shared: Option<(String, u16)>) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        if self.paint[n].shared != shared {
+            let was = self.paint[n].shared.is_some();
+            let now = shared.is_some();
+            self.paint[n].shared = shared;
+            self.paint[n].shared_dup = false;
+            if now && !was && !self.shared_nodes.contains(&id) {
+                self.shared_nodes.push(id);
+            }
+            if was != now {
+                self.shown_or_not(id);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_shared_dup(&mut self, id: Id, dup: bool) {
+        if let Ok(n) = self.known(id) {
+            self.paint[n].shared_dup = dup;
+        }
+    }
+
+    pub fn shared_key(&self, id: Id) -> Option<&str> {
+        let n = self.known(id).ok()?;
+        self.paint[n].shared.as_ref().map(|it| it.0.as_str())
+    }
+
+    pub fn has_shared(&self) -> bool {
+        !self.shared_nodes.is_empty()
     }
 
     /// The window of the phone, in pixels. `unit` is how many pixels one unit of a script has.

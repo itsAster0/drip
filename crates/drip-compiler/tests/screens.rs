@@ -4971,3 +4971,197 @@ fn for_loop_break_continue_in_handlers_and_expressions_keeps_parents() {
         bad.errors
     );
 }
+
+#[test]
+fn shared_timetable_week_next_class_tomorrow_rapid_and_scrolled() {
+    let source = r#"
+        type Class { key id: text, day: int, start: int, end: int, name: text, room: text, tone: Color }
+        let classes = [
+          Class { id: "mon1", day: 0, start: 540, end: 590, name: "Operating Systems", room: "423", tone: #E2DFFF }
+          Class { id: "mon2", day: 0, start: 600, end: 650, name: "Data Structures", room: "210", tone: #BEF7D6 }
+          Class { id: "mon3", day: 0, start: 840, end: 940, name: "Computer Networks", room: "305", tone: #B9F3F6 }
+          Class { id: "tue1", day: 1, start: 600, end: 650, name: "Probability and Statistics", room: "118", tone: #FFDFD1 }
+          Class { id: "tue2", day: 1, start: 840, end: 890, name: "Operating Systems", room: "423", tone: #E2DFFF }
+          Class { id: "wed1", day: 2, start: 480, end: 580, name: "Computer Networks", room: "305", tone: #B9F3F6 }
+          Class { id: "thu1", day: 3, start: 540, end: 590, name: "Data Structures", room: "210", tone: #BEF7D6 }
+        ]
+        state day = 0
+        state week = false
+        state on_top = "mon1"
+        state opened = ""
+        screen Main() {
+          scroll(width: .fill, height: .fill, fill: #FBF9F9) {
+            column(width: .fill, pad: 16, gap: 12) {
+              row(gap: 8) {
+                button("Week") { week = !week }
+                button("Tomorrow") { day = (day + 1) % 4 }
+                button("Next class") { on_top = if on_top == "mon1" { "mon2" } else { "mon1" } }
+              }
+              if !week { Top() }
+              if week { Week() } else { Day() }
+            }
+          }
+        }
+        view Top() {
+          for one in classes {
+            if one.id == on_top {
+              box(shared: one.id, transition: 400ms, width: .fill, height: 180, corners: 36, pad: 20, fill: one.tone) {
+                text(one.name, font: font("Sans", 24, bold: true))
+                text("Room {one.room}")
+              }
+            }
+          }
+        }
+        view Day() {
+          column(width: .fill, gap: 8) {
+            for one in classes.filter(it => it.day == day && it.id != on_top) {
+              box(shared: one.id, transition: 400ms, width: .fill, corners: 20, pad: 14, fill: one.tone) {
+                tap { opened = if opened == one.id { "" } else { one.id } }
+                text(one.name)
+                text("Room {one.room}")
+                if opened == one.id { box(enter: .fade, exit: .fade) { text("Prof. Somebody, slot A1") } }
+              }
+            }
+          }
+        }
+        view Week() {
+          arranged(across, down) {
+            for one in classes {
+              box(shared: one.id, transition: 400ms, corners: 12, pad: 4, fill: one.tone) {
+                tap {
+                  day = one.day
+                  week = false
+                }
+                text(one.room)
+              }
+            }
+          }
+        }
+        fn across(area: Area) -> Placed {
+          let wide = (area.room ?? 360) / 7
+          return Placed { parts: classes.map(it => Place { at: it.day * wide, size: wide - 4 }) }
+        }
+        fn down(area: Area) -> Placed {
+          return Placed { parts: classes.map(it => Place { at: (it.start - 480) * 0.8, size: (it.end - it.start) * 0.8 - 3 }) }
+        }
+        fn main() { open(Main()) }
+    "#;
+    let mut phone = Phone::new(source);
+    // Turn motion on so `SHARE` changes are emitted.
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, true))
+        .unwrap();
+    phone.draw();
+
+    // 1. "Week": mon1 (from Top!), mon2, mon3 all pair (3 flights); tue1/tue2/wed1/thu1 arrive normally.
+    phone.press("Week", "");
+    assert_eq!(phone.window.screen.shared.len(), 3);
+    assert!(phone.has("118"));
+
+    // 2. "Week" 3x quickly: every toggle pairs the 3 Monday classes cleanly without error.
+    for _ in 0..3 {
+        phone.press("Week", "");
+        assert_eq!(phone.window.screen.shared.len(), 3);
+    }
+    // We toggled 1 + 3 = 4 times -> back in Day view.
+    assert!(phone.has("Operating Systems"));
+
+    // 3. "Next class": mon1 flies from Top back to Day row, mon2 flies from Day row to Top (2 crossing flights).
+    phone.press("Next class", "");
+    assert_eq!(phone.window.screen.shared.len(), 2);
+
+    // 4. "Tomorrow": switches to day 1 (tue1, tue2) while Top still holds mon2 -> nothing shared.
+    phone.press("Tomorrow", "");
+    assert_eq!(phone.window.screen.shared.len(), 0);
+    assert!(phone.has("Probability and Statistics"));
+
+    // 5. After scrolling the page, "Week" still pairs shared cards cleanly (mon2 in Top + tue1 + tue2 = 3 flights).
+    phone.scroll(120);
+    phone.press("Week", "");
+    assert_eq!(phone.window.screen.shared.len(), 3);
+}
+
+#[test]
+fn shared_duplicates_less_motion_and_type_checks() {
+    // Duplicate key logs once in dev mode, neither part disappears, first one pairs.
+    let mut phone = Phone::new(
+        r#"
+        state flipped = false
+        view Pill(label: text) { text(label) }
+        screen Home() {
+          column {
+            button("Flip") { flipped = !flipped }
+            if !flipped {
+              box(shared: "same", width: 80, height: 30) { text("First") }
+              box(shared: "same", width: 80, height: 30) { text("Second") }
+            } else {
+              Pill("After", shared: "same")
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    phone.live.views.warn_shared = true;
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, true))
+        .unwrap();
+    phone.draw();
+    assert!(phone.has("First") && phone.has("Second"));
+    let warnings = || {
+        phone
+            .said
+            .0
+            .iter()
+            .filter(|out| matches!(out, Out::Log { text } if text.contains("share the key")))
+            .count()
+    };
+    assert_eq!(warnings(), 1);
+    // Flip: first "same" pairs with user view Pill("After", shared: "same")!
+    phone.press("Flip", "");
+    assert_eq!(phone.window.screen.shared.len(), 1);
+    assert!(phone.has("After"));
+
+    // `less_motion` jumps at once (no `share` emitted).
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::event(false, false))
+        .unwrap();
+    phone.draw();
+    phone.press("Flip", "");
+    assert_eq!(phone.window.screen.shared.len(), 0);
+
+    // Compiler errors for non-box parts and invalid key types.
+    let bad_part = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "screen Home() { text(\"hi\", shared: \"a\") }",
+        plugin: false,
+    }]);
+    assert!(
+        bad_part.errors.iter().any(|e| {
+            e.message.contains("shared")
+                && e.fix.as_deref().is_some_and(|f| f.contains("box(shared:"))
+        }),
+        "{:?}",
+        bad_part.errors
+    );
+    let bad_type = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "screen Home() { box(shared: true) { text(\"hi\") } }",
+        plugin: false,
+    }]);
+    assert!(
+        bad_type.errors.iter().any(|e| e.message.contains("shared")),
+        "{:?}",
+        bad_type.errors
+    );
+    // Valid with int and new-type keys.
+    let good_keys = drip_compiler::check(&[drip_compiler::Source {
+        name: "app",
+        text: "type Id = new text\nscreen Home() { column { box(shared: 1) { text(\"a\") }  box(shared: Id(\"k\")) { text(\"b\") } } }",
+        plugin: false,
+    }]);
+    assert!(good_keys.errors.is_empty(), "{:?}", good_keys.errors);
+}

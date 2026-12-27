@@ -47,6 +47,8 @@ pub struct Screen {
     pub phones: Option<Vec<String>>,
     /// How many changes were read, over all blocks.
     pub changes: usize,
+    /// Shared-element flights seen in the last applied block: `(to, from, motion, along)`.
+    pub shared: Vec<(Id, Id, u16, u8)>,
 }
 
 impl Default for Screen {
@@ -67,11 +69,13 @@ impl Screen {
             light: None,
             phones: None,
             changes: 0,
+            shared: Vec::new(),
         }
     }
 
     /// Reads one block of `present`. Nothing at all is fine, too.
     pub fn apply(&mut self, bytes: &[u8]) -> Result<(), Mistake> {
+        self.shared.clear();
         if bytes.is_empty() {
             return Ok(());
         }
@@ -337,6 +341,35 @@ impl Screen {
                 }
                 let node = self.node(r, &[1, 8])?;
                 node.tip = Wire::get(r)?;
+            }
+            change::SHARE => {
+                if self.window_is_next(r) {
+                    return r.wrong(r.at, "the window can't be shared");
+                }
+                self.node(r, &[1, 8])?;
+                r.at -= 4;
+                let to = Id::get(r)?;
+                let from_at = r.at;
+                if self.window_is_next(r) {
+                    return r.wrong(from_at, "the window can't be shared");
+                }
+                self.node(r, &[1, 8])?;
+                r.at -= 4;
+                let from = Id::get(r)?;
+                if from == to {
+                    return r.wrong(from_at, "a node can't be shared with itself");
+                }
+                let motion_at = r.at;
+                let motion = u16::get(r)?;
+                if usize::from(motion) > self.motions.len() {
+                    return r.wrong(motion_at, "a motion that isn't in the table");
+                }
+                let along_at = r.at;
+                let along = u8::get(r)?;
+                if along > 1 {
+                    return r.wrong(along_at, "an unknown shared way");
+                }
+                self.shared.push((to, from, motion, along));
             }
             change::COLORS => self.colors = get_short(r)?,
             change::LIGHT => self.light = Some(bool::get(r)?),

@@ -2649,6 +2649,7 @@ impl<'a> Checker<'a> {
             scope: None,
             looks: vec![],
             look: None,
+            shared: None,
             does: Does::default(),
         };
         expr(ExprKind::Call(call), result, span)

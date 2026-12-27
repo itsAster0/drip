@@ -13,6 +13,8 @@ pub struct Laid {
     pub holds: Option<&'static str>,
     /// x, y, width and height in the window. What is scrolled counts.
     pub place: [i32; 4],
+    /// The `shared` key of this part, if any.
+    pub shared: Option<String>,
 }
 
 impl Views {
@@ -34,6 +36,9 @@ impl Views {
                 depth,
                 holds: self.holds(node),
                 place: [x, y, width, height],
+                shared: tree
+                    .shared_key(node)
+                    .map(|k| k.get(2..).unwrap_or(k).to_owned()),
             });
         }
         found

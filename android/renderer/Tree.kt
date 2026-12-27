@@ -66,6 +66,7 @@ internal const val LIGHT = 21
 internal const val OFFERS = 22
 internal const val ZOOM = 23
 internal const val TIP = 24
+internal const val SHARE = 25
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -233,6 +234,17 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val node = child()
                 if (!node.isBox) fail("a part ${node.part} has no tooltip", start + 1)
                 changes += Change(kind, node, text())
+            }
+            SHARE -> {
+                val to = child()
+                if (!to.isBox) fail("a part ${to.part} can't be shared", start + 1)
+                val fromAt = at
+                val from = child()
+                if (!from.isBox) fail("a part ${from.part} can't be shared", fromAt)
+                if (from === to) fail("node ${to.id.toUInt()} can't be shared with itself", fromAt)
+                val motion = motionAt()
+                val along = u8(1, "a shared way")
+                changes += Change(kind, to, a = along, motion = motion, other = from)
             }
             FOLLOW -> {
                 val node = child()
