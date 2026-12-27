@@ -818,6 +818,51 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_screen_that_loads_may_have_a_bug_elsewhere() {
+        let app = release(1, COUNTS);
+        let elsewhere = r#"
+            state all: [int] = []
+            state name = ""
+            on every(10ms) { log("{all[3]}") }
+            on every(50ms) { name = "there" }
+            screen Home() { if name != "" { text(name) } }
+            fn main() { open(Home()) }
+        "#;
+        let first = r#"
+            state none: [int] = []
+            state bad = none[3]
+            state name = ""
+            screen Home() { if name != "" { text("{name} {bad}") } }
+            fn main() {
+              open(Home())
+              wait(50ms)
+              name = "there"
+            }
+        "#;
+        // `main` still goes on when the view has its bug, and fills it.
+        let view = r#"
+            state all: [int] = []
+            screen Home() { text("there {all[0]}") }
+            fn main() {
+              open(Home())
+              wait(50ms)
+              all = [7]
+            }
+        "#;
+        for (at, code) in [elsewhere, first, view].into_iter().enumerate() {
+            let place = Place::new(&format!("loads{at}"));
+            place.shows(&app, "one 0");
+            place.brings_ready(&release(2, code));
+            let (ended, test) = place.runs(&app, true, |_, screens| sees(screens, "there"));
+            assert_eq!(ended, Ok(()), "{at}: {:?}", test.troubles);
+            assert!(
+                test.troubles.iter().any(|it| it.starts_with("bug ")),
+                "{at}"
+            );
+        }
+    }
+
+    #[test]
     fn one_that_shows_nothing_is_undone_by_itself() {
         let place = Place::new("blank");
         let app = release(1, COUNTS);

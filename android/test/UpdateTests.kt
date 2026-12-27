@@ -173,23 +173,16 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(2, Heard.all.count { Regex("bug Range( \\d+:\\d+)+ in \"3-\\w+\"").matches(it) }, "bugs of release 3 in ${Heard.all}")
         refuses("didn't work", server(3))
 
-        // It shows nothing, so the user leaves.
+        // Its first screen is empty after a bug in the view. That goes back by itself too.
         brings(4)
-        repeat(2) {
-            restart()
-            until("release 4") { activity.engine.release?.number == 4L }
-            Thread.sleep(300)
-            same(true, activity.engine.release!!.isNew, "a new release with an empty screen")
-        }
         restart()
         good("Two 1", 2)
+        same(4, DemoActivity.troubles.count { "the app has no screen after a bug Range" in it }, "tries of both in ${DemoActivity.troubles}")
 
         brings(5)
         restart()
         good("Five 1", 5)
-        // The two that the user left before they had shown anything, and nothing else.
-        val held = "not saved: nothing is saved before the first screen of a new release is there"
-        same(listOf(held, held), DemoActivity.troubles.filter { "bug" !in it }, "troubles")
+        same(listOf<String>(), DemoActivity.troubles.filter { "bug" !in it }, "troubles")
     },
 
     "updates: a new release goes on in another activity" to {
@@ -505,11 +498,6 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
             restart()
             good("One 0", 1)
             same("an update is here for the next start", looks(0))
-            repeat(2) {
-                restart()
-                until("release 4") { activity.engine.release?.number == 4L }
-                Thread.sleep(300)
-            }
             restart()
             good("One 0", 1)
             hits("Which")

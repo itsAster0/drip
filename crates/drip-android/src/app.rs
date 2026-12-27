@@ -140,8 +140,10 @@ pub struct App {
     has_window: bool,
     /// The last bug.
     bug: Option<String>,
-    /// A bug that ended `main` or the first values before anything was drawn.
-    first_bug: Option<String>,
+    /// The bug that ended `main`.
+    main_bug: Option<String>,
+    /// A bug in drawing before anything was shown.
+    view_bug: Option<String>,
     /// Whether this run has drawn anything to a window yet.
     ever_shown: bool,
     /// Each bug that was told already. So one in every frame isn't told each time, and one in the answer itself can't go round in a circle.
@@ -313,7 +315,8 @@ impl App {
             random: random.unwrap_or_else(|| RandomState::new().hash_one(now.clock)),
             has_window: false,
             bug: None,
-            first_bug: None,
+            main_bug: None,
+            view_bug: None,
             ever_shown: false,
             told: BTreeSet::new(),
             release,
@@ -556,7 +559,8 @@ impl App {
         (self.jobs.same, self.jobs.known) = (false, None);
         // They were in code that is gone.
         self.bug = None;
-        self.first_bug = None;
+        self.main_bug = None;
+        self.view_bug = None;
         self.told.clear();
     }
 
@@ -587,10 +591,10 @@ impl App {
                 if self.timers.hear(&self.live.vm, &out, self.now.run) {
                     continue;
                 }
-                let main_bug = matches!(
+                let in_main = matches!(
                     &out,
                     Out::Ended { task, end: End::Bug } if Some(*task) == self.jobs.main
-                ) || matches!(&out, Out::BadFirst);
+                );
                 if let Out::Ended { task, end } = &out {
                     self.jobs.ended(*task, *end);
                 }
@@ -633,8 +637,8 @@ impl App {
                                 recorder.bug(&bug);
                             }
                             phone.say(&Say::Trouble(&format!("bug {bug}")));
-                            if main_bug {
-                                self.first_bug.get_or_insert_with(|| bug.clone());
+                            if in_main {
+                                self.main_bug = Some(bug.clone());
                             }
                             self.bug = Some(bug.clone());
                             if self.told.insert(bug.clone()) {
@@ -811,9 +815,10 @@ impl App {
         {
             return Err(format!("the app has no screen after a bug {bug}"));
         }
-        if !self.ever_shown
+        if self.has_window
+            && !self.ever_shown
             && !self.live.has_screen()
-            && let Some(bug) = &self.first_bug
+            && let Some(bug) = &self.main_bug
         {
             return Err(format!("the app has no screen after a bug {bug}"));
         }
@@ -829,20 +834,18 @@ impl App {
             if self.said.all.is_empty() {
                 break;
             }
+            let ended = |it: &Out| matches!(it, Out::Ended { end: End::Bug, .. });
+            let in_view = self.said.all.iter().any(ended);
             self.settle(phone);
+            if in_view {
+                self.view_bug = self.bug.clone();
+            }
         }
-        if self.shows_something() {
-            self.ever_shown = true;
-        }
-        if self.has_window && !self.ever_shown && !self.live.shows_something() {
-            let bug = self.first_bug.as_ref().or_else(|| {
-                self.jobs
-                    .main
-                    .is_none()
-                    .then_some(self.bug.as_ref())
-                    .flatten()
-            });
-            if let Some(bug) = bug {
+        self.ever_shown |= self.shows_something();
+        // A screen may be empty while it loads, also when another task had a bug. After one in its view or in `main` it stays so,
+        // unless `main` still goes on and fills it.
+        if self.has_window && !self.ever_shown && self.jobs.main.is_none() {
+            if let Some(bug) = self.view_bug.as_ref().or(self.main_bug.as_ref()) {
                 return Err(format!("the app has no screen after a bug {bug}"));
             }
         }

@@ -94,7 +94,7 @@ Decided here:
 | Decision | Reason |
 |---|---|
 | The first screen counts when it was **drawn**, not when the engine has given it to the renderer | A screen that ends the app in Android's own views would be good by then, and what it saved would be on the disk |
-| An empty screen doesn't count | A screen with a bug in its own view is empty, and the user could only leave. One that fills later counts from then on |
+| An empty screen doesn't count | One that fills later counts from then on, also when another task had a bug. When `main` is over and it or the view had a bug, it would stay empty, so the release has failed at once |
 | When a new release fails before its first screen, the app starts again **by itself** ([`Engine.goesBack`](../android/engine/Engine.kt)) | The engine knows for sure that it failed. The user doesn't have to see a page about it and press "Try again" twice. It ends after two tries |
 | One that was good and fails gets the page | It may be only one bug, and starting again by itself might never end |
 | An app that closes itself before it has shown anything didn't end well | For the user that is the same as a crash |
