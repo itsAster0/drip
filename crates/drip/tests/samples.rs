@@ -92,56 +92,81 @@ fn the_scripts_of_the_speed_test_work() {
     assert!(ok && said.ends_with("1 test: 1 passed\n"), "{said}");
 }
 
-/// Each sample has its own copies of the plugins that it uses, as an app would. A new file of the original has to come along too.
+/// Each sample has its own copies of the plugins that it uses, as an app would. Every entry in every sample's `plugins/` has to match the
+/// canonical copy in root `plugins/` byte-for-byte, with no missing or extra files.
 #[test]
 fn copied_plugins_match_originals() {
-    fn files(folder: &Path, inside: &str, all: &mut BTreeMap<String, Vec<u8>>) {
-        for entry in fs::read_dir(folder.join(inside)).unwrap() {
-            let entry = entry.unwrap();
-            let path = format!("{inside}/{}", entry.file_name().display());
-            if entry.file_type().unwrap().is_dir() {
-                files(folder, &path, all);
+    fn collect(folder: &Path, prefix: &str, all: &mut BTreeMap<String, Vec<u8>>) {
+        let mut entries: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_name() != ".DS_Store")
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rel = if prefix.is_empty() {
+                name
             } else {
-                all.insert(path.clone(), fs::read(folder.join(&path)).unwrap());
+                format!("{prefix}/{name}")
+            };
+            let kind = entry.file_type().unwrap();
+            assert!(!kind.is_symlink(), "symlink in plugins: {}", entry.path().display());
+            if kind.is_dir() {
+                collect(&entry.path(), &rel, all);
+            } else {
+                all.insert(rel, fs::read(entry.path()).unwrap());
             }
         }
     }
     let top = root().join("../..");
-    for (original, copy) in [
-        ("plugins/json.drip", "samples/news/plugins/json.drip"),
-        ("plugins/json.drip", "samples/trial/plugins/json.drip"),
-        ("plugins/form.drip", "samples/shop/plugins/form.drip"),
-        (
-            "samples/phone/plugins/http.drip",
-            "samples/news/plugins/http.drip",
-        ),
-        (
-            "samples/phone/plugins/lines.drip",
-            "samples/news/plugins/lines.drip",
-        ),
-        (
-            "samples/phone/plugins/pictures.drip",
-            "samples/news/plugins/pictures.drip",
-        ),
-    ] {
-        let read = |path: &str| fs::read(top.join(path)).unwrap();
-        assert!(
-            read(original) == read(copy),
-            "{copy} differs from {original}"
-        );
+    let canonical = top.join("plugins");
+    let mut checked_samples = 0;
+    for sample in fs::read_dir(top.join("samples")).unwrap() {
+        let sample = sample.unwrap();
+        let sample_plugins = sample.path().join("plugins");
+        if !sample_plugins.is_dir() {
+            continue;
+        }
+        checked_samples += 1;
+        let sample_name = sample.file_name().to_string_lossy().into_owned();
+        for entry in fs::read_dir(&sample_plugins).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_name() == ".DS_Store" {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let orig = canonical.join(&name);
+            assert!(
+                orig.exists(),
+                "samples/{sample_name}/plugins/{name} has no canonical copy in plugins/"
+            );
+            if entry.file_type().unwrap().is_dir() {
+                assert!(
+                    orig.is_dir(),
+                    "samples/{sample_name}/plugins/{name} is a directory but plugins/{name} is not"
+                );
+                let (mut a, mut b) = (BTreeMap::new(), BTreeMap::new());
+                collect(&orig, &name, &mut a);
+                collect(&entry.path(), &name, &mut b);
+                assert_eq!(
+                    a.keys().collect::<Vec<_>>(),
+                    b.keys().collect::<Vec<_>>(),
+                    "samples/{sample_name}/plugins/{name} file list differs from plugins/{name}"
+                );
+                for (path, bytes) in a {
+                    assert!(
+                        bytes == b[&path],
+                        "samples/{sample_name}/plugins/{path} differs from plugins/{path}"
+                    );
+                }
+            } else {
+                assert!(
+                    fs::read(&orig).unwrap() == fs::read(entry.path()).unwrap(),
+                    "samples/{sample_name}/plugins/{name} differs from plugins/{name}"
+                );
+            }
+        }
     }
-    let of = |app: &str| {
-        let mut all = BTreeMap::new();
-        files(
-            &top.join(format!("samples/{app}/plugins")),
-            "http_android",
-            &mut all,
-        );
-        all
-    };
-    let (original, copy) = (of("phone"), of("news"));
-    assert!(original.keys().eq(copy.keys()), "other files");
-    for (path, text) in original {
-        assert!(text == copy[&path], "{path} differs");
-    }
+    assert!(checked_samples >= 5, "expected at least 5 samples with plugins");
 }

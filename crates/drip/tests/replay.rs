@@ -943,12 +943,12 @@ fn what_a_phone_wrote_down_can_still_be_read() {
     .unwrap();
     // As `tools/apk` puts them together. The native code of a plugin isn't needed, but what it asks the user for is.
     for plugin in [
-        "samples/phone/plugins/background.drip",
-        "samples/phone/plugins/background_android",
-        "samples/phone/plugins/notices.drip",
-        "samples/phone/plugins/notices_android",
-        "samples/phone/plugins/downloads.drip",
-        "samples/phone/plugins/downloads_android",
+        "plugins/background.drip",
+        "plugins/background_android",
+        "plugins/notices.drip",
+        "plugins/notices_android",
+        "plugins/downloads.drip",
+        "plugins/downloads_android",
         "crates/drip-compiler/tests/plugins/http.drip",
         "crates/drip-compiler/tests/plugins/captcha.drip",
         "android/demo/plugins/stand_in",

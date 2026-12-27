@@ -1,7 +1,7 @@
 # Four plugins for the phone
 
 Jobs at a moment, notifications, links to a place in the app and downloads that go on in the background. They live in
-[samples/phone/plugins](../samples/phone/plugins) and use the [public interface](native.md) alone, with what Android has itself and no library.
+[plugins/](../plugins) and use the [public interface](native.md) alone, with what Android has itself and no library.
 
 - **An app that uses none of them has nothing of them**: no class, no permission, no byte in its module. `tools/apk` looks at the finished APK for that.
   [Which plugins an app uses](native.md#which-plugins-are-in-an-app) doesn't depend on what lies in its folder.

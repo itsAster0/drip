@@ -71,11 +71,7 @@ const CLAIMS: &str = include_str!("claims.txt");
 
 /// Stand-ins for the plugins, and for files of the app. The ones in `plugins/` are the real ones.
 const OTHERS: [(&str, &str, bool); 16] = [
-    (
-        "lines",
-        include_str!("../../../samples/phone/plugins/lines.drip"),
-        true,
-    ),
+    ("lines", include_str!("../../../plugins/lines.drip"), true),
     (
         "switches",
         include_str!("../../../plugins/switches.drip"),
@@ -99,14 +95,8 @@ const OTHERS: [(&str, &str, bool); 16] = [
 
 /// `outbox` needs the real plugin for jobs, so whoever uses it gets both.
 const FOR_OUTBOX: [(&str, &str); 2] = [
-    (
-        "background",
-        include_str!("../../../samples/phone/plugins/background.drip"),
-    ),
-    (
-        "outbox",
-        include_str!("../../../samples/phone/plugins/outbox.drip"),
-    ),
+    ("background", include_str!("../../../plugins/background.drip")),
+    ("outbox", include_str!("../../../plugins/outbox.drip")),
 ];
 
 const LIMITS: Limits = Limits {

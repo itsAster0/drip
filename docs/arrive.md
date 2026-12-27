@@ -28,7 +28,7 @@ fn save_note(course: text, text: text) in Account {
 }
 ```
 
-**It's a plugin in Drip, [outbox.drip](../samples/phone/plugins/outbox.drip), and nothing in the language, the engine or a module.** A `saved` already
+**It's a plugin in Drip, [outbox.drip](../plugins/outbox.drip), and nothing in the language, the engine or a module.** A `saved` already
 survives all that a call has to survive, and a [`job`](phone.md#jobs-at-a-moment) already runs without the app, waits for a network and tries again. What
 was missing is what stands between them. [samples/phone/notes.drip](../samples/phone/notes.drip) is a whole app with it, and its tests.
 

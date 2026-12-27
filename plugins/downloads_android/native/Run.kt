@@ -1,0 +1,247 @@
+package plugin.downloads_android
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.SystemClock
+import drip.plugin.isOn
+import drip.plugin.sameServer
+import drip.plugin.sentTo
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import plugin.downloads.State
+
+/** Trying again would change nothing. */
+private class Refused : Exception()
+
+/** Loads one, for as long as Android gives it. The messages of exceptions stay here, because they can have addresses and headers in them. */
+internal class Run(private val context: Context, private val loads: Loads, val load: Load, private val shows: () -> Unit) {
+    @Volatile private var stopped = false
+    @Volatile private var connection: HttpURLConnection? = null
+    private val over = CountDownLatch(1)
+
+    /** From any thread. What came until now stays. */
+    fun stop() {
+        stopped = true
+        // Android lets nobody close a connection on the main thread.
+        thread { connection?.disconnect() }
+    }
+
+    /** Before another one takes its file. */
+    fun await() = over.await(1, TimeUnit.MINUTES)
+
+    /** Gives `true` when it has to come again later. */
+    fun load(): Boolean {
+        try {
+            if (!loads.begins(this)) return false
+            // The phone ended the app after the form was sent.
+            if (load.sent) return fail()
+            while (!stopped) {
+                val before = load.loaded
+                try {
+                    if (canGo()) {
+                        ask()
+                        return false
+                    }
+                    break
+                } catch (_: IOException) {
+                    if (stopped) break
+                    // The server has the form. Nobody knows what a second one would do.
+                    if (load.sent) return fail()
+                    loads.change(load) { tries = if (loaded > before) 0 else tries + 1 }
+                    if (load.tries >= MOST_TRIES) return fail()
+                    if (load.tries > 1) break
+                    Thread.sleep(1000)
+                } catch (_: Exception) {
+                    return fail()
+                }
+            }
+            if (load.sent) return fail()
+            // Nobody wants it any more when this is false.
+            return loads.change(load) { state = State.Waiting }
+        } finally {
+            loads.ends(this)
+            over.countDown()
+        }
+    }
+
+    private fun fail(): Boolean {
+        loads.change(load) {
+            loads.places.delete(this)
+            loaded = 0
+            state = State.Failed
+        }
+        return false
+    }
+
+    /** The job waits for the right network, and the phone can change to another one while it runs. */
+    private fun canGo(): Boolean {
+        val all = context.getSystemService(ConnectivityManager::class.java)
+        val now = all.getNetworkCapabilities(all.activeNetwork) ?: return false
+        return (load.onMobile || now.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) &&
+            (load.roaming || Build.VERSION.SDK_INT < 28 || now.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING))
+    }
+
+    /** Goes from server to server until one has the file. */
+    private fun ask() {
+        val secrets = loads.secrets(load)
+        // Only then the server can say whether the rest belongs to what is here. And somebody can have deleted that while it waited.
+        val goesOn = load.loaded > 0 && load.tag != null && !load.isPost && !loads.places.isGone(load)
+        val from = if (goesOn) load.loaded else 0
+        var at = URL(load.url)
+        var form = secrets.form
+        // Until it leaves the first server. After that, even an address there could be one that somebody else has picked.
+        var first = true
+        repeat(MOST_SERVERS) {
+            val asks = at.openConnection() as HttpURLConnection
+            connection = asks
+            if (stopped) throw IOException()
+            asks.connectTimeout = 15_000
+            asks.readTimeout = 30_000
+            asks.useCaches = false
+            asks.instanceFollowRedirects = false
+            for ((name, value) in load.headers) asks.setRequestProperty(name, value)
+            if (first) {
+                for ((name, value) in secrets.headers) asks.setRequestProperty(name, value)
+                if (secrets.cookies != "") asks.setRequestProperty("Cookie", secrets.cookies)
+            }
+            // A packed one has another length, and no parts that fit together.
+            asks.setRequestProperty("Accept-Encoding", "identity")
+            if (from > 0) {
+                asks.setRequestProperty("Range", "bytes=$from-")
+                asks.setRequestProperty("If-Range", load.tag)
+            }
+            val body = form?.entries?.joinToString("&") { "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}" }?.toByteArray()
+            if (body != null) {
+                asks.doOutput = true
+                // With a known length, Android doesn't send it a second time by itself.
+                asks.setFixedLengthStreamingMode(body.size)
+                asks.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            }
+            asks.connect()
+            if (body != null) {
+                if (!loads.change(load) { sent = true }) throw IOException()
+                asks.outputStream.use { it.write(body) }
+            }
+            val status = asks.responseCode
+            if (status !in listOf(301, 302, 303, 307, 308)) return take(asks, status, from)
+            val next = sentTo(at, asks.getHeaderField("Location"))?.takeIf { it.isOn(load.hosts) } ?: throw Refused()
+            asks.disconnect()
+            // As a browser does: only these two send the form again.
+            if (status != 307 && status != 308) form = null
+            if (!sameServer(at, next)) {
+                if (form != null) throw Refused()
+                first = false
+            }
+            at = next
+        }
+        throw Refused()
+    }
+
+    private fun take(asks: HttpURLConnection, status: Int, from: Long) {
+        when {
+            status == 206 && from > 0 && goesOn(asks, from) -> receive(asks, from)
+            status in 200..203 -> {
+                val size = asks.contentLengthLong.takeIf { it >= 0 }
+                if (size != null && size > loads.places.space(load)) throw Refused()
+                // The old half and the new file never meet.
+                val there = loads.change(load) {
+                    loads.places.begin(this, asks.plainType())
+                    loaded = 0
+                    shown = 0
+                    this.size = size
+                    // A weak one, `W/".."`, only says that the two look the same.
+                    tag = asks.getHeaderField("ETag")?.takeIf { it.startsWith("\"") }
+                }
+                if (!there) throw IOException()
+                receive(asks, 0)
+            }
+            // The half one is of no use any more. The next try begins anew.
+            status == 206 || status == 416 -> {
+                loads.change(load) {
+                    loaded = 0
+                    tag = null
+                }
+                if (from == 0L) throw Refused()
+                throw IOException()
+            }
+            status == 408 || status == 425 || status == 429 || status >= 500 -> throw IOException()
+            else -> throw Refused()
+        }
+    }
+
+    /** Whether the server sends the rest of the very same file. */
+    private fun goesOn(asks: HttpURLConnection, from: Long): Boolean {
+        val (start, size) = Regex("bytes (\\d+)-\\d+/(\\d+|\\*)").matchEntire(asks.getHeaderField("Content-Range") ?: "")?.destructured ?: return false
+        val sameSize = size == "*" || load.size == null || size.toLongOrNull() == load.size
+        return start.toLongOrNull() == from && sameSize && asks.getHeaderField("ETag").let { it == null || it == load.tag }
+    }
+
+    private fun receive(asks: HttpURLConnection, from: Long) {
+        var at = from
+        loads.places.open(load).use { place ->
+            val out = FileOutputStream(place.fileDescriptor)
+            // After a break there can be more than what is surely right.
+            out.channel.truncate(from).position(from)
+            var safe = from
+            var kept = SystemClock.elapsedRealtime()
+            var shown = 0L
+            fun keep() {
+                if (at == safe) return
+                place.fileDescriptor.sync()
+                if (!loads.change(load) { loaded = at }) throw IOException()
+                safe = at
+                kept = SystemClock.elapsedRealtime()
+            }
+            try {
+                asks.inputStream.use { body ->
+                    val piece = ByteArray(65_536)
+                    while (true) {
+                        val count = body.read(piece)
+                        if (count < 0) break
+                        if (stopped) throw IOException()
+                        // There is no space, or the place is gone. That isn't the fault of the network.
+                        orRefused { out.write(piece, 0, count) }
+                        at += count
+                        load.shown = at
+                        val now = SystemClock.elapsedRealtime()
+                        if (at - safe >= 8_000_000 || now - kept >= 5000) orRefused { keep() }
+                        if (now - shown >= 1000) {
+                            shown = now
+                            shows()
+                        }
+                    }
+                }
+            } finally {
+                runCatching { keep() }
+            }
+            orRefused { keep() }
+        }
+        if (load.size.let { it != null && it != at }) throw IOException()
+        loads.change(load) {
+            loads.places.finish(this)
+            loaded = at
+            size = at
+            state = State.Done
+        }
+    }
+
+    private fun orRefused(run: () -> Unit) = try {
+        run()
+    } catch (_: IOException) {
+        throw if (stopped) IOException() else Refused()
+    }
+
+    private companion object {
+        /** Without a byte in between. Android waits longer before each, so all of them take about two hours. */
+        const val MOST_TRIES = 10
+        const val MOST_SERVERS = 6
+    }
+}

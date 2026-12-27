@@ -53,12 +53,12 @@ if [ "$kind" != release ]; then
   # Its own plugin for the web fetches its picture, and `stand_in` its page, as the other apps have it.
   cp samples/phone/main.drip out/apps/phone.drip
   cp samples/phone/notes.drip out/apps
-  cp -r samples/phone/plugins/html.drip samples/phone/plugins/pictures.drip samples/phone/plugins/share.drip samples/phone/plugins/lines.drip \
-    samples/phone/plugins/background.drip samples/phone/plugins/background_android samples/phone/plugins/outbox.drip \
-    samples/phone/plugins/notices.drip samples/phone/plugins/notices_android \
-    samples/phone/plugins/links.drip samples/phone/plugins/links_android \
-    samples/phone/plugins/downloads.drip samples/phone/plugins/downloads_android \
-    samples/phone/plugins/http_android samples/phone/plugins/share_android out/apps/plugins
+  cp -r plugins/html.drip plugins/pictures.drip plugins/share.drip plugins/lines.drip \
+    plugins/background.drip plugins/background_android plugins/outbox.drip \
+    plugins/notices.drip plugins/notices_android \
+    plugins/links.drip plugins/links_android \
+    plugins/downloads.drip plugins/downloads_android \
+    plugins/http_android plugins/share_android out/apps/plugins
   echo 'answer Http with stand_in' > out/apps/app.drip
   # An app of its own with its translations. Without `app.drip`, its file would belong to the app around it.
   cp -r android/demo/spoken out/apps

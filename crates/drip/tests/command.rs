@@ -1049,7 +1049,7 @@ fn row(of: app.Day) -> text {
 }
 
 const FORM: &str = include_str!("../../../plugins/form.drip");
-const LINKS: &str = include_str!("../../../samples/phone/plugins/links.drip");
+const LINKS: &str = include_str!("../../../plugins/links.drip");
 const SAMPLE: &str = include_str!("../../drip-compiler/tests/plugins/sample.drip");
 
 /// A form for a record, a link to a screen and made-up records, each in one line of the app.
@@ -2203,7 +2203,7 @@ fn main() -> bool {{ flags.new_list() }}
             ),
             (
                 "plugins/background.drip",
-                include_str!("../../../samples/phone/plugins/background.drip"),
+                include_str!("../../../plugins/background.drip"),
             ),
         ];
         let (_, code, shown) = drip("switches-every", &files, &["settings", "app.drip"]);
@@ -2897,7 +2897,7 @@ fn a_page_offers_both_ways_to_read_rows_and_fields() {
     let files = [
         (
             "plugins/html.drip",
-            include_str!("../../../samples/phone/plugins/html.drip"),
+            include_str!("../../../plugins/html.drip"),
         ),
         (
             "page.drip",

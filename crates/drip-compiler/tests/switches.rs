@@ -10,7 +10,7 @@ fn check(text: &str) -> Result<App, String> {
     let sources = [
         Source {
             name: "background",
-            text: include_str!("../../../samples/phone/plugins/background.drip"),
+            text: include_str!("../../../plugins/background.drip"),
             plugin: true,
         },
         Source {

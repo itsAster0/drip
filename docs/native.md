@@ -181,9 +181,9 @@ The app in [samples/phone](../samples/phone/main.drip) has plugins that use noth
 
 | Plugin | Shows |
 |---|---|
-| [http_android](../samples/phone/plugins/http_android) | Slow work, cancelling, which failure is which, a [connection](#connections), and three effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. [Cookies](#cookies) are the script's |
-| [html](../samples/phone/plugins/html.drip) | Needs no native code: a reader for web pages in Drip, so it changes over the air |
-| [share_android](../samples/phone/plugins/share_android) | Work on Android's main thread with the app's screen, and `.Denied` without one |
+| [http_android](../plugins/http_android) | Slow work, cancelling, which failure is which, a [connection](#connections), and three effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. [Cookies](#cookies) are the script's |
+| [html](../plugins/html.drip) | Needs no native code: a reader for web pages in Drip, so it changes over the air |
+| [share_android](../plugins/share_android) | Work on Android's main thread with the app's screen, and `.Denied` without one |
 
 The four of [phone.md](phone.md) are larger ones: `background_android` has a service, a receiver and words, `notices_android` sends an event to an app that is closed, and `links_android` has an activity.
 

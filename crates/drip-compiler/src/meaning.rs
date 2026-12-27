@@ -532,10 +532,12 @@ pub effect Wires {
     #[test]
     fn every_name_is_known() {
         let mut plugins = read("crates/drip-compiler/tests/plugins");
-        plugins.extend(read("plugins"));
+        for (name, text) in read("plugins") {
+            if !plugins.iter().any(|it| it.0 == name) {
+                plugins.push((name, text));
+            }
+        }
         plugins.push(("net".to_string(), NET.to_string()));
-        let of_the_phone = read("samples/phone/plugins");
-        plugins.extend(of_the_phone.into_iter().filter(|it| it.0 == "lines"));
         let mut missing = vec![];
         for own in apps() {
             let all: Vec<_> = std::iter::once(&own).chain(&plugins).collect();

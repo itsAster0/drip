@@ -1,0 +1,51 @@
+// Work that the app does when nobody looks at it. `background_android` lets Android wake the app for it.
+
+/// What `job` makes: `Sync.name` is the name to plan it by, and a test can call `Sync.run()`.
+pub type Job { name: text, every: duration?, at: duration?, network: bool, charging: bool, run: () -> nil! }
+
+/// `job Sync(every: 2h, network: true) { }` runs about every two hours, `job Digest(at: 8h) { }` about at eight in the morning wherever the
+/// user is, and `job Remind() { }` when `Jobs.plan` says so. With `network` or `charging` it waits for that. One that fails is tried again:
+/// after 30 seconds, and then each time after twice as long.
+pub word fn job(
+  name: text
+  every: duration? = nil
+  at: duration? = nil
+  network: bool = false
+  charging: bool = false
+  run: () -> nil!
+) -> Job checked by sensible { Job { name, every, at, network, charging, run } }
+
+pub effect Jobs {
+  /// Runs this job once at this moment, about: Android may let it wait for some minutes to save the battery. There is one moment for each
+  /// job, so a new one takes the place of the last, and `nil` takes it away. One that is over already is now.
+  plan(name: text, at: time?)
+  /// To the minute, for an alarm clock or a calendar. The user has to allow it in Android's settings, and until then it fails with `.Denied`.
+  plan_exactly(name: text, at: time) -> nil!
+  /// Shows the page of Android's settings where the user allows that.
+  open_exact_settings()
+}
+
+test answer Jobs {
+  plan(name: text, at: time?) { Clock.wake(name, at) }
+  plan_exactly(name: text, at: time) -> nil! { Clock.wake(name, at) }
+  open_exact_settings() { }
+}
+
+fn sensible(it: Use) -> [UseWarning] {
+  let every = it.inputs[1].value
+  let at = it.inputs[2].value
+  if let .Duration(time) = every {
+    if time < 15m {
+      return [UseWarning { code: 1, input: "every", message: "Android wakes no app more often than every 15 minutes", write: "15m" }]
+    }
+    if at != .LeftOut {
+      return [UseWarning { code: 2, input: "every", message: "A job with `at` runs once a day, so `every` does nothing", fix: "leave out one of the two" }]
+    }
+  }
+  if let .Duration(time) = at {
+    if time < 0h || time >= 24h {
+      return [UseWarning { code: 3, input: "at", message: "This is no time of a day", fix: "write how long after midnight, such as `8h` or `17h + 30m`" }]
+    }
+  }
+  return []
+}

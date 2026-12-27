@@ -1,0 +1,11 @@
+// Where the phone is, roughly. `place_android` asks Android, and the user has to allow it.
+
+/// `name` is that of the town, in the user's language. It's empty when the phone doesn't know it.
+pub type Place { name: text, latitude: num, longitude: num }
+
+pub effect Location {
+  /// Good enough for the weather, and not for a map. Without a yes from the user it's `.Denied`.
+  here() -> Place!
+}
+
+test answer Location { here() -> Place! { Place { name: "Porto", latitude: 41.15, longitude: 0 - 8.61 } } }

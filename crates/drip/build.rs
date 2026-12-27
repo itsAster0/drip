@@ -43,10 +43,10 @@ fn version(root: &Path) {
 /// The plugins that a new app gets, from where they are kept anyway.
 const PLUGINS: [&str; 5] = [
     "plugins/json.drip",
-    "samples/phone/plugins/http.drip",
-    "samples/phone/plugins/http_android",
-    "samples/phone/plugins/lines.drip",
-    "samples/phone/plugins/pictures.drip",
+    "plugins/http.drip",
+    "plugins/http_android",
+    "plugins/lines.drip",
+    "plugins/pictures.drip",
 ];
 
 /// Writes a list of all files of a new app, each with its place there and its bytes.

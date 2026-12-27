@@ -1,0 +1,7 @@
+// Asks web servers with what every Android has. An app that wants another library brings its own plugin that says `answer Http`.
+use http
+use lines
+use pictures
+answer Http
+answer Lines
+answer Pictures

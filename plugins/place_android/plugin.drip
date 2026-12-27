@@ -1,0 +1,3 @@
+android {
+  permission: "android.permission.ACCESS_COARSE_LOCATION" for Location.here
+}

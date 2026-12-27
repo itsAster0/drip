@@ -39,16 +39,10 @@ impl Outside for Said {
 const PLUGINS: [(&str, &str); 3] = [
     (
         "background",
-        include_str!("../../../../samples/phone/plugins/background.drip"),
+        include_str!("../../../../plugins/background.drip"),
     ),
-    (
-        "http",
-        include_str!("../../../../samples/phone/plugins/http.drip"),
-    ),
-    (
-        "outbox",
-        include_str!("../../../../samples/phone/plugins/outbox.drip"),
-    ),
+    ("http", include_str!("../../../../plugins/http.drip")),
+    ("outbox", include_str!("../../../../plugins/outbox.drip")),
 ];
 
 /// The module, and the start of each function without inputs.
