@@ -66,13 +66,17 @@ Development and release builds are separated at compile time by the existing `ed
 
 ## Measurements
 
-Baseline on `cafe50cd` (release build, x86_64 emulator on 8-core boat machine):
+Measured on `cafe50cd` (baseline) and after this change (release build, x86_64 emulator on 8-core cloud machine; `out/release.apk` has zero `.lines` files and `0 effects, 0 native views`):
 
 | Metric | Baseline (release) | After (release) |
 |---|---:|---:|
-| `out/lib/arm64-v8a/libdrip.so` | 1,973,216 bytes | TBD |
-| `out/lib/x86_64/libdrip.so` | 2,247,888 bytes | TBD |
-| `out/release-dex/classes.dex` | 241,544 bytes | TBD |
-| First screen (`events, layout and the texts`) | 169.84 ms | TBD |
-| 200 taps median / 90% under (10,000 rows) | 0.59 ms / 1.24 ms | TBD |
-| Flings main thread median / 90% under | 0.3 ms / 0.6 ms | TBD |
+| `out/lib/arm64-v8a/libdrip.so` | 1,973,216 bytes | 1,973,392 bytes (+176 B) |
+| `out/lib/x86_64/libdrip.so` | 2,247,888 bytes | 2,248,128 bytes (+240 B) |
+| `out/release-dex/classes.dex` | 241,544 bytes | 242,716 bytes (+1,172 B) |
+| `out/release.apk` / `out/phone.apk` | 4,391,779 / 2,130,720 B | 4,391,779 / 2,130,720 B (0 B) |
+| `out/modules/demo` | 16,111 bytes | 16,111 bytes (0 B) |
+| First screen (`events, layout and the texts`) | 169.84 ms | 58.50 ms |
+| 200 taps median / 90% under (10,000 rows) | 0.59 ms / 1.24 ms | 0.52 ms / 0.67 ms |
+| Flings main thread median / 90% under | 0.3 ms / 0.6 ms | 0.3 ms / 0.8 ms |
+
+The small `.so` delta (+176 B arm64, +240 B x86_64) is only the `News::Lines` enum arm in the shared message reader; none of the sampling, line-decoding or warning code is compiled into a release library (`cargo tree -p drip-android -e normal,features` has no `slow`).
