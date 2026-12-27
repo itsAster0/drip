@@ -5909,6 +5909,11 @@ fn shared_between_screens_skips_offscreen_and_less_motion() {
         "offscreen departing partner must not fly"
     );
     assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+    phone.live.deliver(&mut phone.said, &[14, 1, 0]).unwrap();
+    phone.draw();
+    assert!(phone.window.screen.shared.is_empty());
+    phone.live.deliver(&mut phone.said, &[14, 0, 0]).unwrap();
+    phone.draw();
     phone.press("Back", "");
     assert!(
         phone.window.screen.shared.is_empty(),
@@ -5933,7 +5938,103 @@ fn shared_between_screens_skips_offscreen_and_less_motion() {
     phone.press("GoNear", "");
     assert!(phone.window.screen.shared.is_empty());
     assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+    phone.live.deliver(&mut phone.said, &[14, 1, 0]).unwrap();
+    phone.draw();
+    assert!(phone.window.screen.shared.is_empty());
+    phone.live.deliver(&mut phone.said, &[14, 0, 0]).unwrap();
+    phone.draw();
     phone.press("Back", "");
     assert!(phone.window.screen.shared.is_empty());
     assert_eq!(phone.window.screen.nodes[&0].kids.len(), 1);
+}
+
+#[test]
+fn shared_back_gesture_cancels_restarts_and_hands_over_live_pairs() {
+    let mut phone = Phone::new(
+        r#"
+        state row = true
+        state top = true
+        screen Home() {
+          column {
+            button("Go") { go(Detail()) }
+            if row {
+              box(shared: "a", transition: 300ms, width: 80, height: 40) { text("First") }
+              box(shared: "a", transition: 300ms, width: 80, height: 40) { text("Second") }
+            }
+            box(shared: "b", transition: 0ms, width: 80, height: 40) { text("Still") }
+          }
+        }
+        screen Detail() {
+          column {
+            button("Next") { go(Detail()) }
+            button("Dialog") { go(Ask()) }
+            button("Row") { row = !row }
+            button("Top") { top = !top }
+            if top {
+              box(shared: "a", transition: 300ms, width: 100, height: 60) { text("Top part") }
+            }
+            box(shared: "b", transition: 0ms, width: 80, height: 40) { text("Still here") }
+          }
+        }
+        screen Ask() over dialog {
+          box(shared: "a", transition: 300ms, width: 80, height: 40) { text("Question") }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let peek = |p: &mut Phone, on: u8| {
+        p.live.deliver(&mut p.said, &[14, on, 1]).unwrap();
+        p.draw();
+    };
+    let pair = |p: &Phone| {
+        let &[(to, from, motion, 1)] = p.window.screen.shared.as_slice() else {
+            panic!("expected one live pair: {:?}", p.window.screen.shared);
+        };
+        assert!(motion > 0);
+        (to, from, motion, 0)
+    };
+    let mut event = Window::event(false, true);
+    *event.last_mut().unwrap() = 1;
+    phone.live.deliver(&mut phone.said, &event).unwrap();
+    phone.draw();
+    phone.press("Go", "");
+    let landing = phone.window.screen.shared[0].0;
+    peek(&mut phone, 1);
+    assert_eq!(pair(&phone).1, landing);
+    phone.draw();
+    assert!(phone.window.screen.shared.is_empty());
+    peek(&mut phone, 0);
+    assert!(phone.window.screen.shared.is_empty());
+    assert!(!phone.has("First"));
+    phone.press("Dialog", "");
+    peek(&mut phone, 1);
+    assert!(phone.window.screen.shared.is_empty());
+    phone.back();
+    phone.press("Next", "");
+    peek(&mut phone, 1);
+    let handover = pair(&phone);
+    phone.back();
+    assert_eq!(phone.window.screen.shared, [handover]);
+    peek(&mut phone, 1);
+    let first = pair(&phone);
+    assert_eq!(first.1, handover.0);
+    phone.press("Row", "");
+    assert!(phone.window.screen.shared.is_empty());
+    assert!(!phone.window.screen.nodes.contains_key(&first.0));
+    phone.press("Row", "");
+    let second = pair(&phone);
+    assert_eq!(second.1, first.1);
+    phone.press("Top", "");
+    assert!(phone.window.screen.shared.is_empty());
+    phone.press("Top", "");
+    let third = pair(&phone);
+    assert_eq!(third.0, second.0);
+    phone.back();
+    assert_eq!(phone.window.screen.shared, [third]);
+    phone.press("Go", "");
+    peek(&mut phone, 1);
+    pair(&phone);
+    phone.press("Row", "");
+    phone.back();
+    assert!(phone.window.screen.shared.is_empty());
 }

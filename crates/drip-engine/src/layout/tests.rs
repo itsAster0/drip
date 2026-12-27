@@ -3412,6 +3412,16 @@ fn share_change_pairs_and_validates() {
     0u16.put(&mut bad_along);
     2u8.put(&mut bad_along);
     assert!(screen.apply(&bad_along).is_err());
+
+    let mut preview = bad_along;
+    *preview.last_mut().unwrap() = 0;
+    assert!(screen.apply(&preview).is_err(), "plain source stayed");
+    *preview.last_mut().unwrap() = 1;
+    screen.apply(&preview).unwrap();
+    assert_eq!(screen.shared, [(other, to, 0, 1)]);
+    change::DROP.put(&mut preview);
+    to.put(&mut preview);
+    assert!(screen.apply(&preview).is_err(), "preview source dropped");
 }
 
 #[test]
@@ -3573,4 +3583,49 @@ fn cross_share_plain_pairs_fades_and_checks_visibility() {
         "stale fading page1 dropped"
     );
     assert!(screen.nodes.contains_key(&page2), "new fading page2 kept");
+}
+
+#[test]
+fn shared_preview_replaces_only_the_changed_partner() {
+    let mut tree = window(400, 800);
+    let mut screen = Screen::new();
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let m = tree.motion_for(Motion::Time {
+        ms: 300.0,
+        curve: [0.25, 0.1, 0.25, 1.0],
+    });
+    let add = |tree: &mut Tree, scope, key: &str| {
+        let id = put(tree, WINDOW, Kind::Box, sized(FILL, Size::Fixed(40.0)));
+        tree.set_shared_in(id, Some((scope, key.into(), m)))
+            .unwrap();
+        id
+    };
+    let a = add(&mut tree, 2, "a");
+    let b = add(&mut tree, 2, "b");
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    let row = add(&mut tree, 1, "a");
+    let other = add(&mut tree, 1, "b");
+    let peek = CrossShare::Peek { from: 2, to: 1 };
+    tree.set_cross_share(peek);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.shared, [(row, a, m, 1), (other, b, m, 1)]);
+
+    tree.remove(row).unwrap();
+    let next = add(&mut tree, 1, "a");
+    tree.set_cross_share(peek);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.shared, [(next, a, m, 1)]);
+    assert!(!screen.nodes.contains_key(&row));
+    tree.remove(a).unwrap();
+    tree.remove(b).unwrap();
+    tree.set_cross_share(CrossShare::Plain {
+        from: 2,
+        to: 1,
+        from_root: None,
+        fade_motion: 0,
+    });
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.shared.len(), 2);
+    assert!(screen.shared.contains(&(next, a, m, 0)));
+    assert!(screen.shared.contains(&(other, b, m, 0)));
 }

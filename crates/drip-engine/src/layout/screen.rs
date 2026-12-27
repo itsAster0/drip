@@ -93,6 +93,11 @@ impl Screen {
             dropped |= self.nodes.len() < count;
             count = self.nodes.len();
         }
+        for &(to, from, _, along) in &self.shared {
+            if !self.nodes.contains_key(&to) || self.nodes.contains_key(&from) != (along == 1) {
+                return r.wrong(r.at, "the wrong shared boxes stayed on screen");
+            }
+        }
         if dropped {
             // Nothing moves any more what followed one of those that were dropped. No other node ever gets their number.
             let nodes: Vec<Id> = self.nodes.keys().copied().collect();

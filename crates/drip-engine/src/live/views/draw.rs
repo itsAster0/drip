@@ -304,6 +304,19 @@ impl<I: Interpreter + Draws> Live<I> {
         let curr_page = self.views.top_page();
         let shown_page = self.views.shown_page;
         let peeks = self.views.peeks;
+        let preview = if peeks.is_some()
+            && self.views.on_top().is_none()
+            && let [.., below, top] = self.views.screens.as_slice()
+            && !below.over
+            && !top.over
+        {
+            layout::CrossShare::Peek {
+                from: top.number,
+                to: below.number,
+            }
+        } else {
+            layout::CrossShare::None
+        };
         let less_motion = self.views.less_motion();
         let tree = self.views.tree.as_mut().expect("drawing gave it back");
         tree.set_colors(self.views.looks.colors());
@@ -326,7 +339,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 fade_motion,
             }
         } else {
-            layout::CrossShare::None
+            preview
         };
         tree.set_cross_share(cross);
         let mut tree = self.views.tree.take().expect("drawing gave it back");

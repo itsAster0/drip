@@ -527,6 +527,51 @@ impl Tree {
         }
     }
 
+    // Both pages have current layout. A redraw may add or replace a partner, but
+    // restarting a live pair would capture the renderer's own overlay.
+    fn pair_preview(&mut self, from: u64, to: u64, out: &mut PairedShared) {
+        let mut sources = std::collections::HashMap::new();
+        let mut targets = Vec::new();
+        for &id in &self.shared_nodes {
+            let n = slot(id);
+            let paint = &self.paint[n];
+            let Some((scope, key, motion)) = &paint.shared else {
+                continue;
+            };
+            if id == WINDOW
+                || paint.shared_dup
+                || !matches!(self.part(n), 1 | 8)
+                || !self.is_on_screen(n)
+            {
+                continue;
+            }
+            if *scope == from {
+                sources.insert(key, id);
+            } else if *scope == to {
+                targets.push((id, key, self.in_table(*motion)));
+            }
+        }
+        let mut live = std::collections::HashMap::new();
+        for (target, key, motion) in targets {
+            if let Some(&source) = sources.get(key)
+                && (self.peeking.get(&target) == Some(&source)
+                    || (motion != 0
+                        && self.is_arriving_in_sight(source)
+                        && self.is_arriving_in_sight(target)))
+            {
+                live.insert(target, source);
+                live.insert(source, target);
+                if self.peeking.get(&target) != Some(&source) {
+                    out.shares.push((target, source, motion, 1));
+                }
+            }
+        }
+        self.peeking = live;
+        for &id in self.peeking.keys() {
+            self.paint[slot(id)].comes = false;
+        }
+    }
+
     /// Pairs departing `shared` nodes (made, leaving screen) with arriving ones (not yet made, on screen) within the same screen scope,
     /// and across the two pages that changed places when `cross` names them.
     fn pair_shared(&mut self, cross: CrossShare) -> PairedShared {
@@ -543,12 +588,23 @@ impl Tree {
                 && (self.nodes[n].alive || self.paint[n].made)
                 && self.paint[n].shared.is_some()
         });
+        // A disappearing partner must release the gesture even inside a fading parent.
+        for &id in self.peeking.keys() {
+            if !self.is_on_screen(slot(id)) {
+                out.from.push(id);
+            }
+        }
+        if let CrossShare::Peek { from, to } = cross {
+            self.pair_preview(from, to, &mut out);
+        } else {
+            self.peeking.clear();
+        }
         let mut departing = std::collections::HashMap::new();
         let mut arriving = Vec::new();
         let mut cross_already_made = Vec::new();
         let cross_to = match cross {
             CrossShare::Plain { to, .. } => Some(to),
-            CrossShare::None => None,
+            CrossShare::None | CrossShare::Peek { .. } => None,
         };
         for &id in &self.shared_nodes {
             let n = slot(id);
@@ -563,7 +619,9 @@ impl Tree {
                     departing.entry((*scope, key.clone())).or_insert(id);
                 }
             } else if !self.paint[n].made && on_screen {
-                arriving.push(id);
+                if !self.peeking.contains_key(&id) {
+                    arriving.push(id);
+                }
             } else if on_screen
                 && let Some((scope, key, motion)) = &self.paint[n].shared
                 && Some(*scope) == cross_to

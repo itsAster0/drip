@@ -377,6 +377,8 @@ struct Paint {
 pub enum CrossShare {
     #[default]
     None,
+    /// Both pages stay on screen while the finger moves.
+    Peek { from: u64, to: u64 },
     /// Plain screen change (`go`, `back`, `open`): pair departing nodes on `from` with arriving nodes on `to` (`along = 0`).
     /// When at least one pair flies and `fade_motion != 0`, `from_root` fades out over the arriving page.
     Plain {
@@ -422,6 +424,7 @@ pub struct Tree {
     shared_nodes: Vec<Id>,
     /// Cross-screen pairing mode for the next `present()`.
     cross_share: CrossShare,
+    peeking: std::collections::HashMap<Id, Id>,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
     answers: HashMap<Vec<u8>, [i32; 3]>,
@@ -565,6 +568,7 @@ impl Tree {
             movers: Vec::new(),
             shared_nodes: Vec::new(),
             cross_share: CrossShare::None,
+            peeking: Default::default(),
             asks: Vec::new(),
             answers: HashMap::new(),
             older_answers: HashMap::new(),
