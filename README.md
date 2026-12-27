@@ -23,7 +23,8 @@ To get the command `drip`, with [mise](https://mise.jdx.dev) set up in the shell
     drip check samples/timer/main.drip
     drip new ../my-app    # an app of your own
 
-`drip` alone shows all commands, `drip help <command>` one of them, and `drip help completions` how Tab completes them. It's in the `PATH` only in this folder and those below it. For all other places there is `cargo install --path crates/drip`.
+`drip` alone shows all commands, `drip help <command>` one of them, and `drip help completions` how Tab completes them.
+It's in the `PATH` only in this folder and those below it. For all other places there is `cargo install --path crates/drip`.
 
 Three rules decide the rest:
 

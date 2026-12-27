@@ -31,13 +31,14 @@ mise run apk             # makes app.apk
 The APK has a trial key that is made on this computer, in `.keys`, where git never looks. Another computer makes another key, and
 Android then refuses the new APK until the old app is removed. The file for GitHub Actions says how to give it yours.
 
-`drip.commit` keeps the app, its plugins and the program at one version. When they differ, `drip` says so, and
-`mise run drip-update` goes to the newest.
+`drip.commit` keeps the app and the program at one version. When they differ, `drip` says so, and `mise run drip-update` goes to
+the newest. The files in `plugins` are copies that belong to the app, so an update leaves them as they are.
 
 # On the release server
 
-A new app has no updates over the air yet. [Weather](../samples/weather) has them, so go on with that one. Use the **same version of Drip** for the
-`drip` program, the app's plugins and the Android build. An older program may reject
+A new app has no updates over the air yet. [Weather](../samples/weather) has them, so go on with that one.
+
+Use the **same version of Drip** for the `drip` program, the app's plugins and the Android build. An older program may reject
 `settings` as “Only declarations can be at the top of a file”.
 
 ## Start the server

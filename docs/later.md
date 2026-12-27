@@ -448,7 +448,8 @@ at once gave one login, also when an old session ended in the middle. Limit the 
 | Usage mistakes end with 2, as before. The same option twice is one now | The last one won without a word |
 
 **Left out:** a name for the app file that is taken when none is given, man pages, PowerShell, an `app.drip` and an `AGENTS.md` in a
-new app, updates over the air in it, a version code that counts up, and names of channels that only the server knows, because Tab doesn't ask the network.
+new app, updates over the air in it, a version code that counts up, new versions of the plugins in an
+app that is there ([one place for them](#next) is number 15), and names of channels that only the server knows, because Tab doesn't ask the network.
 
 ## Motion
 
