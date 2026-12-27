@@ -1,7 +1,7 @@
 //! `drip release --send`, `drip rollback --send`, `drip sync` and `drip channel` with a server that listens on this machine. The keys and
 //! the login are made here.
 
-use drip_engine::release::{List, decode_next};
+use drip_engine::release::{Feature, Kind, List, Look, decode_next};
 use drip_server::{Folder, Logins, Settings, Store, new, open, start};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -1152,4 +1152,90 @@ sys.exit(proc.wait())
     assert!(said.contains("Send it? Type `yes`:"), "{said}");
     assert!(!said.contains("Sign and write"), "{said}");
     assert!(said.contains("Sent release 4, version 2.1"), "{said}");
+}
+
+#[test]
+fn drel_v1_releases_send_and_sync_between_developers() {
+    let place = Place::new("drel-v1-sync");
+    let ann = place.with_login("Ann");
+    ann.good("release app.drip AndroidManifest.xml --yes");
+
+    // Rewrite build 1 and sent 1 into authentic DREL v1 bytes (Kind::Code("17"), no digests).
+    let v2_b1 = List::decode(&ann.read("release/builds/1.list")).unwrap();
+    let old_short = v2_b1.short_name();
+    let mut v1_b1 = v2_b1.clone();
+    v1_b1.features.retain(|f, _| {
+        !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting)
+    });
+    for look in v1_b1.features.values_mut() {
+        look.digest = 0;
+    }
+    v1_b1.features.insert(
+        Feature {
+            kind: Kind::Code,
+            name: "17".into(),
+        },
+        Look::empty(),
+    );
+    let v1_short = v1_b1.short_name();
+    v1_b1.made_for = v1_short.clone();
+    let v1_b1_bytes = v1_b1.encode_v1().unwrap();
+    assert_eq!(&v1_b1_bytes[..8], b"DREL\x01\0\0\0");
+
+    let mut v1_sent1 =
+        List::decode(&ann.read(&format!("release/sent/1-{old_short}.list"))).unwrap();
+    v1_sent1.features.retain(|f, _| {
+        !matches!(f.kind, Kind::Code | Kind::Op | Kind::Look | Kind::Setting)
+    });
+    for look in v1_sent1.features.values_mut() {
+        look.digest = 0;
+    }
+    v1_sent1.features.insert(
+        Feature {
+            kind: Kind::Code,
+            name: "17".into(),
+        },
+        Look::empty(),
+    );
+    v1_sent1.made_for = v1_short.clone();
+    let v1_sent1_bytes = v1_sent1.encode_v1().unwrap();
+    let _ = std::fs::remove_file(ann.0.join(format!("release/sent/1-{old_short}.list")));
+    std::fs::write(ann.0.join("release/builds/1.list"), &v1_b1_bytes).unwrap();
+    std::fs::write(ann.0.join("release/app/release.list"), &v1_b1_bytes).unwrap();
+    std::fs::write(
+        ann.0.join(format!("release/sent/1-{v1_short}.list")),
+        &v1_sent1_bytes,
+    )
+    .unwrap();
+
+    // Ann sends release 1 (v1) and creates + sends release 2 (v2 build 2).
+    ann.write("app.drip", &script(2));
+    let sent = ann.good(SEND);
+    assert!(
+        sent.contains("Release 2, version 2.0")
+            && sent.contains("this build uses an older module format; ship a new app for the store to use it")
+            && sent.contains("Sent release 2, version 2.0"),
+        "{sent}"
+    );
+
+    // Ben (fresh checkout with same keys) syncs both releases and keeps v1 bytes verbatim.
+    let ben = place.with_login("Ben");
+    std::fs::copy(ann.0.join(".keys/release.pem"), ben.0.join(".keys/release.pem")).unwrap();
+    std::fs::copy(ann.0.join(".keys/second.der"), ben.0.join(".keys/second.der")).unwrap();
+    let synced = ben.good(SYNC);
+    assert!(
+        synced.contains("Gets release 1, version 1.0")
+            && synced.contains("Gets release 2, version 2.0"),
+        "{synced}"
+    );
+    assert_eq!(ben.read("release/builds/1.list"), v1_b1_bytes);
+    assert_eq!(
+        ben.read(&format!("release/sent/1-{v1_short}.list")),
+        v1_sent1_bytes
+    );
+    assert_eq!(&ben.read("release/builds/2.list")[..8], b"DREL\x02\0\0\0");
+
+    // A second `drip sync` sees identical SHA-256 hashes for both v1 and v2 lists.
+    let again = ben.good(SYNC);
+    assert!(again.contains("Everything is here and there"), "{again}");
 }

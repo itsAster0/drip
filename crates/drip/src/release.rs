@@ -1281,6 +1281,32 @@ impl Kept {
         read(&self.folder.join("builds").join(name))
     }
 
+    /// The exact bytes on disk for a sent list (preserving `DREL` v1 lists from earlier releases).
+    pub fn sent_bytes(&self, list: &List) -> Result<Vec<u8>> {
+        let path = self
+            .folder
+            .join("sent")
+            .join(format!("{}-{}.list", list.number, list.made_for));
+        if path.exists() {
+            read(&path)
+        } else {
+            list.encode().map_err(|why| one(why.into()))
+        }
+    }
+
+    /// The exact bytes on disk for a build list (preserving `DREL` v1 builds).
+    pub fn build_bytes(&self, build: &Build) -> Result<Vec<u8>> {
+        let path = self
+            .folder
+            .join("builds")
+            .join(format!("{}.list", build.number));
+        if path.exists() {
+            read(&path)
+        } else {
+            build.app.list.encode().map_err(|why| one(why.into()))
+        }
+    }
+
     /// Puts the folder of a new app build in the place of `app`.
     pub fn replace_app(&self, new: &Path) -> Result<()> {
         let inside = self.folder.join("app");

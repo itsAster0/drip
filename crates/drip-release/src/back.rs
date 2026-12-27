@@ -3,12 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use drip_engine::release::{
-    Field, File, Key, List, Name, Shape, Type, lacks, saved_changes, sha256,
+    Field, File, Key, Kind, Lack, List, Name, Shape, Type, lacks, saved_changes, sha256,
 };
 
 use crate::{
-    About, Build, Group, Plan, Release, Way, alike, is_about, message, next, own, runs,
-    version_with,
+    About, Build, Group, OLDER_FORMAT, Plan, Release, Way, alike, code_of, is_about, message, next,
+    own, runs, version_with,
 };
 
 /// What is kept about each release next to its lists, because they don't say it.
@@ -195,6 +195,7 @@ pub fn back(
     let mut changes = BTreeMap::new();
     let mut new_hosts = BTreeSet::new();
     let (mut saved, mut stops) = (BTreeMap::new(), BTreeSet::new());
+    let newest_code = code_of(&newest.app.list);
     for (short_name, same) in alike(builds) {
         let can = &same[0].app.list;
         let of = |way| Group {
@@ -206,7 +207,14 @@ pub fn back(
             .ok_or_else(|| vec![format!("release/sent has no list of release {to}")])?;
         let missing = lacks(can, code);
         if !missing.is_empty() {
-            let why = missing.iter().map(ToString::to_string).collect();
+            let why = if missing
+                .iter()
+                .any(|lack| matches!(lack, Lack::Missing(f) if f.kind == Kind::Code))
+            {
+                vec![OLDER_FORMAT.into()]
+            } else {
+                missing.iter().map(ToString::to_string).collect()
+            };
             groups.push(of(Way::Store(why)));
             continue;
         }
@@ -218,6 +226,10 @@ pub fn back(
                 && it.key == *key
         }) {
             groups.push(of(Way::Nothing));
+            continue;
+        }
+        if newest_code.is_some() && code_of(can) != newest_code {
+            groups.push(of(Way::Store(vec![OLDER_FORMAT.into()])));
             continue;
         }
         let later = later(code);

@@ -9,6 +9,8 @@ use std::fmt;
 use super::{MAX_FILE, MAX_FILES, MAX_LIST, MAX_RELEASE, Name};
 
 const START: &[u8; 4] = b"DREL";
+/// Version written by earlier builds before per-capability digests; tools and the server still read it.
+const LEGACY_VERSION: u32 = 1;
 /// Goes up only when older apps must not follow a list any more.
 const VERSION: u32 = 2;
 /// The signature was right, so it isn't damaged.
@@ -226,7 +228,18 @@ impl List {
 
     /// Follows every rule that `decode` checks, or says which one is broken.
     pub fn encode(&self) -> Result<Vec<u8>, &'static str> {
-        let mut out = self.write();
+        let mut out = self.write_version(VERSION);
+        out.bytes.extend(drip_code::exports::encode(&self.exports)?);
+        if out.bad_text {
+            return Err("a text or the key is empty or longer than 255 bytes");
+        }
+        List::decode(&out.bytes)?;
+        Ok(out.bytes)
+    }
+
+    /// Encodes in the earlier `DREL` v1 format (without per-feature shape digests).
+    pub fn encode_v1(&self) -> Result<Vec<u8>, &'static str> {
+        let mut out = self.write_version(LEGACY_VERSION);
         out.bytes.extend(drip_code::exports::encode(&self.exports)?);
         if out.bad_text {
             return Err("a text or the key is empty or longer than 255 bytes");
@@ -282,10 +295,10 @@ impl List {
         names
     }
 
-    fn write(&self) -> Writer {
+    fn write_version(&self, version: u32) -> Writer {
         let mut out = Writer::default();
         out.bytes.extend(START);
-        out.bytes.extend(VERSION.to_le_bytes());
+        out.bytes.extend(version.to_le_bytes());
         out.text(&self.app);
         out.bytes.extend(self.number.to_le_bytes());
         out.text(&self.made_for);
@@ -293,7 +306,11 @@ impl List {
         out.bytes.extend(self.key.turn.to_le_bytes());
         out.short(&self.key.public);
         out.types(&self.types);
-        out.features(&self.features);
+        if version == VERSION {
+            out.features(&self.features);
+        } else {
+            out.features_shape(&self.features);
+        }
         out.list(&self.saved, |out, (name, ty)| {
             out.text(name);
             out.ty(ty);
@@ -332,9 +349,11 @@ impl List {
         if r.take()? != *START {
             return Err("this isn't a list");
         }
-        if u32::from_le_bytes(r.take()?) != VERSION {
-            return Err(NEWER);
-        }
+        let has_digest = match u32::from_le_bytes(r.take()?) {
+            VERSION => true,
+            LEGACY_VERSION if tools => false,
+            _ => return Err(NEWER),
+        };
         // The fields are read in the order in which they are written here.
         let list = List {
             app: r.text()?,
@@ -346,7 +365,7 @@ impl List {
                 public: r.short()?.into(),
             },
             types: r.sorted(|r| Ok((r.text()?, r.shape()?)))?,
-            features: r.sorted(Reader::feature)?,
+            features: r.sorted(|r| r.feature(has_digest))?,
             saved: r.sorted(|r| Ok((r.text()?, r.ty(DEPTH)?)))?,
             gone: r.sorted(|r| Ok((r.text()?, ())))?.into_keys().collect(),
             hosts: r.sorted(|r| Ok((r.host()?, ())))?.into_keys().collect(),
@@ -590,7 +609,7 @@ impl<'a> Reader<'a> {
         Ok(items.into_iter().collect())
     }
 
-    fn feature(&mut self) -> Read<(Feature, Look)> {
+    fn feature(&mut self, has_digest: bool) -> Read<(Feature, Look)> {
         let kind = match self.take()? {
             [0] => Kind::Code,
             [1] => Kind::Effect,
@@ -606,7 +625,11 @@ impl<'a> Reader<'a> {
         let name = self.text()?;
         let inputs = self.list(|r| Ok((r.text()?, r.ty(DEPTH)?)))?;
         let result = self.ty(DEPTH)?;
-        let digest = u64::from_le_bytes(self.take()?);
+        let digest = if has_digest {
+            u64::from_le_bytes(self.take()?)
+        } else {
+            0
+        };
         Ok((
             Feature { kind, name },
             Look {
@@ -845,7 +868,12 @@ mod tests {
                 let mut bad = bytes.clone();
                 bad[at] = other;
                 if let Ok(list) = List::decode(&bad) {
-                    assert_eq!(list.encode().unwrap(), bad);
+                    let round = if bad.get(4..8) == Some(&LEGACY_VERSION.to_le_bytes()) {
+                        list.encode_v1().unwrap()
+                    } else {
+                        list.encode().unwrap()
+                    };
+                    assert_eq!(round, bad);
                     read += 1;
                 }
             }
@@ -1044,5 +1072,16 @@ mod tests {
             crate::release::lacks(&build, &changed),
             [crate::release::Lack::Changed(look.clone())]
         );
+    }
+
+    #[test]
+    fn version_1_lists_decode_for_tools_and_are_refused_by_phones() {
+        let list = sample();
+        let v1 = list.encode_v1().unwrap();
+        assert_eq!(&v1[..8], b"DREL\x01\0\0\0");
+        let decoded = List::decode(&v1).unwrap();
+        assert_eq!(decoded, list);
+        assert_eq!(decoded.short_name(), "4f574d9d5db2548e");
+        assert_eq!(List::for_phone(&v1), Err(NEWER));
     }
 }

@@ -16,7 +16,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 
 | Part | Bytes |
 |---|---|
-| Start | `DREL`, then the version as `u32`, 2 |
+| Start | `DREL`, then the version as `u32`, 2 (tools and the server also still read version 1 from earlier builds and releases) |
 | App | Its id as a text |
 | Number | `u64`, goes up with each release |
 | Made for | The short name of the builds that this is for, as a text |

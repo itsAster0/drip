@@ -73,16 +73,18 @@ fn sync(file: &str, manifest_path: &Path) -> Result<String> {
 
 /// Writes one release. Its lists come last, so when this stops in between, it's missing as before.
 fn bring(server: &Server, release: &Path, kept: &Kept, slip: &Slip) -> Result<()> {
-    let mut lists: BTreeMap<Name, List> = BTreeMap::new();
+    let mut lists: BTreeMap<Name, (List, Vec<u8>)> = BTreeMap::new();
     for it in &slip.lists {
-        let bytes = slip.list(it.list, |name| {
-            server.get(Part::Paper(name)).map_err(|no| no.why)
-        });
-        let list = List::decode(&bytes.map_err(one)?);
+        let bytes = slip
+            .list(it.list, |name| {
+                server.get(Part::Paper(name)).map_err(|no| no.why)
+            })
+            .map_err(one)?;
+        let list = List::decode(&bytes);
         let list = list.map_err(|why| one(format!("The list {}: {why}", it.list)))?;
-        lists.insert(it.list, list);
+        lists.insert(it.list, (list, bytes));
     }
-    for file in lists.values().flat_map(|it| &it.files) {
+    for file in lists.values().flat_map(|(it, _)| &it.files) {
         module(server, release, kept, file)?;
     }
     if let Some((number, list, native)) = slip.build {
@@ -101,10 +103,9 @@ fn bring(server: &Server, release: &Path, kept: &Kept, slip: &Slip) -> Result<()
         &sent.join(format!("{}.about", slip.number)),
         about.as_bytes(),
     )?;
-    for list in lists.values() {
-        let bytes = list.encode().map_err(|why| one(why.into()))?;
+    for (list, bytes) in lists.values() {
         let name = format!("{}-{}.list", list.number, list.made_for);
-        whole(&sent.join(name), &bytes)?;
+        whole(&sent.join(name), bytes)?;
     }
     Ok(())
 }
@@ -153,10 +154,7 @@ fn app(release: &Path, kept: &Kept, state: &State, missing: &[&Slip]) -> Result<
         let bytes = bytes.ok_or_else(|| one(format!("The module {} isn't here", file.name)))?;
         write(&new.join(file_path(file.name)), &bytes)?;
     }
-    write(
-        &new.join("release.list"),
-        &list.encode().map_err(|why| one(why.into()))?,
-    )?;
+    write(&new.join("release.list"), &kept.build_bytes(build)?)?;
     write(&new.join("second.der"), &state.second)?;
     write(&new.join("version"), slip.version.as_bytes())?;
     kept.replace_app(&new)

@@ -104,7 +104,7 @@ pub fn settle(project: &Path, book: Option<&Book>) -> Result<()> {
 fn lists_of(kept: &Kept, number: u64) -> BTreeSet<Name> {
     let lists = kept.sent.iter().filter(|it| it.number == number);
     lists
-        .filter_map(|it| it.encode().ok())
+        .filter_map(|it| kept.sent_bytes(it).ok())
         .map(|it| sha256(&it))
         .collect()
 }
@@ -455,7 +455,7 @@ fn parcel(
     let first = keys.first_public().map_err(one)?;
     let mut lists = vec![];
     for list in &mine {
-        let bytes = list.encode().map_err(|why| one(why.into()))?;
+        let bytes = from.sent_bytes(list)?;
         let name = sha256(&bytes);
         let mut signed = from.signed(list, &bytes)?;
         if signed.is_none() && list.key.public == first && went_by_air(&all.builds, &all.sent, list)
@@ -487,7 +487,7 @@ fn parcel(
     }
     let build = match build {
         Some(build) => {
-            let bytes = build.app.list.encode().map_err(|why| one(why.into()))?;
+            let bytes = from.build_bytes(build)?;
             let native = from.native(build)?;
             Some((build.number, paper(bytes), paper(native)))
         }

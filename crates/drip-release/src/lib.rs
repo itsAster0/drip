@@ -177,7 +177,16 @@ pub fn plan(
 
     let mut groups = Vec::new();
     let mut new_hosts = BTreeSet::new();
+    let now_code = code_of(&now.list);
     for (short_name, same) in alike(builds) {
+        if now_code.is_some() && code_of(&same[0].app.list) != now_code {
+            groups.push(Group {
+                builds: same.iter().map(|build| build.number).collect(),
+                short_name,
+                way: Way::Store(vec![OLDER_FORMAT.into()]),
+            });
+            continue;
+        }
         let numbers = same.iter().map(|build| build.number);
         let release = finish(&same[0].app.list, &message::builds(numbers))?;
         let (release, lack_notes) = release;
@@ -546,6 +555,17 @@ fn same_content(a: &List, b: &List) -> bool {
         && a.saved == b.saved
         && a.gone == b.gone
         && a.key == b.key
+}
+
+/// Plain sentence for builds whose module format differs from the current compiler's.
+pub(crate) const OLDER_FORMAT: &str =
+    "this build uses an older module format; ship a new app for the store to use it";
+
+pub(crate) fn code_of(list: &List) -> Option<&str> {
+    list.features
+        .keys()
+        .find(|f| f.kind == Kind::Code)
+        .map(|f| f.name.as_str())
 }
 
 /// Whether a feature belongs to the Drip engine rather than an app plugin or bundled file.

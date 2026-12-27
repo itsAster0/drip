@@ -702,3 +702,151 @@ fn every_capability_digest_refuses_list_iff_load_refuses() {
         "build List and ENGINE_CAPS disagree on the set of digested engine capabilities"
     );
 }
+
+/// A project whose `release/` folder was written in `DREL` v1 (module format 17) continues
+/// cleanly across `drip built`, `drip release` (old build listed as store-only in one plain
+/// sentence, build numbers advance 1 -> 2, saved-value checks still apply, follow-up OTA works),
+/// and `drip rollback`.
+#[test]
+fn project_with_drel_v1_releases_continues_cleanly() {
+    let s = Sweep::new("drel-v1-compat");
+    s.write(
+        "main.drip",
+        "saved count = 1\nscreen Home() { text(\"{count}\") }\nfn main() { open(Home()) }\n",
+    );
+    s.release();
+
+    // Rewrite release 1 and build 1 into authentic DREL v1 bytes (Kind::Code("17"), no digests,
+    // no Kind::Op/Look/Setting entries) as written by the version before.
+    let v2_b1 = s.build_list(1);
+    let old_v2_short = v2_b1.short_name();
+    let mut v1_b1 = v2_b1.clone();
+    v1_b1.features.retain(|f, _| {
+        !matches!(
+            f.kind,
+            Kind::Code | Kind::Op | Kind::Look | Kind::Setting
+        )
+    });
+    for look in v1_b1.features.values_mut() {
+        look.digest = 0;
+    }
+    v1_b1.features.insert(
+        Feature {
+            kind: Kind::Code,
+            name: "17".into(),
+        },
+        Look::empty(),
+    );
+    let v1_short = v1_b1.short_name();
+    v1_b1.made_for = v1_short.clone();
+    let v1_b1_bytes = v1_b1.encode_v1().unwrap();
+    assert_eq!(&v1_b1_bytes[..8], b"DREL\x01\0\0\0");
+
+    let mut v1_sent1 =
+        List::decode(&s.read(&format!("release/sent/1-{old_v2_short}.list"))).unwrap();
+    v1_sent1.features.retain(|f, _| {
+        !matches!(
+            f.kind,
+            Kind::Code | Kind::Op | Kind::Look | Kind::Setting
+        )
+    });
+    for look in v1_sent1.features.values_mut() {
+        look.digest = 0;
+    }
+    v1_sent1.features.insert(
+        Feature {
+            kind: Kind::Code,
+            name: "17".into(),
+        },
+        Look::empty(),
+    );
+    v1_sent1.made_for = v1_short.clone();
+    let v1_sent1_bytes = v1_sent1.encode_v1().unwrap();
+    assert_eq!(&v1_sent1_bytes[..8], b"DREL\x01\0\0\0");
+
+    let _ = std::fs::remove_file(s.0.join(format!("release/sent/1-{old_v2_short}.list")));
+    std::fs::write(s.0.join("release/builds/1.list"), &v1_b1_bytes).unwrap();
+    std::fs::write(s.0.join("release/app/release.list"), &v1_b1_bytes).unwrap();
+    std::fs::write(
+        s.0.join(format!("release/sent/1-{v1_short}.list")),
+        &v1_sent1_bytes,
+    )
+    .unwrap();
+    let old_native = format!("engine {}\n", "0".repeat(64));
+    s.write("release/builds/1.native", &old_native);
+
+    // 1. `drip built` reads the DREL v1 folder cleanly and succeeds.
+    let v1_app = drip_release::App {
+        list: v1_b1.clone(),
+        native: std::collections::BTreeMap::from([(
+            "engine".into(),
+            drip_engine::release::Name::read(&"0".repeat(64)).unwrap(),
+        )]),
+    };
+    let mark = drip_release::mark(&v1_app);
+    s.write("fake/libdrip.so", &mark);
+    s.write("fake/classes.dex", &mark);
+    let (ok, built_out) = s.drip(&[
+        "built",
+        "main.drip",
+        "AndroidManifest.xml",
+        "fake/libdrip.so",
+        "fake/classes.dex",
+    ]);
+    assert!(ok, "drip built failed on DREL v1 folder: {built_out}");
+
+    // 2. Saved-value compatibility is still checked against the DREL v1 list.
+    s.write(
+        "main.drip",
+        "saved count = \"oops\"\nscreen Home() { text(count) }\nfn main() { open(Home()) }\n",
+    );
+    let (ok, bad_out) = s.drip(&["release", "main.drip", "AndroidManifest.xml", "--yes"]);
+    assert!(
+        !ok && bad_out.contains("saved main.count"),
+        "expected saved type refusal against v1 list: {bad_out}"
+    );
+
+    // 3. Compatible release lists old v1 build 1 as store-only in one plain sentence and advances to build 2.
+    s.write(
+        "main.drip",
+        "saved count = 1\nscreen Home() { text(\"v2 {count}\") }\nfn main() { open(Home()) }\n",
+    );
+    let out2 = s.release();
+    assert!(
+        out2.contains("Release 2, version 2.0")
+            && out2.contains("Only with an app from the store for build 1:\n  this build uses an older module format; ship a new app for the store to use it\n")
+            && out2.contains("The store needs build 2:\n  this build uses an older module format; ship a new app for the store to use it\n"),
+        "unexpected release 2 output:\n{out2}"
+    );
+    // Build 1's v1 file on disk stays untouched, and build 2 is written as DREL v2.
+    assert_eq!(&s.read("release/builds/1.list")[..8], b"DREL\x01\0\0\0");
+    assert_eq!(&s.read("release/builds/2.list")[..8], b"DREL\x02\0\0\0");
+
+    // 4. Follow-up release ships OTA to build 2 (2.1) while keeping build 1 store-only (one plain sentence).
+    s.write(
+        "main.drip",
+        "saved count = 1\nscreen Home() { text(\"v3 {count}\") }\nfn main() { open(Home()) }\n",
+    );
+    let out3 = s.release();
+    assert!(
+        out3.contains("Release 3, version 2.1")
+            && out3.contains("Only with an app from the store for build 1:\n  this build uses an older module format; ship a new app for the store to use it\n")
+            && out3.contains("Over the air to build 2:")
+            && !out3.contains("The store needs"),
+        "unexpected release 3 output:\n{out3}"
+    );
+
+    // 5. `drip rollback` succeeds cleanly while v1 build 1 is still in `release/builds/`.
+    let (ok, back_out) = s.drip(&[
+        "rollback",
+        "main.drip",
+        "AndroidManifest.xml",
+        "--to",
+        "2.0",
+        "--yes",
+    ]);
+    assert!(
+        ok && back_out.contains("Over the air to build 2:"),
+        "rollback failed with v1 build 1 present:\n{back_out}"
+    );
+}
