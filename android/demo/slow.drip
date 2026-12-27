@@ -1,0 +1,25 @@
+// Slow-run warnings on a phone: a ~40 ms tap warns, a ~5 ms tap and a worker fn do not.
+state last = "ready"
+
+fn work(n: int) -> int {
+  var x = 7
+  var sum = 0
+  for i in 0..n {
+    x = (x * 1103 + 12345) % 65537
+    sum += x
+  }
+  return sum
+}
+
+worker fn work_bg(n: int) -> int { work(n) }
+
+screen Home() {
+  column(pad: .large, gap: 10) {
+    text(last)
+    button("Fast") { last = "fast {work(900000)}" }
+    button("Slow") { last = "slow {work(7500000)}" }
+    button("Worker") { last = "worker {work_bg(7500000)}" }
+  }
+}
+
+fn main() { open(Home()) }

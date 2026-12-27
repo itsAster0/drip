@@ -44,23 +44,67 @@ def built():
             print(good.stdout.strip(), flush=True)
             return None
         with open(to + "/app", "rb") as module:
-            return module.read()
+            mod = module.read()
+        lines = b""
+        if os.path.exists(to + "/app.lines"):
+            with open(to + "/app.lines", "rb") as table:
+                lines = table.read()
+        return mod, lines
+
+
+def read_exact(phone, n):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = phone.recv(n - len(buf))
+        if not chunk:
+            return None
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def read_reply(phone):
+    """Reads one reply from the phone: returns 'shown', 'message', or None on close."""
+    kind = read_exact(phone, 1)
+    if not kind:
+        return None
+    if kind == b"\x01":
+        return "shown"
+    if kind == b"\x02":
+        header = read_exact(phone, 4)
+        if not header:
+            return None
+        size = struct.unpack(">I", header)[0]
+        body = read_exact(phone, size)
+        if body is None:
+            return None
+        print(body.decode("utf-8", errors="replace"), flush=True)
+        return "message"
+    return "message"
 
 
 def shown(phone, since):
     """Waits until the user sees it. An edit that changes nothing on the screen gives no answer."""
-    if not select.select([phone], [], [], 5)[0]:
-        print("built, and nothing on the screen has changed", flush=True)
-    elif phone.recv(1):
-        print(f"shown after {(time.monotonic() - since) * 1000:.0f} ms", flush=True)
-    else:
-        sys.exit("the app is closed")
+    deadline = time.monotonic() + 5
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            print("built, and nothing on the screen has changed", flush=True)
+            return
+        if not select.select([phone], [], [], left)[0]:
+            print("built, and nothing on the screen has changed", flush=True)
+            return
+        reply = read_reply(phone)
+        if reply is None:
+            sys.exit("the app is closed")
+        if reply == "shown":
+            print(f"shown after {(time.monotonic() - since) * 1000:.0f} ms", flush=True)
+            return
 
 
 seen = files()
 since = time.monotonic()
-module = built()
-if module is None:
+bundle = built()
+if bundle is None:
     sys.exit(1)
 with socket.create_server(("127.0.0.1", 0)) as server:
     port = server.getsockname()[1]
@@ -73,16 +117,17 @@ with socket.create_server(("127.0.0.1", 0)) as server:
         phone = server.accept()[0]
         with phone:
             while True:
-                if module is not None:
-                    phone.sendall(struct.pack(">I", len(module)) + module)
+                if bundle is not None:
+                    module, lines = bundle
+                    phone.sendall(struct.pack(">I", len(module)) + module + struct.pack(">I", len(lines)) + lines)
                     shown(phone, since)
-                # A byte that comes now is the end, or an answer that came late.
+                # Forward any warnings that arrive while waiting for the next file edit.
                 while (now := files()) == seen:
-                    if select.select([phone], [], [], 0.05)[0] and not phone.recv(1):
+                    if select.select([phone], [], [], 0.05)[0] and read_reply(phone) is None:
                         sys.exit("the app is closed")
                 since = time.monotonic()
                 seen = now
-                module = built()
+                bundle = built()
     except KeyboardInterrupt:
         pass
     finally:

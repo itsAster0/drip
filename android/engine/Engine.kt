@@ -147,14 +147,14 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     /**
      * Starts the thread, which runs a [module] that `drip build` made. [phone] hears how it ended. With [nobody] the engine is here for the
-     * jobs that it got before.
+     * jobs that it got before. While developing, [lines] holds the `.lines` table written next to the module.
      */
-    fun start(module: ByteArray, phone: Phone) = start(module, null, phone)
+    fun start(module: ByteArray, phone: Phone, lines: ByteArray? = null) = start(module, null, phone, lines)
 
     /** Runs the newest release that is good, or the one inside the app. */
-    fun start(updates: Updates, phone: Phone) = start(updates.module, updates, phone)
+    fun start(updates: Updates, phone: Phone) = start(updates.module, updates, phone, null)
 
-    private fun start(module: ByteArray, updates: Updates?, phone: Phone) {
+    private fun start(module: ByteArray, updates: Updates?, phone: Phone, lines: ByteArray?) {
         this.updates = updates
         server = updates?.server?.also {
             it.hears = ::tellUpdate
@@ -167,13 +167,13 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         Thread(null, {
             // A frame waits for it, so it goes before what a busy phone does besides.
             Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
-            run(module, updates, phone)
+            run(module, updates, phone, lines)
         }, "engine", 1 shl 21).start()
     }
 
-    private fun run(module: ByteArray, updates: Updates?, phone: Phone) {
+    private fun run(module: ByteArray, updates: Updates?, phone: Phone, lines: ByteArray?) {
         val why = try {
-            work(module, phone, updates)
+            work(module, phone, updates, lines)
             if (plugins?.app?.hasObservers == true) markWell()
             null
         } catch (error: Throwable) {
@@ -276,11 +276,12 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     }
 
     /** What the thread does, until the engine ends. */
-    internal fun work(module: ByteArray, phone: Phone, updates: Updates? = null) {
+    internal fun work(module: ByteArray, phone: Phone, updates: Updates? = null, lines: ByteArray? = null) {
         this.phone = phone
         val parts = Bytes()
         val made = plugins?.made ?: ""
-        for (part in folders + made.encodeToByteArray() + ByteArray(if (phone === nobody) 0 else 1) + (updates?.parts() ?: emptyList())) parts.part(part)
+        val extra = updates?.parts() ?: listOfNotNull(lines)
+        for (part in folders + made.encodeToByteArray() + ByteArray(if (phone === nobody) 0 else 1) + extra) parts.part(part)
         plugins?.app?.outlet = this
         try {
             plugins?.begins()
@@ -339,7 +340,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      * are in its way end. One that is refused changes nothing and comes to [Phone.trouble]. An app with [Updates] takes none, because nobody
      * signed it, and neither does one whose library was built without `EDITS=1`.
      */
-    fun edit(module: ByteArray) {
+    fun edit(module: ByteArray, lines: ByteArray? = null) {
+        if (lines != null) tell(Bytes().byte(14).bytes(lines))
         tell(Bytes().byte(9).bytes(module))
     }
 

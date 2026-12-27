@@ -127,6 +127,7 @@ class DemoActivity : Activity(), Phone {
     override fun trouble(what: String) {
         Log.w("drip", what)
         troubles += what
+        edits?.said(what)
     }
 
     override fun ended() {
@@ -205,7 +206,8 @@ class DemoActivity : Activity(), Phone {
                     if (all.assets.list(app)!!.isNotEmpty()) {
                         engine.start(Updates(all, server, channel, app) { Log.i("drip", it); looks += it }, phone)
                     } else {
-                        engine.start(all.assets.open(app).use { it.readBytes() }, phone)
+                        val lines = runCatching { all.assets.open("$app.lines").use { it.readBytes() } }.getOrNull()
+                        engine.start(all.assets.open(app).use { it.readBytes() }, phone, lines)
                     }
                 }
             }
